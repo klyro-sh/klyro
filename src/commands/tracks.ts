@@ -13,6 +13,7 @@ import { marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
+import { setTicketStatus } from "../pipeline/actions.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
@@ -186,7 +187,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .description(`Set a ticket's status label: ${STATUSES.join(", ")}`)
     .action(async (issue: string, status: string) => {
       const ref = parseTicketRef(issue);
-      await (await service()).setStatusChecked(ref, status);
+      await setTicketStatus(deps, ref, status);
       print(`${formatTicketRef(ref)} is now ${status}.`);
     });
 }

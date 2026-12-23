@@ -218,6 +218,16 @@ export function clerkLines(report: ClerkReport, janitor: JanitorReport | undefin
 }
 
 /**
+ * Sets a ticket's status (`klyro ticket status` and the page's "Set status").
+ * A hold set here is the caller's, also when the clerk held the ticket
+ * already, so the clerk does not end it.
+ */
+export async function setTicketStatus(deps: ContextDeps, ref: TicketRef, status: string): Promise<void> {
+  if (status === "held") return (await createClerk(deps)).holdByHand(ref);
+  await (await createTrackService(deps)).setStatusChecked(ref, status);
+}
+
+/**
  * Lets the clerk merge a ticket's open PR at its current head, on a track
  * that does not require signatures (`klyro ticket approve-merge` and the web
  * page). A track that requires signatures takes merge approvals only as

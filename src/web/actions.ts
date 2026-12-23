@@ -1,4 +1,4 @@
-import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, startWorkerByHand } from "../pipeline/actions.js";
+import { approveMerge, claimTicket, clerkLines, clerkOnce, handStartLines, runnerOnce, setTicketStatus, startWorkerByHand } from "../pipeline/actions.js";
 import { type ContextDeps, awayMode, createSessionService, createTrackService, findingPromoteDeps, findingStore } from "../context.js";
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
@@ -104,7 +104,7 @@ export function portalActions(deps: ContextDeps): PortalActions {
     },
     setTicketStatus: async (issue, status) => {
       const ref = parseTicketRef(issue);
-      await (await tracks()).setStatusChecked(ref, status);
+      await setTicketStatus(deps, ref, status);
       const name = formatTicketRef(ref);
       return result({ kind: "ticket-status", issue: name, status }, `${name} is now ${status}.`);
     },

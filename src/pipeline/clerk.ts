@@ -17,10 +17,11 @@ import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitc
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
+import { DecisionNotFoundError } from "../decisions/store.js";
 import { safeText } from "../text.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
-import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, managerKey, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
+import { approvalKey, type ClerkState, type ClerkStateStore, type GateRecord, managerKey, type MergeHold, mergeQuestionKey, SENT_RETENTION_MS } from "./state.js";
 import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
@@ -289,6 +290,24 @@ export class Clerk {
       state.approvals[approvalKey(formatChangeRef(open.ref), open.headSha)] = this.deps.clock.now();
       await this.deps.state.write(state, this.deps.clock.now());
       return open;
+    });
+  }
+
+  /**
+   * Sets a ticket to held as the caller's own hold (`klyro ticket status` and
+   * the page's "Set status"). A hold the clerk had on it becomes the caller's
+   * too: with its record gone, the clerk leaves the ticket alone until it is
+   * set back to review. Waits for a running clerk to finish.
+   */
+  async holdByHand(ticket: TicketRef): Promise<void> {
+    await withLock(this.lockFile(), { clock: this.deps.clock, waitMs: 5 * 60_000 }, async () => {
+      // The label first: when it fails, the clerk's own hold stays as it was.
+      await this.deps.tracks.setStatus(ticket, "held");
+      const state = await this.deps.state.read();
+      const key = formatTicketRef(ticket).toLowerCase();
+      if (state.heldForMerge[key] === undefined) return;
+      delete state.heldForMerge[key];
+      await this.deps.state.write(state, this.deps.clock.now());
     });
   }
 
@@ -1018,7 +1037,7 @@ export class TrackRun {
     const t = formatTicketRef(ticket.ref);
     // An acceptance question counts only while its ticket is in review.
     if (!ticket.closed && ticket.status !== "review") await this.accepts.withdraw(ticket, undefined, `${t} left review`);
-    // A clerk hold ends when the ticket leaves held; a later hold is the owner's.
+    // A clerk hold ends when the ticket leaves held, or when its PR goes stale (endStaleHold); a later hold is the owner's.
     if (ticket.status !== "held") delete this.state.heldForMerge[t.toLowerCase()];
     const clerkHeld = this.state.heldForMerge[t.toLowerCase()] !== undefined;
     // A ticket held for any other reason is the owner's or the manager's; leave it.
@@ -1111,6 +1130,11 @@ export class TrackRun {
     if (open.checks === "success" || (open.checks === "failure" && open.draft)) this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)] ??= this.now;
     // A job re-run on the same head makes its checks not done again, until the clerk sees them finish.
     else if (open.checks === "pending") delete this.state.sent[checksDoneKey(formatChangeRef(open.ref), open.headSha)];
+    if (await this.endStaleHold(ticket, open)) {
+      // The rest of this run, the nudge and the watchdog included, sees the ticket in review.
+      ticket = { ...ticket, status: "review" };
+      if (known !== undefined) known.status = "review";
+    }
     if (open.draft) return;
 
     const pr = formatChangeRef(open.ref);
@@ -1122,6 +1146,91 @@ export class TrackRun {
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
     await this.assess(ticket, open, workerLive && workerActivity !== "idle" && workerActivity !== "stalled", workerName);
+  }
+
+  /**
+   * Ends the clerk's own hold once the PR is stale: a head the owner was not
+   * asked about, a conflict, or requested changes. The ticket goes back to
+   * review, where the clerk asks again when the PR is ready. A "Hold it" in
+   * this hold keeps it, and so does a question that cannot be read. True when
+   * the hold ended, or would in a dry run.
+   */
+  private async endStaleHold(ticket: Ticket, pull: LinkedPull): Promise<boolean> {
+    const t = formatTicketRef(ticket.ref);
+    const hold = this.state.heldForMerge[t.toLowerCase()];
+    if (ticket.status !== "held" || hold === undefined) return false;
+    const cause = this.staleCause(hold, pull);
+    if (cause === undefined) return false;
+    const why = `${formatChangeRef(pull.ref)} ${cause}`;
+    const stays = (what: string, error: unknown): false => {
+      this.report.notes.push(`${t}: stays held this run, though ${why}: ${what} (${errorReason(error)}); tried again next run`);
+      return false;
+    };
+    let questions: Decision[];
+    try {
+      questions = await this.mergeQuestions(pull);
+      if (await this.saidHold(hold, questions)) return false;
+    } catch (error) {
+      return stays("its merge question could not be read", error);
+    }
+    for (const { status, posted } of questions) {
+      if (status !== "open" || !asksAboutHead(posted.id, pull)) continue;
+      if (!this.dry) {
+        try {
+          // Only while unanswered: an answer given since the read is the owner's word on this hold, and the next run reads it.
+          await this.deps.inbox?.store.withdraw(posted.id, why, { answerAt: undefined, by: "clerk" });
+        } catch (error) {
+          return stays(`${posted.id} was not withdrawn`, error);
+        }
+      }
+      this.act(`withdraw ${posted.id}: ${why}`);
+    }
+    if (!this.dry) {
+      try {
+        // Before the record goes: a held ticket without one would read as the owner's hold.
+        await this.deps.tracks.setStatus(ticket.ref, "review", { from: ["held"] });
+      } catch (error) {
+        return stays("it could not be moved back to review", error);
+      }
+      delete this.state.heldForMerge[t.toLowerCase()];
+      await this.save();
+    }
+    this.act(`move ${t} back to review (${why})`);
+    return true;
+  }
+
+  /** Why this hold no longer stands for a merge of the PR as it is now, worded to follow its ref; undefined while it does. */
+  private staleCause(hold: MergeHold, pull: LinkedPull): string | undefined {
+    const asked =
+      hold.question !== undefined ? asksAboutHead(hold.question, pull) : this.state.sent[mergeQuestionKey(formatChangeRef(pull.ref), pull.headSha)] !== undefined;
+    if (!asked) return `has a new head, ${pull.headSha.slice(0, 7)}`;
+    if (pull.mergeState === "dirty" || (pull.conflicting && !isMergeable(pull))) return "has conflicts";
+    if (pull.reviewDecision === "changes_requested") return "has changes requested";
+    return undefined;
+  }
+
+  /** The clerk's merge questions about this PR, at any head and in any status. */
+  private async mergeQuestions(pull: LinkedPull): Promise<Decision[]> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return [];
+    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter(isClerkMergeQuestion);
+  }
+
+  /**
+   * Whether the owner answered "Hold it" in this hold: on the question it
+   * records, or on any of the PR's merge `questions` since it began. The
+   * status does not matter: a new head withdraws an answer not acted on yet.
+   * Throws when the recorded question exists and cannot be read.
+   */
+  private async saidHold(hold: MergeHold, questions: readonly Decision[]): Promise<boolean> {
+    if (questions.some((d) => d.answer?.chosen === "hold" && Date.parse(d.answer.at) >= hold.at)) return true;
+    if (hold.question === undefined || this.deps.inbox === undefined) return false;
+    try {
+      return (await this.deps.inbox.store.get(hold.question)).answer?.chosen === "hold";
+    } catch (error) {
+      if (error instanceof DecisionNotFoundError) return false;
+      throw error;
+    }
   }
 
   /**
@@ -1277,8 +1386,7 @@ export class TrackRun {
     const approved =
       pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
     const green = pull.checks === "success";
-    // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
-    const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && green && pull.cancelledRunSetAside === true);
+    const mergeable = isMergeable(pull);
     const gateGaps = this.switches.qualityGate ? qualityGateGaps(pull, this.viewer, this.deps.checksApp ?? null) : [];
     // The brief is read only where the answer matters: the switch is on and the head is green.
     const scenario: ScenarioCheck = this.switches.scenarioBeforeMerge && green ? await this.scenario(ticket, pull, false) : { state: "not-needed" };
@@ -1389,9 +1497,15 @@ export class TrackRun {
     await this.merge(ticket, pull, skipped, files.excepted);
   }
 
-  /** Whether the owner was asked about this head and the ticket is still held for it: a gate loosened since must not merge over an open question or a "Hold it". */
+  /**
+   * Whether a held ticket's PR merges only on the owner's answer about this
+   * head: they were asked about it, or said "Hold it" in this hold, about any
+   * head. Neither a gate loosened since nor a new head merges past that.
+   */
   private async waitsForAnswer(ticket: Ticket, pull: LinkedPull): Promise<boolean> {
     if (ticket.status !== "held" || this.deps.inbox === undefined) return false;
+    const hold = this.state.heldForMerge[formatTicketRef(ticket.ref).toLowerCase()];
+    if (hold !== undefined && (await this.saidHold(hold, await this.mergeQuestions(pull)))) return true;
     const question = await this.deps.inbox.store.latest(mergeQuestionId(pull));
     return question !== undefined && question.status !== "withdrawn";
   }
@@ -1582,7 +1696,9 @@ export class TrackRun {
         return undefined;
       }
     }
-    await this.askOwner(ticket, pull, decision?.posted.id, files, question);
+    // Held because of a "Hold it" given while the ticket was in review: the hold counts from that answer, so it is one of this hold (saidHold).
+    const answer = askAgain ? undefined : decision?.answer;
+    await this.askOwner(ticket, pull, decision?.posted.id, files, question, answer?.chosen === "hold" ? Date.parse(answer.at) : undefined);
     return undefined;
   }
 
@@ -1658,7 +1774,7 @@ export class TrackRun {
       return dependencies === undefined ? paths : `${paths}, and it ${dependencies}`;
     }
     if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatTicketRef(this.track)}`;
-    return dependencies === undefined ? "Klyro already asked you about this head" : `it ${dependencies}`;
+    return dependencies === undefined ? "Klyro already asked you about this PR" : `it ${dependencies}`;
   }
 
   private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, files: FileChecks, scenarioPassed: boolean, risk: RiskOutcome): Record<string, unknown> {
@@ -1709,7 +1825,7 @@ export class TrackRun {
       ],
       recommended: "merge",
       recommendedBecause: "It is green, approved on its head and has settled; nothing the clerk checks stands in the way.",
-      meanwhile: "The ticket stays held. A new push withdraws this question and asks again for the new head.",
+      meanwhile: "The ticket stays held while this head can merge. A new push, a conflict or requested changes withdraws this question and moves the ticket back to review; the clerk asks again when the PR is ready.",
       askFirst: "merge",
     };
   }
@@ -1718,10 +1834,9 @@ export class TrackRun {
   private async withdrawStaleMergeQuestions(pull: LinkedPull, reason: string, all = false): Promise<void> {
     const inbox = this.deps.inbox;
     if (inbox === undefined || this.dry) return;
-    const current = mergeQuestionId(pull);
-    for (const decision of await inbox.store.list({ pr: formatChangeRef(pull.ref) })) {
-      if (!isClerkMergeQuestion(decision) || decision.status === "withdrawn" || decision.acted !== undefined) continue;
-      if (!all && (decision.posted.id === current || decision.posted.id.startsWith(`${current}-`))) continue;
+    for (const decision of await this.mergeQuestions(pull)) {
+      if (decision.status === "withdrawn" || decision.acted !== undefined) continue;
+      if (!all && asksAboutHead(decision.posted.id, pull)) continue;
       this.act(`withdraw ${decision.posted.id}: ${reason}`);
       await inbox.store.withdraw(decision.posted.id, reason);
     }
@@ -1926,8 +2041,8 @@ export class TrackRun {
     await this.save();
   }
 
-  /** `question`: the merge question to record on the hold, only when the clerk can tell it is its own. */
-  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks, question?: string): Promise<void> {
+  /** `question`: the merge question to record on the hold, only when the clerk can tell it is its own. `since`: when a new hold began, if not now. */
+  private async askOwner(ticket: Ticket, pull: LinkedPull, decisionId: string | undefined, files: FileChecks, question?: string, since = this.now): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (ticket.status !== "held") {
@@ -1935,7 +2050,7 @@ export class TrackRun {
       if (!this.dry) {
         // Recorded before the label moves, and saved at once: a held ticket
         // the clerk forgot would look like the owner's hold and stay put.
-        this.state.heldForMerge[t.toLowerCase()] = { at: this.now, ...(question !== undefined ? { question } : {}) };
+        this.state.heldForMerge[t.toLowerCase()] = { at: since, ...(question !== undefined ? { question } : {}) };
         await this.save();
         // Kept if this fails: a label half moved still reads as held, and a
         // ticket still in review clears the record on the next run.
@@ -2325,6 +2440,18 @@ export function mergeEvidence(
   ];
   if (evidence.length > MAX_EVIDENCE) throw new Error(`merge question has ${evidence.length} facts; the inbox allows ${MAX_EVIDENCE}`);
   return evidence;
+}
+
+/** Whether GitHub's merge state lets the clerk merge this PR. */
+function isMergeable(pull: LinkedPull): boolean {
+  // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
+  return pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && pull.checks === "success" && pull.cancelledRunSetAside === true);
+}
+
+/** Whether a merge question's id is about this PR's current head: the base id, or one asked again under a suffix. */
+function asksAboutHead(id: string, pull: LinkedPull): boolean {
+  const current = mergeQuestionId(pull);
+  return id === current || id.startsWith(`${current}-`);
 }
 
 /** The base id of the clerk's merge question for one PR at one head. */
