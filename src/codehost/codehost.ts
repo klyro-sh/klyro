@@ -422,8 +422,9 @@ export interface CodeHost {
   /** Every artifact of that run whose name is exactly `name`, expired ones included. */
   ciArtifacts?(at: TicketRef, runId: number, name: string): Promise<CiArtifact[]>;
   /**
-   * An artifact's archive as the host serves it. Reading stops, with an
+   * An artifact's archive as the host serves it, in the pieces it came in: joining
+   * them would hold it in memory twice. Reading stops, with an
    * ArtifactDownloadError, once it is over `maxBytes` or `signal` aborts.
    */
-  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<Uint8Array>;
+  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]>;
 }

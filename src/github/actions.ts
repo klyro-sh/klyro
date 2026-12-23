@@ -156,8 +156,8 @@ async function archiveAddress(client: GitHubClient, at: TicketRef, artifactId: n
   return address;
 }
 
-/** The body's bytes; stops reading, and drops the connection, once there are more than `maxBytes`. */
-async function readUpTo(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<Uint8Array> {
+/** The body's bytes, in the pieces they came in; stops reading, and drops the connection, once there are more than `maxBytes`. */
+async function readUpTo(body: ReadableStream<Uint8Array>, maxBytes: number): Promise<readonly Uint8Array[]> {
   const reader = body.getReader();
   const chunks: Uint8Array[] = [];
   let length = 0;
@@ -168,7 +168,7 @@ async function readUpTo(body: ReadableStream<Uint8Array>, maxBytes: number): Pro
     } catch (error) {
       throw new ArtifactDownloadError(`the download broke off${networkCode(error)}`);
     }
-    if (next.done) return Buffer.concat(chunks, length);
+    if (next.done) return chunks;
     length += next.value.byteLength;
     if (length > maxBytes) {
       await reader.cancel().catch(() => undefined);
@@ -189,7 +189,7 @@ export async function downloadArtifact(
   at: TicketRef,
   artifactId: number,
   { maxBytes, signal }: { readonly maxBytes: number; readonly signal: AbortSignal },
-): Promise<Uint8Array> {
+): Promise<readonly Uint8Array[]> {
   const address = await archiveAddress(client, at, artifactId, signal);
   let response: Response;
   try {

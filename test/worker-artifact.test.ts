@@ -144,6 +144,20 @@ describe("klyro worker artifact", () => {
     expect(w.processes).toEqual([]);
   });
 
+  it("writes an archive that comes in several pieces whole and in order", async () => {
+    const pieces = [BYTES.subarray(0, 4), BYTES.subarray(4, 5), BYTES.subarray(5)];
+    const body = () =>
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (const piece of pieces) controller.enqueue(new Uint8Array(piece));
+          controller.close();
+        },
+      });
+    const w = await world({ serve: () => new Response(body()) });
+    expect(await w.artifact("42", "webshots")).toContain(`artifact-900.zip (${BYTES.length} bytes)`);
+    expect((await readFile(join(w.worktree, "artifact-900.zip"))).equals(BYTES)).toBe(true);
+  });
+
   it("sends the owner's token to GitHub's API only, and prints neither it nor the signed address", async () => {
     const w = await world();
     const out = await w.artifact("42", "webshots");

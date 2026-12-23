@@ -180,7 +180,7 @@ export class GitHubCodeHost implements CodeHost {
     return runArtifacts(this.client, at, runId, name);
   }
 
-  downloadCiArtifact(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<Uint8Array> {
+  downloadCiArtifact(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]> {
     return downloadArtifact(this.client, this.plainFetch ?? globalThis.fetch, at, artifactId, limits);
   }
 
