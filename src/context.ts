@@ -259,10 +259,11 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     });
   };
   const clock = deps.clock ?? systemClock;
-  const shipped = new ShippedReader({ client, cache: createReadCache(deps.paths.cacheDir, clock), clock, issueTtlMs: TRACK_TTL_MS });
+  const cache = createReadCache(deps.paths.cacheDir, clock);
+  const shipped = new ShippedReader({ client, cache, clock, issueTtlMs: TRACK_TTL_MS });
   return new WebViews({
     registry: trackRegistry(deps.paths),
-    cache: createReadCache(deps.paths.cacheDir, deps.clock ?? systemClock),
+    cache,
     tracks: () => {
       tracks ??= signIn(deps).then((client) => trackServiceFor(deps, client));
       // A failed sign-in is tried again on the next view.
