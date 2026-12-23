@@ -95,7 +95,6 @@ interface Kept<T> {
   readonly value: T;
 }
 
-/** Builds what the Now, Shipped and Settings views show. */
 /** The answer's fields that come from GitHub, named one by one so the reader's result can change without changing the API. */
 function githubFields({ change, review, checks, size, next, limited }: ShippedGitHub): Pick<ShippedDetails, "change" | "review" | "checks" | "size" | "next" | "limited"> {
   return {
@@ -108,6 +107,7 @@ function githubFields({ change, review, checks, size, next, limited }: ShippedGi
   };
 }
 
+/** Builds what the Now, Shipped and Settings views show. */
 export class WebViews {
   private readonly boards = new Map<string, Kept<TrackBoard>>();
   private health: Kept<readonly HealthCheck[]> | undefined;
