@@ -142,10 +142,14 @@ describe("navigationProblems", () => {
 
   it("passes a sidebar 208px wide and as high as the window, and names each rule one breaks", () => {
     at(1280);
+    document.documentElement.style.setProperty("--side-width", "208px");
     page("0,0,208,900", [{ box: "12,70,184,38" }, { box: HIDDEN, href: "/more" }], 2000);
     expect(broken()).toEqual([]);
     page("20,0,64,60", [{ box: "20,0,64,40", lines: 2 }, { box: "20,40,64,20", href: "/more" }], 2000);
     expect(broken()).toEqual(["link-lines", "header-width", "header-left", "header-height", "more-hidden"]);
+    document.documentElement.style.removeProperty("--side-width");
+    page("0,0,208,900", [{ box: "12,70,184,38" }], 2000);
+    expect(broken()).toEqual(["header-width"]);
   });
 
   it("passes a bar at the window's bottom below the view, and names each rule one breaks", () => {

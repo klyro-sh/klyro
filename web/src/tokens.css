@@ -72,6 +72,8 @@
 
   /* Size. */
   --control-height: 40px;
+  --side-width: 208px;
+  --side-link-height: 38px;
   /* Size: what a phone's own edges (the notch, the home bar) cover. */
   --safe-bottom: env(safe-area-inset-bottom, 0px);
   --safe-left: env(safe-area-inset-left, 0px);

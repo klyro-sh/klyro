@@ -100,6 +100,8 @@ describe("design tokens", async () => {
     "--radius-lg": "14px",
     "--radius-full": "999px",
     "--control-height": "40px",
+    "--side-width": "208px",
+    "--side-link-height": "38px",
     "--safe-bottom": "env(safe-area-inset-bottom, 0px)",
     "--safe-left": "env(safe-area-inset-left, 0px)",
     "--safe-right": "env(safe-area-inset-right, 0px)",
@@ -544,7 +546,7 @@ describe("the navigation", async () => {
     expect(bar[2]).toContain("var(--safe-bottom)");
     const sidebar = declsFor(wide, ".side");
     expect(sides(sidebar.padding)[3]).toContain("var(--safe-left)");
-    expect(sidebar.width).toBe("calc(208px + var(--safe-left))");
+    expect(sidebar.width).toBe("calc(var(--side-width) + var(--safe-left))");
     expect(sides(declsFor(wide, ".app > main").padding)[1]).toContain("var(--safe-right)");
     // On a phone the view keeps its right inset and adds the left one.
     const view = declsFor(phone, ".app > main");

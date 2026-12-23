@@ -200,7 +200,9 @@ export function navigationProblems(): Problem[] {
   }
 
   if (innerWidth > 720) {
-    if (off(box.width, 208)) add("header", "header-width", `${box.width}px, not 208px`);
+    // No token counts as 0, which no header that shows is.
+    const side = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--side-width")) || 0;
+    if (off(box.width, side)) add("header", "header-width", `${box.width}px, not --side-width (${side}px)`);
     if (off(box.left, 0)) add("header", "header-left", `left edge at ${box.left}px`);
     if (off(box.top, 0) || off(box.height, innerHeight)) add("header", "header-height", `${box.height}px from ${box.top}px, in a window of ${innerHeight}px`);
     if (links.length === 0) add("nav", "link-lines", "no link shows");

@@ -305,6 +305,15 @@
   height: var(--control-height);
 }
 
+.sample--side-width {
+  width: var(--side-width);
+  max-width: 100%;
+}
+
+.sample--side-link-height {
+  height: var(--side-link-height);
+}
+
 .sample--safe-bottom {
   height: var(--safe-bottom);
 }
