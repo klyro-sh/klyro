@@ -33,7 +33,7 @@ describe("linkTarget", () => {
   });
 
   it("opens a page of this app in this tab, and another https site in a new one", () => {
-    expect(linkTarget("/now")).toEqual({ open: "app", href: "/now" });
+    expect(linkTarget("/board")).toEqual({ open: "app", href: "/board" });
     for (const href of ["https://example.com/x", "HTTPS://example.com/x", "https://example.com/@user"]) expect(linkTarget(href)).toEqual({ open: "tab", href });
   });
 });
@@ -52,9 +52,9 @@ describe("LinkRow", () => {
   });
 
   it("opens a page of this app in this tab", () => {
-    render(<LinkRow label="Now" value="3 need you" to="/now" className="extra" />);
+    render(<LinkRow label="Now" value="3 need you" to="/board" className="extra" />);
     const link = screen.getByRole("link", { name: "Now 3 need you" });
-    expect(link.getAttribute("href")).toBe("/now");
+    expect(link.getAttribute("href")).toBe("/board");
     expect(link.hasAttribute("target")).toBe(false);
     expect(link.hasAttribute("rel")).toBe(false);
     expect(link.className).toBe("k-link-row extra");
@@ -69,7 +69,7 @@ describe("LinkRow", () => {
   });
 
   it("shows a label alone", () => {
-    render(<LinkRow label="Health" to="/health" />);
+    render(<LinkRow label="Health" to="/system?tab=health" />);
     expect(screen.getByRole("link", { name: "Health" }).querySelector(".k-link-row-value")).toBeNull();
   });
 
@@ -77,20 +77,20 @@ describe("LinkRow", () => {
     const forced = { href: "javascript:alert(1)", target: "evil", rel: "opener" } as object;
     render(
       <>
-        <LinkRow label="App" to="/now" {...forced} />
+        <LinkRow label="App" to="/board" {...forced} />
         <LinkRow label="Site" to="https://example.com/x" {...forced} />
         <LinkRow label="Unsafe" to="/api/x" {...forced} />
       </>,
     );
     const [app, site, ...more] = screen.getAllByRole("link");
     expect(more).toEqual([]);
-    expect([app?.getAttribute("href"), app?.hasAttribute("target"), app?.hasAttribute("rel")]).toEqual(["/now", false, false]);
+    expect([app?.getAttribute("href"), app?.hasAttribute("target"), app?.hasAttribute("rel")]).toEqual(["/board", false, false]);
     expect([site?.getAttribute("href"), site?.getAttribute("target"), site?.getAttribute("rel")]).toEqual(["https://example.com/x", "_blank", "noopener noreferrer"]);
   });
 
   it("passes native attributes to the link", () => {
     const onClick = vi.fn((e: { preventDefault: () => void }) => e.preventDefault());
-    render(<LinkRow label="Now" to="/now" aria-current="page" onClick={onClick} />);
+    render(<LinkRow label="Now" to="/board" aria-current="page" onClick={onClick} />);
     const link = screen.getByRole("link", { name: "Now" });
     expect(link.getAttribute("aria-current")).toBe("page");
     fireEvent.click(link);
@@ -101,7 +101,7 @@ describe("LinkRow", () => {
     const xss = "<b onclick=alert(1)>x</b>";
     const { container } = render(
       <>
-        <LinkRow label={xss} value={xss} to="/now" />
+        <LinkRow label={xss} value={xss} to="/board" />
         <LinkRow label={xss} to="" />
       </>,
     );

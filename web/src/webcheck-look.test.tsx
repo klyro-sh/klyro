@@ -48,7 +48,7 @@ describe("controlHeights", () => {
     const box = 'data-box="0,0,50,20"';
     layOut(
       [
-        `<a class="k-link-row" href="/now" ${box}>Now</a><a href="/now" ${box}>a plain link</a><div class="k-link-unsafe" ${box}>PR</div>`,
+        `<a class="k-link-row" href="/board" ${box}>Now</a><a href="/board" ${box}>a plain link</a><div class="k-link-unsafe" ${box}>PR</div>`,
         `<button class="k-button k-button-text k-button-sm" ${box}>b</button><button class="k-button k-button-text-danger k-button-sm" ${box}>c</button>`,
       ].join(""),
     );
