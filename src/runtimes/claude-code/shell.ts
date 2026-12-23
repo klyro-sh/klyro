@@ -7,13 +7,14 @@ import type { Env } from "../../paths.js";
  *
  * - No aliases: the snapshot carries the owner's own, so `ls` may be another
  *   program, and a short alias hides what a command does from the guard, which
- *   reads the command as written.
+ *   reads the command as written. zsh keeps its suffix aliases (`alias -s`)
+ *   apart, so they go in a line of their own, which fails harmlessly in bash.
  * - stdin is /dev/null: a command in the background gets an open socket, so
  *   one that reads stdin (`eza` with no path, a bare `cat`) never ends, and
  *   the session waits for it without a sign. A pipe, a redirect or a heredoc
  *   in the command still gives that command its input.
  */
-export const SHELL_PREAMBLE = "unalias -a 2>/dev/null || true\nexec </dev/null\n";
+export const SHELL_PREAMBLE = "unalias -a 2>/dev/null || true\nunalias -as 2>/dev/null || true\nexec </dev/null\n";
 
 /**
  * Adds SHELL_PREAMBLE to the file Claude Code gives a SessionStart hook in

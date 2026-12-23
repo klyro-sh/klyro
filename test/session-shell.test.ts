@@ -45,11 +45,26 @@ describe("a session's shell", () => {
   });
 
   // What Claude Code does: aliases from the snapshot, then this file, then the command through eval.
-  it("drops the owner's aliases and ends a command that reads stdin, while a pipe still feeds one", () => {
-    const script = `shopt -s expand_aliases\nalias ls='echo aliased'\n${SHELL_PREAMBLE}eval 'type ls; cat; echo piped | cat; echo end'`;
-    const ran = spawnSync("bash", ["--norc", "-c", script], { input: "from the open stdin\n", encoding: "utf8", timeout: 10_000 });
-    expect(ran.status).toBe(0);
-    expect(ran.stdout).not.toContain("alias");
-    expect(ran.stdout.split("\n").slice(1)).toEqual(["piped", "end", ""]);
-  });
+  // zsh, the usual shell on macOS, is not on every Linux machine; a Mac, and CI's macOS job on main, run it.
+  const shells = [
+    { shell: "bash", args: ["--norc", "-c"], aliases: "shopt -s expand_aliases\nalias ls='echo aliased'\n" },
+    { shell: "zsh", args: ["-f", "-c"], aliases: "alias ls='echo aliased'\nalias -g G='aliased'\nalias -s md='echo aliased'\n" },
+  ];
+  for (const { shell, args, aliases } of shells) {
+    const missing = spawnSync(shell, ["-c", ":"]).error !== undefined;
+    it.skipIf(missing)(`drops the owner's aliases and ends a command that reads stdin, while a pipe still feeds one, in ${shell}`, () => {
+      const run = (preamble: string) =>
+        spawnSync(shell, [...args, `${aliases}${preamble}eval 'ls /dev/null; echo G; ./no-such.md; cat; echo piped | cat; echo end'`], {
+          input: "from the open stdin\n",
+          encoding: "utf8",
+          timeout: 10_000,
+        });
+      // Without the preamble both show, so the check below can fail.
+      expect(run("").stdout).toContain("aliased");
+      expect(run("").stdout).toContain("from the open stdin");
+      const ran = run(SHELL_PREAMBLE);
+      expect(ran.status).toBe(0);
+      expect(ran.stdout.split("\n")).toEqual(["/dev/null", "G", "piped", "end", ""]);
+    });
+  }
 });
