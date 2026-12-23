@@ -249,7 +249,7 @@ describe("over Tailscale with remote.full", () => {
           paused: false,
           requireSignature: false,
           fresh: true,
-          columns: { ...empty, ready: [{ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false }] },
+          columns: { ...empty, ready: [{ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, urgent: false }] },
         },
       ],
       sessions: [],
@@ -1472,7 +1472,7 @@ describe("Now", () => {
           paused: false,
           requireSignature: true,
           fresh: true,
-          columns: { ...empty, working: [{ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false }] },
+          columns: { ...empty, working: [{ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, urgent: false }] },
         },
       ],
       sessions: [],
@@ -1513,7 +1513,7 @@ describe("Now", () => {
     at("/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const reason = "<img src=x onerror=alert(1)>";
-    const held = [{ ref: "o/r#4", title: "T4", url: "https://github.com/o/r/issues/4", askBeforeMerge: false, blocked: false, heldReason: reason }];
+    const held = [{ ref: "o/r#4", title: "T4", url: "https://github.com/o/r/issues/4", askBeforeMerge: false, blocked: false, urgent: false, heldReason: reason }];
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
       needsYou: [],
@@ -1535,6 +1535,7 @@ describe("Now", () => {
       url: `https://github.com/o/r/issues/${n}`,
       askBeforeMerge: false,
       blocked: false,
+      urgent: false,
       ...extra,
     });
     const review = [card(10), card(11), card(12), card(13), card(14, { askBeforeMerge: true }), card(15, { blocked: true }), card(16, { problem: "checks failed" })];
@@ -1583,6 +1584,7 @@ describe("Now", () => {
       url: `https://github.com/o/r/issues/${n}`,
       askBeforeMerge: false,
       blocked: false,
+      urgent: false,
       ...(activity !== undefined ? { activity } : {}),
     });
     const working = [card(2, { state: "working", since: ago(1) }), card(3, { state: "waiting-permission", since: ago(12) }), card(4, { state: "waiting-manager", since: ago(5), detail: "Which cache?" })];
@@ -1613,6 +1615,7 @@ describe("Now", () => {
       url: `https://github.com/o/r/issues/${n}`,
       askBeforeMerge: false,
       blocked: false,
+      urgent: false,
       ...extra,
     });
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
@@ -2226,6 +2229,7 @@ describe("Related bar", () => {
           url: "https://github.com/o/r/issues/2",
           askBeforeMerge: false,
           blocked: false,
+          urgent: false,
           related: [
             { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
             { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
@@ -2315,7 +2319,7 @@ describe("Related bar", () => {
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
       needsYou: [{ kind: "session", text: "w-2 waits", related: hostile }],
-      tracks: [board({ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, related: hostile })],
+      tracks: [board({ ref: "o/r#2", title: "Parser", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, urgent: false, related: hostile })],
       sessions: [row("w-2", "worker", hostile)],
       health: [],
     } satisfies NowView;

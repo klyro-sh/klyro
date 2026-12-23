@@ -48,6 +48,7 @@ function card(ref: string, title: string, url: string): TicketCard {
     url,
     askBeforeMerge: false,
     blocked: false,
+    urgent: false,
     activity: { state: "working", since: EARLIER },
     related: [
       { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
@@ -62,6 +63,9 @@ const column = (n: number): readonly TicketCard[] => [
   card(LONG_REF, LONG_TITLE, LONG_URL),
   card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
 ];
+
+/** The one card the owner put ahead of the others. */
+const prioritized: TicketCard = { ...card("klyro-sh/klyro#208", "Start this one first", "https://github.com/klyro-sh/klyro/issues/208"), urgent: true };
 
 /** A card with two flags side by side (blocked, asks before merge), for webcheck's flag-gap. */
 const flagged: TicketCard = {
@@ -155,7 +159,7 @@ export const now = {
       requireSignature: true,
       fresh: true,
       fetchedAt: AT,
-      columns: { new: [...column(201), flagged], ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+      columns: { new: [...column(201), flagged], ready: [...column(202), prioritized], working: column(203), review: column(204), held: column(205), done: column(206) },
     },
     {
       ref: LONG_REF,

@@ -119,7 +119,7 @@ On a Linear track, add the "blocked by" relation in Linear instead.
 
 ## Never
 
-- Merge, approve, enable auto-merge, answer a decision, or run `klyro ticket approve-merge`: approvals and answers are the owner's.
+- Merge, approve, enable auto-merge, answer a decision, or run `klyro ticket approve-merge` or `klyro ticket priority`: approvals, answers and priorities are the owner's.
 - Write or push product code.
 - Start workers unasked; the runner does that.
 - Poll, sleep, or keep more than one event watcher.

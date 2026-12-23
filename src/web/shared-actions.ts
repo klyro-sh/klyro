@@ -43,6 +43,7 @@ export type ActionRequest =
   | { readonly kind: "session-peek"; readonly session: string; readonly lines: number }
   | { readonly kind: "ticket-status"; readonly issue: string; readonly status: string }
   | { readonly kind: "approve-merge"; readonly issue: string }
+  | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -118,6 +119,8 @@ export function actionCommand(request: ActionRequest): string {
         return ["ticket", "status", request.issue, request.status];
       case "approve-merge":
         return ["ticket", "approve-merge", request.issue];
+      case "ticket-priority":
+        return ["ticket", "priority", request.issue, request.on ? "on" : "off"];
       case "decision-withdraw":
         return ["decision", "withdraw", request.id, "--reason", request.reason];
       case "runner":

@@ -11,6 +11,7 @@ import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { Manager } from "./now/Manager";
+import { prioritizedFirst, PriorityFlag } from "./now/priority";
 import { TicketMenu } from "./now/TicketMenu";
 import "./now/now.css";
 import { SessionTable } from "./Sessions";
@@ -35,10 +36,11 @@ function needsLook(card: TicketCard): number {
   return 4;
 }
 
+/** The cards a column shows. Where it shows only some, the prioritized ones come first. */
 function shownCards(status: string, cards: readonly TicketCard[]): readonly TicketCard[] {
-  if (status === "done") return cards.slice(-DONE_SHOWN).reverse();
+  if (status === "done") return prioritizedFirst([...cards].reverse()).slice(0, DONE_SHOWN);
   if (!CAPPED.has(status)) return cards;
-  return [...cards].sort((a, b) => needsLook(a) - needsLook(b)).slice(0, ACTIVE_SHOWN);
+  return prioritizedFirst([...cards].sort((a, b) => needsLook(a) - needsLook(b))).slice(0, ACTIVE_SHOWN);
 }
 
 export function Now() {
@@ -238,8 +240,9 @@ function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly
                 <div key={c.ref} className="now-ticket">
                   <a className="now-ticket-link" href={c.url} target="_blank" rel="noreferrer">
                     <span className="now-ticket-ref">{c.ref.replace(/^.*#/, "#")}</span> {c.title}
-                    {(c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
+                    {(c.urgent || c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
                       <span className="now-ticket-flags">
+                        <PriorityFlag card={c} />
                         {c.activity !== undefined && <Flag tone={stuck(c) ? "warn" : "accent"}>{activityText(c.activity, now)}</Flag>}
                         {c.blocked && <Flag tone="accent">blocked</Flag>}
                         {c.askBeforeMerge && <Flag tone="accent">asks before merge</Flag>}

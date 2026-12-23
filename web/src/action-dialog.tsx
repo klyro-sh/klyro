@@ -30,7 +30,7 @@ export interface ActionSpec {
 }
 
 interface Host {
-  /** The page is the Tailscale origin: `runAction` signs `track-pause` and `away` with a remote passkey. */
+  /** The page is the Tailscale origin: `runAction` signs `track-pause`, `ticket-priority` and `away` with a remote passkey. */
   readonly remote: boolean;
   /** Served over Tailscale with `remote.full` on: the owner's actions show there too. */
   readonly full: boolean;
