@@ -269,7 +269,10 @@ function agentsProblem(input: CatalogInput): string | undefined {
     for (const id of ids) {
       const { models, acceptsOtherModels } = input.runtimeOf(id).catalog;
       if (bound !== null && acceptsOtherModels) continue;
-      if (!models.includes(value)) return `sessions.agents.${name}: ${JSON.stringify(value)} is not a model of runtime ${id} (${models.join(", ")})`;
+      if (models.includes(value)) continue;
+      // Unbinding a helper leaves it the model of the runtime it was bound to.
+      const fix = bound === null && READ_ONLY_HELPERS.some((helper) => helper === name) ? `. To unbind this helper, first run \`klyro role set ${name} model default\`` : "";
+      return `sessions.agents.${name}: ${JSON.stringify(value)} is not a model of runtime ${id} (${models.join(", ")})${fix}`;
     }
   }
   return undefined;

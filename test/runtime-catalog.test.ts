@@ -159,7 +159,7 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
     const agents = { "klyro-code-reviewer": "gpt-5.5" };
     const bound = { "klyro-code-reviewer": "cx" };
     expect(problem({ agentRuntimes: bound, agents }, runtimeOf)).toBeUndefined();
-    expect(problem({ agents }, runtimeOf)).toBe('sessions.agents.klyro-code-reviewer: "gpt-5.5" is not a model of runtime claude-code (haiku, sonnet, opus, fable)');
+    expect(problem({ agents }, runtimeOf)).toBe('sessions.agents.klyro-code-reviewer: "gpt-5.5" is not a model of runtime claude-code (haiku, sonnet, opus, fable). To unbind this helper, first run `klyro role set klyro-code-reviewer model default`');
     expect(helperAgentChoices(input({ agentRuntimes: bound }, runtimeOf), "klyro-code-reviewer")).toMatchObject({ runtime: "cx", models: [], acceptsOtherModels: true });
     // claude-code takes other models for a role, and none for a helper that is not bound.
     expect(helperAgentChoices(input({}, runtimeOf), "klyro-code-reviewer").acceptsOtherModels).toBe(false);
