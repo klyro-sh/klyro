@@ -1,6 +1,6 @@
 /** The one rule for which reviews approve a change (src/codehost/verdicts.ts), one case per condition. */
 import { describe, expect, it } from "vitest";
-import { approvesHead, countedVerdicts, readDecision, reviewsAllowMerge, type Verdict } from "../src/codehost/verdicts.js";
+import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge, type Verdict } from "../src/codehost/verdicts.js";
 
 const HEAD = "a".repeat(40);
 const OTHER = "b".repeat(40);
@@ -8,6 +8,17 @@ const verdict = (state: string, oid: string | null = HEAD, login: string | null 
   state,
   author: login === null ? null : { login },
   commit: oid === null ? null : { oid },
+});
+
+describe("neverCounts", () => {
+  it.each<[string, Verdict, string, string | undefined]>([
+    ["a deleted account", verdict("APPROVED", HEAD, null), "owner", "deleted-account"],
+    ["a deleted account on a change whose author is not known", verdict("APPROVED", HEAD, null), "", "deleted-account"],
+    ["the change's author, whatever the case", verdict("APPROVED", HEAD, "OWNER"), "Owner", "change-author"],
+    ["anyone else", verdict("APPROVED"), "owner", undefined],
+  ])("gives the reason for %s", (_, review, author, reason) => {
+    expect(neverCounts(review, author)).toBe(reason);
+  });
 });
 
 describe("countedVerdicts", () => {

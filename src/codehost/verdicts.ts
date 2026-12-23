@@ -16,13 +16,19 @@ export interface Verdict {
   readonly commit: { readonly oid: string } | null;
 }
 
+/** Why a verdict never counts, whatever its reviewer's access; undefined when it counts with write access. */
+export function neverCounts(verdict: Verdict, changeAuthor: string): "deleted-account" | "change-author" | undefined {
+  if (verdict.author === null) return "deleted-account";
+  return verdict.author.login.toLowerCase() === changeAuthor.toLowerCase() ? "change-author" : undefined;
+}
+
 /**
  * The verdicts that count, with all their fields: `writers` holds the newest
  * verdict of each reviewer with write access, and the change's author and a
  * deleted account never count.
  */
 export function countedVerdicts<T extends Verdict>(writers: ReadonlyArray<T | null>, changeAuthor: string): T[] {
-  return writers.filter((v): v is T => v !== null && v.author !== null && v.author.login.toLowerCase() !== changeAuthor.toLowerCase());
+  return writers.filter((v): v is T => v !== null && neverCounts(v, changeAuthor) === undefined);
 }
 
 /** Whether the counted verdicts approve the head: one approves that commit, and none asks for changes, on any commit. */

@@ -8,7 +8,7 @@ import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from ".
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
-import { approvesHead, countedVerdicts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
+import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -927,11 +927,9 @@ export async function readChangeVerdicts(client: GitHubClient, pr: ChangeRef): P
   const writersCut = writers.pageInfo.hasNextPage;
   const writerIds = new Set(writers.nodes.map((r) => r.id));
   const all = [...new Map([...writers.nodes, ...everybody.nodes].map((r) => [r.id, r])).values()];
-  // Those that count, or would with write access.
-  const eligible = new Set(countedVerdicts(all, author).map((r) => r.id));
   const standing = (r: (typeof all)[number]): ReviewerVerdict["standing"] => {
-    if (r.author === null) return "deleted-account";
-    if (!eligible.has(r.id)) return "change-author";
+    const never = neverCounts(r, author);
+    if (never !== undefined) return never;
     if (writerIds.has(r.id)) return "counts";
     return writersCut ? "access-not-known" : "no-write-access";
   };
