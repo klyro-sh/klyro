@@ -391,8 +391,8 @@ export const MAIN_FAILURE_TITLE = "CI failed on main";
 /** The login gh reports for an issue the workflow's own token opened. */
 const ACTIONS_AUTHOR = "app/github-actions";
 
-/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#14. */
-const MAIN_FAILURE_TRACK = 14;
+/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#576. */
+const MAIN_FAILURE_TRACK = 576;
 
 /** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
 const MACOS_CHECK = "Full check (macos-latest)";
@@ -402,8 +402,43 @@ const runJobsSchema = z.object({
   jobs: z.array(z.object({ name: z.string(), conclusion: z.string().nullable(), runner_name: z.string().nullable(), html_url: z.string() })),
 });
 
+/** The field of GitHub's "get an issue" the report reads: the id "add sub-issue" takes, which is not the issue's number. */
+const issueIdSchema = z.object({ id: z.number().int().positive() });
+
 /** What the issue says about a job, by its conclusion. */
 const FAILURE_WORDS: Record<string, string> = { failure: "failed", timed_out: "timed out" };
+
+/** The number of the issue `gh issue create` made, from the address it prints; undefined unless that is an issue of `repo`. */
+function createdIssueNumber(repo: string, stdout: string): string | undefined {
+  const address = `https://github.com/${repo}/issues/`;
+  const numbers = stdout
+    .split(/\s+/)
+    .filter((word) => word.startsWith(address))
+    .map((word) => word.slice(address.length));
+  return numbers.find((number) => /^[1-9]\d*$/.test(number));
+}
+
+/**
+ * Adds the issue just filed to the track. GitHub can refuse (a parent takes at
+ * most 100 sub-issues), and the issue matters more than its track, so any
+ * failure only warns. The warning is a command to the Actions runner, so it
+ * holds nothing from gh's error or output but the issue's number.
+ */
+async function addToFailureTrack(repo: string, created: string): Promise<void> {
+  const number = createdIssueNumber(repo, created);
+  const track = `klyro-sh/klyro#${MAIN_FAILURE_TRACK}`;
+  if (number === undefined) {
+    console.log(`::warning::The issue was filed but not added to ${track}: its number could not be read. Add it to a track by hand.`);
+    return;
+  }
+  try {
+    const read = await GhTasks.api(`repos/${repo}/issues/${number}`);
+    const { id } = issueIdSchema.parse(JSON.parse(read.stdout));
+    await GhTasks.api(`repos/${repo}/issues/${MAIN_FAILURE_TRACK}/sub_issues`, (s) => s.method("POST").field("sub_issue_id", String(id)));
+  } catch {
+    console.log(`::warning::Issue #${number} was filed but could not be added to ${track}. Add it to a track by hand.`);
+  }
+}
 
 /**
  * The `reportMainFailure` target's body: reads the jobs of the CI run it is
@@ -453,14 +488,15 @@ export async function reportMainFailure(env: (name: string) => string | undefine
     () => ["klyro:urgent"],
     () => [],
   );
-  await GhTasks.issueCreate((s) =>
+  // Not with --parent: gh creates the issue first, and a refused parent then fails the call without its address, so a retry would file it twice.
+  const created = await GhTasks.issueCreate((s) =>
     s
       .repo(repo)
       .title(`${MAIN_FAILURE_TITLE}: ${failed.map((job) => job.name).join(", ")}`)
       .label("klyro:new", ...urgent)
-      .parent(MAIN_FAILURE_TRACK)
       .body(body),
   );
+  await addToFailureTrack(repo, created.stdout);
 }
 
 /**
