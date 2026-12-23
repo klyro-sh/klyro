@@ -566,7 +566,7 @@ const CONFIG_HELP: SettingsHelp = {
     when: "Set it so the triage's fixes follow the same pipeline and switches as your other work.",
     default: "null: the triage opens its own PRs or issues.",
     risk: "high",
-    confirm: { text: "With prs, the triage files its fixes as tickets on the saved track where Klyro can file them there, and sends them as PRs where it cannot or when none is set; with issues, it opens issues whatever the track is. Change it?" },
+    confirm: { text: "With prs, the triage files its fixes as tickets on the saved track where it can. Otherwise, or with no track set, it sends them as PRs. With issues, it opens issues, whatever the track is. Change it?" },
     takesEffect: "now",
     source: "src/commands/extras.ts",
     related: ["selfImprovement.fixes", "selfImprovement.repo"],
