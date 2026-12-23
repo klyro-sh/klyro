@@ -1,13 +1,15 @@
-import { useEffect, useState } from "react";
+import { type ReactNode, useEffect, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { movedPage } from "../../../src/web/pages";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { ago, api, read } from "../api";
-import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
+import { Badge, type BadgeTone, Banner, Button, Card, ErrorState, LoadingState } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
+import { checkPlace, HEALTH_GROUPS } from "./health-groups";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
+import "./health.css";
 
 /** Actions that ask once more: they stop things. */
 const CONFIRM: Partial<Record<HealthAction, string>> = {
@@ -18,7 +20,7 @@ const CONFIRM: Partial<Record<HealthAction, string>> = {
   "janitor-run": "Clean up now? Worktrees, finished branches, session files and Docker resources nothing needs are removed; work not on GitHub is kept and listed.",
 };
 
-/** The maintenance buttons, always shown, in this order. */
+/** The maintenance actions, always shown, in this order. */
 const MAINTENANCE: readonly HealthAction[] = ["install", "janitor-dry-run", "janitor-run", "janitor-status", "snapshot", "triage", "triage-resume", "scorecard", "uninstall"];
 
 export function Health() {
@@ -26,7 +28,7 @@ export function Health() {
   const polled = usePoll(() => read<HealthView>("/api/health"), 60_000, { on: [], always: true });
   const [view, setView] = useState<HealthView>();
   const [result, setResult] = useState<ActionResult>();
-  const [busy, setBusy] = useState<HealthAction | "refresh" | "setting">();
+  const [busy, setBusy] = useState<Busy>();
   const [jobs, setJobs] = useState<JobsRun>();
   const { remote } = useActions();
   useEffect(() => setView(polled.data), [polled.data]);
@@ -91,15 +93,15 @@ export function Health() {
     }
   };
 
-  const problems = view?.checks.filter((c) => c.status !== "ok").length ?? 0;
+  const does: Does = { busy, run, set };
   return (
     <section className="view">
       <div className="view-head">
-        <h2>Health</h2>
-        <div className="head-tools">
+        <h2>{view === undefined ? "Health" : resultOf(view.checks)}</h2>
+        <div className="head-tools health-tools">
           {view !== undefined && <span className="muted">Checked {ago(view.at)}</span>}
           <Button variant="secondary" disabled={busy !== undefined} onClick={() => void recheck()}>
-            {busy === "refresh" ? "Checking…" : "Re-run checks"}
+            {busy === "refresh" ? "Checking…" : "Check again"}
           </Button>
         </div>
       </div>
@@ -110,32 +112,21 @@ export function Health() {
       {polled.error !== undefined && view === undefined && <ErrorState message={`Could not load: ${polled.error}`} />}
       {view === undefined && polled.error === undefined && <LoadingState label="Running the checks…" />}
       {view !== undefined && (
-        <section aria-labelledby="checks">
-          <h2 id="checks">Checks {problems > 0 && <Badge tone="bad">{`${problems} need a look`}</Badge>}</h2>
-          <Checks checks={view.checks} busy={busy !== undefined} run={run} set={set} />
-        </section>
+        <>
+          <NeedsOwner checks={view.checks} {...does} />
+          <Passing checks={view.checks.filter((c) => c.status === "ok")} {...does} />
+          <Fixes fixes={view.fixes} />
+        </>
       )}
-      {view !== undefined && <Fixes fixes={view.fixes} />}
       <section aria-labelledby="maintenance">
-        <h2 id="maintenance">Maintenance</h2>
-        <Table
-          caption="Maintenance commands"
-          captionHidden
-          rows={MAINTENANCE}
-          rowKey={(action) => action}
-          columns={[
-            {
-              key: "action",
-              header: "Action",
-              render: (action) => (
-                <Button variant={action === "uninstall" ? "secondary" : "primary"} disabled={busy !== undefined} onClick={() => void run(action)}>
-                  {busy === action ? "Running…" : HEALTH_LABELS[action]}
-                </Button>
-              ),
-            },
-            { key: "command", header: "Command", render: (action) => <code className="command">{HEALTH_COMMANDS[action]}</code> },
-          ]}
-        />
+        <h3 id="maintenance">Maintenance</h3>
+        <ul className="health-list">
+          {MAINTENANCE.map((action) => (
+            <li key={action}>
+              <Maintenance action={action} {...does} />
+            </li>
+          ))}
+        </ul>
         {jobs !== undefined && (
           <Card>
             <details open={following}>
@@ -146,12 +137,19 @@ export function Health() {
             </details>
           </Card>
         )}
-        <p className="muted small">
-          Updates are on the <a href="/system?tab=updates">Updates</a> page.
-        </p>
       </section>
     </section>
   );
+}
+
+/** The checks' result as the page's heading. A failure is the news, so warnings are counted only without one. */
+function resultOf(checks: readonly HealthCheck[]): string {
+  const count = (status: HealthCheck["status"]) => checks.filter((c) => c.status === status).length;
+  const [fail, warn, pass] = [count("fail"), count("warn"), count("ok")];
+  if (fail > 0) return `${fail === 1 ? "One check fails" : `${fail} checks fail`}, ${pass} pass`;
+  if (warn > 0) return `No check fails, ${warn === 1 ? "one needs" : `${warn} need`} a look`;
+  if (pass === 0) return "No checks ran";
+  return pass === 1 ? "The one check passes" : `All ${pass} checks pass`;
 }
 
 type SettingFix = Extract<CheckFix, { kind: "setting" }>;
@@ -164,8 +162,11 @@ async function addedTo(key: string, added: string): Promise<string> {
   return JSON.stringify([...current, ...(JSON.parse(added) as string[]).filter((item) => !have.has(item.toLowerCase()))]);
 }
 
+type Busy = HealthAction | "refresh" | "setting";
+
 interface Does {
-  readonly busy: boolean;
+  /** What runs now; every other action and setting fix waits for it. */
+  readonly busy: Busy | undefined;
   readonly run: (action: HealthAction) => Promise<void>;
   readonly set: (fix: SettingFix) => Promise<void>;
 }
@@ -174,7 +175,7 @@ interface Does {
 function Fixes({ fixes }: { fixes: readonly StallFixRow[] }) {
   return (
     <section aria-labelledby="fixes">
-      <h2 id="fixes">Automatic fixes</h2>
+      <h3 id="fixes">Automatic fixes</h3>
       {fixes.length === 0 ? (
         <p className="muted">No automatic fixes yet.</p>
       ) : (
@@ -192,33 +193,117 @@ function Fixes({ fixes }: { fixes: readonly StallFixRow[] }) {
   );
 }
 
-const STATUS_TONE: Record<HealthCheck["status"], BadgeTone> = { ok: "good", warn: "warn", fail: "bad" };
-
-/** Every check, with its status as a text badge and its fixes beside the detail. */
-function Checks({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) {
+/** The checks that fail, then those that warn, each in the server's order and open. */
+function NeedsOwner({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) {
+  const needs = [...checks.filter((c) => c.status === "fail"), ...checks.filter((c) => c.status === "warn")];
+  if (needs.length === 0) return null;
   return (
-    <Table
-      caption="Every check"
-      captionHidden
-      rows={checks}
-      rowKey={(check) => check.name}
-      columns={[
-        { key: "status", header: "Status", render: (check) => <Badge tone={STATUS_TONE[check.status]}>{check.status}</Badge> },
-        { key: "check", header: "Check", render: (check) => check.name },
-        {
-          key: "detail",
-          header: "Detail",
-          render: (check) => (
-            <>
-              <span>{check.detail}</span>
-              {(check.fixes ?? []).map((fix, i) => (
-                <Fix key={i} fix={fix} {...does} />
+    <ul className="health-list health-needs" aria-label="What needs you">
+      {needs.map((check) => (
+        <li key={check.name}>
+          <Check check={check} {...does} />
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The checks that pass, by group, each group closed until the owner opens it. */
+function Passing({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) {
+  if (checks.length === 0) return null;
+  return (
+    <section aria-labelledby="passing">
+      <h3 id="passing">Passing</h3>
+      {HEALTH_GROUPS.map((group) => {
+        const own = checks.filter((c) => checkPlace(c.name).group === group);
+        if (own.length === 0) return null;
+        return (
+          <details key={group} className="health-group">
+            <summary>
+              <span className="health-group-name">{group}</span>
+              <span className="health-group-labels">{own.map((c) => checkPlace(c.name).label).join(", ")}</span>
+              <span className="health-group-count">{own.length} pass</span>
+            </summary>
+            <ul className="health-list">
+              {own.map((check) => (
+                <li key={check.name}>
+                  <Check check={check} {...does} />
+                </li>
               ))}
-            </>
-          ),
-        },
-      ]}
-    />
+            </ul>
+          </details>
+        );
+      })}
+    </section>
+  );
+}
+
+/** One check: a banner when it fails, else a row; then its name, its status and its fixes. */
+function Check({ check, ...does }: Does & { check: HealthCheck }) {
+  const staysOnMac = useStaysOnMac();
+  const { label } = checkPlace(check.name);
+  const fixes = check.fixes ?? [];
+  const primary = fixes.find((fix): fix is ButtonFix => fix.kind === "action" || (fix.kind === "setting" && !staysOnMac(fix.key)));
+  const button = primary !== undefined && <FixButton fix={primary} {...does} />;
+  // A passing check stands under its section's h3.
+  const Title = check.status === "ok" ? "h4" : "h3";
+  return (
+    <>
+      {check.status === "fail" ? (
+        <Banner title={label} level={3} action={button}>
+          {check.detail}
+        </Banner>
+      ) : (
+        <Row button={button}>
+          <Title>{label}</Title>
+          <p>{check.detail}</p>
+        </Row>
+      )}
+      <div className="health-meta">
+        <code>{check.name}</code>
+        {check.status !== "ok" && <Badge tone={STATUS_TONE[check.status]}>{check.status}</Badge>}
+      </div>
+      {primary !== undefined && (
+        <span className="pending">
+          <FixCommand fix={primary} />
+        </span>
+      )}
+      {fixes.map((fix, i) => fix !== primary && <Fix key={i} fix={fix} {...does} />)}
+    </>
+  );
+}
+
+const STATUS_TONE: Record<Exclude<HealthCheck["status"], "ok">, BadgeTone> = { warn: "warn", fail: "bad" };
+
+/** Text with a button beside it, or under it on a phone. */
+function Row({ button, children }: { button: ReactNode; children: ReactNode }) {
+  return (
+    <div className="health-row">
+      <div className="health-text">{children}</div>
+      {button}
+    </div>
+  );
+}
+
+function Maintenance({ action, busy, run }: Does & { action: HealthAction }) {
+  const uninstall = action === "uninstall";
+  return (
+    <Row
+      button={
+        <Button
+          variant={uninstall ? "text-danger" : "text"}
+          aria-label={uninstall ? HEALTH_LABELS[action] : `Run: ${HEALTH_LABELS[action]}`}
+          busy={busy === action}
+          disabled={busy !== undefined}
+          onClick={() => void run(action)}
+        >
+          {uninstall ? "Uninstall" : "Run"}
+        </Button>
+      }
+    >
+      <p>{HEALTH_LABELS[action]}</p>
+      <code className="command">{HEALTH_COMMANDS[action]}</code>
+    </Row>
   );
 }
 
@@ -226,6 +311,27 @@ function Checks({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) 
 function fixHref(fix: Extract<CheckFix, { kind: "page" }>): string {
   const search = fix.section === undefined ? "" : `?section=${fix.section}`;
   return movedPage(fix.page, search) ?? `${fix.page}${search}`;
+}
+
+/** A fix Klyro makes itself. */
+type ButtonFix = Extract<CheckFix, { kind: "setting" | "action" }>;
+
+function FixButton({ fix, busy, run, set }: Does & { fix: ButtonFix }) {
+  return (
+    <Button variant="primary" disabled={busy !== undefined} onClick={() => void (fix.kind === "setting" ? set(fix) : run(fix.action))}>
+      {fix.label}
+    </Button>
+  );
+}
+
+/** The command a button's fix runs, and its reason where it has one. */
+function FixCommand({ fix }: { fix: ButtonFix }) {
+  return (
+    <>
+      <code>{fix.command}</code>
+      {fix.kind === "setting" && <span className="muted small">{fix.why}</span>}
+    </>
+  );
 }
 
 function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
@@ -238,24 +344,11 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
       </span>
     );
   }
-  if (fix.kind === "setting") {
+  if (fix.kind === "setting" || fix.kind === "action") {
     return (
       <span className="pending">
-        <Button variant="primary" disabled={busy} onClick={() => void set(fix)}>
-          {fix.label}
-        </Button>
-        <code>{fix.command}</code>
-        <span className="muted small">{fix.why}</span>
-      </span>
-    );
-  }
-  if (fix.kind === "action") {
-    return (
-      <span className="pending">
-        <Button variant="primary" disabled={busy} onClick={() => void run(fix.action)}>
-          {fix.label}
-        </Button>
-        <code>{fix.command}</code>
+        <FixButton fix={fix} busy={busy} run={run} set={set} />
+        <FixCommand fix={fix} />
       </span>
     );
   }

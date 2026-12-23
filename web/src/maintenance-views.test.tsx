@@ -56,28 +56,25 @@ describe("Health on the shared components", () => {
     ],
   };
 
-  it("puts the checks in a table with a text badge per status", async () => {
+  it("puts a failure in a banner and a warning in a row, each with its status as a text badge", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
-    const region = await screen.findByRole("region", { name: "Every check" });
-    expect(region.querySelector("table")).not.toBeNull();
-    const fail = within(region).getByText("fail");
-    expect(classesOf(fail)).toContain("k-badge-bad");
-    expect(classesOf(within(region).getByText("warn"))).toContain("k-badge-warn");
-    expect(classesOf(within(region).getByText("ok"))).toContain("k-badge-good");
-    expect(within(region).getByText("no token")).toBeTruthy();
+    const banner = await screen.findByRole("region", { name: "GitHub sign-in" });
+    expect(classesOf(banner)).toContain("k-banner");
+    expect(within(banner).getByText("no token")).toBeTruthy();
+    expect(classesOf(screen.getByText("fail"))).toContain("k-badge-bad");
+    expect(classesOf(screen.getByText("warn"))).toContain("k-badge-warn");
   });
 
   it("draws the page's buttons in their variants", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
-    await screen.findByRole("region", { name: "Every check" });
-    expect(classesOf(screen.getByRole("button", { name: "Re-run checks" }))).toContain("k-button-secondary");
-    expect(classesOf(screen.getByRole("button", { name: "Uninstall the scheduled jobs" }))).toContain("k-button-secondary");
-    expect(classesOf(screen.getByRole("button", { name: "Start the triage now" }))).toContain("k-button-primary");
-    expect(screen.getByRole("region", { name: "Maintenance commands" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "One check fails, 1 pass" });
+    expect(classesOf(screen.getByRole("button", { name: "Check again" }))).toContain("k-button-secondary");
+    expect(classesOf(screen.getByRole("button", { name: "Uninstall the scheduled jobs" }))).toContain("k-button-text-danger");
+    expect(classesOf(screen.getByRole("button", { name: "Run: Start the triage now" }))).toContain("k-button-text");
   });
 
   it("announces the checks as they run", async () => {
@@ -87,7 +84,7 @@ describe("Health on the shared components", () => {
     render(<App />);
     expect((await screen.findByText("Running the checks…")).getAttribute("role")).toBe("status");
     await act(async () => answer(new Response(JSON.stringify(health), { status: 200 })));
-    expect(await screen.findByRole("region", { name: "Every check" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "One check fails, 1 pass" })).toBeTruthy();
   });
 
   it("shows a failed read as an alert", async () => {
