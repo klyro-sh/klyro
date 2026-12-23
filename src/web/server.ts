@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { assertionOf, PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -133,6 +133,8 @@ export interface RunningInboxServer {
   readonly url: string;
   /** Makes the handlers of the local-only routes for a Tailscale listener while `remote.full` is on (fullRemoteHandlers), with that listener's own signer. */
   readonly fullRemote: (remote: Signer) => Handlers;
+  /** The config keys `POST /admin/config` takes, for the Tailscale listener's challenges. */
+  readonly listedConfig: () => Promise<Pick<ConfigView, "fields">>;
   close(): Promise<void>;
 }
 
@@ -179,6 +181,10 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     port,
     url: `http://localhost:${port}/now`,
     fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
+    listedConfig: async () => {
+      if (deps.admin === undefined) throw new HttpError(404, "not found");
+      return deps.admin.config(false);
+    },
     close: async () => {
       deps.terminal?.close();
       await close(v4);
@@ -298,6 +304,9 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
   }
 }
 
+/** A WebAuthn assertion as the request bodies' schemas give it. */
+type Assertion = Readonly<Record<string, unknown>>;
+
 /**
  * How the localhost handlers check and record a change: on the localhost
  * page (localMode), or over Tailscale with `remote.full` on (remoteMode).
@@ -308,7 +317,7 @@ interface HandlerMode {
   /** Checks, once a passkey is registered, that an assertion signs exactly the action. */
   readonly signed: SignedCheck;
   /** The same for a change of a role's prompt additions. */
-  readonly promptSigned: (role: string, text: string, assertion: unknown) => Promise<void>;
+  readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
 }
 
 /** The localhost page: signed with the local passkey once one is registered. */
@@ -318,12 +327,12 @@ function localMode(deps: Handling): HandlerMode {
     signed: async (action, assertion, what) => {
       if (!(await deps.signer.registered())) return;
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
-      await deps.signer.verifyAction(action, assertion as never);
+      await deps.signer.verifyAction(action, assertionOf(assertion));
     },
     promptSigned: async (role, text, assertion) => {
       if (!(await deps.signer.registered())) return;
       if (assertion === undefined) throw new SignatureError("changing a role's prompt needs your passkey");
-      await deps.signer.verifyPrompt(role, text, assertion as never);
+      await deps.signer.verifyPrompt(role, text, assertionOf(assertion));
     },
   };
 }
@@ -360,7 +369,7 @@ function remoteMode(deps: Handling, remote: Signer): HandlerMode {
     if (!(await deps.signer.registered())) return;
     await phoneMaySign(remote, action, what);
     if (assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
-    await remote.verifyAction(action, assertion as never);
+    await remote.verifyAction(action, assertionOf(assertion));
   };
   return {
     by: "remote",
@@ -621,7 +630,7 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 }
 
 /** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed. */
-type SignedCheck = (action: SignedAction, assertion: unknown, what: string) => Promise<void>;
+type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
 
 /**
  * The admin routes: Health, Improve, and the All settings, Passkey and

@@ -200,7 +200,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     whois: async () => options.peer ?? { login: "Owner@Example.com", tagged: false },
     uiDir,
     log: (line) => remoteLog.push(line),
-    ...(options.full === true ? { full: local.fullRemote } : {}),
+    ...(options.full === true ? { full: local.fullRemote, listedConfig: local.listedConfig } : {}),
   });
   let server = await listenRemote();
   servers.push(server);

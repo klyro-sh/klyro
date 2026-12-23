@@ -839,6 +839,15 @@ function clientData(response: unknown): { readonly challenge?: unknown; readonly
   throw new SignatureError("the passkey response cannot be read");
 }
 
+/**
+ * An assertion from a request body as the type the signer checks. The body's
+ * schema only says it is an object: the signer refuses one it cannot read, and
+ * the WebAuthn library checks its fields.
+ */
+export function assertionOf(body: Readonly<Record<string, unknown>>): AuthenticationResponseJSON {
+  return body as unknown as AuthenticationResponseJSON;
+}
+
 /** The challenge a browser's response answers; a response without a readable one is a SignatureError. */
 function clientChallenge(response: unknown): string {
   const { challenge } = clientData(response);

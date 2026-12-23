@@ -194,7 +194,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             whois: (ip) => tailscale.whois(ip),
             log: print,
             // remote.full: the inbox server's handlers of the local-only routes, and the terminal's WebSocket.
-            ...(full ? { full: running.fullRemote } : {}),
+            ...(full ? { full: running.fullRemote, listedConfig: running.listedConfig } : {}),
           }),
       });
       let ticking = Promise.resolve();

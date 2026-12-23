@@ -65,6 +65,8 @@ export interface RemoteServerDeps {
    * local-always ones, the whole app, and the terminal's WebSocket.
    */
   readonly full?: (signer: Signer) => Handlers;
+  /** The inbox server's `listedConfig`: with `full`, a config key gets a challenge only from this list. Absent, it gets none. */
+  readonly listedConfig?: () => Promise<Pick<ConfigView, "fields">>;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
   readonly clock: Clock;
@@ -370,15 +372,16 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       await signer.verifyAction({ kind: "away", on }, assertionOf({ assertion }, "turning away mode on or off"));
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
-    postSignChallenge: async (request) => {
-      let { action } = request.body as z.infer<typeof signChallengeBody>;
+    postSignChallenge: async ({ body }) => {
+      let { action } = body as z.infer<typeof signChallengeBody>;
       if (opened === undefined) {
         // Only what this page signs with remote.full off: the body's schema takes more.
         if (action.kind === "admin" || action.kind === "prompt") throw new HttpError(400, "this page signs that only with remote.full on");
         if (action.kind === "settings") parse(settingsChange, action.change);
       } else if (action.kind === "settings" && action.change.kind === "config") {
-        // The list GET /admin/config answers here, so a challenge is made only for a key POST /admin/config takes.
-        needListedKey((await opened.getConfig?.(request)) as ConfigView, action.change.key);
+        // The list POST /admin/config checks, so a challenge is made only for a key it takes.
+        if (deps.listedConfig === undefined) throw new HttpError(404, "not found");
+        needListedKey(await deps.listedConfig(), action.change.key);
       }
       // The text /roles/prompt checks the signature against: line ends changed and trimmed.
       if (action.kind === "prompt") action = { ...action, text: checkAdditions(action.text) };

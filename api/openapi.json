@@ -536,7 +536,7 @@
       "get": {
         "operationId": "getRoles",
         "summary": "Each role's settings, shipped prompt and the owner's additions",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -564,7 +564,7 @@
       "post": {
         "operationId": "postRoleSet",
         "summary": "Set a role's model, effort, auto-compact percentage or Remote Control",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -644,7 +644,7 @@
       "post": {
         "operationId": "postPrompt",
         "summary": "Set a role's prompt additions; once a passkey is registered it must be signed",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -684,7 +684,7 @@
       "post": {
         "operationId": "postUpdatesCheck",
         "summary": "Fetch the tracked branch now",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1084,7 +1084,7 @@
       "get": {
         "operationId": "getSessionTerminal",
         "summary": "A session's live terminal as a WebSocket: its output, and keys typed into it",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "security": [],
         "parameters": [
@@ -1139,7 +1139,7 @@
       "post": {
         "operationId": "postTrackAdd",
         "summary": "Run a parent issue as a track (`klyro track add`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1179,7 +1179,7 @@
       "post": {
         "operationId": "postTrackRemove",
         "summary": "Stop running a track here (`klyro track remove`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1219,7 +1219,7 @@
       "post": {
         "operationId": "postSessionStart",
         "summary": "Start a track's manager or a ticket's worker (`klyro session start`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1259,7 +1259,7 @@
       "post": {
         "operationId": "postSessionStop",
         "summary": "End a session (`klyro session stop`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1299,7 +1299,7 @@
       "post": {
         "operationId": "postSessionSend",
         "summary": "Type a message into a session (`klyro session send`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1339,7 +1339,7 @@
       "post": {
         "operationId": "postSessionChoose",
         "summary": "Pick an option of the menu a session shows (`klyro session choose`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1379,7 +1379,7 @@
       "post": {
         "operationId": "postSessionPeek",
         "summary": "The last lines of a session's screen (`klyro session peek`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1419,7 +1419,7 @@
       "post": {
         "operationId": "postTicketStatus",
         "summary": "Set a ticket's status (`klyro ticket status`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1459,7 +1459,7 @@
       "post": {
         "operationId": "postTicketClaim",
         "summary": "Claim one ready ticket through the runner's checks and start its worker (`klyro runner --ticket`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1499,7 +1499,7 @@
       "post": {
         "operationId": "postTicketApproveMerge",
         "summary": "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1539,7 +1539,7 @@
       "post": {
         "operationId": "postFindingPromote",
         "summary": "Turn a finding into a klyro:new ticket on a track of its repo (`klyro finding promote`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1579,7 +1579,7 @@
       "post": {
         "operationId": "postFindingDismiss",
         "summary": "Close a finding that needs no work (`klyro finding dismiss`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1670,7 +1670,7 @@
       "post": {
         "operationId": "postRunner",
         "summary": "Run the runner now, or with peek show what it would claim (`klyro runner`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1710,7 +1710,7 @@
       "post": {
         "operationId": "postClerk",
         "summary": "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1818,7 +1818,7 @@
       "get": {
         "operationId": "getHealth",
         "summary": "Every setup check with its status, detail and fixes",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "parameters": [
           {
@@ -1859,7 +1859,7 @@
       "post": {
         "operationId": "postHealthAction",
         "summary": "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -1899,7 +1899,7 @@
       "get": {
         "operationId": "getHealthJobs",
         "summary": "The last `klyro install` or `uninstall` the page started, and its output",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -1929,7 +1929,7 @@
       "get": {
         "operationId": "getImprove",
         "summary": "The friction log, the triage's runs and cost, and the newest scorecard",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -1959,7 +1959,7 @@
       "get": {
         "operationId": "getMemoryDigest",
         "summary": "The newest daily memory digest, by repo",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -1989,7 +1989,7 @@
       "get": {
         "operationId": "getMemory",
         "summary": "One repo's facts from the repo memory, filtered as `klyro recall` filters them, and every repo with facts; counts no recall",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "parameters": [
           {
@@ -2048,7 +2048,7 @@
       "post": {
         "operationId": "postMemoryForget",
         "summary": "Retire a fact that is wrong or stale (`klyro forget`); an owner ruling only with the passkey's signature over its retire challenge",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2088,7 +2088,7 @@
       "post": {
         "operationId": "postMemoryForgetChallenge",
         "summary": "Passkey options to retire one owner ruling, and the exact content signed; only for a fact whose ruling verifies",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2128,7 +2128,7 @@
       "post": {
         "operationId": "postMemoryRulingChallenge",
         "summary": "Passkey options to make a fact an owner ruling, and the exact content signed: a live fact the text repeats, or a new one",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2168,7 +2168,7 @@
       "post": {
         "operationId": "postMemoryRuling",
         "summary": "Store an owner ruling signed with the passkey on the localhost page; no CLI command writes one",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2208,7 +2208,7 @@
       "get": {
         "operationId": "getConfig",
         "summary": "Every config key with its type, value and default, and where the config and state live",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -2236,7 +2236,7 @@
       "post": {
         "operationId": "postConfig",
         "summary": "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
@@ -2276,7 +2276,7 @@
       "get": {
         "operationId": "getRemote",
         "summary": "Remote access, its addresses, the remote passkeys and the local passkey",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
           "200": {
@@ -2346,7 +2346,7 @@
       "post": {
         "operationId": "postAdminAction",
         "summary": "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered",
-        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
