@@ -53,37 +53,53 @@ function useMinutes(): void {
   }, []);
 }
 
-/**
- * The open item: the one the address names, else the newest, which opens by itself at most once, on a wide window.
- * The address can hold anything: it is only compared with the ids and tickets of the list.
- */
+/** What the page remembers of its open item, beside the address. */
+interface Kept {
+  /** The key of the item that opened by itself; undefined before the first answer, null once that is over for good. */
+  readonly auto: string | null | undefined;
+  /** The item the address opened, so that a newer one of the same ticket does not take its place. */
+  readonly held: { readonly id: string; readonly key: string } | undefined;
+}
+
+interface Seen {
+  /** The item the address names. It can hold anything: it is only compared with the ids and tickets of the list. */
+  readonly id: string | undefined;
+  readonly entries: readonly Entry[];
+  /** Whether the list was read. */
+  readonly loaded: boolean;
+  readonly narrow: boolean;
+}
+
+/** What to remember after `kept`, now that the page sees this. The same object when nothing changed, and so also when asked again with its own answer. */
+function keep(kept: Kept, { id, entries, loaded, narrow }: Seen): Kept {
+  const listed = (key: string) => entries.some((e) => e.key === key);
+  let { auto, held } = kept;
+  if (id !== undefined) {
+    auto = null;
+    if (held?.id !== id) {
+      const named = entries.find((e) => same(e.id, id)) ?? entries.find((e) => e.item.ticket !== undefined && same(e.item.ticket, id));
+      held = named && { id, key: named.key };
+    }
+  } else {
+    held = undefined;
+    // The newest item opens by itself at most once: at the first answer, on a wide window.
+    if (auto === undefined && loaded) auto = entries[0]?.key ?? null;
+    if (loaded && typeof auto === "string" && (narrow || !listed(auto))) auto = null;
+  }
+  return auto === kept.auto && held === kept.held ? kept : { auto, held };
+}
+
+/** The open item: the one the address names, else the one that opened by itself. */
 function useOpenItem(entries: readonly Entry[], loaded: boolean) {
   const chosen = useChosen("item");
-  const narrow = useSyncExternalStore(onNarrow, narrowNow);
-  /** The key of the item that opened by itself; undefined before the first answer, null once that is over for good. */
-  const [auto, setAuto] = useState<string | null>();
-  /** The item the address opened, so that a newer one of the same ticket does not take its place. */
-  const [held, setHeld] = useState<{ readonly id: string; readonly key: string }>();
-  const byKey = (key: string) => entries.find((e) => e.key === key);
-
-  let nextAuto = auto;
-  if (chosen.id !== undefined) nextAuto = null;
-  else if (auto === undefined) {
-    if (loaded) nextAuto = narrow ? null : (entries[0]?.key ?? null);
-  } else if (auto !== null && (narrow || byKey(auto) === undefined)) nextAuto = null;
-  if (nextAuto !== auto) setAuto(nextAuto);
-
   const id = chosen.id;
-  let entry: Entry | undefined;
-  if (id === undefined) {
-    if (held !== undefined) setHeld(undefined);
-    if (typeof nextAuto === "string") entry = byKey(nextAuto);
-  } else if (held?.id === id) {
-    entry = byKey(held.key);
-  } else {
-    entry = entries.find((e) => same(e.id, id)) ?? entries.find((e) => e.item.ticket !== undefined && same(e.item.ticket, id));
-    if (entry !== undefined) setHeld({ id, key: entry.key });
-  }
+  const narrow = useSyncExternalStore(onNarrow, narrowNow);
+  const [stored, setKept] = useState<Kept>({ auto: undefined, held: undefined });
+  // Set while rendering, so that no frame shows the old item. It settles in one pass: `keep` gives its own answer back.
+  const kept = keep(stored, { id, entries, loaded, narrow });
+  if (kept !== stored) setKept(kept);
+  const key = id === undefined ? kept.auto : kept.held?.key;
+  const entry = entries.find((e) => e.key === key);
 
   return {
     entry,
@@ -91,12 +107,11 @@ function useOpenItem(entries: readonly Entry[], loaded: boolean) {
     unknown: loaded && id !== undefined && entry === undefined,
     open(next: Entry) {
       if (next.key === entry?.key && id !== undefined) return;
-      setAuto(null);
-      setHeld({ id: next.id, key: next.key });
+      setKept({ auto: null, held: { id: next.id, key: next.key } });
       chosen.choose(next.id);
     },
     close() {
-      setAuto(null);
+      setKept((now) => ({ ...now, auto: null }));
       if (id !== undefined) chosen.close();
     },
   };

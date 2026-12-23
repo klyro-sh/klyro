@@ -416,6 +416,8 @@ describe("the panel", () => {
     await show("/shipped?item=o/r%23102");
   };
   const linkNames = () => inPanel().getAllByRole("link").map((a) => [a.querySelector(".k-link-row-label")?.textContent, a.querySelector(".k-link-row-value")?.textContent, a.getAttribute("href")]);
+  /** Each link opens in a new tab that cannot reach this page. */
+  const targets = () => inPanel().getAllByRole("link").map((a) => [a.getAttribute("target"), a.getAttribute("rel")]);
   const LINKS = [
     ["Pull request", "o/r#102", "https://github.com/o/r/pull/102"],
     ["Ticket and brief", "o/r#2", "https://github.com/o/r/issues/2"],
@@ -429,6 +431,7 @@ describe("the panel", () => {
     expect(inPanel().getByText(/^Today at/).textContent).toBe(`Today at ${time(TODAY.at)}, sturdy`);
     expect(inPanel().getByRole("status").textContent).toBe("Loading…");
     expect([linkNames(), facts()]).toEqual([LINKS, []]);
+    expect(targets()).toEqual(LINKS.map(() => ["_blank", "noopener noreferrer"]));
   });
 
   it("shows the server's text when the read fails, and asks once more on Try again", async () => {
