@@ -246,6 +246,25 @@ describe("Escape", () => {
     listen.mockRestore();
   });
 
+  it("closes only the panel it comes from, and both of two when it comes from the body", () => {
+    const left = vi.fn();
+    const right = vi.fn();
+    const one = (label: string, onClose: () => void) => (
+      <ListDetail shape="panel" listLabel={label} list={<ListRow title={`${label} row`} chosen />} onClose={onClose} detail={<SidePanel title={`${label} item`} onClose={onClose}>text</SidePanel>} />
+    );
+    render(
+      <>
+        {one("Left", left)}
+        {one("Right", right)}
+      </>,
+    );
+    escape(button("Left row"));
+    escape(within(screen.getByRole("complementary", { name: "Left item" })).getByRole("button", { name: "Close" }));
+    expect([left.mock.calls.length, right.mock.calls.length]).toEqual([2, 0]);
+    escape(document.body);
+    expect([left.mock.calls.length, right.mock.calls.length]).toEqual([3, 1]);
+  });
+
   it("is left to a field, a popover and an open dialog, and to whoever handled it", () => {
     const onClosed = vi.fn();
     render(

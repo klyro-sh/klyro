@@ -50,6 +50,7 @@ export function SidePanel({ title, level = 2, onClose, children }: SidePanelProp
   });
 
   // On the document: after a click on plain text the focus is on the body, not in the panel.
+  // A page mounts one panel. With two, Escape from the body closes both, on purpose: nothing says which one it is for.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       const panel = ref.current;
