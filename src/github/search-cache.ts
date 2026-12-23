@@ -91,10 +91,19 @@ export class SearchCache {
       await this.extendTime(LAST_SEARCH_FILE, this.lastEnd).catch((error: unknown) => this.warn(error));
     }
 
-    const entry: CacheEntry<T> = { key, fetchedAt: new Date(clock.now()).toISOString(), value };
-    // GitHub answered; a failure to keep the answer must not lose it.
+    return { value, fresh: true, fetchedAt: await this.keep(key, value) };
+  }
+
+  /** Keeps `value` under `key` as if a search had just answered it, without calling GitHub; a paused cache keeps it too. */
+  async put<T>(key: string, value: T): Promise<void> {
+    await this.keep(key, value);
+  }
+
+  /** Writes the entry and returns its time. GitHub answered; a failure to keep the answer must not lose it, so it only warns. */
+  private async keep<T>(key: string, value: T): Promise<string> {
+    const entry: CacheEntry<T> = { key, fetchedAt: new Date(this.options.clock.now()).toISOString(), value };
     await writeFileAtomic(this.entryFile(key), JSON.stringify(entry)).catch((error: unknown) => this.warn(error));
-    return { value, fresh: true, fetchedAt: entry.fetchedAt };
+    return entry.fetchedAt;
   }
 
   /** The last answer kept for `key`, without calling GitHub; undefined when none is kept. */

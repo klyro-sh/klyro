@@ -34,6 +34,8 @@ export interface ReadResult<T> {
 export interface ReadCache {
   search<T>(key: string, run: () => Promise<T>): Promise<ReadResult<T>>;
   peek<T>(key: string): Promise<T | undefined>;
+  /** Keeps a value that came with another read, without calling the tracker. A failed write is warned about, not thrown. */
+  put<T>(key: string, value: T): Promise<void>;
 }
 
 /** The tracker is paused and no earlier answer is kept: `rate_limited`, retryable. */
