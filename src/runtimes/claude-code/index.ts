@@ -45,8 +45,10 @@ export const CLAUDE_CODE_CATALOG = {
   effortLevels: ["low", "medium", "high", "xhigh", "max"],
 } as const satisfies RuntimeCatalog;
 
-/** Claude Code declares every capability. */
-export const CLAUDE_CODE_CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set(RUNTIME_CAPABILITIES);
+/** Claude Code declares every capability but `helper-confinement`: its deny rules and the `guard-helper` hook hold a helper. */
+export const CLAUDE_CODE_CAPABILITIES: ReadonlySet<(typeof RUNTIME_CAPABILITIES)[number]> = new Set(
+  RUNTIME_CAPABILITIES.filter((capability) => capability !== "helper-confinement"),
+);
 
 /** The `claude-code` runtime under `id`, with its resolved settings. */
 export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): ClaudeCodeRuntime {

@@ -1,6 +1,7 @@
 /**
- * The localhost page's sign-in token (SPEC.md "Identity"): the only file that
- * touches its key in this browser's localStorage. api.ts, live.ts and the
+ * This page's sign-in token (SPEC.md "Identity"): the only file that touches
+ * its key in this browser's localStorage, which the localhost page and the
+ * Tailscale page each have their own of. api.ts, live.ts and the
  * terminal send it; App hears from here when to ask `/api/identity` again.
  * Storage that is missing or throws means no token, never a broken page, and
  * nothing is kept in memory instead.

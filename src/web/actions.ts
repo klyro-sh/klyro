@@ -3,12 +3,13 @@ import { type ContextDeps, awayMode, createSessionService, createTrackService, f
 import { promoteFinding, promotedText } from "../findings-promote.js";
 import { safeText } from "../text.js";
 import { loadConfig } from "../config.js";
-import { formatTicketRef, parseTicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { GitError } from "../sessions/git.js";
 import { SessionError } from "../sessions/service.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { BriefError } from "../tickets/brief.js";
+import { priorityText } from "../tickets/priority-text.js";
 import { type ActionRequest, type ActionResult, type AwayView, actionCommand } from "./shared-actions.js";
 
 /**
@@ -41,6 +42,12 @@ export interface AwayControl {
   view(): Promise<AwayView>;
   set(on: boolean): Promise<AwayView>;
 }
+
+/**
+ * `klyro ticket priority`, as the owner. Apart from PortalActions, so the
+ * Tailscale listener gets this one action and none of the others.
+ */
+export type TicketPriority = (ref: TicketRef, on: boolean) => Promise<ActionResult>;
 
 /** The page's actions on this machine, built from the same context the CLI uses. */
 export function portalActions(deps: ContextDeps): PortalActions {
@@ -171,6 +178,20 @@ function refusing(actions: PortalActions): PortalActions {
     runClerk: (dryRun) => guard(actions.runClerk(dryRun)),
     promoteFinding: (id, track) => guard(actions.promoteFinding(id, track)),
     dismissFinding: (id, reason) => guard(actions.dismissFinding(id, reason)),
+  };
+}
+
+/** Sets a ticket's priority for both listeners. `dropBoard` forgets the kept board of the ticket's track, which would show the old mark. */
+export function ticketPriority(deps: ContextDeps, views: { dropBoard(track: TicketRef): void }): TicketPriority {
+  return async (ref, on) => {
+    const result = await (await createTrackService(deps)).setPriority(ref, on);
+    // Also when nothing was written: the board the owner acted on may be the old one.
+    views.dropBoard(result.track);
+    const issue = formatTicketRef(ref);
+    return {
+      command: actionCommand({ kind: "ticket-priority", issue, on }),
+      text: priorityText(ref, on, result),
+    };
   };
 }
 

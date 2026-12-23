@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
-import { probeSandbox, profileArgs, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
+import { probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { tempDir, tempPaths } from "./helpers.js";
 
@@ -15,13 +15,13 @@ const codex = () => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex"
 
 it("refuses every session member with one clear sentence", () => {
   const runtime = codex();
-  const refusal = "Codex answers one-shot prompts only";
+  const refusal = "Codex runs no sessions, only one-shot prompts and read-only helpers";
   const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: "" };
-  expect(runtime.capabilities.size).toBe(0);
+  expect([...runtime.capabilities]).toEqual(["tool-limits", "helper-confinement"]);
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
   expect(() => runtime.hooks.event("guard-bash", "{}")).toThrow(refusal);
-  expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", sandbox: null, rules: [] })).toThrow(refusal);
+  expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] })).toThrow(refusal);
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
   expect(runtime.transcripts).toBeUndefined();
@@ -38,7 +38,7 @@ it("gives the blind pick nothing that reads files, runs commands, reaches the ne
   expect(after("--disable").sort()).toEqual([
     "apps", "goals", "hooks", "image_generation", "memories", "multi_agent", "multi_agent_v2", "plugins", "shell_tool", "tool_suggest", "unified_exec", "view_image",
   ]);
-  expect(after("-c").slice(0, 1)).toEqual(['default_permissions="klyro"']);
+  expect(after("-c")[0]).toMatch(/^default_permissions="klyro-[0-9a-f]{16}"$/);
   expect(after("-c")[1]).toContain('extends=":read-only"');
   expect(after("-c").slice(2).sort()).toEqual([
     "agents.enabled=false", "project_doc_max_bytes=0", "skills.include_instructions=false", "tools.experimental_request_user_input.enabled=false", 'web_search="disabled"',
@@ -139,8 +139,8 @@ it("denies a path by both its configured and its resolved name, and refuses one 
   const profile = readOnlyProfile([join(alias, "not-there-yet")]);
   expect(profile).toEqual({ [join(alias, "not-there-yet")]: "deny", [join(await realpath(secret), "not-there-yet")]: "deny" });
   for (const path of ["relative", "/", "/repos/*/config", "/a/../b", "/a\nb"]) expect(() => readOnlyProfile([path]), path).toThrow(/Unsupported/);
-  expect(profileArgs(readOnlyProfile(["/klyro-test/private"]))).toEqual([
-    "-c", 'default_permissions="klyro"', "-c", 'permissions.klyro={extends=":read-only",filesystem={"/klyro-test/private"="deny"},network={enabled=false}}',
+  expect(profileArgs({ name: "klyro-0", extends: ":read-only", filesystem: readOnlyProfile(["/klyro-test/private"]) })).toEqual([
+    "-c", 'default_permissions="klyro-0"', "-c", 'permissions.klyro-0={extends=":read-only",filesystem={"/klyro-test/private"="deny"},network={enabled=false}}',
   ]);
 });
 
@@ -178,4 +178,18 @@ it("reads a prerelease's version, and takes one of the minimum itself as too old
   expect(await probe("0.180.0-alpha.5")).toMatchObject({ version: "0.180.0-alpha.5", versionOk: true });
   expect(await probe(`${MIN_CODEX_VERSION}-alpha.1`)).toMatchObject({ version: `${MIN_CODEX_VERSION}-alpha.1`, versionOk: false });
   expect(await probe("0.180.0 extra")).toMatchObject({ version: null, versionOk: null });
+});
+
+it("names the profile anew for each ask, the same in both options", async () => {
+  const names: string[] = [];
+  for (let i = 0; i < 2; i += 1) {
+    await codex().ask(async (_, args) => {
+      const [, name = ""] = /^default_permissions="(klyro-[0-9a-f]{16})"$/.exec(args[args.indexOf("-c") + 1] ?? "") ?? [];
+      expect(args.some((arg) => arg.startsWith(`permissions.${name}={`))).toBe(true);
+      names.push(name);
+      return { code: 1, stdout: "", stderr: "" };
+    }, { prompt: "q", model: null, env: { HOME: "/klyro-test/home" }, timeoutMs: 1 });
+  }
+  expect(new Set(names).size).toBe(2);
+  expect(profileName()).toMatch(/^klyro-[0-9a-f]{16}$/);
 });

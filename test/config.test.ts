@@ -481,11 +481,16 @@ describe("config against the runtime catalog", () => {
     }
     // A runtime that answers one-shot prompts only cannot hold a helper to its tools.
     const oneShot = { runtimes: { pi: { kind: "local-pi", local: { server: "rec", model: "flint" } }, cx: { kind: "codex" } } };
-    for (const id of ["pi", "cx"]) {
+    for (const id of ["pi"]) {
       const refusal = `${key}: runtime ${id} cannot run a helper agent: it lacks tool-limits, file-deny-rules, pre-tool-hook`;
       expect(() => setConfigValue(oneShot, key, id)).toThrow(refusal);
       expect(() => parseConfig({ ...oneShot, sessions: { agentRuntimes: { "klyro-code-reviewer": id } } })).toThrow(refusal);
     }
+    // Codex confines a helper itself.
+    expect(parseConfig(setConfigValue(oneShot, key, "cx")).sessions.agentRuntimes["klyro-code-reviewer"]).toBe("cx");
+    const model = { "klyro-code-reviewer": "gpt-5.5" };
+    expect(parseConfig({ ...oneShot, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" }, agents: model } }).sessions.agents).toEqual(model);
+    expect(() => parseConfig({ ...oneShot, sessions: { agents: model } })).toThrow('"gpt-5.5" is not a model of runtime claude-code');
     expect(() => setConfigValue(raw, "sessions.agentRuntimes.klyro-editor", "cc2")).toThrow('"sessions.agentRuntimes.klyro-editor" is not a setting');
     expect(() => parseConfig({ ...raw, sessions: { agentRuntimes: { "klyro-editor": "cc2" } } })).toThrow("klyro-editor");
   });

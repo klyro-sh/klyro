@@ -26,12 +26,14 @@ const STATUS_SPECS: Record<TicketStatus, Omit<LabelSpec, "name">> = {
 export function statusLabel(status: TicketStatus): string {
   return `${STATUS_PREFIX}${status}`;
 }
+/** The urgent label, which only the owner's `klyro ticket priority` or the page sets (src/github/issues.ts). */
+export const URGENT_SPEC: LabelSpec = { name: URGENT_LABEL, color: "b60205", description: "Klyro: brief and claim it before other tickets" };
 /** Every label Klyro uses, so a repo can be given them all at once. */
 export const KLYRO_LABELS: readonly LabelSpec[] = [
   ...STATUSES.map((status) => ({ name: statusLabel(status), ...STATUS_SPECS[status] })),
   { name: TRACK_LABEL, color: "000000", description: "Klyro: a track; its sub-issues are the tickets" },
   { name: ASK_BEFORE_MERGE_LABEL, color: "b60205", description: "Klyro: ask the owner before merging" },
-  { name: URGENT_LABEL, color: "b60205", description: "Klyro: brief and claim it before other tickets" },
+  URGENT_SPEC,
 ];
 /**
  * Reads a ticket's status from its labels and whether the issue is closed.

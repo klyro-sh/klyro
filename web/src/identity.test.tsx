@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityView } from "../../src/web/shared-admin";
 import { App } from "./App";
 import { api } from "./api";
+import { type Identity, IdentityProvider, useIdentity } from "./identity";
 import { askIdentity, clearToken, storedToken, storeToken } from "./session";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { flush, recordSignals, removePasskey, stubPasskey, stubStorage } from "./test-passkey";
@@ -78,15 +79,18 @@ describe("the first read of /api/identity", () => {
     for (const alert of screen.queryAllByRole("alert")) expect(alert.textContent).not.toMatch(/identity/);
   });
 
-  it("is never made over Tailscale", async () => {
-    routes["GET /api/decisions"] = fail(401, "sign in first");
+  it("comes first over Tailscale too, and is made again when asked for", async () => {
+    routes["GET /api/identity"] = OUT;
     render(<App remote />);
-    await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions")).toBe(true));
+    expect(await screen.findByRole("heading", HEADING)).toBeTruthy();
+    expect(calls.map((c) => c.path)).toEqual(["/api/identity"]);
     act(() => askIdentity());
+    await flush();
     await storage(null);
+    await flush();
     act(() => void dispatchEvent(new Event("focus")));
     await flush();
-    expect(reads()).toHaveLength(0);
+    expect(calls.map((c) => c.path)).toEqual(Array.from({ length: 4 }, () => "/api/identity"));
   });
 });
 
@@ -308,5 +312,44 @@ describe("while the screen shows", () => {
     await act(async () => cancel(new Error("closed")));
     await flush();
     expect(reads()).toHaveLength(2);
+  });
+});
+
+describe("reread", () => {
+  let identity: Identity | undefined;
+  const Probe = () => {
+    identity = useIdentity();
+    return null;
+  };
+  const provider = () => render(<IdentityProvider><Probe /></IdentityProvider>);
+
+  it("starts a read when none is open, joins one that is, and waits for its answer", async () => {
+    const answers = held();
+    provider();
+    await flush();
+    await act(async () => answers[0]?.(OFF));
+    const released = vi.fn();
+    void identity?.reread().then(released);
+    void identity?.reread().then(released);
+    await flush();
+    expect(reads()).toHaveLength(2);
+    expect(released).not.toHaveBeenCalled();
+    await act(async () => answers[1]?.(OFF));
+    await flush();
+    expect(released).toHaveBeenCalledTimes(2);
+    expect(reads()).toHaveLength(2);
+  });
+
+  it("releases who waits when the provider goes away with a read open", async () => {
+    held();
+    const { unmount } = provider();
+    await flush();
+    const released = vi.fn();
+    void identity?.reread().then(released);
+    await flush();
+    expect(released).not.toHaveBeenCalled();
+    unmount();
+    await flush();
+    expect(released).toHaveBeenCalledTimes(1);
   });
 });

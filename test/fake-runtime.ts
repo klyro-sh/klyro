@@ -15,6 +15,7 @@ import type {
   HookAdapter,
   HookEvent,
   LaunchInput,
+  McpAddress,
   ParsedLaunch,
   RuntimeCapability,
   RuntimeProbe,
@@ -260,7 +261,7 @@ const SCREEN: ScreenReader = {
   },
 };
 
-// Settings: `{ forbid, cage }`.
+// Settings: `{ forbid, cage, shun }`.
 
 /** The fake's sandbox: the hosts it reaches, the folders it writes, the commands outside it, and whether a session must have it. */
 export interface FakeCage {
@@ -273,6 +274,18 @@ export interface FakeCage {
 export interface FakeSettings {
   readonly forbid: readonly DenyRule[];
   readonly cage: FakeCage | null;
+  /** The MCP addresses a session does not load: `here:<port>`, or `under <domain> <path>`. */
+  readonly shun: readonly string[];
+}
+
+const shunned = (address: McpAddress) => (address.kind === "localhost" ? `here:${address.port}` : `under ${address.domain} ${address.path}`);
+
+/** Reads one entry of `shun` back; undefined for any other text. */
+function shunnedAddress(text: string): McpAddress | undefined {
+  const port = /^here:(\d+)$/.exec(text)?.[1];
+  if (port !== undefined) return { kind: "localhost", port: Number(port) };
+  const [, domain, path] = /^under (\S+) (\/\S+)$/.exec(text) ?? [];
+  return domain !== undefined && path !== undefined ? { kind: "domain", domain, path } : undefined;
 }
 
 function isForbidden(rule: unknown): rule is DenyRule {
@@ -290,21 +303,22 @@ function isCage(cage: unknown): cage is FakeCage {
 /** Reads a settings file's text; throws on anything but the fake's own settings. */
 export function readFakeSettings(text: string): FakeSettings {
   const settings = parseJson(text);
-  if (!isRecord(settings) || !hasOnlyKeys(settings, ["forbid", "cage"])) throw new Error(`not ${COMMAND} settings: expected { forbid, cage }`);
-  const { forbid, cage } = settings;
+  if (!isRecord(settings) || !hasOnlyKeys(settings, ["forbid", "cage", "shun"])) throw new Error(`not ${COMMAND} settings: expected { forbid, cage, shun }`);
+  const { forbid, cage, shun } = settings;
   if (!Array.isArray(forbid) || !forbid.every(isForbidden)) throw new Error(`not ${COMMAND} settings: bad forbid`);
   if (cage !== null && !isCage(cage)) throw new Error(`not ${COMMAND} settings: bad cage`);
-  return { forbid, cage };
+  if (!isStrings(shun) || shun.some((text) => shunnedAddress(text) === undefined)) throw new Error(`not ${COMMAND} settings: bad shun`);
+  return { forbid, cage, shun };
 }
 
 const SECURITY: RuntimeSecurity = {
   credentialPaths: [],
-  render({ rules, sandbox }) {
+  render({ rules, sandbox, ownMcpAddresses }) {
     if (sandbox !== null && rules === null) throw new Error(`${COMMAND}: a sandbox needs its deny rules`);
     const cage: FakeCage | null =
       sandbox === null ? null : { hosts: sandbox.allowedHosts, write: sandbox.writable, outside: sandbox.outsideCommands, must: sandbox.failIfUnavailable };
     const forbid = (rules ?? []).map((rule) => (rule.kind === "command" ? { kind: rule.kind, pattern: rule.pattern } : { kind: rule.kind, path: rule.path }));
-    return { forbid, cage };
+    return { forbid, cage, shun: ownMcpAddresses.map(shunned) };
   },
   sandboxReadiness: async () => ({ ok: true, detail: `${COMMAND} brings its own sandbox` }),
 };
@@ -476,6 +490,7 @@ export function fakeWorld(runtime: KnownRuntime): RuntimeWorld {
         const cage = renderedSettings(settings)?.cage ?? null;
         return cage === null ? null : { hosts: cage.hosts, writable: cage.write, outside: cage.outside, failIfUnavailable: cage.must };
       },
+      ownMcpAddresses: (settings) => (renderedSettings(settings)?.shun ?? []).flatMap((text) => shunnedAddress(text) ?? []),
     },
     ...(runtime.capabilities.has("transcripts-with-usage")
       ? {

@@ -21,12 +21,12 @@ const fails = (raw: Record<string, unknown>) => {
 };
 
 describe("runtime registry", () => {
-  it("has the claude-code kind, which declares every capability", () => {
+  it("has the claude-code kind, which declares every capability but helper-confinement", () => {
     expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "codex", "local-pi"]);
-    expect(RUNTIME_CAPABILITIES).toHaveLength(9);
+    expect(RUNTIME_CAPABILITIES).toHaveLength(10);
     const runtime = resolveRuntime(load({}), "claude-code");
     expect(runtime).toMatchObject({ id: "claude-code", kind: "claude-code", command: "claude", permissionMode: null, plugin: true });
-    expect([...runtime.capabilities].sort()).toEqual([...RUNTIME_CAPABILITIES].sort());
+    expect([...runtime.capabilities].sort()).toEqual(RUNTIME_CAPABILITIES.filter((c) => c !== "helper-confinement").sort());
     expect(CLAUDE_CODE_DEFAULTS).toEqual({ command: "claude", permissionMode: null, plugin: true });
   });
 

@@ -346,6 +346,45 @@ describe("Now view", () => {
     expect(now.health.at(-1)).toEqual({ name: "manager o/r#1", status: "ok", detail: "listening; no events waiting" });
   });
 
+  it("reads a dropped board again at once, and keeps its last good copy when that read fails", async () => {
+    const w = await world();
+    await w.views.now();
+    w.views.dropBoard(parseTicketRef("O/R#1"));
+    w.setNext(() => {
+      throw new Error("bad gateway");
+    });
+    const [board] = (await w.views.now()).tracks;
+    expect(board).toMatchObject({ fresh: false, error: "bad gateway" });
+    expect(board?.columns.ready.map((t) => t.ref)).toEqual(["o/r#2"]);
+  });
+
+  it("marks a prioritized open ticket, and names the open blockers of an open ticket of any status", async () => {
+    const w = await world();
+    const urgent = ["klyro:new", "Klyro:Urgent"];
+    const blockedBy = [
+      { ref: parseTicketRef("o/r#8"), closed: false },
+      { ref: parseTicketRef("o/r#9"), closed: true },
+    ];
+    w.setNext(() =>
+      trackView([
+        ticket(2, "new", { labels: urgent, blockedBy }),
+        ticket(3, "working", { blockersUnread: 2 }),
+        ticket(4, "ready", { statusProblem: "two status labels" }),
+        ticket(5, "done", { labels: urgent, blockedBy }),
+        ticket(6, "done", { labels: ["klyro:done", "klyro:urgent"], closed: false }),
+      ]),
+    );
+    const view = nowSchema.parse(await w.views.now({ refresh: true }));
+    const cards = Object.values(view.tracks[0]?.columns ?? {}).flat();
+    expect(cards.map(({ ref, urgent, closed, blocked, blockers }) => ({ ref, urgent, closed, blocked, blockers }))).toEqual([
+      { ref: "o/r#2", urgent: true, closed: undefined, blocked: false, blockers: { open: ["o/r#8"], unread: 0 } },
+      { ref: "o/r#4", urgent: false, closed: undefined, blocked: true, blockers: undefined },
+      { ref: "o/r#3", urgent: false, closed: undefined, blocked: false, blockers: { open: [], unread: 2 } },
+      { ref: "o/r#5", urgent: false, closed: true, blocked: false, blockers: undefined },
+      { ref: "o/r#6", urgent: true, closed: undefined, blocked: false, blockers: undefined },
+    ]);
+  });
+
   it("lists a failed setup check in Needs you, and leaves a warning to the Health page", async () => {
     const w = await world();
     w.setExtraChecks([
@@ -754,6 +793,11 @@ describe("Settings view: runtimes", () => {
     const w = await world({ config: { runtimes: { desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { runtimes } = (await w.views.settings()).settings;
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
+  });
+
+  it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
+    const w = await world({ config: { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" } } } });
+    expect((await w.views.settings()).settings.runtimes).toMatchObject({ ids: ["claude-code", "cx"], sessionIds: ["claude-code"] });
   });
 
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {

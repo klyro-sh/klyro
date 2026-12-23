@@ -23,7 +23,7 @@ import {
   type UpdatesView,
   WEB_CONFIG_KEYS,
 } from "./shared.js";
-import { awayAction, ownerActionSchema } from "./schemas-actions.js";
+import { awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
 import type { IdentityView } from "./shared-admin.js";
 import type { SettingHelp } from "./shared-settings-help.js";
@@ -87,6 +87,9 @@ const card = z
     problem: z.string().optional(),
     askBeforeMerge: z.boolean(),
     blocked: z.boolean(),
+    urgent: z.boolean(),
+    closed: z.literal(true).optional(),
+    blockers: z.strictObject({ open: z.array(z.string()), unread: z.number().int() }).optional(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
     related: z.array(related).optional(),
@@ -406,7 +409,8 @@ const signableChange = z
   .meta({ id: "SignableChange" });
 /**
  * What a remote device asks to sign before a signed change. With `remote.full`
- * off the server takes only a SettingsChange, an update or away mode.
+ * off the server takes only a SettingsChange, an update, away mode or a
+ * ticket's priority.
  */
 export const signChallengeBody = z
   .strictObject({
@@ -414,6 +418,7 @@ export const signChallengeBody = z
       z.strictObject({ kind: z.literal("settings"), change: signableChange }),
       z.strictObject({ kind: z.literal("update") }),
       awayAction,
+      ticketPriorityAction,
       z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction]) }),
       z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
     ]),
@@ -453,7 +458,6 @@ export const identitySchema = z
     /** Whether this request's bearer token is a live session. */
     signedIn: z.boolean(),
     recovery: z.string().describe("How to get back in without a passkey this page knows"),
-    warning: z.string().optional().describe("On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet"),
   })
   .meta({ id: "Identity" });
 /** `code` is the one-time code from `klyro identity code`, for a passkey with no device record. */

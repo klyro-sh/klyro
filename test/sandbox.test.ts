@@ -7,6 +7,7 @@ import {
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
+  ownMcpAddresses,
   type SessionSettingsInput,
   type BaseSettingsInput,
   sandboxSupport,
@@ -24,7 +25,9 @@ const buildSessionSettings = (input: SessionSettingsInput) => renderClaudeSettin
 /** Claude Code's settings for a policy without rules: the sandbox and deny rules off. */
 const buildBaseSettings = (input: BaseSettingsInput) => renderClaudeSettings({ role: "worker", ...input, rules: null, sandbox: null });
 
-const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner" } as const;
+const base = { stateDir: "/Users/me/.local/state/klyro", configDir: "/Users/me/.config/klyro", allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: ownMcpAddresses(6767) } as const;
+/** What `base` gives every session's settings: Klyro's own MCP addresses. */
+const DENIED_MCP = [{ serverUrl: "*://localhost:6767/*" }, { serverUrl: "*://*.ts.net/mcp" }];
 
 describe("buildSessionSettings", () => {
   it("denies a worker its config folder, which holds the GitHub App key, to read and to edit", () => {
@@ -332,12 +335,12 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
-  it("runs only the three reads and five writes of klyro change outside the sandbox, each by name", () => {
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *"]);
+  it("runs only the four reads and seven writes of klyro change outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *", "klyro change threads *", "klyro change reply *", "klyro change resolve *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     const denied = (command: string) =>
       WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
-    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10", "klyro change rerun", "klyro change rerun o/r#10", "klyro change comment", "klyro change comment --body-file b.md"]) {
+    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10", "klyro change rerun", "klyro change rerun o/r#10", "klyro change comment", "klyro change comment --body-file b.md", "klyro change threads o/r#10 --all", "klyro change reply PRRT_a --body-file b.md", "klyro change resolve PRRT_a"]) {
       expect(outside(listed), listed).toBe(true);
       expect(denied(listed), listed).toBe(false);
     }
@@ -350,10 +353,10 @@ describe("buildSessionSettings", () => {
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {
     const manager = buildSessionSettings({ ...base, role: "manager", sandbox: false, failIfUnavailable: false, autoCompactPercent: 50, remoteControl: "owner" });
-    expect(Object.keys(manager).sort()).toEqual(["disableAgentView", "env", "permissions", "promptSuggestionEnabled"]);
+    expect(Object.keys(manager).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled"]);
     expect(manager.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false", CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "50" });
     const triage = buildSessionSettings({ ...base, role: "triage", sandbox: false, failIfUnavailable: false, autoCompactPercent: null, remoteControl: "off" });
-    expect(Object.keys(triage).sort()).toEqual(["disableAgentView", "env", "permissions", "promptSuggestionEnabled", "remoteControlAtStartup"]);
+    expect(Object.keys(triage).sort()).toEqual(["deniedMcpServers", "disableAgentView", "env", "permissions", "promptSuggestionEnabled", "remoteControlAtStartup"]);
     expect(triage.env).toEqual({ CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" });
     expect(triage.remoteControlAtStartup).toBe(false);
   });
@@ -374,13 +377,29 @@ describe("buildSessionSettings", () => {
   });
 
   it("keeps every session out of Claude Code's background daemon, whatever the role sets", () => {
-    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner" })).toEqual({
+    expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: base.ownMcpAddresses })).toEqual({
       disableAgentView: true,
       promptSuggestionEnabled: false,
+      deniedMcpServers: DENIED_MCP,
       env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false" },
     });
     for (const role of ["manager", "worker", "triage"] as const) {
       expect(buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: true }).disableAgentView).toBe(true);
+    }
+  });
+});
+
+describe("Klyro's own MCP addresses", () => {
+  it("are the two entries of every role's settings, with the sandbox on, off, guard-only or without rules, on the configured port", () => {
+    for (const port of [6767, 7171]) {
+      const own = { ownMcpAddresses: ownMcpAddresses(port) };
+      const entries = [{ serverUrl: `*://localhost:${port}/*` }, { serverUrl: "*://*.ts.net/mcp" }];
+      expect(buildBaseSettings({ autoCompactPercent: null, remoteControl: "owner", ...own }).deniedMcpServers).toEqual(entries);
+      for (const role of ["manager", "worker", "triage"] as const) {
+        for (const sandbox of [true, false]) {
+          expect(buildSessionSettings({ ...base, ...own, role, sandbox, failIfUnavailable: sandbox }).deniedMcpServers, `${role}, sandbox ${sandbox}`).toEqual(entries);
+        }
+      }
     }
   });
 });
@@ -390,7 +409,7 @@ describe("prompt suggestions", () => {
     for (const autoCompactPercent of [null, 70] as const) {
       const extra = autoCompactPercent === null ? {} : { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: "70" };
       const settingsList = [
-        buildBaseSettings({ autoCompactPercent, remoteControl: "owner" }),
+        buildBaseSettings({ autoCompactPercent, remoteControl: "owner", ownMcpAddresses: base.ownMcpAddresses }),
         ...(["manager", "worker", "triage"] as const).flatMap((role) =>
           [true, false].map((sandbox) => buildSessionSettings({ ...base, role, sandbox, failIfUnavailable: sandbox, autoCompactPercent })),
         ),
