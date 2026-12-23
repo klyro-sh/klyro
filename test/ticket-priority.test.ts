@@ -112,8 +112,8 @@ describe("the text about blockers", () => {
   it("names every open one and counts those Klyro cannot read", () => {
     expect(blockersText([], 0)).toBeUndefined();
     expect(blockersText(["o/r#7", "o/r#8"], 0)).toBe("It cannot start before o/r#7, o/r#8 close.");
-    expect(blockersText(["o/r#8"], 1)).toBe("It cannot start before o/r#8 close. It also has 1 blocker(s) Klyro cannot read.");
-    expect(blockersText([], 2)).toBe("It cannot start: it has 2 blocker(s) Klyro cannot read.");
-    expect(priorityText("o/r#2", true, { changed: true, openBlockers: [], blockersUnread: 1 })).toBe("o/r#2 is prioritized. It cannot start: it has 1 blocker(s) Klyro cannot read.");
+    expect(blockersText(["o/r#8"], 1)).toBe("It cannot start before o/r#8 close. It also has 1 blocker Klyro cannot read.");
+    expect(blockersText([], 2)).toBe("It cannot start: it has 2 blockers Klyro cannot read.");
+    expect(priorityText("o/r#2", true, { changed: true, openBlockers: [], blockersUnread: 1 })).toBe("o/r#2 is prioritized. It cannot start: it has 1 blocker Klyro cannot read.");
   });
 });

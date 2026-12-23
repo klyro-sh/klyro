@@ -345,7 +345,7 @@ describe("a ticket's priority on the Now page", () => {
     await openMenu(2);
     fireEvent.click(item("Prioritize") as HTMLElement);
     let dialog = screen.getByRole("dialog");
-    expect(dialog.textContent).toContain("It cannot start before o/r#8 close. It also has 1 blocker(s) Klyro cannot read.");
+    expect(dialog.textContent).toContain("It cannot start before o/r#8 close. It also has 1 blocker Klyro cannot read.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
     await openMenu(3);
     fireEvent.click(item("Prioritize") as HTMLElement);

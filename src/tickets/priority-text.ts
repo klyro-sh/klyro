@@ -2,8 +2,9 @@
 
 /** Why a prioritized ticket does not start yet, naming its open blockers and counting those Klyro cannot read; undefined when it has none. */
 export function blockersText(open: readonly string[], unread: number): string | undefined {
-  if (open.length === 0) return unread > 0 ? `It cannot start: it has ${unread} blocker(s) Klyro cannot read.` : undefined;
-  const more = unread > 0 ? ` It also has ${unread} blocker(s) Klyro cannot read.` : "";
+  const count = `${unread} blocker${unread === 1 ? "" : "s"} Klyro cannot read`;
+  if (open.length === 0) return unread > 0 ? `It cannot start: it has ${count}.` : undefined;
+  const more = unread > 0 ? ` It also has ${count}.` : "";
   return `It cannot start before ${open.join(", ")} close.${more}`;
 }
 
