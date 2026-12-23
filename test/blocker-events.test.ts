@@ -18,7 +18,7 @@ const DAY_MS = 24 * 60 * 60_000;
 /** The tracks: tickets o/r#2 to #5 are A's, o/r#7 and up B's. */
 const [A, B] = ["o/a#1", "o/b#1"] as const;
 
-/** A ticket as a test changes it between runs; `by` lists its blockers, and `gone` those that closed. */
+/** A ticket as a test changes it between runs. `by` lists its blockers; the world's `gone` holds the ones that closed. */
 interface Fake {
   status: TicketStatus;
   by: Array<string | TicketRef>;
