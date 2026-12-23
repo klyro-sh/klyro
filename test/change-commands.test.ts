@@ -60,6 +60,7 @@ const reviewAnswer = (head: string) => ({
       author: { login: "owner" },
       commits: { nodes: [{ commit: { oid: head, statusCheckRollup: { state: "SUCCESS" } } }] },
       reviews: { nodes: [] },
+      comments: { nodes: [] },
     },
   },
 });

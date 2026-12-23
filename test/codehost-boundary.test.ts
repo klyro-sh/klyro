@@ -175,6 +175,7 @@ describe("GitHubCodeHost", () => {
           author: { login: "owner" },
           commits: { nodes: [{ commit: { oid: HEAD, statusCheckRollup: { state: "SUCCESS" } } }] },
           reviews: { nodes: [{ id: "R1", state: "APPROVED", author: { login: "bee[bot]" }, commit: { oid: HEAD } }] },
+          comments: { nodes: [] },
         },
       },
     };

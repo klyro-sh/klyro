@@ -277,7 +277,8 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     .command("wait-review")
     .description("Wait, in code, for the review of this worker's PR head and its checks; run it as a background shell after a push or a review request")
     .option("--timeout <minutes>", `give up after this many minutes (1 to ${WAIT_TIMEOUT_MAX_MS / 60_000})`, String(WAIT_TIMEOUT_MS / 60_000))
-    .action(async (options: { timeout: string }) => {
+    .option("--after-request", "the wait follows a review request with nothing to push: a change request older than your newest comment on the PR does not end it")
+    .action(async (options: { timeout: string; afterRequest?: boolean }) => {
       const minutes = Number(options.timeout);
       if (!Number.isInteger(minutes) || minutes < 1 || minutes * 60_000 > WAIT_TIMEOUT_MAX_MS) {
         throw new InvalidRequest(`--timeout takes whole minutes from 1 to ${WAIT_TIMEOUT_MAX_MS / 60_000}`);
@@ -290,7 +291,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const { config } = await loadConfig(deps.paths.configFile);
       const budget = waitBudget(deps.paths.stateDir, clock, config.github.budgetGuardPercent, (line) => process.stderr.write(line));
       const told = await readTold(deps.paths.stateDir, session).catch(() => new Set<string>());
-      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget, told });
+      const outcome = await waitForReview({ read: () => host.readReview(pr), clock, timeoutMs: minutes * 60_000, budget, told, afterRequest: options.afterRequest === true });
       // Best effort: a review not marked as told wakes the next wait on the same head once more, nothing worse.
       if (outcome.kind === "reviewed") await addTold(deps.paths.stateDir, session, outcome.fresh, clock).catch(() => undefined);
       const text = waitOutcomeText(pr, outcome);
