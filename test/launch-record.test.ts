@@ -151,9 +151,13 @@ describe("launch.json", () => {
     await svc.startWorker(ticket, { prompt: "go" });
     const record = await readRecord(stateDir, W);
     expect(record.sandbox).toBe(false);
-    // The base-only worker settings' hash, from the builders at commit 2625d09 (before klyro-sh/klyro#260): a session started then still restores.
-    expect(record.settingsSha256).toBe("2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8");
-    expect(record.settingsSha256).toBe(sha256(await readFile(settingsFile(stateDir, W))));
+    // The base-only worker settings' hash, with Klyro's own MCP addresses blocked.
+    expect(record.settingsSha256).toBe("65c19e801cecdb30bc722f4a96e8550c82f64cf3925f8db5783ccf291e22d882");
+    const bytes = await readFile(settingsFile(stateDir, W), "utf8");
+    expect(record.settingsSha256).toBe(sha256(bytes));
+    // Without them they are the ones the builders at commit 2625d09 wrote (before klyro-sh/klyro#260).
+    const { deniedMcpServers: _denied, ...before } = JSON.parse(bytes) as Record<string, unknown>;
+    expect(sha256(settingsBytes(before))).toBe("2312bab4dd62e770195d26c9eed2d0a161f70b3de2af484cd4be585ef0dd63c8");
   });
 
   it("starts nothing when the record cannot be written", async () => {
