@@ -5,6 +5,7 @@
  * The browser checks themselves are proven by the run's own self-test.
  */
 import { describe, expect, it } from "vitest";
+import { oauthRequestSchema } from "../src/web/schemas.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
@@ -97,13 +98,18 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks the System page's other tabs, /design and the sign-in screens, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"]);
+  it("checks the System page's other tabs, /design, the sign-in screens and the approval page, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale", "/authorize"]);
+  });
+
+  it("opens the approval page's address with a query for /authorize, on localhost", () => {
+    expect(check.viewAddress("/authorize")).toMatch(/^\/oauth\/authorize\?.*client_id=/);
+    expect(check.viewOrigin("/authorize")).toBe("http://localhost");
   });
 
   it("opens /board for /signin, /inbox for /signin-tailscale, and every other view at its own name", () => {
@@ -148,6 +154,25 @@ describe("webcheck's API answers", () => {
     for (const path of [...Object.keys(FIXTURES).filter((p) => p !== "/api/identity"), "/api/events"]) {
       expect(check.apiAnswer("/signin-tailscale", "GET", path), path).toMatchObject({ status: 404, error: expect.stringContaining(`no fixture for GET ${path}`) });
     }
+  });
+
+  it("answers only /api/identity and the request on /authorize: signed in, a new client with the longest name and address", () => {
+    expect(check.apiAnswer("/authorize", "GET", "/api/identity")).toMatchObject({ status: 200, body: { signIn: true, signedIn: true } });
+    const { status, body, error } = check.apiAnswer("/authorize", "POST", "/api/oauth/request");
+    const shown = oauthRequestSchema.parse(body);
+    expect([status, error]).toEqual([200, undefined]);
+    expect([shown.client.name?.length, shown.redirectUri.length, shown.client.redirectUris.length]).toEqual([480, 500, 2]);
+    expect(`${shown.client.name}${shown.redirectUri}`).not.toMatch(/\s/);
+    expect(new URL(shown.redirectUri).host).toBe(shown.redirectHost);
+    expect(shown).toMatchObject({ loopback: true, scopes: ["read", "records"], needsSignature: true, client: { scopes: [] } });
+    for (const path of [...Object.keys(FIXTURES).filter((p) => p !== "/api/identity"), "/api/events", "/api/oauth/request"]) {
+      expect(check.apiAnswer("/authorize", "GET", path), path).toMatchObject({ status: 404, error: expect.stringContaining(`no fixture for GET ${path}`) });
+    }
+    for (const path of ["/api/identity", "/api/oauth/challenge", "/api/oauth/answer"]) {
+      expect(check.apiAnswer("/authorize", "POST", path), path).toMatchObject({ status: 405, error: `unexpected POST ${path}` });
+    }
+    for (const view of ["/board", "/signin"]) expect(check.apiAnswer(view, "POST", "/api/oauth/request"), view).toMatchObject({ status: 405 });
+    expect(check.apiAnswer("/authorize", "PUT", "/api/oauth/request")).toMatchObject({ status: 405 });
   });
 
   it("answers the event stream with 204, but fails the run for it on /signin", () => {
