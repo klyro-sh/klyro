@@ -26,7 +26,7 @@ import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
 import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
-import type { KlyroConfig } from "../config.js";
+import type { GlobalGateName, KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { HeldFindings } from "./held-findings.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
@@ -206,10 +206,8 @@ export interface ClerkDeps {
   readonly checksApp?: number | null;
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
-  /** The config's `gates.sensitiveExcept`: built-in sensitive files whose change needs no question. */
-  readonly sensitiveExcept?: readonly string[];
-  /** The config's gates with no track switch, as this run read them; missing means `ask`. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults">;
+  /** The config's gates with no track switch, as this run read them; missing means their defaults. */
+  readonly gates?: Pick<KlyroConfig["gates"], GlobalGateName>;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -1305,7 +1303,7 @@ export class TrackRun {
     // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
     const extra = this.deps.sensitivePaths ?? [];
     const repos = new Set([changeRepo(pull.ref).toLowerCase(), ticketRepo(ticket.ref).toLowerCase()]);
-    const except = this.deps.sensitiveExcept ?? [];
+    const except = this.deps.gates?.sensitiveExcept ?? [];
     const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, kept.names, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
     // Sensitive for one of the two repos with no exception there is enough to ask.
     const sensitive = new Set(listed.filter((f) => !f.excepted).map((f) => f.name));

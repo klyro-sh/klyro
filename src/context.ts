@@ -590,7 +590,6 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     signedIn: async (role) => (await resolveRuntime(config, roleRuntime(config, role)).probe(deps.run)).signedIn,
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
-    sensitiveExcept: config.gates.sensitiveExcept,
     gates: config.gates,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),

@@ -290,7 +290,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.sensitiveExcept": {
     title: "Sensitive files that need no question",
-    what: "Globs of files on Klyro's built-in sensitive list, such as src/plugin/**, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
+    what: "Globs of files on Klyro's built-in sensitive list, such as build.ts, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
     when: "Add the files you keep being asked about and always approve.",
     default: "[]: every file on the built-in list asks.",
     risk: "high",

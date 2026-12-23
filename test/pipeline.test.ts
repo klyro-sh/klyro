@@ -280,9 +280,7 @@ async function world(
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
-      sensitiveExcept: clerkConfig.sensitiveExcept,
-      // Only when the test's gates name it, so a clerk without it is the one every other test runs.
-      ...(options.gates?.acceptResults !== undefined ? { gates: { acceptResults: gates.acceptResults } } : {}),
+      gates: { acceptResults: gates.acceptResults, sensitiveExcept: clerkConfig.sensitiveExcept },
       stateDir: dir,
       clock,
       dryRun,

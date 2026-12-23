@@ -149,16 +149,21 @@ const REPO_ENTRY = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+):(.+)$/s;
 /**
  * Whether the owner's `gates.sensitiveExcept` takes `path` off the list in
  * `repo`. It loosens the gate, so it is read narrowly, as Node reads a glob:
- * a plain `*` or `**` matches no name that starts with a dot. (Node ignores
- * case in a wildcard name on macOS and Windows.) A file one of the
- * owner's own `sensitivePaths` globs names stays on the list.
+ * a plain `*` or `**` matches no name that starts with a dot. Case is
+ * ignored on every OS, as in the list itself. A file one of the owner's own
+ * `sensitivePaths` globs names stays on the list, and Klyro's own extras come
+ * off it only for an entry that names Klyro's repo: `src/**`, written with
+ * another repo in mind, must not take the guard off.
  */
 export function isExcepted(repo: string, path: string, extra: readonly string[], except: readonly string[]): boolean {
   if (extra.some((glob) => matches(path, glob))) return false;
+  const lowerRepo = repo.toLowerCase();
+  const lowerPath = path.toLowerCase();
+  const klyros = lowerRepo === KLYRO_REPO && KLYRO_EXTRAS.some((glob) => matches(path, glob));
   return except.some((entry) => {
     const own = REPO_ENTRY.exec(entry);
-    if (own === null) return posix.matchesGlob(path, entry);
-    return own[1]?.toLowerCase() === repo.toLowerCase() && posix.matchesGlob(path, own[2] ?? "");
+    if (own === null) return !klyros && posix.matchesGlob(lowerPath, entry.toLowerCase());
+    return own[1]?.toLowerCase() === lowerRepo && posix.matchesGlob(lowerPath, (own[2] ?? "").toLowerCase());
   });
 }
 

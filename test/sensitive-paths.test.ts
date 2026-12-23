@@ -211,6 +211,21 @@ describe("isExcepted", () => {
     expect(excepted("build.ts", ["o/other:build.ts"])).toBe(false);
   });
 
+  it("ignores case in the path and the glob, on every OS", () => {
+    expect(excepted("BUILD.ts", ["build.ts"])).toBe(true);
+    expect(excepted("build.ts", ["o/r:Build.*"])).toBe(true);
+    expect(excepted("web/MAKEFILE", ["**/Makefile"])).toBe(true);
+  });
+
+  it("takes Klyro's own guard and update code off only for an entry that names Klyro's repo", () => {
+    const klyro = "klyro-sh/klyro";
+    for (const path of ["src/plugin/hooks.ts", "src/PLUGIN/hooks.ts", "src/update.ts", "src/pipeline/sensitive-paths.ts"]) {
+      expect(excepted(path, ["**", "src/**"], klyro), path).toBe(false);
+      expect(excepted(path, ["klyro-sh/klyro:src/**"], klyro), path).toBe(true);
+    }
+    expect(excepted("build.ts", ["build.ts"], klyro)).toBe(true);
+  });
+
   it("matches no dot name with a wildcard, only when the glob names the dot", () => {
     expect(excepted(".github/workflows/ci.yml", ["**"])).toBe(false);
     expect(excepted("src/plugin/.x", ["src/plugin/**"])).toBe(false);
