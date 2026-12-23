@@ -41,7 +41,7 @@ function sessionLauncher(deps: LauncherDeps, command: "carry-on" | "resume-wait"
 /**
  * `klyro hook stop-failure`: a turn ended on an API error. Records it, and for
  * an error that may pass by itself schedules a carry-on prompt, at most
- * RETRY_WAITS_MS.length times in a run of failures. `kind` is the runtime kind
+ * RETRY_WAITS_MS.length times in a run of failures. `options.kind` is the runtime kind
  * that sent the call; one without such a hook records nothing. Never fails and
  * prints nothing: a hook must not break the session.
  */
@@ -51,9 +51,9 @@ export async function runStopFailureHook(
   stateDir: string,
   now: number,
   launch: CarryOnLauncher,
-  lock?: LockOptions,
-  kind: string = DEFAULT_HOOK_KIND,
+  options: { readonly lock?: LockOptions; readonly kind?: string | undefined } = {},
 ): Promise<void> {
+  const { lock, kind = DEFAULT_HOOK_KIND } = options;
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return;
   // Unreadable input counts as an unknown error.

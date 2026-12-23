@@ -35,7 +35,8 @@ export function hookActivity(event: HookEvent): ActivityInput | undefined {
  * runtime kind that sent the call; one without an adapter records nothing.
  * Never fails: a hook must not break the session.
  */
-export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock, kind: string = DEFAULT_HOOK_KIND): Promise<string> {
+export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock, options: { readonly kind?: string | undefined } = {}): Promise<string> {
+  const { kind = DEFAULT_HOOK_KIND } = options;
   const now = clock.now();
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return "";

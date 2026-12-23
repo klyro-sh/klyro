@@ -293,7 +293,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .action(async (options: { runtime: string }) => {
       const adapter = adapterOf(options.runtime);
       const askReason = async () => {
-        await io.stdin();
+        if (hookEvent(adapter, "ask", "tool-call", await io.stdin()) === undefined) return failsClosed(options.runtime) ? CHECK_FAILED_REASON : undefined;
         // The owner never answers a worker in its own chat: the manager does.
         if (deps.env.KLYRO_ROLE === "worker") return WORKER_ASK_REASON;
         const state = await awayMode(deps)
@@ -301,12 +301,12 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
           .catch(() => ({ away: false }));
         return state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON;
       };
-      // Refused whatever the call holds, so an unreadable one is too.
+      // Both adapters read any input as a question, so an unreadable one is refused too.
       const reason = await askReason().catch((error: unknown) => {
         if (!failsClosed(options.runtime)) throw error;
         return CHECK_FAILED_REASON;
       });
-      print(adapter.reply("ask", { kind: "deny", reason }));
+      if (reason !== undefined) print(adapter.reply("ask", { kind: "deny", reason }));
     });
 
   // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.
@@ -322,7 +322,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .addOption(runtimeOption())
       .action(async (options: { runtime: string }) => {
         const clock = deps.clock ?? systemClock;
-        const output = await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock, options.runtime);
+        const output = await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock, { kind: options.runtime });
         if (output !== "") print(output);
       });
   }
@@ -332,7 +332,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     .description("StopFailure: record that an API error ended the turn, and schedule a retry when one may help")
     .addOption(runtimeOption())
     .action(async (options: { runtime: string }) => {
-      await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps), undefined, options.runtime);
+      await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps), { kind: options.runtime });
     });
 
   const guardTexts: Readonly<Record<string, string>> = {

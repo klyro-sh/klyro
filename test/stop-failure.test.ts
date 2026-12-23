@@ -169,7 +169,7 @@ describe("the stop-failure hook", () => {
       await rm(failuresFile(w.dir, S));
       await release();
     });
-    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async () => {}, lock);
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async () => {}, { lock });
     expect(lock.clock.sleeps).toHaveLength(1);
     expect(await w.failures()).toEqual([{ at: T0 + MIN, error: "server_error", retryAt: T0 + 2 * MIN }]);
     expect(await w.record()).toMatchObject({ retries: 0, runAt: iso(T0 + MIN) });
@@ -191,7 +191,7 @@ describe("the stop-failure hook", () => {
     await w.fail(T0);
     const lock = await heldLock(w.dir);
     const launched: number[] = [];
-    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async (_, at) => void launched.push(at), lock);
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0 + MIN, async (_, at) => void launched.push(at), { lock });
     await clearFailures(w.dir, S, lock);
     expect(launched).toEqual([]);
     const record = await w.record();
@@ -215,7 +215,7 @@ describe("the stop-failure hook", () => {
       clock.sleep = lock.clock.sleep;
       throw new Error("no such program");
     };
-    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0, launch, { ...failuresLock, clock });
+    await runStopFailureHook(ENV, JSON.stringify({ error: "server_error" }), w.dir, T0, launch, { lock: { ...failuresLock, clock } });
     expect(lock?.clock.sleeps).toHaveLength(1);
     await expect(access(failuresFile(w.dir, S))).rejects.toThrow();
     expect((await w.record())?.retryAt).toBeUndefined();

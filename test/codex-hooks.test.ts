@@ -217,14 +217,14 @@ describe("Codex's hook adapter", () => {
 describe("a session's other hooks on Codex", () => {
   const T0 = Date.parse("2026-12-20T12:00:00.000Z");
   const env = { KLYRO_SESSION: "s", KLYRO_ROLE: "manager", KLYRO_REF: "o/r#1" };
-  const activity = (hook: string, input: object, kind = "codex") => runActivityHook(hook, env, JSON.stringify(input), stateDir, new FakeClock(T0), kind);
+  const activity = (hook: string, input: object, kind = "codex") => runActivityHook(hook, env, JSON.stringify(input), stateDir, new FakeClock(T0), { kind });
   const stop = { ...TURN, ...COMMON, transcript_path: null, workspace_roots: [CWD], hook_event_name: "Stop", stop_hook_active: false, last_assistant_message: "Done." };
 
   it("records a stop and a session's end without a transcript, and nothing for a hook or a kind it does not have", async () => {
     expect(await activity("notification", { message: "m" })).toBe("");
     expect(await activity("stop", stop, "nope")).toBe("");
     const launched: string[] = [];
-    await runStopFailureHook(env, '{"error":"rate_limit"}', stateDir, T0, async (session) => void launched.push(session), undefined, "codex");
+    await runStopFailureHook(env, '{"error":"rate_limit"}', stateDir, T0, async (session) => void launched.push(session), { kind: "codex" });
     expect(launched).toEqual([]);
     expect(await readActivity(stateDir, "s")).toBeUndefined();
     expect(await activity("stop", stop)).toBe("");

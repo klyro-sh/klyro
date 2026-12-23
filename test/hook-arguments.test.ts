@@ -72,6 +72,14 @@ describe("a hook command's arguments", () => {
     expect([...GUARD_HOOKS]).toEqual(["guard-bash", "guard-file", "guard-helper"]);
   });
 
+  it("are refused by src/bin.ts before it runs a hook or loads commander, which would exit 1 and let the call run", async () => {
+    const bin = await readFile(join(import.meta.dirname, "..", "src", "bin.ts"), "utf8");
+    const main = bin.slice(bin.indexOf("\ntry {"));
+    const steps = ["refusedArguments(call)", "if (refused !== undefined) {", "process.exitCode = refused.exitCode;", "} else if (", "runHook(call.hook, call.kind)", 'import("./cli.js")'].map((step) => main.indexOf(step));
+    expect(steps).not.toContain(-1);
+    expect(steps).toEqual(steps.toSorted((a, b) => a - b));
+  });
+
   it("are read by a module that imports nothing", async () => {
     expect(await readFile(join(import.meta.dirname, "..", "src", "plugin", "hook-arguments.ts"), "utf8")).not.toMatch(/^import |import\(/m);
   });
