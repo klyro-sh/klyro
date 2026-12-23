@@ -2,7 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
-import { ticketFromPathSegments, ticketIdentity } from "./refs.js";
+import { parseTicketRef, ticketAtPath, ticketIdentity, ticketPathSegments } from "./refs.js";
 import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
 import { readSessionRuntimes, type SessionStart } from "./session-runtimes.js";
@@ -325,7 +325,7 @@ class TranscriptReader {
     if ("unavailable" in folders) return folders.unavailable;
     const prefixes = this.roots.flatMap((root) => ["managers", "worktrees", "triage"].map((folder) => source.folderOf(join(root, folder))));
     // Where the worker of a ticket in either period runs: there an old transcript is still read, to know that it exists.
-    const ticketFolders = new Set(this.roots.flatMap((root) => needed.map((ticket) => source.folderOf(join(root, "worktrees", ticket.replace("#", "/"))))));
+    const ticketFolders = new Set(this.roots.flatMap((root) => needed.map((ticket) => source.folderOf(join(root, "worktrees", ...ticketPathSegments(parseTicketRef(ticket)))))));
     for (const name of folders.names) {
       if (!prefixes.some((prefix) => name.startsWith(prefix))) continue;
       const sessions = new Map<string, TranscriptFile[]>();
@@ -416,7 +416,7 @@ class TranscriptReader {
       const [folder, ...rest] = cwd.slice(root.length + 1).split(sep);
       if (folder === "triage") return { role: "Triage" };
       // A cwd deeper than the ticket's own folder is still its session's.
-      const ticket = ticketFromPathSegments("github", rest.slice(0, 3));
+      const ticket = ticketAtPath(rest);
       if (ticket === undefined) continue;
       if (folder === "managers") return { role: "Manager" };
       if (folder === "worktrees") return { role: "Worker", ticket: ticketIdentity(ticket) };

@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
-import { formatTicketRef, type ProviderId } from "./refs.js";
+import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { capabilityRefusal, missingCapabilities } from "./runtimes/capabilities.js";
 import type { Runner } from "./exec.js";
@@ -10,10 +10,10 @@ import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
 import { type BranchProtection, SignInTimeoutError } from "./codehost/codehost.js";
 import { createCodeHosts } from "./codehost/registry.js";
+import { traitsFor } from "./tracker/traits.js";
 import { createReadCache } from "./tracker/registry.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
-import { githubParts } from "./github/refs.js";
 import { looserGates, trackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
@@ -21,6 +21,8 @@ import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, re
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
 import { GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess } from "./github/codehost.js";
 import { rateLimitedUntil } from "./github/tracker.js";
+import { linearSetup, mappedRepo } from "./linear/config.js";
+import { checkLinear } from "./linear/doctor.js";
 import { type Env, type KlyroPaths, remoteKeysFile } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
@@ -70,6 +72,8 @@ export interface DoctorDeps {
   readonly root?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
+  /** Lets tests reach a fake Linear. */
+  readonly linearFetch?: typeof fetch;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
@@ -184,7 +188,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("identity", () => checkIdentity(deps)),
     guard("key exchange", () => checkKeyExchange(deps, remote)),
     guard("providers", async () => checkProviders(config, inUse)),
-    ...inUse.map((id) => PROVIDER_CHECKS[id](deps)),
+    ...inUse.map((id) => PROVIDER_CHECKS[id](deps, runtimeConfig)),
     guard(GITHUB_BUDGET_CHECK, () => checkGitHubBudget(deps)),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
@@ -443,7 +447,7 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   return { status: "ok", detail: runs.length === 0 ? "no runs yet" : `${runs.length} run${runs.length === 1 ? "" : "s"} recorded` };
 }
 
-async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
+async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<CheckResult> {
   let credentials;
   try {
     credentials = await obtainCredentials(deps.env, deps.run, { ...deps.github, maxRetryAfterSeconds: 0, onWarn: () => {}, budget: budgetTarget(deps.paths.stateDir, deps.env, doctorClock(deps)) });
@@ -465,14 +469,11 @@ async function checkGitHub(deps: DoctorDeps): Promise<CheckResult> {
     const { remaining, limit, resetAt } = viewer.rateLimit;
     const low = remaining < limit * 0.1;
     const signedIn = `signed in as ${viewer.login} (token from ${credentials.source}); ${remaining}/${limit} API points left${low ? `, resets ${resetAt}` : ""}`;
-    // Reads no repo while points are low, and none when the tracks cannot be read (their own check says so).
+    // The configured Linear repo is independent of the registry, which has its own check.
     if (low) return { status: "warn", detail: signedIn };
-    let repos: string[];
-    try {
-      repos = await trackRepos(deps);
-    } catch {
-      return { status: "ok", detail: signedIn };
-    }
+    let repos = await trackRepos(deps).catch((): string[] => []);
+    const mapped = mappedRepo(config.providers);
+    if (mapped !== undefined) repos = [mapped, ...repos.filter((repo) => repo !== mapped)];
     const lines: string[] = [];
     for (const repo of repos.slice(0, TOKEN_REPOS_MAX)) {
       const line = await tokenLine(deps, host, repo);
@@ -507,11 +508,14 @@ async function tokenLine(deps: DoctorDeps, host: GitHubCodeHost, repo: string): 
   }
 }
 
-/** Each provider's own reachable and signed-in check, one per `ProviderId`, so a new provider cannot compile without one. */
-const PROVIDER_CHECKS: Readonly<Record<ProviderId, (deps: DoctorDeps) => Promise<CheckResult>>> = { github: checkGitHub };
+/** Each provider's own reachable and signed-in check, one per `TrackerId`, so a new provider cannot compile without one. */
+const PROVIDER_CHECKS: Readonly<Record<TrackerId, (deps: DoctorDeps, config: KlyroConfig) => Promise<CheckResult>>> = {
+  github: checkGitHub,
+  linear: (deps, config) => guard("linear", () => checkLinear(linearSetup(deps.paths, config.providers), deps.linearFetch)),
+};
 
 /** Names the tracker, the default code host and the providers in use; the defaults when the config cannot be read. */
-function checkProviders(config: KlyroConfig | undefined, inUse: readonly ProviderId[]): Omit<CheckResult, "name"> {
+function checkProviders(config: KlyroConfig | undefined, inUse: readonly TrackerId[]): Omit<CheckResult, "name"> {
   const ids = inUse.join(", ");
   if (config === undefined) return { status: "warn", detail: `not read: see the config check; checking the defaults (in use: ${ids})` };
   const { tracker, codeHost, repoCodeHosts } = config.providers;
@@ -1136,8 +1140,8 @@ async function trackRepos(deps: DoctorDeps): Promise<string[]> {
   const repos = new Set<string>();
   const add = (owner: string, repo: string) => repos.add(`${owner}/${repo}`.toLowerCase());
   for (const entry of entries) {
-    const entryRef = githubParts(entry.ref);
-    add(entryRef.owner, entryRef.repo);
+    repos.add(ticketRepoKey(entry.ref));
+    if (!traitsFor(entry.ref.provider).cachesTracks) continue;
     const track = await cache.peek<TrackJson>(trackKey(entry.ref)).catch(() => undefined);
     for (const ticket of track?.tickets ?? []) add(ticket.ref.owner, ticket.ref.repo);
   }

@@ -5,6 +5,8 @@
 .setting-row:last-child { border-bottom: none; }
 /* A toggle shows its own outline only on :focus-visible, which focus set by a Link may not match. */
 .setting-row:focus-within { outline: var(--space-1) solid var(--accent); outline-offset: var(--space-1); }
+/* A value shown as text: a path or a host may be one long word. */
+.setting-value { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
 .setting-help { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); }
 .setting-away { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5); }
@@ -22,3 +24,5 @@
 .k-field.setting-search { max-width: 24rem; margin-bottom: var(--space-6); }
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
+/* All settings shows a read-only value as its JSON, which can be one long word. */
+.control > code { overflow-wrap: anywhere; }

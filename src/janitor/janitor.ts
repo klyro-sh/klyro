@@ -17,7 +17,7 @@ import type { SessionRecord, SessionRegistry } from "../sessions/registry.js";
 import { cloneProblem, driverOff, guardRepo, NOT_A_WORKTREE, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv, type TrustedWorktree, trustWorktree } from "../sessions/safe-git.js";
 import { awaitsRestore } from "../sessions/restore.js";
 import { SessionService, type SessionState, type SessionView } from "../sessions/service.js";
-import { formatTicketRef, parseChangeRef, parseTicketRef, ticketFromPathSegments, ticketIdentity } from "../refs.js";
+import { parseChangeRef, parseTicketRef, ticketAtPath, ticketFromPathSegments, ticketIdentity, type TicketRef, ticketRepoKey, ticketShortId } from "../refs.js";
 import { githubParts } from "../github/refs.js";
 import type { TrackJson } from "../github/ref-json.js";
 import type { TrackRegistry } from "../tracks/registry.js";
@@ -176,9 +176,8 @@ export interface JanitorReport {
 export interface Candidate {
   readonly owner: string;
   readonly repo: string;
-  readonly number: number;
   readonly path: string;
-  /** Lower-case `owner/repo#n`. */
+  /** The ticket's identity: lower-case `owner/repo#n` for GitHub. */
   readonly ticket: string;
   readonly session: string;
 }
@@ -230,7 +229,7 @@ export function withoutFinishedRebases(entries: readonly ReflogEntry[], branch: 
  *   that nothing else holds (a finished rebase's steps aside), and every commit is on GitHub (a remote branch,
  *   a PR head the clerk saw, or one fetched into refs/klyro/pull/). Others are
  *   kept and reported.
- * - `klyro/<n>` branches in Klyro's own clones whose ticket is done or
+ * - `klyro/<n>` and `klyro/<ID>` branches in Klyro's own clones whose ticket is done or
  *   closed, once their tip is on GitHub; then `git worktree prune`.
  * - Session folders and sent-message files of sessions Klyro no longer lists.
  * - Docker resources of worker sessions that are not live (see docker.ts).
@@ -605,15 +604,13 @@ export class Janitor {
       const checkedOut = new Set((await this.worktreeList(at)).filter((e) => !gone.has(e.path)).map((e) => e.branch));
       for (const line of refs.stdout.split("\n")) {
         const [branch = "", sha = ""] = line.trim().split(" ");
-        const number = /^klyro\/(\d+)$/.exec(branch)?.[1];
-        // A number Klyro would not write in a branch name (0, or zero-padded) names no ticket.
-        const ref = number === undefined ? undefined : ticketFromPathSegments("github", [owner, repo, number]);
-        if (number === undefined || ref === undefined || !isSha(sha) || checkedOut.has(branch)) continue;
-        const ticket = formatTicketRef(ref);
+        const ref = branchTicket(branch, owner, repo, clerk);
+        if (ref === undefined || !isSha(sha) || checkedOut.has(branch)) continue;
+        const ticket = ticketIdentity(ref);
         const info = clerk.tickets[ticket];
         if (info === undefined || !(info.closed || info.status === "done")) continue;
         const heads = clerk.pullHeads[ticket]?.heads ?? [];
-        const candidate: Candidate = { owner, repo, number: Number(number), path: "", ticket, session: SessionService.nameFor("worker", ref) };
+        const candidate: Candidate = { owner, repo, path: "", ticket, session: SessionService.nameFor("worker", ref) };
         let unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0 && !dry && (await this.fetchPulls(candidate, clerk, state, report))) unpushed = await this.notOnGitHub(at, [sha], heads, false);
         if (unpushed > 0) {
@@ -795,7 +792,7 @@ export class Janitor {
     return out;
   }
 
-  /** `<state>/worktrees/<owner>/<repo>/<n>` folders. */
+  /** The ticket folders under `<state>/worktrees`. */
   private worktreeFolders(): Promise<Candidate[]> {
     return listWorktreeFolders(this.worktreesDir);
   }
@@ -954,6 +951,23 @@ function isWorking(clerk: Pick<ClerkState, "tickets">, ticket: string): boolean 
   return info !== undefined && !info.closed && info.status === "working";
 }
 
+/**
+ * The ticket whose branch `klyro/<short id>` is in the clone of owner/repo. A
+ * GitHub number names it alone; an id Klyro would not write (0, or
+ * zero-padded) names none. A Linear id does not say its workspace, so it
+ * counts only when exactly one ticket the clerk read in this repo has it.
+ */
+function branchTicket(branch: string, owner: string, repo: string, clerk: Pick<ClerkState, "tickets">): TicketRef | undefined {
+  const id = /^klyro\/([^/]+)$/.exec(branch)?.[1];
+  if (id === undefined) return undefined;
+  const numbered = ticketFromPathSegments("github", [owner, repo, id]);
+  if (numbered !== undefined) return numbered;
+  const named = Object.keys(clerk.tickets)
+    .map(parseTicketRef)
+    .filter((ref) => ticketRepoKey(ref) === `${owner}/${repo}` && ticketShortId(ref) === id);
+  return named.length === 1 ? named[0] : undefined;
+}
+
 function isSha(text: string): boolean {
   return /^[0-9a-f]{40}([0-9a-f]{24})?$/.test(text);
 }
@@ -968,25 +982,25 @@ function liveNames(sessions: readonly SessionView[]): Set<string> {
 }
 
 /**
- * The worktree folders under `root` (`<state>/worktrees`), as
- * `<owner>/<repo>/<n>`. Only a folder Klyro could have made counts: names the
- * parser reads and a number without a leading zero. It reads folder names only.
+ * The worktree folders under `root` (`<state>/worktrees`): `<owner>/<repo>/<n>`
+ * for a GitHub ticket, `<owner>/<repo>/<workspace>/<ID>` for a Linear one. Only
+ * a folder Klyro could have made counts: names the parser reads, a number
+ * without a leading zero, an id in capitals. It reads folder names only.
  */
 export async function listWorktreeFolders(root: string): Promise<Candidate[]> {
   const out: Candidate[] = [];
   for (const owner of await dirs(root)) {
     for (const repo of await dirs(join(root, owner))) {
-      for (const n of await dirs(join(root, owner, repo))) {
-        const ref = ticketFromPathSegments("github", [owner, repo, n]);
-        if (ref === undefined) continue;
-        out.push({
-          owner,
-          repo,
-          number: Number(n),
-          path: join(root, owner, repo, n),
-          ticket: ticketIdentity(ref),
-          session: SessionService.nameFor("worker", ref),
-        });
+      const add = (names: readonly string[]): boolean => {
+        const ref = ticketAtPath([owner, repo, ...names]);
+        if (ref === undefined) return false;
+        out.push({ owner, repo, path: join(root, owner, repo, ...names), ticket: ticketIdentity(ref), session: SessionService.nameFor("worker", ref) });
+        return true;
+      };
+      for (const name of await dirs(join(root, owner, repo))) {
+        if (add([name])) continue;
+        // Not a GitHub ticket's worktree, so it may be the folder of a Linear workspace.
+        for (const id of await dirs(join(root, owner, repo, name))) add([name, id]);
       }
     }
   }

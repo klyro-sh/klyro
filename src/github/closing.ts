@@ -4,9 +4,9 @@
  * documents, on purpose: a wrong refusal costs the worker a reworded line,
  * while a missed reference could close another issue.
  */
-import { formatTicketRef, ticketIdentity, type TicketRef } from "../refs.js";
+import { ticketClosingLine, ticketIdentity, ticketRepo, type TicketRef } from "../refs.js";
 import { Fences } from "../tickets/brief.js";
-import { githubParts, ticketFromParts } from "./refs.js";
+import { parseRepo, ticketFromParts } from "./refs.js";
 
 /** A closing keyword as a whole word. */
 const KEYWORD = /(?<![\p{L}\p{N}])(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?)(?![\p{L}\p{N}])/giu;
@@ -26,7 +26,7 @@ const REFERENCE = new RegExp(String.raw`(?:(?:${NAMES})?#(\d+)|https?://(?:www\.
  * the text's length: each run between a keyword and a reference is read once.
  */
 export function closingReferences(text: string, at: TicketRef): TicketRef[] {
-  const own = githubParts(at);
+  const own = parseRepo(ticketRepo(at));
   const found = new Map<string, TicketRef>();
   for (const keyword of text.matchAll(KEYWORD)) {
     BETWEEN.lastIndex = keyword.index + keyword[0].length;
@@ -45,10 +45,10 @@ export function closingReferences(text: string, at: TicketRef): TicketRef[] {
 }
 
 /**
- * Whether a line of `body` holds only `Closes <owner/repo>#<n>` for `ticket`,
- * where GitHub reads it: not in a code fence, an indented code block or an
- * HTML comment. Letter case, up to 3 leading spaces and trailing space do not
- * matter.
+ * Whether a line of `body` holds only the ticket's closing line (`Closes
+ * <owner/repo>#<n>` for a GitHub ticket), where GitHub reads it: not in a code
+ * fence, an indented code block or an HTML comment. Letter case, up to 3
+ * leading spaces and trailing space do not matter.
  *
  * A comment that starts its line hides whole lines, up to the one that holds
  * `-->`, and a fence inside it is no fence. One that starts later in a line
@@ -59,7 +59,7 @@ export function closingReferences(text: string, at: TicketRef): TicketRef[] {
  * hides the line, and the caller's refusal says so.
  */
 export function hasClosingLine(body: string, ticket: TicketRef): boolean {
-  const wanted = `closes ${formatTicketRef(ticket)}`.toLowerCase();
+  const wanted = ticketClosingLine(ticket).toLowerCase();
   const fences = new Fences();
   let block = false;
   let inline = false;

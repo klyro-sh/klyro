@@ -91,7 +91,7 @@ describe("Tmux", () => {
   });
 
   it("drops the runtimes' and tmux's own variables by prefix and exact name, and keeps TMUX_TMPDIR and PATH", () => {
-    const env = { PATH: "/bin", TMUX_TMPDIR: "/tmp/t", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", TMUX: "/tmp/x,1,0", TMUX_PANE: "%1", HOME: "/h" };
+    const env = { LINEAR_API_KEY: "fixture", PATH: "/bin", TMUX_TMPDIR: "/tmp/t", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "cli", TMUX: "/tmp/x,1,0", TMUX_PANE: "%1", HOME: "/h" };
     expect(Object.keys(sessionEnv(env)).sort()).toEqual(["HOME", "PATH", "TMUX_TMPDIR"]);
   });
 

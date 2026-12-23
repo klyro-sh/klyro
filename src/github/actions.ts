@@ -1,7 +1,7 @@
 import type { CiJob } from "../codehost/codehost.js";
-import type { ChangeRef, TicketRef } from "../refs.js";
+import { type ChangeRef, changeRepo, type TicketRef, ticketRepo } from "../refs.js";
 import type { GitHubClient } from "./client.js";
-import { githubParts } from "./refs.js";
+import { parseRepo } from "./refs.js";
 
 /** The workflow whose runs the clerk reads: Klyro's own CI. */
 const CI_WORKFLOW = "ci.yml";
@@ -17,8 +17,7 @@ export interface CiRunSummary {
 }
 
 function repoParams(at: ChangeRef | TicketRef): { owner: string; repo: string } {
-  const { owner, repo } = githubParts(at);
-  return { owner, repo };
+  return parseRepo(at.kind === "ticket" ? ticketRepo(at) : changeRepo(at));
 }
 
 /**

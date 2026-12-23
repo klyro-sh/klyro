@@ -69,6 +69,10 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
+/** A deny rule added since that commit: a Linear brief review receipt, after the repo memory's rules, by each name of the state folder. */
+const MEMORY_RULES = /(?: {6}"Edit\(\/\/[^"]*\/memory\/\*\*\)",\n)+/;
+const withReceipts = (fixture: string): string => fixture.replace(MEMORY_RULES, (rules) => rules + rules.replaceAll("/memory/**", "/cache/linear-reviews/**"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -77,9 +81,9 @@ function putAfter(text: string, after: string, added: string): string {
   return parts.join(`${line}      "${added}",\n`);
 }
 
-/** The fixture with ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture with the receipt rule, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = fixture;
+  let text = withReceipts(fixture);
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
   if (!fixture.includes('"deny"')) return text;

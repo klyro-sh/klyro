@@ -5,9 +5,9 @@
  * src/github/refs.ts), and code elsewhere reads and builds refs only through
  * the helpers here. It imports nothing from node, so the web app uses it too.
  *
- * Text from outside (a CLI argument, a request body, an issue) is always read
- * as GitHub's: no provider prefix is syntax.
+ * GitHub tickets retain their bare keys. Linear tickets carry an explicit workspace and repo.
  */
+import { linearRefs } from "./linear/refs.js";
 import { githubRefs } from "./github/refs.js";
 export { TicketRefError } from "./github/refs.js";
 
@@ -16,10 +16,14 @@ export const PROVIDER_IDS = ["github"] as const;
 /** A provider Klyro has, as config and refs name it. */
 export type ProviderId = (typeof PROVIDER_IDS)[number];
 
+/** The id of each provider that can hold tickets. */
+export const TRACKER_IDS = [...PROVIDER_IDS, "linear"] as const;
+export type TrackerId = (typeof TRACKER_IDS)[number];
+
 /** A ticket: an issue, for GitHub. */
 export interface TicketRef {
   readonly kind: "ticket";
-  readonly provider: ProviderId;
+  readonly provider: TrackerId;
   readonly key: string;
 }
 
@@ -50,6 +54,8 @@ export interface RefCodec {
   pathSegments(key: string): string[];
   /** The key `pathSegments` made, or undefined for folder names the parser would refuse. */
   fromPathSegments(segments: readonly string[]): string | undefined;
+  /** The line of a change's body that closes the ticket when the change merges. */
+  closingLine(key: string): string;
   ticketUrl(key: string): string;
   changeUrl(key: string): string;
   /** The URL as given when it is a CI run page of the ref's own repository (names ignore case); undefined otherwise. */
@@ -58,14 +64,15 @@ export interface RefCodec {
   hostRunUrl(url: string): string | undefined;
 }
 
-const CODECS: Readonly<Record<ProviderId, RefCodec>> = { github: githubRefs };
+const CODECS: Readonly<Record<TrackerId, RefCodec>> = { linear: linearRefs, github: githubRefs };
 
-function codec(ref: { readonly provider: ProviderId }): RefCodec {
+function codec(ref: { readonly provider: TrackerId }): RefCodec {
   return CODECS[ref.provider];
 }
 
-/** Reads ticket text as GitHub's: `owner/repo#123` or an issue link. */
+/** Reads an explicit Linear key, a GitHub owner/repo#123 key or a GitHub issue link. */
 export function parseTicketRef(text: string): TicketRef {
+  if (text.startsWith("linear:")) return { kind: "ticket", provider: "linear", key: linearRefs.parseTicket(text) };
   return { kind: "ticket", provider: "github", key: githubRefs.parseTicket(text) };
 }
 
@@ -138,9 +145,23 @@ export function ticketPathSegments(ref: TicketRef): string[] {
 }
 
 /** The ticket whose `ticketPathSegments` these are, or undefined for names the parser refuses. */
-export function ticketFromPathSegments(provider: ProviderId, segments: readonly string[]): TicketRef | undefined {
+export function ticketFromPathSegments(provider: TrackerId, segments: readonly string[]): TicketRef | undefined {
   const key = CODECS[provider].fromPathSegments(segments);
   return key === undefined ? undefined : { kind: "ticket", provider, key };
+}
+
+/**
+ * The ticket whose working folder is at, or holds, the path of these folder
+ * names, whichever tracker it is in: `<owner>/<repo>/<n>` for GitHub,
+ * `<owner>/<repo>/<workspace>/<ID>` for Linear.
+ */
+export function ticketAtPath(segments: readonly string[]): TicketRef | undefined {
+  return ticketFromPathSegments("github", segments.slice(0, 3)) ?? ticketFromPathSegments("linear", segments.slice(0, 4));
+}
+
+/** The line a change's body holds on its own to close the ticket when the change merges. */
+export function ticketClosingLine(ref: TicketRef): string {
+  return codec(ref).closingLine(ref.key);
 }
 
 export function ticketUrl(ref: TicketRef): string {

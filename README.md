@@ -44,6 +44,7 @@ Klyro reaches your AI, your tracker and your code host through provider interfac
 
 - [Why Klyro](#why-klyro)
 - [Providers](#providers)
+  - [Linear tracker adapter](#linear-tracker-adapter)
 - [How it works](#how-it-works)
 - [Features](#features)
 - [Requirements](#requirements)
@@ -70,17 +71,29 @@ Klyro reaches your AI, your tracker and your code host through provider interfac
 
 Klyro reaches the outside world through three kinds of provider, each behind its own interface. The pipeline, the decision inbox and the safety rules are Klyro's own; a provider plugs in underneath them.
 
-The interfaces are in place, and the list of implementations is still short. Today GitHub is the only tracker and code host. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
+The interfaces are in place, and the list of implementations is still short. GitHub Issues is the default tracker, and Linear an optional one. GitHub is the only code host today. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
 | AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
-| Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
+| Tracker | Holds the tracks and their tickets. | GitHub Issues (default), [Linear](#linear-tracker-adapter) (optional) | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-The tracker is chosen with `providers.tracker`, and the code host per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+GitHub tracks always work, and `providers.tracker` set to `linear` turns on Linear tracks beside them. The code host is chosen per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
+
+### Linear tracker adapter
+
+For one team, put a mapping like the following in `config.json` in the Klyro config directory and the Linear API key in an owner-only `linear.key` file (mode 0600), on one line.
+
+```json
+{"providers":{"tracker":"linear","linear":{"workspace":"example","prefix":"APP","team":"11111111-1111-4111-8111-111111111111","repo":"owner/app"}}}
+```
+
+Try `klyro track show linear:example:owner/app:APP-123` to read a parent without enrolling it. Use Backlog, Todo, In Progress, In Review and Done workflow states. Holds and merge approval use Klyro labels. Review receipts cover the last body written through this adapter and its document revision. An unknown editor requires review.
+
+Connect the mapped repository through Linear’s GitHub integration and run `klyro doctor`. Register the parent with `klyro track add linear:example:owner/app:APP-123`. Include `Fixes APP-124` for its child in the GitHub PR description and verify that the PR appears on the Linear issue. Klyro takes the PRs Linear attached to the issue and reads their reviews, CI and merge status from GitHub. Only your own PR whose title or body closes the issue counts: a closing word and the id, such as `Fixes APP-124`. "Part of APP-124" does not, but "does not fix APP-124" does: like GitHub, Klyro reads no negation. Klyro ignores PRs by others and from forks. It refuses an open PR that is linked to another Linear issue or also closes a GitHub issue, and tells the track's manager why.
 
 ## How it works
 
@@ -275,7 +288,7 @@ klyro role set worker model opus
 
 The Settings page changes the same files through the same service, under a lock, and logs every change to `settings.log`.
 
-`providers.tracker` and `providers.codeHost` choose the tracker and the default code host. Both are `github`, the only provider today. `providers.repoCodeHosts` gives a repo its own code host, keyed by lowercase owner/repo. `klyro doctor` lists the providers in use.
+`providers.tracker` set to `linear` turns on Linear tracks beside GitHub ones, and `providers.codeHost` chooses the default code host. Both default to `github`. `providers.repoCodeHosts` gives a repo its own code host, keyed by lowercase owner/repo. `klyro doctor` lists the providers in use.
 
 ### A local model for one-shot prompts
 

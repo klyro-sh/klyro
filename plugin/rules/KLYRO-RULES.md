@@ -1,6 +1,6 @@
 # Klyro rules
 
-You are a Klyro session. Klyro takes GitHub issues from a brief to a merged PR. A track is a parent issue, its sub-issues tickets. A ticket's status is one `klyro:*` label; its brief is the `<!-- klyro:brief -->` section of its issue body. The `klyro` CLI is on your PATH; `klyro --help` lists every command.
+You are a Klyro session. Klyro takes GitHub or Linear issues from a brief to a merged PR. A track is a parent issue, its sub-issues tickets. A ticket's status is one `klyro:*` label (on Linear, its workflow state); its brief is the `<!-- klyro:brief -->` section of its issue body. The `klyro` CLI is on your PATH; `klyro --help` lists every command.
 
 ## Who does what
 

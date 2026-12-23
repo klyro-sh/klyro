@@ -401,17 +401,18 @@ describe("over Tailscale with the full portal on", () => {
   });
 
   it("sends what a change in All settings sends once one is, and shows the refusal on the row", async () => {
-    routes["POST /api/admin/sign"] = fail(403, "This page is not served over Tailscale");
+    const refusal = "this page has no passkey of yours; enroll one first";
+    routes["POST /api/sign/challenge"] = fail(403, refusal);
     await openRemote(true);
     const port = document.getElementById("config-inbox.port") as HTMLInputElement;
     fireEvent.change(port, { target: { value: "6800" } });
     await click(within(port.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
     const paths = sentBodies().map((c) => c.path);
-    expect(paths.length).toBeGreaterThan(0);
+    expect(paths).toEqual(["/api/sign/challenge"]);
     calls.length = 0;
     await click(field("janitor.enabled"));
     expect(sentBodies().map((c) => c.path)).toEqual(paths);
-    expect(resultOf("janitor.enabled")?.textContent).toBe("Not changed: This page is not served over Tailscale");
+    expect(resultOf("janitor.enabled")?.textContent).toBe(`Not changed: ${refusal}`);
     expect(field("janitor.enabled").checked).toBe(true);
   });
 });

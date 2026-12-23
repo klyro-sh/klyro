@@ -473,7 +473,7 @@ describe("All settings", () => {
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
-    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
+    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github", "linear"], signed: true });
     expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
     expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
   });
@@ -640,6 +640,7 @@ describe("All settings", () => {
       "github.checksApp",
       "github.checksApp.id",
       "providers.tracker",
+      "providers.linear",
       "providers.codeHost",
       "providers.repoCodeHosts",
       "sensitivePaths",

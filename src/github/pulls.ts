@@ -1,18 +1,15 @@
 import { z } from "zod";
-import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
-import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
-import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
+import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
+import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
+import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import { BranchNotFoundError, ChangeWriteUnconfirmedError } from "../codehost/codehost.js";
+import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError } from "../codehost/codehost.js";
 import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
-
-/** How many of the App's suites, and latest runs per suite, are read; a run not read is not counted. */
-const CHECK_SUITES_PER_HEAD = 10;
-const CHECK_RUNS_PER_SUITE = 20;
 
 /**
  * The only GitHub ids that reach Klyro's state keys or event text: no space,
@@ -21,89 +18,6 @@ const CHECK_RUNS_PER_SUITE = 20;
 export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
 const PULLS_PER_TICKET = 10;
-
-/**
- * One pull request with its checks, reviews and threads. GitHub charges by
- * the connections a query could return, so the same fields asked for up to
- * PULLS_PER_TICKET pull requests of a ticket cost 12 points, even for a
- * ticket with none; for one pull request they cost one.
- */
-const PULL_DETAILS_QUERY = `
-query KlyroPullDetails($owner: String!, $repo: String!, $number: Int!, $withChecks: Boolean!, $checksApp: Int) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      number url state isDraft mergedAt headRefName headRefOid baseRefName mergeable mergeStateStatus reviewDecision
-      author { login }
-      repository { nameWithOwner defaultBranchRef { name } }
-      commits(last: 1) { nodes { commit { oid statusCheckRollup { state ${ROLLUP_CONTEXTS_FIELDS} } status { contexts { context state description creator { login } } }
-        checkSuites(first: ${CHECK_SUITES_PER_HEAD}, filterBy: {appId: $checksApp}) @include(if: $withChecks) {
-          totalCount
-          nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
-        } } } }
-      closingIssuesReferences(first: 1) { totalCount }
-      latestOpinionatedReviews(first: 100, writersOnly: true) { pageInfo { hasNextPage } nodes { id submittedAt state author { __typename login } commit { oid } } }
-      reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
-      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT]) { nodes {
-        ... on ReadyForReviewEvent { createdAt } ... on ReviewDismissedEvent { createdAt } ... on HeadRefForcePushedEvent { createdAt }
-        ... on BaseRefChangedEvent { createdAt } ... on AutomaticBaseChangeSucceededEvent { createdAt } ... on ReopenedEvent { createdAt }
-      } }
-    }
-  }
-}`;
-
-interface GqlPull {
-  number: number;
-  url: string;
-  state: "OPEN" | "CLOSED" | "MERGED";
-  isDraft: boolean;
-  mergedAt: string | null;
-  headRefName: string;
-  headRefOid: string;
-  baseRefName: string;
-  mergeable: string;
-  mergeStateStatus: string;
-  reviewDecision: string | null;
-  author: { login: string } | null;
-  repository: { nameWithOwner: string; defaultBranchRef: { name: string } | null };
-  commits: {
-    nodes: Array<{
-      commit: {
-        oid: string;
-        statusCheckRollup: GqlRollup | null;
-        status?: { contexts: Array<{ context: string; state: string; description?: string | null; creator: { login: string } | null }> } | null;
-        checkSuites?: { totalCount?: number | null; nodes: Array<GqlCheckSuite | null> | null } | null;
-      };
-    } | null> | null;
-  };
-  closingIssuesReferences: { totalCount: number } | null;
-  latestOpinionatedReviews: {
-    pageInfo?: { hasNextPage?: boolean | null } | null;
-    nodes: Array<{
-      id?: string | null;
-      submittedAt?: string | null;
-      state: string;
-      author: { __typename?: string; login: string } | null;
-      commit: { oid: string } | null;
-    } | null> | null;
-  } | null;
-  reviewThreads?: {
-    nodes: Array<{
-      id: string;
-      isResolved: boolean;
-      comments: { nodes: Array<{ author: { __typename?: string; login: string } | null } | null> | null } | null;
-    } | null> | null;
-  } | null;
-  /** The newest event that can make a pull request ready while its checks and reviews stay as old as they were. */
-  timelineItems?: { nodes: Array<{ createdAt?: string | null } | null> | null } | null;
-}
-
-interface GqlCheckSuite {
-  app: { databaseId: number | null } | null;
-  checkRuns: {
-    totalCount?: number | null;
-    nodes: Array<{ databaseId: number | null; name: string; status: string; conclusion: string | null } | null> | null;
-  } | null;
-}
 
 /**
  * Every pull request that closes `ticket` on merge, open ones first. With
@@ -173,8 +87,6 @@ const LINKED_CHANGE_FIELDS = `closedByPullRequestsReferences(first: ${PULLS_PER_
     }
   }`;
 
-type GqlListed = Pick<GqlPull, "number" | "url" | "state" | "isDraft" | "mergedAt" | "headRefName" | "headRefOid" | "baseRefName" | "author" | "repository">;
-
 /** The pull requests that close each of many tickets, open ones first, without their checks and reviews. One request reads many tickets. */
 export async function fetchLinkedChanges(client: GitHubClient, tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>> {
   const read = await readIssues<{ closedByPullRequestsReferences: { nodes: Array<GqlListed | null> | null } | null }>(client, "KlyroLinkedChanges", LINKED_CHANGE_FIELDS, tickets);
@@ -200,8 +112,83 @@ function toListed(node: GqlListed): ListedChange {
   };
 }
 
+/** A pull request attached to a ticket of another tracker, by its number and the link the tracker holds. */
+export interface PullLink {
+  readonly number: number;
+  readonly url: string;
+}
+
+/** What says which pull requests belong to a ticket GitHub does not hold: its own tracker. */
+export interface TicketLinks {
+  /** Every pull request of the ticket's repo attached to it, closing it or not. */
+  attached(ticket: TicketRef): Promise<readonly PullLink[]>;
+  /**
+   * Whether the owner's pull request, read through `link`, closes the ticket.
+   * Throws a ChangeRefusedError for an open one that may close more than it.
+   */
+  closes(ticket: TicketRef, link: PullLink, pull: ListedChange & { title: string; body: string; closesGitHubIssue: boolean }): Promise<boolean>;
+}
+
+/** Whether GitHub says only that the pull request does not exist: it was deleted, or its author's account is gone. */
+function pullIsMissing(error: unknown): boolean {
+  const { errors } = error as { errors?: Array<{ type?: string; path?: unknown[] }> };
+  return Array.isArray(errors) && errors.length > 0 && errors.every((e) => e.type === "NOT_FOUND" && e.path?.join(".") === "repository.pullRequest");
+}
+
+/**
+ * The owner's pull requests that close a ticket GitHub does not hold, open
+ * ones first, without their checks and reviews. `links` names the candidates
+ * and judges each one. One by another author or from a fork is left out.
+ */
+export async function fetchAssociatedChanges(client: GitHubClient, ticket: TicketRef, owner: string, links: TicketLinks): Promise<ListedChange[]> {
+  const at = parseRepo(ticketRepo(ticket));
+  const changes: ListedChange[] = [];
+  for (const link of await links.attached(ticket)) {
+    const { number } = link;
+    const data = await client.graphql<unknown>(ASSOCIATED_PULL_QUERY, { ...at, number }).catch((error: unknown) => {
+      if (pullIsMissing(error)) return { repository: { pullRequest: null } };
+      throw error;
+    });
+    const read = z.object({ repository: z.object({ pullRequest: associatedPullSchema.nullable() }) }).safeParse(data);
+    if (!read.success) throw new Error(`GitHub did not give pull request ${ticketRepo(ticket)}#${number} in full; it is read again next time`);
+    const pull = read.data.repository.pullRequest;
+    if (pull === null || pull.isCrossRepository || pull.author?.login.toLowerCase() !== owner.toLowerCase()) continue;
+    const change = toListed(pull);
+    const { title, body, closingIssuesReferences } = pull;
+    if (await links.closes(ticket, link, { ...change, title, body, closesGitHubIssue: closingIssuesReferences.totalCount > 0 })) changes.push(change);
+  }
+  return changes.sort(openFirst);
+}
+
+/** `fetchAssociatedChanges`, each open one with its checks, reviews and threads. */
+export async function fetchAssociatedPulls(
+  client: GitHubClient,
+  ticket: TicketRef,
+  owner: string,
+  links: TicketLinks,
+  options: { checksApp?: number | null } = {},
+): Promise<LinkedPull[]> {
+  const pulls: LinkedPull[] = [];
+  for (const change of await fetchAssociatedChanges(client, ticket, owner, links)) {
+    if (change.state !== "open") {
+      pulls.push(finishedPull(change));
+      continue;
+    }
+    const read = associatedDetailsSchema.safeParse(await fetchPullDetails(client, change.ref, options.checksApp));
+    if (!read.success || (typeof options.checksApp === "number" && read.data.commits.nodes.some((n) => n.commit.checkSuites === undefined))) {
+      throw new Error(`GitHub did not give the checks and reviews of ${formatChangeRef(change.ref)} in full; they are read again next time`);
+    }
+    const pull = read.data;
+    if (pull.latestOpinionatedReviews.pageInfo.hasNextPage || pull.reviewThreads.pageInfo.hasNextPage) {
+      throw new ChangeRefusedError(change.ref, change.headSha, "too-many-reviews", `has more than ${REVIEWS_PAGE} reviews or review threads, so Klyro cannot read them all; merge it yourself or open a new PR`);
+    }
+    pulls.push({ ...toPull(pull), closesCount: 1 });
+  }
+  return pulls.sort(openFirst);
+}
+
 function toPull(node: GqlPull): LinkedPull {
-  const head = node.commits.nodes?.at(-1)?.commit;
+  const head = node.commits?.nodes?.at(-1)?.commit;
   const author = node.author?.login ?? "";
   // Only reviewers with write access count (writersOnly), and never the author.
   const reviews = (node.latestOpinionatedReviews?.nodes ?? []).filter(
@@ -228,12 +215,14 @@ function toPull(node: GqlPull): LinkedPull {
     // Statuses on another commit than the head say nothing about the head.
     statuses:
       head?.oid === node.headRefOid
-        ? (head.status?.contexts ?? []).map((c) => ({
-            context: c.context,
-            state: oneOf(STATUS_STATES, c.state.toLowerCase(), "pending"),
-            creator: c.creator?.login ?? "",
-            description: c.description ?? "",
-          }))
+        ? (head.status?.contexts ?? [])
+            .filter((c) => c !== null)
+            .map((c) => ({
+              context: c.context,
+              state: oneOf(STATUS_STATES, c.state.toLowerCase(), "pending"),
+              creator: c.creator?.login ?? "",
+              description: c.description ?? "",
+            }))
         : [],
     // Runs on another commit than the head say nothing about the head.
     checkRuns: head?.oid === node.headRefOid ? checkRuns(head.checkSuites?.nodes ?? []) : [],
@@ -260,7 +249,7 @@ function lastChange(node: GqlPull, rollup: GqlRollup | null | undefined, reviews
 }
 
 /** Whether GitHub counts more suites, or more runs in a suite read, than it returned. */
-function truncated(suites: { totalCount?: number | null; nodes: Array<GqlCheckSuite | null> | null } | null | undefined): boolean {
+function truncated(suites: GqlCheckSuites | null | undefined): boolean {
   if (suites === null || suites === undefined) return false;
   const nodes = suites.nodes ?? [];
   if ((suites.totalCount ?? 0) > nodes.length) return true;
@@ -294,8 +283,6 @@ function checkRuns(suites: ReadonlyArray<GqlCheckSuite | null>): CheckRunSummary
 function botReviewTimesAt(reviews: readonly GqlReview[], head: string): string[] {
   return reviews.filter((r) => r?.commit?.oid === head && r.author?.__typename === "Bot" && typeof r.submittedAt === "string").map((r) => r?.submittedAt ?? "");
 }
-
-type GqlReview = NonNullable<NonNullable<GqlPull["latestOpinionatedReviews"]>["nodes"]>[number];
 
 /** The newest writer `CHANGES_REQUESTED` review with a safe id and a submit time. */
 function newestChangesReview(reviews: readonly GqlReview[]): { id: string; at: string } | undefined {
@@ -369,7 +356,7 @@ export async function squashMerge(client: GitHubClient, pull: ChangeRef, headSha
  * same name, or a head whose repo is gone, never does.
  */
 export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, branch: string): Promise<OpenChange[]> {
-  const { owner, repo } = githubParts(at);
+  const { owner, repo } = parseRepo(ticketRepo(at));
   const pulls = await client.paginate(client.rest.pulls.list, { owner, repo, state: "open", head: `${owner}:${branch}`, per_page: 100 });
   return pulls
     .filter((p) => {
@@ -403,7 +390,7 @@ function writeFailure(error: unknown): unknown {
  * second one after a lost answer could not tell whose pull request it found.
  */
 export async function openDraftPull(client: GitHubClient, at: TicketRef, draft: DraftChange): Promise<ChangeRef> {
-  const { owner, repo } = githubParts(at);
+  const { owner, repo } = parseRepo(ticketRepo(at));
   const { data: info } = await client.rest.repos.get({ owner, repo });
   if (!(await hasBranch(client, owner, repo, draft.branch))) throw new BranchNotFoundError(draft.branch);
   let number: unknown;

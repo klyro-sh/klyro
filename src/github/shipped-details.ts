@@ -283,7 +283,9 @@ export class ShippedReader {
 
   constructor(private readonly deps: ShippedReaderDeps) {}
 
-  read(pr: ChangeRef, ticket: TicketRef | undefined): Promise<ShippedGitHub> {
+  /** Reads `pr` and, when GitHub holds `ticket`, its issue; a ticket of another tracker has none to read. */
+  read(pr: ChangeRef, shippedFor: TicketRef | undefined): Promise<ShippedGitHub> {
+    const ticket = shippedFor?.provider === "github" ? shippedFor : undefined;
     const key = `${changeIdentity(pr)} ${ticket === undefined ? "" : ticketIdentity(ticket)}`;
     const running = this.reading.get(key);
     if (running !== undefined) return running;

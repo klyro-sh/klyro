@@ -102,6 +102,14 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools from writing a Linear brief review receipt, by both names", () => {
+    const state = base.stateDir.slice(1);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      for (const dir of [state, "private/state"]) expect(deny).toContain(`Edit(//${dir}/cache/linear-reviews/**)`);
+    }
+  });
+
   it("keeps every role's file tools out of the sign-in store, and a worker from running klyro identity", () => {
     const state = base.stateDir.slice(1);
     for (const role of ["manager", "worker", "triage"] as const) {
@@ -434,6 +442,8 @@ describe("protectedReadPaths", () => {
     const settings = buildSessionSettings({ ...base, role: "worker", sandbox: true, failIfUnavailable: true, realPaths });
     const deny = (settings.permissions as { deny: string[] }).deny;
     const list = await protectedReadPaths({ stateDir: base.stateDir, configDir: base.configDir, home: "/Users/me", realPaths, realpath });
+    expect(isProtectedPath(`${base.configDir}/linear.key`, list, "linux")).toBe(true);
+    expect(isProtectedPath("/Volumes/data/klyro-config/linear.key", list, "linux")).toBe(true);
     const reads = deny.filter((rule) => rule.startsWith("Read("));
     expect(reads.length).toBeGreaterThan(0);
     for (const rule of reads) {

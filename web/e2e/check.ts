@@ -8,10 +8,12 @@
  * (`header-wrap`), and on what the look sets that only a browser can tell
  * (`lookProblems`): the font, control heights, the gap between flags, the
  * underline of a link in a text, how a list and its open item share the
- * screen, and the layout in the fallback font.
+ * screen, and the layout in the fallback font. Last, it opens three sections
+ * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
+ * when one scrolls sideways.
  *
  * No port is bound: every http://localhost request is answered in-process
- * through `context.route`, with dist/ui's files under the server's own
+ * through `context.route` (the Tailscale pages at an https origin of their own), with dist/ui's files under the server's own
  * headers and the API from fixtures.ts. Before the views, a self-test page
  * (broken.html) proves that each check fires.
  *
@@ -27,7 +29,7 @@ import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
-import { CLOCK, FIXTURES, SIGN_IN_FIXTURES } from "./fixtures.ts";
+import { CLOCK, FIXTURES, SIGN_IN_FIXTURES, TAILSCALE_FIXTURES } from "./fixtures.ts";
 import {
   axeCheck,
   clipped,
@@ -74,6 +76,8 @@ const ROOT = new URL("../../", import.meta.url);
 const UI_DIR = fileURLToPath(new URL("dist/ui/", ROOT));
 const E2E_DIR = fileURLToPath(new URL("./", import.meta.url));
 const ORIGIN = "http://localhost";
+/** Not loopback, which is all the page goes by to know that it is the Tailscale page. */
+const TAILSCALE_ORIGIN = "https://klyro.tail0000.ts.net";
 
 const HEIGHT = VIEWPORT_HEIGHT;
 
@@ -182,7 +186,14 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
 }
 
 /** The address a view opens, where the view's name is not an address of the app. */
-const VIEW_ADDRESSES: Readonly<Record<string, string>> = { "/signin": "/board" };
+const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
+  "/signin": "/board",
+  "/tailscale/safety": "/settings?section=safety",
+  "/tailscale/roles": "/settings?section=roles",
+  "/tailscale/advanced": "/settings?section=advanced",
+};
+/** The sections of Settings checked as the Tailscale page. */
+const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"] as const;
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {
@@ -190,7 +201,10 @@ export function viewAddress(view: string): string {
 }
 
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. */
-const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = { "/signin": SIGN_IN_FIXTURES };
+const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "/signin": SIGN_IN_FIXTURES,
+  ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
+};
 
 /** How the check answers one API request: `body` is absent on a 204, and `error` is a problem of the run. */
 export interface ApiAnswer {
@@ -199,10 +213,10 @@ export interface ApiAnswer {
   readonly error?: string;
 }
 
-/** Answers an API request of `view` from its own fixtures, or from the shared ones, where the event stream is a 204. */
+/** Answers an API request of `view` from its own fixtures, or from the shared ones. The event stream is a 204, but on the sign-in screen, which must not open it. */
 export function apiAnswer(view: string, method: string, path: string): ApiAnswer {
   const own = Object.hasOwn(VIEW_FIXTURES, view) ? VIEW_FIXTURES[view] : undefined;
-  if (own === undefined && path === "/api/events") return { status: 204 };
+  if (own !== SIGN_IN_FIXTURES && path === "/api/events") return { status: 204 };
   if (method !== "GET") return { status: 405, body: { error: "webcheck sends no fixture for this" }, error: `unexpected ${method} ${path}` };
   const fixtures = own ?? FIXTURES;
   if (Object.hasOwn(fixtures, path)) return { status: 200, body: fixtures[path] };
@@ -568,6 +582,36 @@ async function lookProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `tailscale`: each of TAILSCALE_VIEWS at 360px must not scroll sideways with every <details> of its section
+ * open. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function tailscaleProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const view of TAILSCALE_VIEWS) {
+    const label = `${view} light 360`;
+    const { context, page } = await open(browser, "light", 360);
+    try {
+      await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
+      await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "networkidle" });
+      const shown = await page.evaluate(() => {
+        const section = document.querySelector(".settings-body > div:not([hidden])");
+        for (const details of section?.querySelectorAll("details") ?? []) details.open = true;
+        return section?.textContent ?? "";
+      });
+      await settle(page);
+      const problems = await page.evaluate(pageScroll);
+      // The section must be the Tailscale page's, or this proves nothing.
+      if (!shown.includes("Change this on Klyro's Mac.")) problems.push({ selector: ".settings-body", detail: "shows nothing that stays on the Mac" });
+      for (const p of problems) lines.push(`${label} tailscale ${p.selector} ${p.detail}`);
+      console.log(`tailscale ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    } finally {
+      await context.close();
+    }
+  }
+  return lines;
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -768,6 +812,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await tailscaleProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

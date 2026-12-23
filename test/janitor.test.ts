@@ -71,6 +71,21 @@ class World {
     return join(this.repo, ".git", "worktrees", String(n));
   }
 
+  /** A Linear ticket's worktree and branch, as `Workspaces` names them. */
+  async addLinearWorktree(id: string, tree: Tree): Promise<string> {
+    const path = join(this.stateDir, "worktrees", "o", "r", "acme", id);
+    const admin = join(this.repo, ".git", "worktrees", id);
+    await mkdir(path, { recursive: true });
+    await mkdir(admin, { recursive: true });
+    await writeFile(join(admin, "gitdir"), `${path}/.git\n`);
+    await writeFile(join(admin, "commondir"), "../..\n");
+    await writeFile(join(admin, "HEAD"), `ref: refs/heads/klyro/${id}\n`);
+    await writeFile(join(path, ".git"), `gitdir: ${admin}\n`);
+    this.trees.set(path, { ...tree, head: sha(tree.head) });
+    this.branches.set(`klyro/${id}`, sha(tree.head));
+    return path;
+  }
+
   async addWorktree(n: number, tree: Tree): Promise<void> {
     await mkdir(this.wt(n), { recursive: true });
     await mkdir(this.admin(n), { recursive: true });
@@ -300,6 +315,40 @@ describe("Janitor: worktrees", () => {
     expect(await readFile(join(stateDir, "janitor.log"), "utf8")).toContain(`removed worktree ${world.wt(1)}`);
   });
 
+  it("removes a finished Linear ticket's pushed worktree and branch by the same checks, and leaves folders that are no ticket's alone", async () => {
+    const done = { status: "done", closed: true };
+    const key = (id: string) => `linear:acme:o/r:${id.toLowerCase()}`;
+    const { world, janitor, stateDir } = await setup({
+      tickets: { [key("APP-1")]: done, [key("APP-2")]: done, [key("APP-3")]: { status: "working" }, [key("APP-4")]: done, [key("APP-6")]: done },
+      heads: { [key("APP-6")]: ["f6"] },
+      live: [name("linear:acme:o/r:APP-4")],
+    });
+    const gone = await world.addLinearWorktree("APP-1", { head: "a1", ignored: ["node_modules/"] });
+    await world.addLinearWorktree("APP-2", { head: "b2", dirty: 1 });
+    await world.addLinearWorktree("APP-3", { head: "c3" });
+    const live = await world.addLinearWorktree("APP-4", { head: "d4" });
+    await world.addLinearWorktree("APP-5", { head: "e5" });
+    // GitHub deleted its branch after the merge; its PR head is known.
+    const merged = await world.addLinearWorktree("APP-6", { head: "f6", unpushed: 3 });
+    const others = ["acme/notes", "acme/app-1", "acme/APP-01", "acme/APP-1.bak", "ACME/APP-1", "notes"].map((p) => join(stateDir, "worktrees", "o", "r", p));
+    // On a disk that ignores case, two of these name the finished ticket's own folder.
+    const sameFolder = await exists(join(stateDir, "worktrees", "o", "r", "acme", "app-1"));
+    const strange = sameFolder ? others.filter((p) => !p.endsWith("/app-1") && !p.includes("/ACME/")) : others;
+    for (const path of strange) await mkdir(path, { recursive: true });
+    const report = await janitor.sweep();
+    expect(world.removed.filter((r) => r.startsWith("worktree"))).toEqual([`worktree ${gone}`, `worktree ${merged}`]);
+    expect(world.removed.filter((r) => r.startsWith("branch"))).toEqual(["branch klyro/APP-1", "branch klyro/APP-6"]);
+    expect(report.kept.map((k) => [k.ticket, k.reason])).toEqual([
+      [key("APP-2"), "1 uncommitted change"],
+      [key("APP-5"), "its ticket is not on a track Klyro reads, so the janitor cannot tell whether it is still needed"],
+    ]);
+    expect(await exists(live)).toBe(true);
+    for (const path of strange) {
+      expect(await exists(path), path).toBe(true);
+      expect(world.calls.some((c) => c.includes(path)), path).toBe(false);
+    }
+  });
+
   it("keeps a worktree with local-only files or commits made on a detached HEAD", async () => {
     const { world, janitor } = await setup({ tickets: { "o/r#1": { status: "done", closed: true }, "o/r#2": { status: "done", closed: true } } });
     await world.addWorktree(1, { head: "a1", ignored: ["node_modules/", ".env.local", "data/app.sqlite"] });
@@ -497,6 +546,27 @@ describe("Janitor: branches", () => {
     expect(report.notes).toContain(`kept klyro/8 in ${world.repo}: o/r#8 is finished but 2 commits are not on GitHub`);
     const listed = world.calls.find((c) => c.includes("for-each-ref"));
     expect(listed?.at(-1)).toBe("refs/heads/klyro/");
+  });
+
+  it("deletes a finished Linear ticket's branch only when one ticket of the repo has its id", async () => {
+    const done = { status: "done", closed: true };
+    const { world, janitor } = await setup({
+      tickets: {
+        "linear:acme:o/r:app-7": done,
+        "linear:acme:o/r:app-8": done,
+        "linear:acme:o/r:app-9": { status: "review" },
+        "linear:acme:o/r:app-10": done,
+        "linear:other:o/r:app-10": { status: "working" },
+        "linear:acme:o/other:app-11": done,
+      },
+    });
+    for (const [branch, tip] of [["APP-7", "57"], ["APP-8", "58"], ["APP-9", "59"], ["APP-10", "5a"], ["APP-11", "5b"], ["app-7", "5c"], ["APP-70", "5d"], ["APP-7-notes", "5e"], ["x/APP-7", "5f"]] as const) {
+      world.branches.set(`klyro/${branch}`, sha(tip));
+    }
+    world.unpushedBranches.set(sha("58"), 2);
+    const report = await janitor.sweep();
+    expect(world.removed).toEqual(["branch klyro/APP-7"]);
+    expect(report.notes).toContain(`kept klyro/APP-8 in ${world.repo}: linear:acme:o/r:app-8 is finished but 2 commits are not on GitHub`);
   });
 
   it("keeps a branch that moved between the check and the lock", async () => {

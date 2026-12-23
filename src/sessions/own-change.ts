@@ -2,10 +2,11 @@ import { BranchNotFoundError, type ChangeEdit, ChangeWriteUnconfirmedError, type
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
-import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import { hasUnsafeChar } from "../text.js";
+import { trackerClosings } from "../tracker/closings.js";
 import { readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
 
 /**
@@ -43,17 +44,22 @@ export function checkTitle(text: string, ticket: TicketRef): string {
   if (hasUnsafeChar(title)) throw new Refusal("the title holds a line break or an invisible character; write it as one plain line");
   if (holdsSecret(title)) throw new Refusal("the title looks like it holds a token or key; take it out");
   const [closing] = closingReferences(title, ticket);
-  if (closing !== undefined) throw new Refusal(`the title closes ${formatTicketRef(closing)}; reword it, and keep the closing line in the body file`);
+  const closes = closing === undefined ? trackerClosings(title, ticket)?.[0] : formatTicketRef(closing);
+  if (closes !== undefined) throw new Refusal(`the title closes ${closes}; reword it, and keep the closing line in the body file`);
   return title;
 }
 
-/** Why GitHub would not link a body to the ticket alone, and what to do in the body's file; undefined when it would. */
+/** Why a body would not close the ticket alone, and what to do in the body's file; undefined when it would. */
 function closingProblem(body: string, ticket: TicketRef): { readonly problem: string; readonly fix: string } | undefined {
-  const other = closingReferences(body, ticket).find((ref) => !sameTicket(ref, ticket));
-  if (other !== undefined) return { problem: `also closes ${formatTicketRef(other)}, and a PR closes only its own ticket`, fix: "reword that text" };
-  if (hasClosingLine(body, ticket)) return undefined;
+  const ref = closingReferences(body, ticket).find((found) => !sameTicket(found, ticket));
+  const closings = trackerClosings(body, ticket);
+  const other = ref === undefined ? closings?.find((id) => id !== ticketShortId(ticket)) : formatTicketRef(ref);
+  if (other !== undefined) return { problem: `also closes ${other}, and a PR closes only its own ticket`, fix: "reword that text" };
+  // The clerk goes by the same reading, which may hide more than GitHub does, such as what follows an open fence in a quote.
+  const unread = closings !== undefined && !closings.includes(ticketShortId(ticket));
+  if (!unread && hasClosingLine(body, ticket)) return undefined;
   return {
-    problem: `has no line that holds only "Closes ${formatTicketRef(ticket)}" outside code and with no open <!-- before it (one in inline code counts too)`,
+    problem: `has no line that holds only "${ticketClosingLine(ticket)}" outside code and with no open <!-- before it (one in inline code counts too)`,
     fix: "put that line at the top of the file",
   };
 }

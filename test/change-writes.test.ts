@@ -19,7 +19,7 @@ import { CHECK_KINDS, QUALITY_END, QUALITY_START, upsertQualitySection } from ".
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { formatTicketRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
-import { openOwnChange, type OwnChangeHost } from "../src/sessions/own-change.js";
+import { editOwnChange, type EditOwnHost, openOwnChange, type OwnChangeHost, readyOwnChange, type ReadyOwnHost } from "../src/sessions/own-change.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -969,5 +969,81 @@ describe("closingReferences", () => {
       return performance.now() - start;
     });
     expect(Math.min(...times)).toBeLessThan(1_000);
+  });
+});
+
+describe("klyro change open for a Linear ticket", () => {
+  const LINEAR = "linear:example:o/r:APP-42";
+  async function open(title: string, body: string) {
+    const w = await world({ record: { ref: LINEAR }, env: { KLYRO_REF: LINEAR } });
+    const drafts: unknown[] = [];
+    const host: OwnChangeHost = {
+      owner: async () => "owner",
+      openChangesFrom: async () => [],
+      changesClosingEach: async () => [{ status: "fulfilled", value: [] }],
+      openDraftChange: async (_, draft) => {
+        drafts.push(draft);
+        return parseChangeRef("o/r#3");
+      },
+    };
+    await w.write(body);
+    const run = openOwnChange({ env: w.env, stateDir: w.paths.stateDir, cwd: w.worktree, host: async () => host }, { title, bodyFile: "b.md" });
+    return { run, drafts };
+  }
+
+  it("opens one whose body holds the line Linear closes the ticket by", async () => {
+    const { run, drafts } = await open(TITLE, "Adds y.\n\nFixes APP-42\n");
+    expect(await run).toContain("Opened o/r#3 as a draft");
+    expect(drafts).toHaveLength(1);
+  });
+
+  it.each([
+    ["no closing line", TITLE, "Part of APP-42\n", 'no line that holds only "Fixes APP-42"'],
+    ["a line the clerk would not read, after an open fence in a quote", TITLE, "> ```\n> x\n\nFixes APP-42\n", 'no line that holds only "Fixes APP-42"'],
+    ["the line of a longer id", TITLE, "Fixes APP-421\n", "also closes APP-421"],
+    ["another issue closed too", TITLE, "Fixes APP-42\n\nCloses APP-7\n", "also closes APP-7"],
+    ["a GitHub issue closed too", TITLE, "Fixes APP-42\n\nCloses #7\n", "also closes o/r#7"],
+    ["a title that closes an issue", "Fix APP-42", "Fixes APP-42\n", "the title closes APP-42"],
+  ])("refuses %s", async (_, title, body, message) => {
+    const { run, drafts } = await open(title, body);
+    expect(await failure(run)).toContain(message);
+    expect(drafts).toEqual([]);
+  });
+});
+
+describe("klyro change edit and klyro change ready for a Linear ticket", () => {
+  const LINEAR = "linear:example:o/r:APP-42";
+  /** The worker's own draft PR with `body`, and what was written to it. */
+  async function draftWith(body: string) {
+    const w = await world({ record: { ref: LINEAR }, env: { KLYRO_REF: LINEAR } });
+    const ref = parseChangeRef("o/r#3");
+    const written: unknown[] = [];
+    const host = {
+      owner: async () => "owner",
+      openChangesFrom: async () => [{ ref, author: "owner", draft: true, defaultBranch: "main" }],
+      readChange: async () => ({ state: "open", baseRef: "main", body }),
+      editChange: async (_: unknown, edit: unknown) => void written.push(edit),
+      markChangeReady: async () => void written.push("ready"),
+    } as unknown as EditOwnHost & ReadyOwnHost;
+    return { w, written, deps: { env: w.env, stateDir: w.paths.stateDir, cwd: w.worktree, host: async () => host } };
+  }
+
+  it("send a body, and mark a draft ready, by the line Linear closes the ticket by", async () => {
+    const { w, written, deps } = await draftWith("Adds y.\n\nFixes APP-42");
+    await w.write("Adds z.\n\nFixes APP-42\n");
+    await editOwnChange(deps, { bodyFile: "b.md" });
+    await readyOwnChange(deps);
+    expect(written).toEqual([{ body: "Adds z.\n\nFixes APP-42" }, "ready"]);
+  });
+
+  it.each([
+    ["no closing line", "Part of APP-42", 'no line that holds only "Fixes APP-42"'],
+    ["another issue closed too", "Fixes APP-42\n\nCloses APP-7", "also closes APP-7"],
+  ])("refuse a body with %s, and write nothing", async (_, body, message) => {
+    const { w, written, deps } = await draftWith(body);
+    await w.write(body);
+    expect(await failure(editOwnChange(deps, { bodyFile: "b.md" }))).toContain(message);
+    expect(await failure(readyOwnChange(deps))).toContain(message);
+    expect(written).toEqual([]);
   });
 });

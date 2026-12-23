@@ -3,9 +3,9 @@ import { sep } from "node:path";
 import type { Command } from "commander";
 import { closeFixedDeps, createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, ticketRepo } from "../refs.js";
 import { refsAsJson } from "../github/ref-json.js";
-import { githubParts, parseRepo } from "../github/refs.js";
+import { parseRepo } from "../github/refs.js";
 import { systemClock } from "../clock.js";
 import { createReadCache } from "../tracker/registry.js";
 import { STATUSES } from "../tickets/status.js";
@@ -151,7 +151,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseTicketRef(track);
-      const home = githubParts(parent);
+      const home = parseRepo(ticketRepo(parent));
       const repo = options.repo === undefined ? home : parseRepo(options.repo);
       // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
       // repo Klyro's fixes go to. Checked before GitHub is called.

@@ -255,6 +255,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.
     ...states.map((d) => edit(`${d}/memory/**`)),
+    // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
+    ...states.map((d) => edit(`${d}/cache/linear-reviews/**`)),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.
     edit(`${absolute(input.stateDir)}/role-plugin/**`),
     ...(input.role === "worker" ? WORKER_DENY.map(command) : []),

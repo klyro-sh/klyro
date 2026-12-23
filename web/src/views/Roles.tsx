@@ -2,13 +2,14 @@ import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
 import { effectivePrompt, roleCommand, sentValue } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
+import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { Badge, Button, Card, ErrorState, TextField } from "../components";
-import { signWithPasskey } from "../passkey";
-import { saveConfig } from "../signed-config";
+import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
-import { DraftRow, useDraft } from "./settings/SettingRow";
+import { useStaysOnMac } from "./settings/on-mac";
+import { DraftRow, MacSettingRow, useDraft } from "./settings/SettingRow";
 
 interface Result {
   readonly text: string;
@@ -26,6 +27,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
   const [view, setView] = useState<RolesView>();
   const error = polled.error;
   const [result, setResult] = useState<Result>();
+  const { remote } = useActions();
   // A failed reload keeps the last view, as the other Settings sections do.
   useEffect(() => {
     if (polled.data !== undefined) setView(polled.data);
@@ -45,8 +47,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
     const what = text.trim() === "" ? `Remove your additions to the ${role} prompt?` : `Every ${role} started from now on will read these instructions. Save them?`;
     if (!confirm(what)) return;
     try {
-      let assertion: unknown;
-      if (view?.passkey === true) assertion = await signWithPasskey(await api("/api/roles/prompt/challenge", { role, text }));
+      const assertion = view?.passkey === true ? await signChange({ kind: "prompt", role, text }, remote) : undefined;
       const response = await api<{ command: string; added: number; removed: number; roles: RolesView }>("/api/roles/prompt", {
         role,
         text,
@@ -61,7 +62,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
 
   const saveRuntime = async (key: string, value: string, passkey: boolean) => {
     try {
-      const answer = await saveConfig({ key, signed: configChangeSigned(key) }, value, passkey);
+      const answer = await saveConfig({ key, signed: configChangeSigned(key) }, value, passkey, remote);
       setResult({ text: `Ran: ${answer.command}`, error: false });
     } catch (e) {
       setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
@@ -162,9 +163,11 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
  * A role's runtime, or the blind pick's: the empty option is the fallback and
  * sends "null". The key is signed, so Save goes through saveConfig, which signs
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
- * confirm first.
+ * confirm first. The Tailscale page only shows it.
  */
 function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<void> }) {
+  const staysOnMac = useStaysOnMac();
+  if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={configured ?? fallbackText} changed={configured !== null} />;
   return (
     <DraftRow
       setting={setting}

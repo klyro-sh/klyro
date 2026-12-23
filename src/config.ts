@@ -4,8 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
+import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
 import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER } from "./patterns.js";
-import { PROVIDER_IDS, type ProviderId } from "./refs.js";
+import { PROVIDER_IDS, TRACKER_IDS, type TrackerId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
@@ -90,7 +91,7 @@ const runtimeEntry = z.strictObject({
 });
 
 /** A provider id: only one Klyro has passes, so an unknown id never reaches a provider lookup. */
-const providerId = () => z.enum(PROVIDER_IDS, { error: () => `must be a provider Klyro has: ${PROVIDER_IDS.join(", ")}` });
+const providerId = <const T extends readonly [string, ...string[]]>(ids: T) => z.enum(ids, { error: () => `must be a provider Klyro has: ${ids.join(", ")}` });
 
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
@@ -383,13 +384,14 @@ export const configSchema = z.strictObject({
     .prefault({}),
   providers: z
     .strictObject({
-      /** The tracker every track lives in. */
-      tracker: providerId().default("github"),
+      /** `linear` turns on Linear tracks beside GitHub ones. A track's own ref says which tracker it is in. */
+      tracker: providerId(TRACKER_IDS).default("github"),
+      linear: mappingSchema.nullable().default(null),
       /** The code host of every repo not in `repoCodeHosts`. */
-      codeHost: providerId().default("github"),
+      codeHost: providerId(PROVIDER_IDS).default("github"),
       /** A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts. */
       repoCodeHosts: z
-        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(), {
+        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(PROVIDER_IDS), {
           error: (issue) => (issue.code === "invalid_key" ? "must be owner/repo in lowercase, such as klyro-sh/klyro" : undefined),
         })
         .default({}),
@@ -542,6 +544,7 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
   const config = result.data;
+  if (config.providers.tracker === "linear" && !config.providers.linear) throw new ConfigError(file, `tracker "linear" needs ${MAPPING_FIELDS}`);
   const problem = localPiProblem(config) ?? legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
   return config;
@@ -703,7 +706,7 @@ function findProtoKey(value: unknown, path: string): string | undefined {
 }
 
 /** The distinct providers the config names, as tracker or code host, sorted. */
-export function providersInUse(config: KlyroConfig): ProviderId[] {
+export function providersInUse(config: KlyroConfig): TrackerId[] {
   const { tracker, codeHost, repoCodeHosts } = config.providers;
   return [...new Set([tracker, codeHost, ...Object.values(repoCodeHosts)])].sort();
 }

@@ -1,10 +1,10 @@
-import { formatTicketRef, type ProviderId, type TicketRef } from "../refs.js";
+import { formatTicketRef, type TrackerId, type TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { ReadStatus, TicketStatus } from "../tickets/status.js";
 
 /**
  * The tracker: where tracks and tickets live, and the one way Klyro reads and
- * writes them (SPEC.md "Providers"). GitHub Issues is the only one today
+ * writes them (SPEC.md "Providers"). GitHub Issues is the default
  * (src/github/tracker.ts); callers reach it through the registry
  * (src/tracker/registry.ts), keyed by the provider id every ref carries.
  */
@@ -95,7 +95,7 @@ export interface ListedTicket {
 }
 
 export interface Tracker {
-  readonly provider: ProviderId;
+  readonly provider: TrackerId;
   /** The login Klyro reads and writes with: the owner. */
   owner(): Promise<string>;
   readTrack(ref: TicketRef, now: () => number): Promise<Track>;

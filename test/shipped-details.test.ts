@@ -112,6 +112,12 @@ describe("ShippedReader", () => {
     expect(hub.names()).toEqual(["ShippedPull"]);
   });
 
+  it("reads only the pull request for a ticket GitHub does not hold", async () => {
+    const { hub, shipped } = await reader();
+    expect(await shipped.read(PR, parseTicketRef("linear:example:o/r:APP-42"))).toEqual(PULL_ONLY);
+    expect(hub.names()).toEqual(["ShippedPull", "ShippedEntry"]);
+  });
+
   it("does not take an entry for missing when files were left unread, and reads the pull request once", async () => {
     const { hub, read } = await reader();
     hub.pull = pull({ changedFiles: 101, files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts`, changeType: "ADDED" })) } });

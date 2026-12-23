@@ -1,5 +1,5 @@
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRef, ProviderId, TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, type ProviderId, type TicketRef } from "../refs.js";
 
 /**
  * The code host: where a ticket's changes live, are reviewed, checked and
@@ -298,6 +298,21 @@ export interface DraftChange {
   readonly branch: string;
   readonly title: string;
   readonly body: string;
+}
+
+/** Why a change was refused. State keys hold it, so a reworded message is not told again. */
+export type ChangeRefusal = "other-repo" | "github-issue" | "other-ticket" | "not-alone" | "too-many-reviews";
+
+/**
+ * A change of the owner's closes the ticket, but Klyro cannot take it for the
+ * ticket's alone, so nothing may follow or merge it. The message says why and
+ * what to do; the clerk sends it to the track's manager, once per head and `code`.
+ */
+export class ChangeRefusedError extends Error {
+  constructor(readonly change: ChangeRef, readonly headSha: string, readonly code: ChangeRefusal, reason: string) {
+    super(`${formatChangeRef(change)} ${reason}`);
+    this.name = "ChangeRefusedError";
+  }
 }
 
 /** The host has no such branch, so no change was opened from it. */

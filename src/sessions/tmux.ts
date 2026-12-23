@@ -7,16 +7,18 @@ import { NAMED_KEYS, type NamedKey } from "../runtimes/types.js";
 
 /** The owner's tmux pointers, by exact name: `TMUX_TMPDIR` and the like stay. */
 const TMUX_POINTERS: ReadonlySet<string> = new Set(["TMUX", "TMUX_PANE"]);
+/** The trackers' API keys: only Klyro itself talks to a tracker. */
+const TRACKER_KEYS: ReadonlySet<string> = new Set(["LINEAR_API_KEY"]);
 
 /**
  * Variables a Klyro session must not inherit: each runtime's own (for Claude
  * Code, a session started from inside Claude Code would otherwise take it
  * for its parent, share its session id or messaging socket, or refuse to
- * start as nested; src/runtimes/index.ts `INHERITED_ENV_PREFIXES`) and the
- * owner's tmux pointers.
+ * start as nested; src/runtimes/index.ts `INHERITED_ENV_PREFIXES`), the
+ * owner's tmux pointers and the trackers' API keys.
  */
 function inherited(name: string): boolean {
-  return TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+  return TRACKER_KEYS.has(name) || TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
 export function sessionEnv(env: Env): NodeJS.ProcessEnv {
