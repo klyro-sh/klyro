@@ -3,7 +3,7 @@ import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge } from "../components";
-import { ago, api } from "../api";
+import { ago, api, apiOrNoAnswer, NoAnswerError } from "../api";
 import { useIdentity } from "../identity";
 import { createPasskey, registerPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
@@ -11,6 +11,7 @@ import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
 import { type SectionId, useDraft } from "./Settings";
 import { inConfigSection } from "./settings/areas";
+import { OnMac, useStaysOnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
 
@@ -37,6 +38,7 @@ export interface ConfigSource {
 
 /** Loads the config view, and again when the config or the passkey changes. */
 export function useConfig(): ConfigSource {
+  const { remote } = useActions();
   // How many saves were answered: a read that started before one may hold the value from before it.
   const answers = useRef(0);
   const polled = usePoll(
@@ -52,7 +54,7 @@ export function useConfig(): ConfigSource {
   const view = saved !== undefined && (read === undefined || read.after < saved.after) ? saved.view : read?.view;
   const save = async (field: ConfigField, value: string): Promise<Result> => {
     try {
-      const answer = await saveConfig(field, value, view?.passkey === true);
+      const answer = await saveConfig(field, value, view?.passkey === true, remote);
       setSaved({ after: ++answers.current, view: answer.config });
       return { text: `Ran: ${answer.command}`, error: false };
     } catch (e) {
@@ -182,6 +184,7 @@ function asJson(value: string): string {
 
 function Field({ field, save }: { field: ConfigField; save: (field: ConfigField, value: string) => Promise<void> }) {
   const [draft, setDraft] = useDraft(draftOf(field, field.value));
+  const staysOnMac = useStaysOnMac();
   const id = `config-${field.key}`;
   const value = submitted(field, draft);
   const changed = asJson(value) !== field.value;
@@ -193,6 +196,24 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
       {!field.set && <span className="muted small"> default</span>}
     </>
   );
+  const hints = [
+    field.type === "list" ? `one per line${field.choices !== undefined ? `; any of ${field.choices.join(", ")}` : ""}` : "",
+    field.type === "object" ? "JSON" : "",
+    field.key === "runtimes" ? "the guard, the permission mode and the command of claude-code are under Safety, which also shows the values an old key sets" : "",
+    field.min !== undefined || field.max !== undefined ? `${field.min ?? ""}–${field.max ?? ""}` : "",
+    field.default !== undefined ? `default ${field.default}` : "",
+  ].filter((h) => h !== "");
+  if (staysOnMac(field.key)) {
+    return (
+      <div className="row">
+        <span>{label}</span>
+        <div className="control">
+          <code>{field.value}</code> <OnMac />
+          {hints.length > 0 && <p className="muted small">{hints.join("; ")}</p>}
+        </div>
+      </div>
+    );
+  }
   if (field.readOnly !== undefined) {
     return (
       <div className="row">
@@ -236,13 +257,6 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
   } else {
     input = <input id={id} type="text" placeholder={field.nullable ? "unset" : ""} value={draft} onChange={(e) => setDraft(e.target.value)} />;
   }
-  const hints = [
-    field.type === "list" ? `one per line${field.choices !== undefined ? `; any of ${field.choices.join(", ")}` : ""}` : "",
-    field.type === "object" ? "JSON" : "",
-    field.key === "runtimes" ? "the guard, the permission mode and the command of claude-code are under Safety, which also shows the values an old key sets" : "",
-    field.min !== undefined || field.max !== undefined ? `${field.min ?? ""}–${field.max ?? ""}` : "",
-    field.default !== undefined ? `default ${field.default}` : "",
-  ].filter((h) => h !== "");
   return (
     <div className="row">
       <label htmlFor={id}>{label}</label>
@@ -266,6 +280,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   const [result, setResult] = useState<Result>();
   const status = remote?.passkey;
   const signIn = useIdentity().view?.signIn === true;
+  const onTailscale = useActions().remote;
 
   const register = async () => {
     try {
@@ -280,7 +295,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   const replace = async () => {
     if (!confirm("Replace your passkey? You sign once with the current one, then register the new one. Answers signed with the old one stop counting as signed.")) return;
     try {
-      const assertion = await signChange({ kind: "admin", action: { id: "passkey-replace" } });
+      const assertion = await signChange({ kind: "admin", action: { id: "passkey-replace" } }, onTailscale);
       const answer = await api<{ options: unknown }>("/api/admin/passkey/replace", { assertion });
       await api("/api/passkey/register", { response: await createPasskey(answer.options) });
       setResult({ text: "Replaced the passkey.", error: false });
@@ -299,6 +314,10 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
       <div className="card">
         {status === undefined ? (
           <p className="muted">Loading…</p>
+        ) : onTailscale ? (
+          <p>
+            {status.registered ? `Klyro's Mac has a passkey${status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}.` : "Klyro's Mac has no passkey."} <OnMac />
+          </p>
         ) : status.registered ? (
           <>
             <p>A passkey is registered{status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}. It signs risky answers and the changes on this page that weaken a safety check.</p>
@@ -333,6 +352,8 @@ export function fullPortalQuestion(login: string): string {
   return `Open the full portal over Tailscale? Any of your Tailscale devices signed in as ${login} can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.`;
 }
 
+const REMOTE_OFF_QUESTION = "Turn remote access off? Your devices stop reaching Klyro over Tailscale; Klyro removes only the route it added.";
+
 function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
   const [result, setResult] = useState<Result & { lines?: readonly string[] }>();
   const [port, setPort] = useState("");
@@ -345,7 +366,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
     const value = String(on);
     if (on && !confirm(fullPortalQuestion(remote?.login ?? ""))) return;
     try {
-      const answer = await saveConfig({ key: "remote.full", signed: false }, value, passkey);
+      const answer = await saveConfig({ key: "remote.full", signed: false }, value, passkey, onTailscale);
       setResult({ text: `Ran: ${answer.command}`, error: false });
       await reload();
     } catch (e) {
@@ -356,18 +377,27 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
   const act = async (action: AdminAction, ask?: string) => {
     if (ask !== undefined && !confirm(ask)) return;
     try {
-      const assertion = passkey ? await signChange({ kind: "admin", action }) : undefined;
-      const answer = await api<{ command: string; lines: string[]; remote: RemoteView }>("/api/admin/action", { action, ...(assertion !== undefined ? { assertion } : {}) });
+      const assertion = passkey ? await signChange({ kind: "admin", action }, onTailscale) : undefined;
+      const answer = await apiOrNoAnswer<{ command: string; lines: string[]; remote: RemoteView }>(
+        "/api/admin/action",
+        { action, ...(assertion !== undefined ? { assertion } : {}) },
+        (data) => data.command !== undefined && data.remote !== undefined,
+      );
       setRemote(answer.remote);
       setResult({ text: `Ran: ${answer.command}`, error: false, lines: answer.lines });
     } catch (e) {
+      // Over Tailscale the answer comes back on the route this very change removes, so it may never arrive.
+      if (onTailscale && action.id === "remote-off" && e instanceof NoAnswerError) {
+        setResult({ text: "No answer came back, so remote access is probably off now. Only Klyro's Mac can turn it on again.", error: false });
+        return;
+      }
       setResult({ text: `Not done: ${(e as Error).message}`, error: true });
     }
   };
 
   const enroll = async () => {
     try {
-      const assertion = await signChange({ kind: "admin", action: { id: "remote-enroll" } });
+      const assertion = await signChange({ kind: "admin", action: { id: "remote-enroll" } }, onTailscale);
       const answer = await api<{ command: string; code: string; expires: string; url: string; remote: RemoteView }>("/api/admin/remote/enroll", { assertion });
       setRemote(answer.remote);
       setCode({ code: answer.code, expires: answer.expires, url: answer.url });
@@ -413,7 +443,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
                 <span>Full portal</span>
                 {onTailscale ? (
                   <span>
-                    {remote.full ? "On" : "Off"} <span className="muted small">Change it on the localhost page on Klyro's machine.</span>
+                    <span>{remote.full ? "On" : "Off"}</span> <OnMac />
                   </span>
                 ) : (
                   <span className="inline">
@@ -430,7 +460,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
           <div className="card">
             {remote.enabled ? (
               <p className="inline">
-                <button type="button" className="secondary" onClick={() => void act({ id: "remote-off" }, "Turn remote access off? Your devices stop reaching Klyro over Tailscale; Klyro removes only the route it added.")}>
+                <button type="button" className="secondary" onClick={() => void act({ id: "remote-off" }, onTailscale ? `${REMOTE_OFF_QUESTION} This device stops reaching Klyro too, and only Klyro's Mac can turn remote access on again.` : REMOTE_OFF_QUESTION)}>
                   Turn off
                 </button>
                 <code className="command">{adminCommand({ id: "remote-off" })}</code>
@@ -438,33 +468,45 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
             ) : (
               <p className="muted small">Your phone and other devices on your tailnet reach Klyro over HTTPS through tailscale serve. Klyro adds one route and leaves the rest of your serve config alone.</p>
             )}
-            <p className="inline">
-              <label htmlFor="remote-port">HTTPS port</label>
-              <input id="remote-port" type="number" className="narrow" min={1} max={65535} placeholder={`443 or ${remote.httpsPort}`} value={port} onChange={(e) => setPort(e.target.value)} />
-              <button
-                type="button"
-                disabled={!passkey}
-                title={passkey ? undefined : "Register your passkey under Passkey in Settings first"}
-                onClick={() => void act(setup, remote.enabled ? undefined : "Turn remote access on? Devices signed in to your Tailscale login can then read Klyro and answer decisions.")}
-              >
-                {remote.enabled ? "Set up again" : "Set up"}
-              </button>
-              <code className="command">{adminCommand(setup)}</code>
-            </p>
+            {onTailscale ? (
+              <p>
+                Set up, and its HTTPS port: <OnMac />
+              </p>
+            ) : (
+              <p className="inline">
+                <label htmlFor="remote-port">HTTPS port</label>
+                <input id="remote-port" type="number" className="narrow" min={1} max={65535} placeholder={`443 or ${remote.httpsPort}`} value={port} onChange={(e) => setPort(e.target.value)} />
+                <button
+                  type="button"
+                  disabled={!passkey}
+                  title={passkey ? undefined : "Register your passkey under Passkey in Settings first"}
+                  onClick={() => void act(setup, remote.enabled ? undefined : "Turn remote access on? Devices signed in to your Tailscale login can then read Klyro and answer decisions.")}
+                >
+                  {remote.enabled ? "Set up again" : "Set up"}
+                </button>
+                <code className="command">{adminCommand(setup)}</code>
+              </p>
+            )}
           </div>
           {remote.enabled && (
             <div className="card">
               <h3>Devices</h3>
               <p className="muted small">
-                A device registers its own passkey on the Tailscale page with a one-time code from here. The code works once, for ten minutes, and needs your passkey.
+                A device registers its own passkey on the Tailscale page with a one-time code from {onTailscale ? "Access on Klyro's Mac" : "here"}. The code works once, for ten minutes, and needs {onTailscale ? "the Mac's" : "your"} passkey.
               </p>
-              <p className="inline">
-                <button type="button" disabled={!passkey} onClick={() => void enroll()}>
-                  Generate a code
-                </button>
-                <code className="command">{adminCommand({ id: "remote-enroll" })}</code>
-                {!passkey && <span className="muted small">Register this page's passkey first.</span>}
-              </p>
+              {onTailscale ? (
+                <p>
+                  Generate a code: <OnMac />
+                </p>
+              ) : (
+                <p className="inline">
+                  <button type="button" disabled={!passkey} onClick={() => void enroll()}>
+                    Generate a code
+                  </button>
+                  <code className="command">{adminCommand({ id: "remote-enroll" })}</code>
+                  {!passkey && <span className="muted small">Register this page's passkey first.</span>}
+                </p>
+              )}
               {code !== undefined && (
                 <p className="notice">
                   Code <strong>{code.code}</strong>: open <a href={code.url}>{code.url}</a> on your device before {new Date(code.expires).toLocaleTimeString()} and enter it there. It is shown only now.

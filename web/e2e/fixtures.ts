@@ -550,6 +550,27 @@ export const remote = {
 /** Sign-in off: the page asks this first, and shows the view. */
 const identity = { signIn: false, passkey: true, signedIn: false, recovery: "Run `klyro identity code` and sign in with the code." } satisfies IdentityView;
 
+/** An unbroken token of at least `length` characters. */
+const unbroken = (length: number) => TOKEN.repeat(Math.ceil(length / TOKEN.length));
+
+/** The config with values the Tailscale page shows as text: each a long word that must wrap, not widen a phone's page. */
+const configOnTailscale = {
+  ...config,
+  fields: [
+    ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f)),
+    {
+      key: "runtimes",
+      group: "general",
+      type: "object",
+      nullable: false,
+      value: JSON.stringify({ local: { kind: "claude-code", command: `/opt/${unbroken(300)}/claude` } }),
+      default: "{}",
+      set: true,
+      signed: true,
+    },
+  ],
+} satisfies ConfigView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
@@ -576,4 +597,12 @@ const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIG
 /** All the sign-in screen (`/signin` in check.ts) may ask for while signed out. */
 export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": signedOut,
+};
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` on, which check.ts opens from an origin that is not loopback. */
+export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/decisions": { ...decisions, remote: true, full: true } satisfies DecisionsResponse,
+  "/api/admin/remote": { ...remote, full: true } satisfies RemoteView,
+  "/api/admin/config": configOnTailscale,
 };

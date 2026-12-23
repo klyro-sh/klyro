@@ -692,17 +692,17 @@ describe("a change that is refused", () => {
   });
 
   it("sends the owner to the localhost page over Tailscale, and shows the refusal", async () => {
-    const refusal = "This page is not served over Tailscale";
+    const refusal = "this page has no passkey of yours; enroll one first";
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
-    routes["POST /api/admin/sign"] = fail(403, refusal);
+    routes["POST /api/sign/challenge"] = fail(403, refusal);
     at("/settings?section=safety");
     render(<App remote />);
-    await screen.findByLabelText("Session sandbox");
-    expect(safety().querySelector("p.notice")?.textContent).toContain("only on the localhost page");
-    for (const key of [SANDBOX, GUARD]) {
-      await click(field(key));
-      expect(resultOf(key)?.textContent).toBe(`Not changed: ${refusal}`);
-    }
+    await screen.findByLabelText(settingLabel("qualityGate.semgrepConfig"));
+    expect(safety().querySelector("p.notice")).toBeNull();
+    for (const key of [SANDBOX, GUARD]) expect(within(rowOf(key)).getByText("Change this on Klyro's Mac.")).toBeTruthy();
+    type("qualityGate.semgrepConfig", "p/ci");
+    await press("qualityGate.semgrepConfig");
+    expect(resultOf("qualityGate.semgrepConfig")?.textContent).toBe(`Not changed: ${refusal}`);
     expect(sentTo("/api/admin/config")).toEqual([]);
   });
 });

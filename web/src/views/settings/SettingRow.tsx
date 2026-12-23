@@ -1,7 +1,8 @@
-import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useRef, useState } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { type SettingHelp, SETTINGS_HELP, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, type SelectOption, TextField } from "../../components";
 import { settingHref } from "./areas";
+import { OnMac } from "./on-mac";
 import { invalid } from "./validate";
 
 export { invalid };
@@ -113,8 +114,6 @@ export interface SettingRowProps {
 export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, looser, result, children }: SettingRowProps) {
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
-  const go = useContext(SettingLinks);
-  const href = settingHref(setting, scope);
   const { row, fromSave } = useFocusAfterSave(busy);
   return (
     <div ref={row} className="setting-row" data-setting={setting} data-scope={scope}>
@@ -132,9 +131,7 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
         <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
           Reset
         </Button>
-        <a href={href} aria-label={`Link to ${label}`} onClick={(e) => go?.(e, href)}>
-          Link
-        </a>
+        <RowLink setting={setting} scope={scope} />
       </div>
       {change !== undefined && error === undefined && (
         <div className="pending">
@@ -155,6 +152,53 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
           {result.text}
         </p>
       )}
+    </div>
+  );
+}
+
+/** The Link to a row's own address. */
+function RowLink({ setting, scope }: { setting: string; scope?: string | undefined }) {
+  const go = useContext(SettingLinks);
+  const href = settingHref(setting, scope);
+  return (
+    <a href={href} aria-label={`Link to ${settingLabel(setting, scope)}`} onClick={(e) => go?.(e, href)}>
+      Link
+    </a>
+  );
+}
+
+/**
+ * A setting the Tailscale page shows but does not change: its value as text, and where to change it. With no
+ * control to focus, the row itself takes the focus an address gives it (showRow in Settings.tsx).
+ */
+export function MacSettingRow({ setting, value, changed }: { setting: string; /** One text, or a list's items. */ value: string | readonly string[]; changed: boolean }) {
+  const id = useId();
+  const help = helpOf(setting);
+  return (
+    <div className="setting-row" data-setting={setting} role="group" aria-labelledby={id} tabIndex={-1}>
+      <span id={id} className="k-label">
+        {settingLabel(setting)}
+      </span>
+      {typeof value === "string" ? (
+        <span className="setting-value">{value}</span>
+      ) : (
+        <ul className="setting-value">
+          {value.map((item, i) => (
+            <li key={i}>{item}</li>
+          ))}
+        </ul>
+      )}
+      <OnMac />
+      <p className="setting-help">
+        {help.what} {help.when}
+      </p>
+      <div className="setting-meta">
+        <span>Default: {help.default}</span>
+        <span aria-hidden="true">·</span>
+        <span>{TAKES_EFFECT[help.takesEffect]}</span>
+        {changed && <Badge tone="accent">changed</Badge>}
+        <RowLink setting={setting} />
+      </div>
     </div>
   );
 }

@@ -2,10 +2,12 @@ import { useEffect, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
 import { movedPage } from "../../../src/web/pages";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
+import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
+import { OnMac, useStaysOnMac } from "./settings/on-mac";
 
 /** Actions that ask once more: they stop things. */
 const CONFIRM: Partial<Record<HealthAction, string>> = {
@@ -26,6 +28,7 @@ export function Health() {
   const [result, setResult] = useState<ActionResult>();
   const [busy, setBusy] = useState<HealthAction | "refresh" | "setting">();
   const [jobs, setJobs] = useState<JobsRun>();
+  const { remote } = useActions();
   useEffect(() => setView(polled.data), [polled.data]);
 
   const loadJobs = async () => {
@@ -62,7 +65,7 @@ export function Health() {
     setBusy(action);
     try {
       // Once a passkey exists, uninstalling is signed: it stops every job and this page.
-      const assertion = action === "uninstall" && view?.passkey === true ? await signChange({ kind: "admin", action: { id: "uninstall" } }) : undefined;
+      const assertion = action === "uninstall" && view?.passkey === true ? await signChange({ kind: "admin", action: { id: "uninstall" } }, remote) : undefined;
       const answer = await api<ActionResult>("/api/health/run", { action, ...(assertion !== undefined ? { assertion } : {}) });
       setResult(answer);
       if (answer.started === true) await loadJobs();
@@ -78,7 +81,7 @@ export function Health() {
     setBusy("setting");
     try {
       const value = fix.add === true ? await addedTo(fix.key, fix.value) : fix.value;
-      const answer = await saveConfig({ key: fix.key, signed: configChangeSigned(fix.key) }, value, view?.passkey === true);
+      const answer = await saveConfig({ key: fix.key, signed: configChangeSigned(fix.key) }, value, view?.passkey === true, remote);
       setResult({ command: answer.command, ok: true, lines: [] });
       setView(await api<HealthView>("/api/health?refresh=1").catch(() => view));
     } catch (e) {
@@ -226,6 +229,15 @@ function fixHref(fix: Extract<CheckFix, { kind: "page" }>): string {
 }
 
 function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
+  const staysOnMac = useStaysOnMac();
+  if (fix.kind === "setting" && staysOnMac(fix.key)) {
+    return (
+      <span className="pending">
+        <OnMac />
+        <span className="muted small">{fix.why}</span>
+      </span>
+    );
+  }
   if (fix.kind === "setting") {
     return (
       <span className="pending">

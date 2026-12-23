@@ -5,7 +5,6 @@ import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
-import { signWithPasskey } from "../passkey";
 import { signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { AdminSections, useConfig, useRemote } from "./Admin";
@@ -83,7 +82,8 @@ function showRow(page: HTMLElement, { setting, scope }: Place): boolean {
   const card = row.closest("details");
   if (card !== null) card.open = true;
   row.scrollIntoView({ block: "center" });
-  firstControl(row)?.focus({ preventScroll: true });
+  // A row the Tailscale page only shows has no control: it takes the focus itself.
+  (firstControl(row) ?? row).focus({ preventScroll: true });
   return true;
 }
 
@@ -129,11 +129,7 @@ export function Settings() {
       // A track switch set to a value that loosens a safety check is signed once a passkey is registered.
       // Over Tailscale the local passkey never signs (/api/admin/sign is not served there): a remote passkey signs every change.
       const sign = change.kind === "switch" && switchChangeSigned(change.name, change.value) && remote?.passkey.registered === true;
-      const assertion = onTailscale
-        ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "settings", change } }))
-        : sign
-          ? await signChange(change)
-          : undefined;
+      const assertion = onTailscale || sign ? await signChange(change, onTailscale) : undefined;
       const response = await api<{ command: string; settings: SettingsView }>("/api/settings", { ...change, ...(assertion !== undefined ? { assertion } : {}) });
       setView(response.settings);
       setResult({ text: `Ran: ${response.command}`, error: false });
