@@ -83,11 +83,7 @@ export interface Brief {
   readonly ships?: "none";
 }
 
-/**
- * The first line of a result comment: an issue comment, by the owner's login,
- * that holds the result of a `ships: none` ticket.
- */
-export const RESULT_MARKER = "<!-- klyro:result -->";
+export { RESULT_MARKER } from "./result-marker.js";
 
 /**
  * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading

@@ -1,4 +1,4 @@
-import { ArtifactDownloadError, type CiArtifact, type CiJob, type CiRunSource } from "../codehost/codehost.js";
+import { ArtifactDownloadError, type CiArtifact, type CiJob, type CiRunSource, type HeadRun } from "../codehost/codehost.js";
 import { type ChangeRef, changeRepo, type TicketRef, ticketRepo } from "../refs.js";
 import type { GitHubClient } from "./client.js";
 import { parseRepo } from "./refs.js";
@@ -88,9 +88,37 @@ export async function runJobs(client: GitHubClient, change: ChangeRef | TicketRe
   }));
 }
 
-/** Re-runs the failed and cancelled jobs of a run. */
-export async function rerunFailedJobs(client: GitHubClient, change: ChangeRef | TicketRef, runId: number): Promise<void> {
-  await client.rest.actions.reRunWorkflowFailedJobs({ ...repoParams(change), run_id: runId });
+/**
+ * Every run of any workflow on exactly headSha from the repo itself, all
+ * pages read. As in `latestCiRun`, a fork's run at the same commit is left out.
+ */
+export async function runsOnHead(client: GitHubClient, change: ChangeRef, headSha: string): Promise<HeadRun[]> {
+  const params = repoParams(change);
+  const own = `${params.owner}/${params.repo}`.toLowerCase();
+  const runs = await client.paginate(client.rest.actions.listWorkflowRunsForRepo, { ...params, head_sha: headSha, per_page: 100 });
+  return runs
+    .filter((run) => {
+      // GitHub sends null for a deleted fork, whatever the client's types say.
+      const from = run.head_repository as { full_name?: string } | null;
+      return run.head_sha === headSha && from?.full_name?.toLowerCase() === own;
+    })
+    .map((run) => ({
+      id: run.id,
+      workflowId: run.workflow_id,
+      workflow: run.name ?? `workflow ${run.workflow_id}`,
+      event: run.event,
+      runNumber: run.run_number,
+      headBranch: run.head_branch ?? "",
+      status: run.status ?? "",
+      conclusion: run.conclusion ?? null,
+      attempt: run.run_attempt ?? null,
+      url: run.html_url,
+    }));
+}
+
+/** Re-runs the failed and cancelled jobs of a run; with `once`, without the client's retries. */
+export async function rerunFailedJobs(client: GitHubClient, change: ChangeRef | TicketRef, runId: number, { once = false }: { readonly once?: boolean } = {}): Promise<void> {
+  await client.rest.actions.reRunWorkflowFailedJobs({ ...repoParams(change), run_id: runId, ...(once ? { request: { retries: 0 } } : {}) });
 }
 
 /** A run of any workflow by its id, and where its head came from; undefined when the repo has no such run (404). */

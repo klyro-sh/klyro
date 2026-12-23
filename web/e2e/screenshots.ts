@@ -17,10 +17,10 @@ export const WIDTHS = [360, 768, 1280] as const;
 export type Theme = (typeof THEMES)[number];
 
 /**
- * The views shot and compared: every view webcheck checks, the header's in nav
- * order and then /design, /more and /signin. check.ts fails a run in which a checked view is not here.
+ * The views shot and compared: every view webcheck checks, the navigation's in its
+ * order and then the System page's other tabs, /design and /signin. check.ts fails a run in which a checked view is not here.
  */
-export const SHOT_PATHS = ["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/more", "/signin"] as const;
+export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/design", "/signin"] as const;
 
 /** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
 export const VIEWPORT_HEIGHT = 900;
@@ -59,8 +59,8 @@ export const MAX_SHOT_BYTES = 2 * 1024 * 1024;
 export const MAX_BASELINES_BYTES = 20 * 1024 * 1024;
 
 /**
- * Regions whose look depends on timing, painted over in every shot: the live
- * indicator (App.tsx:151), whose state follows the event stream the run
+ * Regions whose look depends on timing, painted over in every shot: the
+ * connection line (web/src/Navigation.tsx), whose state follows the event stream the run
  * answers with 204.
  */
 export const SHOT_MASK = [".live"] as const;

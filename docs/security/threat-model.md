@@ -88,7 +88,15 @@ An MCP client, or a model behind it, uses `klyro mcp` to read Klyro's state or w
 
 Defence: stdio only, with no port; five read tools and two write tools for low-impact local records, which run the CLI's own functions and checks; no tool answers, approves, merges or changes switches, trust, roles or the passkey; untrusted text is escaped, including invisible Unicode; no token, signature or local path is ever returned; every Klyro session is refused it by the command, the guard and a worker's deny rules ([SPEC.md "MCP server"](../../SPEC.md#mcp-server), [`src/mcp/server.ts`](../../src/mcp/server.ts)).
 
-- **Open:** `klyro mcp` acts as the owner for whoever starts it, and there is no authentication for MCP over HTTP. [klyro-sh/klyro#177](https://github.com/klyro-sh/klyro/issues/177) and [klyro-sh/klyro#178](https://github.com/klyro-sh/klyro/issues/178) close this.
+- **Open:** `klyro mcp` acts as the owner for whoever starts it, and there is no MCP over HTTP yet. Its authorization server is built (below); [klyro-sh/klyro#601](https://github.com/klyro-sh/klyro/issues/601), the approval page, and [klyro-sh/klyro#178](https://github.com/klyro-sh/klyro/issues/178) close this.
+
+### The OAuth server for MCP clients
+
+A program that reaches either page registers as a client and tries to get tokens the owner did not approve, to have a code sent elsewhere, to reuse a code or token, or to mislead the owner with its name.
+
+Defence: it works only while `identity.signIn` is on. A code needs a live session of the owner on that page and Approve, and a new client or a wider scope also a passkey signature over exactly that client and request. Redirect URIs match as text, but for the port on a loopback host, PKCE `S256` is required, codes last 60 seconds and count once, refresh tokens rotate and a used one ends the family, and tokens are bound to one page's resource and stored only as SHA-256. A client's text is escaped, registrations are limited, requests from other origins are refused, and the guard refuses the endpoints to every Klyro session ([SPEC.md "Identity"](../../SPEC.md#identity), [`src/web/oauth.ts`](../../src/web/oauth.ts), [`src/identity/oauth.ts`](../../src/identity/oauth.ts)).
+
+- **Accepted:** a name proves nothing, so the owner also sees the redirect URI. The localhost issuer is `http`, on the loopback only.
 
 ### Cryptography
 

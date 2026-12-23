@@ -1,11 +1,13 @@
 import { Fragment, useEffect, useId, useRef, useState } from "react";
 import type { DecisionsResponse, DecisionViewJson } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
-import { api } from "../api";
+import { api, read } from "../api";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, LoadingState, TextField } from "../components";
+import { groupOf } from "../decision-groups";
 import { useIdentity } from "../identity";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { RelatedBar } from "../related";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./decisions.css";
@@ -33,7 +35,7 @@ export function Decisions() {
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
-  const polled = usePoll(() => api<DecisionsResponse>(`/api/decisions${all ? "?all=1" : ""}`), 15_000, { key: String(all), on: ["decision"] });
+  const polled = usePoll(() => read<DecisionsResponse>(`/api/decisions${all ? "?all=1" : ""}`), 15_000, { key: String(all), on: ["decision"] });
   // Trust decisions picked for one signed answer: each id with the digest its card showed when it was checked.
   const [selected, setSelected] = useState<ReadonlyMap<string, string>>(new Map());
   const [failed, setFailed] = useState<FailedBatch>();
@@ -250,16 +252,6 @@ export function Decisions() {
 }
 
 /**
- * Where a decision is listed. An answer that still needs its signature leaves
- * the decision open: nobody may act on it until the owner signs.
- */
-function groupOf(view: DecisionViewJson): "open" | "answered" | "past" {
-  const d = view.decision;
-  if (d.status === "withdrawn" || d.acted !== undefined) return "past";
-  return view.settled ? "answered" : "open";
-}
-
-/**
  * Whether a card can join one signed answer: an open trust decision this page
  * can sign. Over Tailscale with no passkey registered for the page, none can.
  */
@@ -319,6 +311,7 @@ function DecisionCard({
 }) {
   const d = view.decision;
   const p = d.posted;
+  const { nameOf } = useTrackNames();
   const [note, setNote] = useState(d.answer?.note ?? "");
   const open = d.status !== "withdrawn" && d.acted === undefined;
   // Over Tailscale with no passkey registered for this page, signed answers are given on the localhost page.
@@ -348,7 +341,7 @@ function DecisionCard({
           <>asked by {p.session}</>
         ) : (
           <>
-            {p.track}
+            <span title={p.track}>{nameOf(p.track)}</span>
             {p.ticket !== undefined && ` · ${p.ticket}`}
             {p.pr !== undefined && ` · PR ${p.pr}`} · asked by {p.session}
           </>

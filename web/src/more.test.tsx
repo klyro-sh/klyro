@@ -74,11 +74,11 @@ async function tick(ms: number): Promise<void> {
 }
 
 describe("the rows of /more", () => {
-  it("shows for every device, with its own title and no link marked", async () => {
+  it("shows for every device, with its own title and only its own link marked", async () => {
     expect([viewFor("/more"), viewFor("/more", true), viewFor("/more", true, true)]).toEqual(["/more", "/more", "/more"]);
     await show();
     expect(document.title).toBe("More · Klyro");
-    expect(document.querySelector('[aria-current="page"]')).toBeNull();
+    expect([...document.querySelectorAll("[aria-current]")].map((a) => [a.textContent, a.getAttribute("aria-current")])).toEqual([["More", "page"]]);
   });
 
   it("lists the four places with their addresses and what was read", async () => {
@@ -168,13 +168,13 @@ describe("away mode on /more", () => {
     { view: { away: true, why: "hours", hours: HOURS, timeZone: "UTC" }, line: "Away is on (away hours)", hours: "away hours 23:00–07:00 UTC", label: "Keep on", title: "Keep away mode on after the away hours?", on: true },
   ];
 
-  it.each(STATES)("says $line, asks, and sends the header's request", async ({ view, line, hours, label, title, on }) => {
+  it.each(STATES)("says $line, asks, and sends the request", async ({ view, line, hours, label, title, on }) => {
     routes["GET /api/away"] = view;
     routes["POST /api/away"] = { command: "klyro away", away: { away: on, hours: null, timeZone: "UTC" } };
     await show();
     expect(main().getByText(line)).toBeTruthy();
     expect(main().getByText(hours)).toBeTruthy();
-    // The header's chip and this line share one read.
+    // The navigation's line and this one share one read.
     expect(loads("/api/away")).toBe(1);
     await act(async () => fireEvent.click(main().getByRole("button", { name: label })));
     const dialog = screen.getByRole("dialog", { name: title });

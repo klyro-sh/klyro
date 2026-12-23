@@ -1,5 +1,6 @@
 import type { CiJob, DefaultBranchCiRun } from "../codehost/codehost.js";
 import { type TicketRef, ticketRepo, ticketRepoKey } from "../refs.js";
+import { CI_RUN_RERUNS } from "./ci-reruns.js";
 import { errorReason } from "./errors.js";
 
 /**
@@ -10,12 +11,11 @@ import { errorReason } from "./errors.js";
 export const MACOS_JOB = "Full check (macos-latest)";
 
 /**
- * How many times the clerk re-runs a macOS job that got no runner, per head.
- * Klyro's rules allow re-running a CI failure unrelated to the change up to
- * three times; after the third re-run also loses its runner, the clerk stops
- * and tells the manager.
+ * How many times the clerk re-runs a macOS job that got no runner, per head;
+ * after the last re-run also loses its runner, the clerk stops and tells the
+ * manager.
  */
-export const MACOS_RERUNS = 3;
+export const MACOS_RERUNS = CI_RUN_RERUNS;
 
 /**
  * True when a run lost its macOS job for want of a runner: that job was

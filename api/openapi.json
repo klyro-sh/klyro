@@ -1101,6 +1101,126 @@
         }
       }
     },
+    "/oauth/request": {
+      "post": {
+        "operationId": "postOAuthRequest",
+        "summary": "What an OAuth client asks for: the client, where the answer goes, the scopes, and whether approving needs a passkey signature; 409 while sign-in is off",
+        "description": "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.",
+        "x-klyro-remote": "allowed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRequest"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/challenge": {
+      "post": {
+        "operationId": "postOAuthChallenge",
+        "summary": "Passkey options to approve an OAuth client for exactly this request; 409 for a client approved for these scopes already, and while sign-in is off",
+        "description": "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.",
+        "x-klyro-remote": "allowed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthQueryRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebAuthnOptions"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/oauth/answer": {
+      "post": {
+        "operationId": "postOAuthAnswer",
+        "summary": "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off",
+        "description": "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.",
+        "x-klyro-remote": "allowed",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthAnswerRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OAuthRedirect"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/sessions/{name}/screen": {
       "get": {
         "operationId": "getSessionScreen",
@@ -5205,6 +5325,122 @@
           "tracks",
           "sessions",
           "health"
+        ],
+        "additionalProperties": false
+      },
+      "OAuthAnswerRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 8000,
+            "description": "The query of the authorization URL, exactly as the browser has it"
+          },
+          "approve": {
+            "type": "boolean"
+          },
+          "assertion": {
+            "$ref": "#/components/schemas/WebAuthnResponse"
+          }
+        },
+        "required": [
+          "query",
+          "approve"
+        ],
+        "additionalProperties": false
+      },
+      "OAuthQueryRequest": {
+        "type": "object",
+        "properties": {
+          "query": {
+            "type": "string",
+            "maxLength": 8000,
+            "description": "The query of the authorization URL, exactly as the browser has it"
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "additionalProperties": false
+      },
+      "OAuthRedirect": {
+        "type": "object",
+        "properties": {
+          "redirect": {
+            "type": "string",
+            "description": "Where the browser goes next: the client's redirect URI with a code, or with an error after Deny"
+          }
+        },
+        "required": [
+          "redirect"
+        ],
+        "additionalProperties": false
+      },
+      "OAuthRequest": {
+        "type": "object",
+        "properties": {
+          "client": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "description": "The name the client gave itself, control characters escaped; it proves nothing. Absent when it gave none",
+                "type": "string"
+              },
+              "registeredAt": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              },
+              "redirectUris": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "id",
+              "registeredAt",
+              "redirectUris"
+            ],
+            "additionalProperties": false
+          },
+          "redirectUri": {
+            "type": "string",
+            "description": "Where this request's answer goes"
+          },
+          "redirectHost": {
+            "type": "string",
+            "description": "Its host, and its port where it names one"
+          },
+          "loopback": {
+            "type": "boolean",
+            "description": "Whether that host is this machine"
+          },
+          "scopes": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "read",
+                "records"
+              ]
+            }
+          },
+          "needsSignature": {
+            "type": "boolean",
+            "description": "Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"
+          }
+        },
+        "required": [
+          "client",
+          "redirectUri",
+          "redirectHost",
+          "loopback",
+          "scopes",
+          "needsSignature"
         ],
         "additionalProperties": false
       },

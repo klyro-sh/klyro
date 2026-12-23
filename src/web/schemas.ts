@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
+import { CLIENT_SCOPES } from "../identity/oauth.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -461,6 +462,27 @@ export const signedInSchema = z
   .strictObject({ token: z.string().describe("Sent as `Authorization: Bearer <token>`; shown once"), expiresAt: iso })
   .meta({ id: "SignedIn" });
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
+
+/** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */
+const authorizationQuery = z.string().max(8000).describe("The query of the authorization URL, exactly as the browser has it");
+export const oauthQueryBody = z.strictObject({ query: authorizationQuery }).meta({ id: "OAuthQueryRequest" });
+export const oauthRequestSchema = z
+  .strictObject({
+    client: z.strictObject({
+      id: z.string(),
+      name: z.string().optional().describe("The name the client gave itself, control characters escaped; it proves nothing. Absent when it gave none"),
+      registeredAt: iso,
+      redirectUris: z.array(z.string()),
+    }),
+    redirectUri: z.string().describe("Where this request's answer goes"),
+    redirectHost: z.string().describe("Its host, and its port where it names one"),
+    loopback: z.boolean().describe("Whether that host is this machine"),
+    scopes: z.array(z.enum(CLIENT_SCOPES)),
+    needsSignature: z.boolean().describe("Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"),
+  })
+  .meta({ id: "OAuthRequest" });
+export const oauthAnswerBody = z.strictObject({ query: authorizationQuery, approve: z.boolean(), assertion: webauthnResponse.optional() }).meta({ id: "OAuthAnswerRequest" });
+export const oauthRedirectSchema = z.strictObject({ redirect: z.string().describe("Where the browser goes next: the client's redirect URI with a code, or with an error after Deny") }).meta({ id: "OAuthRedirect" });
 
 /** One setting's help (src/web/shared-settings-help.ts). */
 const settingHelpSchema = z

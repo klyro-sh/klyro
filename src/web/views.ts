@@ -116,6 +116,8 @@ function githubFields({ change, review, checks, size, next, limited }: ShippedGi
 export class WebViews {
   private readonly boards = new Map<string, Kept<TrackBoard>>();
   private health: Kept<readonly HealthCheck[]> | undefined;
+  /** The newest run of the setup checks that has not ended. */
+  private running: Promise<readonly HealthCheck[]> | undefined;
   /** One read per PR, in flight or done; a success is kept for TRACK_TTL_MS, a rejection is dropped at once. */
   private readonly reviews: ReviewCache;
 
@@ -612,10 +614,24 @@ export class WebViews {
     return (this.deps.ciRuns?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
   }
 
-  /** The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views share them. */
+  /**
+   * The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views and the navigation share them.
+   * A read that comes while they run waits for that run, so two reads at once run them once.
+   */
   async checks(refresh: boolean): Promise<readonly HealthCheck[]> {
     const now = this.deps.clock.now();
     if (!refresh && this.health !== undefined && now - this.health.at < HEALTH_TTL_MS) return this.health.value;
+    if (!refresh && this.running !== undefined) return this.running;
+    const run = this.runChecks(now);
+    this.running = run;
+    try {
+      return await run;
+    } finally {
+      if (this.running === run) this.running = undefined;
+    }
+  }
+
+  private async runChecks(now: number): Promise<readonly HealthCheck[]> {
     try {
       const value = await this.deps.doctor();
       this.health = { at: now, value };

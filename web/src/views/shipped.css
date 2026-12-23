@@ -5,9 +5,10 @@
 .shipped-list li:last-child { border-bottom: none; }
 .shipped-time { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
 .shipped-item { min-width: 0; overflow-wrap: anywhere; }
-.shipped-track { color: var(--muted); font-size: var(--text-sm); }
+.shipped-track { min-width: 0; max-width: 14rem; overflow-wrap: anywhere; color: var(--muted); font-size: var(--text-sm); }
 .shipped-related { grid-column: 1 / -1; }
 
 @media (max-width: 720px) {
   .shipped-list li { grid-template-columns: 3.5rem 1fr; }
+  .shipped-track { grid-column: 1 / -1; max-width: none; }
 }

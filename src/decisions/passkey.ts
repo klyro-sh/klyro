@@ -376,6 +376,28 @@ export function signInChallenge(nonce: Uint8Array, origin: string): Uint8Array<A
   return out;
 }
 
+/** What the owner signs to approve an OAuth client: the client as they saw it, and every scope it will then hold. */
+export interface ClientApproval {
+  readonly clientId: string;
+  readonly name?: string | undefined;
+  readonly redirectUris: readonly string[];
+  readonly resource: string;
+  /** The exact query of the authorization request; its SHA-256 is signed. */
+  readonly query: string;
+  readonly scopes: readonly string[];
+}
+
+/** What is signed: the approval bound to the page at `origin`. */
+function approvalContent(origin: string, approval: ClientApproval): object {
+  const { clientId, name, redirectUris, resource, query, scopes } = approval;
+  return { origin, clientId, name: name ?? null, redirectUris, resource, query: createHash("sha256").update(query).digest("hex"), scopes: [...scopes].sort() };
+}
+
+/** The bytes the owner signs to approve an OAuth client on the page at `origin`. Its prefix differs from every other challenge's. */
+export function clientApprovalChallenge(nonce: Uint8Array, origin: string, approval: ClientApproval): Uint8Array<ArrayBuffer> {
+  return boundChallenge(nonce, "klyro-oauth-client", approvalContent(origin, approval));
+}
+
 type Issued =
   /**
    * `replace`: issued after the current passkey signed its own replacement; the id of that passkey.
@@ -394,6 +416,8 @@ type Issued =
       readonly nonce: string;
     }
   | { readonly kind: "action"; readonly expires: number; readonly action: string }
+  /** `content`: the canonical JSON of the client's approval. */
+  | { readonly kind: "client-approval"; readonly expires: number; readonly content: string }
   /** `content`: the canonical JSON of the signed ruling or retirement. */
   | { readonly kind: "ruling" | "ruling-retire"; readonly expires: number; readonly content: string; readonly nonce: string }
   | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
@@ -706,6 +730,28 @@ export class Signer {
       const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "action");
       if (issued.kind !== "action" || issued.action !== canonicalAction(action)) throw new SignatureError("the signature is for another change");
+      const key = await this.keyFor(assertion);
+      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
+      await this.saveCounter(key, verified.newCounter);
+      return { credentialId: key.id };
+    });
+  }
+
+  /** Options to approve one OAuth client for one authorization request. */
+  async clientApprovalOptions(approval: ClientApproval): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const keys = await this.keys();
+    if (keys.length === 0) throw new SignatureError("no passkey is registered for this page yet");
+    const options = await this.requestOptions(keys, clientApprovalChallenge(randomBytes(16), this.deps.origin, approval));
+    this.remember(options.challenge, { kind: "client-approval", expires: this.deps.clock.now() + CHALLENGE_TTL_MS, content: canonicalJson(approvalContent(this.deps.origin, approval)) });
+    return options;
+  }
+
+  /** Checks that `assertion` signs exactly this approval; returns the key that signed it. */
+  verifyClientApproval(approval: ClientApproval, assertion: AuthenticationResponseJSON): Promise<{ credentialId: string }> {
+    return this.serial(async () => {
+      const challenge = clientChallenge(assertion);
+      const issued = this.take(challenge, "client-approval");
+      if (issued.kind !== "client-approval" || issued.content !== canonicalJson(approvalContent(this.deps.origin, approval))) throw new SignatureError("the signature is for another client or request");
       const key = await this.keyFor(assertion);
       const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
       await this.saveCounter(key, verified.newCounter);
