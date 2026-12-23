@@ -509,6 +509,17 @@ interface MarkReadyAnswer {
 }
 
 /**
+ * GitHub's answer inside an error the client threw for a GraphQL answer with
+ * errors; undefined when the error holds none. The graphql client's own error
+ * holds the answer as `response`; the throttling plugin's, for a rate limit,
+ * holds the whole HTTP response there, with the answer as its `data`.
+ */
+function answerInError(error: unknown): unknown {
+  const { name, response } = error as { name?: string; response?: unknown };
+  return name === "GraphqlResponseError" ? response : (response as { data?: unknown } | undefined)?.data;
+}
+
+/**
  * Marks a draft pull request ready for review. Only this mutation does it, and
  * it takes the pull request's node id, read first. It is sent without the
  * client's retries, and only its own answer says whether it worked.
@@ -525,10 +536,9 @@ export async function markPullReady(client: GitHubClient, pull: ChangeRef): Prom
     answer = { data: await client.graphql<MarkReadyAnswer["data"]>(MARK_READY_MUTATION, { id, request: { retries: 0 } }) };
   } catch (error) {
     failure = error;
-    const { status, message, name, response } = error as { status?: number; message?: string; name?: string; response?: unknown };
+    const { status, message } = error as { status?: number; message?: string };
     if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeMaybeMadeError(message ?? "", { cause: error }) : writeFailure(error);
-    // An answer with errors: the graphql client's own error holds it as `response`, the throttling plugin's one level down.
-    answer = (name === "GraphqlResponseError" ? response : (response as { data?: unknown } | undefined)?.data) as MarkReadyAnswer | undefined;
+    answer = answerInError(error) as MarkReadyAnswer | undefined;
   }
   const errors = (Array.isArray(answer?.errors) ? answer.errors : []).map((e: unknown) => String((e as { message?: unknown } | null)?.message ?? "no reason given"));
   const reason = errors.join("; ");
