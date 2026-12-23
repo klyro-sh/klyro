@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -804,6 +804,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}gh\\s+api\\b.*\\benablePullRequestAutoMerge\\b`), "Klyro does not use GitHub auto-merge; the clerk merges."],
   [new RegExp(`${START}gh\\s+pr\\s+review\\b.*\\s(?:--approve|-a)(?=\\s|$)`), "A Klyro session never approves a PR; approval comes from a reviewer."],
   [{ ownerCall: ownerCall("ticket", "approve-merge") }, APPROVE_MERGE_OWNER_ONLY],
+  [{ ownerCall: ownerCall("ticket", "priority") }, PRIORITY_OWNER_ONLY],
   [{ ownerCall: TICKET_CLOSE, except: "manager" }, TICKET_CLOSE_MANAGER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
   [{ ownerCall: ownerCall("decision", "answer") }, DECISION_ANSWER_OWNER_ONLY],
@@ -1023,7 +1024,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set|name)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment`, `klyro change threads`, `klyro change reply`, `klyro change resolve` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

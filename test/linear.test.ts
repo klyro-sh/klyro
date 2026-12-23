@@ -39,6 +39,9 @@ async function world() {
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const issues = new Map<string, ReturnType<typeof issue>>();
   const comments: Array<{ id: string; url: string; body: string; createdAt: string; user: { id: string }; editedAt: string | null; issueId: string }> = [];
+  const teamLabels = [marks.track];
+  const createdLabels: string[] = [];
+  const updates: unknown[] = [];
   let tick = 0;
   const time = () => new Date(Date.UTC(2026, 2, 1, 0, 0, ++tick)).toISOString();
   function seed(key: string, data: SeedTicket = {}) {
@@ -66,7 +69,11 @@ async function world() {
       case operations.viewer.query: return ok({ viewer: { id: owner } });
       case operations.detail.query: return ok({ issue: row ?? null });
       case operations.children.query: return ok({ issue: { children: page([...issues.values()].filter(i => i.parent?.identifier === id)) } });
-      case operations.labels.query: return ok({ team: { labels: page([named(marks.track)]) } });
+      case operations.labels.query: return ok({ team: { labels: page(teamLabels.map(named)) } });
+      case operations.createLabel.query:
+        teamLabels.push(input.name);
+        createdLabels.push(input.name);
+        return ok({ issueLabelCreate: { success: true, issueLabel: { id: input.name } } });
       case operations.states.query: return ok({ team: { states: { nodes: ["Backlog", "Todo", "In Progress", "In Review", "Done"].map(named) } } });
       case operations.createIssue.query: {
         const ref = seed("Zed/App#" + (issues.size + 1), { title: input.title, body: input.description });
@@ -75,6 +82,7 @@ async function world() {
         return ok({ issueCreate: { success: true, issue: created } });
       }
       case operations.updateIssue.query:
+        updates.push(input);
         if (input.stateId) row.state = named(input.stateId);
         if (input.parentId) row.parent = { identifier: input.parentId };
         if (input.addedLabelIds) row.labels.nodes.push(...input.addedLabelIds.map(named));
@@ -93,7 +101,7 @@ async function world() {
     }
   };
   return {
-    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir,
+    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
@@ -102,7 +110,7 @@ async function world() {
       row.body = body;
       row.editedAt = time();
     },
-  } satisfies TrackerWorld & { issues: typeof issues; dir: string };
+  } satisfies TrackerWorld & Record<string, unknown>;
 }
 
 trackerContract("linear", world);
@@ -148,6 +156,25 @@ it("says what to fix when a ticket's status cannot be read or a ticket does not 
   row.parent = { identifier: "APP-7" };
   await expect(tracker.linkTicket(seed("Zed/App#101"), ref)).rejects.toThrow("APP-100 already has the parent APP-7");
   await expect(tracker.createUnlinked({ owner: "zed", repo: "other" }, "t", "b")).rejects.toThrow("belong to zed/app");
+});
+
+it("marks an issue urgent with the team's own label, whatever its case, and changes nothing else", async () => {
+  const { tracker, seed, issues, teamLabels, createdLabels, updates } = await world();
+  teamLabels.push("Klyro:Urgent");
+  const ref = seed("Zed/App#100", { statuses: ["ready"], askBeforeMerge: true });
+  await tracker.setUrgent({ ref }, true);
+  expect(issues.get("APP-100")!.labels.nodes.map(l => l.name)).toEqual([marks.askBeforeMerge, "Klyro:Urgent"]);
+  await tracker.setUrgent({ ref }, false);
+  expect(issues.get("APP-100")!.labels.nodes.map(l => l.name)).toEqual([marks.askBeforeMerge]);
+  expect(updates).toEqual([{ addedLabelIds: ["Klyro:Urgent"] }, { removedLabelIds: ["Klyro:Urgent"] }]);
+  expect(createdLabels).toEqual([]);
+});
+
+it("creates the urgent label in a Linear team that has none, once", async () => {
+  const { tracker, seed, createdLabels } = await world();
+  await tracker.setUrgent({ ref: seed("Zed/App#100") }, true);
+  await tracker.setUrgent({ ref: seed("Zed/App#101") }, true);
+  expect(createdLabels).toEqual(["klyro:urgent"]);
 });
 
 it("asks Linear once who owns the key, and again after a failed read", async () => {

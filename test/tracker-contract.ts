@@ -13,7 +13,7 @@ import { describe, expect, it } from "vitest";
 import { compareTickets, parseTicketRef, sameTicket, ticketUrl, type TicketRef } from "../src/refs.js";
 import { RESULT_MARKER } from "../src/tickets/brief.js";
 import type { TicketStatus } from "../src/tickets/status.js";
-import { marksFor } from "../src/tracker/marks.js";
+import { isUrgent, marksFor } from "../src/tracker/marks.js";
 import { StatusConflictError, TicketNotFoundError, type Tracker } from "../src/tracker/tracker.js";
 
 /** A ticket a world puts in place, as another account or an earlier run would have left it. */
@@ -141,6 +141,23 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
       expect((await tracker.readText(ref)).status).toEqual({ status: "ready" });
       const { ticket } = await tracker.readTicket(ref);
       expect(marksFor(ref.provider).marked(ticket)).toEqual(["ready"]);
+    },
+  },
+  {
+    name: "urgent mark",
+    async run({ tracker }) {
+      const { ref } = await tracker.createUnlinked(REPO, "Ticket", "");
+      await tracker.setStatus(ref, "ready");
+      const read = async () => {
+        const { ticket } = await tracker.readTicket(ref);
+        return { urgent: isUrgent(ticket), status: ticket.status, problem: ticket.statusProblem };
+      };
+      const setUrgent = async (on: boolean) => tracker.setUrgent((await tracker.readTicket(ref)).ticket, on);
+      await setUrgent(true);
+      expect(await read()).toEqual({ urgent: true, status: "ready", problem: undefined });
+      await setUrgent(false);
+      expect(await read()).toEqual({ urgent: false, status: "ready", problem: undefined });
+      await expect(setUrgent(false)).resolves.toBeUndefined();
     },
   },
   {

@@ -5,7 +5,8 @@
 
 /**
  * The text of RESULT_MARKER without its comment brackets. The guard and
- * `klyro change comment` refuse a worker's comment that holds it anywhere.
+ * `klyro change comment` and `klyro change reply` refuse a worker's text that
+ * holds it anywhere.
  */
 export const RESULT_TEXT = "klyro:result";
 

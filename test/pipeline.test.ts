@@ -415,6 +415,7 @@ async function world(
       startError = e;
     },
     labels: (ref: string) => gh.issue(ref).labels.filter((l) => l !== "klyro:track"),
+    setPriority: (ref: string, on: boolean) => tracks.setPriority(parseTicketRef(ref), on),
     tracksReadBrief: (ref: string) => tracks.readBrief(parseTicketRef(ref)),
     claimHooks,
     clerkTracks,
@@ -985,6 +986,18 @@ describe("runner overlap hold", () => {
     await secondTrack(w, T2, [["o/r#52", "ready", ["src/b.ts"]], ["o/r#53", "ready", ["src/c.ts"]]]);
     w.gh.issue("o/r#53").labels = ["klyro:ready", "klyro:urgent"];
     expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#53")] });
+  });
+
+  it("offers a ticket the owner prioritized before a lower-numbered one on another track", async () => {
+    const w = await world({ "o/r#40": ["klyro:ready"] });
+    w.gh.issue("o/r#40").body = naming("o/r#40", "src/x.ts");
+    await secondTrack(w, T2, [["o/r#53", "ready", ["src/c.ts"]]]);
+    const offered = async () => (await w.runner().peek({ overlaps: true })).candidates.map((c) => c.ticket.ref.key);
+    expect(await offered()).toEqual(["o/r#40", "o/r#53"]);
+    await w.setPriority("o/r#53", true);
+    expect(await offered()).toEqual(["o/r#53", "o/r#40"]);
+    await w.setPriority("o/r#53", false);
+    expect(await offered()).toEqual(["o/r#40", "o/r#53"]);
   });
 
   it("lets an urgent ticket pass an older held one on the same files, and holds others behind an urgent held one", async () => {
@@ -5383,6 +5396,15 @@ describe("clerk", () => {
     w.gh.issue("o/r#2").labels = ["klyro:new", "klyro:urgent"];
     await w.clerk().run();
     expect(await w.log()).toMatchObject([told, told, told]);
+  });
+
+  it("wakes the manager for a new ticket the owner prioritized", async () => {
+    const w = await world({ "o/r#2": ["klyro:new"] }, { readyFloor: "0" });
+    await w.clerk().run();
+    expect(await w.log()).toEqual([]);
+    await w.setPriority("o/r#2", true);
+    await w.clerk().run();
+    expect(await w.log()).toMatchObject([{ type: "urgent-ticket", ticket: "o/r#2" }]);
   });
 
   it("tells no urgent ticket while the track is paused", async () => {

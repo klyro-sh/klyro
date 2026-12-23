@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { TICKET_STATUSES } from "../../src/web/shared";
+import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
 
@@ -100,6 +101,17 @@ export const specs = {
     build: () => ({ kind: "approve-merge", issue }),
     runLabel: "Approve merge",
   }),
+  priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
+    const waits = blockersText(blockers.open, blockers.unread);
+    return {
+      title: on ? `Prioritize ${issue}?` : `Remove the priority of ${issue}?`,
+      text: on
+        ? `The runner claims it before other tickets, and while it has no brief its manager briefs it first.${waits !== undefined ? ` ${waits}` : ""}`
+        : "It goes back to its place among the other tickets.",
+      build: () => ({ kind: "ticket-priority", issue, on }),
+      runLabel: on ? "Prioritize" : "Remove priority",
+    };
+  },
   setStatus: (issue: string, current?: string): ActionSpec => ({
     title: `Set the status of ${issue}`,
     text: "Ready needs a reviewed brief, as in the terminal.",
