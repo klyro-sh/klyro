@@ -573,6 +573,27 @@ export interface SessionScreen {
   readonly at: string;
 }
 
+/** What an OAuth client may be approved for (CLIENT_SCOPES in src/identity/oauth.ts). */
+export type OAuthScopeName = "read" | "records";
+
+/** An OAuth client's authorization request, as `POST /oauth/request` answers it. The client's own texts are escaped, and prove nothing. */
+export interface OAuthRequestView {
+  readonly client: {
+    readonly id: string;
+    readonly name?: string;
+    readonly registeredAt: string;
+    readonly redirectUris: readonly string[];
+    /** What the owner approved it for already. */
+    readonly scopes: readonly OAuthScopeName[];
+  };
+  readonly redirectUri: string;
+  readonly redirectHost: string;
+  readonly loopback: boolean;
+  /** What this request asks for. */
+  readonly scopes: readonly OAuthScopeName[];
+  readonly needsSignature: boolean;
+}
+
 /** A setting's value as the Settings page sends it: null as "null", text as it is, anything else as JSON. */
 export function sentValue(value: unknown): string {
   return value === null ? "null" : typeof value === "string" ? value : JSON.stringify(value);

@@ -678,7 +678,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Remote access ----
   "remote.enabled": {
     title: "Remote access",
-    what: "Serves Decisions, Sessions and More to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
+    what: "Serves Decisions, Sessions, More and the OAuth approval page to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
     when: "Turn it on to answer decisions from your phone.",
     default: "false: Klyro is served only on this machine.",
     options: onOff("Served over Tailscale to your own login.", "Served only on localhost."),
@@ -727,10 +727,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.full": {
     title: "Full portal over Tailscale",
-    what: "Serves the whole portal over Tailscale, not only Decisions, Sessions and More: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
+    what: "Serves the whole portal over Tailscale, not only Decisions, Sessions, More and the OAuth approval page: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
     when: "Turn it on to run Klyro from another laptop on your tailnet without an SSH tunnel.",
-    default: "false: only Decisions, Sessions and More are served remotely.",
-    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions and More over Tailscale."),
+    default: "false: only Decisions, Sessions, More and the OAuth approval page are served remotely.",
+    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions, More and the OAuth approval page over Tailscale."),
     risk: "high",
     confirm: { value: true, text: "Anyone holding an unlocked device signed in to your Tailscale login will control Klyro, the web terminal included. Turn the full portal on?" },
     takesEffect: "now",

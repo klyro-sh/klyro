@@ -231,6 +231,7 @@ export class AuthorizationServer {
         ...(client.name !== undefined ? { name: safeText(client.name) } : {}),
         registeredAt: client.registeredAt,
         redirectUris: client.redirectUris.map(safeText),
+        scopes: [...(client.approval?.scopes ?? [])],
       },
       redirectUri: safeText(redirectUri),
       redirectHost: safeText(host),

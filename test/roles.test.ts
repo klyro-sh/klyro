@@ -424,7 +424,7 @@ describe("the CLI", () => {
 describe("workers cannot change roles", () => {
   it("denies every `klyro role` command to a worker, and `role set` and `role prompt` to every session's guard", () => {
     expect(WORKER_DENY).toContain("klyro role *");
-    const policy = buildSecurityPolicy({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "off" });
+    const policy = buildSecurityPolicy({ role: "worker", stateDir: "/s", configDir: "/c", sandbox: false, failIfUnavailable: false, allowDomains: [], writable: [], autoCompactPercent: null, remoteControl: "off", ownMcpAddresses: [] });
     const deny = (renderClaudeSettings(policy).permissions as { deny: string[] }).deny;
     expect(deny).toContain("Bash(klyro role *)");
     // Nobody's file tools may change the generated plugin copies or the additions in the config folder.

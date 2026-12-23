@@ -151,7 +151,8 @@ describe("the OAuth flow on the localhost page", () => {
       scopes_supported: ["read", "records"],
       authorization_response_iss_parameter_supported: true,
     }]);
-    expect((await w.raw("GET", "/oauth/authorize?client_id=x")).status).toBe(404);
+    const page = await w.raw("GET", "/oauth/authorize?client_id=x");
+    expect([page.status, page.headers["content-type"]]).toEqual([200, "text/html; charset=utf-8"]);
   });
 
   it("is closed while sign-in is off, writes nothing, and keeps what was granted", async () => {
@@ -465,6 +466,20 @@ describe("approval", () => {
     expect([answer.status, Object.keys(answer.body)]).toEqual([403, ["error"]]);
     expect((await w.stored())[0]?.approval).toEqual({ at: expect.any(String), scopes: ["read"], credentialId: w.passkey.id });
     expect((await w.page("request", { query: wider })).body.needsSignature).toBe(true);
+  });
+
+  it("is shown with the scopes the client holds already beside those it asks for", async () => {
+    const w = await world();
+    const scopes = async (id: string, scope: string) => {
+      const { body } = await w.page("request", { query: w.query(id, { scope }) });
+      return [(body.client as Json).scopes, body.scopes, body.needsSignature];
+    };
+    const id = await w.client();
+    expect(await scopes(id, "read records")).toEqual([[], ["read", "records"], true]);
+    await w.approve(w.query(id, { scope: "read" }));
+    expect(await scopes(id, "read records")).toEqual([["read"], ["read", "records"], true]);
+    await w.approve(w.query(id, { scope: "read records" }));
+    expect(await scopes(id, "read")).toEqual([["read", "records"], ["read"], false]);
   });
 
   it("is refused when the owner's sign-in, the client or the passkey goes between the challenge and the save", async () => {

@@ -338,7 +338,7 @@ describe("Claude Code's transcript folders stay behind the runtime seam", () => 
 
 /** Claude Code's settings keys; the neutral policy says `writable`, `allowedHosts` and `outsideCommands`. */
 const SETTINGS_KEYS =
-  /\b(blockWritesOutsideWorkingDirectories|allowUnsandboxedCommands|strictAllowlist|excludedCommands|allowWrite|allowedDomains|disableAgentView|promptSuggestionEnabled|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION|remoteControlAtStartup)\b/;
+  /\b(blockWritesOutsideWorkingDirectories|allowUnsandboxedCommands|strictAllowlist|excludedCommands|allowWrite|allowedDomains|disableAgentView|promptSuggestionEnabled|CLAUDE_AUTOCOMPACT_PCT_OVERRIDE|CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION|remoteControlAtStartup|deniedMcpServers)\b/;
 /** A quoted or templated Claude Code permission rule, such as "Bash(gh *)" or `Read(${p})`. */
 const RULE_SYNTAX = /["'`](Read|Edit|Bash)\(/;
 
@@ -366,6 +366,7 @@ describe("Claude Code's settings keys and rule syntax stay behind the runtime se
   it("fails on a settings key outside the runtime's folder", () => {
     expect(settingsHits("src/elsewhere.ts", "  remoteControlAtStartup: false,")).toEqual(["src/elsewhere.ts:1"]);
     expect(settingsHits("src/elsewhere.ts", "network: { allowedDomains: hosts }")).toEqual(["src/elsewhere.ts:1"]);
+    expect(settingsHits("src/elsewhere.ts", "  deniedMcpServers: [],")).toEqual(["src/elsewhere.ts:1"]);
   });
 
   it("passes the bare word permissions, a comment line, the runtime's own folder and longer words", () => {

@@ -17,7 +17,7 @@ import { parseConfig, type RawConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedDetailsSchema, shippedSchema } from "../src/web/schemas.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
-import { withdraw } from "../src/web/server.js";
+import { SECURITY_HEADERS, withdraw } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -43,12 +43,16 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
+    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/oauth/authorize?client_id=c1&state=a%2Fb"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");
       expect(page.headers.get("content-security-policy")).toContain("script-src 'self'");
       expect(page.headers.get("x-frame-options")).toBe("DENY");
+    }
+    const query = "/oauth/authorize?client_id=c1&state=a%2Fb%20c&redirect_uri=http%3A%2F%2Flocalhost%3A1%2Fcb";
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      expect(await raw(server.port, query, { Host: `${host}:${server.port}` })).toEqual({ status: 302, location: `http://localhost:${server.port}${query}` });
     }
     const script = await fetch(`${origin}/assets/app-1a2b.js`);
     expect(script.headers.get("content-type")).toContain("text/javascript");
@@ -65,6 +69,16 @@ describe("inbox server", () => {
     });
     // DNS rebinding: another name pointed at this machine.
     for (const path of ["/inbox", "/more"]) expect((await raw(server.port, path, { Host: `evil.example:${server.port}` })).status).toBe(421);
+  });
+
+  it.each([true, false])("serves the approval page with the strict policy, whether sign-in is on or off (%s)", async (signIn) => {
+    const { origin } = await serve({ config: JSON.stringify({ timeZone: "UTC", identity: { signIn } }) });
+    const page = await fetch(`${origin}/oauth/authorize?client_id=c1`);
+    expect(page.status).toBe(200);
+    expect(await page.text()).toContain("/assets/app-1a2b.js");
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(page.headers.get(name), name).toBe(value);
+    expect([page.headers.get("x-frame-options"), page.headers.get("cache-control")]).toEqual(["DENY", "no-store"]);
+    expect(page.headers.get("content-security-policy")).toContain("style-src 'self';");
   });
 
   it("sends each old address to its new one, with its query", async () => {
