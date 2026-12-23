@@ -43,11 +43,11 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
 
   identity
     .command("reset")
-    .description("Forget every sign-in device and session, then print a new code; passkeys stay as they are")
+    .description("Forget every sign-in device and session and every OAuth client, then print a new code; passkeys stay as they are")
     .action(async () => {
       ownerOnly();
       await identityStore(deps).reset();
-      print("Forgot every sign-in device and session.");
+      print("Forgot every sign-in device and session, and every OAuth client with its tokens.");
       await printCode();
     });
 }

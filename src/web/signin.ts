@@ -61,14 +61,17 @@ function bearerToken(req: IncomingMessage): string | undefined {
   return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
 }
 
+/** What asking about a session takes. */
+type SessionCheck = { readonly identity: Pick<IdentityStore, "check"> };
+
 /** Whether the request carries a live session's token for this page. */
-export async function signedIn(req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
+export async function signedIn(req: IncomingMessage, deps: SessionCheck, page: SignInPage): Promise<boolean> {
   const token = bearerToken(req);
   return token !== undefined && (await liveToken(token, req, deps, page));
 }
 
 /** Whether `token` is a live session of this page, used from the address it was issued to. Never log the token. */
-export async function liveToken(token: string, req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
+export async function liveToken(token: string, req: IncomingMessage, deps: SessionCheck, page: SignInPage): Promise<boolean> {
   return page.onHost(req) && (await deps.identity.check(token, page.origin, page.peer(req))) !== undefined;
 }
 

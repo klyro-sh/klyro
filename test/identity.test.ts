@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -243,6 +243,71 @@ describe("IdentityStore", () => {
   });
 });
 
+describe("IdentityStore, the OAuth clients", () => {
+  /** A client on the page at ORIGIN that `credentialId` approved, with its tokens. */
+  async function granted(store: IdentityStore, credentialId: string) {
+    const client = await store.clients.register({ origin: ORIGIN, name: "Test client", redirectUris: ["http://127.0.0.1:4567/callback"] });
+    if (!("id" in client)) throw new Error("no place for a client");
+    expect(await store.clients.confirm(client, { credentialId, registered: async () => true, scopes: ["read"] })).toBe("confirmed");
+    const tokens = await store.clients.startFamily(client.id, ORIGIN, { family: "fake-test-family".padEnd(43, "x"), resource: RESOURCE, scopes: ["read"] });
+    if (tokens === undefined) throw new Error("no tokens");
+    return { id: client.id, access: tokens.accessToken };
+  }
+  const RESOURCE = `${ORIGIN}/mcp`;
+  const ids = async (store: IdentityStore) => (JSON.parse(await readFile(store.clients.file, "utf8")) as { clients: Array<{ id: string }> }).clients.map((c) => c.id);
+
+  it("go with the passkey that approved them, and follow the one that replaced it, with or without devices", async () => {
+    for (const devices of [true, false]) {
+      const w = await world();
+      if (!devices) await rm(w.devicesFile);
+      const own = await granted(w.store, w.record.id);
+      const other = await granted(w.store, "other-key");
+      const outside = new IdentityStore(w.stateDir, w.clock);
+      await outside.moveCredential(w.record.id, "new-id", w.record.publicKey);
+      expect(await w.store.clients.check(own.access, RESOURCE)).toMatchObject({ client: { id: own.id, approval: { credentialId: "new-id" } } });
+      await outside.removeForCredential(w.record.id);
+      expect(await ids(w.store)).toEqual([own.id, other.id]);
+      await outside.removeForCredential("new-id");
+      expect(await ids(w.store)).toEqual([other.id]);
+      expect(await w.store.clients.check(own.access, RESOURCE)).toBeUndefined();
+      expect(await w.store.clients.check(other.access, RESOURCE)).toBeDefined();
+      await outside.forgetAll();
+      expect(await ids(w.store)).toEqual([]);
+    }
+  });
+
+  it("are handled when the devices cannot be read, and the devices when they cannot; the failure is still reported", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    await granted(w.store, w.record.id);
+    await writeFile(w.store.clients.file, "{");
+    await expect(w.store.moveCredential(w.record.id, "new-id")).rejects.toThrow(/oauth\.json is not valid JSON/);
+    expect((await w.store.devices()).map((d) => d.credentialId)).toEqual(["new-id"]);
+    await expect(w.store.removeForCredential("new-id")).rejects.toBeInstanceOf(IdentityStoreError);
+    expect(await w.store.devices()).toEqual([]);
+    expect(await w.store.check(token, ORIGIN)).toBeUndefined();
+    const v = await world();
+    await granted(v.store, v.record.id);
+    await writeFile(v.devicesFile, "{");
+    await expect(v.store.removeForCredential(v.record.id)).rejects.toThrow(/devices\.json is not valid JSON/);
+    expect(await ids(v.store)).toEqual([]);
+    // With both unreadable, the older file's failure is the one reported.
+    await writeFile(v.store.clients.file, "{");
+    await expect(v.store.removeForCredential(v.record.id)).rejects.toThrow(/devices\.json/);
+  });
+
+  it("make no folder and no file when there are none", async () => {
+    const stateDir = await tempDir();
+    const store = new IdentityStore(stateDir, new FakeClock());
+    await store.removeForCredential("abc");
+    await store.moveCredential("abc", "def");
+    await store.forgetAll();
+    await expect(stat(join(stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+    await store.reset();
+    expect((await readdir(join(stateDir, "identity"))).sort()).toEqual(["devices.json", "sessions.json"]);
+  });
+});
+
 describe("sign-in codes", () => {
   it("say to run klyro identity code when none waits; the remote store keeps its text", async () => {
     const dir = await tempDir();
@@ -370,6 +435,22 @@ describe("klyro identity", () => {
     expect(JSON.parse(await readFile(join(k.paths.stateDir, "identity", "devices.json"), "utf8"))).toEqual({ version: 1, devices: [] });
     expect(JSON.parse(await readFile(join(k.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
     expect((await readFile(passkeyFile)).equals(before)).toBe(true);
+  });
+
+  it("reset forgets the OAuth clients too, also from a file that does not parse, and says so", async () => {
+    const k = await cli();
+    const store = new IdentityStore(k.paths.stateDir, new FakeClock());
+    const client = await store.clients.register({ origin: ORIGIN, redirectUris: ["http://127.0.0.1:4567/callback"] });
+    if (!("id" in client)) throw new Error("no place for a client");
+    await store.clients.confirm(client, { credentialId: "key", registered: async () => true, scopes: ["read"] });
+    const tokens = await store.clients.startFamily(client.id, ORIGIN, { family: "fake-test-family".padEnd(43, "x"), resource: `${ORIGIN}/mcp`, scopes: ["read"] });
+    expect(await store.clients.check(tokens?.accessToken ?? "", `${ORIGIN}/mcp`)).toBeDefined();
+    expect(await k.run("identity", "reset")).toContain("OAuth client");
+    expect(await store.clients.check(tokens?.accessToken ?? "", `${ORIGIN}/mcp`)).toBeUndefined();
+    expect(await store.clients.find(client.id, ORIGIN)).toBeUndefined();
+    await writeFile(store.clients.file, "{");
+    await k.run("identity", "reset");
+    expect(JSON.parse(await readFile(store.clients.file, "utf8"))).toEqual({ version: 1, clients: [] });
   });
 });
 

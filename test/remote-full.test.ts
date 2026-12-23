@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
@@ -25,6 +26,7 @@ import type { PortalActions } from "../src/web/actions.js";
 import { type AdminDeps, AdminService, configFields, type MemoryQuery } from "../src/web/admin.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { LiveFeed } from "../src/web/feed.js";
+import { checkAccessToken } from "../src/web/oauth.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
@@ -56,7 +58,7 @@ afterEach(async () => {
  * serve` runs them; with `full`, the listener gets the localhost server's
  * handlers of the local-only routes, as with `remote.full` on.
  */
-async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig } = {}) {
+async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
@@ -214,7 +216,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     clock,
     port: 0,
     host: HOST,
-    httpsPort: 8443,
+    httpsPort: options.httpsPort ?? 8443,
     login: "owner@example.com",
     whois: async () => options.peer ?? { login: "Owner@Example.com", tagged: false },
     uiDir,
@@ -1580,5 +1582,164 @@ describe("sign-in over Tailscale: the token and a signature", () => {
       expect((await r.call(path, { body })).status, path).toBe(401);
       expect((await r.call(path, { body, headers: auth })).status, path).toBe(200);
     }
+  });
+});
+
+/** The Tailscale page with sign-in on and two phones, the first signed in, and an OAuth client's side of it. */
+async function oauthRig(options: Parameters<typeof serve>[0] = {}) {
+  const r = await signInRig(options);
+  const [first, second] = [await r.registerPhone("first"), await r.registerPhone("second")];
+  const callback = "http://127.0.0.1:4567/callback";
+  const verifier = "fake-test-verifier".padEnd(43, "x");
+  const resource = `${ORIGIN}/mcp`;
+  let session = await r.tokenOf(first);
+  const local = { port: r.local.port, headers: { "X-Klyro": undefined } };
+  /** A client's own call: no X-Klyro and no Origin. */
+  const send = (path: string, type: string, raw: string, init: Parameters<typeof r.call>[1] = {}) => r.call(path, { ...init, raw, headers: { "X-Klyro": undefined, Origin: undefined, "Content-Type": type, ...init.headers } });
+  const register = (metadata: unknown, init: Parameters<typeof r.call>[1] = {}) => send("/oauth/register", "application/json", JSON.stringify(metadata), init);
+  const post = (path: string, fields: Record<string, string>, init: Parameters<typeof r.call>[1] = {}) => send(path, "application/x-www-form-urlencoded", new URLSearchParams(fields).toString(), init);
+  const page = (path: string, body: unknown) => r.call(`/api/v1/oauth/${path}`, { body, headers: r.bearer(session) });
+  const client = async () => (await register({ client_name: "Test client", redirect_uris: [callback] })).json().client_id as string;
+  const query = (id: string, scope = "read records") =>
+    new URLSearchParams({ response_type: "code", client_id: id, redirect_uri: callback, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", scope }).toString();
+  const assertion = async (key: SoftAuthenticator, q: string) => {
+    const options = await page("challenge", { query: q });
+    expect(options.status, options.body).toBe(200);
+    return key.sign(options.json());
+  };
+  const approve = async (key: SoftAuthenticator, q: string) => page("answer", { query: q, approve: true, assertion: await assertion(key, q) });
+  /** The tokens of an approved answer. */
+  const tokens = async (id: string, answer: { json: () => any }) => {
+    const code = new URL(answer.json().redirect).searchParams.get("code") ?? "";
+    const given = await post("/oauth/token", { grant_type: "authorization_code", client_id: id, code, code_verifier: verifier, resource });
+    expect(given.status, given.body).toBe(200);
+    return given.json();
+  };
+  const check = (token: string, wanted = resource) => checkAccessToken({ identity: r.identity, signInConfig: signInConfig({ paths: { configFile: r.configFile }, clock: r.clock }) }, token, wanted);
+  const file = join(r.dir, "identity", "oauth.json");
+  const approvals = async () => (JSON.parse(await readFile(file, "utf8")).clients as Array<{ approval?: { scopes: string[]; credentialId: string } }>).map((c) => c.approval && [c.approval.scopes, c.approval.credentialId]);
+  return { ...r, first, second, local, send, register, post, page, client, query, assertion, approve, tokens, check, file, resource, approvals, signInWith: async (key: SoftAuthenticator) => void (session = await r.tokenOf(key)) };
+}
+
+describe("the OAuth flow over Tailscale", () => {
+  it.each([false, true])("works with a device's passkey (remote.full %s)", async (full) => {
+    const r = await oauthRig({ full });
+    const metadata = await r.call("/.well-known/oauth-authorization-server", { headers: { "X-Klyro": undefined } });
+    expect(metadata.json()).toMatchObject({ issuer: ORIGIN, authorization_endpoint: `${ORIGIN}/oauth/authorize` });
+    const id = await r.client();
+    const query = r.query(id);
+    expect((await r.page("request", { query })).json()).toMatchObject({ client: { id }, needsSignature: true });
+    expect((await r.page("answer", { query, approve: true })).status).toBe(403);
+    const answer = await r.approve(r.first, query);
+    expect(new URL(answer.json().redirect).searchParams.get("iss")).toBe(ORIGIN);
+    const { access_token: access, refresh_token: refresh } = await r.tokens(id, answer);
+    expect(await r.check(access)).toMatchObject({ id, scopes: ["read", "records"] });
+    // The localhost page's resource and client table are its own.
+    expect(await r.check(access, `http://localhost:${r.local.port}/mcp`)).toBeUndefined();
+    const elsewhere = await r.post("/oauth/token", { grant_type: "refresh_token", client_id: id, refresh_token: refresh }, r.local);
+    expect([elsewhere.status, elsewhere.json().error]).toEqual([401, "invalid_client"]);
+    expect((await r.post("/oauth/token", { grant_type: "refresh_token", client_id: id, refresh_token: refresh })).status).toBe(200);
+  });
+
+  it("refuses a redirect to the page itself, however it is written, and takes the localhost page's port", async () => {
+    const r = await oauthRig();
+    for (const uri of [`${ORIGIN}/cb`, `${ORIGIN.toUpperCase()}/cb`, `https://${HOST}:08443/cb`, `https://${HOST}.:8443/cb`]) {
+      const answer = await r.register({ redirect_uris: [uri] });
+      expect([answer.status, answer.json().error], uri).toEqual([400, "invalid_redirect_uri"]);
+    }
+    for (const uri of [`https://${HOST}/cb`, `http://localhost:${r.local.port}/cb`]) expect((await r.register({ redirect_uris: [uri] })).status, uri).toBe(201);
+  });
+
+  it("refuses the default port written out when the page is on it", async () => {
+    const r = await serve({ signIn: true, httpsPort: 443 });
+    const headers = { "X-Klyro": undefined, Origin: undefined, Host: HOST, "Content-Type": "application/json" };
+    for (const uri of [`https://${HOST}/cb`, `https://${HOST}:443/cb`, `https://${HOST}:0443/cb`, `HTTPS://${HOST.toUpperCase()}/cb`]) {
+      const answer = await r.call("/oauth/register", { raw: JSON.stringify({ redirect_uris: [uri] }), headers });
+      expect([answer.status, answer.json().error], uri).toEqual([400, "invalid_redirect_uri"]);
+    }
+  });
+
+  it("signs every scope the client will hold, and the last passkey that signed is the one that counts", async () => {
+    const r = await oauthRig();
+    const id = await r.client();
+    await r.approve(r.first, r.query(id, "read"));
+    expect(await r.approvals()).toEqual([[["read"], r.first.id]]);
+    expect((await r.approve(r.second, r.query(id, "records"))).status).toBe(200);
+    expect(await r.approvals()).toEqual([[["read", "records"], r.second.id]]);
+    await r.removeKey(r.first.id);
+    expect(await r.approvals()).toEqual([[["read", "records"], r.second.id]]);
+    await r.removeKey(r.second.id);
+    expect(await r.approvals()).toEqual([]);
+  });
+
+  it("gives no code when the passkey that signed is removed before the save, and keeps an earlier approval", async () => {
+    const r = await oauthRig();
+    const id = await r.client();
+    const { clients } = r.identity;
+    const confirm = clients.confirm.bind(clients);
+    /** Removes the second phone's passkey while its answer waits to be saved. */
+    const removedMeanwhile = async (query: string) => {
+      const assertion = await r.assertion(r.second, query);
+      vi.spyOn(clients, "confirm").mockImplementationOnce(async (...args) => {
+        await r.remoteKeys.remove(r.second.id);
+        return confirm(...args);
+      });
+      const answer = await r.page("answer", { query, approve: true, assertion });
+      expect([answer.status, Object.keys(answer.json())]).toEqual([403, ["error"]]);
+    };
+    await removedMeanwhile(r.query(id));
+    expect(await r.approvals()).toEqual([undefined]);
+    await r.approve(r.first, r.query(id, "read"));
+    const third = await r.registerPhone("third");
+    Object.assign(r, { second: third });
+    await removedMeanwhile(r.query(id, "records"));
+    expect(await r.approvals()).toEqual([[["read"], r.first.id]]);
+  });
+
+  it("answers 401 or 400 when the passkey or the client goes between the challenge and the answer", async () => {
+    const r = await oauthRig();
+    const query = r.query(await r.client());
+    const assertion = await r.assertion(r.second, query);
+    await r.identity.clients.clear();
+    expect((await r.page("answer", { query, approve: true, assertion })).status).toBe(400);
+    const next = r.query(await r.client());
+    const signed = await r.assertion(r.second, next);
+    await r.removeKey(r.first.id);
+    expect((await r.page("answer", { query: next, approve: true, assertion: signed })).status).toBe(401);
+    expect(await r.approvals()).toEqual([undefined]);
+  });
+
+  it("is refused to whom the listener refuses, before anything else", async () => {
+    const r = await oauthRig();
+    for (const [headers, status] of [[{ "Tailscale-User-Login": "someone@else.com" }, 403], [{ "X-Forwarded-For": undefined }, 403], [{ Host: "evil.example:8443" }, 421], [{ Origin: "https://evil.example" }, 403]] as const) {
+      expect((await r.call("/.well-known/oauth-authorization-server", { headers })).status).toBe(status);
+      expect((await r.register({ redirect_uris: ["https://app.example/cb"] }, { headers })).status).toBe(status);
+    }
+    await expect(readFile(r.file)).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  it("answers 500 with no path when the store does not parse, and logs no query", async () => {
+    const r = await oauthRig();
+    const id = await r.client();
+    await writeFile(r.file, "{");
+    const query = r.query(id);
+    const answers = [
+      await r.register({ redirect_uris: ["https://app.example/cb"] }),
+      await r.post("/oauth/token", { grant_type: "refresh_token", client_id: id, refresh_token: "x" }),
+      await r.post("/oauth/revoke", { client_id: id, token: "x" }),
+      await r.page("request?marker=1", { query }),
+      await r.page("challenge?marker=1", { query }),
+      await r.page("answer?marker=1", { query, approve: true }),
+    ];
+    for (const answer of answers) {
+      expect(answer.status).toBe(500);
+      expect(answer.body).not.toContain(r.dir);
+    }
+    expect(r.remoteLog).toHaveLength(6);
+    // A failure outside the OAuth code is logged by the listener itself.
+    vi.spyOn(r.identity, "check").mockRejectedValueOnce(new Error("no answer"));
+    expect((await r.page("request?marker=1", { query })).status).toBe(500);
+    expect(r.remoteLog).toHaveLength(7);
+    expect(r.remoteLog.join("\n")).not.toContain("marker");
   });
 });
