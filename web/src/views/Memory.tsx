@@ -83,11 +83,14 @@ export function Memory() {
     setWords(next);
     if (change.all !== undefined) setAll(change.all);
   };
+  // The timer below calls the filter of the newest render, not of the one that started it.
+  const filterNow = useRef(filter);
+  filterNow.current = filter;
   const waiting = typed.trim() !== words;
   // Once the words are asked for, on Enter or with another filter, `waiting` ends and takes the timer with it.
   useEffect(() => {
     if (!waiting) return;
-    const timer = setTimeout(filter, TYPING_MS);
+    const timer = setTimeout(() => filterNow.current(), TYPING_MS);
     return () => clearTimeout(timer);
   }, [typed, waiting]);
 
