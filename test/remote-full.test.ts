@@ -415,11 +415,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 33 local-only routes' handlers", async () => {
+  it("hands over exactly the 34 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(33);
+    expect(Object.keys(handlers)).toHaveLength(34);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
   });
 

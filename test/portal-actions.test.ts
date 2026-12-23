@@ -211,7 +211,7 @@ describe("owner actions on the localhost page", () => {
   it("refuses every action without its header, from another page, without an origin, or not in JSON", async () => {
     const s = await local();
     const posts = API_ROUTES.filter((r) => r.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/findings/", "/jobs/", "/away"].some((p) => r.path.startsWith(p)));
-    expect(posts.length).toBe(15);
+    expect(posts.length).toBe(16);
     for (const route of posts) {
       const path = `/api/v1${route.path}`;
       expect((await s.api(path, {}, { "X-Klyro": "0" })).status, path).toBe(403);
