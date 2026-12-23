@@ -703,16 +703,21 @@ describe("klyro remote", () => {
 
   // Ids are random base64url, so one in 64 starts with a dash, as an option does.
   it.each([
-    ["a dash", ["-1h_RLq9oAewyujTtrDwNQ"]],
-    ["a dash and the letter of an option", ["-hLq9oAewyujTtrDwNQ1_R"]],
-    ["two dashes", ["--h_RLq9oAewyujTtrDwNQ"]],
-    ["the letter of --version, after a --", ["--", "-VLq9oAewyujTtrDwNQ1_R"]],
-  ])("removes a key whose id starts with %s", async (_name, args) => {
+    ["a dash", "-1h_RLq9oAewyujTtrDwNQ"],
+    ["the letter of --help", "-hLq9oAewyujTtrDwNQ1_R"],
+    ["the letter of --version", "-VLq9oAewyujTtrDwNQ1_R"],
+    ["two dashes", "--h_RLq9oAewyujTtrDwNQ"],
+  ])("removes a key whose id starts with %s", async (_name, id) => {
     const w = await keysWorld();
     const [phone] = await w.keys.list();
-    const id = args.at(-1) ?? "";
     await w.keys.add({ ...phone!, id, label: "laptop" });
-    expect(await w.run("remote", "keys", "remove", ...args)).toBe(`Removed laptop (${id.slice(0, 12)}).\n`);
+    expect(await w.run("remote", "keys", "remove", id)).toBe(`Removed laptop (${id.slice(0, 12)}).\n`);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["phone", "tablet"]);
+  });
+
+  it("refuses an option it does not have after the id, and removes nothing", async () => {
+    const w = await keysWorld();
+    await expect(w.run("remote", "keys", "remove", "phone-key-123456", "--forse")).rejects.toThrow();
     expect((await w.keys.list()).map((k) => k.label)).toEqual(["phone", "tablet"]);
   });
 
