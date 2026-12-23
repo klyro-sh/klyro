@@ -84,7 +84,7 @@ describe("sign-in on the localhost page: the gate", () => {
     expect((await s.api("/api/v1/now/waiting")).status).toBe(401);
     expect((await fetch(`${s.origin}/api/v1/now/waiting`, { headers: auth })).status).toBe(403);
     const answer = await s.api("/api/v1/now/waiting", undefined, auth);
-    expect(answer).toEqual({ status: 200, body: { at: expect.any(String), waiting: expect.any(Number) } });
+    expect([answer.status, answer.body]).toEqual([200, { at: expect.any(String), waiting: expect.any(Number) }]);
     expect((await s.api("/api/v1/now", undefined, auth)).body.needsYou).toHaveLength(answer.body.waiting as number);
   });
 
