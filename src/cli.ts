@@ -300,7 +300,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
 }
 
 /** `klyro helper`'s deps from this process. The home folder is the account's, never `$HOME`, and read only when the command runs. */
-function helperCommandDeps(deps: ProgramDeps, { bin, node }: Pick<InstallDeps, "bin" | "node">): HelperCommandDeps {
+export function helperCommandDeps(deps: ProgramDeps, { bin, node }: Pick<InstallDeps, "bin" | "node">): HelperCommandDeps {
   const { stateDir, configDir, configFile } = deps.paths;
   let reading = false;
   return {

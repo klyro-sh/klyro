@@ -3,7 +3,7 @@ import { delimiter, join } from "node:path";
 import { Command } from "commander";
 import { beforeEach, describe, expect, it } from "vitest";
 import { awayFile } from "../src/away.js";
-import { buildProgram } from "../src/cli.js";
+import { buildProgram, helperCommandDeps } from "../src/cli.js";
 import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
@@ -193,7 +193,7 @@ describe("klyro helper", () => {
       KLYRO_ROLE: "manager", KLYRO_ROOT: "/x", KLYRO_REF: "other", KLYRO_TRACK: "x/y#9", KLYRO_DEBUG: "1", TMPDIR: "/y", COMPOSE_PROJECT_NAME: "c", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x",
       NODE_OPTIONS: "--require=/x.js", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib", XDG_CONFIG_HOME: join(home, ".config"),
       BASH_ENV: "/x.sh", ENV: "/x.sh", ZDOTDIR: "/x", SHELLOPTS: "noexec", BASHOPTS: "x", CDPATH: "/x", IFS: "x", "BASH_FUNC_node%%": "() { :; }",
-      GIT_DIR: "/x/.git", GIT_SSH_COMMAND: "/x.sh", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "/x.sh", NODE_PATH: "/x", BUN_OPTIONS: "--preload=/x.js", BUN_INSTALL: "/x",
+      GIT_DIR: "/x/.git", GIT_SSH_COMMAND: "/x.sh", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "/x.sh", NODE_PATH: "/x", RIPGREP_CONFIG_PATH: "/x/rg", BUN_OPTIONS: "--preload=/x.js", BUN_INSTALL: "/x",
       HTTPS_PROXY: "http://proxy:1", NODE_EXTRA_CA_CERTS: "/ca.pem",
     };
     const { calls } = await helper([HELPER, ...FILE], { from: "w1", env });
@@ -293,7 +293,7 @@ describe("klyro helper", () => {
 });
 
 describe("the program klyro helper starts", () => {
-  const RELATIVE = "claude is not on PATH outside the folders a session can write; set runtimes.claude-code.command to its full path";
+  const NOT_ON_PATH = "claude is not on PATH outside the folders a session can write; set runtimes.claude-code.command to its full path";
 
   it.each(["s1", "w1"] as const)("starts the runtime's command from the first safe folder, never one planted in the worktree (%s)", async (from) => {
     const planted = join(records[from].cwd, "node_modules", ".bin");
@@ -310,7 +310,7 @@ describe("the program klyro helper starts", () => {
     for (const PATH of [planted, undefined]) {
       const ran = await helper([HELPER, ...FILE], { from: "w1", env: { PATH } });
       expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
-      expect(ran.err).toContain(`${HELPER} did not run: ${RELATIVE}`);
+      expect(ran.err).toContain(`${HELPER} did not run: ${NOT_ON_PATH}`);
     }
   });
 
@@ -322,7 +322,7 @@ describe("the program klyro helper starts", () => {
     for (const [command, reason] of [
       [inside, `${inside} is ${inside}, which a session can write`],
       [link, `${link} is ${real}, which a session can write`],
-      ["./claude", RELATIVE.replace("claude", "./claude")],
+      ["./claude", NOT_ON_PATH.replace("claude", "./claude")],
     ] as const) {
       const ran = await helper([HELPER, ...FILE], { from: "w1", config: { runtimes: { "claude-code": { kind: "claude-code", command } } } });
       expect(ran, command).toMatchObject({ calls: [], codes: [1], out: "" });
@@ -345,6 +345,24 @@ describe("the program klyro helper starts", () => {
     await plant(join(home, "tmp", "bin"));
     const { calls } = await helper([HELPER, ...FILE], { from: "w1", config, env: { PATH } });
     expect(calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+  });
+
+  it("counts the system's temp folders as ones a session can write, and the CLI names no others", async () => {
+    const program = { env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 };
+    expect(helperCommandDeps(program, { bin: "/b", node: "/n" })).not.toHaveProperty("tempRoots");
+    // The test's own folder is under the system's temp folder, so without its tempRoots the same program is refused.
+    const { run, calls } = fakeRunner(() => undefined);
+    const deps = {
+      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
+      bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
+      cwd: () => records.s1.cwd,
+      sessions: { get: async () => records.s1 },
+      buildPlugin: async () => helperPlugin,
+      signal: new AbortController().signal,
+    };
+    const request = { helper: await readOnlyHelper(deps, HELPER), session: await callingSession(deps, HELPER), runtime: "claude-code", prompt: PROMPT };
+    await expect(runHelperAgent(deps, request)).rejects.toThrow(NOT_ON_PATH);
+    expect(calls).toEqual([]);
   });
 
   it("runs a worker's helper only on the runtime of its recorded role", async () => {

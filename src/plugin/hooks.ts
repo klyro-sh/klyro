@@ -237,12 +237,21 @@ function checkReading(command: string, stripped: string, role: string | undefine
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
     if (reason !== undefined) return reason;
   }
-  const parts = pieces.filter((_, i) => i % 2 === 0);
-  return parts.some(runsHelper) && parts.some(changesEnvironment) ? HELPER_ENVIRONMENT_REASON : undefined;
+  return helperEnvironmentReason(pieces);
 }
 
 export const HELPER_ENVIRONMENT_REASON =
   "Run klyro helper on its own, without setting, exporting or unsetting a variable in the same call: it runs with the session's own environment.";
+
+/**
+ * Why a call that runs `klyro helper` and changes the environment is refused,
+ * in every role. `pieces` is a command split by PART_SEPARATORS, whose capture
+ * group keeps the separators: the parts are at the even indexes.
+ */
+function helperEnvironmentReason(pieces: readonly string[]): string | undefined {
+  const parts = pieces.filter((_, i) => i % 2 === 0);
+  return parts.some(runsHelper) && parts.some(changesEnvironment) ? HELPER_ENVIRONMENT_REASON : undefined;
+}
 
 /** Command words that change the environment of the commands after them. `env` may carry a path. */
 const ENVIRONMENT_COMMAND = /^(?:export|unset|(?:\S*\/)?env|declare|typeset|readonly|local|source|\.)$/;

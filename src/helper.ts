@@ -214,11 +214,12 @@ async function helperPlugin(deps: HelperDeps, refuse: (reason: string) => Refusa
  * state; each one Klyro needs is set again. The hook starts through a shell,
  * so the ones that make a shell run a file or a function first, or read a
  * command another way, go too. So do the ones that load code into Node or Bun,
- * and git's own, which can name a program or a repository.
+ * git's own, which can name a program or a repository, and ripgrep's config
+ * file, which can name a program that Grep would run on each file.
  */
 const DROPPED: ReadonlySet<string> = new Set([
   "COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "NODE_PATH", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
-  "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS",
+  "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS", "RIPGREP_CONFIG_PATH",
 ]);
 const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_", "GIT_", "BUN_"];
 

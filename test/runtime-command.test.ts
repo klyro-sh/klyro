@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { chmod, mkdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
@@ -45,9 +44,8 @@ describe("sessionWritableRoots", () => {
     for (const entry of DEFAULT_WRITABLE) expect(roots).toContain(join(home, entry.slice(2)));
   });
 
-  it("has the system's temp folders as its default, which the CLI does not set", () => {
+  it("has the system's temp folders as its default", () => {
     expect(DEFAULT_TEMP_ROOTS).toEqual(["/tmp", "/var/tmp", "/var/folders", tmpdir()]);
-    expect(readFileSync(join(import.meta.dirname, "..", "src", "cli.ts"), "utf8")).not.toContain("tempRoots");
   });
 });
 
