@@ -102,7 +102,8 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
  * - read: answered as it is;
  * - allowed: answered; a decision answer that needs a signature still needs one, from a passkey bound to the Tailscale page;
  * - signed: refused unless the body carries a remote passkey's assertion for exactly this action;
- * - local-only: refused over Tailscale unless `remote.full` is on;
+ * - local-only: refused over Tailscale unless `remote.full` is on; then what the local passkey guards on
+ *   the Mac needs the device's own passkey, and what stays on the Mac is refused (remoteMode in server.ts);
  * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey, enrollment codes and localhost sign-in);
  * - remote-only: refused on the localhost page.
  */
@@ -145,7 +146,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only" },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
-  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign a settings change or an update", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
+  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
   { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for", body: registerBody, response: registeredSchema, remote: "allowed" },
   // Sign-in on the localhost page (SPEC "Identity"); the Tailscale page's comes with klyro-sh/klyro#206.
@@ -310,7 +311,7 @@ const REMOTE_TEXT: Record<RemotePolicy, string> = {
   read: "Served over Tailscale.",
   allowed: "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
   signed: "Over Tailscale, refused unless `assertion` signs exactly this action (see postSignChallenge).",
-  "local-only": "Refused over Tailscale unless `remote.full` is on.",
+  "local-only": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an assertion from a passkey of this page, and one that stays on the Mac is refused.",
   "local-always": "Refused over Tailscale, even with `remote.full` on.",
   "remote-only": "Served only over Tailscale.",
 };

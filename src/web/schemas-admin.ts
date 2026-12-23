@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
-import { relatedLinkSchema, webauthnOptionsSchema } from "./schemas.js";
+import { relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
   type ConfigView,
@@ -25,8 +25,9 @@ import type { STALL_CAUSES } from "../pipeline/state.js";
 
 /**
  * Bodies and answers of the admin routes (Health, Improve, and the All
- * settings, Passkey and Remote access sections of Settings). Every one of
- * these routes is local-only: none is served over Tailscale.
+ * settings, Passkey and Remote access sections of Settings). None of these
+ * routes is served over Tailscale unless `remote.full` is on, and the
+ * local-always ones never are.
  */
 
 const iso = z.string().describe("ISO 8601 time");
@@ -239,8 +240,8 @@ export const remoteViewSchema = z
 /** The actions `POST /admin/action` runs. */
 const remoteActions = [
   z.strictObject({ id: z.literal("remote-setup"), httpsPort: z.number().int().min(1).max(65535).optional() }),
-  z.strictObject({ id: z.literal("remote-off") }),
-  z.strictObject({ id: z.literal("remote-key-remove"), key: z.string().min(6).max(200) }),
+  remoteOffAction,
+  remoteKeyRemoveAction,
 ] as const;
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
@@ -248,7 +249,7 @@ export const adminActionSchema = z
     ...remoteActions,
     z.strictObject({ id: z.literal("passkey-replace") }),
     z.strictObject({ id: z.literal("remote-enroll") }),
-    z.strictObject({ id: z.literal("uninstall") }),
+    uninstallAction,
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, or a track switch. */

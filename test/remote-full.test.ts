@@ -17,7 +17,7 @@ import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
-import { SettingsService } from "../src/settings.js";
+import { type ChangeSource, SettingsService } from "../src/settings.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
@@ -26,6 +26,7 @@ import { API_ROUTES } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
+import { configCommand } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -35,6 +36,9 @@ const HOST = "mac.tail1234.ts.net";
 const ORIGIN = `https://${HOST}:8443`;
 const DEVICE = "100.64.0.9";
 const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
+/** In the refusal of a change that stays on the Mac, and in that of a page with no passkey of its own. */
+const ON_THE_MAC = "is done only on the localhost page on Klyro's machine";
+const ENROLL = "klyro remote enroll";
 /** The routes `remote.full` opens, and those it never does. */
 const LOCAL_ONLY = API_ROUTES.filter((r) => r.remote === "local-only");
 const LOCAL_ALWAYS = API_ROUTES.filter((r) => r.remote === "local-always");
@@ -101,13 +105,15 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     setTicketStatus: (issue: string, status: string) => answer("setTicketStatus", [issue, status], actionCommand({ kind: "ticket-status", issue, status })),
   } as unknown as PortalActions;
   const adminCalls: string[] = [];
+  /** What the fake `klyro uninstall` answers; a test sets it to refused. */
+  const uninstall = { ok: true };
   const admin = {
     health: async () => ({ checks: [] }),
     run: async (action: string) => {
       adminCalls.push(`run ${action}`);
       return {
         command: `klyro ${action}`,
-        ok: true,
+        ok: action === "uninstall" ? uninstall.ok : true,
         lines: [
           `Its output goes to ${join(dir, "admin", "jobs.log")}. If this page does not come back, run \`klyro install\` in a terminal.`,
           `\`klyro install\` started less than 2 minutes ago; wait for it, or read ${join(dir, "admin", "jobs.log")}.`,
@@ -144,11 +150,14 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
       adminCalls.push("remoteSetup");
       return [];
     },
-    remoteOff: async () => {
+    // The real `klyro remote off` with no route recorded: it writes the config and the log line.
+    remoteOff: async (by: ChangeSource) => {
       adminCalls.push("remoteOff");
-      return ["Remote access is off."];
+      return new AdminService({ remote: { settings, records: new ServeRecordStore(join(dir, "remote-serve.json")) } } as unknown as AdminDeps).remoteOff(by);
     },
+    // The real removal, but for the made-up key "abcdef".
     removeRemoteKey: async (key: string) => {
+      if (key !== "abcdef") return new AdminService({ remoteKeys } as unknown as AdminDeps).removeRemoteKey(key);
       adminCalls.push(`removeRemoteKey ${key}`);
       return [];
     },
@@ -162,7 +171,8 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
-  const server = await startRemoteServer({
+  const remoteLog: string[] = [];
+  const listenRemote = () => startRemoteServer({
     inbox,
     views,
     settings,
@@ -189,9 +199,17 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     login: "owner@example.com",
     whois: async () => options.peer ?? { login: "Owner@Example.com", tagged: false },
     uiDir,
+    log: (line) => remoteLog.push(line),
     ...(options.full === true ? { full: local.fullRemote } : {}),
   });
+  let server = await listenRemote();
   servers.push(server);
+  /** Stops the Tailscale listener and starts another from the same inbox server, as RemoteAccess does when a setting changes. */
+  const restart = async () => {
+    await server.close();
+    server = await listenRemote();
+    servers.push(server);
+  };
   const call = (path: string, init: { body?: unknown; method?: string; headers?: Record<string, string | undefined>; port?: number } = {}) =>
     new Promise<{ status: number; body: string; json: () => any }>((resolve, reject) => {
       const data = init.body === undefined ? undefined : JSON.stringify(init.body);
@@ -221,10 +239,27 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     const key = new SoftAuthenticator(`http://localhost:${local.port}`, "localhost");
     await signer.register(key.register(await signer.registrationOptions()) as never);
     expect(await signer.registered()).toBe(true);
+    return key;
   };
+  /** Enrolls a device's passkey for the page at `origin`. */
+  const registerPhone = async (label = "phone", origin = ORIGIN) => {
+    const signer = new Signer({ remoteKeys, clock, origin, passkeys });
+    const key = new SoftAuthenticator(origin, HOST);
+    await signer.register(key.register(await signer.registrationOptions()) as never, { label });
+    return key;
+  };
+  /** Asks the Tailscale page for a challenge over `action`. */
+  const challenge = (action: unknown) => call("/api/v1/sign/challenge", { body: { action } });
+  /** Every file a change could write, and what the fake services ran. */
+  const state = async () => {
+    const read = (name: string) => readFile(join(dir, name), "utf8").catch(() => "none");
+    return [await read("config.json"), await read("settings.log"), await read("prompts/worker.md"), await read("remote-keys.json"), [...adminCalls]];
+  };
+  /** The settings log, oldest first. */
+  const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, call, inbox, seen, started, adminCalls, registerLocal, config, log, configFile, enrollment };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -316,8 +351,9 @@ describe("remote.full on", () => {
 
   it("hands over exactly the 33 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
-    expect(new Set(Object.keys(r.local.fullRemote))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(r.local.fullRemote)).toHaveLength(33);
+    const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));
+    expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
+    expect(Object.keys(handlers)).toHaveLength(33);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
   });
 
@@ -430,7 +466,7 @@ describe("remote.full on", () => {
     for (const action of [{ id: "remote-setup" }, { id: "remote-off" }, { id: "remote-key-remove", key: "abcdef" }]) {
       const refused = await act(action);
       expect(refused.status, action.id).toBe(403);
-      expect(refused.json().error).toContain("localhost page");
+      expect(refused.json().error).toContain(action.id === "remote-setup" ? ON_THE_MAC : ENROLL);
     }
     expect(r.adminCalls).toEqual(["remoteOff", "removeRemoteKey abcdef"]);
   });
@@ -455,15 +491,15 @@ describe("remote.full on", () => {
     const r = await serve({ full: true });
     await r.registerLocal();
     const before = await readFile(r.configFile, "utf8");
-    for (const [path, body] of [
-      ["/api/v1/admin/config", { key: "inbox.port", value: "6790" }],
-      ["/api/v1/admin/config", { key: "remote.enabled", value: "false" }],
-      ["/api/v1/health/run", { action: "uninstall" }],
-      ["/api/v1/roles/prompt", { role: "worker", text: "Be brief." }],
+    for (const [path, body, text] of [
+      ["/api/v1/admin/config", { key: "inbox.port", value: "6790" }, ENROLL],
+      ["/api/v1/admin/config", { key: "remote.enabled", value: "false" }, ON_THE_MAC],
+      ["/api/v1/health/run", { action: "uninstall" }, ENROLL],
+      ["/api/v1/roles/prompt", { role: "worker", text: "Be brief." }, ENROLL],
     ] as const) {
       const refused = await r.call(path, { body });
       expect(refused.status, `${path}: ${refused.body}`).toBe(403);
-      expect(refused.json().error).toContain("localhost page");
+      expect(refused.json().error).toContain(text);
     }
     expect(await readFile(r.configFile, "utf8")).toBe(before);
     expect(r.adminCalls).toEqual([]);
@@ -621,5 +657,390 @@ describe("remote.full on", () => {
   it("still listens on 127.0.0.1 only", async () => {
     const r = await serve({ full: true });
     expect(r.server.address).toBe("127.0.0.1");
+  });
+});
+
+/** One change a phone signs: the action signed, the request that makes it, and another action of the same kind. */
+interface PhoneChange {
+  readonly action: Record<string, unknown>;
+  readonly path: string;
+  readonly body: Record<string, unknown>;
+  readonly other: Record<string, unknown>;
+  /** The line it writes to settings.log. */
+  readonly command: string;
+}
+
+const configChange = (key: string, value: string, other: string): PhoneChange => ({
+  action: { kind: "settings", change: { kind: "config", key, value } },
+  path: "/api/v1/admin/config",
+  body: { key, value },
+  other: { kind: "settings", change: { kind: "config", key, value: other } },
+  command: configCommand(key, value),
+});
+
+/** Each change of the ticket's table; `tablet` is the id of the key that `remote-key-remove` removes. */
+const PHONE_CHANGES: Readonly<Record<string, (tablet: string) => PhoneChange>> = {
+  "a check": () => configChange("qualityGate.requiredScanners", "[]", '["gitleaks"]'),
+  "a gate": () => configChange("gates.requireSignature", "false", "true"),
+  "a plain key": () => configChange("inbox.port", "6790", "6791"),
+  "a prompt": () => ({
+    action: { kind: "prompt", role: "worker", text: "Be brief." },
+    path: "/api/v1/roles/prompt",
+    body: { role: "worker", text: "Be brief." },
+    other: { kind: "prompt", role: "worker", text: "Be long." },
+    command: "klyro role prompt worker --file <file>",
+  }),
+  uninstall: () => ({
+    action: { kind: "admin", action: { id: "uninstall" } },
+    path: "/api/v1/health/run",
+    body: { action: "uninstall" },
+    other: { kind: "admin", action: { id: "remote-off" } },
+    command: "klyro uninstall",
+  }),
+  "remote-off": () => ({
+    action: { kind: "admin", action: { id: "remote-off" } },
+    path: "/api/v1/admin/action",
+    body: { action: { id: "remote-off" } },
+    other: { kind: "admin", action: { id: "uninstall" } },
+    command: "klyro config set remote.enabled false",
+  }),
+  "remote-key-remove": (tablet) => ({
+    action: { kind: "admin", action: { id: "remote-key-remove", key: tablet } },
+    path: "/api/v1/admin/action",
+    body: { action: { id: "remote-key-remove", key: tablet } },
+    other: { kind: "admin", action: { id: "remote-key-remove", key: `${tablet}x` } },
+    command: `klyro remote keys remove ${tablet}`,
+  }),
+};
+
+/** The full portal with a passkey on the Mac, and a phone and a tablet enrolled. */
+async function signingRig() {
+  const r = await serve({ full: true });
+  const mac = await r.registerLocal();
+  const phone = await r.registerPhone();
+  const tablet = await r.registerPhone("tablet");
+  /** Options for exactly `action`, issued by the Tailscale listener. */
+  const issue = async (action: unknown): Promise<{ challenge: string }> => {
+    const options = await r.challenge(action);
+    expect(options.status, options.body).toBe(200);
+    return options.json();
+  };
+  const send = (change: PhoneChange, assertion?: unknown) => r.call(change.path, { body: { ...change.body, ...(assertion !== undefined ? { assertion } : {}) } });
+  return { ...r, mac, phone, tablet, issue, send };
+}
+
+describe("a change signed from a phone", () => {
+  it.each(Object.keys(PHONE_CHANGES))("makes %s with the phone's own passkey, once, and logs it as remote", async (name) => {
+    const r = await signingRig();
+    const change = PHONE_CHANGES[name]!(r.tablet.id);
+    const assertion = r.phone.sign(await r.issue(change.action));
+    const done = await r.send(change, assertion);
+    expect(done.status, done.body).toBe(200);
+    expect(await r.logged()).toEqual([{ by: "remote", command: change.command }]);
+    const config = await r.config();
+    if (name === "a check") expect(config.qualityGate.requiredScanners).toEqual([]);
+    if (name === "a gate") expect(config.gates.requireSignature).toBe(false);
+    if (name === "a plain key") expect(config.inbox.port).toBe(6790);
+    if (name === "a prompt") expect(await readFile(join(r.dir, "prompts", "worker.md"), "utf8")).toBe("Be brief.\n");
+    if (name === "remote-off") expect(config.remote.enabled).toBe(false);
+    expect(r.adminCalls).toEqual(name === "uninstall" ? ["run uninstall"] : name === "remote-off" ? ["remoteOff"] : []);
+    expect((await r.remoteKeys.list()).map((k) => k.label)).toEqual(name === "remote-key-remove" ? ["phone"] : ["phone", "tablet"]);
+    // The same assertion again: used up.
+    const before = await r.state();
+    const again = await r.send(change, assertion);
+    expect([again.status, again.json().error]).toEqual([403, expect.stringContaining("already used")]);
+    expect(await r.state()).toEqual(before);
+  });
+
+  it.each(Object.keys(PHONE_CHANGES))("refuses %s with no assertion, or one that is not for exactly it, late, or by another key", async (name) => {
+    const r = await signingRig();
+    const change = PHONE_CHANGES[name]!(r.tablet.id);
+    const elsewhere = await r.registerPhone("elsewhere", `https://${HOST}`);
+    const gone = await r.registerPhone("gone");
+    const before = await r.state();
+    const texts: string[] = [];
+    const refused = async (why: string, assertion?: { response: { clientDataJSON: string; signature: string } }) => {
+      const answer = await r.send(change, assertion);
+      expect(answer.status, `${why}: ${answer.body}`).toBe(403);
+      expect(await r.state(), why).toEqual(before);
+      if (assertion === undefined) return;
+      const { challenge } = JSON.parse(Buffer.from(assertion.response.clientDataJSON, "base64url").toString("utf8")) as { challenge: string };
+      texts.push(assertion.response.clientDataJSON, assertion.response.signature, challenge);
+      for (const text of texts) expect(answer.body, why).not.toContain(text);
+    };
+    await refused("no assertion");
+    await refused("another change of its kind", r.phone.sign(await r.issue(change.other)));
+    const late = r.phone.sign(await r.issue(change.action));
+    r.clock.advance(2 * 60_000 + 1);
+    await refused("older than two minutes", late);
+    // Only the key is wrong in these: a live challenge for exactly this change, and this page's origin.
+    await refused("the Mac's passkey", r.mac.sign(await r.issue(change.action), { origin: ORIGIN }));
+    await refused("a passkey of another origin", elsewhere.sign(await r.issue(change.action), { origin: ORIGIN }));
+    // A challenge the localhost page issued for the same change.
+    const near =
+      change.action.kind === "prompt"
+        ? await r.call("/api/v1/roles/prompt/challenge", { port: r.local.port, body: change.body })
+        : await r.call("/api/v1/admin/sign", { port: r.local.port, body: { action: change.action.kind === "settings" ? change.action.change : change.action } });
+    expect(near.status, near.body).toBe(200);
+    await refused("a challenge of the localhost page", r.phone.sign(near.json()));
+    // Removed after its challenge was made; the phone and the tablet stay enrolled.
+    const removed = gone.sign(await r.issue(change.action));
+    await r.remoteKeys.remove(gone.id);
+    before.splice(0, before.length, ...(await r.state()));
+    await refused("a removed passkey", removed);
+    const written = `${await readFile(join(r.dir, "settings.log"), "utf8").catch(() => "")}\n${r.remoteLog.join("\n")}`;
+    for (const text of texts) expect(written).not.toContain(text);
+  });
+
+  it("refuses an assertion made for another kind of change", async () => {
+    const r = await signingRig();
+    const change = (name: string) => PHONE_CHANGES[name]!(r.tablet.id);
+    const before = await r.state();
+    for (const name of ["a prompt", "uninstall", "remote-off", "remote-key-remove"]) {
+      const refused = await r.send(change(name), r.phone.sign(await r.issue(change("a plain key").action)));
+      expect([refused.status, refused.json().error], name).toEqual([403, "the signature is for another change"]);
+    }
+    const refused = await r.send(change("a plain key"), r.phone.sign(await r.issue(change("a prompt").action)));
+    expect([refused.status, refused.json().error]).toEqual([403, "the signature is for another change"]);
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("stores a prompt sent with CRLF line ends and a trailing newline normalized", async () => {
+    const r = await signingRig();
+    const text = "Be brief.\r\nBe kind.\r\n";
+    const assertion = r.phone.sign(await r.issue({ kind: "prompt", role: "worker", text }));
+    const done = await r.call("/api/v1/roles/prompt", { body: { role: "worker", text, assertion } });
+    expect(done.status, done.body).toBe(200);
+    expect(await readFile(join(r.dir, "prompts", "worker.md"), "utf8")).toBe("Be brief.\nBe kind.\n");
+  });
+
+  it("signs with a new challenge after the listener restarts, and refuses one from before", async () => {
+    const r = await signingRig();
+    const change = PHONE_CHANGES["a plain key"]!("");
+    const old = r.phone.sign(await r.issue(change.action));
+    await r.restart();
+    const before = await r.state();
+    const refused = await r.send(change, old);
+    expect([refused.status, refused.json().error]).toEqual([403, expect.stringContaining("not issued here")]);
+    expect(await r.state()).toEqual(before);
+    expect((await r.send(change, r.phone.sign(await r.issue(change.action)))).status).toBe(200);
+    expect((await r.config()).inbox.port).toBe(6790);
+  });
+
+  it("answers each change, and its challenge, with how to enroll while the page has no passkey", async () => {
+    const r = await serve({ full: true });
+    await r.registerLocal();
+    // One for another origin does not count.
+    await r.registerPhone("elsewhere", `https://${HOST}`);
+    const before = await r.state();
+    for (const [name, make] of Object.entries(PHONE_CHANGES)) {
+      const change = make("abcdef");
+      for (const answer of [await r.call(change.path, { body: change.body }), await r.challenge(change.action)]) {
+        expect([answer.status, answer.json().error], name).toEqual([403, expect.stringContaining(ENROLL)]);
+      }
+    }
+    expect(await r.state()).toEqual(before);
+  });
+});
+
+describe("what stays on the Mac", () => {
+  const KEYS = [
+    ["remote.enabled", "false"],
+    ["remote.port", "6781"],
+    ["remote.login", "x@example.com"],
+    ["remote.httpsPort", "8444"],
+    ["remote.full", "false"],
+    ["identity.signIn", "false"],
+    ["sessions.sandbox.enabled", "false"],
+    ["sessions.sandbox.whenUnavailable", "run"],
+    ["sessions.sandbox.writable", "[]"],
+    ["sessions.network.allow", '["example.com"]'],
+    ["runtimes", "{}"],
+    ["runtimes.claude-code.plugin", "false"],
+    ["runtimes.claude-code.permissionMode", "plan"],
+    ["runtimes.claude-code.command", "/opt/claude"],
+    ["defaultRuntime", "claude-code"],
+    ["sessions.manager.runtime", "claude-code"],
+    ["sessions.worker.runtime", "claude-code"],
+    ["sessions.triage.runtime", "claude-code"],
+    ["inbox.blindPickRuntime", "claude-code"],
+  ] as const;
+
+  it("is refused once the Mac has a passkey, assertion or not, and gets no challenge", async () => {
+    const r = await signingRig();
+    const before = await r.state();
+    for (const [key, value] of KEYS) {
+      const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value } });
+      expect([asked.status, asked.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      for (const assertion of [undefined, r.phone.sign({ challenge: "abc" })]) {
+        const refused = await r.call("/api/v1/admin/config", { body: { key, value, ...(assertion !== undefined ? { assertion } : {}) } });
+        expect([refused.status, refused.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      }
+    }
+    for (const assertion of [undefined, r.phone.sign({ challenge: "abc" })]) {
+      const refused = await r.call("/api/v1/admin/action", { body: { action: { id: "remote-setup" }, ...(assertion !== undefined ? { assertion } : {}) } });
+      expect([refused.status, refused.json().error]).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+    }
+    for (const id of ["remote-setup", "passkey-replace", "remote-enroll"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("answers 400 for a parent key on both routes, and writes nothing", async () => {
+    const r = await signingRig();
+    const before = await r.state();
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "runtimes.claude-code", "runtimes.second.plugin"]) {
+      const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
+      expect(asked.status, `${key}: ${asked.body}`).toBe(400);
+      const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });
+      expect(refused.status, `${key}: ${refused.body}`).toBe(400);
+    }
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("uses up no challenge", async () => {
+    const r = await signingRig();
+    const change = PHONE_CHANGES["a plain key"]!("");
+    const assertion = r.phone.sign(await r.issue(change.action));
+    for (const [path, body] of [
+      ["/api/v1/admin/config", { key: "remote.port", value: "6781" }],
+      ["/api/v1/admin/action", { action: { id: "remote-setup" } }],
+    ] as const) {
+      const refused = await r.call(path, { body: { ...body, assertion } });
+      expect([refused.status, refused.json().error], path).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+    }
+    expect((await r.send(change, assertion)).status).toBe(200);
+    expect((await r.send(change, assertion)).status).toBe(403);
+    expect((await r.config()).inbox.port).toBe(6790);
+  });
+
+  it("keeps a role's runtime off POST /roles", async () => {
+    const r = await signingRig();
+    const before = await r.state();
+    expect((await r.call("/api/v1/roles", { body: { kind: "set", role: "worker", key: "runtime", value: "claude-code" } })).status).toBe(400);
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("does not serve localhost sign-in, with and without a passkey on the Mac", async () => {
+    const r = await serve({ full: true });
+    for (const registered of [false, true]) {
+      if (registered) await r.registerLocal();
+      for (const [method, path] of [["GET", "/identity"], ["POST", "/signin/options"], ["POST", "/signin"], ["POST", "/signout"]] as const) {
+        const refused = await r.call(`/api/v1${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
+        expect([refused.status, refused.json().error], `${path} ${registered}`).toEqual([403, NOT_SERVED]);
+      }
+    }
+  });
+
+  it("refuses an owner ruling, its retirement and both their challenges", async () => {
+    const r = await signingRig();
+    const id = "M-abcdef";
+    const at = "2026-12-10T12:00:00.000Z";
+    const assertion = r.phone.sign({ challenge: "abc" });
+    const refusals: unknown[] = [];
+    const admin = (name: string) => async (...args: unknown[]) => {
+      // The signer is always the last argument: none over Tailscale.
+      refusals.push([name, args.at(-1)]);
+      throw new Refusal("an owner ruling is signed only on the localhost page");
+    };
+    Object.assign(r.admin, { rule: admin("rule"), rulingChallenge: admin("rulingChallenge"), forgetChallenge: admin("forgetChallenge"), forgetFact: admin("forgetFact") });
+    for (const [path, body] of [
+      ["/memory/ruling/challenge", { repo: "o/r", text: "x" }],
+      ["/memory/ruling", { repo: "o/r", id, text: "x", at, assertion }],
+      ["/memory/forget/challenge", { repo: "o/r", id, reason: "x" }],
+      ["/memory/forget", { repo: "o/r", id, reason: "x", at, assertion }],
+    ] as const) {
+      expect((await r.call(`/api/v1${path}`, { body })).status, path).toBe(409);
+    }
+    expect(refusals).toEqual([["rulingChallenge", undefined], ["rule", undefined], ["forgetChallenge", undefined], ["forgetFact", undefined]]);
+  });
+});
+
+describe("the wider challenge", () => {
+  it("does not widen POST /settings", async () => {
+    const r = await signingRig();
+    const before = await r.state();
+    for (const [key, value] of [["gates.autoMerge", "true"], ["inbox.port", "6790"], ["sessions.sandbox.enabled", "false"], ["identity.signIn", "false"]] as const) {
+      const change = { kind: "config", key, value };
+      // The last two get no challenge at all, so any assertion stands in.
+      const options = await r.challenge({ kind: "settings", change });
+      const assertion = r.phone.sign(options.status === 200 ? options.json() : { challenge: "abc" });
+      expect((await r.call("/api/v1/settings", { body: { ...change, assertion } })).status, key).toBe(400);
+    }
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("takes only today's actions while remote.full is off", async () => {
+    const r = await serve();
+    await r.registerLocal();
+    await r.registerPhone();
+    for (const make of Object.values(PHONE_CHANGES)) {
+      const change = make("abcdef");
+      expect((await r.challenge(change.action)).status, JSON.stringify(change.action)).toBe(400);
+      const refused = await r.call(change.path, { body: change.body });
+      expect([refused.status, refused.json().error], change.path).toEqual([403, NOT_SERVED]);
+    }
+    expect((await r.challenge({ kind: "settings", change: { kind: "config", key: "timeZone", value: "x".repeat(201) } })).status).toBe(400);
+    for (const action of TODAY) expect((await r.challenge(action)).status, JSON.stringify(action)).toBe(200);
+  });
+
+  const TODAY = [
+    { kind: "update" },
+    { kind: "away", on: true },
+    { kind: "settings", change: { kind: "config", key: "timeZone", value: "Europe/Sofia" } },
+    { kind: "settings", change: { kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" } },
+  ];
+
+  it.each([false, true])("still makes today's challenges with no passkey on the Mac (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    await r.registerPhone();
+    for (const action of TODAY) expect((await r.challenge(action)).status, JSON.stringify(action)).toBe(200);
+  });
+});
+
+describe("with no passkey on the Mac", () => {
+  it("refuses a gate with 409, also when a device has a passkey", async () => {
+    const r = await serve({ full: true });
+    const phone = await r.registerPhone();
+    const before = await r.state();
+    const change = { kind: "config", key: "gates.autoMerge", value: "true" };
+    const body = { key: change.key, value: change.value };
+    expect((await r.call("/api/v1/admin/config", { body })).status).toBe(409);
+    const assertion = phone.sign((await r.challenge({ kind: "settings", change })).json());
+    expect((await r.call("/api/v1/admin/config", { body: { ...body, assertion } })).status).toBe(409);
+    expect(await r.state()).toEqual(before);
+  });
+
+  it("logs an unsigned uninstall and key removal from a phone as remote", async () => {
+    const r = await serve({ full: true });
+    const phone = await r.registerPhone();
+    expect((await r.call("/api/v1/health/run", { body: { action: "uninstall" } })).status).toBe(200);
+    expect((await r.call("/api/v1/admin/action", { body: { action: { id: "remote-key-remove", key: phone.id } } })).status).toBe(200);
+    expect(await r.logged()).toEqual([
+      { by: "remote", command: "klyro uninstall" },
+      { by: "remote", command: `klyro remote keys remove ${phone.id}` },
+    ]);
+  });
+});
+
+describe("the settings log", () => {
+  it("gets no line for an uninstall refused as busy, or an unknown key", async () => {
+    const r = await signingRig();
+    r.uninstall.ok = false;
+    const uninstall = PHONE_CHANGES.uninstall!("");
+    const busy = await r.send(uninstall, r.phone.sign(await r.issue(uninstall.action)));
+    expect([busy.status, busy.json().ok]).toEqual([200, false]);
+    const unknown = PHONE_CHANGES["remote-key-remove"]!("no-such-key");
+    expect((await r.send(unknown, r.phone.sign(await r.issue(unknown.action)))).status).toBe(409);
+    expect(await r.logged()).toEqual([]);
+  });
+
+  it("keeps the localhost page as it was: remote-off as page, uninstall and key removal not at all", async () => {
+    const r = await serve({ full: true });
+    const phone = await r.registerPhone();
+    const near = (path: string, body: unknown) => r.call(path, { body, port: r.local.port });
+    expect((await near("/api/v1/health/run", { action: "uninstall" })).status).toBe(200);
+    expect((await near("/api/v1/admin/action", { action: { id: "remote-key-remove", key: phone.id } })).status).toBe(200);
+    expect((await near("/api/v1/admin/action", { action: { id: "remote-off" } })).status).toBe(200);
+    expect(await r.logged()).toEqual([{ by: "page", command: "klyro config set remote.enabled false" }]);
   });
 });

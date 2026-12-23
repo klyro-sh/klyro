@@ -352,11 +352,9 @@ export const batchAnswerBody = z
   })
   .meta({ id: "BatchAnswerRequest" });
 
+const switchChange = z.strictObject({ kind: z.literal("switch"), track: z.string().max(300), name: z.enum(SWITCHES), value: z.string().max(20) });
 export const settingsChange = z
-  .discriminatedUnion("kind", [
-    z.strictObject({ kind: z.literal("config"), key: z.enum(WEB_CONFIG_KEYS), value: z.string().max(200) }),
-    z.strictObject({ kind: z.literal("switch"), track: z.string().max(300), name: z.enum(SWITCHES), value: z.string().max(20) }),
-  ])
+  .discriminatedUnion("kind", [z.strictObject({ kind: z.literal("config"), key: z.enum(WEB_CONFIG_KEYS), value: z.string().max(200) }), switchChange])
   .meta({ id: "SettingsChange" });
 /** A settings change; over Tailscale it carries an assertion signing exactly this change. */
 export const settingsBody = z
@@ -369,10 +367,29 @@ export const settingsResult = z.strictObject({ command: z.string(), settings: se
 export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 /** Starting an update; over Tailscale it carries an assertion signing `{ "kind": "update" }`. */
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
-/** What a remote device asks to sign before a signed settings change or update. */
+/** A role's prompt additions to sign ("" clears them). */
+const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };
+/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third. */
+export const remoteOffAction = z.strictObject({ id: z.literal("remote-off") });
+export const remoteKeyRemoveAction = z.strictObject({ id: z.literal("remote-key-remove"), key: z.string().min(6).max(200) });
+export const uninstallAction = z.strictObject({ id: z.literal("uninstall") });
+/** A settings change to sign: any one config key, as `POST /admin/config` takes it, or a track switch. */
+const signableChange = z
+  .discriminatedUnion("kind", [z.strictObject({ kind: z.literal("config"), key: z.string().min(1).max(100), value: z.string().max(4000) }), switchChange])
+  .meta({ id: "SignableChange" });
+/**
+ * What a remote device asks to sign before a signed change. With `remote.full`
+ * off the server takes only a SettingsChange, an update or away mode.
+ */
 export const signChallengeBody = z
   .strictObject({
-    action: z.discriminatedUnion("kind", [z.strictObject({ kind: z.literal("settings"), change: settingsChange }), z.strictObject({ kind: z.literal("update") }), awayAction]),
+    action: z.discriminatedUnion("kind", [
+      z.strictObject({ kind: z.literal("settings"), change: signableChange }),
+      z.strictObject({ kind: z.literal("update") }),
+      awayAction,
+      z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction]) }),
+      z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
+    ]),
   })
   .meta({ id: "SignChallengeRequest" });
 /** Registering a passkey; over Tailscale, `code` is the one-time code from the local Settings page. */
@@ -385,8 +402,7 @@ export const roleSetBody = z
   .strictObject({ kind: z.literal("set"), role: z.string().max(80), key: z.enum(ROLE_KEYS), value: z.string().max(200) })
   .meta({ id: "RoleSetRequest" });
 export const roleSetResult = z.strictObject({ command: z.string(), roles: rolesSchema }).meta({ id: "RoleSetResult" });
-/** A role's prompt additions to sign ("" clears them). */
-export const promptChallengeBody = z.strictObject({ role: z.string().max(80), text: z.string().max(16_000) }).meta({ id: "PromptChallengeRequest" });
+export const promptChallengeBody = z.strictObject(promptFields).meta({ id: "PromptChallengeRequest" });
 /** A role's prompt additions; once a passkey is registered it carries an assertion signing this role and text. */
 export const promptBody = z
   .strictObject({ role: z.string().max(80), text: z.string().max(16_000), assertion: webauthnResponse.optional() })

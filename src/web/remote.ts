@@ -7,19 +7,37 @@ import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";
+import { checkAdditions } from "../roles.js";
 import { isTailnetAddress, type Peer } from "../remote/tailscale.js";
 import type { SettingsService } from "../settings.js";
 import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
-import type { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, passkeyOptionsBody, registerBody, settingsBody, signChallengeBody, updateRunBody } from "./schemas.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, surviveReset, withdraw } from "./server.js";
+import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, surviveReset, withdraw } from "./server.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
+import type { ConfigView } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
+
+/** What a challenge is for, in a refusal's text. */
+function signedWhat(action: SignedAction): string {
+  switch (action.kind) {
+    case "settings":
+      return action.change.kind === "config" ? `changing ${String(action.change.key)}` : "a settings change";
+    case "update":
+      return "an update";
+    case "away":
+      return "turning away mode on or off";
+    case "prompt":
+      return "changing a role's prompt";
+    case "admin":
+      return "that action";
+  }
+}
 
 /** The only pages of the React app served over Tailscale. */
 export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/decisions", "/sessions"]);
@@ -41,11 +59,12 @@ export interface RemoteServerDeps {
   /** Sessions' screens, read-only; with `full`, also the terminal's WebSocket, after this listener's own checks. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "attach">;
   /**
-   * The inbox server's handlers of the local-only routes (its `fullRemote`),
-   * present only while `remote.full` is on: the listener then serves every
-   * route but the local-always ones, the whole app, and the terminal's WebSocket.
+   * Makes the inbox server's handlers of the local-only routes (its
+   * `fullRemote`) with this listener's signer, present only while
+   * `remote.full` is on: the listener then serves every route but the
+   * local-always ones, the whole app, and the terminal's WebSocket.
    */
-  readonly full?: Handlers;
+  readonly full?: (signer: Signer) => Handlers;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
   readonly clock: Clock;
@@ -87,15 +106,17 @@ export interface RunningRemoteServer {
  *
  * What each API route does here is API_ROUTES' `remote` policy: reads are
  * served, settings changes and updates need a remote passkey's signature
- * over exactly that action, and an answer that needs a signature is signed
+ * over exactly that action, as do, with `remote.full` on, the changes the
+ * local passkey guards on the Mac (remoteMode in server.ts), and an answer that needs a signature is signed
  * with a passkey registered on this origin.
  */
 export async function startRemoteServer(deps: RemoteServerDeps): Promise<RunningRemoteServer> {
   const origin = serveOrigin(deps.host, deps.httpsPort);
   const signer = new Signer({ clock: deps.clock, origin, remoteKeys: deps.remoteKeys, passkeys: deps.inbox.passkeys });
-  const full = deps.full !== undefined;
+  const opened = deps.full?.(signer);
+  const full = opened !== undefined;
   const side = full ? "remote-full" : "remote";
-  const handlers = { ...remoteHandlers(deps, signer), ...deps.full };
+  const handlers = { ...remoteHandlers(deps, signer, opened), ...opened };
   assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
   // One whois per device at a time: requests that arrive together share it.
@@ -249,7 +270,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
 }
 
 
-function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
+/** `opened`: the handlers `remote.full` adds, while it is on. */
+function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined): Handlers {
   const updates = deps.updates;
   const assertionOf = (body: { assertion?: Record<string, unknown> | undefined }, what: string) => {
     if (body.assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
@@ -348,7 +370,21 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer): Handlers {
       await signer.verifyAction({ kind: "away", on }, assertionOf({ assertion }, "turning away mode on or off"));
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
-    postSignChallenge: async ({ body }) => signer.actionOptions((body as z.infer<typeof signChallengeBody>).action as SignedAction),
+    postSignChallenge: async (request) => {
+      let { action } = request.body as z.infer<typeof signChallengeBody>;
+      if (opened === undefined) {
+        // Only what this page signs with remote.full off: the body's schema takes more.
+        if (action.kind === "admin" || action.kind === "prompt") throw new HttpError(400, "this page signs that only with remote.full on");
+        if (action.kind === "settings") parse(settingsChange, action.change);
+      } else if (action.kind === "settings" && action.change.kind === "config") {
+        // The list GET /admin/config answers here, so a challenge is made only for a key POST /admin/config takes.
+        needListedKey((await opened.getConfig?.(request)) as ConfigView, action.change.key);
+      }
+      // The text /roles/prompt checks the signature against: line ends changed and trimmed.
+      if (action.kind === "prompt") action = { ...action, text: checkAdditions(action.text) };
+      await phoneMaySign(signer, action, signedWhat(action));
+      return signer.actionOptions(action);
+    },
     postPasskeyOptions: async ({ body }) => {
       const code = (body as z.infer<typeof passkeyOptionsBody>).code;
       if (code === undefined) throw new EnrollmentError("registering a passkey over Tailscale needs a code: generate one on Klyro's local Settings page");
