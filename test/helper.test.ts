@@ -474,12 +474,17 @@ describe("klyro helper on a codex runtime", () => {
     .map((event) => `${JSON.stringify(typeof event === "string" ? { type: event } : event)}\n`)
     .join("");
 
+  /** Puts `codex` on PATH and gives the folder the check uses as its temp folder. */
+  async function codexSetup(): Promise<string> {
+    await plant(bin, "codex");
+    codexTemp.root = join(home, "check-temp");
+    await mkdir(codexTemp.root, { recursive: true });
+    return codexTemp.root;
+  }
+
   /** Runs it with `codex` as a fake that passes the check and replies; `answer` replaces what one call does. */
   async function codexHelper(args: readonly string[], setup: Setup = {}, answer: (call: Call) => Promise<RunResult | undefined> = async () => undefined) {
-    await plant(bin, "codex");
-    const temp = join(home, "check-temp");
-    await mkdir(temp, { recursive: true });
-    codexTemp.root = temp;
+    const temp = await codexSetup();
     const calls: Call[] = [];
     const run: Runner = async (program, argv, options = {}) => {
       const call = { program, args: argv, options };
@@ -592,10 +597,7 @@ describe("klyro helper on a codex runtime", () => {
       let removed = 0;
       const over = { onSignal: (handler: () => void) => { signalled = handler; return () => { removed += 1; }; } };
       const stop = new AbortController();
-      await plant(bin, "codex");
-      const temp = join(home, "check-temp");
-      await mkdir(temp, { recursive: true });
-    codexTemp.root = temp;
+      const temp = await codexSetup();
       const started: string[] = [];
       const run: Runner = async (_program, args) => {
         started.push(args[0]!);
