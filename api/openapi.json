@@ -57,6 +57,36 @@
         }
       }
     },
+    "/now/waiting": {
+      "get": {
+        "operationId": "getWaiting",
+        "summary": "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old",
+        "description": "Served over Tailscale.",
+        "x-klyro-remote": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WaitingView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/shipped": {
       "get": {
         "operationId": "getShipped",
@@ -5285,6 +5315,34 @@
             "items": {
               "$ref": "#/components/schemas/RelatedLink"
             }
+          },
+          "id": {
+            "description": "Unique within one answer, and the same in the next while the thing stands. Items that would share one get ~2, ~3 after it by their order, so those can shift when an earlier one goes away",
+            "type": "string"
+          },
+          "label": {
+            "description": "The kind in words",
+            "type": "string"
+          },
+          "title": {
+            "description": "One plain sentence",
+            "type": "string"
+          },
+          "track": {
+            "description": "The registered track it is about, as owner/repo#n",
+            "type": "string"
+          },
+          "ticket": {
+            "description": "The ticket it is about",
+            "type": "string"
+          },
+          "since": {
+            "description": "When it began, as an ISO 8601 time, only where Klyro knows it",
+            "type": "string"
+          },
+          "decision": {
+            "description": "The id of the decision that asks the owner the same thing, only while it waits for them",
+            "type": "string"
           }
         },
         "required": [
@@ -7993,6 +8051,26 @@
           "unlisted",
           "log",
           "auto"
+        ],
+        "additionalProperties": false
+      },
+      "WaitingView": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "waiting": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991,
+            "description": "The needsYou items of GET /now that name no decision"
+          }
+        },
+        "required": [
+          "at",
+          "waiting"
         ],
         "additionalProperties": false
       },
