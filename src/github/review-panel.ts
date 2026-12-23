@@ -1,9 +1,9 @@
 /**
  * What a stuck PR's review says, read when the Now page is built: who holds
  * the change request and, when that is the repo's AI reviewer, the open
- * findings of its last `@zuke/ai` panel comment. Klyro reads review threads
- * by id only, never their text, so the panel's state lines are the one place
- * a finding is named.
+ * findings of its last `@zuke/ai` panel comment. This read takes only
+ * whether each review thread is resolved, never its text, so the panel's state
+ * lines are the one place it finds a finding named.
  *
  * Every string here comes from GitHub, where any commenter can write, so it
  * is data: a panel counts only from the Bot that holds the change request,

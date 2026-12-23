@@ -1,7 +1,7 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { basename, isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
@@ -358,6 +358,14 @@ const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 const ENV_FILE = /^\.env(?:\.[^/]*)?$/;
 const CREDENTIAL_REASON =
   "Klyro sessions never read or copy credentials (~/.ssh, ~/.aws, ~/.gnupg, ~/.config/gh, cloud and registry tokens) or Klyro's decisions and passkey or Klyro's GitHub App key; gh and git read their own sign-in.";
+/**
+ * The folder of Linear review receipts (src/linear/tracker.ts), by its
+ * segments anywhere in a path, in any letter case, as a macOS volume matches
+ * it. The bare word passes, so a search for it works.
+ */
+const LINEAR_RECEIPTS = /(?:^|\/)(?:cache\/linear-reviews(?![\w.-])|linear-reviews\/)/i;
+const LINEAR_RECEIPTS_REASON =
+  "Only `klyro brief write` writes the receipts under `linear-reviews` in Klyro's cache: a receipt makes a brief count as the owner's own edit, so no session names that folder in a command or a file tool. To search code for it, use the bare word `linear-reviews`.";
 const ENV_REASON = "A session reads .env files only inside its own folder; another checkout's .env holds the owner's secrets.";
 
 /**
@@ -377,6 +385,8 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
   const home = context.home;
   const path = expandHome(raw.replace(/^file:\/\//, ""), home);
   if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
+  // As written too: normalize drops the slash of `linear-reviews/.`.
+  if (LINEAR_RECEIPTS.test(path) || LINEAR_RECEIPTS.test(normalize(path))) return LINEAR_RECEIPTS_REASON;
   const atHome = home !== undefined && isAbsolute(path) ? resolve(path) : undefined;
   if (atHome !== undefined && home !== undefined && relative(home, atHome).match(HOME_CREDENTIAL) !== null) return CREDENTIAL_REASON;
   if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;
@@ -1013,7 +1023,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set|name)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment`, `klyro change threads`, `klyro change reply`, `klyro change resolve` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

@@ -330,7 +330,8 @@ export const updates = {
   behind: 2,
   fetchedAt: AT,
   available: [change(1, LONG_TITLE), change(2, "A short entry.")],
-  installed: [change(3, LONG_TITLE), change(4, `Branch ${LONG_BRANCH} merged.`)],
+  // Two days, and an entry of each type.
+  installed: [{ ...change(3, LONG_TITLE), type: "feature" }, { ...change(4, `Branch ${LONG_BRANCH} merged.`), type: "fix" }, { ...change(5, "An older entry."), date: "2026-12-13T09:30:00.000Z" }],
   unlisted: 1,
   log: [`fetched ${LONG_BRANCH}`, "done"],
   auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },

@@ -85,6 +85,8 @@ export interface ContextDeps {
   readonly pluginDir?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
+  /** Lets tests reach a fake local model server. */
+  readonly localFetch?: typeof fetch;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -262,7 +264,15 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     store: inbox.store,
     settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),
-    doctor: () => runDoctor({ env: deps.env, paths: deps.paths, run: deps.run, platform: process.platform, nodeVersion: process.version }),
+    doctor: () =>
+      runDoctor({
+        env: deps.env,
+        paths: deps.paths,
+        run: deps.run,
+        platform: process.platform,
+        nodeVersion: process.version,
+        ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+      }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
     clock,
@@ -439,7 +449,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });

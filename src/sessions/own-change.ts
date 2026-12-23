@@ -1,4 +1,4 @@
-import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type CodeHost, type HeadRun, type OpenChange } from "../codehost/codehost.js";
+import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type ChangeThread, type CodeHost, type HeadRun, type OpenChange, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { CI_RUN_RERUNS } from "../pipeline/ci-reruns.js";
 import { errorReason } from "../pipeline/errors.js";
@@ -7,7 +7,7 @@ import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
-import { hasUnsafeChar } from "../text.js";
+import { hasUnsafeChar, LINE_END } from "../text.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { trackerClosings } from "../tracker/closings.js";
 import { readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
@@ -34,6 +34,10 @@ export type ReadyOwnHost = FindOwnHost & Pick<CodeHost, "readChange" | "markChan
 export type RerunOwnHost = FindOwnHost & Pick<CodeHost, "readChange" | "changeChecks" | "headRuns" | "rerunFailedJobsOnce">;
 /** The code host calls commenting on a change makes. */
 export type CommentOwnHost = FindOwnHost & Pick<CodeHost, "commentOnChangeOnce">;
+/** The code host calls replying in a review thread makes. */
+export type ReplyOwnHost = FindOwnHost & Pick<CodeHost, "reviewThreads" | "replyToThreadOnce">;
+/** The code host calls resolving a review thread makes. */
+export type ResolveOwnHost = FindOwnHost & Pick<CodeHost, "reviewThreads" | "resolveThreadOnce">;
 
 export interface OwnChangeDeps<Host = OwnChangeHost> extends WorkerSelfDeps {
   /** Signs in and gives the ticket's code host; called only once the local checks passed. */
@@ -170,10 +174,15 @@ export async function findOwnChange(host: FindOwnHost, ticket: TicketRef, branch
   throw new Refusal(`the repo has no open PR from ${branch}, the branch on this session's record, and a PR from another branch is not found; open one with klyro change open`);
 }
 
+/** Refuses a change that is no longer open. */
+function checkOpen(ref: ChangeRef, state: ChangeRead["state"]): void {
+  if (state !== "open") throw new Refusal(`${formatChangeRef(ref)} is ${state} now, so nothing was changed; ${ASK}`);
+}
+
 /** Reads the change's body, state and base; refuses one that was closed or merged since it was found. */
 export async function readOpen(host: Pick<CodeHost, "readChange">, ref: ChangeRef): Promise<ChangeRead> {
   const read = await host.readChange(ref);
-  if (read.state !== "open") throw new Refusal(`${formatChangeRef(ref)} is ${read.state} now, so nothing was changed; ${ASK}`);
+  checkOpen(ref, read.state);
   return read;
 }
 
@@ -416,8 +425,6 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
   return sent.done > 0 ? { lines } : { lines, failure: nothingRerun(name, left) };
 }
 
-/** Where a line of a comment ends, for the check below. */
-const LINE_END = /\r\n|[\n\r\u2028\u2029]/;
 /** A line that accepts a review finding, for any reviewer's name. */
 const ACCEPT_LINE = /^\s*@\S+\s+accept(?![\p{L}\p{N}_])/iu;
 
@@ -456,4 +463,79 @@ export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, inpu
     );
   }
   return `Commented on ${name}: ${url ?? changeUrl(ref)}`;
+}
+
+/** Refuses a thread id that cannot be one, without quoting it. */
+function checkThreadId(id: string): void {
+  if (!SAFE_ID.test(id)) throw new Refusal("that is not a review thread's id; pass one as klyro change threads <change> prints it");
+}
+
+/** The thread `id` of this worker's own open change, both read fresh. An id is only ever looked for among that change's threads. */
+async function findOwnThread(
+  host: FindOwnHost & Pick<CodeHost, "reviewThreads">,
+  ticket: TicketRef,
+  branch: string,
+  id: string,
+): Promise<{ readonly ref: ChangeRef; readonly thread: ChangeThread; readonly link: string }> {
+  const { ref } = await findOwnChange(host, ticket, branch);
+  const { state, threads } = await host.reviewThreads(ref);
+  checkOpen(ref, state);
+  const name = formatChangeRef(ref);
+  const thread = threads.find((t) => t.id === id);
+  if (thread === undefined) throw new Refusal(`${id} is not one of the review threads of ${name}, so nothing was sent; klyro change threads ${name} --all lists them`);
+  return { ref, thread, link: threadLink(ref, thread) };
+}
+
+/** Where to read a thread: its first comment, or the change when the host gave no link. */
+export function threadLink(ref: ChangeRef, thread: ChangeThread): string {
+  const url = thread.comments[0]?.url ?? "";
+  return url === "" ? changeUrl(ref) : url;
+}
+
+/**
+ * `klyro change reply <thread> --body-file <file>`: posts the file's text,
+ * unchanged, in a review thread of this worker's own open PR, and leaves the
+ * thread resolved or not as it was. Returns the text to print.
+ */
+export async function replyOwnThread(deps: OwnChangeDeps<ReplyOwnHost>, input: { readonly thread: string; readonly bodyFile: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change reply");
+  checkThreadId(input.thread);
+  const text = await readWorkerFile(worktree.path, input.bodyFile, "the comment", deps.fs);
+  checkComment(text, input.bodyFile);
+
+  const host = await deps.host(ticket);
+  const { ref, thread, link } = await findOwnThread(host, ticket, worktree.branch, input.thread);
+  const name = formatChangeRef(ref);
+  const first = thread.comments[0]?.id ?? "";
+  if (first === "") throw new Refusal(`the code host gave no usable id for the first comment of thread ${thread.id} of ${name} (${link}), so nothing was sent; ${ASK}`);
+  let url: string | undefined;
+  try {
+    url = await host.replyToThreadOnce(ref, first, text);
+  } catch (error) {
+    if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
+    // Never a plain "run it again": that could post the reply twice.
+    const shown = !thread.moreComments && thread.comments.length < THREAD_COMMENTS;
+    const next = shown
+      ? `read the thread first with klyro change threads ${name} --all, and run this command again only when the reply is not there`
+      : `klyro change threads would not show it, as it gives only a thread's first ${THREAD_COMMENTS} comments. Look at the thread's link, or ${ASK}, and do not run this command again before that`;
+    throw new Error(`${error.message}. The reply may be in the thread (${link}): ${next}`, { cause: error });
+  }
+  return `Replied in thread ${thread.id} of ${name}: ${url ?? link}`;
+}
+
+/**
+ * `klyro change resolve <thread>`: resolves a review thread of this worker's
+ * own open PR; one that is resolved already is left alone. Returns the text to
+ * print.
+ */
+export async function resolveOwnThread(deps: OwnChangeDeps<ResolveOwnHost>, input: { readonly thread: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change resolve");
+  checkThreadId(input.thread);
+
+  const host = await deps.host(ticket);
+  const { ref, thread, link } = await findOwnThread(host, ticket, worktree.branch, input.thread);
+  const name = formatChangeRef(ref);
+  if (thread.resolved) return `Thread ${thread.id} of ${name} is resolved already: ${link}. Nothing was changed.`;
+  await writeOnce(host.resolveThreadOnce(ref, thread.id));
+  return `Resolved thread ${thread.id} of ${name}: ${link}`;
 }

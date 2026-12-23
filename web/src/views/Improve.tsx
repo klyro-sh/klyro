@@ -42,7 +42,7 @@ export function Improve() {
   return (
     <section className="view">
       <div className="view-head">
-        <h1>Improve</h1>
+        <h2>Improve</h2>
       </div>
       {result !== undefined && (
         <div role="status" aria-live="polite">

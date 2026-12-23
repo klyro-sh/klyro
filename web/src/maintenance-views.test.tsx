@@ -116,45 +116,228 @@ describe("Updates on the shared components", () => {
     auto: { enabled: false, intervalMinutes: 30, skips: 0 },
   };
 
-  it("lists what an update brings in a table, with a tone per type", async () => {
+  const running = { state: "running", startedAt: "2026-12-10T12:00:00Z", by: "page", pid: 1 } as const;
+  const other = "bbbbbbb2222222";
+
+  /** Opens the tab with the answer; gives back the read's mock. */
+  async function open(view: Partial<UpdatesView> = {}) {
     at("/system?tab=updates");
-    routes["GET /api/updates"] = ok(updates);
+    const read = vi.fn(async () => new Response(JSON.stringify({ ...updates, ...view })));
+    routes["GET /api/updates"] = read;
     render(<App />);
-    await screen.findByText("Drafts survive a slow load.");
-    const region = tableRegion("What an update brings") as HTMLElement;
-    expect(within(region).getByRole("link", { name: "PR 18" }).getAttribute("href")).toBe("https://github.com/o/r/pull/18");
-    expect(within(region).getByText("PR 17", { exact: false })).toBeTruthy();
-    expect(within(region).queryByRole("link", { name: "PR 17" })).toBeNull();
-    expect(classesOf(within(region).getByText("New"))).toContain("k-badge-accent");
-    expect(classesOf(within(region).getByText("Fix"))).toContain("k-badge-good");
-    const installed = tableRegion("Already installed") as HTMLElement;
-    expect(classesOf(within(installed).getByText("Change", { selector: "span" }))).toContain("k-badge-neutral");
+    await screen.findByRole("heading", { level: 3, name: "Installed" });
+    return read;
+  }
+  /** A route's mock that answers with the view. */
+  function answers(path: string, view: UpdatesView = updates) {
+    const mock = vi.fn(async () => new Response(JSON.stringify(view)));
+    routes[`POST ${path}`] = mock;
+    return mock;
+  }
+  const state = () => document.querySelector("main [role=tabpanel] h2")?.textContent;
+  const buttons = () => [...document.querySelectorAll(".updates-tools button")].map((b) => b.textContent);
+  const versionLine = () => document.querySelector("main .updates-line")?.textContent;
+  const checkNow = () => screen.getByRole<HTMLButtonElement>("button", { name: "Check now" });
+  const days = () => screen.queryAllByRole("heading", { level: 4 }).map((h) => h.textContent);
+
+  it("lists what an update brings, with a tone per type and each entry's date", async () => {
+    await open();
+    const list = screen.getByRole("list", { name: "What an update brings" });
+    expect(within(list).getByRole("link", { name: "PR 18" }).getAttribute("href")).toBe("https://github.com/o/r/pull/18");
+    expect(within(list).getByText("PR 17", { exact: false }).textContent).toBe(`PR 17 · ${new Date("2026-12-09T10:00:00Z").toLocaleDateString()}`);
+    expect(within(list).queryByRole("link", { name: "PR 17" })).toBeNull();
+    expect(classesOf(within(list).getByText("New"))).toContain("k-badge-accent");
+    expect(classesOf(within(list).getByText("Fix"))).toContain("k-badge-good");
+    expect(classesOf(screen.getByText("Change", { selector: "span" }))).toContain("k-badge-neutral");
+    // An installed entry has its day in the heading, so its source is the commit alone.
+    expect(screen.getByText("c0").textContent).toBe("c0");
+    expect(document.querySelector("main table")).toBeNull();
+  });
+
+  it.each<[string, Partial<UpdatesView>, string, string[]]>([
+    ["blocked", { blocked: "/k has local changes" }, "Klyro cannot update from here", ["Check now"]],
+    ["running", { update: running }, "Klyro is updating", ["Check now"]],
+    ["one behind", { behind: 1 }, "One change is ready", ["Update", "Check now"]],
+    ["behind", { behind: 2 }, "2 changes are ready", ["Update", "Check now"]],
+    ["behind and not rebuilt", { behind: 2, commit: other }, "2 changes are ready", ["Update", "Check now"]],
+    ["not rebuilt", { behind: 0, commit: other }, "Klyro needs a rebuild", ["Rebuild", "Check now"]],
+    ["up to date", { behind: 0 }, "Klyro is up to date", ["Check now"]],
+    ["blocked, running, behind and not rebuilt", { blocked: "/k has local changes", update: running, behind: 2, commit: other }, "Klyro cannot update from here", ["Check now"]],
+  ])("heads the tab with its state: %s", async (_, view, heading, shown) => {
+    await open(view);
+    expect([state(), buttons()]).toEqual([heading, shown]);
+    expect(screen.getAllByRole("heading", { level: 1 }).map((h) => h.textContent)).toEqual(["System"]);
+    expect(document.title).toBe("Updates · Klyro");
   });
 
   it("shows why it cannot update as an alert", async () => {
-    at("/system?tab=updates");
-    routes["GET /api/updates"] = ok({ ...updates, blocked: "/k has local changes" });
-    render(<App />);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Cannot update from here: /k has local changes.");
+    await open({ blocked: "/k has local changes" });
+    expect(screen.getByRole("alert").textContent).toContain("Cannot update from here: /k has local changes.");
   });
 
-  it("says nothing is new, and shows no table for it", async () => {
+  it.each([["Update", {}], ["Rebuild", { behind: 0, commit: other }]] as const)("asks before %s, and sends nothing when declined", async (name, view) => {
+    const run = answers("/api/updates/run");
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    await open(view);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name })));
+    expect(confirm).toHaveBeenLastCalledWith("Update Klyro now? The page and the jobs restart near the end; sessions keep running.");
+    expect(run).not.toHaveBeenCalled();
+    confirm.mockReturnValue(true);
+    await act(async () => fireEvent.click(screen.getByRole("button", { name })));
+    expect(run).toHaveBeenCalledOnce();
+  });
+
+  it("disables each button while a request runs", async () => {
+    vi.stubGlobal("confirm", () => true);
+    routes["POST /api/updates/run"] = () => new Promise(() => {});
+    await open();
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Starting…" }).disabled).toBe(true);
+    expect(checkNow().disabled).toBe(true);
+    cleanup();
+    routes["POST /api/updates/check"] = () => new Promise(() => {});
+    await open();
+    await act(async () => fireEvent.click(checkNow()));
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Checking…" }).disabled).toBe(true);
+    expect(screen.getByRole<HTMLButtonElement>("button", { name: "Update" }).disabled).toBe(true);
+  });
+
+  it("checks also when blocked, but not while an update runs", async () => {
+    const check = answers("/api/updates/check");
+    await open({ blocked: "/k has local changes" });
+    await act(async () => fireEvent.click(checkNow()));
+    expect(check).toHaveBeenCalledOnce();
+    cleanup();
+    await open({ blocked: "/k has local changes", update: running });
+    expect(checkNow().disabled).toBe(true);
+    cleanup();
+    await open({ update: running });
+    expect(checkNow().disabled).toBe(true);
+  });
+
+  it("reads every 3 seconds while an update runs", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    try {
+      const read = await open({ update: running });
+      const before = read.mock.calls.length;
+      await act(async () => vi.advanceTimersByTime(3_000));
+      expect(read.mock.calls.length).toBe(before + 1);
+      await act(async () => vi.advanceTimersByTime(3_000));
+      expect(read.mock.calls.length).toBe(before + 2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each<[string, Partial<UpdatesView>]>([
+    ["blocked", { blocked: "/k has local changes" }],
+    ["ready", {}],
+    ["rebuild", { behind: 0 }],
+  ])("names the checkout's commit when it was not rebuilt: %s", async (_, view) => {
+    await open({ ...view, commit: other });
+    expect(versionLine()).toContain("Version aaaaaaa from origin/main (the checkout is at bbbbbbb; it was not rebuilt)");
+  });
+
+  it("names the version from the checkout without a build commit, and says when neither is known or nothing was checked", async () => {
+    const { built: _built, fetchedAt: _fetchedAt, ...bare } = updates;
     at("/system?tab=updates");
-    routes["GET /api/updates"] = ok({ ...updates, behind: 0, available: [], unlisted: 0 });
+    routes["GET /api/updates"] = ok({ ...bare, behind: 0 });
     render(<App />);
-    expect(await screen.findByText("Nothing new on origin/main.")).toBeTruthy();
-    expect(tableRegion("What an update brings")).toBeNull();
-    expect(tableRegion("Already installed")).not.toBeNull();
+    await screen.findByRole("heading", { name: "Klyro is up to date" });
+    expect(versionLine()).toMatch(/^Version aaaaaaa from origin\/main · Not checked yet · /);
+    cleanup();
+    const { commit: _commit, ...unknown } = bare;
+    routes["GET /api/updates"] = ok({ ...unknown, behind: 0 });
+    render(<App />);
+    await screen.findByRole("heading", { name: "Klyro is up to date" });
+    expect(versionLine()).toMatch(/^Version unknown from origin\/main · /);
+  });
+
+  it("says when it last checked", async () => {
+    await open({ fetchedAt: new Date().toISOString() });
+    expect(versionLine()).toContain(" · Checked just now · ");
+  });
+
+  it("shows a fine last check muted, and a failed or often skipped one as an error, with auto update off too", async () => {
+    const last = { outcome: "current", message: "up to date" } as const;
+    await open({ auto: { ...updates.auto, last } });
+    expect(classesOf(screen.getByText("Last check: up to date."))).toContain("muted");
+    expect(screen.queryByRole("alert")).toBeNull();
+    for (const trouble of [{ failed: { commit: other, at: "2026-12-10T12:00:00Z", message: "the build failed" } }, { skips: 3 }]) {
+      cleanup();
+      await open({ auto: { ...updates.auto, last, ...trouble } });
+      expect(screen.getByRole("alert").textContent).toContain("Last check: up to date.");
+    }
+  });
+
+  it("is headed Updates, with no state, before the answer and when it cannot be read", async () => {
+    at("/system?tab=updates");
+    routes["GET /api/updates"] = () => new Promise(() => {});
+    render(<App />);
+    expect(await screen.findByText("Loading…")).toBeTruthy();
+    expect([state(), buttons()]).toEqual(["Updates", []]);
+    cleanup();
+    routes["GET /api/updates"] = failed;
+    render(<App />);
+    expect((await screen.findByRole("alert")).textContent).toContain("Could not load: boom");
+    expect([state(), buttons()]).toEqual(["Updates", []]);
+  });
+
+  it("opens the last update's log unless it succeeded", async () => {
+    await open({ update: { ...running, state: "failed" }, log: ["boom"] });
+    expect(document.querySelector("details")?.open).toBe(true);
+    cleanup();
+    await open({ update: { ...running, state: "succeeded" }, log: ["done"] });
+    expect(document.querySelector("details")?.open).toBe(false);
+  });
+
+  it("shows what an update brings only when there is something", async () => {
+    await open({ behind: 0, available: [] });
+    expect(screen.queryByRole("heading", { name: "What an update brings" })).toBeNull();
+    cleanup();
+    await open({ behind: 1, available: [], unlisted: 1 });
+    expect(screen.getByRole("heading", { level: 3, name: "What an update brings" })).toBeTruthy();
+    expect(screen.getByText("1 more change without a changelog entry.")).toBeTruthy();
+  });
+
+  describe("the installed changes by day", () => {
+    const entry = (commit: string, date: string) => ({ type: "change", text: `Entry ${commit}`, file: `changes/${commit}.md`, commit, date }) as const;
+
+    beforeEach(() => {
+      vi.stubEnv("TZ", "America/New_York");
+      vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-12-10T17:00:00Z") });
+    });
+    afterEach(() => {
+      vi.useRealTimers();
+      vi.unstubAllEnvs();
+    });
+
+    it("heads each day in the browser's time zone", async () => {
+      // 04:30 UTC on the 10th is still the 9th in New York; 05:30 is the 10th.
+      await open({ installed: [entry("a1", "2026-12-10T05:30:00Z"), entry("a2", "2026-12-10T04:30:00Z"), entry("a3", "2026-12-08T17:00:00Z")] });
+      expect(days()).toEqual(["Today", "Yesterday", new Date("2026-12-08T17:00:00Z").toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })]);
+      expect(within(screen.getByRole("list", { name: "Yesterday" })).getByText("Entry a2")).toBeTruthy();
+    });
+
+    it("keeps the server's order, with a new heading where the day changes", async () => {
+      await open({ installed: [entry("a1", "2026-12-10T15:00:00Z"), entry("b1", "2026-12-09T15:00:00Z"), entry("b2", "2026-12-09T16:00:00Z"), entry("a2", "2026-12-10T14:00:00Z")] });
+      expect(days()).toEqual(["Today", "Yesterday", "Today"]);
+      expect(screen.getAllByText(/^Entry /).map((e) => e.textContent)).toEqual(["Entry a1", "Entry b1", "Entry b2", "Entry a2"]);
+    });
+
+    it("says so when there are none", async () => {
+      await open({ installed: [] });
+      expect(days()).toEqual([]);
+      expect(screen.getByText("No changelog entries yet.")).toBeTruthy();
+    });
   });
 
   it("shows an entry's markup as text", async () => {
-    at("/system?tab=updates");
-    const text = "<img src=x onerror=1>";
-    routes["GET /api/updates"] = ok({ ...updates, available: [{ type: "fix", text, file: "changes/x.md", commit: "c3", date: "2026-12-10T10:00:00Z" }] });
-    const { container } = render(<App />);
-    expect(await screen.findByText(text)).toBeTruthy();
-    expect(container.querySelector('img[src="x"]')).toBeNull();
+    const text = "<b onclick=alert(1)>x</b>";
+    await open({ available: [{ type: "fix", text, file: "changes/x.md", commit: "c3", date: "2026-12-10T10:00:00Z" }] });
+    expect(screen.getByText(text)).toBeTruthy();
+    expect(document.querySelector("[onclick]")).toBeNull();
   });
 });
 

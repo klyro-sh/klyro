@@ -75,6 +75,8 @@ export interface DoctorDeps {
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake Linear. */
   readonly linearFetch?: typeof fetch;
+  /** Lets tests reach a fake local model server. */
+  readonly localFetch?: typeof fetch;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
@@ -822,7 +824,7 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
   };
   const settled = await Promise.allSettled(
     ids.map(async (id): Promise<RuntimeProbe> => {
-      const runtime = resolveRuntime(config, id);
+      const runtime = resolveRuntime(config, id, { request: deps.localFetch });
       const entry = freshEntry(id, runtime.command);
       if (entry !== undefined) return entry.probe;
       const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);

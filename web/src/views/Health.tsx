@@ -95,7 +95,7 @@ export function Health() {
   return (
     <section className="view">
       <div className="view-head">
-        <h1>Health</h1>
+        <h2>Health</h2>
         <div className="head-tools">
           {view !== undefined && <span className="muted">Checked {ago(view.at)}</span>}
           <Button variant="secondary" disabled={busy !== undefined} onClick={() => void recheck()}>
