@@ -290,13 +290,15 @@ export const RULING_LOCAL_ONLY = "an owner ruling is signed only on the localhos
 /** Why a ruling cannot be signed before a passkey exists. */
 export const RULING_NEEDS_PASSKEY = "an owner ruling needs your passkey; register one under Passkey in Settings first";
 
-/** An action other than a decision answer that a remote device signs: a settings change, starting an update, or away mode on or off. */
+/** An action other than a decision answer that a device signs: a settings change, starting an update, away mode on or off, an admin action or, over Tailscale, a role's prompt. */
 export type SignedAction =
   | { readonly kind: "settings"; readonly change: Readonly<Record<string, unknown>> }
   | { readonly kind: "update" }
   | { readonly kind: "away"; readonly on: boolean }
-  /** An admin action on the localhost page, such as replacing the passkey or turning remote access off (src/web/shared-admin.ts). */
-  | { readonly kind: "admin"; readonly action: AdminAction };
+  /** An admin action, such as replacing the passkey or turning remote access off (src/web/shared-admin.ts); a phone signs only some. */
+  | { readonly kind: "admin"; readonly action: AdminAction }
+  /** A role's prompt additions, as `checkAdditions` returns them, signed over Tailscale; the localhost page has promptOptions. */
+  | { readonly kind: "prompt"; readonly role: string; readonly text: string };
 
 /** One JSON text per action, whatever order its keys came in. */
 export function canonicalAction(action: SignedAction): string {
@@ -710,7 +712,7 @@ export class Signer {
 
   /** Options to sign one change of a role's prompt additions (SPEC "Roles"). */
   async promptOptions(role: string, text: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
-    // A prompt reaches every later session of its role: only the localhost page changes one.
+    // The localhost page's own prompt challenge; a remote passkey signs a prompt as an action.
     if (!this.local) throw new SignatureError("a role's prompt is changed only on the localhost page");
     const key = await this.deps.passkeys?.read();
     if (key === undefined) throw new SignatureError("no passkey is registered yet; register one on the inbox page");
@@ -835,6 +837,15 @@ function clientData(response: unknown): { readonly challenge?: unknown; readonly
     }
   }
   throw new SignatureError("the passkey response cannot be read");
+}
+
+/**
+ * An assertion from a request body as the type the signer checks. The body's
+ * schema only says it is an object: the signer refuses one it cannot read, and
+ * the WebAuthn library checks its fields.
+ */
+export function assertionOf(body: Readonly<Record<string, unknown>>): AuthenticationResponseJSON {
+  return body as unknown as AuthenticationResponseJSON;
 }
 
 /** The challenge a browser's response answers; a response without a readable one is a SignatureError. */

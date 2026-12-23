@@ -14,7 +14,8 @@ import {
   setConfigValue,
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
-import { configChangeSigned } from "../src/web/shared-admin.js";
+import { configFields } from "../src/web/admin.js";
+import { configChangeSigned, configStaysOnMac } from "../src/web/shared-admin.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
@@ -212,6 +213,40 @@ describe("config", () => {
     expect(configChangeSigned("remote.full")).toBe(false);
     expect(configChangeSigned("remote.enabled")).toBe(true);
     expect(configChangeSigned("remote")).toBe(true);
+  });
+
+  it("keeps on the Mac exactly the keys that open access, change sign-in, confine a session or choose a runtime", () => {
+    const listed = configFields(parseConfig({}), {}).map((f) => f.key);
+    expect(listed.filter(configStaysOnMac).sort()).toEqual(
+      [
+        "remote.enabled",
+        "remote.port",
+        "remote.login",
+        "remote.httpsPort",
+        "remote.full",
+        "identity.signIn",
+        "sessions.sandbox.enabled",
+        "sessions.sandbox.whenUnavailable",
+        "sessions.sandbox.writable",
+        "sessions.network.allow",
+        "runtimes",
+        "runtimes.claude-code.plugin",
+        "runtimes.claude-code.permissionMode",
+        "runtimes.claude-code.command",
+        "defaultRuntime",
+        "sessions.manager.runtime",
+        "sessions.worker.runtime",
+        "sessions.triage.runtime",
+        "inbox.blindPickRuntime",
+      ].sort(),
+    );
+    // A parent that holds one, and a key the list does not know yet.
+    for (const key of ["sessions", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
+      expect(configStaysOnMac(key), key).toBe(true);
+    }
+    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.sandboxX", "inbox.port", "remoteX"]) {
+      expect(configStaysOnMac(key), key).toBe(false);
+    }
   });
 
   it("explains a setting or a switch with klyro config explain, and suggests keys for an unknown one", async () => {
