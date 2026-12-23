@@ -64,7 +64,7 @@ Codex has no Read, Grep or Glob tool, so the helper reads with shell commands. C
 - They write nothing and have no network.
 - They get only basic environment variables, so no API key from your shell.
 
-Before each run Klyro tries that profile on disposable files, and starts no helper when a read or write that must fail succeeds. The check does not try the network: that limit rests on Codex keeping to its profile.
+Before each run Klyro tries that profile on disposable files, and starts no helper when a read or write that must fail succeeds. The check does not try the network or Codex's `apply_patch` tool, which has no setting that removes it: those limits rest on Codex keeping to its profile. A run that reports a file change fails.
 
 Good to know:
 
