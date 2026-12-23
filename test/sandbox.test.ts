@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import { open, realpath, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { ownerKeyFile, remoteOwnerKeysFile } from "../src/paths.js";
 import {
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
@@ -90,6 +91,9 @@ describe("buildSessionSettings", () => {
     for (const role of ["manager", "worker", "triage"] as const) {
       const deny = (buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker" }).permissions as { deny: string[] }).deny;
       expect(deny).toContain(`Edit(//${state}/memory/**)`);
+      // The public copies owner rulings are checked against sit in that folder; the key files stay unreadable.
+      for (const copy of [ownerKeyFile(base.stateDir), remoteOwnerKeysFile(base.stateDir)]) expect(copy.startsWith(`/${state}/memory/`), copy).toBe(true);
+      for (const file of ["passkey.json", "remote-keys.json"]) expect(deny).toContain(`Read(//${state}/${file})`);
       expect(deny.some((rule) => rule.startsWith("Read(") && rule.includes("/memory"))).toBe(false);
       const linked = (
         buildSessionSettings({ ...base, role, sandbox: false, failIfUnavailable: false, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] }

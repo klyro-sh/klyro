@@ -8,11 +8,13 @@ import { buildProgram } from "../src/cli.js";
 import {
   answerChallenge,
   checkSignedRuling,
+  type OwnerKey,
   ownerKeyFile,
   PasskeyStore,
   rulingChallenge,
   rulingKey,
   type RulingContent,
+  type RulingKeys,
   Signer,
 } from "../src/decisions/passkey.js";
 import { memoryDigest, parseDigest, digestFile } from "../src/memory-digest.js";
@@ -42,6 +44,9 @@ afterEach(() => {
 const ORIGIN = "http://localhost:6767";
 const TEXT = "Run ./zuke, never npm scripts";
 
+/** The keys of an owner with no device enrolled. */
+const macOnly = (local: OwnerKey | undefined): RulingKeys => ({ local, remote: [], unreadable: [] });
+
 async function world() {
   const paths = await tempPaths();
   const stateDir = paths.stateDir;
@@ -66,7 +71,7 @@ async function world() {
     const found = await rulingKey(stateDir);
     return "key" in found ? found.key : undefined;
   };
-  const check = async (fact: Fact, repo = "o/r") => checkSignedRuling(repo, fact, await ownerKey());
+  const check = async (fact: Fact, repo = "o/r") => checkSignedRuling(repo, fact, macOnly(await ownerKey()));
   /** One run of the CLI as a session or the owner; it throws where `klyro` exits 1. */
   const cli = async (env: Record<string, string>, ...args: string[]) => {
     let out = "";
@@ -102,8 +107,8 @@ describe("Signer owner rulings", () => {
     expect((await w.check({ ...fact, text: `${TEXT}!` })).state).toBe("invalid");
     expect((await w.check({ ...fact, ruling: { ...(fact.ruling as NonNullable<Fact["ruling"]>), at: at(1) } })).state).toBe("invalid");
     const other = await w.ownerKey();
-    expect((await checkSignedRuling("o/r", fact, { ...(other as { id: string; publicKey: string }), id: "another" })).state).toBe("invalid");
-    expect(await checkSignedRuling("o/r", { id: "M-00000c", text: "plain" }, other)).toEqual({ state: "unsigned" });
+    expect((await checkSignedRuling("o/r", fact, macOnly({ ...(other as OwnerKey), id: "another" }))).state).toBe("invalid");
+    expect(await checkSignedRuling("o/r", { id: "M-00000c", text: "plain" }, macOnly(other))).toEqual({ state: "unsigned" });
   });
 
   it("counts no signature made on a ts.net origin or over an answer challenge", async () => {
@@ -131,11 +136,11 @@ describe("Signer owner rulings", () => {
     }
   });
 
-  it("signs only on the localhost page, and only once a passkey is registered", async () => {
+  it("signs only once a passkey is registered for the page, and says how to get one", async () => {
     const w = await world();
     const remote = new Signer({ passkeys: w.passkeys, remoteKeys: { forOrigin: async () => [], list: async () => [] } as never, clock: w.clock, origin: "https://mac.tail1234.ts.net" });
-    await expect(remote.rulingOptions(w.content("M-00000a", TEXT))).rejects.toThrow("an owner ruling is signed only on the localhost page");
-    await expect(remote.rulingRetireOptions({ repo: "o/r", id: "M-00000a", reason: "x", at: at(1) })).rejects.toThrow("an owner ruling is signed only on the localhost page");
+    await expect(remote.rulingOptions(w.content("M-00000a", TEXT))).rejects.toThrow("klyro remote enroll");
+    await expect(remote.rulingRetireOptions({ repo: "o/r", id: "M-00000a", reason: "x", at: at(1) })).rejects.toThrow("klyro remote enroll");
     await w.passkeys.remove();
     await expect(w.signer.rulingOptions(w.content("M-00000a", TEXT))).rejects.toThrow("an owner ruling needs your passkey; register one under Passkey in Settings first");
   });
@@ -434,7 +439,6 @@ describe("AdminService rulings", () => {
     expect(typeof fresh.options.challenge).toBe("string");
     const { fact } = await a.store.remember("o/r", "Docs live in docs/", "w1");
     expect((await a.admin.rulingChallenge("o/r", "docs live in docs/.", a.signer)).ruling).toMatchObject({ id: fact.id, text: "Docs live in docs/" });
-    await expect(a.admin.rulingChallenge("o/r", "x")).rejects.toThrow("an owner ruling is signed only on the localhost page");
   });
 
   it("stores a ruling with a valid assertion, and refuses one over other content, writing nothing", async () => {
@@ -460,7 +464,7 @@ describe("AdminService rulings", () => {
     expect(result.text).toBe("Retired M-00000a for o/r.");
     const stored = (await a.stored()).facts.find((f) => f.id === "M-00000a");
     expect(stored?.retired?.signature?.credentialId).toBe(a.key.id);
-    expect((await a.admin.forgetFact("o/r", fact.id, "stale")).text).toBe(`Retired ${fact.id} for o/r.`);
+    expect((await a.admin.forgetFact("o/r", fact.id, "stale", {}, a.signer)).text).toBe(`Retired ${fact.id} for o/r.`);
   });
 
   it("tells the owner on the page to remove the unreadable passkey, writing nothing, and then retires the fact", async () => {

@@ -1,3 +1,4 @@
+import { REMOTE_OWNER_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { KlyroConfig } from "../config.js";
@@ -142,8 +143,10 @@ export function remoteStatusLines(state: RemoteState, keys: readonly RemoteKey[]
 /**
  * Removes a remote passkey, then the devices it signed in and their sessions,
  * for the page and `klyro remote keys remove`. The key goes first and stays
- * removed when the second step fails; `complete` is false then, and the lines
- * say why. Undefined when no key matches.
+ * removed when a later step fails: its public copy that may still hold it, or
+ * its sign-in. `complete` is false then, and the lines say why; neither
+ * failure stops the other step. No line holds a path or an error's message:
+ * the page sends them to a phone as they are. Undefined when no key matches.
  */
 export async function removeRemotePasskey(
   deps: { readonly remoteKeys: Pick<RemoteKeyStore, "remove">; readonly identity: Pick<IdentityStore, "removeForCredential"> },
@@ -152,10 +155,21 @@ export async function removeRemotePasskey(
   const removed = await deps.remoteKeys.remove(id);
   if (removed === undefined) return undefined;
   const lines = [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
+  let complete = true;
+  if (removed.trouble?.copy === "deleted") {
+    lines.push(
+      `The public copy of the devices' keys could not be rewritten (${causeWithoutPath(removed.trouble.error)}), so it was deleted: sessions may not count the other devices' rulings until \`klyro inbox serve\` starts again or a ruling is signed.`,
+    );
+  } else if (removed.trouble !== undefined) {
+    complete = false;
+    lines.push(
+      `The passkey is removed, but its public copy could be neither rewritten nor deleted (${causeWithoutPath(removed.trouble.error)}), so sessions may still count that device's rulings. Delete ${REMOTE_OWNER_KEYS_NAME} from Klyro's state folder on Klyro's machine to end that.`,
+    );
+  }
   try {
     // By the key's full id: `id` may be only its start.
     await deps.identity.removeForCredential(removed.id);
-    return { lines, complete: true };
+    return { lines, complete };
   } catch (error) {
     lines.push(`The passkey is removed, but forgetting its device failed (${causeWithoutPath(error)}), so that device's sign-in may remain. Run \`klyro identity reset\` in a terminal to end it.`);
     return { lines, complete: false };

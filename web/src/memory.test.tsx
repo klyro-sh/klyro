@@ -275,6 +275,27 @@ describe("owner rulings on the Memory page", () => {
     expect(order).toEqual(["/api/memory/ruling/challenge", "sign", "/api/memory/ruling"]);
   });
 
+  it("shows how to enroll a passkey, in the dialog and in the status line, when the server refuses the challenge", async () => {
+    const error = "an owner ruling needs a passkey of this page, and none is registered; get a code with `klyro remote enroll`";
+    await show(view([fact("M-000001"), fact("M-000002", { ruling: { at: AT } })]));
+    await screen.findByText("M-000001");
+    routes["POST /api/memory/ruling/challenge"] = { status: 409, body: { error } };
+    routes["POST /api/memory/forget/challenge"] = { status: 409, body: { error } };
+    await act(async () => fireEvent.click(within(rowOf("M-000001")).getByRole("button", { name: "Make ruling M-000001" })));
+    expect((await screen.findByText(error)).getAttribute("role")).toBe("status");
+    for (const [button, name, field] of [
+      ["Add owner ruling", "Owner ruling", "The ruling, in one short line"],
+      ["Retire M-000002", "Retire owner ruling", "Why it no longer holds"],
+    ] as const) {
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      const dialog = screen.getByRole("dialog", { name });
+      fireEvent.change(within(dialog).getByLabelText(field), { target: { value: "x" } });
+      await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Next" })));
+      expect(within(dialog).getByRole("alert").textContent).toBe(error);
+      await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" })));
+    }
+  });
+
   it("Retire on a ruling asks why, signs the retire challenge, then posts the retirement with it", async () => {
     await show(view([fact("M-000001", { ruling: { at: AT } })]));
     await screen.findByText("M-000001");

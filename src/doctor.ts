@@ -21,7 +21,7 @@ import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, re
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
 import { GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess } from "./github/codehost.js";
 import { rateLimitedUntil } from "./github/tracker.js";
-import type { Env, KlyroPaths } from "./paths.js";
+import { type Env, type KlyroPaths, remoteKeysFile } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
@@ -230,7 +230,7 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
     return { status: "warn", detail: `remote access is on, but Tailscale could not be read: ${(error as Error).message}` };
   }
   // Every remote key can sign, so the owner sees how many there are.
-  const keys = await new RemoteKeyStore(join(deps.paths.stateDir, "remote-keys.json"), systemClock).list().catch(() => []);
+  const keys = await new RemoteKeyStore(remoteKeysFile(deps.paths.stateDir), systemClock).list().catch(() => []);
   const signers = keys.length === 0 ? "no remote passkeys" : `remote passkeys: ${keys.map((k) => k.label).join(", ")}`;
   const full = remote.full ? "full portal on" : "full portal off";
   return health.ok

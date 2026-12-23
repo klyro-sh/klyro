@@ -81,7 +81,7 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
     });
   keys
     .command("remove <id>")
-    .description("Remove one (by id, or its first 6 or more characters); answers it signed stop counting as signed")
+    .description("Remove one (by id, or its first 6 or more characters); answers it signed stop counting as signed, and owner rulings it signed become ordinary facts")
     .action(async (id: string) => {
       const removed = await removeRemotePasskey({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps) }, id);
       if (removed === undefined) return print(`No remote passkey matches ${id}.`);

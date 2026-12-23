@@ -1105,7 +1105,7 @@ describe("a passkey response with no client data to read", () => {
     const remoteKeys = { forOrigin: async () => [], list: async () => [] } as never;
     const remote = new Signer({ passkeys: w.passkeys, remoteKeys, clock: w.clock, origin: "https://mac.tail1234.ts.net" });
     expect(await text(remote.verifyPrompt("worker", "x", empty))).toBe("a role's prompt is changed only on the localhost page");
-    expect(await text(remote.verifyRuling(RULING, empty))).toBe("an owner ruling is signed only on the localhost page");
+    expect(await text(remote.verifyRuling(RULING, empty))).toMatch(/^an owner ruling needs a passkey of this page, .*klyro remote enroll/);
     await w.passkeys.remove();
     expect(await text(w.signer.verifyPrompt("worker", "x", empty))).toBe("no passkey is registered");
     expect(await text(w.signer.verifyRuling(RULING, empty))).toBe("an owner ruling needs your passkey; register one under Passkey in Settings first");

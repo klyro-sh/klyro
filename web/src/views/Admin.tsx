@@ -497,7 +497,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
                               type="button"
                               className="secondary"
                               title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
-                              onClick={() => void act(action, `Remove ${k.label}? Answers it signed stop counting as signed.`)}
+                              onClick={() => void act(action, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
                             >
                               Remove
                             </button>
