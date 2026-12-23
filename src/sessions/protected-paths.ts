@@ -1,6 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
+import { remoteKeysFile } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
 import { safeText } from "../text.js";
@@ -72,7 +73,7 @@ export function klyroSecretPaths(stateDir: string, configDir: string, realPaths?
       // Sign-in devices, sessions and codes: what the web app's sign-in will trust.
       folder(join(d, "identity")),
       file(join(d, "passkey.json")),
-      file(join(d, "remote-keys.json")),
+      file(remoteKeysFile(d)),
       file(join(d, "remote-enroll.json")),
       file(join(d, "remote-serve.json")),
       file(join(d, "clerk.json")),

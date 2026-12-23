@@ -17,7 +17,7 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
 import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, readRemoteOwnerKeys, type RemoteKeyStore, type RemoteOwnerKey } from "./remote-keys.js";
-import { ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "../paths.js";
+import { ownerKeyFile, passkeyFile, REMOTE_KEYS_NAME, remoteKeysFile, remoteOwnerKeysFile } from "../paths.js";
 
 /**
  * Passkey signing for "ask first" answers (SPEC "Decision inbox"). The
@@ -324,7 +324,7 @@ export const RULING_PASSKEY_UNREADABLE =
   "the Mac's passkey cannot be read, so no owner ruling is signed; remove it with `klyro passkey remove` in a terminal there, then register a new one under Passkey in Settings on the localhost page";
 /** Why no ruling is signed over Tailscale while `remote-keys.json` cannot be read. */
 export const RULING_DEVICES_UNREADABLE =
-  "the devices' passkeys cannot be read, so no owner ruling is signed here; delete remote-keys.json from Klyro's state folder in a terminal on Klyro's machine, then enroll the devices again";
+  `the devices' passkeys cannot be read, so no owner ruling is signed here; delete ${REMOTE_KEYS_NAME} from Klyro's state folder in a terminal on Klyro's machine, then enroll the devices again`;
 
 /** Why a change cannot be signed on a Tailscale page with no passkey of its own, and how to enroll one. */
 export function needsEnrolledPasskey(what: string): string {

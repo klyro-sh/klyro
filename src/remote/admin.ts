@@ -1,3 +1,4 @@
+import { REMOTE_OWNER_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { KlyroConfig } from "../config.js";
@@ -162,7 +163,7 @@ export async function removeRemotePasskey(
   } else if (removed.trouble !== undefined) {
     complete = false;
     lines.push(
-      `The passkey is removed, but its public copy could be neither rewritten nor deleted (${causeWithoutPath(removed.trouble.error)}), so sessions may still count that device's rulings. Delete memory/remote-owner-keys.json from Klyro's state folder on Klyro's machine to end that.`,
+      `The passkey is removed, but its public copy could be neither rewritten nor deleted (${causeWithoutPath(removed.trouble.error)}), so sessions may still count that device's rulings. Delete ${REMOTE_OWNER_KEYS_NAME} from Klyro's state folder on Klyro's machine to end that.`,
     );
   }
   try {

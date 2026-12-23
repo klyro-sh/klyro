@@ -2,6 +2,7 @@ import { constants } from "node:fs";
 import { open, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import { REMOTE_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
@@ -105,7 +106,7 @@ export type RulingSigner = Pick<Signer, "rulingReady" | "rulingOptions" | "verif
  */
 export function rulingKeyUnreadableOnPage(id: string, files: readonly KeyFile[]): string {
   const devices =
-    "delete remote-keys.json from Klyro's state folder in a terminal on Klyro's machine, then retire it, and enroll the devices again; rulings and answers they signed then stop counting";
+    `delete ${REMOTE_KEYS_NAME} from Klyro's state folder in a terminal on Klyro's machine, then retire it, and enroll the devices again; rulings and answers they signed then stop counting`;
   if (!files.includes("remote-keys")) {
     return `${id} has an owner ruling and Klyro cannot read your passkey to check it; remove the passkey in a terminal with klyro passkey remove, then retire it, and register a new passkey under Passkey in Settings`;
   }
