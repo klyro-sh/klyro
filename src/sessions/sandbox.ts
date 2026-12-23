@@ -149,8 +149,9 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // It takes no arguments, and a trailing ` *` matches the bare command too (src/runtimes/claude-code/settings.ts).
   // With the `*`, a call with an extra argument also reaches the command, which refuses it and says why.
   "klyro change ready *",
-  // No arguments either, so the same holds.
+  // It takes no arguments either, so the same holds.
   "klyro change rerun *",
+  // It takes only `--body-file <file>`, which the ` *` lets through; the command checks the file itself.
   "klyro change comment *",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
