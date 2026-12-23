@@ -4,13 +4,20 @@ import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import type { After, Clock } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
 import { JOURNAL_NAME, KILL_GRACE_MS, type OnSignals, prove, type ProveDeps } from "../src/quality/proof.js";
-import { HEARTBEAT_MS, LOAD_WAIT_MS, POLL_MS, type ProveQueue, removeStale, STALE_MS, takeTurn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
+import { HEARTBEAT_MS, LOAD_WAIT_MS, POLL_MS, type ProveQueue, realProveQueue, removeStale, STALE_MS, takeTurn, TURN_ENV, TURN_FILE, TURN_WAIT_MS, waitForLoad } from "../src/quality/prove-queue.js";
 import { FakeClock, tempPaths } from "./helpers.js";
+
+/** The 1-minute load average the machine's own queue reads, or undefined for the real one. */
+const machine = vi.hoisted(() => ({ load: undefined as number | undefined }));
+vi.mock("node:os", async (importOriginal) => {
+  const os = await importOriginal<typeof import("node:os")>();
+  return { ...os, loadavg: () => (machine.load === undefined ? os.loadavg() : [machine.load, machine.load, machine.load]) };
+});
 
 // The suite itself may run inside a proof, which sets this for its test command.
 const { [TURN_ENV]: _held, ...cleanEnv } = process.env;
@@ -87,8 +94,6 @@ async function bundle(name: string, entry: string): Promise<string> {
     ssr: { noExternal: true },
     build: { ssr: true, outDir: join(dist, name), minify: false, rolldownOptions: { input: { [name]: entry }, output: { entryFileNames: "[name].mjs", chunkFileNames: "[name]-[hash].mjs" } } },
   });
-  // The CLI reads its version from the package.json above its own folder.
-  await writeFile(join(dist, "package.json"), JSON.stringify({ name: "klyro", version: "0.0.0", type: "module" }));
   return join(dist, name, `${name}.mjs`);
 }
 
@@ -186,27 +191,21 @@ function signaller(): { signals: OnSignals; send: (s: NodeJS.Signals) => void } 
 const WAITING = "Waiting for another klyro prove on this machine to end, up to 60 minutes.";
 
 describe("the turn", () => {
-  it("runs the second of two real proofs only after the first ended, in <temp folder>/klyro-prove-<uid>, and says what it waits for", async () => {
-    // The CLI as it ships, no queue injected, so both use the default folder in their own TMPDIR. Only the load is
-    // set, to 0: the machine's own would make them wait.
-    const temp = join(root, "shared-tmp");
-    const home = join(root, "shared-home");
-    await mkdir(temp);
-    await mkdir(home);
-    const folder = join(temp, `klyro-prove-${process.getuid?.()}`);
+  it("runs the second of two real proofs only after the first ended, and says what it waits for", async () => {
+    const folder = join(root, "shared-queue");
     const script = join(root, "prove-child.ts");
     await writeFile(
       script,
-      `import os from "node:os";
-import { syncBuiltinESMExports } from "node:module";
-import { buildProgram } from ${JSON.stringify(join(SRC, "cli.ts"))};
-os.loadavg = () => [0, 0, 0];
-syncBuiltinESMExports();
-await buildProgram().parseAsync(process.argv);
+      `import { runProcess } from ${JSON.stringify(join(SRC, "exec.ts"))};
+import { prove } from ${JSON.stringify(join(SRC, "quality/proof.ts"))};
+import { realProveQueue } from ${JSON.stringify(join(SRC, "quality/prove-queue.ts"))};
+const [dir = "", folder = ""] = process.argv.slice(2);
+const queue = { ...realProveQueue(), folder, load: () => 0 };
+const end = await prove({ dir, base: "origin/main", out: dir + ".json" }, { run: runProcess, env: process.env, queue, out: (line) => console.log(line) });
+process.exitCode = end.code;
 `,
     );
     const entry = await bundle("prove-child", script);
-    const childEnv = { ...env, HOME: home, XDG_CONFIG_HOME: join(home, "config"), XDG_STATE_HOME: join(home, "state"), TMPDIR: temp, LOCK: join(folder, TURN_FILE) };
     // The first proof's test command stays until the other proof said that it waits, so the two always overlap.
     const go = join(root, "go");
     const start = async (name: string) => {
@@ -215,7 +214,7 @@ await buildProgram().parseAsync(process.argv);
       return () =>
         new Promise<{ code: number | null; output: string; log: string; result: string }>((resolve) => {
           const log = join(root, `${name}.log`);
-          const child = spawn(process.execPath, [entry, "prove", "--dir", dir, "--base", "origin/main", "--out", `${dir}.json`], { env: { ...childEnv, LOG: log, GO: go }, stdio: ["ignore", "pipe", "inherit"] });
+          const child = spawn(process.execPath, [entry, dir, folder], { env: { ...env, LOG: log, LOCK: join(folder, TURN_FILE), GO: go }, stdio: ["ignore", "pipe", "inherit"] });
           let output = "";
           child.stdout.on("data", (d: Buffer) => {
             output += d.toString();
@@ -232,7 +231,7 @@ await buildProgram().parseAsync(process.argv);
         output: e.output,
         // Written as the last step before the turn is given back.
         ended: (await stat(e.result)).mtimeMs,
-        runs: (await readFile(e.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { at: number; lock: boolean }),
+        runs: (await readFile(e.log, "utf8")).trim().split("\n").map((l) => JSON.parse(l) as { at: number }),
       })),
     );
     timed.sort((a, b) => (a.runs[0]?.at ?? 0) - (b.runs[0]?.at ?? 0));
@@ -240,9 +239,6 @@ await buildProgram().parseAsync(process.argv);
     expect(second?.runs[0]?.at).toBeGreaterThanOrEqual(Math.floor(first?.ended ?? Infinity));
     expect(first?.output).not.toContain("Waiting");
     expect(second?.output.split("\n").filter((l) => l === WAITING)).toHaveLength(1);
-    // Each run saw the lock in the default folder, and nothing is left there.
-    expect(timed.flatMap((t) => t.runs.map((r) => r.lock))).toEqual([true, true, true, true]);
-    expect(await readdir(folder)).toEqual([]);
   });
 
   it("holds the lock during both runs through the CLI, and removes it", async () => {
@@ -266,6 +262,41 @@ await buildProgram().parseAsync(process.argv);
     expect((await stat(s.folder)).mode & 0o777).toBe(0o700);
     expect(await readdir(paths.stateDir).catch(() => [])).toEqual([]);
     await expectClean(s);
+  });
+
+  it("has its default folder in the temp folder, named after the user", () => {
+    expect(realProveQueue().folder).toBe(join(tmpdir(), `klyro-prove-${process.getuid?.()}`));
+  });
+
+  it("holds the lock in the default folder when the prove command has no queue injected", async () => {
+    const temp = join(root, "default-tmp");
+    await mkdir(temp);
+    const folder = join(temp, `klyro-prove-${process.getuid?.()}`);
+    const s = setup({ env: { LOCK: join(folder, TURN_FILE) } });
+    const paths = await tempPaths();
+    let output = "";
+    const before = process.env.TMPDIR;
+    try {
+      process.env.TMPDIR = temp;
+      machine.load = 0;
+      const program = buildProgram({
+        env: s.deps.env as Record<string, string>,
+        paths,
+        run: runProcess,
+        out: (text) => (output += text),
+        fail: () => expect.unreachable("the proof passes"),
+        interactive: async () => 0,
+      });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "prove", "--dir", repo, "--base", "origin/main", "--out", s.out]);
+    } finally {
+      if (before === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = before;
+      machine.load = undefined;
+    }
+    expect(output).toContain("Proved:");
+    expect((await s.runs()).map((r) => r.lock)).toEqual([true, true]);
+    expect(await readdir(folder)).toEqual([]);
   });
 
   it("takes over a lock that stays unchanged for 60 seconds, and proves", async () => {
