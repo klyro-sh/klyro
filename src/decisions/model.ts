@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
-import { REPO_NAME } from "../patterns.js";
+import { isRepoName } from "../patterns.js";
 import { parseTicketRef } from "../refs.js";
 
 /**
@@ -54,13 +54,6 @@ export type TrustTarget = z.infer<typeof trustSchema>;
 
 /** The option of a standing folder-trust approval by which the owner declines it. */
 export const REPO_TRUST_ASK_EACH_TIME = "ask-each-time";
-
-/** Whether `text` names a repository as `owner/repo`, as GitHub names allow, with a repo part other than `.` and `..`. */
-export function isRepoName(text: string): boolean {
-  if (!REPO_NAME.test(text)) return false;
-  const repo = text.slice(text.indexOf("/") + 1);
-  return repo !== "." && repo !== "..";
-}
 
 /** The repository a standing folder-trust approval covers, and when it ends (SPEC "Decision inbox"). */
 export const repoTrustSchema = z.strictObject({

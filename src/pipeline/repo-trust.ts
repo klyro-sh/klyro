@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, REPO_TRUST_ASK_EACH_TIME } from "../decisions/model.js";
 
-export { isRepoName } from "../decisions/model.js";
+export { isRepoName } from "../patterns.js";
 
 /**
  * A standing folder-trust approval: the owner's signed permission for the

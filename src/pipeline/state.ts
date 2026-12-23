@@ -43,7 +43,7 @@ const trustEntrySchema = z.strictObject({
   /** The session instance the decision names, copied from its `trust`. */
   session: z.string(),
   startedAt: z.string(),
-  /** When a key was sent for it; no second press follows. */
+  /** When a key was sent for it, or, with `standing` at `gates.folderTrust`, when the clerk was about to send one: that record is saved before the key, so it does not prove a key went out. No second press follows either way. */
   sent: z.number().optional(),
   /** When a clerk run first saw that session instance not at the trust prompt; it ends the retry window. */
   left: z.number().optional(),
