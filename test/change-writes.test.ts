@@ -32,10 +32,13 @@ const TICKET = parseTicketRef("o/r#2");
 /** Everything any run printed or threw, and every URL it asked for, checked after each test. */
 const texts: string[] = [];
 const urls: string[] = [];
+/** The GraphQL operations of the runs that never look at which PRs close the ticket: all but `open` and `list`. */
+const operations: (string | undefined)[] = [];
 
 afterEach(() => {
   for (const text of texts.splice(0)) expect(text).not.toContain(TOKEN);
   for (const url of urls.splice(0)) expect(url.startsWith("https://api.github.com/"), url).toBe(true);
+  expect(operations.splice(0)).not.toContain("KlyroLinkedChanges");
 });
 
 interface Options {
@@ -117,8 +120,7 @@ async function world(options: Options = {}) {
       throw error;
     } finally {
       texts.push(out);
-      // Neither command looks at which PRs close the ticket.
-      if (args[0] !== "open" && args[0] !== "list") expect(sent.slice(before).map((r) => r.operation)).not.toContain("KlyroLinkedChanges");
+      if (args[0] !== "open" && args[0] !== "list") operations.push(...sent.slice(before).map((r) => r.operation));
     }
     return out;
   };
