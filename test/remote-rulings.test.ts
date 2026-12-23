@@ -13,6 +13,7 @@ import { Refusal } from "../src/refusal.js";
 import { type AdminDeps, AdminService, type RulingSigner } from "../src/web/admin.js";
 import { fullRemoteHandlers, type Handling } from "../src/web/server.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
+import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 /**
@@ -92,7 +93,7 @@ async function world(options: { mac?: boolean; phone?: boolean } = {}) {
   const rule = async (signer: Signer, key: SoftAuthenticator, c: RulingContent) => store.rule(c, await signer.verifyRuling(c, key.sign(await signer.rulingOptions(c)) as never));
   const onPhone = (id: string, text?: string) => rule(remote, phone, content(id, text));
   const onMac = (id: string, text?: string) => rule(local, mac, content(id, text));
-  const saved = async () => readFile(files.memory, "utf8").catch(() => "none");
+  const saved = () => savedMemory(stateDir);
   const facts = async () => (JSON.parse(await saved()) as { facts: Fact[] }).facts;
   const change = async (id: string, by: (fact: Fact) => Fact) => {
     const all = await facts();
@@ -101,12 +102,10 @@ async function world(options: { mac?: boolean; phone?: boolean } = {}) {
   let failed = false;
   /** One run of the CLI; it throws where `klyro` exits 1 with an error, and sets `failed` where it only fails. */
   const cli = async (...args: string[]) => {
-    let out = "";
     failed = false;
-    const program = buildProgram({ env: {}, paths, clock, run: fakeRunner(() => undefined).run, out: (t) => void (out += t), fail: () => void (failed = true), interactive: async () => 0 });
-    program.exitOverride();
-    await program.parseAsync(["node", "klyro", ...args]);
-    return out;
+    const run = await runCli(paths, clock, args);
+    failed = run.failed;
+    return run.out;
   };
   /** The ids `klyro recall` prints as rulings, sorted. */
   const rulings = async () => (await cli("recall", "o/r")).split("\n").filter((l) => l.startsWith("ruling  ")).map((l) => l.split("  ")[1] ?? "").sort();
@@ -124,19 +123,10 @@ const asSession = (w: World, code = "EPERM") => {
   fault.read.set(w.files.devices, code);
 };
 
-/** The four requests, for a stored ruling `id`; the retirement has no assertion. */
-const four = (w: World, id: string) =>
-  [
-    ["postMemoryRulingChallenge", { repo: "o/r", text: "A new ruling" }],
-    ["postMemoryRuling", { ...w.content("M-0000aa", "A new ruling"), assertion: w.phone.sign({ challenge: "abc" }) }],
-    ["postMemoryForgetChallenge", { repo: "o/r", id, reason: "stale" }],
-    ["postMemoryForget", { repo: "o/r", id, reason: "stale" }],
-  ] as const;
-
 /** Every one of the four is refused with `text`, a 409, and nothing is written. */
 async function allRefused(w: World, id: string, text: string) {
   const before = await w.saved();
-  for (const [route, body] of four(w, id)) {
+  for (const { route, body } of rulingRequests(id, w.phone.sign({ challenge: "abc" }))) {
     const refused = w.tailscale(route, body);
     await expect(refused, route).rejects.toBeInstanceOf(Refusal);
     await expect(refused, route).rejects.toThrow(text);

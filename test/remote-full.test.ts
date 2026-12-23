@@ -2,7 +2,6 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { buildProgram } from "../src/cli.js";
 import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -31,7 +30,8 @@ import { actionCommand } from "../src/web/shared-actions.js";
 import { configCommand } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
-import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
+import { FakeClock, tempDir } from "./helpers.js";
+import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -991,14 +991,6 @@ describe("what stays on the Mac", () => {
 
 describe("owner rulings over Tailscale", () => {
   const MEMORY = "/api/v1/memory";
-  /** The four requests; `id` names the ruling to retire, and the retirement has no assertion. */
-  const four = (id: string, assertion: unknown) =>
-    [
-      ["/ruling/challenge", { repo: "o/r", text: "New" }],
-      ["/ruling", { repo: "o/r", id: "M-0000aa", text: "New", at: "2026-12-10T12:00:00.000Z", assertion }],
-      ["/forget/challenge", { repo: "o/r", id, reason: "stale" }],
-      ["/forget", { repo: "o/r", id, reason: "stale" }],
-    ] as const;
   /** Signs a ruling with `key` on the page `port` serves, or on the Tailscale page. */
   async function add(r: Awaited<ReturnType<typeof serve>>, key: SoftAuthenticator, text: string, port?: number) {
     const at = port !== undefined ? { port } : {};
@@ -1010,20 +1002,8 @@ describe("owner rulings over Tailscale", () => {
     return String(ruling.id);
   }
   /** What `klyro recall` prints for the test state. */
-  async function recall(dir: string) {
-    let out = "";
-    await buildProgram({
-      env: {},
-      paths: { configDir: dir, configFile: join(dir, "config.json"), stateDir: dir, logsDir: join(dir, "logs"), cacheDir: join(dir, "cache") },
-      clock: new FakeClock(),
-      run: fakeRunner(() => undefined).run,
-      out: (text) => void (out += text),
-      fail: () => {},
-      interactive: async () => 0,
-    }).parseAsync(["node", "klyro", "recall", "o/r"]);
-    return out;
-  }
-  const saved = (dir: string) => readFile(memoryFile(dir, "o/r"), "utf8").catch(() => "none");
+  const recall = async (dir: string) =>
+    (await runCli({ configDir: dir, configFile: join(dir, "config.json"), stateDir: dir, logsDir: join(dir, "logs"), cacheDir: join(dir, "cache") }, new FakeClock(), ["recall", "o/r"])).out;
 
   it("adds a ruling, makes a fact one and retires one with the phone's passkey, and klyro recall prints them so", async () => {
     const r = await signingRig();
@@ -1072,12 +1052,12 @@ describe("owner rulings over Tailscale", () => {
       [enrolled, id, "needs a passkey on the Mac too; register one there first"],
       [bare, local, ENROLL],
     ] as const) {
-      const before = await saved(r.dir);
-      for (const [path, body] of four(ruling, mac.sign({ challenge: "abc" }))) {
-        const refused = await r.call(`${MEMORY}${path}`, { body });
+      const before = await savedMemory(r.dir);
+      for (const { path, body } of rulingRequests(ruling, mac.sign({ challenge: "abc" }))) {
+        const refused = await r.call(path, { body });
         expect([refused.status, refused.json().error], path).toEqual([409, expect.stringContaining(text)]);
       }
-      expect(await saved(r.dir)).toBe(before);
+      expect(await savedMemory(r.dir)).toBe(before);
     }
     // Signed while the Mac had a passkey: it still counts.
     expect(await recall(enrolled.dir)).toContain(`ruling  ${id}  `);
@@ -1087,12 +1067,12 @@ describe("owner rulings over Tailscale", () => {
     const r = await signingRig();
     const id = await add(r, r.phone, "By the phone");
     await writeFile(join(r.dir, "passkey.json"), "{");
-    const before = await saved(r.dir);
-    for (const [path, body] of four(id, r.phone.sign({ challenge: "abc" }))) {
-      const refused = await r.call(`${MEMORY}${path}`, { body });
+    const before = await savedMemory(r.dir);
+    for (const { path, body } of rulingRequests(id, r.phone.sign({ challenge: "abc" }))) {
+      const refused = await r.call(path, { body });
       expect([refused.status, refused.json().error], path).toEqual([409, expect.stringContaining("the Mac's passkey cannot be read")]);
     }
-    expect(await saved(r.dir)).toBe(before);
+    expect(await savedMemory(r.dir)).toBe(before);
     const none = await serve({ full: true });
     const { fact } = await new MemoryStore({ stateDir: none.dir, clock: none.clock }).remember("o/r", "plain", "w1");
     expect((await none.call(`${MEMORY}/forget`, { body: { repo: "o/r", id: fact.id, reason: "stale" } })).status).toBe(200);
@@ -1100,8 +1080,8 @@ describe("owner rulings over Tailscale", () => {
 
   it("serves none of the four with remote.full off", async () => {
     const r = await serve();
-    for (const [path, body] of four("M-00000a", { id: "x" })) {
-      const refused = await r.call(`${MEMORY}${path}`, { body });
+    for (const { path, body } of rulingRequests("M-00000a", { id: "x" })) {
+      const refused = await r.call(path, { body });
       expect([refused.status, refused.json().error], path).toEqual([403, NOT_SERVED]);
     }
   });
