@@ -4,6 +4,7 @@ import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState, Table } from "../components";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
+import { settingHref } from "./settings/areas";
 
 const TYPE_LABEL: Record<ChangeEntry["type"], string> = { feature: "New", fix: "Fix", change: "Change" };
 const TYPE_TONE: Record<ChangeEntry["type"], BadgeTone> = { feature: "accent", fix: "good", change: "neutral" };
@@ -127,7 +128,7 @@ function AutoLine({ auto }: { auto: UpdatesView["auto"] }) {
         </p>
       ) : (
         <p>
-          Auto update: off. Turn it on in <a href="/settings">Settings</a>.
+          Auto update: off. Turn it on in <a href={settingHref("updates.auto")}>Settings</a>.
         </p>
       )}
       {auto.last !== undefined &&

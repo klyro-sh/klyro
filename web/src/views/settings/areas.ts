@@ -1,14 +1,40 @@
-import { SWITCHES } from "../../../../src/web/shared";
-import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
+import { SWITCHES } from "../../../../src/web/shared.js";
+import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help.js";
+
+/** A heading in a section, and the keys under it. */
+export interface SettingGroup {
+  readonly title: string;
+  readonly keys: readonly string[];
+}
 
 /** The Safety section's keys, in the groups it shows them in. */
 export const SAFETY_GROUPS = [
   { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
   { title: "Claude Code", keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
   { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "github.acceptedBypass"] },
-] as const;
+] as const satisfies readonly SettingGroup[];
 
-/** The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds. */
+/** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own. */
+export const HOUSEKEEPING_GROUPS = [
+  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb"] },
+  { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
+  { title: "Snapshots", keys: ["snapshots.dir", "snapshots.keepDays"] },
+  { title: "Updates", keys: ["updates.auto", "updates.intervalMinutes"] },
+  { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
+  { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
+] as const satisfies readonly SettingGroup[];
+
+/** The Feedback section's keys: what the daily triage does with logged friction. */
+export const FEEDBACK_GROUPS = [
+  { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
+] as const satisfies readonly SettingGroup[];
+
+const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
+
+/**
+ * The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds.
+ * One with `groups` is built on the config view (ConfigSection.tsx), so All settings leaves its keys out.
+ */
 export const AREAS = [
   { id: "general", label: "General", keys: ["maxWorkingSessions", "timeZone", "awayHours"] },
   {
@@ -24,14 +50,21 @@ export const AREAS = [
     ],
   },
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
-  { id: "safety", label: "Safety", keys: SAFETY_GROUPS.flatMap((group): readonly string[] => group.keys) },
-] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[] }>;
+  { id: "safety", label: "Safety", groups: SAFETY_GROUPS, keys: keysOf(SAFETY_GROUPS) },
+  { id: "housekeeping", label: "Housekeeping", groups: HOUSEKEEPING_GROUPS, keys: keysOf(HOUSEKEEPING_GROUPS) },
+  { id: "feedback", label: "Feedback", groups: FEEDBACK_GROUPS, keys: keysOf(FEEDBACK_GROUPS) },
+] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
 
 export type AreaId = (typeof AREAS)[number]["id"];
 
 /** The area a catalogue key belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
+}
+
+/** Whether a section built on the config view shows the key, so All settings does not. */
+export function inConfigSection(key: string): boolean {
+  return AREAS.some((area) => "groups" in area && area.keys.includes(key));
 }
 
 /** A setting's own address, or All settings for a key with no row on this page. `scope` is the row's track ref or helper agent name. */

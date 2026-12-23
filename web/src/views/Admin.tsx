@@ -8,7 +8,7 @@ import { createPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type SectionId, useDraft } from "./Settings";
-import { areaOf } from "./settings/areas";
+import { inConfigSection } from "./settings/areas";
 import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
 
@@ -104,12 +104,12 @@ function AllSettings({ config }: { config: ConfigSource }) {
   };
 
   const groups = new Map<string, ConfigField[]>();
-  for (const f of view?.fields ?? []) if (areaOf(f.key) !== "safety") groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
+  for (const f of view?.fields ?? []) if (!inConfigSection(f.key)) groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
   return (
     <section aria-labelledby="all-settings">
       <h2 id="all-settings">All settings</h2>
       <p className="muted small">
-        Every key in the config file but those under Safety, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
+        Every key in the config file but those under Safety, Housekeeping and Feedback, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
       </p>
       {view !== undefined && (
         <div className="card">

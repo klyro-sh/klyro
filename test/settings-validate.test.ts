@@ -5,6 +5,7 @@ import { getConfigValue, parseConfig, setConfigValue } from "../src/config.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
+import { FEEDBACK_GROUPS, HOUSEKEEPING_GROUPS } from "../web/src/views/settings/areas.js";
 import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
 
 /** Whether the server stores the value: POST /api/settings checks the request, then the settings service runs setConfigValue. */
@@ -119,6 +120,39 @@ describe("the Safety section's checks", () => {
     const entries = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `d${i}`));
     for (const n of [200, 201]) expect(invalidList("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
     expect(invalidList("sensitivePaths", entries(201))).toBe("At most 200 entries.");
+  });
+});
+
+describe("the Housekeeping and Feedback sections' checks", () => {
+  const texts: Record<string, { good: string[]; bad: string[] }> = {
+    "selfImprovement.repo": { good: ["klyro-sh/klyro", "o/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/", "null", "123"] },
+    "selfImprovement.track": { good: ["klyro-sh/klyro#14", "o/r#1", "null"], bad: ["", "o/r", "o/r#0", "o/r#01", "o/r#x", "r#1", "o/r#1 ", "123"] },
+    "memoryDigest.at": { good: ["00:00", "09:00", "23:59"], bad: ["", "24:00", "9:00", "07:60", "null", "0900"] },
+    "snapshots.dir": { good: ["/backups", "/a b/c", `/${"x".repeat(299)}`, "null"], bad: ["", "backups", "~/backups", "./x", "123"] },
+    "janitor.warnGb": { good: ["1", "2.5", "10000"], bad: ["0.5", "10001", "", "abc", "null", "-1"] },
+    "github.checksApp.id": { good: ["null"], bad: [] },
+    ...Object.fromEntries(["manager", "worker", "triage"].map((role) => [`sessions.${role}.autoCompactPercent`, { good: ["null"], bad: ["1.5"] }])),
+  };
+  const numbers = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS]
+    .flatMap((group): readonly string[] => group.keys)
+    .filter((key) => SETTINGS_HELP[key]?.range !== undefined && key !== "janitor.warnGb");
+
+  it.each(Object.entries(texts))("refuse exactly what the server refuses for %s", (key, { good, bad }) => {
+    for (const value of [...good, ...bad]) {
+      expect(invalid(key, value) === undefined, value).toBe(good.includes(value));
+      expect(stores(key, value), value).toBe(good.includes(value));
+    }
+  });
+
+  it("covers each whole-number key", () => {
+    expect(numbers).toHaveLength(11);
+  });
+
+  it.each(numbers)("refuse exactly the numbers the server refuses for %s", (key) => {
+    const { min = 0, max = 0 } = SETTINGS_HELP[key]?.range ?? {};
+    const samples = [min - 1, min, min + 0.5, max, max + 1].map(String).concat("null", "", "abc", "05");
+    expect(samples.filter((value) => (invalid(key, value) === undefined) !== stores(key, value))).toEqual([]);
+    expect(samples.filter((value) => invalid(key, value) === undefined)).toEqual([String(min), String(max)]);
   });
 });
 

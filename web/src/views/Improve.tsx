@@ -8,6 +8,7 @@ import { api } from "../api";
 import { Badge, Button, Card, Checkbox, EmptyState, ErrorState, LoadingState, Table, type TableColumn } from "../components";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
+import { settingHref } from "./settings/areas";
 
 /**
  * The self-improvement loop: what slowed sessions down (the friction log),
@@ -57,7 +58,7 @@ export function Improve() {
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
-          {!data.enabled && <p className="notice">The triage and the scorecard are off (selfImprovement.enabled). Turn them on in Settings, All settings.</p>}
+          {!data.enabled && <p className="notice">The triage and the scorecard are off (selfImprovement.enabled). Turn them on in <a href={settingHref("selfImprovement.enabled")}>Settings, Feedback</a>.</p>}
           <section aria-labelledby="triage">
             <h2 id="triage">Triage</h2>
             <Card>
@@ -130,7 +131,7 @@ function MemoryDigest({ data, error }: { data: MemoryDigestView | undefined; err
   } else {
     body = (
       <>
-        {!data.enabled && <p className="notice">The memory digest is off (memoryDigest.enabled). Turn it on in Settings, All settings.</p>}
+        {!data.enabled && <p className="notice">The memory digest is off (memoryDigest.enabled). Turn it on in <a href={settingHref("memoryDigest.enabled")}>Settings, Housekeeping</a>.</p>}
         {data.error !== undefined && <ErrorState message={data.error} />}
         {data.digest === undefined && data.error === undefined && data.enabled && (
           <EmptyState title={`No memory digest yet; the daily job writes one after ${data.at} on a day a repo's memory changed enough.`} />

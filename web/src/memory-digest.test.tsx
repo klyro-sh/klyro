@@ -38,9 +38,9 @@ function digest(repos: readonly MemoryDigestRepo[]): MemoryDigestView["digest"] 
 }
 
 /** Opens the Improve page with `answer` for the digest route; returns the Memory digest section once it has left Loading. */
-async function show(answer: Answer) {
+async function show(answer: Answer, view = improve) {
   history.replaceState(null, "", "/improve");
-  routes["GET /api/improve"] = ok(improve);
+  routes["GET /api/improve"] = ok(view);
   routes["GET /api/improve/memory-digest"] = answer;
   render(<App />);
   const section = (await screen.findByRole("heading", { name: "Memory digest" })).closest("section") as HTMLElement;
@@ -77,8 +77,14 @@ describe("the Improve page's memory digest", () => {
 
   it("notes the digest is off, and still shows one that exists", async () => {
     const section = await show(ok({ enabled: false, at: "09:00", digest: digest([repo("o/a")]) }));
-    expect(within(section).getByText(/The memory digest is off \(memoryDigest\.enabled\)/)).toBeTruthy();
+    const notice = within(section).getByText(/The memory digest is off \(memoryDigest\.enabled\)/);
+    expect(notice.querySelector("a")?.getAttribute("href")).toBe("/settings?setting=memoryDigest.enabled");
     expect(within(section).getByRole("heading", { level: 3, name: "o/a" })).toBeTruthy();
+  });
+
+  it("links the triage's own off notice to its setting", async () => {
+    await show(ok({ enabled: true, at: "09:00" }), { ...improve, enabled: false });
+    expect(screen.getByText(/The triage and the scorecard are off/).querySelector("a")?.getAttribute("href")).toBe("/settings?setting=selfImprovement.enabled");
   });
 
   it("shows only the off notice when it is off with nothing to show", async () => {

@@ -176,7 +176,8 @@ export function useDraft(current: string): [string, (value: string) => void] {
 
 
 export type DraftField =
-  | { readonly kind: "number" | "text"; readonly placeholder?: string | undefined }
+  | { readonly kind: "number"; readonly placeholder?: string | undefined; /** "any" takes a fraction; the default is whole steps. */ readonly step?: "any" | undefined }
+  | { readonly kind: "text"; readonly placeholder?: string | undefined }
   | { readonly kind: "select"; readonly options: readonly SelectOption[] };
 
 export interface DraftRowProps {
@@ -225,6 +226,7 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
         type="number"
         min={help.range?.min}
         max={help.range?.max}
+        step={field.step}
         hint={rangeHint(help)}
         error={error}
         placeholder={field.placeholder}

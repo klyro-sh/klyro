@@ -1,6 +1,4 @@
-import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
-
-const TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+import { CLOCK_TIME, GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, REPO_NAME, REPO_NUMBER, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
 
 /**
  * The message for a single value the server would refuse (a list's is invalidList's), checked as src/config.ts checks it; undefined when it is fine.
@@ -14,14 +12,21 @@ export function invalid(setting: string, value: string): string | undefined {
   if (setting === "runtimes.claude-code.command" && (!/^(\/|[^\s/-][^\s/]*$)/.test(value) || jsonValue(value) !== undefined)) {
     return "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude.";
   }
+  // POST /api/admin/config takes 4000 characters, and a path may need more than the 200 below.
+  if (setting === "snapshots.dir") {
+    if (value.length > 4000) return "At most 4000 characters.";
+    return value === "null" || value.startsWith("/") ? undefined : "Must be an absolute folder path, such as /Users/me/backups.";
+  }
   // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
   if (value.length > 200) return "At most 200 characters.";
   const help = SETTINGS_HELP[setting];
   if (help?.range !== undefined) {
-    if (value === "null") return undefined;
+    if (value === "null" && setting.endsWith(".autoCompactPercent")) return undefined;
     // The server reads the value as JSON: "05" is not a number there, "1e1" is 10.
     const n = jsonNumber(value);
     const { min = 0, max = Number.MAX_SAFE_INTEGER } = help.range;
+    // The one range that takes a fraction.
+    if (setting === "janitor.warnGb") return n >= min && n <= max ? undefined : `Must be a number from ${min} to ${max}.`;
     return Number.isInteger(n) && n >= min && n <= max ? undefined : `Must be a whole number from ${min} to ${max}.`;
   }
   if (setting === "timeZone") {
@@ -37,6 +42,9 @@ export function invalid(setting: string, value: string): string | undefined {
     const hours = JSON.parse(value) as { start: string; end: string };
     return invalidTime(hours.start) ?? invalidTime(hours.end);
   }
+  if (setting === "memoryDigest.at") return invalidTime(value);
+  if (setting === "selfImprovement.repo") return REPO_NAME.test(value) ? undefined : "Must be owner/repo.";
+  if (setting === "selfImprovement.track") return value === "null" || REPO_NUMBER.test(value) ? undefined : "Must be owner/repo#number, such as klyro-sh/klyro#14.";
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
   if (setting.endsWith(".model") && value !== "null" && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
@@ -68,7 +76,7 @@ export function invalidItem(setting: string, item: string): string | undefined {
     case "sessions.sandbox.writable":
       return item.startsWith("/") && !item.split("/").includes("..") ? undefined : "Must be an absolute folder path such as /Users/me/.cache/tool, with no .. in it.";
     case "github.acceptedBypass":
-      return /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/.test(item) ? undefined : "Must be owner/repo.";
+      return REPO_NAME.test(item) ? undefined : "Must be owner/repo.";
     case "sensitivePaths":
       return item !== "" && item.length <= 200 && !/^\.{0,2}\//.test(item) ? undefined : "Must be relative to the repo's top folder, such as deploy/**, and at most 200 characters.";
     default:
@@ -76,9 +84,9 @@ export function invalidItem(setting: string, item: string): string | undefined {
   }
 }
 
-/** The message for one away-hours time the server would refuse; undefined when it is fine. */
+/** The message for one time of day the server would refuse; undefined when it is fine. */
 export function invalidTime(time: string): string | undefined {
-  return TIME.test(time) ? undefined : "Must be a 24-hour time such as 23:00.";
+  return CLOCK_TIME.test(time) ? undefined : "Must be a 24-hour time such as 23:00.";
 }
 
 /** The value as JSON, or undefined when it is not JSON (the server then takes it as text). */

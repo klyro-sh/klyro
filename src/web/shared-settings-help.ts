@@ -6,7 +6,9 @@
  * reads its switch confirmations from here, and `GET /api/v1/settings/help`
  * answers the whole catalogue.
  *
- * Data and types only, importing only a type from shared.ts, so the browser bundle can use it.
+ * It also holds the patterns the config and the Settings page share, each defined once.
+ *
+ * Data and types only, with no node import, so the browser bundle can use it.
  * src/config.ts stays the one place that validates: test/settings-help.test.ts
  * checks this file against the schema, the switches and the signed lists in
  * shared-admin.ts, both ways.
@@ -18,6 +20,13 @@ import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 export const GITHUB_ACTIONS_APP_ID = 15368;
 /** The refusal of that id, from the schema and on the Settings page. */
 export const GITHUB_ACTIONS_APP_REFUSED = `must be your own Klyro GitHub App's id, not GitHub Actions' (${GITHUB_ACTIONS_APP_ID})`;
+
+/** A repository as owner/repo, as GitHub names allow. */
+export const REPO_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
+/** A track or ticket as owner/repo#number. */
+export const REPO_NUMBER = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/;
+/** A 24-hour time as HH:MM. */
+export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** "high": a change weakens a safety check or opens a way in, so the owner is asked once more. */
 export type SettingRisk = "low" | "high";
@@ -555,7 +564,7 @@ const CONFIG_HELP: SettingsHelp = {
     when: "Set it so the triage's fixes follow the same pipeline and switches as your other work.",
     default: "null: the triage opens its own PRs or issues.",
     risk: "high",
-    confirm: { text: "The triage will file its fixes as tickets on this track, under its switches. Change it?" },
+    confirm: { text: "With prs, the triage files its fixes as tickets on the saved track where Klyro can file them there, and sends them as PRs where it cannot or when none is set; with issues, it opens issues whatever the track is. Change it?" },
     takesEffect: "now",
     source: "src/commands/extras.ts",
     related: ["selfImprovement.fixes", "selfImprovement.repo"],
@@ -794,10 +803,10 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Watchdog ----
   "watchdog.autoFix": {
     title: "Watchdog fixes",
-    what: "Lets the clerk fix a stall itself: today, one message to a worker idle on a review that asks for changes. Off, it only reports.",
+    what: "Lets the clerk fix a stalled worker itself: a message to one idle on a review that asks for changes, one restart per run of failures of one stalled on an API error, and a compaction typed into an idle one whose screen asks for it. Off, it only reports.",
     when: "Turn it off to have every stall reported to you instead.",
     default: "true: the clerk fixes what it can.",
-    options: onOff("The clerk messages a stalled worker.", "The clerk only reports stalls."),
+    options: onOff("The clerk messages, restarts or compacts a stalled worker.", "The clerk only reports stalls."),
     risk: "low",
     takesEffect: "now",
     source: "src/pipeline/watchdog.ts",
@@ -816,11 +825,11 @@ const CONFIG_HELP: SettingsHelp = {
     related: ["watchdog.autoFix"],
   },
   "watchdog.capPerHour": {
-    title: "Watchdog messages per hour",
-    what: "At most this many automatic messages to one session in any 60 minutes.",
-    when: "Raise it for faster nudges; each message costs the session tokens.",
-    default: "1 message.",
-    units: "messages",
+    title: "Watchdog fixes per hour",
+    what: "The hourly limit the clerk checks before each automatic message, restart or compaction of a session. A review message counts only the review messages of the last 60 minutes; a restart or a compaction counts every message, restart and compaction of that hour.",
+    when: "Raise it for faster fixes; each one costs the session tokens.",
+    default: "1 fix.",
+    units: "fixes",
     range: { min: 1, max: 6 },
     risk: "low",
     takesEffect: "now",
@@ -829,10 +838,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "watchdog.stopAfter": {
     title: "Watchdog stop rule",
-    what: "After this many automatic messages that did not clear the cause, the clerk raises it to you and sends no more.",
+    what: "The most automatic messages that did not clear the cause, and the most restarts of one session after API errors, before the clerk raises it to you and stops. Each is counted on its own, and a restart that does not clear its run of failures is raised at once.",
     when: "Lower it to hear about stuck sessions sooner.",
-    default: "2 messages.",
-    units: "messages",
+    default: "2 fixes.",
+    units: "fixes",
     range: { min: 1, max: 10 },
     risk: "low",
     takesEffect: "now",
@@ -905,7 +914,7 @@ const CONFIG_HELP: SettingsHelp = {
     when: "Add a build folder your repos make that is safe to lose.",
     default: "node_modules, dist, build, out, .next, .nuxt, target, .venv, venv, __pycache__, coverage, .turbo, .cache, .parcel-cache, .pytest_cache, .mypy_cache, .gradle, .DS_Store, .eslintcache, .zuke, .dart_tool, *.log, *.tsbuildinfo and *.pyc.",
     risk: "high",
-    confirm: { text: "Worktrees holding these ignored files will be removed, and the files lost. Change the list?" },
+    confirm: { text: "This replaces the whole list. A finished worktree whose work is on GitHub can be removed, with its ignored files, when all of them match the saved list. Change the list?" },
     takesEffect: "now",
     source: "src/janitor/janitor.ts",
     related: ["janitor.enabled"],
