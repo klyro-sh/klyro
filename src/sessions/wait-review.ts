@@ -130,7 +130,8 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   // An approval already on the head answers every review of the first read, so none of them counts.
   const told = deps.told ?? new Set<string>();
   const requestedAt = snapshot.authorCommentedAt;
-  const standing = (r: SeenReview) => r.state === "CHANGES_REQUESTED" && r.commit === snapshot.headSha && !told.has(r.id) && !(deps.afterRequest === true && beforeRequest(r, requestedAt));
+  const answered = (r: SeenReview) => told.has(r.id) || (deps.afterRequest === true && beforeRequest(r, requestedAt));
+  const standing = (r: SeenReview) => r.state === "CHANGES_REQUESTED" && r.commit === snapshot.headSha && !answered(r);
   const before = new Set(snapshot.reviews.filter((r) => approvedAtStart || !standing(r)).map((r) => r.id));
   const first = freshOnHead(snapshot, before);
   // The first read counts as the first of the two reads that settle a standing review.
