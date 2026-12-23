@@ -5,17 +5,14 @@
  * world that seeds tickets and changes and acts as other accounts would.
  * test/codehost-contract.test.ts is the GitHub run.
  *
- * The suite covers every write of the interface and the reads that belong to
- * them: the owner, the changes that close a ticket or come from a branch, one
- * change read fresh, its files, checks, review threads and CI runs. It does not
- * cover `readReview`, `changeVerdicts`, `findingThreads`, `branchProtection`,
- * `changesClosingEach`, `defaultBranchCi`, `ciRunSource`, `ciArtifacts` and
- * `downloadCiArtifact` yet.
+ * The suite covers every method of the interface.
  *
- * The contract itself sets two rules that the interface's comments do not say:
+ * The contract itself sets three rules that the interface's comments do not say:
  * - the error of a write the host refused holds the reason the host gave;
  * - a status description that is too long is cut to a beginning that ends with
- *   `…`, not refused.
+ *   `…`, not refused;
+ * - `findingThreads` leaves out a thread that has more comments than the host
+ *   gives, as a later comment could change what the thread says.
  *
  * A write that is sent once stands exactly once after its answer was lost, and
  * fails with a `ChangeWriteUnconfirmedError`. A world loses one answer only, so
@@ -25,8 +22,10 @@
  * Every case runs on a fresh world, on repo Zed/App. Tickets are #100 and up,
  * changes #110 and up.
  */
+import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
+  ArtifactDownloadError,
   BranchNotFoundError,
   type ChangeCheck,
   type ChangeEdit,
@@ -34,7 +33,13 @@ import {
   ChangeWriteUnconfirmedError,
   type ChecksState,
   type CodeHost,
+  type FindingComment,
+  type HeadChecks,
   type LinkedPull,
+  type ListedChange,
+  type ReviewDecision,
+  type ReviewerVerdict,
+  SAFE_ID,
 } from "../src/codehost/codehost.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import { changeRunUrl, changeUrl, sameChange, type ChangeRef, type TicketRef } from "../src/refs.js";
@@ -44,10 +49,22 @@ export interface SeedReview {
   state: "APPROVED" | "CHANGES_REQUESTED";
   /** The commit the review was given on. */
   commit: string;
-  /** The reviewer's login. */
-  by: string;
+  /** The reviewer's login; null for a deleted account. */
+  by: string | null;
   /** The reviewer has write access; true by default. */
   writer?: boolean | undefined;
+  /** The reviewer is a bot; false by default. */
+  bot?: boolean | undefined;
+}
+
+/** One review of a change's history. */
+export interface SeedPastReview {
+  by: string;
+  /** false by default. */
+  bot?: boolean | undefined;
+  state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
+  commit: string;
+  at: string;
 }
 
 /** A change a world puts in place, as another account or an earlier run would have left it. */
@@ -77,8 +94,19 @@ export interface SeedChange {
   checks?: ChecksState | undefined;
   /** The change's last commit; the head by default. */
   lastCommitSha?: string | undefined;
-  /** None by default. */
+  /** When the last commit was made; not known by default. */
+  lastCommitAt?: string | undefined;
+  /** Each reviewer's newest verdict; none by default. */
   reviews?: readonly SeedReview[] | undefined;
+  /**
+   * The host has more reviewers than one read of the verdicts takes: more with
+   * write access, or more only among all of them. Neither by default.
+   */
+  moreReviewers?: "with-write-access" | "in-all" | undefined;
+  /** The host's own review decision; "none" by default. */
+  decision?: ReviewDecision | undefined;
+  /** Every review the change got, oldest first, apart from `reviews`; none by default. */
+  history?: readonly SeedPastReview[] | undefined;
 }
 
 /** One job of a seeded CI run. */
@@ -106,6 +134,53 @@ export interface SeedCiRun {
   branch?: string | undefined;
   /** Its head is in a fork; false by default. */
   fork?: boolean | undefined;
+  /** The host no longer names the repo its head is in; false by default. */
+  headRepoGone?: boolean | undefined;
+}
+
+/** A rule that guards a branch. */
+export interface SeedRule {
+  needsChange: boolean;
+  /** How many approvals it asks for; 0 by default. */
+  approvals?: number | undefined;
+  /** How many status checks must pass; 0 by default. */
+  checks?: number | undefined;
+  /** Somebody may skip it; false by default. */
+  skippable?: boolean | undefined;
+}
+
+/** What guards a repo's default branch. */
+export interface SeedProtection {
+  rules: readonly SeedRule[];
+  /** A part of the rules, none of those in `rules`, cannot be read; false by default. */
+  partUnreadable?: boolean | undefined;
+}
+
+/** How the download of an artifact fails: the host refuses it, it fails before the first byte, or it breaks off after the first piece. */
+export type DownloadFailure = "refused" | "not-started" | "broken-off";
+
+/** An artifact a CI run left. */
+export interface SeedArtifact {
+  id: number;
+  name: string;
+  /** false by default. */
+  expired?: boolean | undefined;
+  /** Its bytes, in the pieces the host serves. The size the host lists is theirs. */
+  pieces: readonly Uint8Array[];
+  /** Everything after the first piece waits for `release`; false by default. */
+  holdBack?: boolean | undefined;
+  /** The host's answer or error holds `text`, and so does the download's address where the host has one. */
+  fails?: { how: DownloadFailure; text: string } | undefined;
+}
+
+/** Where a seeded artifact's bytes come from. */
+export interface ArtifactSource {
+  /** Settles when the first piece was taken. */
+  readonly firstTaken: Promise<void>;
+  /** How many pieces were taken. */
+  taken(): number;
+  /** Lets the pieces that were held back go, and the source end. */
+  release(): void;
 }
 
 /** The checks on a change's head, in the order the host holds them. */
@@ -115,12 +190,32 @@ export interface SeedChecks {
   more?: boolean | undefined;
 }
 
-/** A review thread with its first comment. */
-export interface SeedThread {
+/** A comment, in a review thread or in a change's conversation. */
+export interface SeedComment {
   text: string;
-  /** The login of the comment's author. */
   by: string;
+  /** Its author is a bot; false by default. */
+  bot?: boolean | undefined;
+  /** When it was posted; the world's own choice by default. */
+  at?: string | undefined;
+}
+
+/** A comment in a change's conversation; nobody edited it by default. */
+export interface SeedConversationComment extends SeedComment {
+  edited?: { by: string; bot: boolean; at: string } | undefined;
+}
+
+/** A review thread with its first comment. */
+export interface SeedThread extends SeedComment {
   resolved: boolean;
+  /** The world's own choice by default. */
+  path?: string | undefined;
+  /** None by default. */
+  line?: number | undefined;
+  /** The comments after the first, oldest first; none by default. */
+  replies?: readonly SeedComment[] | undefined;
+  /** The thread holds more comments than the host gives; false by default. */
+  moreComments?: boolean | undefined;
 }
 
 /** A comment in a change's conversation, as the host holds it. */
@@ -145,6 +240,18 @@ export interface CodeHostWorld {
   ): void;
   /** Required when `host.ciJobs`, `host.headRuns` or a re-run is defined. */
   seedCiRun?(change: ChangeRef, run: SeedCiRun): void;
+  /** Puts an artifact in a run of the ticket's repo. Required when `host.ciArtifacts` or `host.downloadCiArtifact` is defined. */
+  seedArtifact?(at: TicketRef, runId: number, artifact: SeedArtifact): ArtifactSource;
+  /** Names the default branch of the ticket's repo; "main" until then. */
+  setDefaultBranch(at: TicketRef, branch: string): void;
+  /** Puts these rules, and no others, on the default branch of the ticket's repo. */
+  protect(at: TicketRef, protection: SeedProtection): void;
+  /** From now on the host cannot read which changes close the ticket. */
+  hideChangesOf(ticket: TicketRef): void;
+  /** Adds a review to the end of the change's history. */
+  addReview(change: ChangeRef, review: SeedPastReview): void;
+  /** Adds a comment to the end of the change's conversation. */
+  addComment(change: ChangeRef, comment: SeedConversationComment): void;
   /** Puts a branch in the ticket's repo. */
   putBranch(at: TicketRef, branch: string): void;
   /** Moves the change's head to another commit, as a push would. */
@@ -181,8 +288,13 @@ function entry(pulls: readonly LinkedPull[], ref: ChangeRef): LinkedPull {
 }
 
 /** Fails when the world lacks a hook that `method`, which the host has, needs. */
-function needs(world: CodeHostWorld, method: keyof CodeHost, hooks: ReadonlyArray<"seedCiRun" | "reruns">): void {
+function needs(world: CodeHostWorld, method: keyof CodeHost, hooks: ReadonlyArray<"seedCiRun" | "reruns" | "seedArtifact">): void {
   for (const hook of hooks) expect(world[hook], `a host with ${method} needs a world with ${hook}`).toBeDefined();
+}
+
+/** What a call resolves with; fails the case when it is rejected. */
+async function given<T>(call: Promise<T>): Promise<T> {
+  return call.catch((error: unknown) => expect.fail(`the call was rejected: ${String(error)}`));
 }
 
 /** The error a call is rejected with; fails when it resolves. */
@@ -611,6 +723,577 @@ const READ_CASES: readonly CodeHostCase[] = [
   },
 ];
 
+/** The time of a minute on the day the cases play. */
+const at = (minute: number): string => `2026-12-01T10:${String(minute).padStart(2, "0")}:00Z`;
+
+const REVIEW_CASES: readonly CodeHostCase[] = [
+  {
+    name: "readReview: state, head, decision and checks",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const seeds: ReadonlyArray<{ state: LinkedPull["state"]; headSha: string; decision?: ReviewDecision; checks: HeadChecks }> = [
+        { state: "open", headSha: H, decision: "approved", checks: "success" },
+        { state: "closed", headSha: B, decision: "changes_requested", checks: "failure" },
+        { state: "merged", headSha: H, decision: "review_required", checks: "pending" },
+        { state: "open", headSha: B, checks: "none" },
+      ];
+      for (const [i, seed] of seeds.entries()) {
+        const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], ...seed });
+        const read = await world.host.readReview(change);
+        expect(read).toEqual({ decision: "none", ...seed, reviews: [] });
+        expect(read).not.toHaveProperty("authorCommentedAt");
+      }
+    },
+  },
+  {
+    name: "readReview: stale head",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], checks: "success", lastCommitSha: B });
+      const read = await world.host.readReview(c110);
+      expect(read.headSha).toBe(H);
+      expect(read.checks).toBe("pending");
+    },
+  },
+  {
+    name: "readReview: every review but the author's, oldest first",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        author: "mallory",
+        history: [
+          { by: "rita", state: "CHANGES_REQUESTED", commit: B, at: at(1) },
+          { by: "mallory", state: "COMMENTED", commit: H, at: at(2) },
+          { by: "sam", state: "COMMENTED", commit: H, at: at(3) },
+          { by: "Mallory", state: "COMMENTED", commit: H, at: at(4) },
+          { by: "rita", state: "APPROVED", commit: H, at: at(5) },
+        ],
+      });
+      const { reviews } = await world.host.readReview(c110);
+      expect(reviews.map(({ id: _id, ...review }) => review)).toEqual([
+        { author: "rita", state: "CHANGES_REQUESTED", commit: B, submittedAt: at(1) },
+        { author: "sam", state: "COMMENTED", commit: H, submittedAt: at(3) },
+        { author: "rita", state: "APPROVED", commit: H, submittedAt: at(5) },
+      ]);
+    },
+  },
+  {
+    name: "readReview: a review keeps its id",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const review = { by: "rita", state: "COMMENTED", commit: H, at: at(1) } as const;
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], history: [review, { ...review, at: at(2) }] });
+      const ids = async () => (await world.host.readReview(c110)).reviews.map((r) => r.id);
+      const first = await ids();
+      expect(first).toHaveLength(2);
+      for (const id of first) expect(id).not.toBe("");
+      expect(await ids()).toEqual(first);
+      world.addReview(c110, { ...review, at: at(3) });
+      const later = await ids();
+      expect(later.slice(0, 2)).toEqual(first);
+      expect(later).toHaveLength(3);
+      expect(new Set(later).size, "each review has an id of its own").toBe(3);
+    },
+  },
+  {
+    name: "readReview: the author's newest comment",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], author: "mallory" });
+      const c111 = world.seedChange("Zed/App#111", { closes: [t100], author: "mallory" });
+      world.addComment(c110, { by: "mallory", text: "one", at: at(1) });
+      world.addComment(c110, { by: "mallory", text: "two", at: at(2) });
+      world.addComment(c110, { by: "rita", text: "three", at: at(3) });
+      world.addComment(c111, { by: "rita", text: "four", at: at(4) });
+      expect((await world.host.readReview(c110)).authorCommentedAt).toBe(at(2));
+      expect(await world.host.readReview(c111)).not.toHaveProperty("authorCommentedAt");
+    },
+  },
+  {
+    name: "findingThreads: author, head and its time",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], author: "mallory", headSha: B, lastCommitAt: at(1) });
+      expect(await world.host.findingThreads(c110)).toEqual({ author: "mallory", headSha: B, headCommittedAt: at(1), changesReviews: [], threads: [], comments: [] });
+    },
+  },
+  {
+    name: "findingThreads: stale head",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], lastCommitSha: B, lastCommitAt: at(1) });
+      const read = await world.host.findingThreads(c110);
+      expect(read.headSha).toBe(H);
+      expect(read).not.toHaveProperty("headCommittedAt");
+    },
+  },
+  {
+    name: "findingThreads: reviews that ask for changes",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        history: [
+          { by: "review-bee", bot: true, state: "CHANGES_REQUESTED", commit: B, at: at(1) },
+          { by: "sam", state: "COMMENTED", commit: H, at: at(2) },
+          { by: "rita", state: "CHANGES_REQUESTED", commit: H, at: at(3) },
+          { by: "nora", state: "APPROVED", commit: H, at: at(4) },
+        ],
+      });
+      expect((await world.host.findingThreads(c110)).changesReviews).toEqual([
+        { author: "review-bee", bot: true, commit: B, at: at(1) },
+        { author: "rita", bot: false, commit: H, at: at(3) },
+      ]);
+    },
+  },
+  {
+    name: "findingThreads: threads",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.addThread(c110, {
+        text: "first",
+        by: "review-bee",
+        bot: true,
+        at: at(1),
+        resolved: false,
+        path: "src/b.ts",
+        line: 12,
+        replies: [
+          { text: "why?", by: "sam", at: at(2) },
+          { text: "because", by: "review-bee", bot: true, at: at(3) },
+        ],
+      });
+      world.addThread(c110, { text: "settled", by: "rita", at: at(4), resolved: true, path: "src/c.ts" });
+      const { threads } = await world.host.findingThreads(c110);
+      expect(threads).toHaveLength(2);
+      const starting = (text: string) => threads.find((t) => t.comments[0]?.body === text);
+      const [first, settled] = [starting("first"), starting("settled")];
+      expect(first).toEqual({
+        id: expect.any(String),
+        path: "src/b.ts",
+        line: 12,
+        comments: [
+          { author: "review-bee", bot: true, body: "first", at: at(1) },
+          { author: "sam", bot: false, body: "why?", at: at(2) },
+          { author: "review-bee", bot: true, body: "because", at: at(3) },
+        ],
+      });
+      expect(settled).toEqual({ id: expect.any(String), path: "src/c.ts", comments: [{ author: "rita", bot: false, body: "settled", at: at(4) }] });
+      const shown = (await world.host.reviewThreads(c110)).threads;
+      expect(first?.id).toBe(threadOf(shown, "first").id);
+      expect(settled?.id).toBe(threadOf(shown, "settled").id);
+      expect(first?.id).not.toBe(settled?.id);
+      for (const t of threads) expect(t.id).toMatch(SAFE_ID);
+    },
+  },
+  {
+    name: "findingThreads: a thread with more comments than the host gives",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.addThread(c110, { text: "long", by: "rita", resolved: false, moreComments: true });
+      world.addThread(c110, { text: "short", by: "rita", resolved: false });
+      expect((await world.host.findingThreads(c110)).threads.map((t) => t.comments.map((c) => c.body))).toEqual([["short"]]);
+    },
+  },
+  {
+    name: "findingThreads: conversation",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.addComment(c110, { by: "review-bee", bot: true, text: "summary", at: at(1), edited: { by: "review-bee", bot: true, at: at(5) } });
+      world.addComment(c110, { by: "rita", text: "plain", at: at(2) });
+      world.addComment(c110, { by: "review-bee", bot: true, text: "touched", at: at(3), edited: { by: "sam", bot: false, at: at(6) } });
+      const { comments } = await world.host.findingThreads(c110);
+      const expected: FindingComment[] = [
+        { author: "review-bee", bot: true, body: "summary", at: at(1), editedAt: at(5), editedBy: "review-bee", editedByBot: true },
+        { author: "rita", bot: false, body: "plain", at: at(2) },
+        { author: "review-bee", bot: true, body: "touched", at: at(3), editedAt: at(6), editedBy: "sam", editedByBot: false },
+      ];
+      expect(comments).toEqual(expected);
+      for (const field of ["editedAt", "editedBy", "editedByBot"]) expect(comments[1]).not.toHaveProperty(field);
+    },
+  },
+];
+
+/** A repo whose default branch is `trunk`, and what a host says guards it once these rules do. */
+function protectionReader(world: CodeHostWorld) {
+  const repo = world.seedTicket("Zed/App#100");
+  world.setDefaultBranch(repo, "trunk");
+  return async (protection: SeedProtection) => {
+    world.protect(repo, protection);
+    const read = await given(world.host.branchProtection("Zed", "App"));
+    expect(read).toMatchObject({ repo: "Zed/App", branch: "trunk" });
+    return read;
+  };
+}
+
+const PROTECTION_CASES: readonly CodeHostCase[] = [
+  {
+    name: "branchProtection: no rules",
+    async run(world) {
+      const read = await protectionReader(world)({ rules: [] });
+      expect(read).toMatchObject({ requiresPullRequest: false, approvals: 0, statusChecks: 0 });
+      expect(read.bypass ?? []).toEqual([]);
+      expect(read.classicUnreadable).toBeUndefined();
+    },
+  },
+  {
+    name: "branchProtection: one rule",
+    async run(world) {
+      const read = await protectionReader(world)({ rules: [{ needsChange: true, approvals: 2, checks: 3 }] });
+      expect(read).toMatchObject({ requiresPullRequest: true, approvals: 2, statusChecks: 3 });
+      expect(read.classicUnreadable).toBeUndefined();
+    },
+  },
+  {
+    name: "branchProtection: the most approvals of two rules",
+    async run(world) {
+      const read = protectionReader(world);
+      for (const [first, second] of [[2, 1], [1, 2]]) {
+        const rules = [first, second].map((approvals) => ({ needsChange: true, approvals }));
+        expect(await read({ rules }), `${first}, then ${second}`).toMatchObject({ requiresPullRequest: true, approvals: 2 });
+      }
+    },
+  },
+  {
+    name: "branchProtection: a rule on checks alone",
+    async run(world) {
+      const read = protectionReader(world);
+      const rule = { needsChange: false, checks: 3 };
+      for (const rules of [[rule], [rule, rule]]) expect(await read({ rules })).toMatchObject({ requiresPullRequest: false, approvals: 0, statusChecks: 3 });
+    },
+  },
+  {
+    name: "branchProtection: who may skip a rule",
+    async run(world) {
+      const read = protectionReader(world);
+      const rule = { needsChange: true, approvals: 1 };
+      const open = { ...rule, skippable: true };
+      for (const rules of [[open, rule], [rule, open]]) {
+        const { bypass = [] } = await read({ rules });
+        expect(bypass.length).toBeGreaterThan(0);
+        for (const who of bypass) expect(who).not.toBe("");
+      }
+      expect((await read({ rules: [rule, rule] })).bypass ?? []).toEqual([]);
+    },
+  },
+  {
+    name: "branchProtection: a part that cannot be read",
+    async run(world) {
+      const read = await protectionReader(world)({ rules: [{ needsChange: true, approvals: 2, checks: 3 }], partUnreadable: true });
+      expect(read).toMatchObject({ requiresPullRequest: true, approvals: 2, statusChecks: 3, classicUnreadable: expect.stringMatching(/\S/) });
+    },
+  },
+];
+
+/** The fields a list of changes gives, of a change read with more. */
+function listed({ ref, url, state, draft, headSha, headRef, mergedAt, author, baseRef, defaultBranch }: LinkedPull): ListedChange {
+  return { ref, url, state, draft, headSha, headRef, author, baseRef, defaultBranch, ...(mergedAt !== undefined ? { mergedAt } : {}) };
+}
+
+const byKey = (changes: readonly ListedChange[]) => [...changes].sort((a, b) => a.ref.key.localeCompare(b.ref.key));
+
+const CLOSING_EACH_CASES: readonly CodeHostCase[] = [
+  {
+    name: "changesClosingEach",
+    async run(world) {
+      const [t100, t101, t102] = [100, 101, 102].map((n) => world.seedTicket(`Zed/App#${n}`)) as [TicketRef, TicketRef, TicketRef];
+      world.seedChange("Zed/App#110", { closes: [t100], state: "closed" });
+      world.seedChange("Zed/App#111", { closes: [t100], state: "merged", headSha: B });
+      const c112 = world.seedChange("Zed/App#112", { closes: [t100], draft: true, author: "mallory", headRef: "klyro/100", baseRef: "dev" });
+      const c113 = world.seedChange("Zed/App#113", { closes: [t102] });
+      const tickets = [t102, t101, t100];
+      const results = await given(world.host.changesClosingEach(tickets));
+      const values = results.map((r) => (r.status === "fulfilled" ? r.value : expect.fail(`a ticket was not read: ${String(r.reason)}`)));
+      expect(values.map((v) => v.length)).toEqual([1, 0, 3]);
+      expect(values[0]?.[0]?.ref).toSatisfy((ref: ChangeRef) => sameChange(ref, c113));
+      expect(values[2]?.map((c) => c.state === "open")).toEqual([true, false, false]);
+      expect(values[2]?.[0]).toMatchObject({ state: "open", draft: true, headSha: H, headRef: "klyro/100", author: "mallory", baseRef: "dev", defaultBranch: "main" });
+      expect(values[2]?.[0]?.ref).toSatisfy((ref: ChangeRef) => sameChange(ref, c112));
+      for (const [i, ticket] of tickets.entries()) {
+        expect(byKey(values[i] ?? [])).toEqual(byKey((await world.host.changesClosing(ticket)).map(listed)));
+      }
+    },
+  },
+  {
+    name: "changesClosingEach: a ticket that cannot be read",
+    async run(world) {
+      const [t100, t101, t102] = [100, 101, 102].map((n) => world.seedTicket(`Zed/App#${n}`)) as [TicketRef, TicketRef, TicketRef];
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.seedChange("Zed/App#111", { closes: [t101] });
+      const c112 = world.seedChange("Zed/App#112", { closes: [t102] });
+      world.hideChangesOf(t101);
+      const results = await given(world.host.changesClosingEach([t100, t101, t102]));
+      expect(results.map((r) => r.status)).toEqual(["fulfilled", "rejected", "fulfilled"]);
+      expect((results[1] as PromiseRejectedResult).reason).toBeInstanceOf(Error);
+      for (const [i, change] of [[0, c110], [2, c112]] as const) {
+        const { value } = results[i] as PromiseFulfilledResult<ListedChange[]>;
+        expect(value.map((c) => sameChange(c.ref, change))).toEqual([true]);
+      }
+    },
+  },
+  {
+    name: "changesClosingEach: no tickets",
+    async run(world) {
+      expect(await given(world.host.changesClosingEach([]))).toEqual([]);
+    },
+  },
+];
+
+/** What the host's answer or error holds, and Klyro's error must not. */
+const HOST_TEXT = "text-of-the-host";
+
+type Download = (limits: { maxBytes: number; signal?: AbortSignal }) => Promise<readonly Uint8Array[]>;
+
+/** A case of the download of one artifact of 3 pieces, 6 bytes in all, unless `seed` says otherwise. */
+function downloadCase(name: string, seed: Partial<SeedArtifact>, run: (world: CodeHostWorld, download: Download, source: ArtifactSource) => Promise<void>): CodeHostCase {
+  return {
+    name: `downloadCiArtifact: ${name}`,
+    async run(world) {
+      if (world.host.downloadCiArtifact === undefined) return;
+      needs(world, "downloadCiArtifact", ["seedCiRun", "seedArtifact"]);
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.seedCiRun?.(c110, { id: 7, headSha: H, status: "completed", attempt: 1, jobs: [] });
+      const artifact = { id: 70, name: "report", pieces: [Uint8Array.of(1, 2, 3), Uint8Array.of(4), Uint8Array.of(5, 6)], ...seed };
+      const source = world.seedArtifact?.(t100, 7, artifact) as ArtifactSource;
+      const download: Download = async ({ maxBytes, signal = new AbortController().signal }) =>
+        (await world.host.downloadCiArtifact?.(t100, 70, { maxBytes, signal })) ?? [];
+      await run(world, download, source);
+    },
+  };
+}
+
+function failedDownload(name: string, how: DownloadFailure): CodeHostCase {
+  return downloadCase(name, { fails: { how, text: HOST_TEXT } }, async (world, download) => {
+    const error = await failureOf(world, () => download({ maxBytes: 100 }));
+    expect(error).toBeInstanceOf(ArtifactDownloadError);
+    // Its message, its stack, its cause and every other field.
+    expect(inspect(error, { depth: null, showHidden: true })).not.toContain(HOST_TEXT);
+  });
+}
+
+const CI_CASES: readonly CodeHostCase[] = [
+  {
+    name: "defaultBranchCi",
+    async run(world) {
+      const host = world.host;
+      if (host.defaultBranchCi === undefined) return;
+      needs(world, "defaultBranchCi", ["seedCiRun"]);
+      const t100 = world.seedTicket("Zed/App#100");
+      world.setDefaultBranch(t100, "trunk");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100], baseRef: "trunk", defaultBranch: "trunk" });
+      expect(await host.defaultBranchCi(t100)).toBeUndefined();
+      const push = { headSha: H, status: "completed", conclusion: "failure", attempt: 1, event: "push", branch: "trunk", jobs: [] };
+      const job = { name: "test", status: "completed", conclusion: "failure", runnerName: "ubuntu-24", steps: 3 };
+      world.seedCiRun?.(c110, { ...push, id: 7 });
+      world.seedCiRun?.(c110, { ...push, id: 9, headSha: B, attempt: 2, jobs: [job] });
+      world.seedCiRun?.(c110, { ...push, id: 11, event: "pull_request", branch: "klyro/110" });
+      world.seedCiRun?.(c110, { ...push, id: 12, event: "pull_request", fork: true });
+      world.seedCiRun?.(c110, { ...push, id: 13, branch: "main" });
+      world.seedCiRun?.(c110, { ...push, id: 14, workflow: { id: 2, name: "Docs" } });
+      const run = await host.defaultBranchCi(t100);
+      expect(run).toMatchObject({ id: 9, branch: "trunk", headSha: B, status: "completed", attempt: 2 });
+      expect(run?.jobs.map(({ url: _url, ...rest }) => rest)).toEqual([job]);
+      expect(changeRunUrl(c110, run?.url ?? "")).toBe(run?.url);
+    },
+  },
+  {
+    name: "ciRunSource",
+    async run(world) {
+      const host = world.host;
+      if (host.ciRunSource === undefined) return;
+      needs(world, "ciRunSource", ["seedCiRun"]);
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      const run = { headSha: H, status: "completed", attempt: 1, branch: "klyro/110", jobs: [] };
+      world.seedCiRun?.(c110, { ...run, id: 7 });
+      world.seedCiRun?.(c110, { ...run, id: 8, headSha: B, status: "in_progress", branch: "main", fork: true });
+      world.seedCiRun?.(c110, { ...run, id: 9, headRepoGone: true });
+      expect(await host.ciRunSource(t100, 7)).toEqual({ status: "completed", fromOwnRepo: true, headBranch: "klyro/110", headSha: H });
+      expect(await host.ciRunSource(t100, 8)).toEqual({ status: "in_progress", fromOwnRepo: false, headBranch: "main", headSha: B });
+      expect(await host.ciRunSource(t100, 9)).toEqual({ status: "completed", fromOwnRepo: false, headBranch: "klyro/110", headSha: H });
+      expect(await host.ciRunSource(t100, 10)).toBeUndefined();
+    },
+  },
+  {
+    name: "ciArtifacts",
+    async run(world) {
+      const host = world.host;
+      if (host.ciArtifacts === undefined) return;
+      needs(world, "ciArtifacts", ["seedCiRun", "seedArtifact"]);
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      for (const id of [7, 8]) world.seedCiRun?.(c110, { id, headSha: H, status: "completed", attempt: 1, jobs: [] });
+      const put = (runId: number, id: number, name: string, expired: boolean) => world.seedArtifact?.(t100, runId, { id, name, expired, pieces: [new Uint8Array(id), new Uint8Array(1)] });
+      put(7, 70, "report", false);
+      put(7, 71, "Report", false);
+      put(7, 72, "report", true);
+      put(7, 73, "report-2", false);
+      put(8, 74, "report", false);
+      const artifacts = await host.ciArtifacts(t100, 7, "report");
+      expect([...artifacts].sort((a, b) => a.id - b.id)).toEqual([
+        { id: 70, name: "report", bytes: 71, expired: false },
+        { id: 72, name: "report", bytes: 73, expired: true },
+      ]);
+      expect(await host.ciArtifacts(t100, 7, "gone")).toEqual([]);
+    },
+  },
+  {
+    name: "ciArtifacts: 101 of one name",
+    async run(world) {
+      const host = world.host;
+      if (host.ciArtifacts === undefined) return;
+      needs(world, "ciArtifacts", ["seedCiRun", "seedArtifact"]);
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      world.seedCiRun?.(c110, { id: 7, headSha: H, status: "completed", attempt: 1, jobs: [] });
+      const ids = Array.from({ length: 101 }, (_, i) => 200 + i);
+      for (const id of ids) world.seedArtifact?.(t100, 7, { id, name: "report", pieces: [Uint8Array.of(1)] });
+      expect((await host.ciArtifacts(t100, 7, "report")).map((a) => a.id).sort((a, b) => a - b)).toEqual(ids);
+    },
+  },
+  downloadCase("the artifact's bytes", {}, async (_world, download) => {
+    for (const maxBytes of [100, 6]) {
+      const pieces = await given(download({ maxBytes }));
+      expect(pieces.flatMap((p) => [...p]), `at most ${maxBytes} bytes`).toEqual([1, 2, 3, 4, 5, 6]);
+    }
+  }),
+  downloadCase("one byte too many", {}, async (world, download) => {
+    expect(await failureOf(world, () => download({ maxBytes: 5 }))).toBeInstanceOf(ArtifactDownloadError);
+  }),
+  downloadCase("stops reading once over the limit", { pieces: Array.from({ length: 100 }, () => new Uint8Array(8)) }, async (world, download, source) => {
+    expect(await failureOf(world, () => download({ maxBytes: 8 }))).toBeInstanceOf(ArtifactDownloadError);
+    expect(source.taken()).toBeLessThan(10);
+  }),
+  downloadCase("aborted before the call", {}, async (world, download) => {
+    expect(await failureOf(world, () => download({ maxBytes: 100, signal: AbortSignal.abort() }))).toBeInstanceOf(ArtifactDownloadError);
+  }),
+  downloadCase("aborted after the first piece", { holdBack: true }, async (world, download, source) => {
+    const abort = new AbortController();
+    const error = await failureOf(world, async () => {
+      const call = download({ maxBytes: 100, signal: abort.signal });
+      // A call that fails before it takes a piece must not leave the case waiting.
+      await Promise.race([source.firstTaken, call.catch(() => undefined)]);
+      abort.abort();
+      source.release();
+      return call;
+    });
+    expect(error).toBeInstanceOf(ArtifactDownloadError);
+    expect(source.taken()).toBeGreaterThan(0);
+  }),
+  failedDownload("refused", "refused"),
+  failedDownload("fails before the first byte", "not-started"),
+  failedDownload("breaks off midway", "broken-off"),
+];
+
+const VERDICT_CASES: readonly CodeHostCase[] = [
+  {
+    name: "changeVerdicts: state, head and decision",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const seeds: ReadonlyArray<{ state: LinkedPull["state"]; headSha: string; decision?: ReviewDecision }> = [
+        { state: "open", headSha: H, decision: "approved" },
+        { state: "closed", headSha: B, decision: "changes_requested" },
+        { state: "merged", headSha: H, decision: "review_required" },
+        { state: "open", headSha: B },
+      ];
+      for (const [i, seed] of seeds.entries()) {
+        const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], ...seed });
+        expect(await world.host.changeVerdicts(change)).toEqual({ decision: "none", ...seed, approved: false, truncated: false, reviews: [] });
+      }
+    },
+  },
+  {
+    name: "changeVerdicts: reviewers and their standing",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        author: "mallory",
+        reviews: [
+          { by: "nora", writer: false, state: "APPROVED", commit: H },
+          { by: null, writer: false, state: "APPROVED", commit: H },
+          { by: "Mallory", state: "APPROVED", commit: H },
+          { by: "review-bee", bot: true, state: "APPROVED", commit: H },
+          { by: "rita", state: "CHANGES_REQUESTED", commit: B },
+        ],
+      });
+      const { reviews, truncated } = await world.host.changeVerdicts(c110);
+      expect(truncated).toBe(false);
+      const sorted = (list: readonly ReviewerVerdict[]) => [...list].sort((a, b) => a.author.localeCompare(b.author));
+      const writers: ReviewerVerdict[] = [
+        { author: "Mallory", bot: false, verdict: "approved", commit: H, standing: "change-author" },
+        { author: "review-bee", bot: true, verdict: "approved", commit: H, standing: "counts" },
+        { author: "rita", bot: false, verdict: "changes_requested", commit: B, standing: "counts" },
+      ];
+      const others: ReviewerVerdict[] = [
+        { author: "", bot: false, verdict: "approved", commit: H, standing: "deleted-account" },
+        { author: "nora", bot: false, verdict: "approved", commit: H, standing: "no-write-access" },
+      ];
+      expect(sorted(reviews)).toEqual(sorted([...writers, ...others]));
+      expect(sorted(reviews.slice(0, 3)), "those with write access come first").toEqual(sorted(writers));
+    },
+  },
+  {
+    name: "changeVerdicts: approved",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const approval: SeedReview = { by: "rita", state: "APPROVED", commit: H };
+      const seeds: ReadonlyArray<{ why: string; reviews: SeedReview[]; decision?: ReviewDecision; approved: boolean }> = [
+        { why: "a writer approved the head", reviews: [approval], decision: "approved", approved: true },
+        { why: "a writer approved the head, and the host decides nothing", reviews: [approval], approved: true },
+        { why: "the approval is on another commit", reviews: [{ ...approval, commit: B }], approved: false },
+        { why: "the reviewer has no write access", reviews: [{ ...approval, writer: false }], approved: false },
+        { why: "a writer asks for changes on an older commit", reviews: [approval, { by: "sam", state: "CHANGES_REQUESTED", commit: B }], approved: false },
+        { why: "the host still wants a review", reviews: [approval], decision: "review_required", approved: false },
+      ];
+      for (const [i, { why, approved, ...seed }] of seeds.entries()) {
+        const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], ...seed });
+        expect((await world.host.changeVerdicts(change)).approved, why).toBe(approved);
+      }
+    },
+  },
+  {
+    name: "changeVerdicts: more reviewers with write access than one read takes",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        moreReviewers: "with-write-access",
+        reviews: [
+          { by: "rita", state: "APPROVED", commit: H },
+          { by: "nora", writer: false, state: "APPROVED", commit: H },
+        ],
+      });
+      const read = await world.host.changeVerdicts(c110);
+      expect(read.truncated).toBe(true);
+      expect(read.approved).toBeUndefined();
+      expect(read.reviews.map((r) => [r.author, r.standing])).toEqual([["rita", "counts"], ["nora", "access-not-known"]]);
+    },
+  },
+  {
+    name: "changeVerdicts: more reviewers in all than one read takes",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const seed: SeedChange = {
+        closes: [t100],
+        reviews: [
+          { by: "rita", state: "APPROVED", commit: H },
+          { by: "nora", writer: false, state: "APPROVED", commit: H },
+        ],
+      };
+      const all = await world.host.changeVerdicts(world.seedChange("Zed/App#110", seed));
+      const cut = await world.host.changeVerdicts(world.seedChange("Zed/App#111", { ...seed, moreReviewers: "in-all" }));
+      expect(all).toMatchObject({ truncated: false, approved: true });
+      expect(cut).toEqual({ ...all, truncated: true });
+    },
+  },
+];
+
 export const CODEHOST_CASES: readonly CodeHostCase[] = [
   {
     name: "owner",
@@ -815,6 +1498,11 @@ export const CODEHOST_CASES: readonly CodeHostCase[] = [
   },
   ...WRITE_CASES,
   ...READ_CASES,
+  ...REVIEW_CASES,
+  ...PROTECTION_CASES,
+  ...CLOSING_EACH_CASES,
+  ...CI_CASES,
+  ...VERDICT_CASES,
 ];
 
 /** Runs every case of the contract against the code host `make` builds, each on a fresh world. */
