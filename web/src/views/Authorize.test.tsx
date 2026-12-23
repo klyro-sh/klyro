@@ -3,6 +3,7 @@
 // The page that approves or denies an OAuth client: what it shows, what it sends, and which address it opens.
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import openapi from "../../../api/openapi.json";
 import type { OAuthRequestView } from "../../../src/web/shared";
 import type { IdentityView } from "../../../src/web/shared-admin";
 import { App } from "../App";
@@ -196,6 +197,29 @@ describe("the page", () => {
     await flush();
     expect(oauth()).toHaveLength(1);
     expect(document.querySelector("form")).toBeNull();
+  });
+});
+
+describe("which answers it takes as a request", () => {
+  // The fields come from the document made from the server's schema (test/api.test.ts), so one added there without a check on the page fails here.
+  const { properties } = openapi.components.schemas.OAuthRequest;
+  const paths = [...Object.keys(properties).map((k) => [k]), ...Object.keys(properties.client.properties).map((k) => ["client", k])];
+  /** The request with the field at `path` set to null, which no field may be. */
+  const broken = ([first = "", second]: readonly string[]): unknown => {
+    const whole = request();
+    return second === undefined ? { ...whole, [first]: null } : { ...whole, client: { ...whole.client, [second]: null } };
+  };
+
+  it.each([["with every field", request()], ["with no name", nameless()]])("takes one %s", async (_what, shown) => {
+    await ready(shown);
+    expect(hasButtons()).toBe(true);
+  });
+
+  it.each(paths.map((path) => [path.join("."), path] as const))("refuses one with a wrong %s", async (_name, path) => {
+    routes["POST /api/oauth/request"] = () => broken(path);
+    await open();
+    expect(alerts()).toContain("cannot be reached");
+    expect(hasButtons()).toBe(false);
   });
 });
 

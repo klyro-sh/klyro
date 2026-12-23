@@ -24,12 +24,12 @@ const SCOPES: Readonly<Record<OAuthScopeName, string>> = {
 const isText = (value: unknown): value is string => typeof value === "string";
 const isScopes = (value: unknown): value is OAuthScopeName[] => Array.isArray(value) && value.every((s) => isText(s) && Object.hasOwn(SCOPES, s));
 
-/** Whether an answer is an authorization request with everything the page shows. */
+/** Whether an answer is an authorization request, whole. By hand, since the server's zod schema is not for the browser; Authorize.test.tsx holds it to that schema's fields. */
 function isRequest(data: Partial<OAuthRequestView>): boolean {
   const { client, redirectUri, redirectHost, loopback, scopes, needsSignature } = data;
   if (typeof client !== "object" || client === null) return false;
-  const { name, registeredAt, redirectUris } = client;
-  const known = (name === undefined || isText(name)) && isText(registeredAt) && Array.isArray(redirectUris) && redirectUris.every(isText) && isScopes(client.scopes);
+  const { id, name, registeredAt, redirectUris } = client;
+  const known = isText(id) && (name === undefined || isText(name)) && isText(registeredAt) && Array.isArray(redirectUris) && redirectUris.every(isText) && isScopes(client.scopes);
   return known && isText(redirectUri) && isText(redirectHost) && typeof loopback === "boolean" && isScopes(scopes) && typeof needsSignature === "boolean";
 }
 const hasChallenge = (data: { challenge?: unknown }) => isText(data.challenge);
