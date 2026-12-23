@@ -263,8 +263,8 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
-  /** The configured runtime ids, `claude-code` first; `sessionIds`, those a session role may run on; the default runtime; and the blind pick's own runtime (null: the default). */
-  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
+  /** The configured runtime ids, `claude-code` first; `sessionIds`, those a session role may run on; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
+  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
 export interface SettingsLogEntry {
@@ -286,6 +286,8 @@ export interface RoleView {
   readonly autoCompactPercent?: number | null;
   /** Sessions only. */
   readonly remoteControl?: RemoteControl;
+  /** Agents that can be bound to a runtime: the id each is bound to, or null when it runs in the session that calls it. Absent on every other role. */
+  readonly runtime?: string | null;
   /** Agents: the model its shipped file names. */
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
@@ -302,6 +304,17 @@ export interface RolesView {
   readonly maxAdditions: number;
   /** A prompt change needs the passkey once one is registered. */
   readonly passkey: boolean;
+}
+
+/**
+ * The model a helper agent runs with while the owner sets none: its file's, or
+ * null for the default of the runtime it is bound to, when that runtime does
+ * not list its file's model (src/helper.ts `runHelperAgent`).
+ */
+export function unsetModel(role: Pick<RoleView, "runtime" | "shippedModel" | "choices">): string | null {
+  const shipped = role.shippedModel ?? "default";
+  const bound = role.runtime !== undefined && role.runtime !== null;
+  return bound && !role.choices.models.includes(shipped) ? null : shipped;
 }
 
 /** What `klyro role set` changes; a helper agent has only a model. */

@@ -4,7 +4,7 @@ import { AGENT_MODELS, type KlyroConfig } from "./config.js";
 import { frontmatter } from "./agent-frontmatter.js";
 import type { DeliveryAgent, DeliveryOverride } from "./runtimes/types.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
-import { configRuntimeOf, helperAgentChoices, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
+import { configRuntimeOf, helperAgentChoices, READ_ONLY_HELPERS, runtimeChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { RoleError } from "./role-error.js";
 import { resolveRuntime, roleRuntime } from "./runtimes/index.js";
 import { additionsBlock, effectivePrompt, type RoleView, type RolesView } from "./web/shared.js";
@@ -253,10 +253,12 @@ export async function rolesView(input: { pluginDir: string; configDir: string; c
     });
   }
   for (const agent of await readAgents(input.pluginDir)) {
+    const bindable = READ_ONLY_HELPERS.find((name) => name === agent.name);
     roles.push({
       name: agent.name,
       kind: "agent",
       model: input.config.sessions.agents[agent.name] ?? null,
+      ...(bindable !== undefined ? { runtime: config.sessions.agentRuntimes[bindable] } : {}),
       ...(agent.model !== undefined ? { shippedModel: agent.model } : {}),
       ...(agent.tools !== undefined ? { tools: agent.tools } : {}),
       // The models saving accepts (src/settings.ts): a bound helper's own runtime's, else those every session runtime that runs helpers lists.

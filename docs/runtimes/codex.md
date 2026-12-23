@@ -52,9 +52,9 @@ Klyro drops a pick when Codex reports that it used any tool.
 
 ## Let it run a helper
 
-`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. Codex uses its own default model.
+`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The helper's card in Settings > Sessions & roles sets the same. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. Codex uses its own default model.
 
-To pick another one, add its id to `~/.config/klyro/config.json` as `sessions.agents.klyro-code-reviewer`; any id your account can use works. `klyro role set` and the Roles page do not take a Codex model yet (klyro-sh/klyro#542). Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
+To pick another one, type its id on the helper's card in Settings > Sessions & roles, or run `klyro role set klyro-code-reviewer model <id>`; any id your account can use works. Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
 
 **What it reads goes to your Codex provider:** the prompt, and every file in the session's folder it opens, a `.env` file there included. Bind a helper only for code you can share with that provider.
 
