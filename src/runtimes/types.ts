@@ -321,6 +321,8 @@ export type AskResult = { readonly ok: true; readonly reply: string } | { readon
 
 /** One helper agent run as its own process (`klyro helper`, src/helper.ts): one prompt to one reply, with the helper's own tools. */
 export interface HelperInput {
+  /** The file to start: the runtime's command as src/runtime-command.ts found it, outside every folder a session can write. */
+  readonly command: string;
   /** The helper's prompt: its file without the frontmatter, then the owner's additions. */
   readonly system: string;
   /** Passed on standard input, never on the command line. */

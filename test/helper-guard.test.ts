@@ -200,7 +200,7 @@ describe("the helper plugin", () => {
 
 describe("claudeRunHelper", () => {
   const signal = new AbortController().signal;
-  const input: HelperInput = { system: "You review.", prompt: "--review this", model: "opus", tools: ["Read", "Grep", "Glob"], settingsFile: "/s/settings.json", pluginDir: "/p", cwd: "/w", env: { A: "secret" }, timeoutMs: 5, signal };
+  const input: HelperInput = { command: "/opt/claude-second", system: "You review.", prompt: "--review this", model: "opus", tools: ["Read", "Grep", "Glob"], settingsFile: "/s/settings.json", pluginDir: "/p", cwd: "/w", env: { A: "secret" }, timeoutMs: 5, signal };
   const stub = (result: Partial<RunResult>) => {
     const calls: { program: string; args: readonly string[]; options: RunOptions | undefined }[] = [];
     const run: Runner = async (program, args, options) => {
@@ -213,20 +213,20 @@ describe("claudeRunHelper", () => {
 
   it("gives the helper its tools, one settings source and the prompt on stdin only", async () => {
     const { run, calls } = stub({ stdout: " reply\n" });
-    expect(await claudeRunHelper("claude-second", run, input)).toEqual({ ok: true, reply: " reply\n" });
+    expect(await claudeRunHelper(run, input)).toEqual({ ok: true, reply: " reply\n" });
     expect(calls).toEqual([
-      { program: "claude-second", args: [...head, "--model", "opus", "--append-system-prompt", "You review."], options: { cwd: "/w", env: { A: "secret" }, timeoutMs: 5, signal, input: "--review this" } },
+      { program: "/opt/claude-second", args: [...head, "--model", "opus", "--append-system-prompt", "You review."], options: { cwd: "/w", env: { A: "secret" }, timeoutMs: 5, signal, input: "--review this" } },
     ]);
   });
 
   it("passes no --model without one", async () => {
     const { run, calls } = stub({});
-    await claudeRunHelper("claude", run, { ...input, model: null });
+    await claudeRunHelper(run, { ...input, model: null });
     expect(calls[0]?.args).toEqual([...head, "--append-system-prompt", "You review."]);
   });
 
   it("names the command, the exit code and stderr's last line when the run fails", async () => {
-    expect(await claudeRunHelper("claude", stub({ code: 7, stderr: "first\nlast\n" }).run, input)).toEqual({ ok: false, error: "claude exited 7: last" });
+    expect(await claudeRunHelper(stub({ code: 7, stderr: "first\nlast\n" }).run, input)).toEqual({ ok: false, error: "/opt/claude-second exited 7: last" });
   });
 });
 

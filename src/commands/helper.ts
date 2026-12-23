@@ -27,7 +27,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
     .command("helper <name>")
     .description("Run a read-only helper agent as its own process, from inside a Klyro session, and print its reply")
     .option("--runtime <id>", "the runtime to run it on; without it, the calling session's")
-    .option("--file <path>", "a file in the session's folder with the prompt; without it, the prompt is read from standard input")
+    .option("--file <path>", "a file in the session's folder with the prompt; without it, the prompt is read from standard input. A worker always names a file in its worktree, and runs klyro helper <name> --file <path> as its own command, with no pipe or redirect")
     .action(async (name: string, options: { runtime?: string; file?: string }) => {
       const stop = new AbortController();
       const { signal } = stop;

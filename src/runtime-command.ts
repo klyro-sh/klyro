@@ -1,0 +1,86 @@
+import { constants } from "node:fs";
+import { access, realpath, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { isInside } from "./plugin/helper-guard.js";
+import { DEFAULT_WRITABLE } from "./sessions/sandbox.js";
+
+/**
+ * Which file a runtime's command name starts, when a worker's call starts it
+ * outside the worker's sandbox (`klyro helper`, SPEC "Helper agents on another
+ * runtime"). A program in a folder a session can write is never started: the
+ * session could have planted it.
+ */
+
+/** The temp folders a sandboxed command can write. */
+export const DEFAULT_TEMP_ROOTS: readonly string[] = ["/tmp", "/var/tmp", "/var/folders", tmpdir()];
+
+export interface WritableRootsInput {
+  /** The session's folder, from its record. */
+  readonly cwd: string;
+  /** Klyro's state folder: the clones, whose shared `.git` a worker writes, and every worktree. */
+  readonly stateDir: string;
+  /** The account's real home, for a leading `~/`. */
+  readonly home: string;
+  readonly tempRoots: readonly string[];
+  /** `sessions.sandbox.writable`. */
+  readonly writable: readonly string[];
+}
+
+/** The folders a worker's sandboxed command can write, each as named and, where it exists, by its real path. */
+export async function sessionWritableRoots({ cwd, stateDir, home, tempRoots, writable }: WritableRootsInput): Promise<string[]> {
+  const named = [cwd, stateDir, ...tempRoots, ...DEFAULT_WRITABLE, ...writable].map((folder) =>
+    resolve(cwd, folder === "~" || folder.startsWith("~/") ? join(home, folder.slice(1)) : folder),
+  );
+  const real = await Promise.all(named.map((folder) => realpath(folder).catch(() => folder)));
+  return [...new Set([...named, ...real])];
+}
+
+/** `PATH` without the entries that are empty, relative, not a folder, or in a root by their own path or their real one. */
+export async function safePath(path: string | undefined, roots: readonly string[]): Promise<string> {
+  const kept: string[] = [];
+  for (const entry of (path ?? "").split(delimiter)) {
+    if (!isAbsolute(entry)) continue;
+    const isFolder = await stat(entry).then((s) => s.isDirectory(), () => false);
+    if (isFolder && (await placeInRoots(entry, roots)) === undefined) kept.push(entry);
+  }
+  return kept.join(delimiter);
+}
+
+/**
+ * The file to start for a runtime's `command`, or why none may be: the first
+ * executable of that name on `path`, which `safePath` has filtered, or the
+ * absolute path itself. It is given as found, not by its real path, since some
+ * CLIs read their own name. `id` is the runtime's, for the refusal.
+ */
+export async function safeCommand(command: string, path: string, roots: readonly string[], id: string): Promise<{ readonly file: string } | { readonly reason: string }> {
+  const notFound = { reason: `${command} is not on PATH outside the folders a session can write; set runtimes.${id}.command to its full path` };
+  let file: string | undefined;
+  if (isAbsolute(command)) {
+    file = command;
+  } else if (!command.includes("/")) {
+    for (const entry of path.split(delimiter).filter(isAbsolute)) {
+      const candidate = join(entry, command);
+      if (!(await isExecutable(candidate))) continue;
+      file = candidate;
+      break;
+    }
+  }
+  if (file === undefined) return notFound;
+  // Before the look at the file itself, so a planted path is named as one whatever is there now.
+  const planted = await placeInRoots(file, roots);
+  if (planted !== undefined) return { reason: `${command} is ${planted}, which a session can write` };
+  if (!(await isExecutable(file))) return { reason: `${command} is not an executable file; set runtimes.${id}.command to the full path of one` };
+  return { file };
+}
+
+/** The path, as named or its real one, that is inside a root; undefined when neither is. */
+async function placeInRoots(path: string, roots: readonly string[]): Promise<string | undefined> {
+  const places = [resolve(path), await realpath(path).catch(() => resolve(path))];
+  return places.find((place) => roots.some((root) => isInside(root, place)));
+}
+
+async function isExecutable(path: string): Promise<boolean> {
+  if (!(await stat(path).then((s) => s.isFile(), () => false))) return false;
+  return access(path, constants.X_OK).then(() => true, () => false);
+}
