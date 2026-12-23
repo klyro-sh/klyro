@@ -334,7 +334,7 @@ function signInOff(dir: string, clock: FakeClock) {
   return {
     identity: new IdentityStore(dir, clock),
     identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+    signInConfig: { signInOn: async () => false },
   };
 }
 
@@ -867,7 +867,7 @@ describe("gated web terminal", () => {
         inbox: s.inbox, passkeys: s.passkeys, clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal,
         identity,
         identityCodes: identityCodes({ paths, clock }),
-        signInConfig: { signInOn: async () => true, remoteOn: async () => false },
+        signInConfig: { signInOn: async () => true },
       });
       inboxServers.push(server);
       expect(server.port).not.toBe(6767); // inbox.port's default
@@ -982,7 +982,7 @@ describe("web terminal over Tailscale", () => {
       remoteKeys: s.remoteKeys,
       enrollment: new EnrollmentStore(join(s.dir, "remote-enroll.json"), s.clock),
       ...signInOff(s.dir, s.clock),
-      ...(options.signInOn !== undefined ? { signInConfig: { signInOn: options.signInOn, remoteOn: async () => true } } : {}),
+      ...(options.signInOn !== undefined ? { signInConfig: { signInOn: options.signInOn } } : {}),
       terminal: s.terminal,
       clock: s.clock,
       port: 0,

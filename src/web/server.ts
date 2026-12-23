@@ -62,9 +62,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, SECURITY_HEADERS, type SignInConfig };
 
@@ -238,7 +238,7 @@ interface LocalHandling extends Handling {
 }
 
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
-function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): SignInPage {
+function localPage(deps: Pick<Handling, "port" | "passkeys">): SignInPage {
   const host = `localhost:${deps.port}`;
   return {
     origin: `http://${host}`,
@@ -251,7 +251,6 @@ function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): 
       return record?.id === credentialId ? { publicKey: record.publicKey, label: "localhost browser" } : undefined;
     },
     recovery: SIGN_IN_RECOVERY,
-    warning: async () => ((await deps.signInConfig.remoteOn().catch(() => false)) ? SIGN_IN_REMOTE_WARNING : undefined),
   };
 }
 

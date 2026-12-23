@@ -473,24 +473,24 @@ export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): Ident
 const SIGN_IN_REREAD_MS = 5_000;
 
 /**
- * Whether both pages need sign-in, and whether remote access is on, read from
- * config.json at most every 5 seconds, so a change needs no restart. It fails
- * closed: a read that fails keeps the last values, and with none yet sign-in
- * counts as on. A missing file means the defaults only at the first read or
- * while sign-in was off; otherwise deleting it would turn sign-in off.
+ * Whether both pages need sign-in, read from config.json at most every 5
+ * seconds, so a change needs no restart. It fails closed: a read that fails
+ * keeps the last value, and with none yet sign-in counts as on. A missing file
+ * means the defaults only at the first read or while sign-in was off;
+ * otherwise deleting it would turn sign-in off.
  */
 export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFile">; readonly clock?: Clock }, load: typeof loadConfig = loadConfig): SignInConfig {
   const clock = deps.clock ?? systemClock;
-  let last: { readonly signIn: boolean; readonly remote: boolean } | undefined;
+  let last: boolean | undefined;
   let readAt: number | undefined;
   let reading: Promise<void> | undefined;
   const read = async (): Promise<void> => {
     const at = clock.now();
     try {
       const { config, exists } = await load(deps.paths.configFile);
-      if (exists || readAt === undefined || last?.signIn === false) last = { signIn: config.identity.signIn, remote: config.remote.enabled };
+      if (exists || readAt === undefined || last === false) last = config.identity.signIn;
     } catch {
-      // The last values stand; `klyro doctor` reports the config.
+      // The last value stands; `klyro doctor` reports the config.
     }
     readAt = at;
   };
@@ -505,10 +505,7 @@ export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFil
     }
     return last;
   };
-  return {
-    signInOn: async () => (await fresh())?.signIn ?? true,
-    remoteOn: async () => (await fresh())?.remote ?? false,
-  };
+  return { signInOn: async () => (await fresh()) ?? true };
 }
 
 /** One-time codes from `klyro identity code`, in `<state>/identity/enroll.json`. */
