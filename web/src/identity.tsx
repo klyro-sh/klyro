@@ -67,6 +67,12 @@ function createStore(): Store {
     for (const fn of [...watchers]) fn();
   };
 
+  const release = () => {
+    const idle = idlers;
+    idlers = [];
+    for (const done of idle) done();
+  };
+
   const ask = () => {
     if (!running) return;
     if (open !== undefined || attempting) again = true;
@@ -120,9 +126,7 @@ function createStore(): Store {
     }
     if (again && !attempting) void read();
     if (open !== undefined || again) return;
-    const idle = idlers;
-    idlers = [];
-    for (const done of idle) done();
+    release();
   };
 
   return {
@@ -140,6 +144,8 @@ function createStore(): Store {
         stop();
         open?.abort();
         open = undefined;
+        again = false;
+        release();
       };
     },
     actions: {

@@ -4,7 +4,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { type IdentityView, NEEDS_CODE } from "../../src/web/shared-admin";
-import { App } from "./App";
+import { App, screenOf } from "./App";
 import { api } from "./api";
 import { clearToken, storedToken, storeToken } from "./session";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
@@ -116,6 +116,42 @@ async function enrolling(): Promise<void> {
   if (server.passkey) await press(button("Register this device"));
   type(enrollField(), ENROLL_CODE);
 }
+
+describe("screenOf", () => {
+  const view = { signIn: true, passkey: true, signedIn: true, recovery: "" };
+  const signedIn = { settled: true, view, leaving: undefined };
+  const signInOff = { ...signedIn, view: { ...view, signIn: false, signedIn: false } };
+  const unknown = { ...signedIn, view: undefined };
+  const failed = { error: "No answer." };
+
+  it.each([
+    ["before the first answer", { ...unknown, settled: false }, "logo"],
+    ["while a sign-in is needed", { ...signedIn, view: { ...view, signedIn: false } }, "signin"],
+    ["while signing out", { ...signedIn, leaving: {} }, "leaving"],
+    ["after a sign-out whose read failed", { ...signedIn, leaving: failed }, "left"],
+  ])("shows no view %s, whatever is known of remote.full", (_when, identity, kind) => {
+    for (const full of ["reading", "on", "off", "asking", "refused", failed] as const)
+      for (const remote of [true, false]) expect(screenOf(remote, identity, full).kind).toBe(kind);
+  });
+
+  it.each([
+    ["signed in", signedIn, "loading", "error"],
+    ["with sign-in off", signInOff, "frame", "smaller"],
+    ["with an unknown sign-in", unknown, "frame", "smaller"],
+  ])("follows remote.full %s", (_when, identity, reading, afterFailure) => {
+    const shown = (full: Parameters<typeof screenOf>[2]) => {
+      const now = screenOf(true, identity, full);
+      if (now.kind !== "views") return now.kind;
+      return !now.known ? "frame" : now.full ? "full" : "smaller";
+    };
+    expect([shown("on"), shown("off"), shown("asking"), shown("refused")]).toEqual(["full", "smaller", "loading", "error"]);
+    expect([shown("reading"), shown(failed)]).toEqual([reading, afterFailure]);
+  });
+
+  it("shows the views on the localhost page without knowing remote.full", () => {
+    for (const identity of [signedIn, signInOff, unknown]) expect(screenOf(false, identity, "reading")).toEqual({ kind: "views", known: true, full: false });
+  });
+});
 
 describe("signed out", () => {
   it("shows only the logo until /api/identity answers", async () => {

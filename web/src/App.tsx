@@ -105,13 +105,31 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
 /** What the page knows of `remote.full`. "refused" is a 401 that `/api/identity` does not explain; "asking", one after which `/api/identity` is read. */
 type Full = "reading" | "on" | "off" | "asking" | "refused" | { readonly error: string };
 
-/**
- * Whether the Tailscale page has every view, read from the server each time the views come to show, a sign-in included
- * (`shows`): before the answer, and after a read that failed while signed in, no view may show. The localhost page has
- * them all and never asks.
- */
-function useFull(remote: boolean, shows: boolean, { view, ask, idle }: Identity): { full: Full; retry: () => void } {
-  const wanted = remote && shows;
+/** What the page shows. Only "views" mounts anything of the owner's; without `known`, just the frame and its navigation. */
+export type Screen =
+  | { readonly kind: "logo" | "signin" | "leaving" | "loading" }
+  | { readonly kind: "left" | "error"; readonly message: string }
+  | { readonly kind: "views"; readonly known: boolean; readonly full: boolean };
+
+/** The one place that decides what shows, from what `/api/identity` answered and what is known of `remote.full`. */
+export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Identity, "settled" | "view" | "leaving">, full: Full): Screen {
+  if (leaving !== undefined) return leaving.error === undefined ? { kind: "leaving" } : { kind: "left", message: leaving.error };
+  if (!settled) return { kind: "logo" };
+  if (needsSignIn(view)) return { kind: "signin" };
+  // The localhost page has every view and never asks.
+  if (!remote) return { kind: "views", known: true, full: false };
+  if (full === "on" || full === "off") return { kind: "views", known: true, full: full === "on" };
+  if (full === "refused") return { kind: "error", message: REFUSED };
+  if (full === "asking") return { kind: "loading" };
+  // While signed in, no view shows before the answer or after a read that failed.
+  if (isSignedIn(view)) return full === "reading" ? { kind: "loading" } : { kind: "error", message: full.error };
+  // With sign-in off, or while nothing says that it is on, the frame shows at once and a failed read counts as off.
+  return { kind: "views", known: full !== "reading", full: false };
+}
+
+/** Reads whether the Tailscale page has every view, each time the views come to show, a sign-in included. */
+function useFull(remote: boolean, { settled, view, leaving, ask, idle }: Identity): { full: Full; retry: () => void } {
+  const wanted = remote && settled && !needsSignIn(view) && leaving === undefined;
   const [full, setFull] = useState<Full>("reading");
   const [was, setWas] = useState(wanted);
   if (was !== wanted) {
@@ -120,10 +138,15 @@ function useFull(remote: boolean, shows: boolean, { view, ask, idle }: Identity)
     setFull("reading");
   }
 
+  const mounted = useRef(false);
+  useEffect(() => {
+    mounted.current = true;
+    return () => void (mounted.current = false);
+  }, []);
   const askIdentityFirst = (then: Full) => {
     setFull("asking");
     // Unless the sign-in screen came meanwhile.
-    void idle().then(() => setFull((now) => (now === "asking" ? then : now)));
+    void idle().then(() => mounted.current && setFull((now) => (now === "asking" ? then : now)));
   };
   useEffect(() => {
     if (!wanted || full !== "reading") return;
@@ -149,31 +172,24 @@ function useFull(remote: boolean, shows: boolean, { view, ask, idle }: Identity)
     };
   }, [wanted, full]);
 
-  if (!remote) return { full: "on", retry: () => {} };
   const retry = () => {
     if (full !== "refused") return setFull("reading");
     ask();
     askIdentityFirst("reading");
   };
-  // With sign-in off, or while nothing says that it is on, a failed read counts as off.
-  return { full: typeof full === "object" && !isSignedIn(view) ? "off" : full, retry };
+  return { full, retry };
 }
 
 function Page({ remote }: { remote: boolean }) {
   const session = useIdentity();
-  const { settled, view: identity, leaving, ask } = session;
-  const signIn = needsSignIn(identity);
-  const shows = settled && !signIn && leaving === undefined;
-  const { full: answer, retry } = useFull(remote, shows, session);
-  const full = remote && answer === "on";
-  const known = answer === "on" || answer === "off";
+  const { full: answer, retry } = useFull(remote, session);
+  const screen = screenOf(remote, session, answer);
+  const known = screen.kind === "views" && screen.known;
+  const full = screen.kind === "views" && screen.full;
   const all = !remote || full;
-  const failed = shows && (answer === "refused" || typeof answer === "object");
-  // The views' frame: with no sign-in, the navigation shows while `remote.full` is read.
-  const frame = shows && (known || (answer === "reading" && !isSignedIn(identity)));
   // The sign-in screen takes the focus only when it replaces a view or an error, not on a page load.
   const shown = useRef(false);
-  const replaces = (shows && known) || failed;
+  const replaces = known || screen.kind === "error";
   useEffect(() => {
     if (replaces) shown.current = true;
   }, [replaces]);
@@ -191,8 +207,10 @@ function Page({ remote }: { remote: boolean }) {
 
   // Once the views' frame shows, ViewTitle writes the title.
   useEffect(() => {
-    if (!frame) document.title = settled && !shows ? "Sign in · Klyro" : tabTitle(path);
-  }, [path, settled, shows, frame]);
+    if (screen.kind === "views") return;
+    const signedOut = screen.kind === "signin" || screen.kind === "leaving" || screen.kind === "left";
+    document.title = signedOut ? "Sign in · Klyro" : tabTitle(path);
+  }, [path, screen.kind]);
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
@@ -218,24 +236,16 @@ function Page({ remote }: { remote: boolean }) {
     </a>
   );
   // Nothing of the owner's is mounted here: no view, navigation, away mode, count, dialog, event stream or terminal.
-  if (!frame) {
+  if (screen.kind !== "views") {
     return (
       <div className="shell">
         <header className="top">{brand}</header>
         <main>
-          {leaving !== undefined ? (
-            leaving.error === undefined ? (
-              <LoadingState label="Signing out…" />
-            ) : (
-              <ErrorState title="Signed out, but the page could not be loaded" message={leaving.error} onRetry={ask} />
-            )
-          ) : signIn ? (
-            <SignIn remote={remote} takeFocus={shown.current} />
-          ) : failed ? (
-            <ErrorState title="The page could not be loaded" message={typeof answer === "object" ? answer.error : REFUSED} onRetry={retry} />
-          ) : (
-            shows && <LoadingState />
-          )}
+          {screen.kind === "leaving" && <LoadingState label="Signing out…" />}
+          {screen.kind === "left" && <ErrorState title="Signed out, but the page could not be loaded" message={screen.message} onRetry={session.ask} />}
+          {screen.kind === "signin" && <SignIn remote={remote} takeFocus={shown.current} />}
+          {screen.kind === "error" && <ErrorState title="The page could not be loaded" message={screen.message} onRetry={retry} />}
+          {screen.kind === "loading" && <LoadingState />}
         </main>
       </div>
     );

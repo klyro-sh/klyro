@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityView } from "../../src/web/shared-admin";
 import { App } from "./App";
 import { api } from "./api";
+import { type Identity, IdentityProvider, useIdentity } from "./identity";
 import { askIdentity, clearToken, storedToken, storeToken } from "./session";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { flush, recordSignals, removePasskey, stubPasskey, stubStorage } from "./test-passkey";
@@ -311,5 +312,25 @@ describe("while the screen shows", () => {
     await act(async () => cancel(new Error("closed")));
     await flush();
     expect(reads()).toHaveLength(2);
+  });
+});
+
+describe("idle", () => {
+  it("releases who waits when the provider goes away with a read open", async () => {
+    held();
+    let identity: Identity | undefined;
+    const Probe = () => {
+      identity = useIdentity();
+      return null;
+    };
+    const { unmount } = render(<IdentityProvider><Probe /></IdentityProvider>);
+    await flush();
+    const released = vi.fn();
+    void identity?.idle().then(released);
+    await flush();
+    expect(released).not.toHaveBeenCalled();
+    unmount();
+    await flush();
+    expect(released).toHaveBeenCalledTimes(1);
   });
 });
