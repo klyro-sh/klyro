@@ -87,6 +87,7 @@ describe("every view is live without a click", () => {
   const cases: ReadonlyArray<{ view: string; path: string; event: Record<string, unknown>; other: Record<string, unknown> }> = [
     { view: "/decisions", path: "/api/decisions", event: { type: "decision" }, other: { type: "merged" } },
     { view: "/shipped", path: "/api/shipped", event: { type: "merged" }, other: { type: "decision" } },
+    { view: "/shipped", path: "/api/shipped", event: { type: "ticket-closed" }, other: { type: "decision" } },
     { view: "/settings", path: "/api/settings", event: changed("config"), other: { type: "merged" } },
     { view: "/settings", path: "/api/settings", event: changed("switches"), other: changed("tracks") },
     { view: "/settings", path: "/api/roles", event: changed("config"), other: changed("tracks") },

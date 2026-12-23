@@ -499,6 +499,8 @@ export const feedEventSchema = z
       at: iso,
     }),
     z.strictObject({ type: z.literal("merged"), track: z.string(), ticket: z.string().optional(), pr: z.string().optional(), detail: z.string(), at: iso }),
+    /** `klyro ticket close` closed a ticket as already fixed. */
+    z.strictObject({ type: z.literal("ticket-closed"), track: z.string(), ticket: z.string().optional(), detail: z.string(), at: iso }),
     z.strictObject({
       type: z.literal("changed"),
       /**

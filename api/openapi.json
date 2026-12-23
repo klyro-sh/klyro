@@ -289,7 +289,7 @@
     "/events": {
       "get": {
         "operationId": "getEvents",
-        "summary": "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges",
+        "summary": "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges, tickets closed as already fixed",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
         "responses": {
@@ -3949,6 +3949,35 @@
                 "type": "string"
               },
               "pr": {
+                "type": "string"
+              },
+              "detail": {
+                "type": "string"
+              },
+              "at": {
+                "type": "string",
+                "description": "ISO 8601 time"
+              }
+            },
+            "required": [
+              "type",
+              "track",
+              "detail",
+              "at"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "const": "ticket-closed"
+              },
+              "track": {
+                "type": "string"
+              },
+              "ticket": {
                 "type": "string"
               },
               "detail": {

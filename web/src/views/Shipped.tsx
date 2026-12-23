@@ -6,8 +6,7 @@ import { usePoll } from "../usePoll";
 import "./shipped.css";
 
 export function Shipped() {
-  // A ticket closed as already fixed sends no stream event: keep polling.
-  const polled = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged"], always: true });
+  const polled = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged", "ticket-closed"] });
   const data = polled.data;
   return (
     <section className="view">
