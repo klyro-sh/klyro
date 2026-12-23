@@ -67,6 +67,9 @@ function createStore(): Store {
     for (const fn of [...watchers]) fn();
   };
 
+  /** Whether a read is open or due. */
+  const pending = () => open !== undefined || again;
+
   const release = () => {
     const idle = idlers;
     idlers = [];
@@ -125,7 +128,7 @@ function createStore(): Store {
       for (const done of waiting) done();
     }
     if (again && !attempting) void read();
-    if (open !== undefined || again) return;
+    if (pending()) return;
     release();
   };
 
@@ -151,8 +154,9 @@ function createStore(): Store {
     actions: {
       ask,
       reread: () => {
-        if (open === undefined && !again) ask();
-        return open === undefined && !again ? Promise.resolve() : new Promise((done) => idlers.push(done));
+        if (!pending()) ask();
+        // Still nothing: the store does not run, so no read will come.
+        return pending() ? new Promise((done) => idlers.push(done)) : Promise.resolve();
       },
       begin: () => {
         if (attempting) return false;
