@@ -8,11 +8,13 @@ import { chmod, mkdir, readdir, readFile, readlink, stat, symlink, writeFile } f
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
+import { workerPush } from "../src/commands/sessions.js";
+import { type Runner, runProcess } from "../src/exec.js";
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
-import { ARTIFACT_TIMEOUT_MS, type ArtifactFiles, type ArtifactHost, downloadOwnArtifact, MAX_ARTIFACT_BYTES } from "../src/sessions/own-artifact.js";
+import { ARTIFACT_TIMEOUT_MS, type ArtifactFiles, type ArtifactHost, downloadOwnArtifact, MAX_ARTIFACT_BYTES, savedArtifactIn } from "../src/sessions/own-artifact.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { type FakeArtifact, type FakeCiRun, FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -479,5 +481,78 @@ describe("klyro worker artifact", () => {
       expect(error.message).toBe(`${NAME} could not be written whole (ENOSPC), and it was removed`);
       expect(await readdir(w.worktree)).toEqual([]);
     });
+  });
+});
+
+describe("klyro worker push and a saved artifact", () => {
+  it.each([
+    ["artifact-9.zip", "artifact-9.zip"],
+    ["artifact-9/evil.png", "artifact-9"],
+    ["artifact-9/sub/a.txt", "artifact-9"],
+    ["artifact-9", undefined],
+    ["artifact-9.zip.md", undefined],
+    ["artifact-notes.md", undefined],
+    ["artifact-x/a.txt", undefined],
+    ["docs/artifact-9.zip", undefined],
+  ])("reads %s as %s", (path, saved) => {
+    expect(savedArtifactIn(path)).toBe(saved);
+  });
+
+  it("refuses commits that add one, even when a later commit deletes it, and pushes the rest", async () => {
+    const paths = await tempPaths();
+    const repoDir = join(paths.stateDir, "repos", "o", "r");
+    const wt = join(paths.stateDir, "worktrees", "o", "r", "2");
+    await mkdir(repoDir, { recursive: true });
+    const git = async (cwd: string, ...args: string[]) => {
+      const result = await runProcess("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd });
+      if (result.code !== 0) throw new Error(result.stderr);
+    };
+    const commit = async (...files: string[]) => {
+      for (const file of files) {
+        await mkdir(join(wt, file, ".."), { recursive: true });
+        await writeFile(join(wt, file), "x");
+      }
+      await git(wt, "add", "-A");
+      await git(wt, "commit", "-q", "-m", "c");
+    };
+    await git(repoDir, "init", "-q", "-b", "main");
+    await git(repoDir, "remote", "add", "origin", "https://github.com/o/r.git");
+    // Origin's own history may hold such a name: only commits new to it count.
+    await writeFile(join(repoDir, "artifact-1.zip"), "x");
+    await git(repoDir, "add", "-A");
+    await git(repoDir, "commit", "-q", "-m", "base");
+    await git(repoDir, "update-ref", "refs/remotes/origin/main", "main");
+    await git(repoDir, "worktree", "add", "-q", "-b", "klyro/2", wt);
+    await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({
+      name: "w",
+      role: "worker",
+      ref: "o/r#2",
+      cwd: wt,
+      startedAt: "2026-12-01T00:00:00.000Z",
+      worktree: { repoDir, path: wt, branch: "klyro/2" },
+    });
+    let pushes = 0;
+    const run: Runner = async (program, args, options) => {
+      if (!args.includes("push")) return runProcess(program, args, options);
+      pushes += 1;
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    const push = () => workerPush({ env: { KLYRO_ROLE: "worker", KLYRO_SESSION: "w" }, run, paths }, {});
+
+    await commit("a.txt", "artifact-notes.md", "docs/artifact-9.zip");
+    expect(await push()).toContain("Pushed klyro/2");
+    expect(pushes).toBe(1);
+
+    await commit("artifact-9.zip", "artifact-9/shot.png", "artifact-9/\u00e9.png");
+    await expect(push()).rejects.toThrow(/nothing was pushed: a commit on klyro\/2 adds artifact-9\.zip, artifact-9, which klyro worker artifact saved|adds artifact-9, artifact-9\.zip, which/);
+    await git(wt, "rm", "-rq", "artifact-9.zip", "artifact-9");
+    await commit("b.txt");
+    await expect(push()).rejects.toThrow(/nothing was pushed/);
+    expect(pushes).toBe(1);
+
+    await git(wt, "reset", "-q", "--hard", "HEAD~2");
+    await commit("c.txt");
+    expect(await push()).toContain("Pushed klyro/2");
+    expect(pushes).toBe(2);
   });
 });

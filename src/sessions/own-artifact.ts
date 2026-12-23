@@ -41,6 +41,11 @@ const nodeArtifactFiles: ArtifactFiles = {
   remove: (path) => unlink(path),
 };
 
+/** The zip or unpack folder of a saved artifact that a path in the repo names, such as `artifact-9.zip` or `artifact-9`; undefined for any other path. */
+export function savedArtifactIn(path: string): string | undefined {
+  return /^(artifact-[1-9][0-9]*(?:\.zip$|(?=\/)))/.exec(path)?.[1];
+}
+
 export interface OwnArtifactDeps extends OwnChangeDeps<ArtifactHost> {
   readonly files?: ArtifactFiles;
 }

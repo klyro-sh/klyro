@@ -7,7 +7,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
-import { downloadOwnArtifact } from "../sessions/own-artifact.js";
+import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
@@ -481,6 +481,7 @@ async function workerGit(deps: WorkerGitDeps) {
  * hooks, so run the repo's pre-push checks first as their own (sandboxed)
  * command. It never force-pushes (only `--force-with-lease`), never pushes
  * the default branch or a detached head, and pushes only to origin's repo.
+ * It refuses commits that add what `klyro worker artifact` saved.
  */
 export async function workerPush(deps: WorkerGitDeps, options: { forceWithLease?: boolean }): Promise<string> {
   const { raw, git, url } = await workerGit(deps);
@@ -489,12 +490,25 @@ export async function workerPush(deps: WorkerGitDeps, options: { forceWithLease?
   const head = await raw(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"]);
   const defaultBranch = head.code === 0 ? head.stdout.trim().replace(/^origin\//, "") : "";
   if (["main", "master", defaultBranch].includes(branch)) throw new Error(`${branch} is the default branch; push your ticket's own branch and open a PR`);
+  await refuseSavedArtifacts(git, branch);
   const lease = options.forceWithLease === true ? [`--force-with-lease=refs/heads/${branch}:refs/remotes/origin/${branch}`] : [];
   const result = await raw(["push", "--no-verify", ...lease, url, `refs/heads/${branch}:refs/heads/${branch}`], 10 * 60_000);
   if (result.code !== 0) throw new Error(`the push of ${branch} failed: ${result.stderr.trim() || result.stdout.trim()}`);
   // The push named a URL, not origin, so move origin/<branch> by hand; a later lease compares with it.
   await raw(["update-ref", `refs/remotes/origin/${branch}`, `refs/heads/${branch}`]);
   return `Pushed ${branch} to ${url}.${result.stderr.trim() !== "" ? `\n${result.stderr.trim()}` : ""}`;
+}
+
+/**
+ * Refuses a push of commits, new to origin, that add a file `klyro worker
+ * artifact` saved or one unpacked from it. Every new commit is read, not only
+ * the last: a file a later commit deletes would still be pushed.
+ */
+async function refuseSavedArtifacts(git: (args: readonly string[]) => Promise<string>, branch: string): Promise<void> {
+  const added = await git(["log", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=A", `refs/heads/${branch}`, "--not", "--remotes=origin", "--", ":(top)artifact-*"]);
+  const saved = [...new Set(added.split(/[\0\n]/).map(savedArtifactIn).filter((name) => name !== undefined))];
+  if (saved.length === 0) return;
+  throw new Refusal(`nothing was pushed: a commit on ${branch} adds ${saved.join(", ")}, which klyro worker artifact saved; take it out of every commit that is not pushed yet, delete it, then push again`);
 }
 
 /**
