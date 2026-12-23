@@ -57,7 +57,7 @@ export const CRYPTO_INVENTORY = [
       "src/findings-promote.ts",
       "src/github/linked-cache.ts",
       "src/github/search-cache.ts",
-      "src/identity/oauth.ts",
+      "src/identity/common.ts",
       "src/linear/tracker.ts",
       "src/pipeline/acceptance.ts",
       "src/pipeline/clerk.ts",
@@ -87,6 +87,7 @@ export const CRYPTO_INVENTORY = [
       "src/findings.ts",
       "src/friction.ts",
       "src/fsutil.ts",
+      "src/identity/common.ts",
       "src/identity/oauth.ts",
       "src/identity/store.ts",
       "src/memory.ts",
@@ -100,7 +101,7 @@ export const CRYPTO_INVENTORY = [
     name: "timingSafeEqual",
     primitive: "other",
     quantumSafe: true,
-    usedIn: ["src/decisions/remote-keys.ts", "src/identity/oauth.ts"],
+    usedIn: ["src/decisions/remote-keys.ts", "src/identity/common.ts"],
   },
   {
     // The passkey algorithms Klyro offers and accepts, verified only: an authenticator signs.

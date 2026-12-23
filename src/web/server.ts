@@ -149,10 +149,10 @@ export interface RunningInboxServer {
 export async function startInboxServer(deps: InboxServerDeps): Promise<RunningInboxServer> {
   let port = deps.port;
   let signer: Signer | undefined;
-  let oauth: AuthorizationServer | undefined;
+  let authServer: AuthorizationServer | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    if (signer === undefined || oauth === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer, oauth }).catch((error: unknown) => {
+    if (signer === undefined || authServer === undefined) return send(res, 503, { error: "starting" });
+    handle(req, res, { ...deps, port, signer, authServer }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -180,7 +180,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
   const authorization = new AuthorizationServer(deps, local, localPage({ ...deps, port }));
   signer = local;
-  oauth = authorization;
+  authServer = authorization;
   // Passkeys registered before owner rulings used them get their public copies here; a stale or orphan copy is fixed.
   await syncOwnerKeys(deps);
   return {
@@ -242,7 +242,7 @@ export interface Handling extends InboxServerDeps {
 
 interface LocalHandling extends Handling {
   /** This page's OAuth endpoints and routes. One for the server's life: it holds the codes. */
-  readonly oauth: AuthorizationServer;
+  readonly authServer: AuthorizationServer;
 }
 
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
@@ -275,7 +275,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   const method = req.method ?? "GET";
 
   // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
-  if (await deps.oauth.handle(req, res, url.pathname)) return;
+  if (await deps.authServer.handle(req, res, url.pathname)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
@@ -291,7 +291,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
   if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
   try {
-    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.oauth.handlers() });
+    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() });
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;

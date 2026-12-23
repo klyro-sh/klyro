@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
-import { OAUTH_SCOPES } from "../identity/oauth.js";
+import { CLIENT_SCOPES } from "../identity/oauth.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -477,7 +477,7 @@ export const oauthRequestSchema = z
     redirectUri: z.string().describe("Where this request's answer goes"),
     redirectHost: z.string().describe("Its host, and its port where it names one"),
     loopback: z.boolean().describe("Whether that host is this machine"),
-    scopes: z.array(z.enum(OAUTH_SCOPES)),
+    scopes: z.array(z.enum(CLIENT_SCOPES)),
     needsSignature: z.boolean().describe("Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"),
   })
   .meta({ id: "OAuthRequest" });

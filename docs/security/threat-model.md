@@ -87,7 +87,7 @@ An MCP client, or a model behind it, uses `klyro mcp` to read Klyro's state or w
 
 Defence: stdio only, with no port; five read tools and two write tools for low-impact local records, which run the CLI's own functions and checks; no tool answers, approves, merges or changes switches, trust, roles or the passkey; untrusted text is escaped, including invisible Unicode; no token, signature or local path is ever returned; every Klyro session is refused it by the command, the guard and a worker's deny rules ([SPEC.md "MCP server"](../../SPEC.md#mcp-server), [`src/mcp/server.ts`](../../src/mcp/server.ts)).
 
-- **Open:** `klyro mcp` acts as the owner for whoever starts it, and there is no MCP over HTTP yet. Its authorization server is built (below); [klyro-sh/klyro#215](https://github.com/klyro-sh/klyro/issues/215), the approval page, and [klyro-sh/klyro#178](https://github.com/klyro-sh/klyro/issues/178) close this.
+- **Open:** `klyro mcp` acts as the owner for whoever starts it, and there is no MCP over HTTP yet. Its authorization server is built (below); [klyro-sh/klyro#601](https://github.com/klyro-sh/klyro/issues/601), the approval page, and [klyro-sh/klyro#178](https://github.com/klyro-sh/klyro/issues/178) close this.
 
 ### The OAuth server for MCP clients
 

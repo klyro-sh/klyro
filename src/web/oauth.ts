@@ -2,7 +2,8 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { assertionOf, type ClientApproval, SignatureError, type Signer } from "../decisions/passkey.js";
-import { ACCESS_TOKEN_MS, hashToken, type IssuedTokens, MAX_APPROVED, newToken, OAUTH_SCOPES, type OAuthClient, type OAuthScope, sameHash } from "../identity/oauth.js";
+import { hashToken, newToken, sameHash } from "../identity/common.js";
+import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, type OAuthClient, type OAuthScope } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
@@ -234,7 +235,7 @@ export class AuthorizationServer {
       },
       redirectUri: safeText(redirectUri),
       redirectHost: safeText(host),
-      loopback: LOOPBACK_HOSTS.includes(hostname) || /^127\.|\.localhost$/.test(hostname),
+      loopback: LOOPBACK_HOSTS.includes(hostname) || /^127(?:\.\d{1,3}){3}$|\.localhost$/.test(hostname),
       scopes: [...scopes],
       needsSignature: needsSignature(request),
     };
@@ -260,8 +261,8 @@ export class AuthorizationServer {
     const resource = parameters.get("resource");
     if (resource !== undefined && resource !== this.resource) throw refuse(`its resource must be ${this.resource}`);
     const asked = scopeList(parameters.get("scope"));
-    const scopes = OAUTH_SCOPES.filter((s) => asked === undefined || asked.includes(s));
-    if (scopes.length === 0) throw refuse(`it asks for none of the scopes a client can have: ${OAUTH_SCOPES.join(", ")}`);
+    const scopes = CLIENT_SCOPES.filter((s) => asked === undefined || asked.includes(s));
+    if (scopes.length === 0) throw refuse(`it asks for none of the scopes a client can have: ${CLIENT_SCOPES.join(", ")}`);
     return { query, client, redirectUri, challenge, state, scopes };
   }
 
@@ -304,7 +305,7 @@ export class AuthorizationServer {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...OAUTH_SCOPES],
+      scopes_supported: [...CLIENT_SCOPES],
       authorization_response_iss_parameter_supported: true,
     };
   }
@@ -445,7 +446,7 @@ function namesPage(uri: URL, page: URL): boolean {
 
 /** The scopes the client holds once this request is approved: the ones it has and the ones asked for. */
 function heldScopes(request: AuthorizationRequest): OAuthScope[] {
-  return OAUTH_SCOPES.filter((s) => request.scopes.includes(s) || request.client.approval?.scopes.includes(s) === true);
+  return CLIENT_SCOPES.filter((s) => request.scopes.includes(s) || request.client.approval?.scopes.includes(s) === true);
 }
 
 function needsSignature(request: AuthorizationRequest): boolean {

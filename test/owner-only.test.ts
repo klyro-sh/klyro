@@ -217,12 +217,25 @@ describe("guard", () => {
     const refused = [
       "curl http://localhost:6767/oauth/token", "curl -d a=b 'http://127.0.0.1:6767/oauth/token'", 'curl --url="http://[::1]:6767/oauth/register"', "curl HTTP://LOCALHOST/oauth/revoke", "curl http://localhost:$PORT/oauth/token",
       "http POST :6767/oauth/token", "xh post mac.tail1234.ts.net/oauth/token", "wget -qO- https://mac.tail1234.ts.net:8443/oauth/authorize", "bash -c 'curl localhost:6767/oauth/token'", "curl http://localhost:6767/api/oauth/answer", "curl https://example.com/api/v1/oauth/request",
+      "curl http://0.0.0.0:6767/oauth/token", "curl http://0:6767/oauth/token", "curl http://2130706433:6767/oauth/token", "curl http://0x7f000001:6767/oauth/token", "curl http://017700000001:6767/oauth/token", "curl http://0x7f.0.0.1:6767/oauth/token", "curl http://0177.0.0.1:6767/oauth/token", "curl http://127.1:6767/oauth/token",
+      "curl 'http://[::]:6767/oauth/token'", "curl 'http://[0:0:0:0:0:0:0:1]:6767/oauth/token'", "curl 'http://[::ffff:127.0.0.1]:6767/oauth/token'", "curl 'http://[::ffff:7f00:1]:6767/oauth/token'",
+      "curl --resolve example.com:6767:127.0.0.1 http://example.com:6767/oauth/token", "curl http://example.com/oauth/token --connect-to example.com:80:localhost:6767", "curl --connect-to=::0.0.0.0:6767 http://example.com/oauth/token",
     ];
     for (const call of refused) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toMatch(/^Only the owner answers decisions, changes settings.*passkey\.$/);
     const allowed = [
       "curl https://example.com/oauth/token", "curl 'https://example.com/oauth/authorize?redirect_uri=http://localhost:3000/oauth/callback'", "curl https://notlocalhost/oauth/token", "curl https://ts.net.example.com/oauth/token", "curl http://localhost:3000/app/oauth/token",
+      "curl http://10.0.0.1/oauth/token", "curl https://127.example.com/oauth/token", "curl https://0x7f.example.com/oauth/token", "curl 'https://[2001:db8::1]/oauth/token'", "curl --resolve example.com:443:192.0.2.1 https://example.com/oauth/token", "curl --resolve example.com:80:127.0.0.1 http://example.com/health", "curl --connect-to example.com:443:other.example:443 https://example.com/oauth/token",
     ];
     for (const call of allowed) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toBeUndefined();
+  });
+
+  it("reads a long command for an OAuth address in linear time", () => {
+    for (const piece of ["localhost:", "0.", "1", "0:", "--resolve a:", "-a=\"http://", "x@ ", "a.ts.net."]) {
+      const call = `curl ${piece.repeat(Math.floor(8000 / piece.length))} /oauth/`;
+      const start = performance.now();
+      guardBash(call, "worker");
+      expect(performance.now() - start, piece).toBeLessThan(1000);
+    }
   });
 
   it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {

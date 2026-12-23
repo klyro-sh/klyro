@@ -371,6 +371,17 @@ describe("reading an authorization request", () => {
     }
   });
 
+  it("says that a redirect stays on this machine only for a loopback host", async () => {
+    const w = await world();
+    for (const [uri, loopback] of [
+      ["http://127.0.0.1:4567/cb", true], ["http://[::1]:4567/cb", true], ["https://127.0.0.2/cb", true], ["https://app.localhost/cb", true],
+      ["https://127.app.example/cb", false], ["https://127.0.0.1.app.example/cb", false], ["https://localhost.app.example/cb", false], ["https://app.example/cb", false],
+    ] as const) {
+      const id = await w.client({ redirect_uris: [uri] });
+      expect((await w.page("request", { query: w.query(id, { redirect_uri: uri }) })).body, uri).toMatchObject({ redirectHost: new URL(uri).host, loopback });
+    }
+  });
+
   it("escapes the name a client chose, and says when it gave none", async () => {
     const w = await world();
     const named = await w.client({ client_name: "a\u001b[2J\u202eb" });

@@ -132,8 +132,8 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   const full = opened !== undefined;
   const side = full ? "remote-full" : "remote";
   const page = remotePage(deps, origin);
-  const oauth = new AuthorizationServer(deps, signer, page);
-  const handlers = { ...remoteHandlers(deps, signer, opened, page), ...oauth.handlers(), ...opened };
+  const authServer = new AuthorizationServer(deps, signer, page);
+  const handlers = { ...remoteHandlers(deps, signer, opened, page), ...authServer.handlers(), ...opened };
   assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
   // One whois per device at a time: requests that arrive together share it.
@@ -169,7 +169,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
 
   const hosts = new Set([deps.httpsPort === 443 ? deps.host : `${deps.host}:${deps.httpsPort}`, `${deps.host}:${deps.httpsPort}`].map((h) => h.toLowerCase()));
   const server: Server = createServer((req, res) => {
-    handle(req, res, { deps, admit, hosts, origin, handlers, side, page, oauth }).catch((error: unknown) => {
+    handle(req, res, { deps, admit, hosts, origin, handlers, side, page, authServer }).catch((error: unknown) => {
       // The details stay in Klyro's log, but for the address's query; the other device hears only that it failed.
       deps.log?.(`remote request ${req.method ?? "?"} ${loggedAddress(req.url)} failed: ${(error as Error).message}`);
       if (!res.headersSent) send(res, 500, { error: "something went wrong on Klyro's machine; its inbox log has the details" });
@@ -280,7 +280,7 @@ interface Handling {
   readonly handlers: Handlers;
   readonly side: "remote" | "remote-full";
   readonly page: SignInPage;
-  readonly oauth: AuthorizationServer;
+  readonly authServer: AuthorizationServer;
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
@@ -290,7 +290,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   const method = req.method ?? "GET";
 
   // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
-  if (await h.oauth.handle(req, res, url.pathname)) return;
+  if (await h.authServer.handle(req, res, url.pathname)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const full = h.side === "remote-full";
     const moved = movedPage(url.pathname, url.search);

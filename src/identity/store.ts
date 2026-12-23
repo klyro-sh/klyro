@@ -5,7 +5,8 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, OAuthClientStore, readStore, sameHash, TOKEN } from "./oauth.js";
+import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, readStore, sameHash, TOKEN } from "./common.js";
+import { OAuthClientStore } from "./oauth.js";
 
 export { IdentityStoreError };
 
