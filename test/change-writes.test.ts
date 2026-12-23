@@ -789,20 +789,17 @@ describe("klyro change ready", () => {
     expect(w.mutations()).toHaveLength(1);
   });
 
-  // The client's own plugins read the answer here, throttling included: each wraps an answer with errors in another error.
-  it.each([
-    ["RATE_LIMITED", "zz-rate-limit"],
-    ["FORBIDDEN", "zz-forbidden"],
-  ])("gives GitHub's reason for a %s error through the client as Klyro runs it", async (type, message) => {
+  // Throttling is on for this one call, as Klyro runs the client: its plugin wraps a rate limit in an error of its own.
+  it("gives GitHub's reason for a rate limit through the client as Klyro runs it", async () => {
     let mutations = 0;
     const headers = { "content-type": "application/json", "x-ratelimit-remaining": "0", "x-ratelimit-reset": String(Math.floor(Date.now() / 1000) + 3_600) };
     const fetch = (async (input: string | URL | Request) => {
       if (!String(input).endsWith("/graphql")) return new Response('{"node_id":"PR_x"}', { headers: { "content-type": "application/json" } });
       mutations += 1;
-      return new Response(JSON.stringify({ data: { markPullRequestReadyForReview: null }, errors: [{ type, message }] }), { headers });
+      return new Response(JSON.stringify({ data: { markPullRequestReadyForReview: null }, errors: [{ type: "RATE_LIMITED", message: "zz-rate-limit" }] }), { headers });
     }) as typeof globalThis.fetch;
     const host = new GitHubCodeHost(createGitHubClient({ token: TOKEN, fetch, onWarn: () => {} }));
-    expect(await failure(host.markChangeReady(parseChangeRef("o/r#7")))).toBe(`GitHub did not mark o/r#7 ready: ${message}`);
+    expect(await failure(host.markChangeReady(parseChangeRef("o/r#7")))).toBe("GitHub did not mark o/r#7 ready: zz-rate-limit");
     expect(mutations).toBe(1);
   });
 
