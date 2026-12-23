@@ -384,7 +384,8 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
   const home = context.home;
   const path = expandHome(raw.replace(/^file:\/\//, ""), home);
   if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
-  if (LINEAR_RECEIPTS.test(normalize(path))) return LINEAR_RECEIPTS_REASON;
+  // As written too: normalize drops the slash of `linear-reviews/.`.
+  if (LINEAR_RECEIPTS.test(path) || LINEAR_RECEIPTS.test(normalize(path))) return LINEAR_RECEIPTS_REASON;
   const atHome = home !== undefined && isAbsolute(path) ? resolve(path) : undefined;
   if (atHome !== undefined && home !== undefined && relative(home, atHome).match(HOME_CREDENTIAL) !== null) return CREDENTIAL_REASON;
   if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;

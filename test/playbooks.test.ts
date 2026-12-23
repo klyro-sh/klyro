@@ -1528,6 +1528,8 @@ describe("guardBash", () => {
         'cp a "$HOME/.local/state/klyro/cache/linear-reviews/abc"',
         "cd ~/.local/state/klyro/cache && printf x > linear-reviews/abc",
         "cd ~/.local/state/klyro/cache && cp a linear-reviews/",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/.",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/x/..",
         "cd ~/.local/state/klyro/cache/linear-reviews && printf x > abc",
         "cp a ~/.local/state/klyro/cache/linear-reviews",
         "echo x > ~/.local/state/klyro/cache/Linear-Reviews/abc",
@@ -1542,6 +1544,12 @@ describe("guardBash", () => {
     expect(guardFile("/custom/state/cache/linear-reviews/abc", moved)).toMatch(RECEIPTS);
     for (const command of ["klyro brief write APP-1 --file brief.md", "rg linear-reviews src", "cat docs/linear-reviews.md"]) {
       expect(guardBash(command, "manager", context), command).toBeUndefined();
+    }
+  });
+
+  it("also refuses a repo's own linear-reviews folder, the accepted cost of a rule that needs no state folder", () => {
+    for (const command of ["cat docs/linear-reviews/notes.md", "rg linear-reviews/ src"]) {
+      expect(guardBash(command, "worker", context), command).toMatch(/^Only `klyro brief write` writes the receipts/);
     }
   });
 
