@@ -19,6 +19,7 @@ import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
 import { fetchReviewDetail } from "./github/review-panel.js";
+import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -48,7 +49,7 @@ import { promptsDir, rolesView } from "./roles.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
-import { WebViews } from "./web/views.js";
+import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
@@ -249,6 +250,16 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   let tracks: Promise<TrackService> | undefined;
   let sessions: Promise<SessionService> | undefined;
   let github: Promise<GitHubClient> | undefined;
+  const client = () => {
+    github ??= signIn(deps);
+    // A failed sign-in is tried again on the next view.
+    return github.catch((error: unknown) => {
+      github = undefined;
+      throw error;
+    });
+  };
+  const clock = deps.clock ?? systemClock;
+  const shipped = new ShippedReader({ client, cache: createReadCache(deps.paths.cacheDir, clock), clock, issueTtlMs: TRACK_TTL_MS });
   return new WebViews({
     registry: trackRegistry(deps.paths),
     tracks: () => {
@@ -272,7 +283,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     doctor: () => runDoctor({ env: deps.env, paths: deps.paths, run: deps.run, platform: process.platform, nodeVersion: process.version }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
-    clock: deps.clock ?? systemClock,
+    clock,
     escalations: async () => escalationsOf(await clerkStateStore(deps).read()),
     tickets: async () => (await clerkStateStore(deps).read()).tickets,
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
@@ -287,15 +298,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
-    reviewDetail: async (pr) => {
-      github ??= signIn(deps);
-      // A failed sign-in is tried again on the next view.
-      const client = await github.catch((error: unknown) => {
-        github = undefined;
-        throw error;
-      });
-      return fetchReviewDetail(client, pr);
-    },
+    reviewDetail: async (pr) => fetchReviewDetail(await client(), pr),
+    shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
 }
 

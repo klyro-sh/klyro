@@ -16,7 +16,7 @@ import type { ChangeSource, SettingsService } from "../settings.js";
 import { RegistryError } from "../tracks/registry.js";
 import { TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
-import type { RolesView } from "./shared.js";
+import type { RolesView, ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { movedPage } from "./pages.js";
@@ -69,7 +69,7 @@ export { HttpError, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design", "/more"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -442,6 +442,13 @@ export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
   return Object.fromEntries(FULL_REMOTE_IDS.map((id) => [id, all[id]]));
 }
 
+/** A shipped item's details for both listeners: 404 for a PR no registered track merged. */
+export async function shippedDetails(views: Pick<WebViews, "shippedDetails">, query: URLSearchParams): Promise<ShippedDetails> {
+  const details = await views.shippedDetails(query.get("pr"));
+  if (details === undefined) throw new HttpError(404, "no registered track merged this pull request");
+  return details;
+}
+
 function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const page = localPage(deps);
   const updates = deps.updates;
@@ -453,6 +460,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const handlers: Handlers = {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
+    getShippedDetails: async ({ query }) => shippedDetails(deps.views, query),
     getSettings: async () => deps.views.settings(),
     getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: updates !== undefined ? async () => updates.view() : none,

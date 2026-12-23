@@ -135,14 +135,19 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
   "klyro track list",
   // Read a change, its head's checks and the changes that close a ticket with
-  // the owner's token, which the sandbox hides, and open the worker's own
-  // draft change: `open` takes the ticket and branch from the session's record
-  // and checks the title and body file itself (src/sessions/own-change.ts).
+  // the owner's token, which the sandbox hides, and open, edit and mark ready
+  // the worker's own change: `open`, `edit` and `ready` take the ticket and
+  // branch from the session's record and check the title, the body file and
+  // whose change it is themselves (src/sessions/own-change.ts).
   // Each by name, so a later `klyro change` write stays sandboxed until it is listed.
   "klyro change view *",
   "klyro change checks *",
   "klyro change list *",
   "klyro change open *",
+  "klyro change edit *",
+  // It takes no arguments, and a trailing ` *` matches the bare command too (src/runtimes/claude-code/settings.ts).
+  // With the `*`, a call with an extra argument also reaches the command, which refuses it and says why.
+  "klyro change ready *",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",

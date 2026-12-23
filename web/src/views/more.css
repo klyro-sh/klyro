@@ -1,0 +1,5 @@
+/* The More page: rows to the other places, away mode and the dark theme. Classes start more-. */
+.more { max-width: 40rem; }
+.more-places { margin-top: var(--space-6); border-bottom: 1px solid var(--line); }
+.more-away { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; margin: var(--space-6) 0; }
+.more-away p { margin: 0; }

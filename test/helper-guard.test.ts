@@ -192,7 +192,7 @@ describe("the helper plugin", () => {
     const old = join(rolePluginRoot(stateDir), "0123456789abcdef0123");
     await mkdir(old);
     const agents = [{ name: "klyro-fixture-helper", file: "klyro-fixture-helper.md", text: "" }];
-    await buildRolePlugin({ pluginDir: join(ROOT, "test", "fixtures", "role-plugin-261"), stateDir, bin: "/b", agents, overrides: new Map([["klyro-fixture-helper", { additions: "More." }]]), inUse: [] });
+    await buildRolePlugin({ pluginDir: join(ROOT, "test", "fixtures", "role-plugin-261"), stateDir, bin: "/b", agents, overrides: new Map([["klyro-fixture-helper", { additions: "More." }]]), leaveOut: [], inUse: [] });
     expect((await stat(dir)).isDirectory()).toBe(true);
     await expect(stat(old)).rejects.toThrow(/ENOENT/);
   });

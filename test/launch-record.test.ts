@@ -6,7 +6,7 @@ import { parseConfig } from "../src/config.js";
 import type { Runner } from "../src/exec.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
-import { sessionParams, writeAdditions } from "../src/roles.js";
+import { additionsBlock, readAgents, routedHelpersBlock, sessionParams, writeAdditions } from "../src/roles.js";
 import { Workspaces } from "../src/sessions/git.js";
 import {
   checkLaunchRecord,
@@ -319,6 +319,72 @@ describe("checkLaunchRecord on real starts", () => {
     const current = await svc.launchCurrent(started.record);
     expect(current.pluginDir).toBe(started.record.plugin);
     expect(checkLaunchRecord(record, started.record, current)).toEqual({ ok: true });
+  });
+});
+
+describe("a helper bound to another runtime", () => {
+  const BIN = "/opt/klyro/dist/bin.js";
+  const HELPER = "klyro-code-reviewer";
+  const cc2 = { cc2: { kind: "claude-code", command: "claude-two" } };
+  const flag = (argv: readonly string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
+  const hookNames = async (dir: string) => [...(await readFile(join(dir, "hooks", "hooks.json"), "utf8")).matchAll(/ hook ([a-z-]+)/g)].map((m) => m[1]);
+
+  it("changes nothing of a launch while none is bound", async () => {
+    const configDir = await tempDir();
+    const { svc, stateDir, tmux } = await service({}, { pluginDir: pluginDir(), roles: { configDir, bin: BIN } });
+    const views = [await svc.startWorker(ticket), await svc.startManager(track), await svc.startTriage("go")];
+    for (const { record } of views) {
+      const launch = await readRecord(stateDir, record.name);
+      expect(launch.argv).toEqual(["claude", "--name", record.name, "--plugin-dir", pluginDir(), "--settings", settingsFile(stateDir, record.name)]);
+      expect(Object.keys(launch).sort()).toEqual(["argv", "cwd", "env", "sandbox", "settingsSha256", "version"]);
+      expect(tmux.sessions.get(record.name)?.options.command.slice(0, -2)).toEqual(launch.argv);
+      expect(record).not.toHaveProperty("plugin");
+    }
+  });
+
+  it("is left out of the session, which is told how to run it before the owner's additions, and a restore accepts it until the binding changes", async () => {
+    const configDir = await tempDir();
+    await writeAdditions(configDir, "worker", "Keep commits small.");
+    const raw = { runtimes: cc2, sessions: { agentRuntimes: { [HELPER]: "cc2" } } };
+    const { svc, deps, stateDir } = await service(raw, { pluginDir: pluginDir(), roles: { configDir, bin: BIN } });
+    const { record } = await svc.startWorker(ticket);
+    const launch = await readRecord(stateDir, record.name);
+    const plugin = flag(launch.argv, "--plugin-dir") ?? "";
+    expect(plugin).toBe(record.plugin);
+    const shipped = (await readAgents(pluginDir())).map((a) => a.name);
+    expect((await readAgents(plugin)).map((a) => a.name)).toEqual(shipped.filter((name) => name !== HELPER));
+    const hooks = await hookNames(pluginDir());
+    expect(hooks.filter((name) => name?.startsWith("guard-")).length).toBeGreaterThan(0);
+    expect(await hookNames(plugin)).toEqual(hooks);
+    expect(flag(launch.argv, "--append-system-prompt")).toBe(`${routedHelpersBlock([HELPER])}\n\n${additionsBlock("worker", "Keep commits small.")}`);
+    expect(checkLaunchRecord(launch, record, await svc.launchCurrent(record))).toEqual({ ok: true });
+    const unbound = new SessionService({ ...deps, config: parseConfig({ runtimes: cc2 }) });
+    expect(checkLaunchRecord(launch, record, await unbound.launchCurrent(record))).toMatchObject({ ok: false });
+  });
+
+  it("stays an agent of a session on its own runtime", async () => {
+    const { svc, stateDir } = await service(
+      { runtimes: cc2, sessions: { worker: { runtime: "cc2" }, agentRuntimes: { [HELPER]: "cc2" } } },
+      { pluginDir: pluginDir(), roles: { configDir: await tempDir(), bin: BIN } },
+    );
+    const worker = await readRecord(stateDir, (await svc.startWorker(ticket)).record.name);
+    expect(flag(worker.argv, "--plugin-dir")).toBe(pluginDir());
+    expect(worker.argv).not.toContain("--append-system-prompt");
+    const manager = await readRecord(stateDir, (await svc.startManager(track)).record.name);
+    expect(flag(manager.argv, "--append-system-prompt")).toBe(routedHelpersBlock([HELPER]));
+  });
+
+  it("adds no block to a session that loads no plugin, or of a service with no roles, which loads the shipped one", async () => {
+    const sessions = { agentRuntimes: { [HELPER]: "cc2" } };
+    const off = await service({ runtimes: { ...cc2, "claude-code": { kind: "claude-code", plugin: false } }, sessions }, { pluginDir: pluginDir(), roles: { configDir: await tempDir(), bin: BIN } });
+    const plain = await service({ runtimes: cc2, sessions }, { pluginDir: pluginDir() });
+    for (const [{ svc, stateDir }, plugin] of [[off, undefined], [plain, pluginDir()]] as const) {
+      const { record } = await svc.startWorker(ticket);
+      const launch = await readRecord(stateDir, record.name);
+      expect(flag(launch.argv, "--plugin-dir")).toBe(plugin);
+      expect(launch.argv).not.toContain("--append-system-prompt");
+      expect(checkLaunchRecord(launch, record, await svc.launchCurrent(record))).toEqual({ ok: true });
+    }
   });
 });
 

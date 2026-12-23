@@ -300,7 +300,7 @@ export function upsertQualitySection(body: string, kind: CheckKind, block: strin
  * kind outside the quality section, or two kinds overlapping. A body that
  * passes stays valid after the splice, so Klyro never writes one it refuses.
  */
-function checkMarkers(body: string): void {
+export function checkMarkers(body: string): void {
   const refuse = (marker: string, rule: string): never => {
     throw new Error(`The PR body's Klyro marker ${marker} is ${rule}. The PR body must be edited by hand before reporting again.`);
   };

@@ -15,7 +15,7 @@ import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pip
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { parseConfig, type RawConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
-import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedSchema } from "../src/web/schemas.js";
+import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedDetailsSchema, shippedSchema } from "../src/web/schemas.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { withdraw } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
@@ -43,7 +43,7 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
+    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");
@@ -64,7 +64,7 @@ describe("inbox server", () => {
       location: `http://localhost:${server.port}/inbox`,
     });
     // DNS rebinding: another name pointed at this machine.
-    expect((await raw(server.port, "/inbox", { Host: `evil.example:${server.port}` })).status).toBe(421);
+    for (const path of ["/inbox", "/more"]) expect((await raw(server.port, path, { Host: `evil.example:${server.port}` })).status).toBe(421);
   });
 
   it("sends each old address to its new one, with its query", async () => {
@@ -320,6 +320,12 @@ describe("web app API", () => {
     expect(items.find((i) => i.ticket === "o/r#2")).toMatchObject({ pr: "o/r#9" });
     expect(items.find((i) => i.ticket === "o/r#2")).not.toHaveProperty("closed");
     expect(items.find((i) => i.ticket === "o/r#3")).toMatchObject({ closed: true, detail: "closed as already fixed by m1: see src/a.ts" });
+    const details = await api("/api/v1/shipped/details?pr=O/R%239");
+    expect(details.status).toBe(200);
+    expect(shippedDetailsSchema.parse(details.body)).toMatchObject({ pr: "o/r#9", track: "o/r#1", ticket: "o/r#2" });
+    expect((await api("/api/v1/shipped/details?pr=o/r%2310")).status).toBe(404);
+    expect((await api("/api/v1/shipped/details?pr=nope")).status).toBe(400);
+    expect((await api("/api/v1/shipped/details")).status).toBe(400);
     const settings = await api("/api/settings");
     const { defaults } = settingsSchema.parse(settings.body);
     expect(settings.body).toMatchObject({ settings: { timeZone: "UTC", awayHours: null }, tracks: [{ ref: "o/r#1" }], log: [] });

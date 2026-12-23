@@ -149,7 +149,7 @@ it("never marks the native probe ready for a fake success marker without file ev
     await writeFile(join(options!.cwd!, "output"), "written");
     return { code: 0, stdout: "KLYRO_READ_ONLY_OK", stderr: "" };
   };
-  expect((await probeSandbox("codex", claims, {}, await tempPaths())).ok).toBe(false);
+  expect((await probeSandbox("codex", claims, { HOME: await tempDir() }, await tempPaths())).ok).toBe(false);
 });
 
 it("reports parsed readiness without returning account details or inferring sign-in from exit alone", async () => {

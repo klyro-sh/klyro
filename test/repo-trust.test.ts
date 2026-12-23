@@ -1,5 +1,5 @@
-import { readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { createInbox, klyroFiles, trackRegistry } from "../src/context.js";
@@ -8,7 +8,7 @@ import { digestOf, isRepoTrustDecision, postProblems } from "../src/decisions/mo
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
+import { expiryReason, folderTrustApplies, REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -70,7 +70,12 @@ async function world() {
   const readJson = async (id: string) => JSON.parse(await readFile(file(id), "utf8"));
   const writeJson = (id: string, value: unknown) => writeFile(file(id), JSON.stringify(value));
   const approval = async (repo = "o/r") => standingApproval(await inbox(), repo, clock.now());
-  return { paths, clock, tracks, store, signer, key, inbox, klyro, signature, sign, file, readJson, writeJson, approval };
+  /** Sets `gates.folderTrust` in the owner's config. */
+  const list = async (...repos: string[]) => {
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ gates: { folderTrust: repos } }));
+  };
+  return { list, paths, clock, tracks, store, signer, key, inbox, klyro, signature, sign, file, readJson, writeJson, approval };
 }
 
 describe("klyro repo-trust ask", () => {
@@ -257,6 +262,118 @@ describe("standingApproval", () => {
     await (await w.inbox()).post({ ...question, id: ID }, { clerk: true });
     await w.sign(ID, "standing");
     expect(await w.approval()).toEqual({ state: "other-repo", id: ID, names: "o/s" });
+  });
+});
+
+describe("a revoked approval that only ran out", () => {
+  /** An approval of o/r posted now, answered as `answer` does, and its end. */
+  async function asked(answer?: (w: Awaited<ReturnType<typeof world>>) => Promise<unknown>) {
+    const w = await world();
+    await w.klyro("repo-trust", "ask", "o/r");
+    await answer?.(w);
+    const expiresAt = (await w.store.get(ID)).posted.repoTrust?.expiresAt ?? "";
+    return { w, expiresAt };
+  }
+  const signed = () => asked((w) => w.sign(ID, "standing"));
+
+  it("is expired only for a signed approval withdrawn for its end, at or after it", async () => {
+    const { w, expiresAt } = await signed();
+    w.clock.time = Date.parse(expiresAt);
+    await w.store.withdraw(ID, expiryReason(expiresAt));
+    expect(expiryReason(expiresAt)).toBe(`expired at ${expiresAt}`);
+    expect(await w.approval()).toMatchObject({ state: "revoked", id: ID, reason: `expired at ${expiresAt}`, expired: true });
+    // The same reason before that time.
+    w.clock.time = Date.parse(expiresAt) - 1;
+    expect(await w.approval()).toMatchObject({ state: "revoked", expired: false });
+  });
+
+  it("is not expired after klyro repo-trust revoke or another reason, even past its end", async () => {
+    const revoked = await signed();
+    await revoked.w.klyro("repo-trust", "revoke", "o/r");
+    const other = await signed();
+    await other.w.store.withdraw(ID, "x");
+    for (const { w, expiresAt } of [revoked, other]) {
+      w.clock.time = Date.parse(expiresAt);
+      expect(await w.approval()).toMatchObject({ state: "revoked", expired: false });
+    }
+  });
+
+  it("is not expired without the owner's signed standing answer for this repository", async () => {
+    const badSignature = async (w: Awaited<ReturnType<typeof world>>) => {
+      await w.sign(ID, "standing");
+      const json = await w.readJson(ID);
+      json.answer.signature.credentialId = "another-key";
+      await w.writeJson(ID, json);
+    };
+    for (const answer of [undefined, (w: Awaited<ReturnType<typeof world>>) => w.store.answer(ID, { chosen: "standing", by: "page" }), badSignature, (w: Awaited<ReturnType<typeof world>>) => w.sign(ID, "ask-each-time")]) {
+      const { w, expiresAt } = await asked(answer);
+      w.clock.time = Date.parse(expiresAt);
+      await w.store.withdraw(ID, expiryReason(expiresAt));
+      expect(await w.approval()).toMatchObject({ state: "revoked", expired: false });
+    }
+
+    const w = await world();
+    const question = repoTrustQuestion("o/s", "o/r#1", w.clock.now());
+    await (await w.inbox()).post({ ...question, id: ID }, { clerk: true });
+    await w.sign(ID, "standing");
+    w.clock.time = Date.parse(question.repoTrust.expiresAt);
+    await w.store.withdraw(ID, expiryReason(question.repoTrust.expiresAt));
+    expect(await w.approval()).toMatchObject({ state: "revoked", expired: false });
+  });
+
+  it("decides with the list whether the gate applies", () => {
+    const id = ID;
+    const at = "2026-12-01T00:00:00.000Z";
+    const applies = [{ state: "none" }, { state: "expired", id, expiresAt: at }, { state: "revoked", id, at, reason: "", expired: true }] as const;
+    const asks = [
+      { state: "revoked", id, at, reason: "", expired: false },
+      { state: "open", id },
+      { state: "not-signed", id, why: "" },
+      { state: "ask-each-time", id, at },
+      { state: "other-repo", id, names: "o/s" },
+      { state: "active", id, repo: "o/r", signedAt: at, expiresAt: at },
+    ] as const;
+    for (const state of applies) {
+      expect(folderTrustApplies(["o/r"], "o/r", state), state.state).toBe(true);
+      for (const listed of [[], ["o/other"]]) expect(folderTrustApplies(listed, "o/r", state), state.state).toBe(false);
+    }
+    for (const state of asks) expect(folderTrustApplies(["o/r"], "o/r", state), state.state).toBe(false);
+  });
+});
+
+describe("gates.folderTrust in the commands", () => {
+  const line = (repo: string) => `gates.folderTrust lists ${repo}: the clerk still trusts its new worker folders; remove it from that list to stop it\n`;
+  const NOTHING = "No standing folder-trust approval for o/r to revoke.\n";
+
+  it("adds a line per repository the gate applies to, in the list's order", async () => {
+    const w = await world();
+    await w.list("o/z", "o/r");
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe(`${NOTHING}${line("o/r")}`);
+    expect(await w.klyro("repo-trust", "revoke", "O/R")).toBe(`${NOTHING}${line("o/r")}`);
+    expect(await w.klyro("repo-trust", "list")).toBe(`No standing folder-trust approvals.\n${line("o/z")}${line("o/r")}`);
+  });
+
+  it("adds nothing for a repository not listed, or one the owner answered ask-each-time", async () => {
+    const other = await world();
+    await other.list("o/s");
+    expect(await other.klyro("repo-trust", "revoke", "o/r")).toBe(NOTHING);
+    const w = await world();
+    await w.list("o/r");
+    await w.klyro("repo-trust", "ask", "o/r");
+    const signed = await w.sign(ID, "ask-each-time");
+    expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe(NOTHING);
+    expect(await w.klyro("repo-trust", "list")).toBe(`o/r  ASK EACH TIME  ${ID}  since ${signed.answer?.at}\n`);
+  });
+
+  it("adds nothing after it revoked an approval, one past its end included", async () => {
+    for (const past of [false, true]) {
+      const w = await world();
+      await w.list("o/r");
+      await w.klyro("repo-trust", "ask", "o/r");
+      await w.sign(ID, "standing");
+      if (past) w.clock.advance(REPO_TRUST_MS);
+      expect(await w.klyro("repo-trust", "revoke", "o/r")).toBe(`Revoked ${ID}. The clerk asks you for each new worker folder of o/r again.\n`);
+    }
   });
 });
 

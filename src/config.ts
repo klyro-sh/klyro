@@ -4,9 +4,9 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
-import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
+import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER } from "./patterns.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
-import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
+import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
 import { LOCAL_PI_SETTINGS, type LocalPiSettings } from "./runtimes/local-pi/index.js";
@@ -33,7 +33,7 @@ export const AGENT_MODELS = CLAUDE_CODE_CATALOG.models;
  */
 const catalogName = () => z.string().regex(/^[A-Za-z0-9._-]+$/, "must be letters, digits, ., _ or - only");
 
-/** A runtime id a role or the blind pick names; parseConfig checks that it resolves. */
+/** A runtime id a role, a helper agent or the blind pick names; parseConfig checks that it resolves. */
 const runtimeIdSetting = () => z.string().min(1).nullable().default(null);
 const modelSetting = () => z.string().min(1).nullable().default(null);
 const effortSetting = () => catalogName().nullable().default(null);
@@ -63,6 +63,11 @@ const workerSettings = z
     ...roleShape(ROLE_CAPABILITY_DEFAULTS.worker),
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
   })
+  .prefault({});
+
+/** One runtime id per read-only helper agent, each a named key, so another helper's name is not a setting. */
+const agentRuntimes = z
+  .strictObject(Object.fromEntries(READ_ONLY_HELPERS.map((name) => [name, runtimeIdSetting()])) as Record<ReadOnlyHelperName, ReturnType<typeof runtimeIdSetting>>)
   .prefault({});
 
 /** A runtime id, as `runtimes` keys one. */
@@ -174,6 +179,17 @@ export const configSchema = z.strictObject({
        * Each use is recorded, and workers and triage still ask. It has no track switch.
        */
       breakingChanges: z.enum(["ask", "decide"]).default("ask"),
+      /**
+       * Repositories, `owner/repo` in lower case, whose new worker folders the
+       * clerk trusts without asking (src/pipeline/trust.ts); any entry is
+       * looser. The owner's own answer about a repository
+       * (`klyro repo-trust ask`) wins over it. It has no track switch.
+       */
+      folderTrust: z
+        .array(z.string().refine((repo) => isRepoName(repo) && repo === repo.toLowerCase(), "must be owner/repo in lower case"))
+        .max(100)
+        .refine((repos) => new Set(repos).size === repos.length, "lists a repository twice")
+        .default([]),
     })
     .prefault({}),
   sessions: z
@@ -193,6 +209,12 @@ export const configSchema = z.strictObject({
        * frontmatter's; an agent left out keeps the shipped one (src/roles.ts).
        */
       agents: z.record(z.string().regex(/^klyro-[a-z0-9-]+$/, "must be a Klyro helper agent such as klyro-lookup"), catalogName()).default({}),
+      /**
+       * The runtime id a read-only helper agent runs on; null runs it in the
+       * session that calls it. Bound to another runtime than its session's, it
+       * runs as its own process, `klyro helper` (src/helper.ts).
+       */
+      agentRuntimes,
       sandbox: z
         .strictObject({
           /**
@@ -289,7 +311,7 @@ export const configSchema = z.strictObject({
       /** The HTTPS port `klyro remote setup` uses when 443 is taken in the owner's own serve config. */
       httpsPort: z.number().int().min(1).max(65535).default(8443),
       /**
-       * Serve the whole portal over Tailscale, not only Decisions and Sessions:
+       * Serve the whole portal over Tailscale, not only Decisions, Sessions and More:
        * every localhost route, the actions and the web terminal, to the same
        * login on an untagged device. Registering or replacing the local passkey,
        * enrollment codes and the local passkey challenges stay on the localhost
@@ -444,7 +466,7 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges", "folderTrust"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 /** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
@@ -607,6 +629,7 @@ function unknownRuntime(config: KlyroConfig): string | undefined {
     ["sessions.worker.runtime", config.sessions.worker.runtime],
     ["sessions.triage.runtime", config.sessions.triage.runtime],
     ["inbox.blindPickRuntime", config.inbox.blindPickRuntime],
+    ...READ_ONLY_HELPERS.map((name): [string, string | null] => [`sessions.agentRuntimes.${name}`, config.sessions.agentRuntimes[name]]),
   ];
   for (const [key, id] of named) {
     if (id !== null && !ids.includes(id)) return `${key}: unknown runtime ${JSON.stringify(id)}; configured runtimes: ${ids.join(", ")}`;

@@ -1,7 +1,7 @@
 import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
 import { CODEX_INHERITED_ENV_PREFIXES, type CodexRuntime, codexRuntime } from "./codex/index.js";
-import { inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
+import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
 import type { AgentRuntime, RuntimeKind, RuntimeScreen, ScreenReader, TranscriptSource } from "./types.js";
@@ -158,11 +158,11 @@ export function transcriptSources(
 export { DEFAULT_SCREEN_READER } from "./default-screen.js";
 
 /**
- * The distinct runtime ids the session roles and the blind pick use, sorted,
+ * The distinct runtime ids the session roles, the blind pick and the bound helper agents use, sorted,
  * as `providersInUse` lists providers (src/config.ts): what doctor and the
  * setup wizard probe (klyro-sh/klyro#263).
  */
 export function runtimesInUse(config: KlyroConfig): string[] {
   const roles = (["manager", "worker", "triage"] as const).map((role) => roleRuntime(config, role));
-  return [...new Set([...roles, blindPickRuntime(config)])].sort();
+  return [...new Set([...roles, blindPickRuntime(config), ...boundHelperRuntimes(config)])].sort();
 }

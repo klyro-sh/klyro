@@ -14,7 +14,7 @@ import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
 import { NoTokenError, resolveToken } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
-import { FakeClock, fakeGraphQlFetch, fakeRunner, tempPaths } from "./helpers.js";
+import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
@@ -47,7 +47,7 @@ describe("runDoctor", () => {
   it.each(["ready", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
     const calls: string[] = [];
     const fallback = fakeRunner(allToolsWork).run;
-    const d = await deps({ env: { GITHUB_TOKEN: "test-token", ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}) }, run: async (program, args, options) => {
+    const d = await deps({ env: { GITHUB_TOKEN: "test-token", HOME: await tempDir(), ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}) }, run: async (program, args, options) => {
       if (program !== "cx-cli" && program !== "unused-cli") return fallback(program, args, options);
       calls.push(program + " " + args[0]);
       const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
@@ -130,6 +130,7 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));
+      expect(await gates({ config: '{"gates":{"folderTrust":["o/r","o/s"]}}' })).toEqual(ok("looser than the default: gates.folderTrust has 2 entries"));
     });
 
     describe("decisions made without asking", () => {

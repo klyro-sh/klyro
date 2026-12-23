@@ -81,6 +81,9 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
     });
   keys
     .command("remove <id>")
+    // An id is random base64url and may start with a dash: it is still the id, not an option.
+    .allowUnknownOption()
+    .allowExcessArguments(false)
     .description("Remove one (by id, or its first 6 or more characters); answers it signed stop counting as signed, and owner rulings it signed become ordinary facts")
     .action(async (id: string) => {
       const removed = await removeRemotePasskey({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps) }, id);

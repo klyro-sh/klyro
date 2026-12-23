@@ -286,7 +286,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/design"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -353,9 +353,9 @@ describe("the page's full-mode signal", () => {
 });
 
 describe("old addresses over Tailscale", () => {
-  it("lead only to Decisions with remote.full off, which serves Decisions and Sessions alone", async () => {
+  it("lead only to Decisions with remote.full off, which serves Decisions, Sessions and More alone", async () => {
     const r = await serve();
-    for (const path of ["/inbox", "/sessions"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
+    for (const path of ["/inbox", "/sessions", "/more"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
     for (const [from, to] of [["/", "/inbox"], ["/decisions?id=x", "/inbox?id=x"]] as const) {
       const page = await r.call(from);
       expect([page.status, page.location], from).toEqual([302, to]);
@@ -391,6 +391,8 @@ describe("old addresses over Tailscale", () => {
       const page = await r.call("/inbox", { headers });
       expect([403, 421]).toContain(old.status);
       expect([old.status, old.body, old.location]).toEqual([page.status, page.body, undefined]);
+      const more = await r.call("/more", { headers });
+      expect([more.status, more.body]).toEqual([page.status, page.body]);
     }
   });
 });
@@ -398,9 +400,18 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
+    }
+  });
+
+  it("answers a shipped item's details as it does with remote.full off", async () => {
+    for (const full of [false, true]) {
+      const r = await serve({ full });
+      // No merge is in the event log, so it is the views' own 404 and not the listener's 403.
+      const answer = await r.call("/api/v1/shipped/details?pr=o/r%2310");
+      expect([answer.status, answer.json().error]).toEqual([404, "no registered track merged this pull request"]);
     }
   });
 
@@ -945,7 +956,7 @@ describe("what stays on the Mac", () => {
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {
     const r = await signingRig();
     const before = await r.state();
-    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "runtimes.claude-code", "runtimes.second.plugin"]) {
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code", "runtimes.second.plugin"]) {
       const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
       expect(asked.status, `${key}: ${asked.body}`).toBe(400);
       const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });

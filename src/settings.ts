@@ -78,7 +78,7 @@ export class SettingsService {
         changed = setConfigValue(raw, `sessions.${role}.${key}`, unset ? "null" : value);
       } else {
         if (key !== "model") throw new RoleError("a helper agent's effort is not a setting; only its model is");
-        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) });
+        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) }, role);
         if (!unset && !models.includes(value)) throw new RoleError(`a helper agent's model is one of ${models.join(", ")} or default`);
         changed = structuredClone(raw);
         const sessions = (isRecord(changed.sessions) ? changed.sessions : (changed.sessions = {})) as RawConfig;

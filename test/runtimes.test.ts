@@ -190,12 +190,13 @@ describe("runtime config", () => {
     for (const key of [
       "runtimes", "runtimes.claude-code.command", "runtimes.cc2", "defaultRuntime",
       "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime",
-      "sessions.claude", "sessions.permissionMode", "sessions.plugin",
+      "sessions.claude", "sessions.permissionMode", "sessions.plugin", "sessions.agentRuntimes.klyro-code-reviewer", "sessions.agentRuntimes",
     ]) {
       expect(configChangeSigned(key), key).toBe(true);
     }
     expect(configChangeSigned("sessions.worker.model")).toBe(false);
     expect(configChangeSigned("inbox.blindPickModel")).toBe(false);
+    expect(configChangeSigned("sessions.agents")).toBe(false);
   });
 });
 
@@ -287,6 +288,7 @@ describe("runtimesInUse", () => {
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { worker: { runtime: "cc2" } } }))).toEqual(["cc2", "claude-code"]);
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" }, cc3: { kind: "claude-code" } } }))).toEqual(["claude-code"]);
     expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, inbox: { blindPickRuntime: "cc2" } }))).toEqual(["cc2", "claude-code"]);
+    expect(runtimesInUse(load({ runtimes: { cc2: { kind: "claude-code" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cc2" } } }))).toEqual(["cc2", "claude-code"]);
   });
 });
 

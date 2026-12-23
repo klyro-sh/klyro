@@ -153,7 +153,7 @@ async function filesUnder(dir: string): Promise<Map<string, string>> {
 
 /** The delivery input over the shipped plugin and its agents. */
 async function deliveryInput(stateDir: string, overrides: ReadonlyMap<string, DeliveryOverride> = new Map()): Promise<DeliveryInput> {
-  return { pluginDir: PLUGIN, stateDir, bin: join(REPO, "dist", "bin.js"), agents: await readAgents(PLUGIN), overrides };
+  return { pluginDir: PLUGIN, stateDir, bin: join(REPO, "dist", "bin.js"), agents: await readAgents(PLUGIN), overrides, leaveOut: [] };
 }
 
 /** Every launch input the runtime can be given; the last one has every field it takes. */

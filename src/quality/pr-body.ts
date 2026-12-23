@@ -1,10 +1,32 @@
 /**
- * Reading a PR body as the owner sees it on GitHub: whether it has a
- * `## Rollback` section with text, for a brief that says `risk:`.
+ * Reading a PR body: where Klyro's quality section stands in it, and, as the
+ * owner sees it on GitHub, whether it has a `## Rollback` section with text,
+ * for a brief that says `risk:`.
  */
 
 import { Fences } from "../tickets/brief.js";
 import { QUALITY_END, QUALITY_START } from "./report.js";
+
+/** A text cut at its quality section. */
+export interface QualityCut {
+  readonly before: string;
+  /** From QUALITY_START through the next QUALITY_END. */
+  readonly section: string;
+  readonly after: string;
+}
+
+/**
+ * Cuts `text` at its first quality section; undefined when no QUALITY_START
+ * has a QUALITY_END after it. It only cuts: whether the markers in the parts
+ * are valid is for `checkMarkers` (report.ts) to say.
+ */
+export function cutQualitySection(text: string): QualityCut | undefined {
+  const start = text.indexOf(QUALITY_START);
+  const close = start === -1 ? -1 : text.indexOf(QUALITY_END, start);
+  if (close === -1) return undefined;
+  const end = close + QUALITY_END.length;
+  return { before: text.slice(0, start), section: text.slice(start, end), after: text.slice(end) };
+}
 
 /** A line's place in the rendered PR body, as hasRollbackSection reads it; `paragraph` is a plain text line's text, which a setext underline can make a heading. */
 type BodyLine = { kind: "heading"; level: number; text: string } | { kind: "text"; paragraph?: string } | { kind: "blank" } | { kind: "dropped" };
@@ -37,9 +59,8 @@ function headingText(rest: string): string {
  * level 2 heading counts; the section ends at the next level 1 or 2 heading.
  */
 export function hasRollbackSection(body: string): boolean {
-  const qStart = body.indexOf(QUALITY_START);
-  const qEnd = qStart === -1 ? -1 : body.indexOf(QUALITY_END, qStart);
-  const text = qEnd === -1 ? body : `${body.slice(0, qStart)}${body.slice(qEnd + QUALITY_END.length)}`;
+  const cut = cutQualitySection(body);
+  const text = cut === undefined ? body : `${cut.before}${cut.after}`;
   const lines: BodyLine[] = [];
   const fences = new Fences();
   let comment = false;

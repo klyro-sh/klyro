@@ -420,8 +420,12 @@ describe("when a key file cannot be read", () => {
     expect(await w.why(lost)).toBe(NO_KEY_READ);
     await expect(w.forget(lost)).rejects.toThrow("the owner's key cannot be read");
     await expect(w.forget(counts)).rejects.toThrow("only the owner retires it");
-    for (const asked of [w.admin.forgetFact("o/r", lost, "stale", {}, {} as RulingSigner), w.admin.forgetChallenge("o/r", lost, "stale", { rulingReady: async () => {} } as RulingSigner)]) {
-      const text = await asked.then(() => "", (e: Error) => e.message);
+    // Each is asked only once the one before has been refused, so no refusal goes unhandled.
+    for (const ask of [
+      () => w.admin.forgetFact("o/r", lost, "stale", {}, {} as RulingSigner),
+      () => w.admin.forgetChallenge("o/r", lost, "stale", { rulingReady: async () => {} } as RulingSigner),
+    ]) {
+      const text = await ask().then(() => "", (e: Error) => e.message);
       expect(text).toContain(names);
       expect(text).not.toContain(not);
       expect(text).not.toContain(w.stateDir);

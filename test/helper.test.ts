@@ -179,6 +179,20 @@ describe("klyro helper", () => {
     expect(flag((await helper([HELPER, ...FILE])).calls, "--model")).toBe("opus");
   });
 
+  it("passes no model where the runtime does not list the shipped one, and always the owner's", async () => {
+    const over = {
+      resolve: (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => {
+        const runtime = resolveRuntime(config, id);
+        return { ...runtime, catalog: { ...runtime.catalog, models: ["sonnet"], acceptsOtherModels: true } };
+      },
+    };
+    expect(flag((await helper(["klyro-code-reviewer", ...FILE], { over })).calls, "--model")).toBeUndefined();
+    for (const model of ["sonnet", "haiku"]) {
+      const config = { sessions: { agents: { "klyro-code-reviewer": model } } };
+      expect(flag((await helper(["klyro-code-reviewer", ...FILE], { over, config })).calls, "--model")).toBe(model);
+    }
+  });
+
   it("reads the same prompt from standard input", async () => {
     const file = await helper([HELPER, ...FILE]);
     const stdin = await helper([HELPER], { stdin: PROMPT });
@@ -369,12 +383,43 @@ describe("the program klyro helper starts", () => {
     for (const env of [{}, { KLYRO_ROLE: "manager" }]) {
       const ran = await helper([HELPER, "--runtime", "second", ...FILE], { from: "w1", config: SECOND, env });
       expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
-      expect(ran.err).toContain(`${HELPER} did not run: a worker's helper runs only on its role's runtime, claude-code`);
+      expect(ran.err).toContain(`${HELPER} did not run: a worker's helper runs only on claude-code`);
     }
     expect((await helper([HELPER, "--runtime", "claude-code", ...FILE], { from: "w1", config: SECOND })).codes).toEqual([0]);
     const config = { ...SECOND, sessions: { worker: { runtime: "second" } } };
     expect((await helper([HELPER, "--runtime", "second", ...FILE], { from: "w1", config })).codes).toEqual([0]);
     expect((await helper([HELPER, "--runtime", "claude-code", ...FILE], { from: "w1", config })).calls).toEqual([]);
+  });
+
+  it("runs a bound helper on its runtime for every role, and lets a worker name no other", async () => {
+    const config = { ...SECOND, sessions: { agentRuntimes: { "klyro-code-reviewer": "second" } } };
+    const bound = "klyro-code-reviewer";
+    for (const from of ["s1", "w1"] as const) {
+      const ran = await helper([bound, ...FILE], { from, config });
+      expect(ran.codes).toEqual([0]);
+      expect(ran.calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
+      // Another helper keeps the role's runtime.
+      expect((await helper([HELPER, ...FILE], { from, config })).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+    }
+    const refused = await helper([bound, "--runtime", "claude-code", ...FILE], { from: "w1", config });
+    expect(refused).toMatchObject({ calls: [], codes: [1], out: "" });
+    expect(refused.err).toContain(`${bound} did not run: a worker's helper runs only on second`);
+    expect((await helper([bound, "--runtime", "claude-code", ...FILE], { from: "s1", config })).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+    const failed = await helper([bound, ...FILE], { from: "w1", config, result: { code: 1, stdout: "", stderr: "no credit\n" } });
+    expect(failed).toMatchObject({ codes: [1], out: "" });
+    expect(failed.calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
+  });
+
+  it("follows the binding as the config is at each call", async () => {
+    const bound = "klyro-code-reviewer";
+    let agentRuntimes: Record<string, string | null> = { [bound]: "second" };
+    const over = { config: async () => parseConfig({ ...SECOND, sessions: { agentRuntimes } }) };
+    expect((await helper([bound, ...FILE], { from: "w1", over })).calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
+    agentRuntimes = { [bound]: null };
+    expect((await helper([bound, ...FILE], { from: "w1", over })).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+    const ran = await helper([bound, "--runtime", "second", ...FILE], { from: "w1", over });
+    expect(ran).toMatchObject({ calls: [], codes: [1] });
+    expect(ran.err).toContain("a worker's helper runs only on claude-code");
   });
 
   it("gives an environment in which git never reads the worktree's config", async () => {
@@ -518,6 +563,39 @@ describe("klyro helper refuses, with nothing started", () => {
     await writeFile(join(home, ".ssh", "id_rsa"), "DUMMY");
     await refused([HELPER, "--file", ".ssh/id_rsa"], /does not run in the folder of the session s1/, { over: { cwd: () => home } });
     await refused([HELPER, "--file", join(home, ".ssh", "id_rsa")], /is a protected Klyro or credential path/);
+  });
+
+  it("a --file in .klyro-helper/ until its .gitignore keeps git from adding what is there", async () => {
+    const dir = join(records.w1.cwd, ".klyro-helper");
+    await mkdir(dir);
+    await writeFile(join(dir, "p.md"), PROMPT);
+    const args = [HELPER, "--file", ".klyro-helper/p.md"];
+    const asks = /write a \.gitignore that holds only \* in \.klyro-helper\/ first/;
+    await refused(args, asks, { from: "w1" });
+    for (const text of ["", "*.md\n", "*\n!p.md\n", " *\n", "*\t\n"]) {
+      await writeFile(join(dir, ".gitignore"), text);
+      await refused(args, asks, { from: "w1" });
+    }
+    for (const text of ["*", "*\n"]) {
+      await writeFile(join(dir, ".gitignore"), text);
+      expect((await helper(args, { from: "w1" })).codes).toEqual([0]);
+    }
+    // Git does not follow a linked .gitignore, whatever its target holds.
+    await writeFile(join(records.w1.cwd, "star"), "*\n");
+    await rm(join(dir, ".gitignore"));
+    await symlink(join(records.w1.cwd, "star"), join(dir, ".gitignore"));
+    await refused(args, asks, { from: "w1" });
+  });
+
+  it("a --file in a .klyro-helper/ that is a link, whatever .gitignore is where it leads", async () => {
+    const { cwd } = records.w1;
+    await mkdir(join(cwd, "notes"));
+    await writeFile(join(cwd, "notes", "p.md"), PROMPT);
+    await symlink("notes", join(cwd, ".klyro-helper"));
+    const args = [HELPER, "--file", ".klyro-helper/p.md"];
+    await refused(args, /\.klyro-helper is a link/, { from: "w1" });
+    await writeFile(join(cwd, "notes", ".gitignore"), "*\n");
+    await refused(args, /\.klyro-helper is a link/, { from: "w1" });
   });
 
   it("a --file that is a protected path, a FIFO or missing", async () => {

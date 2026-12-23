@@ -16,6 +16,7 @@ import {
 } from "../src/config.js";
 import { buildProgram } from "../src/cli.js";
 import { configFields } from "../src/web/admin.js";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { configChangeSigned, configStaysOnMac } from "../src/web/shared-admin.js";
 import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
@@ -238,14 +239,15 @@ describe("config", () => {
         "sessions.manager.runtime",
         "sessions.worker.runtime",
         "sessions.triage.runtime",
+        ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
         "inbox.blindPickRuntime",
       ].sort(),
     );
     // A parent that holds one, and a key the list does not know yet.
-    for (const key of ["sessions", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
+    for (const key of ["sessions", "sessions.agentRuntimes", "sessions.worker", "sessions.sandbox", "sessions.network", "inbox", "remote", "identity", "runtimes.claude-code", "runtimes.second.plugin", "remote.new", "identity.new"]) {
       expect(configStaysOnMac(key), key).toBe(true);
     }
-    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.sandboxX", "inbox.port", "remoteX"]) {
+    for (const key of ["gates", ...listed.filter((k) => k.startsWith("gates.")), "gates.madeUp", "sessions.worker.model", "sessions.agents", "sessions.sandboxX", "inbox.port", "remoteX"]) {
       expect(configStaysOnMac(key), key).toBe(false);
     }
   });
@@ -387,7 +389,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask" });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -416,6 +418,19 @@ describe("gates", () => {
     expect(gateLooser("sensitiveExcept", ["build.ts"])).toBe(true);
   });
 
+  it("take repositories in lower case as folderTrust, each once and at most 100, and any entry is looser", () => {
+    expect(setConfigValue({}, "gates.folderTrust", '["klyro-sh/klyro"]')).toEqual({ gates: { folderTrust: ["klyro-sh/klyro"] } });
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `o/r${i}`);
+    expect(parseConfig({ gates: { folderTrust: names(100) } }).gates.folderTrust).toHaveLength(100);
+    for (const bad of [["Klyro-sh/klyro"], ["klyro"], ["a/.."], ["a/b", "a/b"], names(101)]) {
+      expect(() => setConfigValue({}, "gates.folderTrust", JSON.stringify(bad)), JSON.stringify(bad).slice(0, 40)).toThrow(ConfigError);
+    }
+    expect(() => parseConfig({ gates: { folderTrust: ["Klyro-sh/klyro"] } })).toThrow("must be owner/repo in lower case");
+    expect(() => parseConfig({ gates: { folderTrust: ["a/b", "a/b"] } })).toThrow("lists a repository twice");
+    expect(gateLooser("folderTrust", ["a/b"])).toBe(true);
+    expect(gateLooser("folderTrust", [])).toBe(false);
+  });
+
   it("let a manager decide only messaging people and breaking changes, each as ask or decide", () => {
     expect(ASK_FIRST_GATES).toEqual({ "message-people": "messagePeople", "breaking-changes": "breakingChanges" });
     for (const name of ["messagePeople", "breakingChanges"] as const) {
@@ -442,6 +457,27 @@ describe("config against the runtime catalog", () => {
     expect(load({ manager: { model: "claude-opus-5-5" } }).sessions.manager.model).toBe("claude-opus-5-5");
     expect(load({ triage: { effort: null }, manager: { effort: "max" } }).sessions.manager.effort).toBe("max");
     expect(load({ worker: { effort: "xhigh", small: { effort: "low" } }, agents: { "klyro-lookup": "fable" } }).sessions.agents).toEqual({ "klyro-lookup": "fable" });
+  });
+
+  it("binds a read-only helper to a configured runtime, clears it with null, and refuses an unknown runtime or another helper", () => {
+    const raw = { runtimes: { cc2: { kind: "claude-code" } } };
+    const key = "sessions.agentRuntimes.klyro-code-reviewer";
+    expect(parseConfig({}).sessions.agentRuntimes).toEqual({ "klyro-brief-reviewer": null, "klyro-code-reviewer": null, "klyro-premise-checker": null, "klyro-security-reviewer": null });
+    const bound = setConfigValue(raw, key, "cc2");
+    expect(bound).toEqual({ ...raw, sessions: { agentRuntimes: { "klyro-code-reviewer": "cc2" } } });
+    expect(parseConfig(setConfigValue(bound, key, "null")).sessions.agentRuntimes["klyro-code-reviewer"]).toBeNull();
+    for (const name of READ_ONLY_HELPERS) {
+      expect(() => setConfigValue(raw, `sessions.agentRuntimes.${name}`, "cc9")).toThrow(`sessions.agentRuntimes.${name}: unknown runtime "cc9"; configured runtimes: claude-code, cc2`);
+    }
+    // A runtime that answers one-shot prompts only cannot hold a helper to its tools.
+    const oneShot = { runtimes: { pi: { kind: "local-pi", local: { server: "rec", model: "flint" } }, cx: { kind: "codex" } } };
+    for (const id of ["pi", "cx"]) {
+      const refusal = `${key}: runtime ${id} cannot run a helper agent: it lacks tool-limits, file-deny-rules, pre-tool-hook`;
+      expect(() => setConfigValue(oneShot, key, id)).toThrow(refusal);
+      expect(() => parseConfig({ ...oneShot, sessions: { agentRuntimes: { "klyro-code-reviewer": id } } })).toThrow(refusal);
+    }
+    expect(() => setConfigValue(raw, "sessions.agentRuntimes.klyro-editor", "cc2")).toThrow('"sessions.agentRuntimes.klyro-editor" is not a setting');
+    expect(() => parseConfig({ ...raw, sessions: { agentRuntimes: { "klyro-editor": "cc2" } } })).toThrow("klyro-editor");
   });
 
   it("refuses in the schema a model or effort that could add frontmatter keys", () => {

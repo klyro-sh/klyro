@@ -158,6 +158,23 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
   };
 }
 
+/** The runtime of one read-only helper agent; `who` names the helper in the text. */
+function helperRuntimeEntry(name: string, who: string): Record<string, SettingHelp> {
+  return {
+    [`sessions.agentRuntimes.${name}`]: {
+      title: `${who} runtime`,
+      what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
+      when: "Set it for a second opinion from another configured runtime, such as a second Claude Code install.",
+      default: "null: the helper runs in the session that calls it.",
+      risk: "high",
+      confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
+      takesEffect: "next-session",
+      source: "src/runtimes/catalog.ts",
+      related: ["runtimes", "sessions.agents"],
+    },
+  };
+}
+
 const PERMISSION_OPTIONS: readonly SettingOption[] = [
   { value: "acceptEdits", text: "File edits are accepted without asking; other actions still ask." },
   { value: "auto", text: "Claude Code's automatic mode: an automated check reviews each action." },
@@ -333,6 +350,19 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/decisions/inbox.ts",
     related: ["gates.messagePeople", "gates.requireSignature"],
   },
+  "gates.folderTrust": {
+    title: "Repositories whose worker folders need no question",
+    what: "Repositories, as owner/repo in lower case, whose new worker folders the clerk trusts without asking you. Each folder is still checked: it must be Klyro's own worktree for a working ticket and hold no project settings files, or the clerk asks you. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
+    when: "Add a repository when you always trust its new worker folders. To stop it, remove the repository from this list; klyro repo-trust revoke does not stop the list.",
+    default: "[]: the clerk asks you for each new worker folder, unless you signed a standing approval for its repository.",
+    risk: "high",
+    confirm: {
+      text: "The clerk will trust new worker folders of every repository on this list without asking you and without your passkey, for as long as it is listed. A trusted folder lets Claude Code load the project settings and hooks in it. Klyro still checks each folder and records each use. Only removing a repository from the list stops it. Change the list?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/trust.ts",
+    related: ["gates.requireSignature"],
+  },
 
   // ---- Sessions ----
   defaultRuntime: {
@@ -435,6 +465,10 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/roles.ts",
     related: ["sessions.worker.model", "sessions.manager.model"],
   },
+  ...helperRuntimeEntry("klyro-brief-reviewer", "Brief reviewer"),
+  ...helperRuntimeEntry("klyro-code-reviewer", "Code reviewer"),
+  ...helperRuntimeEntry("klyro-premise-checker", "Premise checker"),
+  ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
     what: "Starts every session with Klyro's own Claude Code settings: deny rules for credentials and Klyro's secrets, and for workers the Bash sandbox with a network allowlist.",
@@ -644,7 +678,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Remote access ----
   "remote.enabled": {
     title: "Remote access",
-    what: "Serves Decisions and Sessions to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
+    what: "Serves Decisions, Sessions and More to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
     when: "Turn it on to answer decisions from your phone.",
     default: "false: Klyro is served only on this machine.",
     options: onOff("Served over Tailscale to your own login.", "Served only on localhost."),
@@ -693,10 +727,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.full": {
     title: "Full portal over Tailscale",
-    what: "Serves the whole portal over Tailscale, not only Decisions and Sessions: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
+    what: "Serves the whole portal over Tailscale, not only Decisions, Sessions and More: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
     when: "Turn it on to run Klyro from another laptop on your tailnet without an SSH tunnel.",
-    default: "false: only Decisions and Sessions are served remotely.",
-    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions and Sessions over Tailscale."),
+    default: "false: only Decisions, Sessions and More are served remotely.",
+    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions and More over Tailscale."),
     risk: "high",
     confirm: { value: true, text: "Anyone holding an unlocked device signed in to your Tailscale login will control Klyro, the web terminal included. Turn the full portal on?" },
     takesEffect: "now",

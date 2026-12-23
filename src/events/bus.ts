@@ -57,7 +57,7 @@ export const EVENT_TYPES = [
   "ticket-closed",
   /** The clerk trusted a worker folder under the owner's standing approval for its repository; nothing to do. */
   "repo-trust-used",
-  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`, `gates.messagePeople` or `gates.breakingChanges` at `decide`) let a merge, an answer, a `ships: none` result or a manager's own decision go ahead without asking; nothing to do. */
+  /** A gate the owner loosened (`autoMerge` on, `requireSignature` off, `gates.acceptResults` at `auto`, `gates.messagePeople` or `gates.breakingChanges` at `decide`, a repository in `gates.folderTrust`) let a merge, an answer, a `ships: none` result, a manager's own decision or a worker's folder-trust prompt go ahead without asking; nothing to do. */
   "gate-skipped",
   /** The stall watchdog found a worker idle on a review that asks for changes, or with a line typed and not sent; once per cause and head. */
   "stall",

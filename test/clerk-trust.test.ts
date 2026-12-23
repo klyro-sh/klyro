@@ -10,7 +10,7 @@ import type { NewEvent } from "../src/events/bus.js";
 import { StatusConflictError } from "../src/tracker/tracker.js";
 import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
-import { repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
+import { repoTrustDecisionId, repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
 import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
 import { activityFile } from "../src/sessions/activity.js";
@@ -74,7 +74,7 @@ class FakeTmux implements TmuxHost {
   }
 }
 
-async function world(options: { home?: string } = {}) {
+async function world(options: { home?: string; folderTrust?: string[] } = {}) {
   const dir = await tempDir();
   const stateDir = join(dir, "state");
   await mkdir(stateDir, { recursive: true });
@@ -132,7 +132,7 @@ async function world(options: { home?: string } = {}) {
   };
   const stops: Array<{ name: string; keepWorktree: boolean }> = [];
   const holds: Array<{ ref: string; status: string; from: readonly string[] | undefined }> = [];
-  const fail: { stop?: Error; hold?: Error } = {};
+  const fail: { stop?: Error; hold?: Error; append?: Error } = {};
   const sessions = {
     list: () => svc.list(),
     trustProblems: svc.trustProblems.bind(svc),
@@ -174,6 +174,7 @@ async function world(options: { home?: string } = {}) {
       sessions,
       events: {
         append: async (track: TicketRef, events: readonly NewEvent[]) => {
+          if (fail.append !== undefined) throw fail.append;
           for (const event of events) appended.push({ track: formatTicketRef(track), ...event });
           return [] as never;
         },
@@ -194,6 +195,7 @@ async function world(options: { home?: string } = {}) {
       clock,
       dryRun,
       inbox: inboxView,
+      ...(options.folderTrust === undefined ? {} : { gates: { ...parseConfig({}).gates, folderTrust: options.folderTrust } }),
     });
   const run = (dryRun = false): Promise<ClerkReport> => clerk(dryRun).run();
 
@@ -1372,12 +1374,360 @@ describe("a standing folder-trust approval", () => {
   });
 });
 
+describe("gates.folderTrust", () => {
+  const PRESS = `press "Yes, I trust this folder" in ${W} (gates.folderTrust for o/r)`;
+  const NOT_ANSWERED = `${W}: gates.folderTrust for o/r: the prompt may not be answered (`;
+
+  /** A world that lists `folderTrust`, with ticket o/r#2 working. */
+  async function listing(folderTrust: string[] | undefined = ["o/r"]) {
+    const w = await world({ folderTrust });
+    await w.ticket(TICKET);
+    return w;
+  }
+  /** The same, with its worker at the prompt in its own worktree. */
+  async function listed(folderTrust?: string[]) {
+    const w = await listing(folderTrust);
+    return { w, r: await w.worker({ folder: w.wt("o", "r", 2) }) };
+  }
+  const skipped = (w: World) => w.appended.filter((e) => e.type === "gate-skipped");
+  const questions = async (w: World) => (await w.store.list()).filter((d) => d.posted.id.startsWith("trust-")).map((d) => d.posted.id);
+  const entryOf = async (w: World, r: SessionRecord) => (await w.state.read()).trust[`standing-${w.idOf(r)}`];
+
+  /** After one clerk run: no key, one per-folder question, and no record of a use. */
+  async function asks(w: World, r: SessionRecord): Promise<ClerkReport> {
+    const report = await w.run();
+    expect(w.tmux.keysOf(r.name)).toEqual([]);
+    expect(await questions(w)).toEqual([w.idOf(r)]);
+    expect((await w.state.read()).outbox).toEqual([]);
+    expect(w.appended).toEqual([]);
+    return report;
+  }
+
+  it("presses once with its record saved before the first key, and the next run writes the event once", async () => {
+    const { w, r } = await listed();
+    const atKey: Awaited<ReturnType<ClerkStateStore["read"]>>[] = [];
+    w.tmux.beforeKey = async () => void atKey.push(await w.state.read());
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(await questions(w)).toEqual([]);
+    expect(report.actions).toContain(PRESS);
+    const detail = `${W}: the clerk went to answer the folder-trust prompt for \`${r.cwd}\` for ${TICKET} without asking: \`gates.folderTrust\` lists o/r. If the prompt is still open, the next clerk run asks the owner.`;
+    const event = { type: "gate-skipped", ticket: TICKET, session: W, detail };
+    expect(atKey[0]?.outbox).toEqual([{ track: TRACK, event }]);
+    expect(atKey[0]?.trust[`standing-${w.idOf(r)}`]).toEqual({ at: w.clock.now(), session: W, startedAt: r.startedAt, sent: w.clock.now(), standing: "gates.folderTrust" });
+    expect(w.appended).toEqual([]);
+    w.tmux.screens.set(W, "> working on it\n");
+    await w.run();
+    expect(w.appended).toEqual([{ track: TRACK, ...event }]);
+    expect((await w.state.read()).outbox).toEqual([]);
+    await w.run();
+    expect(w.appended).toHaveLength(1);
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+  });
+
+  it("sends no key when the record cannot be saved, puts the entry back, and asks in the same run", async () => {
+    const { w, r } = await listed();
+    const before = { at: w.clock.now() - MIN, session: W, startedAt: r.startedAt, standing: "repo-trust-old", standingFailed: w.clock.now() - MIN };
+    const state = await w.state.read();
+    state.trust[`standing-${w.idOf(r)}`] = before;
+    await w.state.write(state, w.clock.now());
+    const write = w.state.write.bind(w.state);
+    let failed = 0;
+    w.state.write = async (...args) => {
+      if (failed++ === 0) throw new Error("disk full");
+      return write(...args);
+    };
+    const report = await asks(w, r);
+    expect(report.notes).toContain(`${W}: gates.folderTrust for o/r was not used, since its record could not be saved (disk full); asking you`);
+    expect(await entryOf(w, r)).toEqual(before);
+
+    const none = await listed();
+    const writeNone = none.w.state.write.bind(none.w.state);
+    let first = true;
+    none.w.state.write = async (...args) => {
+      if (first) {
+        first = false;
+        throw new Error("disk full");
+      }
+      return writeNone(...args);
+    };
+    await asks(none.w, none.r);
+    expect(await entryOf(none.w, none.r)).toBeUndefined();
+  });
+
+  it("keeps the record when every save after the key fails: the next clerk writes it and asks", async () => {
+    const { w, r } = await listed();
+    const write = w.state.write.bind(w.state);
+    w.tmux.stuck = true;
+    w.tmux.beforeKey = async () => {
+      w.state.write = async () => {
+        throw new Error("disk full");
+      };
+    };
+    await expect(w.run()).rejects.toThrow("disk full");
+    expect(w.tmux.keysOf(W)).toEqual(["Down"]);
+    w.tmux.beforeKey = undefined;
+    w.state.write = write;
+    await w.run();
+    expect(skipped(w)).toHaveLength(1);
+    expect(w.tmux.keysOf(W)).toEqual(["Down"]);
+    expect(await questions(w)).toEqual([w.idOf(r)]);
+  });
+
+  it("keeps an event that cannot be appended until a run writes it", async () => {
+    const { w } = await listed();
+    await w.run();
+    w.tmux.screens.set(W, "> working on it\n");
+    w.fail.append = new Error("locked");
+    await w.run();
+    expect((await w.state.read()).outbox).toHaveLength(1);
+    delete w.fail.append;
+    await w.run();
+    expect(skipped(w)).toHaveLength(1);
+    expect((await w.state.read()).outbox).toEqual([]);
+  });
+
+  it("applies in the run that withdraws a signed approval past its end, and a dry run reports both", async () => {
+    const w = await listing();
+    const { id, expiresAt } = await w.approve();
+    w.clock.time = Date.parse(expiresAt);
+    await w.ticket(TICKET);
+    await w.worker({ folder: w.wt("o", "r", 2) });
+    const dry = await w.run(true);
+    expect(dry.actions).toEqual(expect.arrayContaining([`would withdraw ${id}: expired at ${expiresAt}`, `would ${PRESS}`]));
+    expect(w.tmux.keys).toEqual([]);
+    const report = await w.run();
+    expect(report.actions).toEqual(expect.arrayContaining([`withdraw ${id}: expired at ${expiresAt}`, PRESS]));
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(await questions(w)).toEqual([]);
+  });
+
+  it("asks when a question after a revoke ran out unanswered, or with a signature that does not check", async () => {
+    for (const signed of [false, true]) {
+      const w = await listing();
+      const { id } = await w.approve();
+      await w.store.withdraw(id, "revoked by the owner (klyro repo-trust revoke)");
+      const next = await w.inbox.post(repoTrustQuestion("o/r", TRACK, w.clock.now()), { clerk: true, fresh: true });
+      const nextId = next.decision.posted.id;
+      const signature = (await w.store.get(id)).answer?.signature;
+      if (signed) await w.forge(nextId, { chosen: "standing", signature });
+      const end = next.decision.posted.repoTrust?.expiresAt ?? "";
+      w.clock.time = Date.parse(end);
+      await w.ticket(TICKET);
+      const report = await asks(w, await w.worker({ folder: w.wt("o", "r", 2) }));
+      expect(report.actions).toContain(`withdraw ${nextId}: expired at ${end}`);
+      expect(report.notes).toContain(`${W}: gates.folderTrust lists o/r, but its standing approval ${nextId} is revoked (expired at ${end}); asking you`);
+    }
+  });
+
+  it("uses an active approval first, and not the list when a folder check fails under it", async () => {
+    const w = await listing();
+    const { id } = await w.approve();
+    const r = await w.worker({ folder: w.wt("o", "r", 2) });
+    const report = await w.run();
+    expect(report.actions).toContain(`press "Yes, I trust this folder" in ${W} (standing approval ${id} for o/r)`);
+    expect(w.appended.map((e) => e.type)).toEqual(["repo-trust-used"]);
+    expect((await w.state.read()).outbox).toEqual([]);
+    expect((await entryOf(w, r))?.standing).toBe(id);
+
+    const failing = await listing();
+    const approval = await failing.approve();
+    const folder = failing.wt("o", "r", 2);
+    await mkdir(folder, { recursive: true });
+    await writeFile(join(folder, ".mcp.json"), "{}");
+    const failed = await asks(failing, await failing.worker({ folder }));
+    expect(failed.notes).toContain(`${W}: the standing approval ${approval.id} for o/r does not cover ${folder}: it holds .mcp.json; asking you`);
+  });
+
+  it.each<[string, string, (w: World, id: string) => Promise<unknown>]>([
+    ["open", "open", async () => {}],
+    ["not signed", "not-signed", (w, id) => w.forge(id, { chosen: "standing" })],
+    ["answered ask-each-time", "ask-each-time", (w, id) => w.sign(id, "ask-each-time")],
+    [
+      "revoked by the owner",
+      "revoked (revoked by the owner \\u001b)",
+      async (w, id) => {
+        await w.sign(id, "standing");
+        await w.store.withdraw(id, "revoked by the owner \u001b");
+      },
+    ],
+  ])("asks while the standing approval is %s, with a note that names the list and the state", async (_what, state, arrange) => {
+    const w = await listing();
+    const { decision } = await w.inbox.post(repoTrustQuestion("o/r", TRACK, w.clock.now()), { clerk: true });
+    await arrange(w, decision.posted.id);
+    const report = await asks(w, await w.worker({ folder: w.wt("o", "r", 2) }));
+    expect(report.notes).toContain(`${W}: gates.folderTrust lists o/r, but its standing approval ${decision.posted.id} is ${state}; asking you`);
+  });
+
+  it("asks when the standing approval names another repository", async () => {
+    const w = await listing();
+    const id = repoTrustDecisionId("o/r");
+    await w.inbox.post({ ...repoTrustQuestion("o/s", TRACK, w.clock.now()), id }, { clerk: true });
+    await w.sign(id, "standing");
+    const report = await asks(w, await w.worker({ folder: w.wt("o", "r", 2) }));
+    expect(report.notes).toContain(`${W}: gates.folderTrust lists o/r, but its standing approval ${id} is other-repo; asking you`);
+  });
+
+  it("holds only for a repository on the list, whatever the case of the ticket", async () => {
+    for (const folderTrust of [["o/other"], []]) {
+      const { w, r } = await listed(folderTrust);
+      const report = await asks(w, r);
+      expect(report.notes.filter((n) => n.includes("gates.folderTrust"))).toEqual([]);
+    }
+    const missing = await world();
+    await missing.ticket(TICKET);
+    await asks(missing, await missing.worker({ folder: missing.wt("o", "r", 2) }));
+
+    const w = await listing();
+    await w.worker({ folder: w.wt("o", "r", 2), record: { ref: "O/R#2" } });
+    expect((await w.run()).actions).toContain(PRESS);
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+  });
+
+  describe("asks, with a note that names the list, for", () => {
+    const refused: ReadonlyArray<readonly [string, string, (w: World) => Promise<SessionRecord>]> = [
+      ...[".mcp.json", ".claude/settings.json", ".claude/settings.local.json"].map(
+        (name) =>
+          [
+            `a folder that holds ${name}`,
+            `it holds ${name}`,
+            async (w: World) => {
+              const folder = w.wt("o", "r", 2);
+              await mkdir(join(folder, ".claude"), { recursive: true });
+              await writeFile(join(folder, name), "{}");
+              return w.worker({ folder });
+            },
+          ] as const,
+      ),
+      [
+        "a ticket that is not working",
+        "its ticket is not working",
+        async (w) => {
+          await w.ticket(TICKET, { status: "review" });
+          return w.worker({ folder: w.wt("o", "r", 2) });
+        },
+      ],
+      ["a folder that is not Klyro's worktree", "it is not Klyro's worktree for o/r#2", async (w) => w.worker({ folder: await tempDir() })],
+      [
+        "a worktree folder that is a symlink",
+        "its real path",
+        async (w) => {
+          await mkdir(join(w.stateDir, "worktrees", "o", "r"), { recursive: true });
+          await symlink(await tempDir(), w.wt("o", "r", 2));
+          return w.worker({ folder: w.wt("o", "r", 2) });
+        },
+      ],
+      [
+        "a repository folder that is a symlink",
+        "its real path",
+        async (w) => {
+          await mkdir(join(w.stateDir, "worktrees", "o"), { recursive: true });
+          await symlink(await tempDir(), join(w.stateDir, "worktrees", "o", "r"));
+          return w.worker({ folder: w.wt("o", "r", 2) });
+        },
+      ],
+    ];
+    it.each(refused)("%s", async (_what, says, arrange) => {
+      const w = await listing();
+      const r = await arrange(w);
+      const report = await asks(w, r);
+      expect(report.notes.some((n) => n.startsWith(`${W}: gates.folderTrust for o/r does not cover ${r.cwd}: ${says}`))).toBe(true);
+      expect(await entryOf(w, r)).toBeUndefined();
+    });
+  });
+
+  it("asks in the same run when project settings appear between the folder check and the press", async () => {
+    const { w, r } = await listed();
+    const write = w.state.write.bind(w.state);
+    w.state.write = async (...args) => {
+      await write(...args);
+      await writeFile(join(r.cwd, ".mcp.json"), "{}");
+    };
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect(await questions(w)).toEqual([w.idOf(r)]);
+    expect(report.notes).toContain(`${W}: gates.folderTrust for o/r does not cover ${r.cwd}: it holds .mcp.json; asking you`);
+    // The record stays: one too many is better than none.
+    expect((await w.state.read()).outbox).toHaveLength(1);
+    expect((await entryOf(w, r))?.standing).toBe("gates.folderTrust");
+  });
+
+  it("asks for a manager at the prompt", async () => {
+    const w = await listing();
+    await asks(w, await w.manager());
+  });
+
+  it("has one try: after an error, before any key or with the cursor moved, the next run asks", async () => {
+    for (const moved of [false, true]) {
+      const { w, r } = await listed();
+      const lock = join(w.stateDir, `trust-${W}.lock`);
+      if (moved) w.tmux.stuck = true;
+      else await writeFile(lock, `${process.pid}\n`);
+      const report = await w.run();
+      const keys = moved ? ["Down"] : [];
+      expect(w.tmux.keysOf(W)).toEqual(keys);
+      expect(report.notes.some((n) => n.startsWith(NOT_ANSWERED) && n.endsWith("); the next clerk run asks you if it is still open"))).toBe(true);
+      expect(report.actions).not.toContain(PRESS);
+      expect(await questions(w)).toEqual([]);
+      if (moved) w.tmux.screens.set(W, w.prompt(r.cwd));
+      else await rm(lock);
+      await w.run();
+      await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(keys);
+      expect(skipped(w)).toHaveLength(1);
+      expect(await questions(w)).toEqual([w.idOf(r)]);
+    }
+  });
+
+  it("gives a press that failed under an approval which then expired one try, then asks", async () => {
+    const w = await listing();
+    const { id, expiresAt } = await w.approve();
+    w.clock.time = Date.parse(expiresAt) - MIN;
+    await w.ticket(TICKET);
+    const r = await w.worker({ folder: w.wt("o", "r", 2) });
+    const lock = join(w.stateDir, `trust-${W}.lock`);
+    await writeFile(lock, `${process.pid}\n`);
+    await w.run();
+    expect(await entryOf(w, r)).toMatchObject({ standing: id, standingFailed: w.clock.now() });
+    w.clock.time = Date.parse(expiresAt);
+    const second = await w.run();
+    expect(second.notes.some((n) => n.startsWith(NOT_ANSWERED))).toBe(true);
+    expect(await questions(w)).toEqual([]);
+    await rm(lock);
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect(skipped(w)).toHaveLength(1);
+    expect(await questions(w)).toEqual([w.idOf(r)]);
+  });
+
+  it("only reports the press on a dry run", async () => {
+    const { w } = await listed();
+    const file = join(w.stateDir, "clerk.json");
+    const saved = await readFile(file, "utf8");
+    const report = await w.run(true);
+    expect(report.actions).toContain(`would ${PRESS}`);
+    expect(w.tmux.keys).toEqual([]);
+    expect(w.appended).toEqual([]);
+    expect(await readFile(file, "utf8")).toBe(saved);
+  });
+
+  it("is named in SPEC and the manager playbook", async () => {
+    const root = join(import.meta.dirname, "..");
+    const lines = (await readFile(join(root, "SPEC.md"), "utf8")).split("\n");
+    expect(lines.filter((l) => l.includes("gates.folderTrust")).length).toBeGreaterThanOrEqual(6);
+    expect(lines.find((l) => l.startsWith("- **Standing folder trust.**"))).toContain("`gates.folderTrust`");
+    const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
+    expect(skill.split("gates.folderTrust")).toHaveLength(3);
+    expect(skill.split("\n").find((l) => l.startsWith("| `gate-skipped`"))).toContain("`gates.folderTrust`");
+  });
+});
+
 describe("the texts", () => {
   it("tell the manager the clerk answers the prompt, and SPEC no longer says Klyro never does", async () => {
     const root = join(import.meta.dirname, "..");
     const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
     expect(skill).toContain(
-      "- `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt. Klyro answers that prompt only from the owner's passkey signature, on the clerk's per-folder trust decision or on the owner's standing approval for the repository; a manager neither chooses on it nor posts, answers, marks `acted` or withdraws a trust decision.",
+      "- `klyro session choose` works only while the screen shows a menu with that option, and never on the folder-trust prompt. Klyro answers that prompt only from the owner's passkey signature, on the clerk's per-folder trust decision or on the owner's standing approval for the repository, or for a repository the owner listed in `gates.folderTrust`; a manager neither chooses on it nor posts, answers, marks `acted` or withdraws a trust decision.",
     );
     expect(skill).not.toContain("Klyro answers that prompt only from the owner's passkey-signed answer to the clerk's trust decision");
     expect(skill).toContain("`repo-trust-used`");
@@ -1386,7 +1736,7 @@ describe("the texts", () => {
     );
     const spec = await readFile(join(root, "SPEC.md"), "utf8");
     expect(spec).toContain(
-      "- Claude Code asks whether to trust each folder it has not seen. Klyro answers that prompt only from the owner's passkey signature: on the clerk's trust decision for that session and folder, or, for a worker folder that passes every check of \"Standing folder trust\" (see \"Session watch\"), on the owner's standing approval for its repository (`klyro repo-trust ask`). Until then it shows the session as `needs-trust` and sends nothing.",
+      "- Claude Code asks whether to trust each folder it has not seen. Klyro answers that prompt only from the owner's passkey signature (on the clerk's trust decision for that session and folder, or, for a worker folder that passes every check of \"Standing folder trust\" (see \"Session watch\"), on the owner's standing approval for its repository (`klyro repo-trust ask`)), or, for such a worker folder, because the owner listed its repository in `gates.folderTrust`. Until then it shows the session as `needs-trust` and sends nothing.",
     );
     expect(spec).toContain("repo-trust-used");
     expect(spec).not.toContain("asks once per repo");
