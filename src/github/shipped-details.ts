@@ -77,18 +77,26 @@ const reviewSchema = z.object({ verdict: z.enum(["approved", "changes-requested"
 const checksSchema = z.enum(["success", "failure", "pending"]);
 const sizeSchema = z.object({ files: count, added: count, removed: count });
 
+/** A pull request's changelog entry: read, "none" when it has none that reads as one, or "unseen" when it may be past the files read. */
+const entrySchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("entry"), type: z.enum(CHANGE_TYPES), text: z.string() }),
+  z.object({ kind: z.literal("none") }),
+  z.object({ kind: z.literal("unseen") }),
+]);
+/** The entry as one read gave it; "unread" is one that could not be read, which the read cache's schema refuses. */
+type EntryRead = z.infer<typeof entrySchema> | { readonly kind: "unread" };
+
 /** A complete read of a merged pull request, as the read cache keeps it; its texts are display-ready. */
 const keptPullSchema = z.object({
   title: z.string(),
-  /** The changelog entry, null when the PR has none that reads as one, or "unseen" when it may be past the files read. */
-  entry: z.union([z.object({ type: z.enum(CHANGE_TYPES), text: z.string() }), z.literal("unseen")]).nullable(),
+  entry: entrySchema,
   review: reviewSchema.optional(),
   checks: checksSchema.optional(),
   size: sizeSchema,
 });
 type KeptPull = z.infer<typeof keptPullSchema>;
-/** What one read gave of a pull request; an absent `entry` could not be read. */
-type PullParts = { [K in keyof KeptPull]?: KeptPull[K] | undefined };
+/** What one read gave of a pull request; an absent part could not be read. */
+type PullParts = { [K in Exclude<keyof KeptPull, "entry">]?: KeptPull[K] | undefined } & { readonly entry: EntryRead };
 
 /** A ticket's issue as the read cache keeps it, with its own read time; without a title and `next`, GitHub has no such issue. */
 const keptIssueSchema = z.object({
@@ -178,7 +186,7 @@ function reviewOf(nodes: z.infer<typeof reviewsSchema>["nodes"]): z.infer<typeof
 function pullOf(data: Record<string, unknown>, errors: readonly GqlError[]): { parts: PullParts; entryAt?: string; complete: boolean } {
   let complete = !errors.some((e) => e.path?.[0] !== "ticket");
   const raw = inRepository(data, "pull", "pullRequest");
-  if (raw === undefined) return { parts: {}, complete: false };
+  if (raw === undefined) return { parts: { entry: { kind: "unread" } }, complete: false };
   const part = <T>(schema: z.ZodType<T>, value: unknown): T | undefined => {
     const parsed = schema.safeParse(value);
     if (!parsed.success) complete = false;
@@ -192,11 +200,9 @@ function pullOf(data: Record<string, unknown>, errors: readonly GqlError[]): { p
   const files = part(filesSchema, raw["files"]);
   const file = files?.nodes.find((f) => f?.changeType === "ADDED" && isEntryFile(f.path))?.path;
   if (file !== undefined && !merge) complete = false;
-  // With files left unread, having seen no entry does not prove there is none. Another read would see the same files, so the rest is kept.
-  const allRead = files !== undefined && (files.nodes.length < FILES_READ || raw["changedFiles"] === FILES_READ);
   const parts: PullParts = {
     title: title === undefined ? undefined : shown(title),
-    entry: files === undefined || file !== undefined ? undefined : allRead ? null : "unseen",
+    entry: files === undefined || file !== undefined ? { kind: "unread" } : withoutEntry(files.nodes.length, raw["changedFiles"]),
     review: reviews === undefined ? undefined : reviewOf(reviews.nodes),
     checks: rollup ? CHECKS[rollup.state] : undefined,
     size,
@@ -204,20 +210,30 @@ function pullOf(data: Record<string, unknown>, errors: readonly GqlError[]): { p
   return { parts, ...(file !== undefined && merge ? { entryAt: `${merge.oid}:${file}` } : {}), complete };
 }
 
-/** The changelog entry at `expression`: null when the file does not read as one, undefined when it could not be read. */
-async function readEntry(client: GitHubClient, pr: ChangeRef, expression: string): Promise<KeptPull["entry"] | undefined> {
+/** The entry of a pull request with none among the `seen` files. With files left unread, that does not prove there is none; another read would see the same files. */
+function withoutEntry(seen: number, changedFiles: unknown): EntryRead {
+  return { kind: seen < FILES_READ || changedFiles === FILES_READ ? "none" : "unseen" };
+}
+
+/** What the details show as the change: the entry, or `title` when there is none. One that is unread or unseen is not told by a title: that would hide it. */
+function changeText(entry: EntryRead, title: string | undefined): ShippedGitHub["change"] {
+  if (entry.kind === "entry") return { type: entry.type, text: entry.text };
+  return entry.kind === "none" && title !== undefined ? { text: title } : undefined;
+}
+
+/** The changelog entry at `expression`; a file that does not read as one is no entry. */
+async function readEntry(client: GitHubClient, pr: ChangeRef, expression: string): Promise<EntryRead> {
   const { owner, repo } = githubParts(pr);
   const { data, errors } = await ask(client, ENTRY_QUERY, { owner, repo, expression });
   const blob = blobSchema.safeParse(inRepository(data, "repository", "object"));
-  if (errors.length > 0 || !blob.success) return undefined;
+  if (errors.length > 0 || !blob.success) return { kind: "unread" };
   const { byteSize, text } = blob.data;
-  if (text === null || byteSize > MAX_ENTRY_BYTES || Buffer.byteLength(text) > MAX_ENTRY_BYTES) return null;
+  if (text === null || byteSize > MAX_ENTRY_BYTES || Buffer.byteLength(text) > MAX_ENTRY_BYTES) return { kind: "none" };
   try {
     const change = parseChange(text);
-    return { type: change.type, text: cut(safeText(change.text), MAX_CHANGE_TEXT) };
+    return { kind: "entry", type: change.type, text: cut(safeText(change.text), MAX_CHANGE_TEXT) };
   } catch {
-    // Not an entry, so the change is told by a title.
-    return null;
+    return { kind: "none" };
   }
 }
 
@@ -293,10 +309,7 @@ export class ShippedReader {
     if (issueKey !== undefined && taken?.complete === true && !limited) await this.deps.cache.put(issueKey, taken.issue);
     const issue = issueRead?.value ?? withKeptTitle(taken ?? issueRead?.got?.issue, keptIssue);
 
-    const title = issue?.title ?? pull?.title;
-    // An entry that is there but could not be read, or may be there unseen, is not told by a title: that would hide it.
-    const entry = pull?.entry === "unseen" ? undefined : pull?.entry;
-    const change = entry === null ? (title === undefined ? undefined : { text: title }) : entry;
+    const change = changeText(pull?.entry ?? { kind: "unread" }, issue?.title ?? pull?.title);
     const next = issue !== undefined && this.current(issue) ? issue.next : undefined;
     return {
       ...(change !== undefined ? { change } : {}),
