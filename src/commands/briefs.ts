@@ -1,5 +1,5 @@
 import { readFile } from "node:fs/promises";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
 import { INBOX_ASK_REASON } from "../plugin/chat-question.js";
@@ -10,10 +10,11 @@ import { type ActivityEvent, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
 import { awayMode, type ContextDeps, createTrackService, sessionRegistry } from "../context.js";
 import { sessionStartContext } from "../plugin/hooks.js";
-import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
-import type { HookEvent } from "../runtimes/types.js";
-import { GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
+import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
+import type { HookAdapter, HookEvent } from "../runtimes/types.js";
+import { NO_HOOK_KIND } from "../plugin/hook-arguments.js";
+import { CHECK_FAILED_REASON, GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
 import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
@@ -184,7 +185,8 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       print(`${result.affirmed ? "Affirmed, unchanged:" : result.revised ? "Revised" : "Wrote"} the brief of ${formatTicketRef(ref)}${result.readied ? "; it is ready" : ""}.`);
     });
 
-  const hook = program.command("hook").description("Claude Code hooks for Klyro sessions; the plugin runs these");
+  const hook = program.command("hook").description("Hooks for Klyro sessions; the session's runtime runs these");
+  const runtimeOption = () => new Option("--runtime <kind>", "the runtime kind that sends the call").default(DEFAULT_HOOK_KIND);
 
   /** Records what the session did for its activity state. Never fails: a hook must not break the session. */
   const note = async (input: { transcriptPath?: string }, event: ActivityEvent, extra: { message?: string; source?: string } = {}) => {
@@ -240,8 +242,10 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
   hook
     .command("session-start")
     .description("Print the rules and this session's role as SessionStart context")
-    .action(async () => {
-      const input = hookEvent("session-start", "start", await io.stdin());
+    .addOption(runtimeOption())
+    .action(async (options: { runtime: string }) => {
+      const adapter = adapterOf(options.runtime);
+      const input = hookEvent(adapter, "session-start", "start", await io.stdin());
       if (input === undefined) return;
       if (deps.env.KLYRO_SESSION) await prepareShell(deps.env);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
@@ -254,14 +258,16 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         .state()
         .catch(() => ({ away: false }));
       const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away);
-      print(CLAUDE_CODE_HOOKS.reply("session-start", { kind: "context", text: context }));
+      print(adapter.reply("session-start", { kind: "context", text: context }));
     });
 
   hook
     .command("prompt")
     .description("UserPromptSubmit: note that the owner is here, and end away mode when they type")
-    .action(async () => {
-      const input = hookEvent("prompt", "prompt", await io.stdin());
+    .addOption(runtimeOption())
+    .action(async (options: { runtime: string }) => {
+      const adapter = adapterOf(options.runtime);
+      const input = hookEvent(adapter, "prompt", "prompt", await io.stdin());
       if (input === undefined) return;
       // Any typed message starts a turn, the owner's or one Klyro sent (a manager's answer).
       await note(input, "prompt");
@@ -273,7 +279,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const ended = await awayMode(deps).ownerPrompted();
       if (!ended) return;
       print(
-        CLAUDE_CODE_HOOKS.reply("prompt", {
+        adapter.reply("prompt", {
           kind: "context",
           text: "Klyro: the owner is back, and away mode is off. Before anything else, tell them in a few lines what was decided and what waits for them in the decision inbox.",
         }),
@@ -282,17 +288,25 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
 
   hook
     .command("ask")
-    .description("PreToolUse for AskUserQuestion: refused: a worker asks its manager, any other session the decision inbox")
-    .action(async () => {
-      const input = hookEvent("ask", "tool-call", await io.stdin());
-      if (input === undefined) return;
-      const deny = (reason: string) => print(CLAUDE_CODE_HOOKS.reply("ask", { kind: "deny", reason }));
-      // The owner never answers a worker in its own chat: the manager does.
-      if (deps.env.KLYRO_ROLE === "worker") return deny(WORKER_ASK_REASON);
-      const state = await awayMode(deps)
-        .state()
-        .catch(() => ({ away: false }));
-      return deny(state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON);
+    .description("PreToolUse for a question tool: refused: a worker asks its manager, any other session the decision inbox")
+    .addOption(runtimeOption())
+    .action(async (options: { runtime: string }) => {
+      const adapter = adapterOf(options.runtime);
+      const askReason = async () => {
+        await io.stdin();
+        // The owner never answers a worker in its own chat: the manager does.
+        if (deps.env.KLYRO_ROLE === "worker") return WORKER_ASK_REASON;
+        const state = await awayMode(deps)
+          .state()
+          .catch(() => ({ away: false }));
+        return state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON;
+      };
+      // Refused whatever the call holds, so an unreadable one is too.
+      const reason = await askReason().catch((error: unknown) => {
+        if (!failsClosed(options.runtime)) throw error;
+        return CHECK_FAILED_REASON;
+      });
+      print(adapter.reply("ask", { kind: "deny", reason }));
     });
 
   // bin.ts runs these four without loading the CLI; registered here too so `klyro hook --help` lists them.
@@ -305,9 +319,10 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     hook
       .command(name)
       .description(description)
-      .action(async () => {
+      .addOption(runtimeOption())
+      .action(async (options: { runtime: string }) => {
         const clock = deps.clock ?? systemClock;
-        const output = await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock);
+        const output = await runActivityHook(name, deps.env, await io.stdin(), deps.paths.stateDir, clock, options.runtime);
         if (output !== "") print(output);
       });
   }
@@ -315,8 +330,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
   hook
     .command("stop-failure")
     .description("StopFailure: record that an API error ended the turn, and schedule a retry when one may help")
-    .action(async () => {
-      await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps));
+    .addOption(runtimeOption())
+    .action(async (options: { runtime: string }) => {
+      await runStopFailureHook(deps.env, await io.stdin(), deps.paths.stateDir, (deps.clock ?? systemClock).now(), carryOnLauncher(deps), undefined, options.runtime);
     });
 
   const guardTexts: Readonly<Record<string, string>> = {
@@ -328,8 +344,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
     hook
       .command(name)
       .description(guardTexts[name] ?? "")
-      .action(async () => {
-        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir);
+      .addOption(runtimeOption())
+      .action(async (options: { runtime: string }) => {
+        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir, Date.now, undefined, undefined, options.runtime);
         if (output !== "") print(output);
       });
   }
@@ -348,8 +365,15 @@ export const WORKER_ASK_REASON =
   "A worker never asks in chat: nobody watches it. Ask your manager with `klyro worker ask '<question, what you checked, your recommendation>'`, " +
   "then keep working on what does not depend on the answer, or end your turn. The answer arrives as a message in this session.";
 
-/** The event Claude Code's plugin hook `hook` reads from `stdin`, when it is of `kind`; the adapter always gives that kind for these hooks. */
-function hookEvent<K extends HookEvent["kind"]>(hook: string, kind: K, stdin: string): Extract<HookEvent, { kind: K }> | undefined {
-  const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
+/** The hook adapter of a runtime kind; throws for one without hooks. */
+function adapterOf(kind: string): HookAdapter {
+  const adapter = hookAdapter(kind);
+  if (adapter === undefined) throw new Error(NO_HOOK_KIND);
+  return adapter;
+}
+
+/** The event hook `hook` reads from `stdin`, when it is of `kind`; every adapter gives that kind for these hooks. */
+function hookEvent<K extends HookEvent["kind"]>(adapter: HookAdapter, hook: string, kind: K, stdin: string): Extract<HookEvent, { kind: K }> | undefined {
+  const event = adapter.event(hook, stdin);
   return event?.kind === kind ? (event as Extract<HookEvent, { kind: K }>) : undefined;
 }

@@ -3,7 +3,9 @@ import { resolve } from "node:path";
 import { appendBudget } from "../github/budget.js";
 import { configFileIn, credentialFilesFile, type Env } from "../paths.js";
 import { insideRoot, proveInWorktree, type ProveInWorktree } from "../quality/journal.js";
-import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
+import type { HookAdapter } from "../runtimes/types.js";
+import { NO_HOOK_KIND } from "./hook-arguments.js";
 import type { Realpath } from "./helper-guard.js";
 import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
@@ -32,13 +34,20 @@ const loadBudgetGuard: BudgetLoader = async () => {
  */
 export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-helper"]);
 
+/** Why a call is refused when its check failed, on a kind that fails closed. Never the error's message, which can quote the call. */
+export const CHECK_FAILED_REASON = "this call could not be checked, so it is refused. If it happens again, run `klyro doctor` or tell your manager.";
+
 /**
- * The hook's stdout: a deny decision as JSON, or "" when the call may run. Unreadable input counts as empty.
+ * The hook's stdout: a deny decision as JSON, or "" when the call may run.
+ * `kind` is the runtime kind that sent the call. On Claude Code unreadable
+ * input counts as empty and an error is thrown, so the call runs; on any other
+ * kind the call is refused. A kind without an adapter throws: bin.ts then ends
+ * with exit code 2, which refuses the call too.
  * An allowed Bash call's own gh calls are counted in the GitHub budget record (src/github/budget.ts).
  * A Klyro session's gh read is refused while the owner's budget is below the
  * budget guard's share (src/github/budget-guard.ts); that step runs only after
  * guardBash allowed the call, and any error in it allows the call.
- * `guard-helper` is the one guard that fails closed (helperReply).
+ * `guard-helper` fails closed on every kind (helperReply).
  */
 export async function runGuardHook(
   hook: string,
@@ -49,12 +58,43 @@ export async function runGuardHook(
   now: () => number = Date.now,
   loadBudget: BudgetLoader = loadBudgetGuard,
   realpath?: Realpath,
+  kind: string = DEFAULT_HOOK_KIND,
+  adapter: HookAdapter | undefined = hookAdapter(kind),
 ): Promise<string> {
-  if (hook === "guard-helper") return helperReply(env, stdin, stateDir, configDir, realpath);
-  const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
-  if (event?.kind !== "tool-call") return "";
-  // A record that cannot be read refuses nothing here, so the guard's other rules still run.
-  const context = guardContext(env, event.cwd, stateDir, configDir, await recordedFiles(stateDir).catch(() => []));
+  if (adapter === undefined) throw new Error(NO_HOOK_KIND);
+  const closed = failsClosed(kind);
+  if (hook === "guard-helper") return helperReply(adapter, closed, env, stdin, stateDir, configDir, realpath);
+  let reason: string | undefined;
+  try {
+    reason = await callReason(adapter, closed, hook, env, stdin, stateDir, configDir, now, loadBudget);
+  } catch (error) {
+    if (!closed) throw error;
+    reason = CHECK_FAILED_REASON;
+  }
+  return adapter.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
+}
+
+/** Why `guard-bash` or `guard-file` refuses the call on stdin, or undefined when it may run. `closed` refuses what cannot be read. */
+async function callReason(
+  adapter: HookAdapter,
+  closed: boolean,
+  hook: string,
+  env: Env,
+  stdin: string,
+  stateDir: string,
+  configDir: string,
+  now: () => number,
+  loadBudget: BudgetLoader,
+): Promise<string | undefined> {
+  const event = adapter.event(hook, stdin);
+  if (event?.kind !== "tool-call") return closed ? CHECK_FAILED_REASON : undefined;
+  if (event.unreadable !== undefined) return `this call cannot be checked: ${event.unreadable}.`;
+  // On a kind that fails open, a record that cannot be read refuses nothing, so the guard's other rules still run.
+  const files = await recordedFiles(stateDir).catch((error: unknown) => {
+    if (closed) throw error;
+    return [];
+  });
+  const context = guardContext(env, event.cwd, stateDir, configDir, files);
   let reason: string | undefined;
   if (event.tool === "shell") {
     const { command } = event;
@@ -67,13 +107,14 @@ export async function runGuardHook(
     if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
   } else if (event.tool === "read" || event.tool === "write") {
-    reason = event.path !== undefined ? guardFile(event.path, context) : undefined;
-    const path = event.path;
-    if (reason === undefined && event.tool === "write" && path !== undefined && path !== "") {
-      reason = proveLockReason(env, context, (root) => insideRoot(root, resolve(context.cwd ?? root, path)));
+    const paths = [event.path, ...(event.morePaths ?? [])].filter((path): path is string => path !== undefined && path !== "");
+    for (const path of paths) {
+      reason = guardFile(path, context);
+      if (reason !== undefined) return reason;
     }
+    if (event.tool === "write") reason = proveLockReason(env, context, (root) => paths.some((path) => insideRoot(root, resolve(context.cwd ?? root, path))));
   }
-  return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
+  return reason;
 }
 
 /**
@@ -82,17 +123,17 @@ export async function runGuardHook(
  * error: such a run may have no deny rules, so this check may be all that
  * keeps the helper inside its session's folder.
  */
-async function helperReply(env: Env, stdin: string, stateDir: string, configDir: string, realpath: Realpath | undefined): Promise<string> {
+async function helperReply(adapter: HookAdapter, closed: boolean, env: Env, stdin: string, stateDir: string, configDir: string, realpath: Realpath | undefined): Promise<string> {
   const hook = "guard-helper";
   let reason: string | undefined;
   try {
-    const event = CLAUDE_CODE_HOOKS.event(hook, stdin);
+    const event = adapter.event(hook, stdin);
     const { helperReadReason } = await import("./helper-guard.js");
     reason = await helperReadReason(event, guardContext(env, env.KLYRO_ROOT, stateDir, configDir, await recordedFiles(stateDir)), realpath);
   } catch (error) {
-    reason = `this read could not be checked (${error instanceof Error ? error.message : String(error)}), so it is refused.`;
+    reason = closed ? CHECK_FAILED_REASON : `this read could not be checked (${error instanceof Error ? error.message : String(error)}), so it is refused.`;
   }
-  return CLAUDE_CODE_HOOKS.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
+  return adapter.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }
 
 /**

@@ -4,7 +4,7 @@ import type { LockOptions } from "../lock.js";
 import type { Env, KlyroPaths } from "../paths.js";
 import { detectPlatform, type Platform } from "../platform/index.js";
 import { readActivity, recordActivity } from "../sessions/activity.js";
-import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { DEFAULT_HOOK_KIND, hookAdapter } from "../runtimes/hook-adapters.js";
 import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { type Failure, FAILURE_RUN_MS, RETRY_WAITS_MS, readFailures, updateFailures } from "../sessions/failures.js";
 
@@ -41,14 +41,23 @@ function sessionLauncher(deps: LauncherDeps, command: "carry-on" | "resume-wait"
 /**
  * `klyro hook stop-failure`: a turn ended on an API error. Records it, and for
  * an error that may pass by itself schedules a carry-on prompt, at most
- * RETRY_WAITS_MS.length times in a run of failures. Never fails and prints
- * nothing: a hook must not break the session.
+ * RETRY_WAITS_MS.length times in a run of failures. `kind` is the runtime kind
+ * that sent the call; one without such a hook records nothing. Never fails and
+ * prints nothing: a hook must not break the session.
  */
-export async function runStopFailureHook(env: Env, stdin: string, stateDir: string, now: number, launch: CarryOnLauncher, lock?: LockOptions): Promise<void> {
+export async function runStopFailureHook(
+  env: Env,
+  stdin: string,
+  stateDir: string,
+  now: number,
+  launch: CarryOnLauncher,
+  lock?: LockOptions,
+  kind: string = DEFAULT_HOOK_KIND,
+): Promise<void> {
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return;
   // Unreadable input counts as an unknown error.
-  const event = CLAUDE_CODE_HOOKS.event("stop-failure", stdin);
+  const event = hookAdapter(kind)?.event("stop-failure", stdin);
   // A subagent's failure: its parent's turn goes on.
   if (event?.kind !== "stop-failure" || event.fromHelper) return;
   try {

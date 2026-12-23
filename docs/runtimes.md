@@ -9,7 +9,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 | Members | What they do | Claude Code's file | Optional |
 | --- | --- | --- | --- |
 | Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts`; `launchOptions` is in `src/runtimes/claude-code/index.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
-| Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies | `src/runtimes/claude-code/hooks.ts` | No |
+| Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies; a kind with hooks is also listed in `src/runtimes/hook-adapters.ts` | `src/runtimes/claude-code/hooks.ts` | No |
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
 | Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts` | Yes; required with `transcripts-with-usage` |
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
@@ -81,11 +81,8 @@ These files outside `src/runtimes/` still import from `src/runtimes/claude-code/
 
 - `src/config.ts`: the config entry's settings, permission modes and defaults, and the exported effort levels and helper models, are Claude Code's.
 - `src/helper.ts`: `klyro helper` builds the helper plugin in Claude Code's plugin format.
-- `src/commands/briefs.ts`: the `klyro hook` commands for a session's start, its prompts and its questions read and answer in Claude Code's format.
+- `src/commands/briefs.ts`: `klyro hook session-start` prepares the shell of Claude Code's Bash tool.
 - `src/plugin/hooks.ts`: the start context uses Claude Code's rules appendix and size limit.
-- `src/plugin/guard-hook.ts`: the guards read calls and write refusals in Claude Code's format.
-- `src/plugin/activity-hook.ts`: the notification, stop and session-end hooks read Claude Code's format.
-- `src/plugin/stop-failure-hook.ts`: the API error hook reads Claude Code's format.
 - `src/sessions/activity.ts`: older activity records hold Claude Code's notification types.
 - `src/sessions/restore.ts`: older activity records hold Claude Code's reasons for a session the owner ended.
 
@@ -94,9 +91,13 @@ Two more files are Claude-only without such an import, or inside `src/runtimes/`
 - `src/runtimes/default-screen.ts`: the screen reader used when a caller passes none is Claude Code's.
 - `src/pipeline/trust.ts`: its texts quote Claude Code's trust option.
 
-`klyro hook` reads every call with Claude Code's adapter, whichever runtime sent it, and `guard-bash` and `guard-file` allow a call they cannot read. A runtime with another hook format would therefore look guarded while its guard refuses nothing.
+A hook command names the runtime kind that sends the call: `klyro hook <name> --runtime <kind>`. Without `--runtime` it is Claude Code's. `src/runtimes/hook-adapters.ts` maps the kind to its adapter, and `claude-code` and `codex` have one. It may import only the adapters' own files, since the guard loads it on every tool call and a config that fails to load must not crash the guard. `src/plugin/hook-arguments.ts` lists the same kinds (`HOOK_KINDS`), for the check `src/bin.ts` makes before it loads anything else.
 
-**The rule:** a new kind may declare `pre-tool-hook` only once its own hook calls reach the guard through its own adapter, and a test shows a refused command and a refused file path in that runtime's own format.
+On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
+
+Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session.
+
+**The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
 
 ## Pass the contract suite
 
@@ -152,7 +153,7 @@ The suite does not check:
 
 ## Keep the boundaries
 
-`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`. A new kind adds the same checks for its own command, flags and screen text.
+`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`; Codex's hook adapter may name the hook fields too. A new kind adds the same checks for its own command, flags and screen text.
 
 ## Before you open the PR
 

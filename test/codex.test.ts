@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
+import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { tempDir, tempPaths } from "./helpers.js";
@@ -20,7 +21,8 @@ it("refuses every session member with one clear sentence", () => {
   expect([...runtime.capabilities]).toEqual(["tool-limits", "helper-confinement"]);
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
-  expect(() => runtime.hooks.event("guard-bash", "{}")).toThrow(refusal);
+  // Its hooks are read, but none is registered, so no session runs on them.
+  expect(runtime.hooks).toBe(CODEX_HOOKS);
   expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] })).toThrow(refusal);
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
