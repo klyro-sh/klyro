@@ -384,7 +384,7 @@ export class Clerk {
         closed: view.track.closed,
         startable,
         floor: entry.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor,
-        briefable: view.track.tickets.filter(isBriefable).map((t) => ({ ref: formatTicketRef(t.ref), title: t.title })),
+        briefable: view.track.tickets.filter(isBriefable).map((t) => formatTicketRef(t.ref)),
       });
       await run.postGateRecords();
       try {

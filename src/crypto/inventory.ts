@@ -65,7 +65,6 @@ export const CRYPTO_INVENTORY = [
       "src/pipeline/repo-trust.ts",
       "src/pipeline/runner.ts",
       "src/pipeline/trust.ts",
-      "src/pipeline/watchdog.ts",
       "src/quality/scenario.ts",
       "src/runtimes/claude-code/plugin.ts",
       "src/sessions/activity.ts",

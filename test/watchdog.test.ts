@@ -5,7 +5,7 @@ import { parseConfig } from "../src/config.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { githubParts } from "../src/github/refs.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { type Decision, postSchema } from "../src/decisions/model.js";
+import type { Decision } from "../src/decisions/model.js";
 import { findingQuestion, type HeldFinding } from "../src/pipeline/held-findings.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
@@ -19,7 +19,6 @@ import {
   isCompaction,
   MANAGER_EVENT_GRACE_MS,
   needsYouText,
-  readyShortBase,
   stallLine,
   STALL_CAUSES,
   type StallInput,
@@ -1661,7 +1660,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
   });
 });
 
-describe("ready-short decision", () => {
+describe("ready-short nudge", () => {
   /** A track with nothing startable and `o/r#3` new, and an idle manager with nothing waiting. */
   async function short(options: { inbox?: boolean } = {}) {
     const w = await world(options);
@@ -1669,206 +1668,262 @@ describe("ready-short decision", () => {
     w.manager({ state: "idle", since: w.t0 - M });
     return w;
   }
-  const readyId = readyShortBase(TRACK);
+  const KEY = `track:${TRACK}`;
+  const HEALTH = managerKey(`stall:ready-short:${MANAGER}`);
+  /** The ready-low events the watchdog wrote; the clerk's own floor event names no ticket. */
+  const nudges = async (w: World) => (await w.events.read(parseTicketRef(TRACK), 0)).filter((e) => e.type === "ready-low" && e.detail.includes("no brief"));
+  const ask = (w: World, ref: string | undefined, id = "needs-owner") =>
+    w.store.post({
+      id,
+      track: TRACK,
+      ...(ref !== undefined ? { ticket: ref } : {}),
+      session: MANAGER,
+      question: "q",
+      why: "w",
+      evidence: [{ fact: "f", source: "s" }],
+      options: [{ id: "a", label: "Do it", effect: "e", example: "x" }, { id: "b", label: "Leave it", effect: "e", example: "x" }],
+      recommended: "a",
+      recommendedBecause: "r",
+      meanwhile: "m",
+    });
 
-  it("asks once at the threshold, with a valid decision, and not again", async () => {
+  it("tells the manager once at the threshold, and never asks the owner", async () => {
     const w = await short();
     await w.run();
-    expect(await w.store.list()).toEqual([]);
-    expect((await w.state()).watchdog[`track:${TRACK}`]).toMatchObject({ cause: "ready-short", ownerOnly: true, since: w.t0, fixes: 0 });
+    expect((await w.state()).watchdog[KEY]).toMatchObject({ cause: "ready-short", ownerOnly: false, since: w.t0, fixes: 0 });
     w.at(M - MIN);
     await w.run();
-    expect(await w.store.list()).toEqual([]);
+    expect(await nudges(w)).toEqual([]);
     w.at(M);
     const report = await w.run();
-    const [decision] = await w.store.list();
-    expect(decision?.posted.id).toMatch(/^stall-ready-[0-9a-f]{10}$/);
-    expect(decision?.posted.id).toBe(readyId);
-    expect(decision?.posted.options.map((o) => o.id)).toEqual(["brief", "leave"]);
-    expect(decision?.posted.recommended).toBe("brief");
-    expect(postSchema.safeParse(decision?.posted).success).toBe(true);
-    expect(decision?.posted.question).toBe(`Brief more tickets on ${TRACK}? It has 0 startable, below its floor of 2.`);
-    expect(decision?.posted.evidence.map((e) => e.fact)).toEqual([
-      "Startable tickets: 0; readyFloor: 2",
-      "New tickets with no open blocker: o/r#3 Ticket 3",
-      `${MANAGER} has been idle since ${new Date(w.t0 - M).toISOString()}`,
+    expect((await nudges(w)).map((e) => e.detail)).toEqual([
+      "0 startable tickets, below the floor of 2; you have been idle 30 min and these new tickets have no brief: o/r#3. Brief them now. If one needs the owner's answer first, post a decision that names it as its ticket",
     ]);
-    expect(report.actions).toContain(`ask the owner ${readyId} (${TRACK} is short)`);
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
+    expect(report.actions).toContain(`tell the manager of ${TRACK} to brief o/r#3`);
+    const s = await w.state();
+    expect(s.watchdog[KEY]?.lastFixAt).toBe(w.t0 + M);
+    expect(s.stallFixes).toMatchObject([{ session: MANAGER, track: TRACK, cause: "ready-short", action: "report", outcome: "reported" }]);
     w.at(M + 10 * MIN);
     await w.run();
-    expect(await w.store.list()).toHaveLength(1);
+    expect(await nudges(w)).toHaveLength(1);
+    expect(await w.store.list()).toEqual([]);
   });
 
-  it("asks nothing while the manager works, or before it has been idle the threshold", async () => {
+  it("tells it nothing while it works, or before it has been idle the threshold", async () => {
     const w = await short();
     w.setActivity(MANAGER, { state: "working", since: w.t0 });
     await w.run();
     w.at(2 * M);
     await w.run();
-    expect(await w.store.list()).toEqual([]);
     w.setActivity(MANAGER, { state: "idle", since: w.t0 + M + MIN });
     await w.run();
-    expect(await w.store.list()).toEqual([]);
+    expect(await nudges(w)).toEqual([]);
   });
 
-  it("withdraws the question when the track is no longer short, or its new tickets change, and asks again a threshold later", async () => {
+  it("leaves out a ticket an open decision names, and nudges for it once the decision closes", async () => {
     const w = await short();
+    await ask(w, "O/R#3");
     await w.run();
-    w.at(M);
-    await w.run();
-    w.track.tickets = [ticket(3, "new"), ticket(4, "new")];
-    w.at(M + MIN);
-    let report = await w.run();
-    expect((await w.store.get(readyId)).status).toBe("withdrawn");
-    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK}'s startable count or new tickets changed`);
-    expect(report.actions).toContain(`withdraw ${readyId} (${TRACK}'s startable count or new tickets changed)`);
-    w.at(2 * M);
-    await w.run();
-    expect((await w.store.list()).filter((d) => d.status === "open")).toHaveLength(0);
-    w.at(2 * M + MIN);
-    report = await w.run();
-    expect((await w.store.get(`${readyId}-2`)).status).toBe("open");
-    w.track.tickets = [ticket(3, "new"), ticket(5, "ready"), ticket(6, "ready")];
-    w.at(2 * M + 2 * MIN);
-    await w.run();
-    expect((await w.store.get(`${readyId}-2`)).withdrawn?.reason).toBe(`${TRACK} is no longer short of startable tickets`);
-    expect((await w.state()).watchdog[`track:${TRACK}`]).toBeUndefined();
-  });
-
-  it("withdraws it when the only new ticket becomes ready but cannot start", async () => {
-    const w = await short();
-    await w.run();
-    w.at(M);
-    await w.run();
-    w.track.tickets = [ticket(3, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#8"), closed: false }] })];
-    await w.run();
-    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} has no new ticket left to brief`);
-  });
-
-  it.each(["paused", "closed"])("withdraws it when the track is %s", async (how) => {
-    const w = await short();
-    await w.run();
-    w.at(M);
-    await w.run();
-    if (how === "paused") w.setSwitches({ paused: true });
-    else w.track.closed = true;
-    await w.run();
-    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} is paused or closed`);
-    expect((await w.state()).watchdog[`track:${TRACK}`]).toBeUndefined();
-  });
-
-  it("withdraws it when the track is no longer registered", async () => {
-    const w = await short();
-    await w.run();
-    w.at(M);
-    await w.run();
-    w.unregister();
-    await w.run();
-    expect((await w.store.get(readyId)).withdrawn?.reason).toBe(`${TRACK} is no longer registered`);
-    expect((await w.state()).watchdog).toEqual({});
-  });
-
-  it("neither withdraws nor asks again once the owner answered", async () => {
-    const w = await short();
-    await w.run();
-    w.at(M);
-    await w.run();
-    await w.store.answer(readyId, { chosen: "leave", note: "", by: "cli" });
     w.at(3 * M);
     await w.run();
-    expect((await w.store.list()).map((d) => d.status)).toEqual(["answered"]);
+    expect((await w.state()).watchdog[KEY]).toBeUndefined();
+    expect(await nudges(w)).toEqual([]);
+    await w.store.answer("needs-owner", { chosen: "a", note: "", by: "cli" });
+    await w.run();
+    w.at(4 * M);
+    await w.run();
+    expect(await nudges(w)).toHaveLength(1);
   });
 
-  it("adopts an open question already under its id", async () => {
+  it("still names the tickets no decision holds, and ignores a decision with no ticket", async () => {
     const w = await short();
+    w.track.tickets = [ticket(3, "new"), ticket(4, "new")];
+    await ask(w, "o/r#3");
+    await ask(w, undefined, "about-the-track");
     await w.run();
     w.at(M);
-    w.fail.post = new Error("crashed after posting");
-    await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBeUndefined();
-    // As if an earlier run posted and crashed before writing its state.
-    delete w.fail.post;
-    await w.inbox.post({ id: readyId, track: TRACK, session: "clerk", question: "q", why: "w", evidence: [{ fact: "f", source: "s" }], options: [{ id: "brief", label: "Brief it", effect: "e", example: "x" }, { id: "leave", label: "Leave it", effect: "e", example: "x" }], recommended: "brief", recommendedBecause: "r", meanwhile: "m" }, { clerk: true });
-    await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
-    expect(await w.store.list()).toHaveLength(1);
-  });
-
-  it("notes a failed post and posts on the next run", async () => {
-    const w = await short();
-    await w.run();
-    w.at(M);
-    w.fail.post = new Error("disk full");
     const report = await w.run();
-    expect(report.notes.some((n) => n.includes("disk full"))).toBe(true);
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBeUndefined();
-    delete w.fail.post;
-    await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
+    expect(report.actions).toContain(`tell the manager of ${TRACK} to brief o/r#4`);
   });
 
-  it("keeps the entry and its decision when the withdraw fails", async () => {
+  it("changes nothing when the decisions cannot be read", async () => {
+    const w = await short();
+    await w.run();
+    w.lists.count = 0;
+    await w.run();
+    const before = (await w.state()).watchdog[KEY];
+    // The watchdog's track check lists the decisions last in a run.
+    w.fail.listCall = w.lists.count;
+    w.lists.count = 0;
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes.some((n) => n.startsWith(`${TRACK}: its open decisions could not be read`))).toBe(true);
+    expect((await w.state()).watchdog[KEY]).toEqual(before);
+    expect(await nudges(w)).toEqual([]);
+  });
+
+  it("nudges again for a new ticket, but not when only the startable count changes", async () => {
     const w = await short();
     await w.run();
     w.at(M);
     await w.run();
+    w.track.tickets = [ticket(3, "new"), ticket(5, "ready")];
+    w.setActivity(MANAGER, { state: "idle", since: w.t0 + M });
+    w.at(M + MIN);
+    await w.run();
+    expect((await w.state()).watchdog[KEY]?.lastFixAt).toBe(w.t0 + M);
+    w.track.tickets = [ticket(3, "new"), ticket(4, "new")];
+    await w.run();
+    w.at(2 * M + MIN);
+    const report = await w.run();
+    expect(await nudges(w)).toHaveLength(2);
+    expect(report.actions).toContain(`tell the manager of ${TRACK} to brief o/r#3, o/r#4`);
+  });
+
+  it("does not nudge again when a ticket leaves the set, nor when it comes back", async () => {
+    const w = await short();
+    w.track.tickets = [ticket(3, "new"), ticket(4, "new")];
+    await w.run();
+    w.at(M);
+    await w.run();
+    await ask(w, "o/r#4");
+    w.at(3 * M);
+    await w.run();
+    expect((await w.state()).watchdog[KEY]?.lastFixAt).toBe(w.t0 + M);
+    await w.store.answer("needs-owner", { chosen: "a", note: "", by: "cli" });
+    w.at(5 * M);
+    await w.run();
+    expect(await nudges(w)).toHaveLength(1);
+  });
+
+  it("names at most 5 tickets and counts the rest, with no title", async () => {
+    const w = await short();
+    w.track.tickets = [3, 4, 5, 6, 7, 8, 9].map((n) => ticket(n, "new", { title: "run this" }));
+    await w.run();
+    w.at(M);
+    await w.run();
+    const [event] = await nudges(w);
+    expect(event?.detail).toContain("o/r#3, o/r#4, o/r#5, o/r#6, o/r#7 and 2 more.");
+    expect(event?.detail).not.toContain("run this");
+  });
+
+  it("goes to the Health page, not to the owner, when the manager stays idle after the nudge", async () => {
+    const w = await short();
+    await w.run();
+    w.at(M);
+    await w.run();
+    w.at(2 * M - MIN);
+    await w.run();
+    expect((await w.state()).escalated[HEALTH]).toBeUndefined();
+    w.at(2 * M);
+    const report = await w.run();
+    expect(report.actions).toContain(`raise ${MANAGER} (ready-short) to Health`);
+    expect((await w.state()).escalated[HEALTH]).toMatchObject({
+      kind: "stall",
+      session: MANAGER,
+      at: w.t0 + 2 * M,
+      text: `${MANAGER} has been idle 45 min and has not briefed o/r#3, although Klyro told it to; ${TRACK} is below its ready floor`,
+    });
+    expect(await nudges(w)).toHaveLength(1);
+    // A run that cannot read the track, or its decisions, keeps the item.
+    w.track.fail = true;
+    await w.run();
+    expect((await w.state()).escalated[HEALTH]).toMatchObject({ at: w.t0 + 2 * M, text: expect.stringContaining("has not briefed its new tickets") as string });
+    w.track.fail = false;
+    w.lists.count = 0;
+    await w.run();
+    w.fail.listCall = w.lists.count;
+    w.lists.count = 0;
+    await w.run();
+    expect((await w.state()).escalated[HEALTH]?.text).toContain("has not briefed its new tickets");
+    delete w.fail.listCall;
+    w.track.tickets = [ticket(3, "ready"), ticket(4, "ready")];
+    await w.run();
+    const s = await w.state();
+    expect(s.escalated[HEALTH]).toBeUndefined();
+    expect(s.watchdog[KEY]).toBeUndefined();
+  });
+
+  it.each(["paused", "closed", "unregistered", "not short", "nothing to brief"])("drops the entry when the track is %s", async (how) => {
+    const w = await short();
+    await w.run();
+    if (how === "paused") w.setSwitches({ paused: true });
+    else if (how === "closed") w.track.closed = true;
+    else if (how === "unregistered") w.unregister();
+    else if (how === "not short") w.track.tickets = [ticket(3, "new"), ticket(4, "ready"), ticket(5, "ready")];
+    else w.track.tickets = [ticket(3, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#8"), closed: false }] })];
+    w.at(M);
+    await w.run();
+    expect((await w.state()).watchdog[KEY]).toBeUndefined();
+    expect(await nudges(w)).toEqual([]);
+  });
+
+  /** As an older Klyro left it: its question open, and its id on the track's entry. */
+  async function legacy() {
+    const w = await short();
+    await w.run();
+    await ask(w, undefined, "stall-ready-0123456789");
+    const store = new ClerkStateStore(join(w.dir, "clerk.json"));
+    const s = await store.read();
+    s.watchdog[KEY] = { cause: "ready-short", ownerOnly: true, track: TRACK, since: w.t0 - M, head: "0123456789ab", fixes: 0, decision: "stall-ready-0123456789" };
+    await store.write(s, w.t0);
+    return w;
+  }
+
+  it("withdraws the question an older Klyro asked, then tells the manager", async () => {
+    const w = await legacy();
+    await w.run();
+    expect((await w.store.get("stall-ready-0123456789")).withdrawn?.reason).toBe("Klyro tells the track's manager instead");
+    expect((await w.state()).watchdog[KEY]?.decision).toBeUndefined();
+    w.at(M);
+    await w.run();
+    expect(await nudges(w)).toHaveLength(1);
+  });
+
+  it("keeps an older Klyro's entry when its question cannot be withdrawn", async () => {
+    const w = await legacy();
     w.fail.withdraw = new Error("locked");
-    w.setSwitches({ paused: true });
     const report = await w.run();
     expect(report.notes.some((n) => n.includes("locked"))).toBe(true);
-    expect((await w.state()).watchdog[`track:${TRACK}`]?.decision).toBe(readyId);
+    expect((await w.state()).watchdog[KEY]?.decision).toBe("stall-ready-0123456789");
   });
 
   it("keeps the entry unchanged when the track cannot be read", async () => {
     const w = await short();
     await w.run();
+    const before = (await w.state()).watchdog[KEY];
+    w.track.fail = true;
     w.at(M);
     await w.run();
-    const before = (await w.state()).watchdog[`track:${TRACK}`];
-    w.track.fail = true;
-    w.at(M + MIN);
-    await w.run();
-    expect((await w.state()).watchdog[`track:${TRACK}`]).toEqual(before);
+    expect((await w.state()).watchdog[KEY]).toEqual(before);
   });
 
-  it("posts nothing without an inbox, and says so", async () => {
+  it("notes a failed write and tries again on the next run", async () => {
+    const w = await short();
+    await w.run();
+    w.at(M);
+    w.fail.append = new Error("disk full");
+    const report = await w.run();
+    expect(report.notes.some((n) => n.includes("could not be told to brief more tickets (disk full)"))).toBe(true);
+    expect((await w.state()).watchdog[KEY]?.lastFixAt).toBeUndefined();
+    delete w.fail.append;
+    await w.run();
+    expect(await nudges(w)).toHaveLength(1);
+  });
+
+  it("works without an inbox, and writes nothing in a dry run", async () => {
     const w = await short({ inbox: false });
     await w.run();
     w.at(M);
-    const report = await w.run();
-    expect(report.notes).toContain(`${TRACK} is short of startable tickets, but there is no inbox to ask the owner in`);
-  });
-
-  it("posts and withdraws nothing in a dry run", async () => {
-    const w = await short();
+    const report = await w.run(true);
+    expect(report.actions).toContain(`would tell the manager of ${TRACK} to brief o/r#3`);
+    expect(await nudges(w)).toEqual([]);
     await w.run();
-    w.at(M);
-    let report = await w.run(true);
-    expect(report.actions).toContain(`would ask the owner ${readyId} (${TRACK} is short)`);
-    expect(await w.store.list()).toEqual([]);
-    await w.run();
-    w.setSwitches({ paused: true });
-    report = await w.run(true);
-    expect(report.actions).toContain(`would withdraw ${readyId} (${TRACK} is paused or closed)`);
-    expect((await w.store.get(readyId)).status).toBe("open");
-  });
-
-  it("escapes and cuts ticket titles in its evidence", async () => {
-    const w = await short();
-    w.track.tickets = [ticket(3, "new", { title: `evil${String.fromCharCode(0x202e)}txt` }), ticket(4, "new", { title: "t".repeat(500) })];
-    await w.run();
-    w.at(M);
-    await w.run();
-    const fact = (await w.store.get(readyId)).posted.evidence[1]?.fact ?? "";
-    expect(fact).toContain("evil\\u202etxt");
-    expect(fact).not.toContain(String.fromCharCode(0x202e));
-    const long = fact.split("; ")[1] ?? "";
-    expect(long.slice("o/r#4 ".length)).toHaveLength(120);
+    expect(await nudges(w)).toHaveLength(1);
   });
 });
 
-describe("watchdog settings, inbox guard and doctor check", () => {
+describe("watchdog settings and doctor check", () => {
   it("is described in SPEC.md with every cause", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.slice(spec.indexOf("### Stall watchdog"), spec.indexOf("### Quality gate"));
@@ -1894,25 +1949,6 @@ describe("watchdog settings, inbox guard and doctor check", () => {
     for (const bad of [{ capPerHour: 0 }, { capPerHour: 7 }, { stopAfter: 0 }, { stopAfter: 11 }, { autoFix: "yes" }]) {
       expect(() => parseConfig({ watchdog: bad })).toThrow();
     }
-  });
-
-  it("refuses a stall-ready- decision from anyone but the clerk", async () => {
-    const w = await world();
-    const input = {
-      id: "stall-ready-0123456789",
-      track: TRACK,
-      session: "klyro-manager-o-r-1",
-      question: "q",
-      why: "w",
-      evidence: [{ fact: "f", source: "s" }],
-      options: [{ id: "brief", label: "Brief it", effect: "e", example: "x" }, { id: "leave", label: "Leave it", effect: "e", example: "x" }],
-      recommended: "brief",
-      recommendedBecause: "r",
-      meanwhile: "m",
-    };
-    await expect(w.inbox.post(input)).rejects.toThrow(`only Klyro's clerk asks whether to brief a short track; a session cannot post a decision whose id starts with "stall-ready-"`);
-    await expect(w.inbox.post({ ...input, id: " Stall-Ready-0123456789" })).rejects.toThrow("stall-ready-");
-    expect((await w.inbox.post(input, { clerk: true })).created).toBe(true);
   });
 
   it("is ok with no stalled sessions, and lists at most 5 of 7", async () => {
