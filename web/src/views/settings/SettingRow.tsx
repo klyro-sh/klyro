@@ -202,7 +202,7 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
-  const error = invalid(setting, value);
+  const error = invalid(setting, value, { nullable, fraction: field.kind === "number" && field.step === "any" });
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   const [saving, setSaving] = useState(false);

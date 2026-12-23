@@ -308,7 +308,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
     }
   }
   const value = on ? JSON.stringify({ start, end }) : "null";
-  const error = invalid("awayHours", value);
+  const error = invalid("awayHours", value, { nullable: true });
   const change: SettingsChange = { kind: "config", key: "awayHours", value };
   const reset = () => {
     if (fallback === "null") return setOn(false);

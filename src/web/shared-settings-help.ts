@@ -6,9 +6,7 @@
  * reads its switch confirmations from here, and `GET /api/v1/settings/help`
  * answers the whole catalogue.
  *
- * It also holds the patterns the config and the Settings page share, each defined once.
- *
- * Data and types only, with no node import, so the browser bundle can use it.
+ * Data and types only, importing only a type from shared.ts, so the browser bundle can use it.
  * src/config.ts stays the one place that validates: test/settings-help.test.ts
  * checks this file against the schema, the switches and the signed lists in
  * shared-admin.ts, both ways.
@@ -20,13 +18,6 @@ import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 export const GITHUB_ACTIONS_APP_ID = 15368;
 /** The refusal of that id, from the schema and on the Settings page. */
 export const GITHUB_ACTIONS_APP_REFUSED = `must be your own Klyro GitHub App's id, not GitHub Actions' (${GITHUB_ACTIONS_APP_ID})`;
-
-/** A repository as owner/repo, as GitHub names allow. */
-export const REPO_NAME = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+$/;
-/** A track or ticket as owner/repo#number. */
-export const REPO_NUMBER = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/;
-/** A 24-hour time as HH:MM. */
-export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 /** "high": a change weakens a safety check or opens a way in, so the owner is asked once more. */
 export type SettingRisk = "low" | "high";

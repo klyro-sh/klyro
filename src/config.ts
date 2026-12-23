@@ -4,12 +4,13 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
+import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES } from "./web/shared.js";
-import { CLOCK_TIME, GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, REPO_NAME, REPO_NUMBER } from "./web/shared-settings-help.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED } from "./web/shared-settings-help.js";
 
 const clockTime = z
   .string()
@@ -205,7 +206,8 @@ export const configSchema = z.strictObject({
   snapshots: z
     .strictObject({
       /** Where daily snapshots go: an absolute path outside Klyro's own folders. Unset: ~/klyro-snapshots. */
-      dir: z.string().refine((p) => p.startsWith("/"), "must be an absolute path").nullable().default(null),
+      // A pattern, not a refine: zod's JSON schema of a refined nullable string is one the settings page's field list cannot read.
+      dir: z.string().regex(/^\//, "must be an absolute path").nullable().default(null),
       /** How many days of snapshots to keep. */
       keepDays: z.number().int().min(1).max(365).default(14),
     })

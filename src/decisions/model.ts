@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
+import { REPO_NAME } from "../patterns.js";
 import { parseTicketRef } from "../refs.js";
-import { REPO_NAME } from "../web/shared-settings-help.js";
 
 /**
  * A question for the owner, posted by a session (or the clerk) instead of

@@ -1,10 +1,20 @@
-import { CLOCK_TIME, GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, REPO_NAME, REPO_NUMBER, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "../../../../src/patterns.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+
+/** What a row knows of its setting's type; the catalogue does not say it. */
+export interface ValueKind {
+  /** The setting can be unset, which is sent as "null". */
+  readonly nullable?: boolean | undefined;
+  /** A number that takes a fraction. */
+  readonly fraction?: boolean | undefined;
+}
 
 /**
  * The message for a single value the server would refuse (a list's is invalidList's), checked as src/config.ts checks it; undefined when it is fine.
  * No JSX and no browser API, so test/settings-validate.test.ts checks it against the server's own setConfigValue.
  */
-export function invalid(setting: string, value: string): string | undefined {
+export function invalid(setting: string, value: string, { nullable = false, fraction = false }: ValueKind = {}): string | undefined {
+  if (nullable && value === "null") return undefined;
   // The server reads the value as JSON first, so 123 or true would not be stored as text.
   if (setting === "qualityGate.semgrepConfig" && (value === "" || jsonValue(value) !== undefined)) return "Must be one ruleset, such as p/default.";
   if (setting === "github.checksApp.id") return invalidAppId(value);
@@ -15,19 +25,17 @@ export function invalid(setting: string, value: string): string | undefined {
   // POST /api/admin/config takes 4000 characters, and a path may need more than the 200 below.
   if (setting === "snapshots.dir") {
     if (value.length > 4000) return "At most 4000 characters.";
-    return value === "null" || value.startsWith("/") ? undefined : "Must be an absolute folder path, such as /Users/me/backups.";
+    return value.startsWith("/") ? undefined : "Must be an absolute folder path, such as /Users/me/backups.";
   }
   // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
   if (value.length > 200) return "At most 200 characters.";
   const help = SETTINGS_HELP[setting];
   if (help?.range !== undefined) {
-    if (value === "null" && setting.endsWith(".autoCompactPercent")) return undefined;
     // The server reads the value as JSON: "05" is not a number there, "1e1" is 10.
     const n = jsonNumber(value);
     const { min = 0, max = Number.MAX_SAFE_INTEGER } = help.range;
-    // The one range that takes a fraction.
-    if (setting === "janitor.warnGb") return n >= min && n <= max ? undefined : `Must be a number from ${min} to ${max}.`;
-    return Number.isInteger(n) && n >= min && n <= max ? undefined : `Must be a whole number from ${min} to ${max}.`;
+    if (n >= min && n <= max && (fraction || Number.isInteger(n))) return undefined;
+    return `Must be a ${fraction ? "" : "whole "}number from ${min} to ${max}.`;
   }
   if (setting === "timeZone") {
     if (value === "") return "Must be an IANA time zone such as Europe/Sofia.";
@@ -38,16 +46,16 @@ export function invalid(setting: string, value: string): string | undefined {
       return "Must be an IANA time zone such as Europe/Sofia.";
     }
   }
-  if (setting === "awayHours" && value !== "null") {
-    const hours = JSON.parse(value) as { start: string; end: string };
-    return invalidTime(hours.start) ?? invalidTime(hours.end);
+  if (setting === "awayHours") {
+    const hours = JSON.parse(value) as { start: string; end: string } | null;
+    return invalidTime(hours?.start ?? "") ?? invalidTime(hours?.end ?? "");
   }
   if (setting === "memoryDigest.at") return invalidTime(value);
   if (setting === "selfImprovement.repo") return REPO_NAME.test(value) ? undefined : "Must be owner/repo.";
-  if (setting === "selfImprovement.track") return value === "null" || REPO_NUMBER.test(value) ? undefined : "Must be owner/repo#number, such as klyro-sh/klyro#14.";
+  if (setting === "selfImprovement.track") return REPO_NUMBER.test(value) ? undefined : "Must be owner/repo#number, such as klyro-sh/klyro#14.";
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
-  if (setting.endsWith(".model") && value !== "null" && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
+  if (setting.endsWith(".model") && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
     return "Must be a model name, such as opus.";
   }
   return undefined;
@@ -62,7 +70,6 @@ export function invalidList(setting: string, value: string): string | undefined 
 }
 
 function invalidAppId(value: string): string | undefined {
-  if (value === "null") return undefined;
   const id = jsonNumber(value);
   if (!Number.isSafeInteger(id) || id < 1) return "Must be a whole number, 1 or more.";
   return id === GITHUB_ACTIONS_APP_ID ? GITHUB_ACTIONS_APP_REFUSED : undefined;
