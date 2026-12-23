@@ -9,7 +9,7 @@ import { api } from "../../api";
 import { Button } from "../../components";
 import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
-import { backoff, chunks, forwardable, openLink, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
+import { backoff, chunks, forwardable, openLink, PHONE_QUERY, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
 type Link =
   | { readonly kind: "live" }
@@ -23,13 +23,30 @@ function drawn(screen: string): string {
 }
 
 /**
+ * The fewest columns a session's window is ever given. A narrower one would be resized for every viewer, to a width
+ * its program cannot draw well; terminal.css keeps the terminal this wide, and it scrolls sideways in its own box.
+ */
+const MIN_COLS = 80;
+
+/**
  * One session's terminal. On the localhost page it streams the session over
  * a WebSocket and types into it while it has focus; until the stream comes,
  * and while it is away, it shows the screen read every second. The
  * Tailscale page never loads it: it shows ScreenView instead.
  */
-export function LiveTerminal({ name }: { name: string }) {
+export function LiveTerminal({
+  name,
+  label = name,
+  findRequest = 0,
+}: {
+  name: string;
+  /** What its lines call the session. */
+  label?: string;
+  /** Each new number above 0 opens the find field and moves the focus there. */
+  findRequest?: number;
+}) {
   const box = useRef<HTMLDivElement>(null);
+  const inner = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | undefined>(undefined);
   const search = useRef<SearchAddon | undefined>(undefined);
   const findInput = useRef<HTMLInputElement>(null);
@@ -40,7 +57,8 @@ export function LiveTerminal({ name }: { name: string }) {
 
   useEffect(() => {
     const element = box.current;
-    if (element === null) return;
+    const holder = inner.current;
+    if (element === null || holder === null) return;
     const term = new Terminal({
       scrollback: 5000,
       cursorBlink: true,
@@ -54,7 +72,7 @@ export function LiveTerminal({ name }: { name: string }) {
     term.loadAddon(fit);
     term.loadAddon(finder);
     term.loadAddon(new WebLinksAddon((_event, uri) => void openLink(uri)));
-    term.open(element);
+    term.open(holder);
     terminal.current = term;
     // The page's colours change with the theme switch, or the OS on System: recolour in place.
     const stopTheme = onThemeChange(() => {
@@ -91,14 +109,23 @@ export function LiveTerminal({ name }: { name: string }) {
     area?.addEventListener("blur", onBlur);
     const fitNow = () => {
       try {
-        fit.fit();
+        const size = fit.proposeDimensions();
+        if (size !== undefined && !Number.isNaN(size.cols) && !Number.isNaN(size.rows)) term.resize(Math.max(MIN_COLS, size.cols), size.rows);
       } catch {
         // Not laid out yet.
       }
     };
     fitNow();
     const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(fitNow);
-    observer?.observe(element);
+    observer?.observe(holder);
+    // The font is another size on a phone (terminal.css).
+    const phone = typeof matchMedia === "function" ? matchMedia(PHONE_QUERY) : undefined;
+    const onPhoneChange = () => {
+      const { fontSize } = terminalFont(element);
+      if (fontSize !== undefined) term.options.fontSize = fontSize;
+      fitNow();
+    };
+    phone?.addEventListener("change", onPhoneChange);
 
     let stopped = false;
     let streamed = false;
@@ -201,6 +228,7 @@ export function LiveTerminal({ name }: { name: string }) {
       stopPolling();
       socket?.close();
       observer?.disconnect();
+      phone?.removeEventListener("change", onPhoneChange);
       area?.removeEventListener("focus", onFocus);
       area?.removeEventListener("blur", onBlur);
       dataSub.dispose();
@@ -216,6 +244,13 @@ export function LiveTerminal({ name }: { name: string }) {
   useEffect(() => {
     if (finding) findInput.current?.focus();
   }, [finding]);
+
+  useEffect(() => {
+    if (findRequest === 0) return;
+    setFinding(true);
+    // Already open: nothing renders anew to take the focus.
+    findInput.current?.focus();
+  }, [findRequest]);
 
   const find = (event: FormEvent) => {
     event.preventDefault();
@@ -248,9 +283,11 @@ export function LiveTerminal({ name }: { name: string }) {
           </Button>
         </form>
       )}
-      <div className="terminal-screen" ref={box} />
+      <div className="terminal-screen" ref={box} role="region" tabIndex={0} aria-label={`Terminal of ${label}`}>
+        <div className="terminal-fit" ref={inner} />
+      </div>
       <p className={`terminal-status${focused ? " typing" : ""}`} role="status">
-        {statusText(name, focused, link)}
+        {statusText(label, focused, link)}
       </p>
     </div>
   );
@@ -263,7 +300,7 @@ function themeColours(element: HTMLElement): { background: string; foreground: s
 }
 
 /**
- * The terminal's font: its box's computed font, which terminal.css takes from --font-mono and --text-sm.
+ * The terminal's font: its box's computed font, which terminal.css takes from --font-mono and --text-sm, or --text-xs on a phone.
  * A computed font-size is always in px, whatever unit the token uses.
  */
 function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: number } {
@@ -273,10 +310,10 @@ function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: n
   return { ...(family !== "" ? { fontFamily: family } : {}), ...(Number.isFinite(size) ? { fontSize: size } : {}) };
 }
 
-export function statusText(name: string, focused: boolean, link: Link): string {
+export function statusText(label: string, focused: boolean, link: Link): string {
   if (link.kind === "retrying") return `Not connected${link.why !== undefined ? ` (${link.why})` : ""}; showing the screen every second and trying again in ${link.inSeconds} s.`;
   if (link.kind === "stopped") return `Not connected: ${link.why}. Reload the page to try again.`;
-  if (link.kind === "connecting") return `Connecting to ${name}…`;
-  if (focused) return `Typing into ${name}: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.`;
-  return `Click the terminal to type into ${name}. Cmd/Ctrl+F finds text.`;
+  if (link.kind === "connecting") return `Connecting to ${label}…`;
+  if (focused) return `Typing into ${label}: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.`;
+  return `Click the terminal to type into ${label}. Cmd/Ctrl+F finds text.`;
 }

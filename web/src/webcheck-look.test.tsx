@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState, navigationProblems } from "../e2e/page-checks";
+import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState, navigationProblems, shortControls, stuckSideways } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -207,5 +207,26 @@ describe("listDetailState", () => {
       document.querySelector<HTMLElement>(`.k-list-detail ${selector}`)?.focus();
       expect(listDetailState("chosen")?.focus).toBe(name);
     }
+  });
+});
+
+describe("session-open's own checks", () => {
+  it("names a control that is too low, skips a hidden one, and fails when none shows", () => {
+    layOut('<button data-box="0,0,50,44">fine</button><button data-box="0,0,50,43.5">low</button><button>hidden</button>');
+    expect(shortControls({ selector: "button", least: 44 })).toEqual([{ selector: 'button "low"', detail: "is 43.5px high, under 44px" }]);
+    expect(shortControls({ selector: "a", least: 44 })).toEqual([{ selector: "a", detail: "none shows" }]);
+  });
+
+  it("fails for a box that is missing or does not scroll sideways, and leaves one that does where it was", () => {
+    layOut('<div id="box"></div>');
+    const box = document.querySelector("#box") as HTMLElement;
+    let left = 0;
+    let most = 0;
+    Object.defineProperty(box, "scrollLeft", { get: () => left, set: (n: number) => (left = Math.min(n, most)) });
+    expect(stuckSideways("#none")).toEqual([{ selector: "#none", detail: "missing" }]);
+    expect(stuckSideways("#box")).toHaveLength(1);
+    most = 300;
+    expect(stuckSideways("#box")).toEqual([]);
+    expect(left).toBe(0);
   });
 });

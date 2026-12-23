@@ -14,6 +14,7 @@ import type {
   DecisionsResponse,
   NowView,
   RolesView,
+  SessionScreen,
   SessionsResponse,
   SettingsView,
   ShippedView,
@@ -322,7 +323,28 @@ export const roles = {
   passkey: true,
 } satisfies RolesView;
 
-export const sessionsList = { sessions } satisfies SessionsResponse;
+/** The session the `session-open` check opens. */
+export const OPEN_SESSION = `klyro-worker-${TOKEN}`;
+
+/** Only the first worker runs: the navigation counts the running ones on every view. */
+export const sessionsList = {
+  sessions: [
+    { ...sessions[0], title: LONG_TITLE, activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` } },
+    sessions[1],
+    { name: "klyro-worker-klyro-sh-klyro-168", role: "worker", ref: "klyro-sh/klyro#168", state: "exited", startedAt: EARLIER, attach: "klyro session attach klyro-worker-klyro-sh-klyro-168", track: TRACK, title: "Add a short ticket" },
+    { name: `klyro-worker-${TOKEN}-2`, role: "worker", ref: LONG_REF, state: "exited", startedAt: EARLIER, attach: `klyro session attach klyro-worker-${TOKEN}-2`, track: LONG_REF },
+    { name: "klyro-triage", role: "triage", ref: "friction", state: "running", startedAt: EARLIER, attach: "klyro session attach klyro-triage", activity: { state: "stalled", since: EARLIER } },
+  ],
+  workers: { taken: 5, limit: 8, asleep: 2 },
+} satisfies SessionsResponse;
+
+/** A session's screen, with one line wider than a phone. */
+export const sessionScreen = {
+  name: OPEN_SESSION,
+  screen: `$ ./zuke test\n${"0123456789".repeat(12)}\nDo you want to proceed?\n  1. Yes\n  2. No\n`,
+  ansi: false,
+  at: AT,
+} satisfies SessionScreen;
 
 const change = (n: number, text: string) =>
   ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n, prUrl: `https://github.com/klyro-sh/klyro/pull/${200 + n}` }) as const;
@@ -606,6 +628,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/settings": settings,
   "/api/roles": roles,
   "/api/sessions": sessionsList,
+  [`/api/v1/sessions/${OPEN_SESSION}/screen`]: sessionScreen,
   "/api/updates": updates,
   "/api/health": health,
   "/api/health/jobs": healthJobs,
@@ -630,4 +653,10 @@ export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/decisions": { ...decisions, remote: true, full: true } satisfies DecisionsResponse,
   "/api/admin/remote": { ...remote, full: true } satisfies RemoteView,
   "/api/admin/config": configOnTailscale,
+};
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen. */
+export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };

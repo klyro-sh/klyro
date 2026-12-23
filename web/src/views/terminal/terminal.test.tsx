@@ -1,16 +1,17 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/sessions"}
-import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FINAL_TERMINAL_CLOSE, type RelatedLink, type SessionRow, TERMINAL_CLOSE } from "../../../../src/web/shared";
+import { ActionHost } from "../../action-dialog";
 import { statusText } from "./LiveTerminal";
-import { backoff, chooseSession, chunks, forwardable, groupByTrack, openLink, paneLinks, serverError, STORED_SESSION, terminalUrl } from "./protocol";
+import { backoff, chooseSession, chunks, forwardable, groupByTrack, openLink, paneLinks, serverError, sessionLabel, sessionState, STORED_SESSION, terminalUrl, workersLine } from "./protocol";
 import { SessionsWorkspace } from "./SessionsWorkspace";
 
 // xterm.js needs a real browser's layout; the page around it is what is tested here.
 vi.mock("./LiveTerminal", async (original) => ({
   ...(await original<typeof import("./LiveTerminal")>()),
-  LiveTerminal: ({ name }: { name: string }) => <div data-testid="terminal">{`${name} live`}</div>,
+  LiveTerminal: ({ name, label }: { name: string; label: string }) => <div data-testid="terminal" title={label}>{`${name} live`}</div>,
 }));
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -52,7 +53,7 @@ describe("terminal helpers", () => {
     expect(terminalUrl({ protocol: "http:", host: "localhost:6767" }, "klyro-triage")).toBe("ws://localhost:6767/api/v1/sessions/klyro-triage/terminal");
   });
 
-  it("takes the pane bar's links from the server's related list, https only", () => {
+  it("takes the header's links from the server's related list, https only", () => {
     const withRelated = (role: string, related: RelatedLink[]): SessionRow => ({ ...row("s", role, "o/r#5", "o/r#1"), related });
     expect(
       paneLinks(
@@ -95,13 +96,64 @@ describe("terminal helpers", () => {
     ]);
   });
 
-  it("chooses ?session= first, then the stored session, each only while it is listed", () => {
-    expect(chooseSession(SESSIONS, "?session=klyro-worker-a-b-9-ccc", "klyro-triage")).toBe("klyro-worker-a-b-9-ccc");
-    expect(chooseSession(SESSIONS, "?session=x", "klyro-triage")).toBe("klyro-triage");
-    expect(chooseSession(SESSIONS, "?session=x", null)).toBeUndefined();
-    expect(chooseSession(SESSIONS, "", "klyro-triage")).toBe("klyro-triage");
-    expect(chooseSession(SESSIONS, "", "klyro-gone")).toBeUndefined();
-    expect(chooseSession(SESSIONS, "", null)).toBeUndefined();
+  it("chooses the session the address asks for, never another one, else the stored one, each only while it is listed", () => {
+    expect(chooseSession(SESSIONS, "klyro-worker-a-b-9-ccc", "klyro-triage")).toBe("klyro-worker-a-b-9-ccc");
+    expect(chooseSession(SESSIONS, "x", "klyro-triage")).toBeUndefined();
+    expect(chooseSession(SESSIONS, "x", null)).toBeUndefined();
+    expect(chooseSession(SESSIONS, undefined, "klyro-triage")).toBe("klyro-triage");
+    expect(chooseSession(SESSIONS, undefined, "klyro-gone")).toBeUndefined();
+    expect(chooseSession(SESSIONS, undefined, null)).toBeUndefined();
+  });
+
+  const NOW = Date.parse("2026-12-10T12:00:00Z");
+  const SINCE = "2026-12-10T10:00:00Z";
+  // [tmux state, activity, role, words with `since`, words without, dot]
+  it.each([
+    ["exited", "working", "worker", "Ended", "Ended", "idle"],
+    ["gone", undefined, "worker", "Ended", "Ended", "idle"],
+    ["running", "exited", "worker", "Ended", "Ended", "idle"],
+    ["running", "gone", "worker", "Ended", "Ended", "idle"],
+    ["running", "working", "worker", "Working", "Working", "good"],
+    ["running", "waiting-permission", "worker", "Waiting for permission, for 2 h", "Waiting for permission", "warn"],
+    ["running", "waiting-input", "worker", "Waiting for an answer, for 2 h", "Waiting for an answer", "warn"],
+    ["running", "waiting-manager", "worker", "Waiting for its manager, for 2 h", "Waiting for its manager", "warn"],
+    ["running", "idle", "worker", "Its turn ended 2 h ago", "Its turn ended", "idle"],
+    ["running", "idle", "manager", "Waiting for events", "Waiting for events", "idle"],
+    ["running", "idle", "triage", "Waiting for events", "Waiting for events", "idle"],
+    ["running", "retrying", "worker", "Trying again after an API error", "Trying again after an API error", "warn"],
+    ["running", "stalled", "worker", "Stalled for 2 h", "Stalled", "bad"],
+    ["running", "quiet", "worker", "Quiet for 2 h", "Quiet for a while", "bad"],
+    ["running", "needs-trust", "worker", "Waits for you to trust its folder", "Waits for you to trust its folder", "warn"],
+    ["needs-trust", undefined, "worker", "Waits for you to trust its folder", "Waits for you to trust its folder", "warn"],
+    ["needs-attention", undefined, "worker", "Waiting for a choice", "Waiting for a choice", "warn"],
+    ["running", undefined, "worker", "Running", "Running", "idle"],
+    ["running", "something-new", "worker", "something-new", "something-new", "idle"],
+    ["another", undefined, "worker", "another", "another", "idle"],
+  ])("says what a session in tmux state %s with activity %s does (%s)", (state, doing, role, timed, untimed, dot) => {
+    const say = (since?: string) =>
+      sessionState({ ...row("s", role, "o/r#5"), state, ...(doing !== undefined ? { activity: { state: doing, detail: "secret words", ...(since !== undefined ? { since } : {}) } } : {}) }, NOW);
+    expect(say(SINCE)).toEqual({ words: timed, dot });
+    expect(say()).toEqual({ words: untimed, dot });
+    expect(say("not a time")).toEqual({ words: untimed, dot });
+  });
+
+  it("names a session by its title and track, with a ref only where two would read the same", () => {
+    const names = (known: Record<string, string>) => ({ nameOf: (r: string) => known[r] ?? r, withRef: (r: string) => `${known[r]} (${r})` });
+    const portal = row("m1", "manager", "o/r#1", "o/r#1");
+    const other = row("m2", "manager", "o/r#2", "o/r#2");
+    const five = { ...row("w5", "worker", "o/r#5", "o/r#1"), title: "Fix it" };
+    const six = { ...row("w6", "worker", "o/r#6", "o/r#1"), title: "Fix it" };
+    const rows = [portal, other, five, six, row("w7", "worker", "o/r#7"), row("t", "triage", "friction")];
+    const say = (known: Record<string, string>) => rows.map((r) => sessionLabel(r, rows, names(known)));
+    expect(say({ "o/r#1": "Portal", "o/r#2": "Runtimes" })).toEqual(["Manager (Portal)", "Manager (Runtimes)", "Fix it o/r#5 (Portal)", "Fix it o/r#6 (Portal)", "o/r#7", "Daily triage"]);
+    expect(sessionLabel(five, [portal, five], names({ "o/r#1": "Portal" }))).toBe("Fix it (Portal)");
+    // The owner may give two tracks one name.
+    expect(say({ "o/r#1": "Same", "o/r#2": "Same" }).slice(0, 2)).toEqual(["Manager (Same (o/r#1))", "Manager (Same (o/r#2))"]);
+  });
+
+  it("counts the workers, and the sleeping ones only when there are any", () => {
+    expect(workersLine({ taken: 5, limit: 8, asleep: 0 })).toBe("5 of 8 workers");
+    expect(workersLine({ taken: 5, limit: 8, asleep: 2 })).toBe("5 of 8 workers, 2 asleep");
   });
 
   it("opens only http and https links, in a new tab without opener or referrer", () => {
@@ -150,14 +202,36 @@ describe("terminal helpers", () => {
   });
 });
 
+/** happy-dom's own window is 1024px wide; this one answers as a window of `width` px, and `resize` moves it. */
+function stubWidth(width: number) {
+  const now = { width };
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      const most = /max-width: (\d+)px/.exec(query)?.[1];
+      return most !== undefined && now.width <= Number(most);
+    },
+    addEventListener() {},
+    removeEventListener() {},
+  }));
+  return { resize: (next: number) => void (now.width = next) };
+}
+
 describe("Sessions page", () => {
+  const FIVE = "klyro-worker-o-r-5-aaa";
+  const TRIAGE = "klyro-triage";
+  let answer: unknown;
+  let kept: Map<string, string>;
+  let window_: ReturnType<typeof stubWidth>;
+
   beforeEach(() => {
     // Node's own localStorage, off without --localstorage-file, hides happy-dom's.
-    const kept = new Map<string, string>();
+    kept = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v), clear: () => kept.clear() });
+    window_ = stubWidth(1280);
     history.replaceState(null, "", "/sessions");
+    answer = { sessions: SESSIONS };
     vi.stubGlobal("fetch", async (path: string) => {
-      if (path === "/api/sessions") return new Response(JSON.stringify({ sessions: SESSIONS }), { status: 200 });
+      if (path === "/api/sessions") return new Response(JSON.stringify(answer), { status: 200 });
       if (path.startsWith("/api/v1/sessions/") && path.endsWith("/screen"))
         return new Response(JSON.stringify({ name: "x", screen: "$ plain screen\n", ansi: false, at: "2026-12-10T12:00:00Z" }), { status: 200 });
       return new Response(JSON.stringify({ error: "no route" }), { status: 404 });
@@ -168,44 +242,238 @@ describe("Sessions page", () => {
     vi.unstubAllGlobals();
   });
 
-  it("lists sessions by track and shows the picked one's terminal, remembered in the address and for the next visit", async () => {
-    render(<SessionsWorkspace remote={false} />);
-    expect(await screen.findByRole("heading", { name: "o/r#1" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "No track" })).toBeTruthy();
+  const flush = async () => {
+    for (let i = 0; i < 10; i++) await act(async () => {});
+  };
+  const show = async (remote = false) => {
+    render(
+      <ActionHost remote={remote}>
+        <SessionsWorkspace remote={remote} />
+      </ActionHost>,
+    );
+    await flush();
+  };
+  const readAgain = async (next: unknown) => {
+    answer = next;
+    // The page reads again as its tab shows.
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    await flush();
+  };
+  const list = () => within(screen.getByRole("region", { name: "Sessions" }));
+  const pane = () => within(screen.getByRole("region", { name: "Session" }));
+  const pressed = () => list().queryAllByRole("button", { pressed: true }).map((b) => b.querySelector(".k-row-title")?.textContent);
+  const opened = () => screen.queryByTestId("terminal")?.textContent;
+  const back = async () => {
+    fireEvent.click(screen.getByRole("button", { name: "Back" }));
+    await vi.waitFor(() => expect(screen.queryByRole("button", { name: "Back" })).toBeNull());
+  };
+  const more = () => {
+    fireEvent.click(pane().getByRole("button", { name: "More" }));
+    return screen.getAllByRole("menuitem").map((i) => i.textContent);
+  };
+
+  it("lists what each session works on and does, by track, the manager first, with no session name and no detail", async () => {
+    answer = {
+      sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, title: "Fix <img src=x>", activity: { state: "waiting-input", since: "2026-12-10T10:00:00Z", detail: "Which one?" } } : s)),
+      workers: { taken: 5, limit: 8, asleep: 2 },
+    };
+    await show();
+    expect(list().getByRole("heading", { level: 1 }).parentElement?.textContent).toBe("Sessions5 of 8 workers, 2 asleep");
+    expect(list().getAllByRole("heading", { level: 2 }).map((h) => [h.textContent, h.getAttribute("title")])).toEqual([["a/b#2", "a/b#2"], ["o/r#1", "o/r#1"], ["No track", null]]);
+    expect([...document.querySelectorAll(".k-row-title")].map((t) => t.textContent)).toEqual(["a/b#9", "Manager", "Fix <img src=x>", "Daily triage"]);
+    const row = list().getByRole("button", { name: /^Fix/ });
+    expect(row.textContent).toMatch(/^Fix <img src=x> Waiting for an answer, for /);
+    expect(row.querySelector(".k-row-dot-warn")).toBeTruthy();
+    const text = document.body.innerHTML;
+    for (const s of SESSIONS) expect(text).not.toContain(s.name);
+    expect(text).not.toContain("Which one?");
+    expect(document.querySelector("img")).toBeNull();
     expect(screen.getByText("Pick a session to see its terminal.")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "klyro-worker-o-r-5-aaa" }));
-    expect(screen.getByTestId("terminal").textContent).toBe("klyro-worker-o-r-5-aaa live");
-    expect(location.search).toBe("?session=klyro-worker-o-r-5-aaa");
-    expect(localStorage.getItem(STORED_SESSION)).toBe("klyro-worker-o-r-5-aaa");
-    const bar = screen.getByLabelText("Session");
-    expect(within(bar).getByRole("link", { name: "o/r#5" }).getAttribute("href")).toBe("https://github.com/o/r/issues/5");
-    expect(within(bar).getByRole("link", { name: "Pull request" }).getAttribute("href")).toBe("https://github.com/o/r/pull/15");
-    expect(within(bar).getByRole("button", { name: "Copy attach command" }).getAttribute("title")).toBe("klyro session attach klyro-worker-o-r-5-aaa");
+  });
+
+  it("puts nothing beside the heading without the count, and keeps the texts for no sessions and a failed list", async () => {
+    await show();
+    expect(list().getByRole("heading", { level: 1 }).parentElement?.textContent).toBe("Sessions");
+    await readAgain({ sessions: [] });
+    expect(screen.getByText("No sessions are running.")).toBeTruthy();
+    await readAgain({ sessions: [], error: "no tmux" });
+    expect(screen.getByText("Could not list sessions")).toBeTruthy();
+  });
+
+  it("opens the clicked row, remembered in the address and for the next visit, and Back returns to the list", async () => {
+    await show();
+    const row = list().getByRole("button", { name: /^o\/r#5/ });
+    fireEvent.click(row);
+    expect(opened()).toBe(`${FIVE} live`);
+    expect(row.getAttribute("aria-pressed")).toBe("true");
+    expect(location.search).toBe(`?session=${FIVE}`);
+    expect(kept.get(STORED_SESSION)).toBe(FIVE);
+    await back();
+    expect(opened()).toBeUndefined();
+    expect(pressed()).toEqual([]);
+    expect(location.search).toBe("");
+    // Nothing opens by itself after that, though the session is remembered.
+    await readAgain({ sessions: SESSIONS });
+    expect(opened()).toBeUndefined();
+  });
+
+  it("opens a row with Enter: each is a native button", async () => {
+    await show();
+    // happy-dom, like a browser, clicks a focused button on Enter only for a trusted key: the row must be a real button.
+    const row = list().getByRole<HTMLButtonElement>("button", { name: /^Daily triage/ });
+    expect([row.tagName, row.type, row.disabled]).toEqual(["BUTTON", "button", false]);
+    row.focus();
+    fireEvent.keyDown(row, { key: "Enter" });
+    fireEvent.click(row, { detail: 0 });
+    expect(opened()).toBe(`${TRIAGE} live`);
+  });
+
+  it("opens the session the address names, at any width, and Back returns to the list", async () => {
+    for (const width of [1280, 360]) {
+      window_.resize(width);
+      history.replaceState(null, "", `/sessions?session=${TRIAGE}`);
+      await show();
+      expect(opened()).toBe(`${TRIAGE} live`);
+      expect(pressed()).toEqual(["Daily triage"]);
+      expect(kept.get(STORED_SESSION)).toBe(TRIAGE);
+      await back();
+      expect(location.search).toBe("");
+      cleanup();
+    }
+  });
+
+  it("opens nothing for a name that is not listed, though another is remembered, until a later answer lists it", async () => {
+    kept.set(STORED_SESSION, TRIAGE);
+    history.replaceState(null, "", "/sessions?session=klyro-later");
+    await show();
+    expect(opened()).toBeUndefined();
+    expect(kept.get(STORED_SESSION)).toBe(TRIAGE);
+    await readAgain({ sessions: [...SESSIONS, row("klyro-later", "worker", "o/r#8", "o/r#1")] });
+    expect(opened()).toBe("klyro-later live");
+  });
+
+  it("opens the remembered session by itself on a wide window only, and leaves the address and the history alone", async () => {
+    kept.set(STORED_SESSION, FIVE);
+    const length = history.length;
+    await show();
+    expect(opened()).toBe(`${FIVE} live`);
+    expect(pressed()).toEqual(["o/r#5"]);
+    expect([location.search, history.length, history.state]).toEqual(["", length, null]);
+    // Made narrow, it closes with Back, and stays closed.
+    window_.resize(360);
+    await back();
+    expect([location.search, history.length, history.state]).toEqual(["", length, null]);
+    window_.resize(1280);
+    await readAgain({ sessions: SESSIONS });
+    expect(opened()).toBeUndefined();
     cleanup();
 
-    // Over Tailscale: the screen as plain text, read-only, never xterm.js.
-    history.replaceState(null, "", "/sessions");
-    render(<SessionsWorkspace remote={true} />);
-    const plain = await screen.findByLabelText("Screen of klyro-worker-o-r-5-aaa");
-    // The pre is drawn before its first read lands, so wait for the text rather than read it at once.
-    await waitFor(() => expect(plain.textContent).toBe("$ plain screen\n"));
+    window_.resize(720);
+    await show();
+    expect(opened()).toBeUndefined();
+  });
+
+  it("shows the list after the browser's Back from a choice made over the remembered session", async () => {
+    kept.set(STORED_SESSION, FIVE);
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^Daily triage/ }));
+    expect(opened()).toBe(`${TRIAGE} live`);
+    act(() => history.back());
+    await vi.waitFor(() => expect(opened()).toBeUndefined());
+    expect(pressed()).toEqual([]);
+  });
+
+  it("decides nothing on a first answer with an error", async () => {
+    kept.set(STORED_SESSION, FIVE);
+    answer = { sessions: [], error: "no tmux" };
+    await show();
+    expect(opened()).toBeUndefined();
+    await readAgain({ sessions: SESSIONS });
+    expect(opened()).toBe(`${FIVE} live`);
+  });
+
+  it("keeps the open session when it ends and when it leaves the list", async () => {
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
+    const terminal = screen.getByTestId("terminal");
+    await readAgain({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, state: "exited" } : s)) });
+    expect(pane().getByText(/^Ended/)).toBeTruthy();
+    await readAgain({ sessions: SESSIONS.filter((s) => s.name !== FIVE) });
+    expect(screen.getByTestId("terminal")).toBe(terminal);
+    expect(terminal.title).toBe(FIVE);
+    expect(pane().getByRole("heading", { level: 2 }).textContent).toBe(FIVE);
+    expect(pane().getByText("not listed")).toBeTruthy();
+    expect(more()).toEqual(["Copy attach command"]);
+  });
+
+  it("says in the header what the session is and does, its whole detail as text, and links only to https", async () => {
+    const detail = `<img src=x> ${"a long question ".repeat(20)}end`;
+    const startedAt = new Date(Date.now() - 5 * 60_000).toISOString();
+    answer = { sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, startedAt, title: "Fix it", activity: { state: "stalled", detail } } : s)) };
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^Fix it/ }));
+    expect(pane().getByRole("heading", { level: 2 }).textContent).toBe("Fix it");
+    expect(document.querySelector(".session-head-text > .muted")?.textContent).toBe("Stalled, o/r#1, started 5 minutes ago");
+    expect(document.querySelector(".session-detail")?.textContent).toBe(detail);
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector(".session-head")?.textContent).not.toContain(FIVE);
+    expect(pane().getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
+      ["Ticket", "https://github.com/o/r/issues/5"],
+      ["Pull request", "https://github.com/o/r/pull/15"],
+    ]);
+    const bad = [{ kind: "track", label: "x", href: "javascript:alert(1)" }];
+    const good = [{ kind: "track", label: "x", href: "https://github.com/o/r/issues/1" }];
+    for (const [related, names] of [[bad, []], [good, ["Track"]]] as const) {
+      await readAgain({ sessions: SESSIONS.map((s) => (s.role === "manager" ? { ...s, related } : s)) });
+      fireEvent.click(list().getByRole("button", { name: /^Manager/ }));
+      expect(pane().queryAllByRole("link").map((a) => a.textContent)).toEqual(names);
+    }
+  });
+
+  it("offers Stop for every session, and in More what its state allows, each with its dialog and command", async () => {
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
+    fireEvent.click(pane().getByRole("button", { name: "Stop" }));
+    const stop = screen.getByRole("dialog");
+    expect(within(stop).getAllByRole("checkbox")).toHaveLength(2);
+    expect(stop.textContent).toContain(`klyro session stop ${FIVE}`);
+    fireEvent.click(within(stop).getByRole("button", { name: "Cancel" }));
+
+    expect(more()).toEqual(["Peek", "Send a message", "Choose an option", "Copy attach command"]);
+    for (const [item, title, command] of [
+      ["Send a message", `Send a message to ${FIVE}`, undefined],
+      ["Choose an option", `Choose an option in ${FIVE}`, `klyro session choose ${FIVE} 1`],
+      ["Peek", `Peek at ${FIVE}`, `klyro session peek ${FIVE} --lines 40`],
+    ] as const) {
+      if (screen.queryByRole("menu") === null) more();
+      fireEvent.click(screen.getByRole("menuitem", { name: item }));
+      await flush();
+      const dialog = screen.getByRole("dialog", { name: title });
+      if (item === "Send a message") fireEvent.change(within(dialog).getByRole("textbox"), { target: { value: "hi" } });
+      expect(dialog.textContent).toContain(command ?? `klyro session send ${FIVE}`);
+      fireEvent.keyDown(dialog, { key: "Escape" });
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+
+    for (const [state, items] of [["exited", ["Peek", "Copy attach command"]], ["gone", ["Copy attach command"]]] as const) {
+      await readAgain({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, state } : s)) });
+      expect(pane().getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(more()).toEqual(items);
+      fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    }
+  });
+
+  it("shows the read-only screen over Tailscale, with no Find, no Stop and only the copy in More", async () => {
+    await show(true);
+    fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
+    await flush();
+    const plain = screen.getByRole("region", { name: "Screen of o/r#5 (o/r#1)" });
+    expect(plain.textContent).toBe("$ plain screen\n");
+    expect(plain.tabIndex).toBe(0);
     expect(screen.queryByTestId("terminal")).toBeNull();
     expect(screen.getByRole("status").textContent).toMatch(/^Read-only over Tailscale/);
-  });
-
-  it("does not open a session the address names that is not listed", async () => {
-    history.replaceState(null, "", "/sessions?session=klyro-gone");
-    render(<SessionsWorkspace remote={false} />);
-    await screen.findByRole("heading", { name: "No track" });
-    expect(screen.getByText("Pick a session to see its terminal.")).toBeTruthy();
-    expect(screen.queryByTestId("terminal")).toBeNull();
-  });
-
-  it("opens the session named in the address", async () => {
-    history.replaceState(null, "", "/sessions?session=klyro-triage");
-    render(<SessionsWorkspace remote={false} />);
-    expect((await screen.findByTestId("terminal")).textContent).toBe("klyro-triage live");
-    await screen.findByRole("heading", { name: "No track" });
-    expect(screen.getByRole("button", { name: "klyro-triage" }).getAttribute("aria-pressed")).toBe("true");
+    expect(pane().queryByRole("button", { name: "Find" })).toBeNull();
+    expect(pane().queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(more()).toEqual(["Copy attach command"]);
   });
 });

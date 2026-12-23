@@ -26,20 +26,16 @@ function stateOf(s: SessionRow, now: number): { label: string; tone: BadgeTone }
   return { label: activityText(s.activity, now), tone: toneOf(s.activity.state) };
 }
 
-/** The session table, shared by the Now view and the Sessions view, where a session's name picks the terminal shown. */
+/** The Now view's session table. */
 export function SessionTable({
   caption,
   sessions,
   now = Date.now(),
-  selected,
-  onSelect,
 }: {
   /** Names the table and its scroll region; hidden on screen. */
   caption: string;
   sessions: readonly SessionRow[];
   now?: number;
-  selected?: string | undefined;
-  onSelect?: (name: string) => void;
 }) {
   const { canAct } = useActions();
   if (sessions.length === 0) return <EmptyState title="No sessions are running." />;
@@ -47,14 +43,7 @@ export function SessionTable({
     {
       key: "session",
       header: "Session",
-      render: (s) =>
-        onSelect !== undefined ? (
-          <Button variant="secondary" size="sm" className="session-pick" aria-pressed={s.name === selected} onClick={() => onSelect(s.name)}>
-            <code title={s.attach}>{s.name}</code>
-          </Button>
-        ) : (
-          <code title={s.attach}>{s.name}</code>
-        ),
+      render: (s) => <code title={s.attach}>{s.name}</code>,
     },
     { key: "role", header: "Role", render: (s) => s.role },
     { key: "issue", header: "Issue", render: (s) => s.ref },

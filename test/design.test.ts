@@ -300,6 +300,8 @@ describe("the literal rule", () => {
     const rule = /^\.terminal-screen \{([^}]*)\}/m.exec(css)?.[1] ?? "";
     expect(rule).toContain("font-family: var(--font-mono);");
     expect(rule).toContain("font-size: var(--text-sm);");
+    const phone = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
+    expect(phone).toContain(".terminal-screen, .terminal-plain { font-size: var(--text-xs); }");
   });
 
   it("leaves no use of the old --mono name", async () => {

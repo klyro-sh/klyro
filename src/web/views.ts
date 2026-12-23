@@ -1,3 +1,5 @@
+import type { TrackJson } from "../github/ref-json.js";
+import { ticketFromParts } from "../github/refs.js";
 import { InvalidRequest } from "../refusal.js";
 import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
@@ -18,7 +20,8 @@ import type { ShippedGitHub } from "../github/shipped-details.js";
 import { configRuntimeOf, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
-import type { SessionService } from "../sessions/service.js";
+import type { SessionService, SessionView } from "../sessions/service.js";
+import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -26,7 +29,7 @@ import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import { namedTracks } from "../tracks/names.js";
-import type { TrackService, TrackView } from "../tracks/service.js";
+import { type TrackService, type TrackView, trackKey as trackCacheKey } from "../tracks/service.js";
 import {
   activityText,
   duration,
@@ -47,6 +50,7 @@ import {
   type TrackNamesView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
+  type WorkerCount,
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
@@ -436,22 +440,77 @@ export class WebViews {
     if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
   }
 
-  async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
-    const [listed, pulls] = await Promise.all([
+  /** What `GET /sessions` answers. The titles come from the last reads of the tracks, so it calls no GitHub. */
+  async sessionRows(): Promise<{ rows: SessionRow[]; workers?: WorkerCount; error?: string }> {
+    const [listed, limit, pulls] = await Promise.all([
       this.listSessions(),
+      this.deps.config().then(
+        (config) => config.maxWorkingSessions,
+        () => undefined,
+      ),
       this.deps.registry
         .list()
         .then((entries) => this.relatedPulls(entries))
         .catch(() => new Map<string, string>()),
     ]);
-    return { rows: withSessionRelated(listed.rows, pulls), ...(listed.error !== undefined ? { error: listed.error } : {}) };
+    const rows = await this.withTitles(withSessionRelated(listed.rows, pulls));
+    if (listed.error !== undefined) return { rows, error: listed.error };
+    if (limit === undefined) return { rows };
+    const { taken, asleep } = workerSlots(liveWorkers(listed.views), limit, this.deps.clock.now());
+    return { rows, workers: { taken, limit, asleep } };
+  }
+
+  /** The rows, each worker's with its ticket's title where a kept read of its track has one. */
+  private async withTitles(rows: readonly SessionRow[]): Promise<SessionRow[]> {
+    // One read of a track for all its workers.
+    const cached = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    return Promise.all(
+      rows.map(async (row) => {
+        const track = row.role === "worker" && row.track !== undefined ? trackKey(row.track) : undefined;
+        const ticket = trackKey(row.ref);
+        if (track === undefined || ticket === undefined) return row;
+        let title = this.boardTitle(track, ticket);
+        if (title === undefined) {
+          const titles = cached.get(track) ?? this.cachedTitles(track);
+          cached.set(track, titles);
+          title = (await titles).get(ticket);
+        }
+        return title === undefined ? row : { ...row, title };
+      }),
+    );
+  }
+
+  private boardTitle(track: string, ticket: string): string | undefined {
+    const board = this.boards.get(track)?.value;
+    if (board === undefined) return undefined;
+    for (const status of TICKET_STATUSES) {
+      const card = board.columns[status].find((c) => c.ref.toLowerCase() === ticket);
+      if (card !== undefined) return titleText(card.title);
+    }
+    return undefined;
+  }
+
+  /** A track's ticket titles in the read cache, by lowercase ref. A cache file is read with only a cast, so nothing in it is sure. */
+  private async cachedTitles(track: string): Promise<ReadonlyMap<string, string>> {
+    const titles = new Map<string, string>();
+    try {
+      const kept = await this.deps.cache?.peek<TrackJson>(trackCacheKey(parseTicketRef(track)));
+      for (const ticket of kept?.tickets ?? []) {
+        const title = titleText(ticket.title);
+        if (title !== undefined) titles.set(formatTicketRef(ticketFromParts(ticket.ref)).toLowerCase(), title);
+      }
+    } catch {
+      // A cache that cannot be read costs a title, never the answer.
+    }
+    return titles;
   }
 
   /** The sessions, and the records of the running ones whose turn ended on a login problem and that nothing resumed yet. */
-  private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: readonly SessionRecord[]; error?: string }> {
+  private async listSessions(): Promise<{ rows: SessionRow[]; views: readonly SessionView[]; signedOut: readonly SessionRecord[]; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
+        views,
         signedOut: views.filter(stoppedOnLogin).map((v) => v.record),
         rows: views.map((v) => ({
           name: v.record.name,
@@ -465,7 +524,7 @@ export class WebViews {
         })),
       };
     } catch (error) {
-      return { rows: [], signedOut: [], error: (error as Error).message };
+      return { rows: [], views: [], signedOut: [], error: (error as Error).message };
     }
   }
 
@@ -972,6 +1031,11 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
     refLink("track", promotion.track, "Track"),
     promotion.issue !== undefined ? refLink("ticket", promotion.issue, "Ticket") : { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
   ];
+}
+
+/** A title that came from a read, or undefined when it is no text or blank. */
+function titleText(title: unknown): string | undefined {
+  return typeof title === "string" && title.trim() !== "" ? title : undefined;
 }
 
 /** The track ref in canonical lowercase form, or undefined when it does not parse. */

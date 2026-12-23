@@ -1,14 +1,14 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
-import { activityText } from "../../../../src/web/shared";
-import { read } from "../../api";
-import { Button, EmptyState, ErrorState, LoadingState } from "../../components";
+import { useActions } from "../../action-dialog";
+import { specs } from "../../action-specs";
+import { ago, read } from "../../api";
+import { Button, EmptyState, ErrorState, ListDetail, ListRow, LoadingState, Menu, type MenuItem, useChosen, useToast } from "../../components";
 import { useTrackNames } from "../../track-names";
 import { usePoll } from "../../usePoll";
-import { SessionTable } from "../Sessions";
 import { LiveTerminal } from "./LiveTerminal";
 import { ScreenView } from "./ScreenView";
-import { chooseSession, groupByTrack, paneLinks, STORED_SESSION } from "./protocol";
+import { chooseSession, groupByTrack, paneLinks, PHONE_QUERY, sessionLabel, sessionState, sessionTitle, STORED_SESSION, workersLine } from "./protocol";
 import "./terminal.css";
 
 function stored(): string | null {
@@ -19,101 +19,181 @@ function stored(): string | null {
   }
 }
 
+function remember(name: string): void {
+  try {
+    localStorage.setItem(STORED_SESSION, name);
+  } catch {
+    // Private mode: the choice lasts for this visit only.
+  }
+}
+
+const onPhone = () => typeof matchMedia === "function" && matchMedia(PHONE_QUERY).matches;
+
 /**
- * The Sessions page: the sessions by track on the left, the chosen one's
- * terminal on the right. The choice is `?session=<name>`, remembered for the
- * next visit.
+ * Which session is open. A choice is `?session=<name>`, which any link can set, so it opens only once it is listed.
+ * With none in the address, the session last shown opens by itself on a wide window, decided once, at the first
+ * list; that one is this page's own state, and the address and the history stay as they are.
+ */
+function useOpenSession(data: SessionsResponse | undefined) {
+  const { id, choose, close } = useChosen("session");
+  const [byItself, setByItself] = useState<string | undefined>();
+  const decided = useRef(false);
+  /** The session open at the last render: it stays open when it leaves the list. */
+  const last = useRef<string | undefined>(undefined);
+  const open = id === undefined ? byItself : last.current === id ? id : chooseSession(data?.sessions ?? [], id, null);
+
+  useEffect(() => {
+    if (decided.current || data === undefined || data.error !== undefined) return;
+    decided.current = true;
+    if (id === undefined && !onPhone()) setByItself(chooseSession(data.sessions, undefined, stored()));
+  }, [data, id]);
+
+  // Once the address names a session, leaving that one shows the list.
+  useEffect(() => {
+    if (id !== undefined) setByItself(undefined);
+  }, [id]);
+
+  useEffect(() => {
+    last.current = open;
+    if (open !== undefined) remember(open);
+  }, [open]);
+
+  return { open, choose, close: () => (id === undefined ? setByItself(undefined) : close()) };
+}
+
+/**
+ * The Sessions page: the sessions by track, each by what it works on and what it does, and the open one's terminal
+ * beside them, or in their place on a phone.
  */
 export function SessionsWorkspace({ remote }: { remote: boolean }) {
   const polled = usePoll(() => read<SessionsResponse>("/api/sessions"), 15_000, { on: ["session", "sessions"], always: true });
   const data = polled.data;
-  const { nameOf, withRef } = useTrackNames();
-  // Chosen once the list is in: a ?session= or remembered name that is not listed is not opened.
-  const [selected, setSelected] = useState<string | undefined>();
-  const [chosen, setChosen] = useState(false);
+  const { nameOf } = useTrackNames();
+  const { open, choose, close } = useOpenSession(data);
+  const now = Date.now();
 
-  useEffect(() => {
-    if (chosen || data === undefined) return;
-    setChosen(true);
-    setSelected(chooseSession(data.sessions, location.search, stored()));
-  }, [data, chosen]);
+  const list = (
+    <>
+      <div className="view-head">
+        <h1>Sessions</h1>
+        {data?.workers !== undefined && <span className="muted">{workersLine(data.workers)}</span>}
+      </div>
+      {polled.error !== undefined && <ErrorState title="Could not load sessions" message={polled.error} onRetry={polled.reload} />}
+      {data === undefined && polled.error === undefined && <LoadingState />}
+      {data?.error !== undefined && <ErrorState title="Could not list sessions" message={data.error} />}
+      {data !== undefined && data.sessions.length === 0 && <EmptyState title="No sessions are running." />}
+      {data !== undefined &&
+        groupByTrack(data.sessions).map((group) => (
+          <div key={group.track ?? ""} className="session-group">
+            <h2 title={group.track}>{group.track === undefined ? "No track" : nameOf(group.track)}</h2>
+            {group.sessions.map((s) => {
+              const state = sessionState(s, now);
+              return <ListRow key={s.name} title={sessionTitle(s)} meta={state.words} dot={state.dot} chosen={s.name === open} onClick={() => choose(s.name)} />;
+            })}
+          </div>
+        ))}
+    </>
+  );
 
-  const select = (name: string) => {
-    setChosen(true);
-    setSelected(name);
-    try {
-      localStorage.setItem(STORED_SESSION, name);
-    } catch {
-      // Private mode: the choice lasts for this visit only.
-    }
-    history.replaceState(null, "", `/sessions?session=${encodeURIComponent(name)}`);
-  };
-
-  const row = data?.sessions.find((s) => s.name === selected);
   return (
-    <section className="view sessions-workspace">
-      <div className="sessions-list">
-        <div className="view-head">
-          <h1>Sessions</h1>
-        </div>
-        {polled.error !== undefined && <ErrorState title="Could not load sessions" message={polled.error} onRetry={polled.reload} />}
-        {data === undefined && polled.error === undefined && <LoadingState />}
-        {data?.error !== undefined && <ErrorState title="Could not list sessions" message={data.error} />}
-        {data !== undefined && data.sessions.length === 0 && <SessionTable caption="Sessions" sessions={[]} />}
-        {data !== undefined &&
-          groupByTrack(data.sessions).map((group) => (
-            <div key={group.track ?? ""} className="session-group">
-              <h3 title={group.track}>{group.track === undefined ? "No track" : nameOf(group.track)}</h3>
-              <SessionTable caption={`Sessions of ${group.track === undefined ? "no track" : withRef(group.track)}`} sessions={group.sessions} selected={selected} onSelect={select} />
-            </div>
-          ))}
-      </div>
-      <div className="session-pane">
-        {selected === undefined ? (
-          <EmptyState title="Pick a session to see its terminal." />
-        ) : (
-          <>
-            <PaneBar name={selected} row={row} />
-            {remote ? <ScreenView key={selected} name={selected} /> : <LiveTerminal key={selected} name={selected} />}
-          </>
-        )}
-      </div>
+    <section className="view">
+      <ListDetail
+        shape="detail"
+        className="sessions-workspace"
+        list={list}
+        listLabel="Sessions"
+        detailLabel="Session"
+        detail={open !== undefined && <SessionPane key={open} name={open} rows={data?.sessions ?? []} now={now} remote={remote} />}
+        empty={<EmptyState title="Pick a session to see its terminal." />}
+        onClose={close}
+      />
     </section>
   );
 }
 
-function PaneBar({ name, row }: { name: string; row: SessionRow | undefined }) {
-  const [copied, setCopied] = useState(false);
+/** The open session: its header over its terminal. */
+function SessionPane({ name, rows, now, remote }: { name: string; rows: readonly SessionRow[]; now: number; remote: boolean }) {
+  const names = useTrackNames();
+  const [findRequest, setFindRequest] = useState(0);
+  const row = rows.find((r) => r.name === name);
+  const label = row === undefined ? name : sessionLabel(row, rows, names);
+  return (
+    <div className="session-pane">
+      <SessionHead name={name} row={row} now={now} onFind={remote ? undefined : () => setFindRequest((n) => n + 1)} />
+      {remote ? <ScreenView name={name} label={label} /> : <LiveTerminal name={name} label={label} findRequest={findRequest} />}
+    </div>
+  );
+}
+
+/** What the open session is and does, and what the owner can do with it. `row` is undefined once it is no longer listed. */
+function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow | undefined; now: number; onFind: (() => void) | undefined }) {
+  const { canAct, ask } = useActions();
+  const toast = useToast();
+  const { nameOf } = useTrackNames();
   const links = row === undefined ? {} : paneLinks(row);
-  const attach = row?.attach ?? `klyro session attach ${name}`;
+  const detail = row?.activity?.detail;
+
   const copy = async () => {
     try {
-      await navigator.clipboard.writeText(attach);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 2_000);
+      await navigator.clipboard.writeText(row?.attach ?? `klyro session attach ${name}`);
+      toast.show("Copied", "good");
     } catch {
-      setCopied(false);
+      toast.show("Could not copy", "bad");
     }
   };
-  const state = row === undefined ? "not listed" : row.activity !== undefined && row.state !== "exited" && row.state !== "gone" ? activityText(row.activity, Date.now()) : row.state;
+  const more: MenuItem[] = [];
+  if (canAct && row !== undefined && row.state !== "gone") {
+    more.push({ label: "Peek", onSelect: () => ask(specs.peek(name)) });
+    if (row.state !== "exited") {
+      more.push({ label: "Send a message", onSelect: () => ask(specs.send(name)) }, { label: "Choose an option", onSelect: () => ask(specs.choose(name)) });
+    }
+  }
+  more.push({ label: "Copy attach command", onSelect: () => void copy() });
+
   return (
-    <div className="pane-bar" aria-label="Session">
-      <code className="pane-name">{name}</code>
-      {row !== undefined && <span className="muted">{row.role}</span>}
-      {links.issue !== undefined && (
-        <a href={links.issue} target="_blank" rel="noopener noreferrer">
-          {row?.ref}
-        </a>
-      )}
-      {links.pr !== undefined && (
-        <a href={links.pr} target="_blank" rel="noopener noreferrer">
-          Pull request
-        </a>
-      )}
-      <span className="pane-state">{state}</span>
-      <Button variant="secondary" size="sm" title={attach} onClick={() => void copy()}>
-        {copied ? "Copied" : "Copy attach command"}
-      </Button>
+    <div className="session-head">
+      <div className="session-head-text">
+        <h2>{row === undefined ? name : sessionTitle(row)}</h2>
+        <p className="muted">
+          {row === undefined ? (
+            "not listed"
+          ) : (
+            <>
+              {sessionState(row, now).words}
+              {row.track !== undefined && (
+                <>
+                  , <span title={row.track}>{nameOf(row.track)}</span>
+                </>
+              )}
+              , started {ago(row.startedAt, now)}
+            </>
+          )}
+        </p>
+        {detail !== undefined && detail !== "" && <p className="session-detail">{detail}</p>}
+      </div>
+      <div className="session-tools">
+        {links.issue !== undefined && (
+          <a href={links.issue} target="_blank" rel="noopener noreferrer">
+            {row?.role === "manager" ? "Track" : "Ticket"}
+          </a>
+        )}
+        {links.pr !== undefined && (
+          <a href={links.pr} target="_blank" rel="noopener noreferrer">
+            Pull request
+          </a>
+        )}
+        {onFind !== undefined && (
+          <Button variant="secondary" onClick={onFind}>
+            Find
+          </Button>
+        )}
+        {canAct && row !== undefined && (
+          <Button variant="danger" onClick={() => ask(specs.stop(name, row.role === "worker"))}>
+            Stop
+          </Button>
+        )}
+        <Menu label="More" items={more} />
+      </div>
     </div>
   );
 }

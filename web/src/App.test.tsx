@@ -128,7 +128,7 @@ describe("over Tailscale", () => {
     expect(within(screen.getByRole("article", { name: "Question plain?" })).getAllByRole("button").length).toBe(3);
     expect(screen.queryByText(/No passkey yet/)).toBeNull();
     fireEvent.click(within(nav).getByRole("link", { name: /^Sessions/ }));
-    expect(await screen.findByText("klyro-worker-x")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "o/r#2 Running" })).toBeTruthy();
   });
 });
 
@@ -311,21 +311,20 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/sessions"] = sessions;
     render(<App remote />);
-    const name = await screen.findByText("klyro-worker-x");
-    expect(screen.getByRole("columnheader", { name: "Actions" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Peek at klyro-worker-x" })).toBeTruthy();
-    fireEvent.click(name);
+    fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Find" })).toBeTruthy();
     expect((await screen.findByTestId("terminal")).textContent).toBe("klyro-worker-x live");
-    expect(screen.queryByLabelText("Screen of klyro-worker-x")).toBeNull();
+    expect(screen.queryByLabelText("Screen of o/r#2")).toBeNull();
     cleanup();
 
     at("/sessions");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
     render(<App remote />);
-    fireEvent.click(await screen.findByText("klyro-worker-x"));
-    expect(await screen.findByLabelText("Screen of klyro-worker-x")).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
+    expect(await screen.findByLabelText("Screen of o/r#2")).toBeTruthy();
     expect(screen.queryByTestId("terminal")).toBeNull();
-    expect(screen.queryByRole("columnheader", { name: "Actions" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 
   it("loads the Sessions page, and leaves it, as a page with full on", async () => {
@@ -339,7 +338,7 @@ describe("over Tailscale with remote.full", () => {
     at("/sessions");
     routes["GET /api/sessions"] = sessions;
     render(<App remote />);
-    await screen.findByText("klyro-worker-x");
+    await screen.findByRole("button", { name: "o/r#2 Running" });
     await waitFor(() => expect(navLinks()).toEqual(FULL_NAV));
     expect(clickTakenOver(screen.getByRole("link", { name: "System" }))).toBe(false);
     // Between two other views the page still moves without loading.
@@ -2262,23 +2261,6 @@ describe("Related bar", () => {
     const table = screen.getByRole("region", { name: "All sessions" });
     expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
     expect(within(table).getByRole("list", { name: "Related to w-2" })).toBeTruthy();
-  });
-
-  it("shows worker and manager rows' links on the Sessions page", async () => {
-    at("/sessions");
-    routes["GET /api/sessions"] = {
-      sessions: [
-        row("w-2", "worker", [{ kind: "manager-session", label: "m-1", href: "/sessions?session=m-1" }]),
-        row("m-1", "manager", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }]),
-      ],
-    };
-    render(<App />);
-    const worker = await screen.findByRole("list", { name: "Related to w-2" });
-    const m1 = within(worker).getByRole("link", { name: "m-1" });
-    expect(m1.getAttribute("href")).toBe("/sessions?session=m-1");
-    expect(m1.hasAttribute("target")).toBe(false);
-    const manager = screen.getByRole("list", { name: "Related to m-1" });
-    expect(within(manager).getByRole("link", { name: "o/r#1" }).getAttribute("target")).toBe("_blank");
   });
 
   it("shows a shipped item's links", async () => {

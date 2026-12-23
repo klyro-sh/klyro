@@ -1,21 +1,42 @@
-/* The Sessions page: the list beside the chosen session's terminal. */
-.sessions-workspace { display: grid; grid-template-columns: minmax(260px, 2fr) 3fr; gap: var(--space-7); align-items: start; }
-.sessions-list { min-width: 0; }
-.session-group h3 { margin-top: var(--space-5); overflow-wrap: anywhere; }
-.session-pane { min-width: 0; position: sticky; top: 1rem; }
-.pane-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); margin-bottom: var(--space-4); }
-.pane-bar .pane-name { font-weight: var(--weight-strong); }
-.pane-bar .pane-state { color: var(--muted); }
-.pane-bar .k-button { margin-left: auto; }
+/* The Sessions page: the list beside the open session's header and terminal. */
+.session-group > h2 { margin: var(--space-6) var(--space-5) var(--space-2); font-size: var(--text-md); overflow-wrap: anywhere; }
+
+.session-pane { min-width: 0; }
+.session-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5) var(--space-7); margin-bottom: var(--space-5); }
+.session-head-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.session-head-text > h2 { margin: 0; font-size: var(--text-panel); font-weight: var(--weight-heading); }
+.session-head-text > p { margin: var(--space-2) 0 0; }
+.session-head-text > .session-detail { white-space: pre-wrap; font-size: var(--text-sm); }
+.session-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
+.session-tools > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
+/* The menu's button stands in a row of full-size buttons. */
+.session-tools .k-menu-root > .k-button { min-height: var(--control-height); padding: var(--space-3) var(--space-6); font-size: var(--text-md); }
+
 .terminal { display: flex; flex-direction: column; gap: var(--space-3); }
-.terminal-screen { height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border-radius: var(--radius); padding: var(--space-3); overflow: hidden; }
+/* Scrolls sideways: the terminal in it never gets narrower than 80 columns. */
+.terminal-screen { position: relative; height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border-radius: var(--radius); padding: var(--space-3); overflow-x: auto; overflow-y: hidden; }
+.terminal-screen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/*
+ * What xterm opens in, and the fit measures: at least 80 columns, one more for the rounding of a column's width,
+ * the padding, and xterm's own scrollbar (14px). The padding is on .xterm because the fit takes off only that one.
+ */
+.terminal-fit { position: absolute; inset: 0 auto 0 0; width: 100%; min-width: calc(81ch + 2 * var(--space-3) + 14px); }
+.terminal-fit > .xterm { padding: var(--space-3); }
 .terminal-plain { margin: 0; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.2; overflow: auto; white-space: pre; }
-.terminal-status { margin: 0; font-size: var(--text-sm); color: var(--muted); }
+.terminal-status { margin: 0; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 .terminal-status.typing { color: var(--warn); font-weight: var(--weight-strong); }
 .terminal-find { display: flex; gap: var(--space-3); }
-.terminal-find input { flex: 1; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
+.terminal-find input { flex: 1; min-width: 0; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 
-@media (max-width: 1100px) {
-  .sessions-workspace { grid-template-columns: 1fr; }
-  .session-pane { position: static; }
+/* Beside the list, the terminal takes the height the header leaves of the window, less the page's own padding. */
+@media (min-width: 721px) {
+  .sessions-workspace > .k-list-detail-item { display: flex; flex-direction: column; height: calc(100dvh - var(--space-7) - var(--space-8) * 1.5); }
+  .session-pane { flex: 1 0 auto; display: flex; flex-direction: column; }
+  .session-pane > .terminal { flex: 1 0 auto; }
+  .session-pane .terminal-screen { flex: 1 1 0; height: auto; }
+}
+
+@media (max-width: 720px) {
+  .terminal-screen, .terminal-plain { font-size: var(--text-xs); }
+  .session-tools .k-menu-item { min-height: var(--control-height); }
 }
