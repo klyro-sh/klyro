@@ -10,9 +10,10 @@ import { ErrorState, LoadingState, ToastHost } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
-import { PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
+import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
+import { Authorize } from "./views/Authorize";
 import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
 import { Memory } from "./views/Memory";
@@ -106,17 +107,18 @@ export function App({ remote = isRemote(location.hostname) }: { remote?: boolean
 /** What the page knows of `remote.full`. "refused" is a 401 that `/api/identity` does not explain; "asking", one after which `/api/identity` is read. */
 type Full = "reading" | "on" | "off" | "asking" | "refused" | { readonly error: string };
 
-/** What the page shows. Only "views" mounts anything of the owner's; without `known`, just the frame and its navigation. */
+/** What the page shows. "authorize" is an OAuth client's request. Only "views" mounts anything of the owner's; without `known`, just the frame and its navigation. */
 export type Screen =
-  | { readonly kind: "logo" | "signin" | "leaving" | "loading" }
+  | { readonly kind: "logo" | "signin" | "leaving" | "loading" | "authorize" }
   | { readonly kind: "left" | "error"; readonly message: string }
   | { readonly kind: "views"; readonly known: boolean; readonly full: boolean };
 
-/** The one place that decides what shows, from what `/api/identity` answered and what is known of `remote.full`. */
-export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Identity, "settled" | "view" | "leaving">, full: Full): Screen {
+/** The one place that decides what shows, from what `/api/identity` answered, what is known of `remote.full`, and whether the address is AUTHORIZE_PATH, which needs no `remote.full`. */
+export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Identity, "settled" | "view" | "leaving">, full: Full, authorize = false): Screen {
   if (leaving !== undefined) return leaving.error === undefined ? { kind: "leaving" } : { kind: "left", message: leaving.error };
   if (!settled) return { kind: "logo" };
   if (needsSignIn(view)) return { kind: "signin" };
+  if (authorize) return { kind: "authorize" };
   // The localhost page has every view and never asks.
   if (!remote) return { kind: "views", known: true, full: false };
   if (full === "on" || full === "off") return { kind: "views", known: true, full: full === "on" };
@@ -128,9 +130,9 @@ export function screenOf(remote: boolean, { settled, view, leaving }: Pick<Ident
   return { kind: "views", known: full !== "reading", full: false };
 }
 
-/** Reads whether the Tailscale page has every view, each time the views come to show, a sign-in included. */
-function useFull(remote: boolean, { settled, view, leaving, reread }: Identity): { full: Full; retry: () => void } {
-  const wanted = remote && settled && !needsSignIn(view) && leaving === undefined;
+/** Reads whether the Tailscale page has every view, each time the views come to show, a sign-in included; never for the `authorize` page. */
+function useFull(remote: boolean, { settled, view, leaving, reread }: Identity, authorize: boolean): { full: Full; retry: () => void } {
+  const wanted = remote && !authorize && settled && !needsSignIn(view) && leaving === undefined;
   const [full, setFull] = useState<Full>("reading");
   const [was, setWas] = useState(wanted);
   if (was !== wanted) {
@@ -181,20 +183,26 @@ function useFull(remote: boolean, { settled, view, leaving, reread }: Identity):
 
 function Page({ remote }: { remote: boolean }) {
   const session = useIdentity();
-  const { full: answer, retry } = useFull(remote, session);
-  const screen = screenOf(remote, session, answer);
+  // The address is state and the view is derived from it on each render, so a back or forward press that lands
+  // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
+  const [address, setAddress] = useState(here);
+  const authorize = splitQuery(address)[0] === AUTHORIZE_PATH;
+  const { full: answer, retry } = useFull(remote, session, authorize);
+  const screen = screenOf(remote, session, answer, authorize);
   const known = screen.kind === "views" && screen.known;
   const full = screen.kind === "views" && screen.full;
   const all = !remote || full;
   // The sign-in screen takes the focus only when it replaces a view or an error, not on a page load.
   const shown = useRef(false);
-  const replaces = known || screen.kind === "error";
+  const replaces = known || screen.kind === "error" || screen.kind === "authorize";
   useEffect(() => {
     if (replaces) shown.current = true;
   }, [replaces]);
-  // The address is state and the view is derived from it on each render, so a back or forward press that lands
-  // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
-  const [address, setAddress] = useState(here);
+  // The approval page takes it when it replaces any other screen, the sign-in screen among them.
+  const before = useRef<Screen["kind"]>("logo");
+  useEffect(() => {
+    before.current = screen.kind;
+  }, [screen.kind]);
   const path = viewFor(address, remote, full);
   const tab = systemTab(path);
 
@@ -208,8 +216,8 @@ function Page({ remote }: { remote: boolean }) {
   useEffect(() => {
     if (screen.kind === "views") return;
     const signedOut = screen.kind === "signin" || screen.kind === "leaving" || screen.kind === "left";
-    document.title = signedOut ? "Sign in · Klyro" : tabTitle(path);
-  }, [path, screen.kind]);
+    document.title = signedOut ? "Sign in · Klyro" : authorize ? AUTHORIZE_TITLE : tabTitle(path);
+  }, [path, screen.kind, authorize]);
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
@@ -221,7 +229,7 @@ function Page({ remote }: { remote: boolean }) {
     // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
     if (all && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
-    if (to !== path) return openPlace(to);
+    if (to !== path || authorize) return openPlace(to);
     // The place that is open: back to its own address, which a view that follows the address hears as a popstate, or to its top.
     if (fullAddress() !== to) {
       history.pushState(null, "", to);
@@ -242,6 +250,7 @@ function Page({ remote }: { remote: boolean }) {
         <main>
           {screen.kind === "leaving" && <LoadingState label="Signing out…" />}
           {screen.kind === "left" && <ErrorState title="Signed out, but the page could not be loaded" message={screen.message} onRetry={session.ask} />}
+          {screen.kind === "authorize" && <Authorize key={address} remote={remote} takeFocus={before.current !== "logo"} />}
           {screen.kind === "signin" && <SignIn remote={remote} takeFocus={shown.current} />}
           {screen.kind === "error" && <ErrorState title="The page could not be loaded" message={screen.message} onRetry={retry} />}
           {screen.kind === "loading" && <LoadingState />}

@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, ChangeThreadsRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
@@ -22,6 +22,7 @@ import {
   postPullComment,
   postPullCommentOnce,
   readChangeChecks,
+  readChangeVerdicts,
   readPull,
   readReviewSnapshot,
   readReviewThreads,
@@ -123,6 +124,10 @@ export class GitHubCodeHost implements CodeHost {
 
   changeChecks(change: ChangeRef): Promise<ChangeChecks> {
     return readChangeChecks(this.client, change);
+  }
+
+  changeVerdicts(change: ChangeRef): Promise<ChangeVerdicts> {
+    return readChangeVerdicts(this.client, change);
   }
 
   writeChangeBody(change: ChangeRef, body: string): Promise<void> {

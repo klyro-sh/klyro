@@ -10,6 +10,7 @@ import {
   FEED_CHANGES,
 
   type NowView,
+  type OAuthRequestView,
   REMOTE_CONTROL,
   ROLE_KEYS,
   type RolesView,
@@ -482,11 +483,12 @@ export const oauthRequestSchema = z
       name: z.string().optional().describe("The name the client gave itself, control characters escaped; it proves nothing. Absent when it gave none"),
       registeredAt: iso,
       redirectUris: z.array(z.string()),
+      scopes: z.array(z.enum(CLIENT_SCOPES)).describe("The scopes the owner approved it for already; empty for a client not approved yet"),
     }),
     redirectUri: z.string().describe("Where this request's answer goes"),
     redirectHost: z.string().describe("Its host, and its port where it names one"),
     loopback: z.boolean().describe("Whether that host is this machine"),
-    scopes: z.array(z.enum(CLIENT_SCOPES)),
+    scopes: z.array(z.enum(CLIENT_SCOPES)).describe("The scopes this request asks for"),
     needsSignature: z.boolean().describe("Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"),
   })
   .meta({ id: "OAuthRequest" });
@@ -527,6 +529,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof rolesSchema>, RolesView>>,
   Assert<Matches<z.infer<typeof settingHelpSchema>, SettingHelp>>,
   Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
+  Assert<Matches<z.infer<typeof oauthRequestSchema>, OAuthRequestView>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

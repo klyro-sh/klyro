@@ -1,0 +1,14 @@
+/* The page that approves an OAuth client. Classes start authorize-. An address or a name may be hundreds of characters with no place to break. */
+.authorize { max-width: 40rem; overflow-wrap: anywhere; }
+.authorize .k-error-state { margin-top: var(--space-6); }
+/* Two classes: components.css comes later, and its .k-card has no margin. */
+.authorize .authorize-name { margin-top: var(--space-6); }
+.authorize-name > p { margin: 0; }
+.authorize-name > p + p { margin-top: var(--space-2); }
+.authorize-named, .authorize-host { font-size: var(--text-lead); font-weight: var(--weight-strong); }
+.authorize-label { margin: var(--space-6) 0 0; }
+.authorize-host, .authorize-address { margin: var(--space-2) 0 0; }
+.authorize-scopes { margin: var(--space-2) 0 0; padding-left: var(--space-7); }
+.authorize-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-6); }
+.authorize-buttons > p { flex: 1 1 12rem; min-width: 0; margin: 0; }
+.authorize-buttons > .k-button { max-width: 100%; }

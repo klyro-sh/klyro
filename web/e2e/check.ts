@@ -1,6 +1,7 @@
 /**
  * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
- * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
+ * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as is
+ * `/authorize`, the page that approves an OAuth client) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -31,7 +32,18 @@ import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
-import { CLOCK, FIXTURES, OPEN_SESSION, SIGN_IN_FIXTURES, sessionScreen, TAILSCALE_FIXTURES, TAILSCALE_READ_FIXTURES, TAILSCALE_SIGN_IN_FIXTURES } from "./fixtures.ts";
+import {
+  AUTHORIZE_FIXTURES,
+  AUTHORIZE_QUERY,
+  CLOCK,
+  FIXTURES,
+  OPEN_SESSION,
+  SIGN_IN_FIXTURES,
+  sessionScreen,
+  TAILSCALE_FIXTURES,
+  TAILSCALE_READ_FIXTURES,
+  TAILSCALE_SIGN_IN_FIXTURES,
+} from "./fixtures.ts";
 import {
   axeCheck,
   clipped,
@@ -192,6 +204,7 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
+  "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
@@ -213,10 +226,16 @@ export function viewOrigin(view: string): string {
   return view === "/signin-tailscale" || (TAILSCALE_VIEWS as readonly string[]).includes(view) ? TAILSCALE_ORIGIN : ORIGIN;
 }
 
-/** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. */
+/** What a view must show before it is checked and shot: its buttons are off for a moment after they appear. */
+const VIEW_READY: Readonly<Record<string, string>> = {
+  "/authorize": ".authorize-buttons .k-button-primary:enabled",
+};
+
+/** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
+  "/authorize": AUTHORIZE_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -229,11 +248,12 @@ export interface ApiAnswer {
   readonly error?: string;
 }
 
-/** Answers an API request of `view` from its own fixtures, or from the shared ones. The event stream is a 204, but on the sign-in screens, which must not open it. */
+/** Answers an API request of `view` from its own fixtures, or from the shared ones. The event stream is a 204, but on the sign-in screens and the approval page, which must not open it. */
 export function apiAnswer(view: string, method: string, path: string): ApiAnswer {
   const own = Object.hasOwn(VIEW_FIXTURES, view) ? VIEW_FIXTURES[view] : undefined;
-  const signedOut = own === SIGN_IN_FIXTURES || own === TAILSCALE_SIGN_IN_FIXTURES;
-  if (!signedOut && path === "/api/events") return { status: 204 };
+  const noStream = own === SIGN_IN_FIXTURES || own === TAILSCALE_SIGN_IN_FIXTURES || own === AUTHORIZE_FIXTURES;
+  if (!noStream && path === "/api/events") return { status: 204 };
+  if (method === "POST" && own !== undefined && Object.hasOwn(own, `POST ${path}`)) return { status: 200, body: own[`POST ${path}`] };
   if (method !== "GET") return { status: 405, body: { error: "webcheck sends no fixture for this" }, error: `unexpected ${method} ${path}` };
   const fixtures = own ?? FIXTURES;
   if (Object.hasOwn(fixtures, path)) return { status: 200, body: fixtures[path] };
@@ -330,6 +350,8 @@ async function checkPage(
     const label = `${path} ${theme} ${width}`;
     await context.route(`${viewOrigin(path)}/**`, (route) => answer(route, path, label));
     await page.goto(`${viewOrigin(path)}${viewAddress(path)}`, { waitUntil: "networkidle" });
+    const ready = Object.hasOwn(VIEW_READY, path) ? VIEW_READY[path] : undefined;
+    if (ready !== undefined) await page.locator(ready).waitFor();
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
     await toEnd(page, width);
@@ -899,8 +921,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens and the page that approves an OAuth client. `viewAddress` has the address the last three open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {

@@ -46,7 +46,7 @@ function signedWhat(action: SignedAction): string {
 }
 
 /** The only pages of the React app served over Tailscale with `remote.full` off. */
-export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more"]);
+export const REMOTE_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more", "/oauth/authorize"]);
 const ALLOW_TTL_MS = 30_000;
 const REFUSED = "this device is not let in: only the owner's Tailscale login, on an untagged device";
 const MAX_WHOIS = 4;
