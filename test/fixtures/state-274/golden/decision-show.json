@@ -58,7 +58,7 @@
     "version": 1,
     "status": "open",
     "postedAt": "2026-12-10T12:02:00.000Z",
-    "digest": "b3fde587190ff0172d7ad4d9570a48abc388e83d8039e9d5ac242935c99e23c2",
+    "digest": "391e003283e3d02660bcbc3c83776f706a26762408ae74e7f47e1577de33af01",
     "posted": {
       "id": "merge-22-d1a9b12d1e-aaaaaaaaaaaa",
       "track": "zed/app#1",
@@ -102,7 +102,7 @@
       ],
       "recommended": "merge",
       "recommendedBecause": "It is green, approved on its head and has settled; nothing the clerk checks stands in the way.",
-      "meanwhile": "The ticket stays held. A new push withdraws this question and asks again for the new head.",
+      "meanwhile": "The ticket stays held while this head can merge. A new push, a conflict or requested changes withdraws this question and moves the ticket back to review; the clerk asks again when the PR is ready.",
       "askFirst": "merge",
       "important": false
     }

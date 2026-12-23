@@ -142,7 +142,7 @@ describe("the rows of /more", () => {
     await act(async () => void (left = fireEvent.click(main().getByRole("link", { name: /^Shipped/ }))));
     await flush();
     expect([left, location.pathname, history.length]).toEqual([false, "/shipped", before + 1]);
-    expect(main().getByRole("heading", { level: 1 }).textContent).toBe("Shipped");
+    expect(main().getByRole("heading", { level: 1 }).textContent).toBe("Nothing merged in 7 days");
   });
 
   it("holds only Away and Dark theme over Tailscale with remote.full off, and reads nothing for the rows", async () => {

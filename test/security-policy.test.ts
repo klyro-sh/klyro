@@ -8,7 +8,7 @@ import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
-import { buildSecurityPolicy } from "../src/sessions/sandbox.js";
+import { buildSecurityPolicy, ownMcpAddresses } from "../src/sessions/sandbox.js";
 import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
 
 /**
@@ -65,6 +65,25 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
 const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [["Bash(klyro track set *)", "Bash(klyro track name *)"]];
 
+/** Klyro's own MCP addresses, added since that commit to every session's settings, with the default `inbox.port`. */
+const DENIED_MCP = `  "deniedMcpServers": [
+    {
+      "serverUrl": "*://localhost:6767/*"
+    },
+    {
+      "serverUrl": "*://*.ts.net/mcp"
+    }
+  ],
+`;
+
+/** The fixture with DENIED_MCP put in after the key it follows, which every fixture holds once. */
+function withDeniedMcp(fixture: string): string {
+  const line = '  "promptSuggestionEnabled": false,\n';
+  const parts = fixture.split(line);
+  expect(parts, "promptSuggestionEnabled in the fixture").toHaveLength(2);
+  return parts.join(`${line}${DENIED_MCP}`);
+}
+
 const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
 const host = (ok: boolean) => ({ configDir, support: async () => ({ ok, detail: ok ? "ok" : "no sandbox here" }) });
@@ -86,9 +105,9 @@ function putAfter(text: string, after: string, added: string): string {
   return parts.join(`${line}      "${added}",\n`);
 }
 
-/** The fixture with the receipt rule, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture with DENIED_MCP and the receipt rule, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withReceipts(fixture);
+  let text = withDeniedMcp(withReceipts(fixture));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
   if (!fixture.includes('"deny"')) return text;
@@ -151,6 +170,7 @@ describe("Claude Code's rendered settings", () => {
       writable: [],
       autoCompactPercent: null,
       remoteControl: "owner",
+      ownMcpAddresses: ownMcpAddresses(6767),
     });
     matchesBaseCommit("symlink", renderClaudeSettings(policy));
   });
@@ -162,7 +182,7 @@ describe("Claude Code's rendered settings", () => {
 
   it("refuse a policy with an OS sandbox and no deny rules, rather than drop the sandbox", () => {
     const sandbox = { writable: [], allowedHosts: [], outsideCommands: [], failIfUnavailable: true };
-    const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", rules: null, sandbox } as const;
+    const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], rules: null, sandbox } as const;
     expect(() => renderClaudeSettings(policy)).toThrow(/OS sandbox needs its deny rules/);
     expect(renderClaudeSettings({ ...policy, sandbox: null })).not.toHaveProperty("sandbox");
   });

@@ -1,4 +1,4 @@
-import type { DenyRule, SecurityPolicy } from "../types.js";
+import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
 
 /**
  * Claude Code's rendering of Klyro's session security policy
@@ -79,6 +79,14 @@ import type { DenyRule, SecurityPolicy } from "../types.js";
  *   https://code.claude.com/docs/en/settings-reference#promptsuggestionenabled
  *   https://code.claude.com/docs/en/env-vars
  *   https://code.claude.com/docs/en/interactive-mode.md#prompt-suggestions
+ * - `deniedMcpServers` blocks every MCP server that matches an entry, in
+ *   managed settings, user settings or `--settings`, whatever scope the
+ *   server was added in. A `serverUrl` entry matches by address, `*` for any
+ *   text, and one with a `*` in its host matches every port. That `*.ts.net`
+ *   covers a name of several labels and that a path without `*` matches is
+ *   not documented: the owner checked both, with the two entries Klyro
+ *   writes, on Claude Code 2.1.357. A stdio server is not matched.
+ *   https://code.claude.com/docs/en/managed-mcp
  *
  * The sandbox leaves `gh`'s and git-over-HTTPS credentials readable by
  * default, and the macOS Keychain is not covered at all. Klyro denies
@@ -108,17 +116,23 @@ function denyRule(rule: DenyRule): string {
   return `${rule.kind === "read" ? "Read" : "Edit"}(${path})`;
 }
 
+/** A `serverUrl` pattern that matches the address, in any scheme. */
+function mcpServerUrl(address: McpAddress): string {
+  return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
+}
+
 /**
  * The Claude Code settings every session gets, sandbox or not: what its role
- * sets, prompt suggestions off, and `disableAgentView`, which keeps it in its
- * tmux window. A session moved to Claude Code's background daemon works on
- * while Klyro sees it exited, and a second one then starts for the same
- * track or ticket.
+ * sets, prompt suggestions off, Klyro's own MCP addresses blocked, and
+ * `disableAgentView`, which keeps it in its tmux window. A session moved to
+ * Claude Code's background daemon works on while Klyro sees it exited, and a
+ * second one then starts for the same track or ticket.
  */
-function baseSettings({ autoCompactPercent, remoteControl }: SecurityPolicy): Record<string, unknown> {
+function baseSettings({ autoCompactPercent, remoteControl, ownMcpAddresses }: SecurityPolicy): Record<string, unknown> {
   return {
     disableAgentView: true,
     promptSuggestionEnabled: false,
+    deniedMcpServers: ownMcpAddresses.map((address) => ({ serverUrl: mcpServerUrl(address) })),
     env: {
       CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "false",
       ...(autoCompactPercent !== null ? { CLAUDE_AUTOCOMPACT_PCT_OVERRIDE: String(autoCompactPercent) } : {}),
