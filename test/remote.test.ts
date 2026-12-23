@@ -155,6 +155,18 @@ describe("remote server: who gets in", () => {
     expect(failing.whois.length).toBe(2);
   });
 
+  it("refuses /more wherever it refuses /inbox", async () => {
+    const r = await remote();
+    expect((await r.call("/more")).body).toBe("<!doctype html>app");
+    for (const headers of [{ "X-Forwarded-For": undefined }, { "X-Forwarded-For": "192.168.1.4" }, { "Tailscale-User-Login": undefined }, { "Tailscale-User-Login": "someone@else.com" }]) {
+      expect((await r.call("/more", { headers })).status).toBe(403);
+    }
+    expect((await r.call("/more", { headers: { Host: "evil.example:8443" } })).status).toBe(421);
+    for (const node of [{ login: "someone@else.com", tagged: false }, { login: "owner@example.com", tagged: true }]) {
+      expect((await (await remote(node)).call("/more")).status).toBe(403);
+    }
+  });
+
   it("answers only as this machine's ts.net name, to its own https page, with the X-Klyro header", async () => {
     const r = await remote();
     expect((await r.call("/inbox", { headers: { Host: `evil.example:8443` } })).status).toBe(421);

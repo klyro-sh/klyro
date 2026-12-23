@@ -1,5 +1,5 @@
 /**
- * `./zuke webcheck`: opens every view the header links to, `/design` and
+ * `./zuke webcheck`: opens every view the header links to, `/design`, `/more` and
  * the sign-in screen (`/signin`, a name only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
@@ -543,8 +543,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the header does not link to: `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
-export const UNLISTED_VIEWS = ["/design", "/signin"] as const;
+/** Views the header does not link to: `/design`, `/more`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+export const UNLISTED_VIEWS = ["/design", "/more", "/signin"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {

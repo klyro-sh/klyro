@@ -3,24 +3,22 @@ import logoDark from "../../docs/assets/logo-dark.png";
 import logo from "../../docs/assets/logo.png";
 import { movedPage } from "../../src/web/pages";
 import type { DecisionsResponse } from "../../src/web/shared";
-import type { AwayView } from "../../src/web/shared-actions";
-import { ActionHost, useActions } from "./action-dialog";
+import { ActionHost } from "./action-dialog";
 import { api } from "./api";
+import { type Away, useAway } from "./away";
 import { ErrorState, LoadingState } from "./components";
 import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
 import { liveState, onLiveState } from "./live";
 import { appliedTheme, onThemeChange } from "./theme";
-import { usePoll } from "./usePoll";
 import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
-import { Health } from "./views/Health";
-import { Improve } from "./views/Improve";
 import { Memory } from "./views/Memory";
+import { More } from "./views/More";
 import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
 import { SignIn } from "./views/SignIn";
-import { Updates } from "./views/Updates";
+import { System, type SystemTab } from "./views/System";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
 export const VIEWS = [
@@ -37,14 +35,16 @@ export const VIEWS = [
 /** The page an address with no view of its own opens, and the logo's link. */
 const HOME = "/inbox";
 
-/** What the Tailscale page shows with `remote.full` off: only the inbox and the session list are served. */
+/** What the Tailscale page's header links to with `remote.full` off: only the inbox, the session list and MORE are served. */
 export const REMOTE_VIEWS = [
   { path: "/inbox", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
 ] as const;
 /** A view the address reaches that the header does not link to: the design tokens reference. */
 const DESIGN = { path: "/design", label: "Design" } as const;
-type ViewPath = (typeof VIEWS)[number]["path"] | (typeof REMOTE_VIEWS)[number]["path"] | typeof DESIGN.path;
+/** The page for what a phone's bar has no room for, served everywhere; the header does not link to it. */
+const MORE = { path: "/more", label: "More" } as const;
+type ViewPath = (typeof VIEWS)[number]["path"] | (typeof REMOTE_VIEWS)[number]["path"] | typeof DESIGN.path | typeof MORE.path;
 
 /** The page is remote when it is not reached as this machine's loopback. */
 export function isRemote(hostname: string): boolean {
@@ -57,12 +57,13 @@ const here = () => location.pathname + location.search;
 /**
  * The view an address (a path and its query) shows. It goes through `movedPage` first: an old address that an earlier
  * version of the app left in the browser's history comes back without a request, so no server redirects it.
- * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on.
+ * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on; REMOTE_VIEWS and MORE always do.
  */
 export function viewFor(address: string, remote = false, full = false): ViewPath {
   const [typedPath, typedQuery] = splitQuery(address);
   const [path, query] = splitQuery(movedPage(typedPath, typedQuery) ?? address);
   const page = path === "/system" ? systemView(query) : path;
+  if (page === MORE.path) return MORE.path;
   if (page === DESIGN.path && (!remote || full)) return DESIGN.path;
   const views: ReadonlyArray<{ path: ViewPath }> = remote && !full ? REMOTE_VIEWS : VIEWS;
   return views.find((v) => v.path === page)?.path ?? HOME;
@@ -77,6 +78,31 @@ function splitQuery(address: string): [path: string, query: string] {
 function systemView(query: string): ViewPath {
   const wanted = `/system?tab=${new URLSearchParams(query).get("tab") ?? ""}`;
   return VIEWS.find((v) => v.path === wanted)?.path ?? "/system?tab=health";
+}
+
+/** The tab of the System page a view is, or undefined for a view of another page. */
+function systemTab(path: ViewPath): SystemTab | undefined {
+  switch (path) {
+    case "/system?tab=health":
+      return "health";
+    case "/system?tab=updates":
+      return "updates";
+    case "/system?tab=improve":
+      return "improve";
+    default:
+      return undefined;
+  }
+}
+
+/** The whole address, to compare with a link's: /system with no `tab`, or an unknown one, reads as its Health tab. */
+function fullAddress(): string {
+  let query = location.search;
+  if (location.pathname === "/system") {
+    const params = new URLSearchParams(query);
+    if (systemView(query) !== `/system?tab=${params.get("tab")}`) params.set("tab", "health");
+    query = `?${params}`;
+  }
+  return location.pathname + query + location.hash;
 }
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
@@ -104,6 +130,7 @@ function Page({ remote }: { remote: boolean }) {
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
   const [address, setAddress] = useState(here);
   const path = viewFor(address, remote, full);
+  const tab = systemTab(path);
 
   useEffect(() => {
     if (!remote) return;
@@ -128,18 +155,26 @@ function Page({ remote }: { remote: boolean }) {
   }, []);
 
   useEffect(() => {
-    const label = path === DESIGN.path ? DESIGN.label : (views.find((v) => v.path === path)?.label ?? "");
+    const label = [...views, DESIGN, MORE].find((v) => v.path === path)?.label ?? "";
     document.title = `${settled && !shows ? "Sign in" : label} · Klyro`;
   }, [path, views, settled, shows]);
 
+  const openPlace = (to: ViewPath) => {
+    history.pushState(null, "", to);
+    setAddress(to);
+  };
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
     // Only /sessions is served with the policy its terminal needs, on a page load: load it, and leave it, as a page.
     // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
     if ((!remote || full) && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
-    if (to !== path) history.pushState(null, "", to);
-    setAddress(to);
+    if (to !== path) return openPlace(to);
+    // The place that is open: back to its own address, which a view that follows the address hears as a popstate, or to its top.
+    if (fullAddress() !== to) {
+      history.pushState(null, "", to);
+      dispatchEvent(new PopStateEvent("popstate"));
+    } else scrollTo(0, 0);
   };
 
   const brand = (
@@ -187,12 +222,11 @@ function Page({ remote }: { remote: boolean }) {
           {known && path === "/inbox" && <Decisions />}
           {known && path === "/shipped" && <Shipped />}
           {known && path === "/settings" && <Settings />}
-          {known && path === "/system?tab=updates" && <Updates />}
           {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
-          {known && path === "/system?tab=health" && <Health />}
-          {known && path === "/system?tab=improve" && <Improve />}
+          {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
           {known && path === "/memory" && <Memory />}
           {known && path === "/design" && <Design />}
+          {known && path === "/more" && <More go={go} />}
         </main>
       </div>
     </ActionHost>
@@ -221,40 +255,16 @@ function LiveIndicator() {
 
 /** Away mode in the header: on or off, why, the away hours, and a button to switch the owner's flag. */
 function AwayChip() {
-  const { ask } = useActions();
-  // Away mode also turns on by the clock, which no stream event reports: keep polling.
-  const polled = usePoll(() => api<AwayView>("/api/away"), 60_000, { on: ["away", "config"], always: true });
-  const view = polled.data;
-  // A server without the away routes shows no chip.
-  if (view === undefined) return null;
-  const hours = view.hours !== null ? `away hours ${view.hours.start}–${view.hours.end} ${view.timeZone}` : "no away hours";
-  const state = !view.away ? "Away off" : view.why === "hours" ? "Away (away hours)" : "Away on";
-  const on = !(view.away && view.why === "flag");
-  // Away already, by the clock: the owner's flag keeps it on once the hours end.
-  const keep = view.away && view.why === "hours";
-  const label = keep ? "Keep on" : on ? "Turn on" : "Turn off";
+  const away = useAway();
+  if (away === undefined) return null;
   return (
-    <span className={`away-chip${view.away ? " away-on" : ""}`}>
-      <span title={hours}>{state}</span>
-      <span className="sr-only">{hours}</span>
-      <button
-        type="button"
-        className="secondary small-button"
-        onClick={() =>
-          ask({
-            title: keep ? "Keep away mode on after the away hours?" : on ? "Turn away mode on?" : "Turn away mode off?",
-            text: keep
-              ? "It is on now because of your away hours. This keeps it on after they end, until you type in a session or turn it off."
-              : on
-                ? "Sessions stop asking in chat and post to the decision inbox instead, until you type in a session or turn it off."
-                : "Inside your away hours it still turns on after 30 minutes without a prompt from you.",
-            build: () => ({ kind: "away", on }),
-            runLabel: label,
-          })
-        }
-      >
-        {label}
+    <span className={`away-chip${away.state === "off" ? "" : " away-on"}`}>
+      <span title={away.hours}>{AWAY_CHIP[away.state]}</span>
+      <span className="sr-only">{away.hours}</span>
+      <button type="button" className="secondary small-button" onClick={away.press}>
+        {away.label}
       </button>
     </span>
   );
 }
+const AWAY_CHIP: Record<Away["state"], string> = { off: "Away off", on: "Away on", hours: "Away (away hours)" };

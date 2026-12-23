@@ -43,7 +43,7 @@ function raw(port: number, path: string, headers: Record<string, string>): Promi
 describe("inbox server", () => {
   it("serves the web app as localhost only, with a strict CSP", async () => {
     const { server, origin } = await serve();
-    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
+    for (const path of ["/inbox", "/board", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
       const page = await fetch(`${origin}${path}`);
       expect(page.status).toBe(200);
       expect(await page.text()).toContain("/assets/app-1a2b.js");
@@ -64,7 +64,7 @@ describe("inbox server", () => {
       location: `http://localhost:${server.port}/inbox`,
     });
     // DNS rebinding: another name pointed at this machine.
-    expect((await raw(server.port, "/inbox", { Host: `evil.example:${server.port}` })).status).toBe(421);
+    for (const path of ["/inbox", "/more"]) expect((await raw(server.port, path, { Host: `evil.example:${server.port}` })).status).toBe(421);
   });
 
   it("sends each old address to its new one, with its query", async () => {

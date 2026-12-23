@@ -276,7 +276,7 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/design"]) {
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/memory", "/settings", "/design"]) {
       const page = await r.call(path);
       expect([page.status, page.location], path).toEqual([404, undefined]);
     }
@@ -343,9 +343,9 @@ describe("the page's full-mode signal", () => {
 });
 
 describe("old addresses over Tailscale", () => {
-  it("lead only to Decisions with remote.full off, which serves Decisions and Sessions alone", async () => {
+  it("lead only to Decisions with remote.full off, which serves Decisions, Sessions and More alone", async () => {
     const r = await serve();
-    for (const path of ["/inbox", "/sessions"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
+    for (const path of ["/inbox", "/sessions", "/more"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
     for (const [from, to] of [["/", "/inbox"], ["/decisions?id=x", "/inbox?id=x"]] as const) {
       const page = await r.call(from);
       expect([page.status, page.location], from).toEqual([302, to]);
@@ -381,6 +381,8 @@ describe("old addresses over Tailscale", () => {
       const page = await r.call("/inbox", { headers });
       expect([403, 421]).toContain(old.status);
       expect([old.status, old.body, old.location]).toEqual([page.status, page.body, undefined]);
+      const more = await r.call("/more", { headers });
+      expect([more.status, more.body]).toEqual([page.status, page.body]);
     }
   });
 });
@@ -388,7 +390,7 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }
