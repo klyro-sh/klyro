@@ -26,8 +26,8 @@ import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
-import { keptTicketTitles, namedTracks } from "../tracks/names.js";
-import type { TrackService, TrackView } from "../tracks/service.js";
+import { namedTracks } from "../tracks/names.js";
+import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
   activityText,
   duration,
@@ -465,14 +465,14 @@ export class WebViews {
     return Promise.all(
       rows.map(async (row) => {
         if (row.role !== "worker" || row.track === undefined) return row;
-        const track = trackKey(row.track);
-        const ticket = trackKey(row.ref);
+        const track = refKey(row.track);
+        const ticket = refKey(row.ref);
         if (track === undefined || ticket === undefined) return row;
-        let title = this.boardTitle(track, ticket);
+        let title = titleText(this.boardTitle(track, ticket));
         if (title === undefined && this.deps.cache !== undefined) {
           const titles = cached.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(row.track));
           cached.set(track, titles);
-          title = (await titles).get(ticket);
+          title = titleText((await titles).get(ticket));
         }
         return title === undefined ? row : { ...row, title };
       }),
@@ -484,7 +484,7 @@ export class WebViews {
     if (board === undefined) return undefined;
     for (const status of TICKET_STATUSES) {
       const card = board.columns[status].find((c) => c.ref.toLowerCase() === ticket);
-      if (card !== undefined) return titleText(card.title);
+      if (card !== undefined) return card.title;
     }
     return undefined;
   }
@@ -1022,10 +1022,10 @@ function titleText(title: unknown): string | undefined {
   return typeof title === "string" && title.trim() !== "" ? title : undefined;
 }
 
-/** The track ref in canonical lowercase form, or undefined when it does not parse. */
-function trackKey(track: string): string | undefined {
+/** A track's or ticket's ref in canonical lowercase form, or undefined when it does not parse. */
+function refKey(ref: string): string | undefined {
   try {
-    return formatTicketRef(parseTicketRef(track)).toLowerCase();
+    return formatTicketRef(parseTicketRef(ref)).toLowerCase();
   } catch {
     return undefined;
   }
@@ -1038,7 +1038,7 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
   return [
     row.track === undefined ? { kind: "track", label: "Track", missing: "no track recorded" } : refLink("track", row.track, "Track"),
     refLink("ticket", row.ref, "Ticket"),
-    managerLink(row.track === undefined ? undefined : trackKey(row.track), rows),
+    managerLink(row.track === undefined ? undefined : refKey(row.track), rows),
     pullLink(row.ref, pulls, "no PR known to Klyro"),
   ];
 }
@@ -1050,7 +1050,7 @@ function liveWorker(ref: string, rows: readonly SessionRow[]): SessionRow | unde
 
 /** The manager-session entry of a track (its lowercase key): its live manager's session, or why there is none. */
 function managerLink(key: string | undefined, rows: readonly SessionRow[]): RelatedLink {
-  const row = key === undefined ? undefined : rows.find((r) => r.role === "manager" && isLive(r) && trackKey(r.ref) === key);
+  const row = key === undefined ? undefined : rows.find((r) => r.role === "manager" && isLive(r) && refKey(r.ref) === key);
   return row !== undefined
     ? sessionLink("manager-session", row)
     : { kind: "manager-session", label: "Manager session", missing: "no manager running" };

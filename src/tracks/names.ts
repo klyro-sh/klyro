@@ -1,7 +1,5 @@
-import { z } from "zod";
 import type { TrackJson } from "../github/ref-json.js";
-import { ticketFromParts } from "../github/refs.js";
-import { formatTicketRef, type TicketRef } from "../refs.js";
+import { formatTicketRef } from "../refs.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { derivedTrackName } from "./name.js";
 import type { TrackEntry, TrackRegistry } from "./registry.js";
@@ -29,27 +27,4 @@ export async function namedTracks(registry: Pick<TrackRegistry, "list">, cache: 
       return { entry, name: derivedTrackName(typeof title === "string" ? title : undefined, formatTicketRef(entry.ref)), set: false };
     }),
   );
-}
-
-/** What of a kept track the titles need. The cache reads its file with only a cast, so each ticket is checked on its own. */
-const keptTickets = z.object({ tickets: z.array(z.unknown()) });
-const keptTicket = z.object({
-  ref: z.object({ owner: z.string().min(1), repo: z.string().min(1), number: z.int().positive() }),
-  title: z.string().refine((title) => title.trim() !== ""),
-});
-
-/**
- * The titles of a track's tickets, by lowercase ref, from the last read the
- * track cache keeps, so it calls no GitHub. A ticket that does not parse costs
- * only its own title, and a cache that cannot be read costs the titles, never
- * the caller's answer.
- */
-export async function keptTicketTitles(cache: Pick<ReadCache, "peek">, track: TicketRef): Promise<ReadonlyMap<string, string>> {
-  const titles = new Map<string, string>();
-  const kept = keptTickets.safeParse(await cache.peek<unknown>(trackKey(track)).catch(() => undefined));
-  for (const value of kept.success ? kept.data.tickets : []) {
-    const ticket = keptTicket.safeParse(value);
-    if (ticket.success) titles.set(formatTicketRef(ticketFromParts(ticket.data.ref)).toLowerCase(), ticket.data.title);
-  }
-  return titles;
 }

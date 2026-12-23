@@ -7,7 +7,7 @@ import { isTicketStatus, STATUSES } from "../tickets/status.js";
 import type { ReadCache, ReadResult } from "../tracker/tracker.js";
 import type { Track } from "../tickets/model.js";
 import { formatTicketRef, ticketRepo, ticketIdentity, type TicketRef } from "../refs.js";
-import { trackFromJson, type TrackJson, trackToJson } from "../github/ref-json.js";
+import { ticketTitlesFromJson, trackFromJson, type TrackJson, trackToJson } from "../github/ref-json.js";
 import { parseRepo } from "../github/refs.js";
 import type { TicketStatus } from "../tickets/status.js";
 import type { RemoveOptions, TrackEntry, TrackRegistry } from "./registry.js";
@@ -320,6 +320,15 @@ export type BriefReview = "current" | "stale" | "missing" | "untrusted";
 /** The cache key a track is kept under. */
 export function trackKey(ref: TicketRef): string {
   return `track:${ticketIdentity(ref)}`;
+}
+
+/**
+ * The titles of a track's tickets, by lowercase ref, from the last read the
+ * cache keeps, so it calls no tracker. A cache that cannot be read costs the
+ * titles, never the caller's answer.
+ */
+export async function keptTicketTitles(cache: Pick<ReadCache, "peek">, track: TicketRef): Promise<ReadonlyMap<string, string>> {
+  return ticketTitlesFromJson(await cache.peek<unknown>(trackKey(track)).catch(() => undefined));
 }
 
 /** What a ticket's body says as a brief, and whether the owner wrote it. */

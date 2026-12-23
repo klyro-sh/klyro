@@ -30,6 +30,7 @@ import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
+import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
 import { CLOCK, FIXTURES, OPEN_SESSION, SIGN_IN_FIXTURES, sessionScreen, TAILSCALE_FIXTURES, TAILSCALE_READ_FIXTURES, TAILSCALE_SIGN_IN_FIXTURES } from "./fixtures.ts";
 import {
   axeCheck,
@@ -704,8 +705,6 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
-/** The fewest columns the page may give a session's window. */
-const MIN_COLS = 80;
 
 /**
  * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not

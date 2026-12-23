@@ -9,6 +9,7 @@ import { api } from "../../api";
 import { Button } from "../../components";
 import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
+import { MIN_COLS } from "./min-cols";
 import { backoff, chunks, forwardable, openLink, PHONE_QUERY, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
 type Link =
@@ -21,12 +22,6 @@ type Link =
 function drawn(screen: string): string {
   return `\x1b[H\x1b[2J${screen.replace(/\n$/, "").replace(/\r?\n/g, "\r\n")}`;
 }
-
-/**
- * The fewest columns a session's window is ever given. A narrower one would be resized for every viewer, to a width
- * its program cannot draw well; terminal.css keeps the terminal this wide, and it scrolls sideways in its own box.
- */
-const MIN_COLS = 80;
 
 /**
  * One session's terminal. On the localhost page it streams the session over
