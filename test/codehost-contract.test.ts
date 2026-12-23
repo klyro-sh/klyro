@@ -262,6 +262,21 @@ function onFailure(kind: "lost" | "refused", instead: (call: () => Promise<unkno
   };
 }
 
+/** A GitHubCodeHost that notes in `called` each method called on it from outside. */
+function recording(called: Set<string>): MakeHost {
+  return (client) =>
+    new Proxy<CodeHost>(new GitHubCodeHost(client), {
+      get(target, name) {
+        const value: unknown = Reflect.get(target, name, target);
+        if (typeof value !== "function") return value;
+        return (...args: unknown[]): unknown => {
+          called.add(String(name));
+          return Reflect.apply(value, target, args);
+        };
+      },
+    });
+}
+
 /** One broken host, and the case it fails. */
 interface Mutation {
   readonly broken: string;
@@ -396,22 +411,21 @@ describe("with the network off", () => {
     }
   });
 
-  it("docs/providers.md and the suite's top comment list exactly the methods no case uses", () => {
+  it("docs/providers.md and the suite's top comment list exactly the methods no case calls", async () => {
     const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
     const body = /^export interface CodeHost \{\n(.*?)^\}/ms.exec(read("src/codehost/codehost.ts"))?.[1] ?? "";
     const methods = [...body.matchAll(/^ {2}(\w+)\??\(/gm)].map((m) => m[1] ?? "");
     expect(methods).toEqual(expect.arrayContaining(["owner", "merge", "ciJobs", "resolveThreadOnce"]));
 
-    const suite = read("test/codehost-contract.ts");
-    const code = suite.replace(/\/\*.*?\*\//gs, "").replace(/^\s*\/\/.*$/gm, "");
-    const used = new Set(code.match(/\w+/g));
-    const unused = methods.filter((name) => !used.has(name)).sort();
+    const called = new Set<string>();
+    for (const c of CODEHOST_CASES) await c.run(githubWorld(recording(called)));
+    const uncalled = methods.filter((name) => !called.has(name)).sort();
     const listed = (text: string) => {
       const sentence = /It does not cover (.*?) yet\./.exec(text.replace(/\n \* ?|\n/g, " "))?.[1] ?? "";
       return [...sentence.matchAll(/`(\w+)`/g)].map((m) => m[1] ?? "").sort();
     };
-    expect(listed(read("docs/providers.md"))).toEqual(unused);
-    expect(listed(suite)).toEqual(unused);
+    expect(listed(read("docs/providers.md"))).toEqual(uncalled);
+    expect(listed(read("test/codehost-contract.ts"))).toEqual(uncalled);
   });
 
   it("docs/providers.md names only files that exist", () => {
