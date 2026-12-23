@@ -568,7 +568,7 @@ function line(f: Failure): string {
 /** The rules of `navigation` the self-test page must break at each width: the sidebar's, then the bar's. */
 const NAVIGATION_RULES: ReadonlyArray<readonly [number, readonly string[]]> = [
   [1280, ["header-width", "header-left", "header-height", "link-lines", "more-hidden"]],
-  [360, ["header-bottom", "link-count", "link-row", "link-lines", "view-above"]],
+  [360, ["header-bottom", "focus-room", "link-count", "link-row", "link-lines", "view-above"]],
 ];
 
 /** What the self-test page must report: each check, and the element it must name (any for console). */

@@ -209,6 +209,9 @@ export function navigationProblems(): Problem[] {
   }
 
   if (off(box.bottom, innerHeight)) add("header", "header-bottom", `bottom edge at ${box.bottom}px, in a window of ${innerHeight}px`);
+  // What the page keeps free at its bottom for a control that takes the focus; "auto" keeps nothing.
+  const room = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  if (room < box.height) add("html", "focus-room", `scroll-padding-bottom is ${room}px, less than the header's ${box.height}px`);
   if (links.length !== 4) add("nav", "link-count", `${links.length} links show, not 4`);
   const tops = new Set(links.map(({ r }) => Math.round(r.top)));
   if (tops.size > 1) add("nav", "link-row", `links in ${tops.size} rows`);

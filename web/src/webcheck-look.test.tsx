@@ -150,10 +150,14 @@ describe("navigationProblems", () => {
 
   it("passes a bar at the window's bottom below the view, and names each rule one breaks", () => {
     at(360);
+    document.documentElement.style.scrollPaddingBottom = "62px";
     page("0,838,360,62", [...ROW, { box: HIDDEN }], 800);
     expect(broken()).toEqual([]);
+    document.documentElement.style.scrollPaddingBottom = "61px";
+    expect(broken()).toEqual(["focus-room"]);
+    document.documentElement.style.scrollPaddingBottom = "";
     page("0,0,64,60", [{ box: "0,0,64,40", lines: 2 }, { box: "0,40,64,20" }], 800);
-    expect(broken()).toEqual(["link-lines", "header-bottom", "link-count", "link-row", "view-above"]);
+    expect(broken()).toEqual(["link-lines", "header-bottom", "focus-room", "link-count", "link-row", "view-above"]);
   });
 
   it("fails a page with no header", () => {
