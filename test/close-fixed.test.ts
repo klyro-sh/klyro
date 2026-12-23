@@ -35,10 +35,10 @@ function world(over: { ticket?: object; tracks?: string[]; author?: string; sess
 }
 
 describe("klyro ticket close", () => {
-  it("moves the ticket to done before it comments and closes", async () => {
+  it("moves the ticket to done, closes it, then comments", async () => {
     const w = world({ change: "closed", decision: "o/r#3", session: { role: "worker", ref: "o/r#3" } });
     await w.run();
-    expect(w.writes).toEqual(["done from new,ready", "comment", "close", "O/R#1 ticket-closed: closed as already fixed by m1: Fixed by #1; read src/a.ts."]);
+    expect(w.writes).toEqual(["done from new,ready", "close", "comment", "O/R#1 ticket-closed: closed as already fixed by m1: Fixed by #1; read src/a.ts."]);
   });
 
   const refused: Array<[string, Parameters<typeof world>[0], RegExp]> = [
@@ -75,20 +75,25 @@ describe("klyro ticket close", () => {
     expect(writes.at(-1)).toBe("o/r#8 ticket-closed: closed as already fixed by the owner: Gone.");
   });
 
-  it("puts the status back when the comment or the close fails, and refuses an empty note", async () => {
-    for (const failOn of ["comment", "close"] as const) {
-      const w = world({ failOn });
-      await expect(w.run()).rejects.toThrow(`${failOn} failed`);
-      expect(w.writes.at(-1)).toBe("ready");
-    }
+  it("puts the status back and posts no comment when the close fails, and refuses an empty note", async () => {
+    const w = world({ failOn: "close" });
+    await expect(w.run()).rejects.toThrow("close failed");
+    await expect(w.run()).rejects.toThrow("close failed");
+    expect(w.writes).toEqual(["done from new,ready", "ready", "done from new,ready", "ready"]);
     await expect(closeFixed(REF, " \n", world().deps)).rejects.toThrow(/note is empty/);
+  });
+
+  it("keeps the ticket closed and shows it to the owner when only the comment fails", async () => {
+    const w = world({ failOn: "comment" });
+    await expect(w.run()).rejects.toThrow(/o\/r#2 is closed, but its closing comment was not posted \(comment failed\)\. Do not close it again/i);
+    expect(w.writes).toEqual(["done from new,ready", "close", expect.stringContaining("O/R#1 ticket-closed")]);
   });
 
   it("says so when the ticket is closed but the owner's event was not written", async () => {
     const w = world();
     const events = { append: async () => Promise.reject(new Error("disk full")) } as unknown as CloseFixedDeps["events"];
-    await expect(closeFixed(REF, "x", { ...w.deps, events })).rejects.toThrow(/is closed, but the event .* disk full/);
-    expect(w.writes).toEqual(["done from new,ready", "comment", "close"]);
+    await expect(closeFixed(REF, "x", { ...w.deps, events })).rejects.toThrow(/is closed, but the event .* was not written \(disk full\)/);
+    expect(w.writes).toEqual(["done from new,ready", "close", "comment"]);
   });
 
   it("closes the issue on GitHub with the file as its comment", async () => {

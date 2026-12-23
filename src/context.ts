@@ -31,6 +31,7 @@ import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
+import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
 import { trackRegistry, tracksFile } from "./tracks/registry.js";
 import type { TicketRef } from "./refs.js";
@@ -342,7 +343,7 @@ export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise
     sessions: sessionRegistry(deps.paths),
     events: eventBus(deps),
     // A session with no name is still a session: it matches no record and is refused, never taken for the owner.
-    ...(deps.env.KLYRO_SESSION !== undefined || deps.env.KLYRO_ROLE !== undefined ? { session: deps.env.KLYRO_SESSION ?? "" } : {}),
+    ...(inSession(deps.env) ? { session: deps.env.KLYRO_SESSION ?? "" } : {}),
   };
 }
 

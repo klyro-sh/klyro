@@ -32,10 +32,12 @@ const MAX_REASON = 300;
  * read GitHub text to get there, so code holds the limits: an open ticket in
  * a repo that has a track here, opened by the owner, `new` or `ready`, with
  * no session, open change or open decision. A manager closes only a ticket of
- * its own track, or one on no track here in its track's repo. That the problem is gone is the
- * caller's own check. The status moves first, only from `new` or `ready`, so
- * the runner cannot claim the ticket meanwhile; it goes back when the comment
- * or the close fails. Each close is a `ticket-closed` event with its reason,
+ * its own track, or one on no track here in its track's repo. That the
+ * problem is gone is the caller's own check. The status moves first, only
+ * from `new` or `ready`, so the runner cannot claim the ticket meanwhile; it
+ * goes back when the close fails. The comment comes after the close, so a
+ * ticket that stays open never says it is fixed, and a retry posts nothing
+ * twice. Each close is a `ticket-closed` event with its reason,
  * which the Shipped view shows the owner, so a wrong one is noticed.
  */
 export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedDeps): Promise<void> {
@@ -79,19 +81,22 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
 
   await deps.tracker.setStatus(ref, "done", { from: UNSTARTED });
   try {
-    await deps.tracker.comment(ref, note);
     await deps.tracker.closeTicket(ref);
   } catch (error) {
     await deps.tracker.setStatus(ref, ticket.status).catch(() => {});
     throw error;
   }
+  // Closed from here on: a step that fails is reported, and the other still runs.
+  const missed: string[] = [];
+  await deps.tracker.comment(ref, note).catch((error: unknown) => void missed.push(`its closing comment was not posted (${(error as Error).message})`));
   const reason = note.trim().replace(/\s+/g, " ");
   try {
     const detail = `closed as already fixed by ${deps.session ?? "the owner"}: ${reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}…` : reason}`;
     await deps.events.append(track.ref, [{ type: "ticket-closed", ticket: name, ...(deps.session !== undefined ? { session: deps.session } : {}), detail }]);
   } catch (error) {
-    throw new Error(`${name} is closed, but the event that shows it to the owner was not written: ${(error as Error).message}. Tell the owner in a decision.`, { cause: error });
+    missed.push(`the event that shows it to the owner was not written (${(error as Error).message})`);
   }
+  if (missed.length > 0) throw new Error(`${name} is closed, but ${missed.join(", and ")}. Do not close it again; tell the owner in a decision.`);
 }
 
 /** Whether a kept ref text names the ticket; one that cannot be read names none. */
