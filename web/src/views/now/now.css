@@ -10,6 +10,7 @@
 
 .now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
 .now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
+.now-board-head > .k-badge { margin-left: 0; }
 .now-board-head > a { min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
 .now-manager { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-left: auto; }
 .now-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: var(--space-4); }
@@ -22,6 +23,7 @@
 .now-ticket-link { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
 .now-ticket-ref { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
 .now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-top: var(--space-2); }
+.now-ticket-flags > .k-badge { margin-left: 0; }
 .now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
 .now-ticket-related, .now-need-related { flex: 1 1 100%; }
 

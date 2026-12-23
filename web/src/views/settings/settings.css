@@ -7,8 +7,6 @@
 .setting-row:focus-within { outline: var(--space-1) solid var(--accent); outline-offset: var(--space-1); }
 .setting-help { margin: 0; color: var(--muted); font-size: var(--text-sm); }
 .setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); }
-/* Badges are plain words: two in a row, such as "changed" and "looser than default", need a gap that keeps them apart. */
-.setting-meta .k-badge + .k-badge { margin-left: var(--space-3); }
 .setting-away { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5); }
 .setting-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; margin: var(--space-4) 0; }
 .setting-prompt { display: grid; gap: var(--space-3); margin-top: var(--space-4); }

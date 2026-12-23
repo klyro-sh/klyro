@@ -500,6 +500,25 @@ describe("the components", async () => {
     }
   });
 
+  it("keep badges side by side apart, and only a row with a wide enough gap of its own turns that off", async () => {
+    expect(declsFor(css, ":where(.k-badge) + .k-badge")["margin-left"]).toBe("var(--space-4)");
+    const off: string[] = [];
+    for (const file of await filesUnder(WEB_SRC, ".css")) {
+      const text = (await readFile(file, "utf8")).replace(/\/\*[\s\S]*?\*\//g, "");
+      for (const [, selector = "", body = ""] of text.matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+        if (!/\.k-badge(?![\w-])[^,]*$/.test(selector.trim()) || !/margin/.test(body) || selector.includes(":where(.k-badge)")) continue;
+        const row = selector.trim().replace(/ > \.k-badge$/, "");
+        expect(body.trim(), selector).toBe("margin-left: 0;");
+        const decls = declsFor(text, row);
+        expect(decls.display, row).toBe("flex");
+        // The last value of gap is the one between neighbours on a line.
+        expect(["var(--space-4)", "var(--space-5)"], row).toContain((decls.gap ?? "").split(" ").at(-1));
+        off.push(row);
+      }
+    }
+    expect(off.sort()).toEqual([".decision-badges", ".now-board-head", ".now-ticket-flags"]);
+  });
+
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {
     expect(missingDemoTwins(css)).toEqual([]);
     const sample = [
