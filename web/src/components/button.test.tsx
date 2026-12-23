@@ -25,6 +25,8 @@ describe("Button", () => {
         <Button variant="primary">Primary</Button>
         <Button variant="secondary">Secondary</Button>
         <Button variant="danger">Danger</Button>
+        <Button variant="text">Text</Button>
+        <Button variant="text-danger">Text danger</Button>
       </>,
     );
     const cls = (name: string) => screen.getByRole("button", { name }).className.split(" ");
@@ -32,6 +34,8 @@ describe("Button", () => {
     expect(cls("Primary")).toEqual(["k-button", "k-button-primary"]);
     expect(cls("Secondary")).toEqual(["k-button", "k-button-secondary"]);
     expect(cls("Danger")).toEqual(["k-button", "k-button-danger"]);
+    expect(cls("Text")).toEqual(["k-button", "k-button-text"]);
+    expect(cls("Text danger")).toEqual(["k-button", "k-button-text-danger"]);
   });
 
   it("adds k-button-sm for size sm, and the caller's className last", () => {

@@ -326,7 +326,7 @@ const HEIGHT_BEFORE = {
 const HEIGHT_SLACK = 2;
 
 /**
- * What is wrong with the heights of a page's controls: a button or field under `token`, the page's
+ * What is wrong with the heights of a page's controls: a button, field or link row under `token`, the page's
  * own --control-height, or another control off its height. test/design.test.ts pins the token.
  */
 export function sizeProblems(controls: readonly ControlHeight[], token: string): Problem[] {
@@ -334,7 +334,7 @@ export function sizeProblems(controls: readonly ControlHeight[], token: string):
   if (!(least > 0)) return [{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }];
   const out: Problem[] = [];
   for (const { kind, selector, height } of controls) {
-    if (kind === "button" || kind === "field") {
+    if (kind === "button" || kind === "field" || kind === "link-row") {
       if (height < least) out.push({ selector, detail: `${kind} is ${height}px high, under ${least}px` });
     } else if (Math.abs(height - HEIGHT_BEFORE[kind]) > HEIGHT_SLACK) {
       out.push({ selector, detail: `${kind} is ${height}px high, more than ${HEIGHT_SLACK}px off ${HEIGHT_BEFORE[kind]}px` });
@@ -367,7 +367,7 @@ interface LookCheck {
 }
 
 /** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
-const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio"];
+const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "link-row"];
 
 /**
  * The look docs/design.md sets, where only a browser can tell: the font loads under each page

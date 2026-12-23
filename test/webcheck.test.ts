@@ -100,6 +100,11 @@ describe("webcheck's control heights", () => {
     expect(check.sizeProblems(controls, "46px").map((p) => p.detail)).toEqual(["button is 40px high, under 46px", "field is 39.9px high, under 46px"]);
   });
 
+  it("holds a link row to --control-height, as a button is", () => {
+    expect(check.sizeProblems([control("link-row", 40)], "40px")).toEqual([]);
+    expect(check.sizeProblems([control("link-row", 40)], "46px")).toEqual([{ selector: ".link-row", detail: "link-row is 40px high, under 46px" }]);
+  });
+
   it("fails a page whose --control-height is missing or no height in px", () => {
     for (const token of ["", "0px", "2.5rem", "40"]) {
       expect(check.sizeProblems([control("button", 40)], token)).toEqual([{ selector: ":root", detail: `--control-height is "${token}", not a height in px` }]);
