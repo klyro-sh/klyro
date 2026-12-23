@@ -387,7 +387,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask" });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [], messagePeople: "ask", breakingChanges: "ask", folderTrust: [] });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -414,6 +414,19 @@ describe("gates", () => {
     for (const bad of ["/etc", "../x", "o/r:/etc", "o/r:"]) expect(() => setConfigValue({}, "gates.sensitiveExcept", JSON.stringify([bad])), bad).toThrow(ConfigError);
     expect(gateLooser("sensitiveExcept", [])).toBe(false);
     expect(gateLooser("sensitiveExcept", ["build.ts"])).toBe(true);
+  });
+
+  it("take repositories in lower case as folderTrust, each once and at most 100, and any entry is looser", () => {
+    expect(setConfigValue({}, "gates.folderTrust", '["klyro-sh/klyro"]')).toEqual({ gates: { folderTrust: ["klyro-sh/klyro"] } });
+    const names = (n: number) => Array.from({ length: n }, (_, i) => `o/r${i}`);
+    expect(parseConfig({ gates: { folderTrust: names(100) } }).gates.folderTrust).toHaveLength(100);
+    for (const bad of [["Klyro-sh/klyro"], ["klyro"], ["a/.."], ["a/b", "a/b"], names(101)]) {
+      expect(() => setConfigValue({}, "gates.folderTrust", JSON.stringify(bad)), JSON.stringify(bad).slice(0, 40)).toThrow(ConfigError);
+    }
+    expect(() => parseConfig({ gates: { folderTrust: ["Klyro-sh/klyro"] } })).toThrow("must be owner/repo in lower case");
+    expect(() => parseConfig({ gates: { folderTrust: ["a/b", "a/b"] } })).toThrow("lists a repository twice");
+    expect(gateLooser("folderTrust", ["a/b"])).toBe(true);
+    expect(gateLooser("folderTrust", [])).toBe(false);
   });
 
   it("let a manager decide only messaging people and breaking changes, each as ask or decide", () => {

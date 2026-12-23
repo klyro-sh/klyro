@@ -87,6 +87,7 @@ describe("runDoctor", () => {
       expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
       expect(await gates({ config: '{"gates":{"sensitiveExcept":["build.ts"]}}' })).toEqual(ok("looser than the default: gates.sensitiveExcept has 1 entry"));
+      expect(await gates({ config: '{"gates":{"folderTrust":["o/r","o/s"]}}' })).toEqual(ok("looser than the default: gates.folderTrust has 2 entries"));
     });
 
     describe("decisions made without asking", () => {

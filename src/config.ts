@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
+import { isRepoName } from "./decisions/model.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
@@ -160,6 +161,17 @@ export const configSchema = z.strictObject({
        * Each use is recorded, and workers and triage still ask. It has no track switch.
        */
       breakingChanges: z.enum(["ask", "decide"]).default("ask"),
+      /**
+       * Repositories, `owner/repo` in lower case, whose new worker folders the
+       * clerk trusts without asking (src/pipeline/trust.ts); any entry is
+       * looser. The owner's own answer about a repository
+       * (`klyro repo-trust ask`) wins over it. It has no track switch.
+       */
+      folderTrust: z
+        .array(z.string().refine((repo) => isRepoName(repo) && repo === repo.toLowerCase(), "must be owner/repo in lower case"))
+        .max(100)
+        .refine((repos) => new Set(repos).size === repos.length, "lists a repository twice")
+        .default([]),
     })
     .prefault({}),
   sessions: z
@@ -430,7 +442,7 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges", "folderTrust"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 /** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */

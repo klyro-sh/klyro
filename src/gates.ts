@@ -59,6 +59,14 @@ export function resultRecordDetail(t: string, resultId: number): string {
   return `${t}: result ${resultId} accepted ${ACCEPT_RESULTS}`;
 }
 
+/** What a trust entry in clerk.json holds as `standing`, and what every text calls it, when the clerk trusted a folder because the owner listed its repository. */
+export const FOLDER_TRUST_GATE = "gates.folderTrust";
+
+/** The `gate-skipped` event's detail for a worker folder trusted under `gates.folderTrust`. It is saved before the key, so it says what the clerk set out to do. */
+export function folderTrustDetail(input: { session: string; folder: string; ticket: string; repo: string }): string {
+  return `${input.session}: the clerk went to answer the folder-trust prompt for \`${input.folder}\` for ${input.ticket} without asking: \`${FOLDER_TRUST_GATE}\` lists ${input.repo}. If the prompt is still open, the next clerk run asks the owner.`;
+}
+
 /** What the detail of every decision a manager made without asking says; `klyro doctor` counts the events that hold it. */
 export const DECIDED_WITHOUT_ASKING = "decided without asking";
 

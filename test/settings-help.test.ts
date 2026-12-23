@@ -263,6 +263,14 @@ describe("settings help catalogue", () => {
     });
   });
 
+  it("says what gates.folderTrust gives up before it is changed", () => {
+    const help = SETTINGS_HELP["gates.folderTrust"];
+    expect(help).toMatchObject({ risk: "high", takesEffect: "now", source: "src/pipeline/trust.ts", related: ["gates.requireSignature"] });
+    for (const part of ["project settings and hooks", "checks each folder and records each use", "Only removing a repository from the list stops it"]) expect(help?.confirm?.text).toContain(part);
+    for (const part of ["ask-each-time", "revoked its standing approval", "ran out unanswered"]) expect(help?.what).toContain(part);
+    expect(help?.when).toContain("klyro repo-trust revoke does not stop the list");
+  });
+
   it.each([
     ["gates.messagePeople", "gates.breakingChanges"],
     ["gates.breakingChanges", "gates.messagePeople"],
