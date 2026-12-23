@@ -10,13 +10,20 @@ import { errorReason } from "./errors.js";
 export const MACOS_JOB = "Full check (macos-latest)";
 
 /**
- * How many times the clerk re-runs a macOS job that got no runner, per head.
- * Klyro's rules allow re-running a CI failure unrelated to the change up to
- * three times; after the third re-run also loses its runner, the clerk stops
- * and tells the manager. `klyro change rerun` (src/sessions/own-change.ts) has
- * the same limit for each run, counted by the attempt GitHub gives.
+ * How many times a CI run of a PR is re-run: Klyro's rules allow re-running a
+ * CI failure up to three times. Two uses share it: the clerk's re-run of a
+ * macOS job that got no runner (MACOS_RERUNS, counted per head), and a worker's
+ * `klyro change rerun` (src/sessions/own-change.ts, counted per run by the
+ * attempt GitHub gives).
  */
-export const MACOS_RERUNS = 3;
+export const CI_RUN_RERUNS = 3;
+
+/**
+ * How many times the clerk re-runs a macOS job that got no runner, per head;
+ * after the last re-run also loses its runner, the clerk stops and tells the
+ * manager.
+ */
+export const MACOS_RERUNS = CI_RUN_RERUNS;
 
 /**
  * True when a run lost its macOS job for want of a runner: that job was

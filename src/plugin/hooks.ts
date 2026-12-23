@@ -7,7 +7,7 @@ import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
 import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
-import { RESULT_TEXT } from "../tickets/brief.js";
+import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";

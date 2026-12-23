@@ -1,14 +1,14 @@
 import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type CodeHost, type HeadRun, type OpenChange } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { errorReason } from "../pipeline/errors.js";
-import { MACOS_RERUNS } from "../pipeline/macos-rerun.js";
+import { CI_RUN_RERUNS } from "../pipeline/macos-rerun.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
 import { type ChangeRef, changeShortId, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import { hasUnsafeChar } from "../text.js";
-import { RESULT_TEXT } from "../tickets/brief.js";
+import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { trackerClosings } from "../tracker/closings.js";
 import { readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
 
@@ -314,8 +314,8 @@ function planRun(run: HeadRun, counted: readonly HeadRun[]): RunPlan | undefined
     }
   }
   if (!RERUNNABLE.has(run.conclusion)) return { left: `ended with ${run.conclusion ?? "no conclusion"}, which this command does not re-run` };
-  if (run.attempt === null) return { left: `counted as at the limit of ${MACOS_RERUNS} re-runs, as the code host gave no attempt number; ${ASK}` };
-  if (run.attempt > MACOS_RERUNS) return { left: `at the limit of ${MACOS_RERUNS} re-runs (attempt ${run.attempt}); ${ASK}` };
+  if (run.attempt === null) return { left: `counted as at the limit of ${CI_RUN_RERUNS} re-runs, as the code host gave no attempt number; ${ASK}` };
+  if (run.attempt > CI_RUN_RERUNS) return { left: `at the limit of ${CI_RUN_RERUNS} re-runs (attempt ${run.attempt}); ${ASK}` };
   return { rerun: run.attempt };
 }
 
@@ -333,7 +333,7 @@ type Outcome = "done" | "refused" | "lost";
 
 /** Waits for the one request for re-run number `count` of a run, and says how it ended. Never rejects. */
 async function askRerun(request: Promise<void>, count: number): Promise<{ readonly outcome: Outcome; readonly what: string }> {
-  const which = `re-run ${count} of ${MACOS_RERUNS}`;
+  const which = `re-run ${count} of ${CI_RUN_RERUNS}`;
   try {
     await request;
     return { outcome: "done", what: `${which} started` };
@@ -371,7 +371,7 @@ export interface RerunReport {
 
 /**
  * `klyro change rerun`: re-runs the failed jobs of the failed CI runs on the
- * head of this worker's own open PR, each run at most MACOS_RERUNS times by
+ * head of this worker's own open PR, each run at most CI_RUN_RERUNS times by
  * the attempt the host gives. One refused or lost request does not stop the
  * others.
  */

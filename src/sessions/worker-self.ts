@@ -10,7 +10,8 @@ import { nodeSafeFileSystem, readVerified, type SafeFileSystem } from "./safe-re
  * run outside its sandbox and act for its ticket (`klyro worker report`,
  * `klyro change open`, `klyro change edit`, `klyro change ready`,
  * `klyro change rerun`, `klyro change comment`): the session's record, never
- * the command line, says which ticket, worktree and branch are the worker's. Nothing here calls the network.
+ * the command line, says which ticket, worktree and branch are the worker's.
+ * Nothing here calls the network.
  */
 
 /** The most bytes a file such a command reads may hold. */
