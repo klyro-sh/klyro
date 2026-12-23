@@ -14,6 +14,10 @@ import {
   feedEventSchema,
   identitySchema,
   nowSchema,
+  oauthAnswerBody,
+  oauthQueryBody,
+  oauthRedirectSchema,
+  oauthRequestSchema,
   passkeyOptionsBody,
   promptBody,
   promptChallengeBody,
@@ -134,6 +138,9 @@ export interface ApiRoute {
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
 const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
 
+/** What Tailscale serves on the three routes of an OAuth client's authorization request. */
+const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
@@ -165,6 +172,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postSignInOptions", method: "POST", path: "/signin/options", summary: "Passkey options to sign in on this page; 409 while sign-in is off", body: emptyBody, response: webauthnOptionsSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, for the passkeys registered on the Tailscale page." },
   { id: "postSignIn", method: "POST", path: "/signin", summary: "Sign in with the passkey, and with a code from `klyro identity code` for a passkey this page does not know; answers the session's token", body: signInBody, response: signedInSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, for a passkey registered on the Tailscale page. The token it answers counts only on that page and from the tailnet address that signed in. A code from `klyro remote enroll` does not count here." },
   { id: "postSignOut", method: "POST", path: "/signout", summary: "End the session of the request's bearer token", body: emptyBody, response: signedOutSchema, remote: "allowed", remoteNote: "Served over Tailscale; while `identity.signIn` is on it needs the token it ends." },
+  // The owner's side of an OAuth client's authorization request (src/web/oauth.ts); the client's own endpoints are not under this prefix.
+  { id: "postOAuthRequest", method: "POST", path: "/oauth/request", summary: "What an OAuth client asks for: the client, where the answer goes, the scopes, and whether approving needs a passkey signature; 409 while sign-in is off", body: oauthQueryBody, response: oauthRequestSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
+  { id: "postOAuthChallenge", method: "POST", path: "/oauth/challenge", summary: "Passkey options to approve an OAuth client for exactly this request; 409 for a client approved for these scopes already, and while sign-in is off", body: oauthQueryBody, response: webauthnOptionsSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
+  { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read" },
   { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
@@ -299,6 +310,17 @@ export interface RouteContext {
   /** The parsed body, for a POST. */
   readonly body: unknown;
 }
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
 
 /** What a handler throws to answer with this status and message. */
 export class HttpError extends Error {

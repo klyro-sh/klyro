@@ -15,6 +15,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
+import { AuthorizationServer, loggedAddress } from "./oauth.js";
 import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
@@ -136,7 +137,8 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   const full = opened !== undefined;
   const side = full ? "remote-full" : "remote";
   const page = remotePage(deps, origin);
-  const handlers = { ...remoteHandlers(deps, signer, opened, page), ...opened };
+  const authServer = new AuthorizationServer(deps, signer, page);
+  const handlers = { ...remoteHandlers(deps, signer, opened, page), ...authServer.handlers(), ...opened };
   assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
   // One whois per device at a time: requests that arrive together share it.
@@ -172,9 +174,9 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
 
   const hosts = new Set([deps.httpsPort === 443 ? deps.host : `${deps.host}:${deps.httpsPort}`, `${deps.host}:${deps.httpsPort}`].map((h) => h.toLowerCase()));
   const server: Server = createServer((req, res) => {
-    handle(req, res, { deps, admit, hosts, origin, handlers, side, page }).catch((error: unknown) => {
-      // The details stay in Klyro's log; the other device hears only that it failed.
-      deps.log?.(`remote request ${req.method ?? "?"} ${req.url ?? "?"} failed: ${(error as Error).message}`);
+    handle(req, res, { deps, admit, hosts, origin, handlers, side, page, authServer }).catch((error: unknown) => {
+      // The details stay in Klyro's log, but for the address's query; the other device hears only that it failed.
+      deps.log?.(`remote request ${req.method ?? "?"} ${loggedAddress(req.url)} failed: ${(error as Error).message}`);
       if (!res.headersSent) send(res, 500, { error: "something went wrong on Klyro's machine; its inbox log has the details" });
     });
   });
@@ -202,7 +204,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
     server.on("upgrade", (req: IncomingMessage, socket: Duplex, head: Buffer) => {
       upgrade(req, socket, head).catch((error: unknown) => {
         // The details stay in Klyro's log, as for a failed request.
-        deps.log?.(`remote terminal ${req.url ?? "?"} failed: ${(error as Error).message}`);
+        deps.log?.(`remote terminal ${loggedAddress(req.url)} failed: ${(error as Error).message}`);
         socket.destroy();
       });
     });
@@ -283,6 +285,7 @@ interface Handling {
   readonly handlers: Handlers;
   readonly side: "remote" | "remote-full";
   readonly page: SignInPage;
+  readonly authServer: AuthorizationServer;
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
@@ -291,6 +294,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   const url = new URL(req.url ?? "/", h.origin);
   const method = req.method ?? "GET";
 
+  // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
+  if (await h.authServer.handle(req, res, url.pathname)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const full = h.side === "remote-full";
     const moved = movedPage(url.pathname, url.search);

@@ -7,6 +7,7 @@ import { groupOf } from "../decision-groups";
 import { useIdentity } from "../identity";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { RelatedBar } from "../related";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./decisions.css";
@@ -310,6 +311,7 @@ function DecisionCard({
 }) {
   const d = view.decision;
   const p = d.posted;
+  const { nameOf } = useTrackNames();
   const [note, setNote] = useState(d.answer?.note ?? "");
   const open = d.status !== "withdrawn" && d.acted === undefined;
   // Over Tailscale with no passkey registered for this page, signed answers are given on the localhost page.
@@ -339,7 +341,7 @@ function DecisionCard({
           <>asked by {p.session}</>
         ) : (
           <>
-            {p.track}
+            <span title={p.track}>{nameOf(p.track)}</span>
             {p.ticket !== undefined && ` · ${p.ticket}`}
             {p.pr !== undefined && ` · PR ${p.pr}`} · asked by {p.session}
           </>

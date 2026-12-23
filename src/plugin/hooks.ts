@@ -7,6 +7,7 @@ import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
 import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
+import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
@@ -731,7 +732,35 @@ const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
 const PAGE_CLIENT_FIRST = new RegExp(`${START}(?:curl|wget|http|xh)\\b`);
 /** The page's owner routes: every POST route of src/web/api.ts but /updates/check (test/owner-only.test.ts reads that table). */
-const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/(?:answer|challenge|withdraw)|decision-batch\\/|passkey|sign\\/|sign(?:in|out)(?=[^A-Za-z0-9_.-]|$)|settings|updates\\/run|admin\\/|health\\/run|tracks\\/|sessions\\/(?:start|stop|send|choose|peek)(?=[^A-Za-z0-9_.-]|$)|tickets\\/|findings\\/|memory\\/(?:forget|ruling)|jobs\\/|oauth\\/|away(?=[^A-Za-z0-9_.-]|$)|roles(?=[^A-Za-z0-9_.-]|$))`);
+
+/**
+ * This machine or a ts.net name as a URL's host: localhost, a loopback or
+ * unspecified address in each form an HTTP client reads (dotted, octal, hex,
+ * one number, IPv6), or the page's Tailscale name.
+ */
+const OWN_HOST = String.raw`(?:(?:[\w-]{1,63}\.){0,6}localhost\.?|(?:127|0+177|0x0*7f|0x0+|0+)(?:\.(?:0x[\da-f]{1,8}|\d{1,11})){1,3}|0x0*7f[\da-f]{6}|0x0+|0+177\d{8}|21[34]\d{7}|0+|\[[0:]{2,39}1?\]|\[[0:]{2,30}(?:ffff:)?(?:127(?:\.\d{1,3}){3}|7f[\da-f]{2}:[\da-f]{1,4})\]|(?:[\w-]{1,63}\.){1,6}ts\.net\.?)`;
+
+/**
+ * An address under `/oauth/` on this machine or a ts.net name: the OAuth
+ * endpoints of Klyro's own page (src/web/oauth.ts), and the same path of any
+ * other server there. It must start a word, or follow an option's `=`, so an
+ * address inside another host's URL does not count. Every repeat is bounded,
+ * which keeps a long part linear.
+ */
+const OWN_OAUTH = new RegExp(
+  String.raw`(?:^|[\s\u00b7"'(\x60])(?:-{1,2}[\w-]{1,40}=)?["']?(?:https?:\/\/)?(?:[^\s\u00b7\/?#@]{0,200}@)?` +
+    String.raw`(?:${OWN_HOST}(?::[^\s\u00b7\/]{0,40})?|:\d{0,5})\/oauth\/`,
+  "i",
+);
+/** curl's options that send another name's requests to this machine (`--resolve name:443:127.0.0.1`), shortened as curl allows. */
+const SENT_HERE = new RegExp(String.raw`--(?:res|connect-to)[\w-]{0,20}[=\s\u00b7"']{1,4}[^\s\u00b7]{0,200}[:,]${OWN_HOST}(?::(?:\d{0,5}|\$[^\s\u00b7"\',)]{1,40}))?(?=[\s\u00b7"\',)]|$)`, "i");
+/**
+ * A `Host` header that names this machine or a ts.net name. Klyro's page
+ * answers `/oauth/` on no other Host, so a call that reaches it by any other
+ * name or address carries this.
+ */
+const OWN_HOST_HEADER = new RegExp(String.raw`(?<![\w-])(?:-[a-z0-9#]{0,20}H)?host:[\s\u00b7]{0,5}["']?${OWN_HOST}(?!\.?[\w-])`, "i");
 
 /**
  * True when a part calls one of the page's owner routes with an HTTP client.
@@ -742,7 +771,9 @@ const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/
 function callsOwnerRoute(part: string): boolean {
   return [PAGE_CLIENT, PAGE_CLIENT_FIRST].some((client) => {
     const found = client.exec(part);
-    return found !== null && OWNER_ROUTE.test(part.slice(found.index + found[0].length));
+    if (found === null) return false;
+    const after = part.slice(found.index + found[0].length);
+    return OWNER_ROUTE.test(after) || OWN_OAUTH.test(after) || (/\/oauth\//i.test(after) && (SENT_HERE.test(after) || OWN_HOST_HEADER.test(after)));
   });
 }
 
@@ -880,8 +911,6 @@ function ghSentFiles(part: string): string[] {
   return files;
 }
 
-/** The text a result comment starts with, without its comment brackets. */
-const RESULT_TEXT = "klyro:result";
 export const GH_RESULT_REASON = 'A worker posts its result only with klyro worker report (write "klyro result" to mention the marker).';
 /** A comment body the guard cannot read before gh sends it: the fix differs from a body that holds the marker. */
 export const GH_UNCHECKED_REASON =
@@ -985,7 +1014,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set|name)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready`, `klyro change rerun`, `klyro change comment` and `klyro track list`; track switches are the owner's alone, and track names, away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

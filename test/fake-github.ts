@@ -59,6 +59,10 @@ export interface FakePull {
   checks: string | null;
   /** The rollup's contexts as GraphQL nodes; unset sends none, which reads as more than were read. */
   rollupContexts?: Array<Record<string, unknown>>;
+  /** The head's checks as the checks read (`KlyroChangeChecks`) lists them; none when missing. */
+  headChecks?: Array<Record<string, unknown>>;
+  /** GitHub's count of them; the fixtures' length when missing. */
+  headChecksTotal?: number;
   /** Each reviewer's newest verdict, with the commit it was given on. */
   reviews: Array<{ state: string; oid: string; by?: string; type?: "User" | "Bot"; writer?: boolean; id?: string; at?: string }>;
   /** Review threads, by id: who started each, and whether it is resolved. */
@@ -123,14 +127,20 @@ export interface FakeRequest {
   readonly query?: string;
 }
 
-/** A workflow run of a repo's ci.yml, with its jobs as the jobs list gives them. */
+/** A workflow run of a repo, of its ci.yml unless `workflow` names another, with its jobs as the jobs list gives them. */
 export interface FakeCiRun {
   repo: string;
   id: number;
   runNumber: number;
   headSha: string;
   status: string;
-  attempt: number;
+  /** Null leaves `run_attempt` out of the answer. */
+  attempt: number | null;
+  /** The workflow; ci.yml, named CI, when missing. */
+  workflow?: { id: number; name: string };
+  /** What started the run; `pull_request` when missing. */
+  event?: string;
+  conclusion?: string | null;
   /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
   headRepo?: string;
   /** The branch the run's head is on, as a read of the one run gives it. */
@@ -215,7 +225,7 @@ export class FakeGitHub {
   readonly checkRuns: FakeCheckRun[] = [];
   readonly checkRunCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
   private nextCheckRunId = 900;
-  /** ci.yml runs the Actions routes answer with. */
+  /** Workflow runs the Actions routes answer with. */
   readonly ciRuns: FakeCiRun[] = [];
   /** Artifacts the Actions routes answer with, listed in this order. */
   readonly artifacts: FakeArtifact[] = [];
@@ -445,6 +455,14 @@ export class FakeGitHub {
         errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
       });
       return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
+    }
+    if (operation === "KlyroChangeChecks") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, { data: { repository: { pullRequest: null } } });
+      const nodes = pull.headChecks ?? [];
+      const contexts = { totalCount: pull.headChecksTotal ?? nodes.length, nodes };
+      const commit = { oid: pull.lastCommitOid ?? pull.headRefOid, statusCheckRollup: { contexts } };
+      return json(200, { data: { repository: { pullRequest: { headRefOid: pull.headRefOid, commits: { nodes: [{ commit }] } } } } });
     }
     if (operation === "KlyroMarkReady") {
       const pull = this.pulls.find((p) => FakeGitHub.nodeIdOf(p) === v.id);
@@ -716,7 +734,7 @@ export class FakeGitHub {
       const sha = query.get("head_sha");
       const branch = query.get("branch");
       const runs = this.ciRuns.filter(
-        (r) => r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
+        (r) => r.workflow === undefined && r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
       );
       return json(200, {
         total_count: runs.length,
@@ -730,6 +748,41 @@ export class FakeGitHub {
           head_repository: { full_name: r.headRepo ?? r.repo },
         })),
       });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs$/.exec(path);
+    if (m && method === "GET") {
+      // Pages are honoured, the `head_sha` filter is not: a caller must not rely on it.
+      const repo = `${m[1]}/${m[2]}`.toLowerCase();
+      const query = new URLSearchParams(search);
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const all = this.ciRuns.filter((r) => r.repo.toLowerCase() === repo);
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query.toString()}>; rel="next"`;
+      const answer = json(
+        200,
+        {
+          total_count: all.length,
+          workflow_runs: all.slice((page - 1) * size, page * size).map((r) => ({
+            id: r.id,
+            name: r.workflow?.name ?? "CI",
+            workflow_id: r.workflow?.id ?? 1,
+            run_number: r.runNumber,
+            event: r.event ?? "pull_request",
+            status: r.status,
+            conclusion: r.conclusion ?? null,
+            head_sha: r.headSha,
+            head_branch: r.headBranch ?? null,
+            ...(r.attempt !== null ? { run_attempt: r.attempt } : {}),
+            html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
+            head_repository: { full_name: r.headRepo ?? r.repo },
+          })),
+        },
+        page * size < all.length ? { link: next } : {},
+      );
+      // The client's paging reads the answer's own address, which a made-up Response lacks.
+      Object.defineProperty(answer, "url", { value: `https://api.github.com${path}${search}` });
+      return answer;
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)$/.exec(path);
     if (m && method === "GET") {
@@ -931,7 +984,10 @@ export class FakeGitHub {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
       // GitHub takes a PR's top-level comments on the same route; the fake keeps only the request.
       const [owner, repo, number] = [m[1], m[2], Number(m[3])];
-      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) return json(201, { id: this.nextCommentId++ });
+      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) {
+        const id = this.nextCommentId++;
+        return json(201, { id, html_url: `https://github.com/${owner}/${repo}/pull/${number}#issuecomment-${id}` });
+      }
       if (issue === undefined) return json(404, { message: "Not Found" });
       const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
       return json(201, { id: comment.id, html_url: comment.url });

@@ -337,6 +337,34 @@ describe("a ticket's priority on the Now page", () => {
     expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: false });
   });
 
+  it("works on a board headed by the track's short name, before and after a rename", async () => {
+    at("/board");
+    let name = "Portal";
+    routes["GET /api/now"] = board({ new: [card(2)] });
+    routes["GET /api/tracks/names"] = () => ({ names: [{ ref: "o/r#1", name, set: true }] });
+    routes["POST /api/tracks/name"] = (body: { name: string }) => {
+      name = body.name;
+      return { command: "klyro track name o/r#1 Web", text: "Renamed." };
+    };
+    routes["POST /api/tickets/priority"] = { command: "klyro ticket priority o/r#2 on", text: "Done." };
+    render(<App />);
+    const lane = await screen.findByRole("article", { name: "Track o/r#1" });
+    expect(await within(lane).findByRole("link", { name: "Portal" })).toBeTruthy();
+    fireEvent.click(within(lane).getByRole("button", { name: "Rename" }));
+    let dialog = screen.getByRole("dialog");
+    fireEvent.change(within(dialog).getByLabelText("Short name"), { target: { value: "Web" } });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
+    expect(await within(dialog).findByText("Renamed.")).toBeTruthy();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(await within(lane).findByRole("link", { name: "Web" })).toBeTruthy();
+    await openMenu(2);
+    fireEvent.click(item("Prioritize") as HTMLElement);
+    dialog = screen.getByRole("dialog", { name: "Prioritize o/r#2?" });
+    fireEvent.click(within(dialog).getByRole("button", { name: "Prioritize" }));
+    expect(await within(dialog).findByText("Done.")).toBeTruthy();
+    expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: true });
+  });
+
   it("names the open blockers of a card in any column, and says nothing of blockers for a label problem", async () => {
     at("/board");
     const blocked: Card = { ...card(2), blockers: { open: ["o/r#8"], unread: 1 } };

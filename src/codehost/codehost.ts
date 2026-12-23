@@ -271,6 +271,27 @@ export interface DefaultBranchCiRun extends CiRun {
   readonly headSha: string;
 }
 
+/** One run of any CI workflow on a commit of the repo itself, as the host's list of runs gives it. */
+export interface HeadRun {
+  readonly id: number;
+  /** Tells workflows apart: two of them may have the same name. */
+  readonly workflowId: number;
+  readonly workflow: string;
+  /** What started it, such as `push` or `pull_request`. */
+  readonly event: string;
+  /** Counts up within a workflow; a re-run keeps it. */
+  readonly runNumber: number;
+  /** The branch it ran on; "" when the host gives none. */
+  readonly headBranch: string;
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** `success`, `failure`, `cancelled`, `skipped` and the like; null when the host gives none. */
+  readonly conclusion: string | null;
+  /** 1 for the first attempt, 2 after one re-run, and so on; null when the host gives none. */
+  readonly attempt: number | null;
+  readonly url: string;
+}
+
 /** One run of any CI workflow, and what it ran on. */
 export interface CiRunSource {
   /** `queued`, `in_progress`, `completed` and the like. */
@@ -355,7 +376,7 @@ export class BranchNotFoundError extends Error {
   }
 }
 
-/** The host did not say how a write to a change ended (opening it, editing it, marking it ready): it may have worked. */
+/** The host did not say how a write to a change ended (opening it, editing it, marking it ready, commenting on it, re-running its CI): it may have worked. */
 export class ChangeWriteUnconfirmedError extends Error {
   constructor(detail: string, options?: ErrorOptions) {
     super(`the code host did not confirm the write: ${detail}`, options);
@@ -402,6 +423,13 @@ export interface CodeHost {
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
   /** Posts a top-level comment on the change from the owner's login. */
   commentOnChange(change: ChangeRef, body: string): Promise<void>;
+  /**
+   * Posts the same comment with one request that is never repeated after a
+   * failure, and gives its link, or undefined when the host's answer holds
+   * none. Throws a ChangeWriteUnconfirmedError when the host does not say
+   * whether it worked.
+   */
+  commentOnChangeOnce(change: ChangeRef, body: string): Promise<string | undefined>;
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
   /** Merges only while the head is still headSha. */
   merge(change: ChangeRef, headSha: string): Promise<void>;
@@ -417,6 +445,10 @@ export interface CodeHost {
   defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
   /** Re-runs the failed and cancelled jobs of a CI run in `at`'s repo. */
   rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
+  /** Every CI run, of any workflow, on exactly headSha whose head is in the change's repo itself, not in a fork. */
+  headRuns?(change: ChangeRef, headSha: string): Promise<HeadRun[]>;
+  /** `rerunFailedJobs` with one request that is never repeated after a failure; throws a ChangeWriteUnconfirmedError when the host does not say whether it worked. */
+  rerunFailedJobsOnce?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
   /** A CI run of `at`'s repo by its id; undefined when the repo has no such run. */
   ciRunSource?(at: TicketRef, runId: number): Promise<CiRunSource | undefined>;
   /** Every artifact of that run whose name is exactly `name`, expired ones included. */

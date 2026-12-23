@@ -12,6 +12,7 @@ import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
 import { PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
+import { TrackNamesProvider } from "./track-names";
 import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
 import { Memory } from "./views/Memory";
@@ -192,21 +193,23 @@ function Page({ remote }: { remote: boolean }) {
     <ActionHost remote={remote} full={full}>
       <AwayProvider>
         <CountsProvider known={known} health={all}>
-          <ViewTitle path={path} written={known && path === "/board"} />
-          <div className="app">
-            <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
-            <main>
-              {known && path === "/board" && <Now />}
-              {known && path === "/inbox" && <Decisions />}
-              {known && path === "/shipped" && <Shipped />}
-              {known && path === "/settings" && <Settings />}
-              {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
-              {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
-              {known && path === "/memory" && <Memory />}
-              {known && path === "/design" && <Design />}
-              {known && path === "/more" && <More go={go} />}
-            </main>
-          </div>
+          <TrackNamesProvider>
+            <ViewTitle path={path} written={known && path === "/board"} />
+            <div className="app">
+              <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
+              <main>
+                {known && path === "/board" && <Now />}
+                {known && path === "/inbox" && <Decisions />}
+                {known && path === "/shipped" && <Shipped />}
+                {known && path === "/settings" && <Settings />}
+                {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
+                {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
+                {known && path === "/memory" && <Memory />}
+                {known && path === "/design" && <Design />}
+                {known && path === "/more" && <More go={go} />}
+              </main>
+            </div>
+          </TrackNamesProvider>
         </CountsProvider>
       </AwayProvider>
     </ActionHost>

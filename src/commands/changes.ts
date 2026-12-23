@@ -3,7 +3,7 @@ import type { ChangeCheck } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
-import { editOwnChange, openOwnChange, readyOwnChange } from "../sessions/own-change.js";
+import { commentOwnChange, editOwnChange, openOwnChange, readyOwnChange, rerunOwnChange } from "../sessions/own-change.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -13,12 +13,13 @@ interface JsonOption {
 
 /**
  * `klyro change …`: reads of a change through its code host, and `open`,
- * `edit` and `ready`, which open a worker's own draft change, edit it and mark
- * it ready. They run outside a worker's sandbox with the owner's token, so
- * each read takes one ref and `--json`, and a ref is parsed before anything
- * signs in; the three writes take no ref, repo or branch, and their rules are
- * in src/sessions/own-change.ts. Text from the host goes through `safeText`,
- * in `--json` too.
+ * `edit`, `ready`, `rerun` and `comment`, which open a worker's own draft
+ * change, edit it, mark it ready, re-run its failed CI and comment on it. They
+ * run outside a worker's sandbox with the owner's token, so each read takes
+ * one ref and `--json`, and a ref is parsed before anything signs in; the five
+ * writes take no ref, repo or branch, and their rules are in
+ * src/sessions/own-change.ts. Text from the host goes through `safeText`, in
+ * `--json` too.
  */
 export function registerChangeCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${safeText(text)}\n`);
@@ -32,7 +33,7 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     host: async (ticket: TicketRef) => codeHostFor(await signInCodeHosts(deps), ticket),
   };
 
-  const change = program.command("change").description("Read changes (pull requests), and open, edit and mark ready a worker's own, through the code host with the owner's sign-in");
+  const change = program.command("change").description("Read changes (pull requests), and open, edit, mark ready, re-run the failed CI of and comment on a worker's own, through the code host with the owner's sign-in");
 
   change
     .command("view <change>")
@@ -124,5 +125,25 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .allowExcessArguments(false)
     .action(async () => {
       print(await readyOwnChange(own));
+    });
+
+  change
+    .command("rerun")
+    .description("Re-run the failed CI runs on the head of this worker's own open PR, each a limited number of times (worker sessions only)")
+    .allowExcessArguments(false)
+    .action(async () => {
+      const { lines, failure } = await rerunOwnChange(own);
+      // One by one: safeText over the joined list would escape the line breaks between its entries too.
+      for (const line of lines) print(line);
+      if (failure !== undefined) throw new Error(failure);
+    });
+
+  change
+    .command("comment")
+    .description("Comment on this worker's own open PR (worker sessions only)")
+    .requiredOption("--body-file <file>", "the file in the worktree's top folder that holds the comment")
+    .allowExcessArguments(false)
+    .action(async (options: { bodyFile: string }) => {
+      print(await commentOwnChange(own, options));
     });
 }
