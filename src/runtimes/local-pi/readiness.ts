@@ -65,9 +65,11 @@ async function recReadiness(run: ProbeRun, timeoutMs: () => number): Promise<Loc
 
 async function serverReadiness(run: ProbeRun, local: Extract<LocalPiSettings, { server: "openai-compatible" }>, request: typeof fetch, timeoutMs: () => number): Promise<LocalReadiness> {
   const pi = await run("pi", ["--version"], { timeoutMs: timeoutMs() });
-  if (pi.code !== 0) return missing("pi", local.server);
-  const version = /\b\d+\.\d+\.\d+\b/.exec(`${pi.stdout}\n${pi.stderr}`)?.[0] ?? null;
+  if (pi.code === 127) return missing("pi", local.server);
+  const version = pi.code === 0 ? (/\b\d+\.\d+\.\d+\b/.exec(`${pi.stdout}\n${pi.stderr}`)?.[0] ?? null) : null;
   const notReady = (problem: string): LocalReadiness => ({ state: "not-ready", version, problem });
+  if (pi.code === 124) return notReady("`pi --version` did not answer in time; check Pi");
+  if (pi.code !== 0) return notReady(`\`pi --version\` exited ${pi.code}; run it yourself to see why`);
   const signal = AbortSignal.timeout(timeoutMs());
   let response: Response;
   try {

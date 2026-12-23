@@ -34,6 +34,8 @@ afterEach(() => {
 
 const address = () => location.pathname + location.search + location.hash;
 const headings = () => [...document.querySelectorAll("main h1")].map((h) => h.textContent);
+/** The open tab's own heading, under the page's. */
+const tabHeading = () => document.querySelector("main [role=tabpanel] h2")?.textContent;
 const link = (name: string) => within(screen.getByRole("navigation", { name: "Views" })).getByRole("link", { name });
 const tab = (name: string) => within(screen.getByRole("tablist", { name: "System" })).getByRole("tab", { name });
 const selected = () => screen.getAllByRole("tab", { selected: true }).map((t) => t.textContent);
@@ -61,25 +63,25 @@ describe("the System page", () => {
   it("shows the tab the address names, and that view alone", async () => {
     await show("/system?tab=updates");
     expect(screen.getAllByRole("tab").map((t) => t.textContent)).toEqual(["Health", "Updates", "Improve"]);
-    expect([selected(), headings()]).toEqual([["Updates"], ["Updates"]]);
+    expect([selected(), headings(), tabHeading()]).toEqual([["Updates"], ["System"], "Updates"]);
   });
 
   it.each(["/system", "/system?tab=x"])("shows Health at %s", async (path) => {
     await show(path);
-    expect([selected(), headings()]).toEqual([["Health"], ["Health"]]);
+    expect([selected(), headings(), tabHeading()]).toEqual([["Health"], ["System"], "Health"]);
   });
 
   it("puts another tab in the address with one history entry, and follows popstate back", async () => {
     await show("/system?tab=updates&finding=N-1");
     const before = history.length;
     await act(async () => fireEvent.click(tab("Improve")));
-    expect([address(), history.length, headings()]).toEqual(["/system?tab=improve", before + 1, ["Improve"]]);
+    expect([address(), history.length, headings(), tabHeading()]).toEqual(["/system?tab=improve", before + 1, ["System"], "Improve"]);
     expect(document.title).toBe("Improve · Klyro");
     act(() => {
       at("/system?tab=updates");
       dispatchEvent(new PopStateEvent("popstate"));
     });
-    expect([selected(), headings()]).toEqual([["Updates"], ["Updates"]]);
+    expect([selected(), headings(), tabHeading()]).toEqual([["Updates"], ["System"], "Updates"]);
   });
 
   it("does nothing for the tab that is open", async () => {

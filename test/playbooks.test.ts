@@ -1527,6 +1527,40 @@ describe("guardBash", () => {
     expect(guardBash("cat ~/.yarnrc.yml", "worker", context)).toMatch(/credentials/);
   });
 
+  it("refuses the folder of Linear review receipts in every role, wherever the state folder is", () => {
+    const RECEIPTS = /^Only `klyro brief write` writes the receipts/;
+    const moved = { ...context, stateDir: "/custom/state" };
+    for (const role of ["manager", "triage", "worker"] as const) {
+      for (const command of [
+        "echo x > ~/.local/state/klyro/cache/linear-reviews/abc",
+        'cp a "$HOME/.local/state/klyro/cache/linear-reviews/abc"',
+        "cd ~/.local/state/klyro/cache && printf x > linear-reviews/abc",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/.",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/x/..",
+        "cd ~/.local/state/klyro/cache/linear-reviews && printf x > abc",
+        "cp a ~/.local/state/klyro/cache/linear-reviews",
+        "echo x > ~/.local/state/klyro/cache/Linear-Reviews/abc",
+        "cp a ~/.local/state/klyro/cache/./linear-reviews",
+        "cp a ~/.local/state/klyro/cache//linear-reviews",
+        "(cd ~/.local/state/klyro/cache/linear-reviews)",
+      ]) {
+        expect(guardBash(command, role, context), `${role}: ${command}`).toMatch(RECEIPTS);
+      }
+      expect(guardBash("tee /custom/state/cache/linear-reviews/abc", role, moved)).toMatch(RECEIPTS);
+    }
+    expect(guardFile("/custom/state/cache/linear-reviews/abc", moved)).toMatch(RECEIPTS);
+    for (const command of ["klyro brief write APP-1 --file brief.md", "rg linear-reviews src", "cat docs/linear-reviews.md"]) {
+      expect(guardBash(command, "manager", context), command).toBeUndefined();
+    }
+  });
+
+  it("also refuses a repo's own linear-reviews folder, the accepted cost of a rule that needs no state folder", () => {
+    for (const command of ["cat docs/linear-reviews/notes.md", "rg linear-reviews/ src"]) {
+      expect(guardBash(command, "worker", context), command).toMatch(/^Only `klyro brief write` writes the receipts/);
+    }
+  });
+
   it("refuses Klyro's GitHub App key in the default and in a configured config folder, and allows its config.json", async () => {
     const APP_KEY = /Klyro's GitHub App key/;
     const deny = (output: string) => (JSON.parse(output) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;

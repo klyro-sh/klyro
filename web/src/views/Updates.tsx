@@ -1,10 +1,11 @@
 import { useEffect, useState } from "react";
 import { AUTO_SKIP_THRESHOLD, AUTO_TICK_MINUTES, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
 import { ago, api } from "../api";
-import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState, Table } from "../components";
+import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState } from "../components";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import { settingHref } from "./settings/areas";
+import "./updates.css";
 
 const TYPE_LABEL: Record<ChangeEntry["type"], string> = { feature: "New", fix: "Fix", change: "Change" };
 const TYPE_TONE: Record<ChangeEntry["type"], BadgeTone> = { feature: "accent", fix: "good", change: "neutral" };
@@ -41,17 +42,22 @@ export function Updates() {
     }
   };
 
+  const state = data === undefined ? undefined : stateOf(data);
   return (
     <section className="view">
       <div className="view-head">
-        <h1>Updates</h1>
-        {data !== undefined && (
-          <span className="head-tools">
-            <span className="muted small">{data.fetchedAt !== undefined ? `checked ${ago(data.fetchedAt)}` : "not checked yet"}</span>
-            <Button variant="primary" disabled={busy !== undefined || running} onClick={() => void act("check")}>
+        <h2>{state === undefined ? "Updates" : state.heading}</h2>
+        {state !== undefined && (
+          <div className="head-tools updates-tools">
+            {state.action !== undefined && (
+              <Button variant="primary" disabled={busy !== undefined} onClick={() => void act("run")}>
+                {busy === "run" ? "Starting…" : state.action}
+              </Button>
+            )}
+            <Button variant="secondary" disabled={busy !== undefined || running} onClick={() => void act("check")}>
               {busy === "check" ? "Checking…" : "Check now"}
             </Button>
-          </span>
+          </div>
         )}
       </div>
       <p className={`status${error !== undefined ? " error" : ""}`} role="status" aria-live="polite">
@@ -61,25 +67,33 @@ export function Updates() {
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
+          {data.blocked !== undefined ? <ErrorState message={`Cannot update from here: ${data.blocked}.`} /> : running && <p>This takes a few minutes.</p>}
+          <VersionLine data={data} />
+          <LastCheck auto={data.auto} />
           {offline && <ErrorState message={`Could not reach ${data.upstream ?? "the remote"}; this list is from the last check that worked.`} />}
-          <Summary data={data} busy={busy} onUpdate={() => void act("run")} />
           {data.update !== undefined && <LastRun data={data} />}
-          <section aria-labelledby="available">
-            <h2 id="available">What an update brings</h2>
-            {data.available.length === 0 && data.unlisted === 0 ? (
-              <EmptyState title={`Nothing new${data.upstream !== undefined ? ` on ${data.upstream}` : ""}.`} />
-            ) : (
-              <Changes caption="What an update brings" items={data.available} />
-            )}
-            {data.unlisted > 0 && (
-              <p className="muted small">
-                {data.unlisted} more change{data.unlisted === 1 ? "" : "s"} without a changelog entry.
-              </p>
-            )}
-          </section>
+          {(data.available.length > 0 || data.unlisted > 0) && (
+            <section aria-labelledby="available">
+              <h3 id="available">What an update brings</h3>
+              {data.available.length > 0 && <Changes labelledBy="available" items={data.available} dated />}
+              {data.unlisted > 0 && (
+                <p className="muted small">
+                  {data.unlisted} more change{data.unlisted === 1 ? "" : "s"} without a changelog entry.
+                </p>
+              )}
+            </section>
+          )}
           <section aria-labelledby="installed">
-            <h2 id="installed">Already installed</h2>
-            {data.installed.length === 0 ? <EmptyState title="No changelog entries yet." /> : <Changes caption="Already installed" items={data.installed} />}
+            <h3 id="installed">Installed</h3>
+            {data.installed.length === 0 && <EmptyState title="No changelog entries yet." />}
+            {byDay(data.installed).map((day, i) => (
+              <div key={i}>
+                <h4 id={`installed-${i}`} className="updates-day">
+                  {dayLabel(day.at)}
+                </h4>
+                <Changes labelledBy={`installed-${i}`} items={day.items} />
+              </div>
+            ))}
           </section>
         </>
       )}
@@ -87,60 +101,84 @@ export function Updates() {
   );
 }
 
-function Summary({ data, busy, onUpdate }: { data: UpdatesView; busy: "check" | "run" | undefined; onUpdate: () => void }) {
-  const running = data.update?.state === "running";
-  const stale = data.built !== undefined && data.commit !== undefined && data.built !== data.commit;
-  const due = data.behind > 0 || stale;
+/** Whether the build is from another commit than the checkout's; which of the two is older is not known. */
+function notRebuilt(data: UpdatesView): boolean {
+  return data.built !== undefined && data.commit !== undefined && data.built !== data.commit;
+}
+
+/** The page's state as its heading, and the button that starts an update where one helps. The first that applies wins. */
+function stateOf(data: UpdatesView): { heading: string; action?: "Update" | "Rebuild" } {
+  if (data.blocked !== undefined) return { heading: "Klyro cannot update from here" };
+  if (data.update?.state === "running") return { heading: "Klyro is updating" };
+  if (data.behind > 0) return { heading: data.behind === 1 ? "One change is ready" : `${data.behind} changes are ready`, action: "Update" };
+  if (notRebuilt(data)) return { heading: "Klyro needs a rebuild", action: "Rebuild" };
+  return { heading: "Klyro is up to date" };
+}
+
+/** One line: the version that runs, the branch it follows, the last check and auto update (updates.*). */
+function VersionLine({ data }: { data: UpdatesView }) {
+  const { auto } = data;
+  const version = data.built ?? data.commit;
   return (
-    <Card>
-      <p>
-        Running <code>{short(data.built ?? data.commit)}</code>
-        {data.upstream !== undefined && <span className="muted"> from {data.upstream}</span>}
-        {stale && <span className="muted"> (the checkout is at {short(data.commit)}; it was not rebuilt)</span>}
-      </p>
-      {data.blocked !== undefined ? (
-        <ErrorState message={`Cannot update from here: ${data.blocked}.`} />
-      ) : running ? (
-        <p>Updating… this takes a few minutes.</p>
-      ) : due ? (
-        <p>
-          <Button variant="primary" disabled={busy !== undefined} onClick={onUpdate}>
-            {busy === "run" ? "Starting…" : data.behind > 0 ? `Update (${data.behind} change${data.behind === 1 ? "" : "s"})` : "Rebuild"}
-          </Button>
-        </p>
-      ) : (
-        <p className="muted">Up to date.</p>
-      )}
-      <AutoLine auto={data.auto} />
-    </Card>
+    <p className="updates-line muted">
+      <span>
+        Version {version === undefined ? "unknown" : <code>{short(version)}</code>}
+        {data.upstream !== undefined && ` from ${data.upstream}`}
+        {notRebuilt(data) && (
+          <>
+            {" "}
+            (the checkout is at <code>{short(data.commit)}</code>; it was not rebuilt)
+          </>
+        )}
+      </span>
+      {" · "}
+      <span>{data.fetchedAt !== undefined ? `Checked ${ago(data.fetchedAt)}` : "Not checked yet"}</span>
+      {" · "}
+      <span>
+        {auto.enabled ? (
+          `Auto update: on, every ${auto.intervalMinutes} minutes; ${auto.nextCheckAt !== undefined ? `next check at ${localTime(auto.nextCheckAt)}.` : `next check within ${AUTO_TICK_MINUTES} minutes.`}`
+        ) : (
+          <>
+            Auto update: off. Turn it on in <a href={settingHref("updates.auto")}>Settings</a>.
+          </>
+        )}
+      </span>
+    </p>
   );
 }
 
-/** One line on auto update (updates.*), and what its last check found. */
-function AutoLine({ auto }: { auto: UpdatesView["auto"] }) {
-  const minutes = `every ${auto.intervalMinutes} minutes`;
+/** What the last automatic check found: an error when an update failed or checks were skipped too often. */
+function LastCheck({ auto }: { auto: UpdatesView["auto"] }) {
+  if (auto.last === undefined) return null;
+  const message = `Last check: ${auto.last.message}.`;
   const troubled = auto.failed !== undefined || auto.skips >= AUTO_SKIP_THRESHOLD;
-  return (
-    <>
-      {auto.enabled ? (
-        <p>
-          Auto update: on, {minutes}; {auto.nextCheckAt !== undefined ? `next check at ${localTime(auto.nextCheckAt)}.` : `next check within ${AUTO_TICK_MINUTES} minutes.`}
-        </p>
-      ) : (
-        <p>
-          Auto update: off. Turn it on in <a href={settingHref("updates.auto")}>Settings</a>.
-        </p>
-      )}
-      {auto.last !== undefined &&
-        (troubled ? <ErrorState message={`Last check: ${auto.last.message}.`} /> : <p className="muted small">Last check: {auto.last.message}.</p>)}
-    </>
-  );
+  return troubled ? <ErrorState message={message} /> : <p className="updates-line muted small">{message}</p>;
 }
 
 /** An ISO time as HH:MM in the browser's local time. */
 function localTime(iso: string): string {
   const at = new Date(iso);
   return `${String(at.getHours()).padStart(2, "0")}:${String(at.getMinutes()).padStart(2, "0")}`;
+}
+
+/** The entries in the order given, split wherever the day (the browser's) differs from the entry before. */
+function byDay(items: readonly ChangeEntry[]): { at: Date; items: ChangeEntry[] }[] {
+  const days: { at: Date; items: ChangeEntry[] }[] = [];
+  for (const item of items) {
+    const at = new Date(item.date);
+    const last = days.at(-1);
+    if (last !== undefined && last.at.toDateString() === at.toDateString()) last.items.push(item);
+    else days.push({ at, items: [item] });
+  }
+  return days;
+}
+
+/** "Today", "Yesterday", or "Wednesday, 10 December". */
+function dayLabel(at: Date): string {
+  const now = new Date();
+  if (at.toDateString() === now.toDateString()) return "Today";
+  if (at.toDateString() === new Date(now.getFullYear(), now.getMonth(), now.getDate() - 1).toDateString()) return "Yesterday";
+  return at.toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" });
 }
 
 function LastRun({ data }: { data: UpdatesView }) {
@@ -161,44 +199,46 @@ function LastRun({ data }: { data: UpdatesView }) {
   );
 }
 
-/** The changelog entries as a table; nothing at all when there are none. */
-function Changes({ caption, items }: { caption: string; items: readonly ChangeEntry[] }) {
-  if (items.length === 0) return null;
+/** The changelog entries as a list; `dated` adds each entry's date after its links. */
+function Changes({ labelledBy, items, dated = false }: { labelledBy: string; items: readonly ChangeEntry[]; dated?: boolean }) {
   return (
-    <Table
-      caption={caption}
-      captionHidden
-      rows={items}
-      rowKey={(item) => `${item.commit}${item.file}`}
-      columns={[
-        { key: "type", header: "Type", render: (item) => <Badge tone={TYPE_TONE[item.type]}>{TYPE_LABEL[item.type]}</Badge> },
-        { key: "change", header: "Change", render: (item) => <span>{item.text}</span> },
-        {
-          key: "source",
-          header: "Source",
-          render: (item) =>
-            item.related !== undefined && item.related.length > 0 ? (
-              <div className="muted small">
-                <RelatedBar links={item.related} label={`Related to ${item.pr !== undefined ? `PR ${item.pr}` : short(item.commit)}`} />
-                {new Date(item.date).toLocaleDateString()}
-              </div>
-            ) : (
-            <span className="muted small">
-              {item.prUrl !== undefined ? (
-                <a href={item.prUrl} target="_blank" rel="noreferrer">
-                  PR {item.pr}
-                </a>
-              ) : item.pr !== undefined ? (
-                `PR ${item.pr}`
-              ) : (
-                short(item.commit)
-              )}{" "}
-              · {new Date(item.date).toLocaleDateString()}
-            </span>
-          ),
-        },
-      ]}
-    />
+    <ul className="updates-list" aria-labelledby={labelledBy}>
+      {items.map((item) => (
+        <li key={`${item.commit}${item.file}`}>
+          <Badge tone={TYPE_TONE[item.type]}>{TYPE_LABEL[item.type]}</Badge>
+          <div className="updates-entry">
+            <p>{item.text}</p>
+            <Source item={item} date={dated ? new Date(item.date).toLocaleDateString() : undefined} />
+          </div>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** Where an entry came from: its related links, else its pull request, else its commit. */
+function Source({ item, date }: { item: ChangeEntry; date: string | undefined }) {
+  if (item.related !== undefined && item.related.length > 0) {
+    return (
+      <div className="muted small">
+        <RelatedBar links={item.related} label={`Related to ${item.pr !== undefined ? `PR ${item.pr}` : short(item.commit)}`} />
+        {date}
+      </div>
+    );
+  }
+  return (
+    <div className="muted small">
+      {item.prUrl !== undefined ? (
+        <a href={item.prUrl} target="_blank" rel="noreferrer">
+          PR {item.pr}
+        </a>
+      ) : item.pr !== undefined ? (
+        `PR ${item.pr}`
+      ) : (
+        short(item.commit)
+      )}
+      {date !== undefined && ` · ${date}`}
+    </div>
   );
 }
 
