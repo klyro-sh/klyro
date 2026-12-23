@@ -759,7 +759,7 @@ const SENT_HERE = new RegExp(String.raw`--(?:res|connect-to)[\w-]{0,20}[=\s\u00b
  * answers `/oauth/` on no other Host, so a call that reaches it by any other
  * name or address carries this.
  */
-const OWN_HOST_HEADER = new RegExp(String.raw`(?<![\w-])(?:-H)?host:[\s\u00b7]{0,5}["']?${OWN_HOST}(?![\w-])`, "i");
+const OWN_HOST_HEADER = new RegExp(String.raw`(?<![\w-])(?:-[a-z0-9#]{0,20}H)?host:[\s\u00b7]{0,5}["']?${OWN_HOST}(?!\.?[\w-])`, "i");
 
 /**
  * True when a part calls one of the page's owner routes with an HTTP client.
