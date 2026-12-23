@@ -69,6 +69,7 @@ describe("inbox server", () => {
 
   it("sends each old address to its new one, with its query", async () => {
     const { server } = await serve();
+    expect(server.url).toBe(`http://localhost:${server.port}/inbox`);
     const get = (path: string, host = "localhost") => raw(server.port, path, { Host: `${host}:${server.port}` });
     for (const [from, to] of [
       ["/", "/inbox"],
