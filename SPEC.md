@@ -50,6 +50,8 @@ Klyro reaches the outside world through three providers. The rest of this docume
 
 **Mixed providers.** Any pairing of a tracker and a code host is allowed, such as GitHub Issues with GitHub, or a future Jira tracker with a GitHub code host. Every ticket resolves to exactly one repo: the repo its change is opened in. With GitHub Issues that is the issue's own repo. A tracker whose tickets do not live in a repo must give each ticket a repo; how it does so is that tracker's own design. Linking a change back to its ticket is the code host's job (today `Closes owner/repo#n` in the pull request body). Where the code host cannot close the ticket when the change merges, Klyro sets the ticket's state to done after the merge.
 
+**Display-only reads.** Two reads the web app makes to show details are GitHub's own and not part of the code host or tracker interface: the AI review's panel (`src/github/review-panel.ts`) and a shipped item's details (`src/github/shipped-details.ts`). Nothing in the pipeline decides by them, and the page works without what they add. A second code host or tracker leaves those fields out until it has a read of its own.
+
 **No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, GitHub and Claude Code until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Codex, Gemini, LM Studio and Ollama.
 
 ### Tracker

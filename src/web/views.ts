@@ -96,6 +96,18 @@ interface Kept<T> {
 }
 
 /** Builds what the Now, Shipped and Settings views show. */
+/** The answer's fields that come from GitHub, named one by one so the reader's result can change without changing the API. */
+function githubFields({ change, review, checks, size, next, limited }: ShippedGitHub): Pick<ShippedDetails, "change" | "review" | "checks" | "size" | "next" | "limited"> {
+  return {
+    ...(change !== undefined ? { change } : {}),
+    ...(review !== undefined ? { review } : {}),
+    ...(checks !== undefined ? { checks } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(next !== undefined ? { next } : {}),
+    ...(limited !== undefined ? { limited } : {}),
+  };
+}
+
 export class WebViews {
   private readonly boards = new Map<string, Kept<TrackBoard>>();
   private health: Kept<readonly HealthCheck[]> | undefined;
@@ -324,7 +336,7 @@ export class WebViews {
       ...(claimed !== undefined ? { builtMs: Date.parse(event.at) - claimed } : {}),
       ...(approvedAt !== undefined ? { owner: { approvedAt } } : {}),
       related: mergeRelated(track, event),
-      ...github,
+      ...githubFields(github),
     };
   }
 

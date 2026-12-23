@@ -9,18 +9,27 @@
  * reviews, and a file path reaches GitHub as a variable, never in a query.
  */
 import { z } from "zod";
-import { CHANGE_TYPES, isEntryFile, MAX_CHANGE_TEXT, parseChange } from "../changelog.js";
+import { CHANGE_TYPES, type ChangeType, isEntryFile, MAX_CHANGE_TEXT, parseChange } from "../changelog.js";
 import type { Clock } from "../clock.js";
 import { changeIdentity, formatTicketRef, parseTicketRef, ticketIdentity, type ChangeRef, type TicketRef } from "../refs.js";
 import { cut, safeText } from "../text.js";
 import { RateLimitedError, type ReadCache } from "../tracker/tracker.js";
-import type { ShippedDetails } from "../web/shared.js";
 import type { GitHubClient } from "./codehost.js";
 import { githubParts } from "./refs.js";
 import { shown } from "./review-panel.js";
 
-/** The fields of a shipped item's details that come from GitHub; one that could not be read is left out. */
-export type ShippedGitHub = Pick<ShippedDetails, "change" | "review" | "checks" | "size" | "next" | "limited">;
+/** What GitHub gave about one merged pull request, its texts display-ready; a part that could not be read is left out. */
+export interface ShippedGitHub {
+  /** The changelog entry, or with no `type` the ticket's title, else the pull request's. */
+  readonly change?: { readonly type?: ChangeType; readonly text: string };
+  readonly review?: { readonly verdict: "approved" | "changes-requested"; readonly rounds: number };
+  readonly checks?: "success" | "failure" | "pending";
+  readonly size?: { readonly files: number; readonly added: number; readonly removed: number };
+  /** Open issues the ticket was blocking; `more` counts those GitHub did not return. */
+  readonly next?: { readonly items: ReadonlyArray<{ readonly ref: string; readonly title: string }>; readonly more: number };
+  /** GitHub is rate limited, and parts are missing for that reason. */
+  readonly limited?: true;
+}
 
 export interface ShippedReaderDeps {
   /** Signs in to GitHub on first use. */
