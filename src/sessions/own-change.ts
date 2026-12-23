@@ -77,10 +77,11 @@ export function checkBody(body: string, file: string, ticket: TicketRef): void {
 const isBy = (login: string) => (change: Pick<OpenChange, "author">) => change.author.toLowerCase() === login.toLowerCase();
 /** A change and who opened it, for a refusal. */
 const byAuthor = (change: OpenChange) => `${formatChangeRef(change.ref)} by ${change.author === "" ? "an unknown account" : change.author}`;
-const ASK = "ask your manager with klyro worker ask";
+/** What a refusal tells a worker that cannot go on by itself. */
+export const ASK = "ask your manager with klyro worker ask";
 
 /** The worker session `command` runs in, with a branch on its record. */
-async function selfWithBranch(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
+export async function selfWithBranch(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
   const self = await workerSelf(deps, command);
   if (self.worktree.branch === "") throw new Refusal(`Klyro has no branch on record for ${self.session}; ${ASK}`);
   return self;
@@ -158,7 +159,7 @@ export async function findOwnChange(host: FindOwnHost, ticket: TicketRef, branch
 }
 
 /** Reads the change's body, state and base; refuses one that was closed or merged since it was found. */
-async function readOpen(host: Pick<CodeHost, "readChange">, ref: ChangeRef): Promise<ChangeRead> {
+export async function readOpen(host: Pick<CodeHost, "readChange">, ref: ChangeRef): Promise<ChangeRead> {
   const read = await host.readChange(ref);
   if (read.state !== "open") throw new Refusal(`${formatChangeRef(ref)} is ${read.state} now, so nothing was changed; ${ASK}`);
   return read;

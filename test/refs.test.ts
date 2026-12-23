@@ -95,6 +95,9 @@ describe("ticket and change refs", () => {
     const refs = ["o/r#10", "o/r#9", "o/r#100", "o/r#2"].map(parseTicketRef);
     expect(refs.sort(compareTickets).map(formatTicketRef)).toEqual(["o/r#2", "o/r#9", "o/r#10", "o/r#100"]);
     expect(compareTickets(parseTicketRef("o/r#5"), parseTicketRef("O/R#5"))).toBe(0);
+    // One repo can have tickets in both trackers, which share no numbering.
+    const mixed = ["linear:acme:o/r:APP-1", "o/r#9", "linear:acme:o/r:APP-3", "o/r#2"].map(parseTicketRef);
+    expect(mixed.sort(compareTickets).map(formatTicketRef)).toEqual(["o/r#2", "o/r#9", "linear:acme:o/r:APP-1", "linear:acme:o/r:APP-3"]);
   });
 
   it("builds the links the page shows", () => {

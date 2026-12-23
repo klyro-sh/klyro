@@ -44,6 +44,7 @@ import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
 import { SessionService, type SessionView } from "../src/sessions/service.js";
+import type { Ticket } from "../src/tickets/model.js";
 import { briefHash, parseBrief, RESULT_MARKER, withBrief } from "../src/tickets/brief.js";
 import { githubParts, parseGitHubRef } from "../src/github/refs.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef, ticketRepo } from "../src/refs.js";
@@ -1175,6 +1176,200 @@ describe("runner overlap hold", () => {
     const told = await overlapEvents(w);
     expect(told).toHaveLength(1);
     expect(told[0]?.detail).not.toContain("\u001b");
+  });
+});
+
+/** A ticket of a `claimRun` track: `ready` and naming no file unless it says otherwise. */
+interface Row {
+  readonly ref: string;
+  readonly status?: Ticket["status"];
+  readonly files?: readonly string[];
+  readonly urgent?: true;
+  /** Its open blockers. */
+  readonly by?: readonly string[];
+  readonly review?: "missing";
+}
+
+interface Board {
+  readonly ref: string;
+  readonly rows: readonly Row[];
+  readonly paused?: true;
+  readonly closed?: true;
+  /** Read from the cached copy. */
+  readonly stale?: true;
+  readonly unreadable?: true;
+}
+
+describe("runner claim order", () => {
+  const T1 = "o/r#1";
+  const T2 = "o/r#50";
+  const T3 = "o/r#90";
+  /** `n` tickets that wait on `ref`, numbered from `from`. */
+  const waitOn = (ref: string, n: number, from: number): Row[] => Array.from({ length: n }, (_, i) => ({ ref: `o/r#${from + i}`, status: "new", by: [ref] }));
+
+  /** One run over fake tracks, in registry order, of either tracker. Its `working` tickets are the ones in flight. */
+  async function claimRun(boards: readonly Board[], max = 9) {
+    const dir = await tempDir();
+    const clock = new FakeClock();
+    const rows = new Map(boards.flatMap((b) => b.rows.map((r) => [r.ref, r] as const)));
+    const ticketOf = (r: Row): Ticket => ({
+      ref: parseTicketRef(r.ref), title: r.ref, url: "", closed: false, status: r.status ?? "ready", labels: r.urgent ? ["klyro:urgent"] : [],
+      blockedBy: (r.by ?? []).map((ref) => ({ ref: parseTicketRef(ref), closed: false })), blockersUnread: 0, askBeforeMerge: false,
+    });
+    const trackReads: string[] = [];
+    const claimed: string[] = [];
+    let flightReads = 0;
+    const deps = {
+      tracks: {
+        read: async (ref: TicketRef) => {
+          trackReads.push(formatTicketRef(ref));
+          const b = boards.find((x) => x.ref === formatTicketRef(ref));
+          if (b === undefined || b.unreadable) throw new Error("Server Error");
+          return { fresh: b.stale !== true, track: { ref, title: "", url: "", closed: b.closed === true, labelled: true, tickets: b.rows.map(ticketOf), ticketsTruncated: false, fetchedAt: "" } };
+        },
+        readBrief: async (ref: TicketRef) => {
+          const row = rows.get(formatTicketRef(ref));
+          return { text: "", status: "ready", review: row?.review ?? "current", brief: { ...BRIEF, sections: { ...BRIEF.sections, Goal: (row?.files ?? []).map((f) => `\`${f}\``).join(" ") } } };
+        },
+        setStatus: async () => {},
+      },
+      registry: { list: async () => boards.map((b) => ({ ref: parseTicketRef(b.ref), addedAt: "", switches: { paused: b.paused === true, requireBriefReview: true } })) },
+      sessions: {
+        list: async () => [],
+        startWorker: async (ref: TicketRef) => {
+          claimed.push(formatTicketRef(ref));
+          return { record: { name: "w" } };
+        },
+      },
+      events: { append: async () => [], read: async () => [] },
+      overlaps: {
+        inFlight: async () => {
+          flightReads += 1;
+          const tickets = boards.flatMap((b) => b.rows.filter((r) => r.status === "working").map((r) => ({ ticket: ticketOf(r), track: parseTicketRef(b.ref), files: new Set(r.files) })));
+          return { tickets, accepted: [], notes: [] };
+        },
+      },
+      stalls: async () => [],
+      config: { maxWorkingSessions: max, budgetGuardPercent: 0 },
+      stateDir: dir,
+      clock,
+    } as unknown as RunnerDeps;
+    const outcome = await new PipelineRunner(deps).run();
+    return { claimed, trackReads, flightReads, notes: "notes" in outcome ? (outcome.notes ?? []) : [] };
+  }
+
+  it("claims a blocker before the tickets above it, the one more tickets wait on first, and the higher one on a tie", async () => {
+    const plain = { ref: "o/r#2" };
+    expect((await claimRun([{ ref: T1, rows: [plain, { ref: "o/r#3" }, ...waitOn("o/r#3", 1, 10)] }])).claimed).toEqual(["o/r#3"]);
+    expect((await claimRun([{ ref: T1, rows: [plain, { ref: "o/r#3" }, { ref: "o/r#4" }, ...waitOn("o/r#3", 1, 10), ...waitOn("o/r#4", 2, 20)] }])).claimed).toEqual(["o/r#4"]);
+    expect((await claimRun([{ ref: T1, rows: [plain, { ref: "o/r#4" }, { ref: "o/r#3" }, ...waitOn("o/r#3", 1, 10), ...waitOn("o/r#4", 1, 20)] }])).claimed).toEqual(["o/r#4"]);
+  });
+
+  it("gives one free slot to the ticket that blocks one on either track, whichever track is registered first", async () => {
+    for (const waiter of [T1, T2]) {
+      const one: Board = { ref: T1, rows: [{ ref: "o/r#2" }, ...(waiter === T1 ? waitOn("o/r#52", 1, 10) : [])] };
+      const two: Board = { ref: T2, rows: [{ ref: "o/r#52" }, ...(waiter === T2 ? waitOn("o/r#52", 1, 10) : [])] };
+      expect((await claimRun([one, two], 1)).claimed).toEqual(["o/r#52"]);
+      expect((await claimRun([two, one], 1)).claimed).toEqual(["o/r#52"]);
+    }
+  });
+
+  it("claims an urgent ticket nothing waits on before one five wait on, on one track and across two", async () => {
+    const blocker = [{ ref: "o/r#2" }, ...waitOn("o/r#2", 5, 10)];
+    const urgent: Row = { ref: "o/r#52", urgent: true };
+    expect((await claimRun([{ ref: T1, rows: [...blocker, urgent] }])).claimed).toEqual(["o/r#52"]);
+    expect((await claimRun([{ ref: T1, rows: blocker }, { ref: T2, rows: [urgent] }], 1)).claimed).toEqual(["o/r#52"]);
+  });
+
+  it("of two ready tickets that share files on two tracks, claims the one more tickets wait on, whatever its number", async () => {
+    const low: Board = { ref: T1, rows: [{ ref: "o/r#2", files: ["src/a.ts"] }] };
+    const high: Board = { ref: T2, rows: [{ ref: "o/r#52", files: ["src/a.ts"] }, ...waitOn("o/r#52", 2, 60)] };
+    const run = await claimRun([low, high]);
+    expect(run.claimed).toEqual(["o/r#52"]);
+    expect(run.notes).toContain("o/r#2: not claimed: it changes the same files as o/r#52 (picked in this run): src/a.ts");
+
+    // Held for one in flight, the higher one still holds the other.
+    const heldHigh: Board = { ref: T2, rows: [{ ref: "o/r#51", status: "working", files: ["src/b.ts"] }, { ref: "o/r#52", files: ["src/a.ts", "src/b.ts"] }, ...waitOn("o/r#52", 2, 60)] };
+    const held = await claimRun([low, heldHigh]);
+    expect(held.claimed).toEqual([]);
+    expect(held.notes).toContain("o/r#2: not claimed: it changes the same files as o/r#52 (ready, waiting first): src/a.ts");
+  });
+
+  it("lets a ticket pass a held one with a lower number that fewer tickets wait on", async () => {
+    const held: Board = { ref: T1, rows: [{ ref: "o/r#2", status: "working", files: ["src/b.ts"] }, { ref: "o/r#3", files: ["src/a.ts", "src/b.ts"] }] };
+    expect((await claimRun([held, { ref: T2, rows: [{ ref: "o/r#52", files: ["src/a.ts"] }, ...waitOn("o/r#52", 1, 60)] }])).claimed).toEqual(["o/r#52"]);
+  });
+
+  it("keeps the rule for equal counts: the first track picks first, and a held ticket holds only higher numbers", async () => {
+    const number52: Row[] = [{ ref: "o/r#52", files: ["src/a.ts"] }, ...waitOn("o/r#52", 1, 60)];
+    const number2: Row[] = [{ ref: "o/r#2", files: ["src/a.ts"] }, ...waitOn("o/r#2", 1, 70)];
+    expect((await claimRun([{ ref: T2, rows: number52 }, { ref: T1, rows: number2 }])).claimed).toEqual(["o/r#52"]);
+
+    const flying: Row = { ref: "o/r#30", status: "working", files: ["src/b.ts"] };
+    const heldRow = (ref: string): Row[] => [flying, { ref, files: ["src/a.ts", "src/b.ts"] }, ...waitOn(ref, 1, 80)];
+    expect((await claimRun([{ ref: T1, rows: heldRow("o/r#20") }, { ref: T2, rows: number52 }])).claimed).toEqual([]);
+    expect((await claimRun([{ ref: T1, rows: heldRow("o/r#20") }, { ref: T2, rows: number2 }])).claimed).toEqual(["o/r#2"]);
+  });
+
+  it("ranks a track by the ticket it offers, not by one held for a ticket in flight", async () => {
+    const first: Board = {
+      ref: T1,
+      rows: [{ ref: "o/r#2", status: "working", files: ["src/x.ts"] }, { ref: "o/r#3", files: ["src/x.ts"] }, { ref: "o/r#4", files: ["src/a.ts"] }, ...waitOn("o/r#3", 5, 10)],
+    };
+    const run = await claimRun([first, { ref: T2, rows: [{ ref: "o/r#52", files: ["src/a.ts"] }, ...waitOn("o/r#52", 3, 60)] }]);
+    expect(run.claimed).toEqual(["o/r#52"]);
+    expect(run.notes).toContain("o/r#4: not claimed: it changes the same files as o/r#52 (picked in this run): src/a.ts");
+  });
+
+  it("gives the free slots by the tickets picked, in the registry's order on a tie", async () => {
+    // T3's o/r#92 picks first and takes src/a.ts from T2's o/r#52, so T2 ends on o/r#53, which nothing waits on, as T1's o/r#2.
+    const boards: Board[] = [
+      { ref: T1, rows: [{ ref: "o/r#2" }] },
+      { ref: T2, rows: [{ ref: "o/r#52", files: ["src/a.ts"] }, { ref: "o/r#53" }, ...waitOn("o/r#52", 1, 60)] },
+      { ref: T3, rows: [{ ref: "o/r#92", files: ["src/a.ts"] }, ...waitOn("o/r#92", 2, 70)] },
+    ];
+    expect((await claimRun(boards)).claimed).toEqual(["o/r#92", "o/r#2", "o/r#53"]);
+  });
+
+  it("counts nothing from a cached copy or a track it could not read, and still claims the blocker", async () => {
+    // Were either counted, o/r#3 would go before o/r#2, which one ticket waits on.
+    const own: Board = { ref: T1, rows: [{ ref: "o/r#3" }, { ref: "o/r#2" }, ...waitOn("o/r#2", 1, 10)] };
+    for (const state of [{ stale: true }, { unreadable: true }] as const) {
+      expect((await claimRun([own, { ref: T2, rows: waitOn("o/r#3", 3, 60), ...state }])).claimed).toEqual(["o/r#2"]);
+      const alone = await claimRun([{ ref: T1, rows: [{ ref: "o/r#4" }, { ref: "o/r#3" }] }, { ref: T2, rows: waitOn("o/r#3", 1, 60), ...state }]);
+      expect(alone.claimed).toEqual(["o/r#4"]);
+      expect((await claimRun([{ ref: T1, rows: [{ ref: "o/r#3" }] }, { ref: T2, rows: waitOn("o/r#3", 1, 60), ...state }])).claimed).toEqual(["o/r#3"]);
+    }
+  });
+
+  it("claims a blocker only when it is startable, and one ticket per track", async () => {
+    const others = [{ ref: "o/r#3" }, { ref: "o/r#4" }];
+    const blockers: Row[] = [{ ref: "o/r#2", status: "new" }, { ref: "o/r#2", by: ["o/r#99"] }, { ref: "o/r#2", review: "missing" }];
+    for (const blocker of blockers) expect((await claimRun([{ ref: T1, rows: [...others, blocker, ...waitOn("o/r#2", 3, 10)] }])).claimed).toEqual(["o/r#3"]);
+    expect((await claimRun([{ ref: T1, rows: [...others, ...waitOn("o/r#52", 3, 10)] }, { ref: T2, paused: true, rows: [{ ref: "o/r#52" }] }])).claimed).toEqual(["o/r#3"]);
+    expect((await claimRun([{ ref: T1, rows: [{ ref: "o/r#2" }, { ref: "o/r#3" }, ...waitOn("o/r#2", 2, 10), ...waitOn("o/r#3", 1, 20)] }])).claimed).toEqual(["o/r#2"]);
+  });
+
+  it("reads each track once and a paused one never", async () => {
+    const run = await claimRun([{ ref: T1, rows: [{ ref: "o/r#2" }, ...waitOn("o/r#52", 2, 10)] }, { ref: T2, rows: [{ ref: "o/r#52" }] }, { ref: T3, paused: true, rows: waitOn("o/r#2", 5, 92) }]);
+    expect(run.claimed).toEqual(["o/r#52", "o/r#2"]);
+    expect(run.trackReads).toEqual([T1, T2]);
+    expect(run.flightReads).toBe(0);
+  });
+
+  it.each(["o/r", "o/other"])("claims a ready ticket past a held one of the other tracker, with GitHub's in o/r and Linear's in %s", async (repo) => {
+    const linear = (n: number) => `linear:acme:${repo}:APP-${n}`;
+    /** On one track, a ticket held for one in flight. */
+    const held = (ref: string, flying: string): Row[] => [{ ref: flying, status: "working", files: ["src/b.ts"] }, { ref, files: ["src/a.ts", "src/b.ts"] }];
+    expect((await claimRun([{ ref: T1, rows: held("o/r#3", "o/r#2") }, { ref: linear(1), rows: [{ ref: linear(9), files: ["src/a.ts"] }] }])).claimed).toEqual([linear(9)]);
+    expect((await claimRun([{ ref: linear(1), rows: held(linear(3), linear(2)) }, { ref: T1, rows: [{ ref: "o/r#9", files: ["src/a.ts"] }] }])).claimed).toEqual(["o/r#9"]);
+  });
+
+  it("holds a ticket for two in flight of two trackers on one repo", async () => {
+    const linear = "linear:acme:o/r:APP-2";
+    const run = await claimRun([{ ref: T1, rows: [{ ref: "o/r#2", status: "working", files: ["src/a.ts"] }, { ref: linear, status: "working", files: ["src/a.ts"] }, { ref: "o/r#3", files: ["src/a.ts"] }] }]);
+    expect(run.claimed).toEqual([]);
+    expect(run.notes.filter((n) => n.startsWith("o/r#3: not claimed"))).toHaveLength(2);
   });
 });
 

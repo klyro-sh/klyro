@@ -327,7 +327,7 @@ async function signIn(deps: ContextDeps): Promise<GitHubClient> {
 
 /** The code hosts, signed in with the owner's token. */
 export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
-  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)));
+  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)), deps.github?.fetch);
 }
 
 /** The provider settings where a broken config stops nothing else: its error is kept for the first Linear ticket. */

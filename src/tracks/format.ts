@@ -3,11 +3,12 @@ import { formatTicketRef } from "../refs.js";
 import { STATUSES } from "../tickets/status.js";
 import { isUrgent, marksFor } from "../tracker/marks.js";
 import { safeText } from "../text.js";
+import { claimOrder } from "./claim-order.js";
 import type { TrackSwitches } from "./registry.js";
 import type { TrackView } from "./service.js";
 
-/** One block per track: header, switches, then a row per ticket. */
-export function formatTrack(view: TrackView): string {
+/** One block per track: header, switches, then a row per ticket. `waiting` is `waitingCounts` over the tracks the command read. */
+export function formatTrack(view: TrackView, waiting: ReadonlyMap<string, number>): string {
   const { track } = view;
   const lines = [`${formatTicketRef(track.ref)}  ${safeText(track.title)}${track.closed ? "  (closed)" : ""}`];
   lines.push(`  ${safeText(track.url)}`);
@@ -18,7 +19,7 @@ export function formatTrack(view: TrackView): string {
   else lines.push(`  switches: ${formatSwitches(view.entry.switches)}`);
   const counts = countByStatus(track);
   lines.push(`  ${STATUSES.map((status) => `${status} ${counts[status]}`).join(" · ")}`);
-  lines.push(`  next: ${nextLine(view)}`);
+  lines.push(`  next: ${nextLine(view, waiting)}`);
   if (track.tickets.length === 0) {
     lines.push(`  no sub-issues yet`);
     return lines.join("\n");
@@ -32,8 +33,8 @@ export function formatTrack(view: TrackView): string {
 }
 
 /** What the runner would claim next, and why nothing when it would claim nothing. */
-function nextLine(view: TrackView): string {
-  const next = nextStartable(view.track, isUrgent);
+function nextLine(view: TrackView, waiting: ReadonlyMap<string, number>): string {
+  const next = nextStartable(view.track, claimOrder(waiting));
   if (view.track.closed) return "nothing, the track is closed";
   if (view.entry === undefined) return "nothing, not a track on this machine";
   if (view.entry.switches.paused) return "nothing, the track is paused";

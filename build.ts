@@ -757,9 +757,10 @@ class KlyroBuild extends Build {
    * `webshots` artifact) into web/e2e/screenshots/ (web/e2e/fetch-shots.ts),
    * so a worker on macOS commits baselines made on Linux in CI. It is not part
    * of the full check, and needs `gh` 2.63.1 or later logged in to the repo.
-   * `--from <dir>` takes an artifact the worker downloaded with
-   * `gh run download` itself, after checking `gh --version` is 2.63.1 or
-   * later, and runs no `gh` command.
+   * `--from <dir>` takes a folder holding the unpacked artifact and runs no
+   * `gh` command: a Klyro worker gets it with
+   * `klyro worker artifact <run> webshots` and `unzip`, anyone else with
+   * `gh run download` of `gh` 2.63.1 or later.
    */
   webshots = target()
     .description("Copy the screenshots the newest CI run of HEAD uploaded into web/e2e/screenshots/ (needs gh)")
