@@ -361,7 +361,7 @@ describe("a stored ruling a device signed", () => {
     await w.onMac("M-00000b", "Second");
     await w.rule(w.remote, tablet, w.content("M-00000c", "Third"));
     if (by === "the page") await w.admin.removeRemoteKey(w.phone.id);
-    else await w.cli("remote", "keys", "remove", w.phone.id);
+    else await w.cli("remote", "keys", "remove", "--", w.phone.id);
     expect(await w.rulings()).toEqual(["M-00000b", "M-00000c"]);
     asSession(w);
     expect(await w.rulings()).toEqual(["M-00000b", "M-00000c"]);
@@ -420,8 +420,8 @@ describe("when a key file cannot be read", () => {
     expect(await w.why(lost)).toBe(NO_KEY_READ);
     await expect(w.forget(lost)).rejects.toThrow("the owner's key cannot be read");
     await expect(w.forget(counts)).rejects.toThrow("only the owner retires it");
-    for (const asked of [w.admin.forgetFact("o/r", lost, "stale", {}, {} as RulingSigner), w.admin.forgetChallenge("o/r", lost, "stale", { rulingReady: async () => {} } as RulingSigner)]) {
-      const text = await asked.then(() => "", (e: Error) => e.message);
+    for (const ask of [() => w.admin.forgetFact("o/r", lost, "stale", {}, {} as RulingSigner), () => w.admin.forgetChallenge("o/r", lost, "stale", { rulingReady: async () => {} } as RulingSigner)]) {
+      const text = await ask().then(() => "", (e: Error) => e.message);
       expect(text).toContain(names);
       expect(text).not.toContain(not);
       expect(text).not.toContain(w.stateDir);
@@ -473,7 +473,7 @@ describe("the public copy of the devices' passkeys", () => {
 
   const REMOVE: ReadonlyArray<readonly [string, (w: World) => Promise<string[]>]> = [
     ["the page", (w) => w.admin.removeRemoteKey(w.phone.id)],
-    ["the command", async (w) => (await w.cli("remote", "keys", "remove", w.phone.id)).trimEnd().split("\n")],
+    ["the command", async (w) => (await w.cli("remote", "keys", "remove", "--", w.phone.id)).trimEnd().split("\n")],
   ];
 
   it.each(REMOVE)("is deleted when %s removes a key and it cannot be rewritten, and that removal is complete", async (by, remove) => {
