@@ -246,7 +246,7 @@ function useDetails(pr: string | undefined) {
     setRead({});
     api<ShippedDetails>(`/api/shipped/details?pr=${encodeURIComponent(pr)}`).then(
       (details) => live && setRead({ details }),
-      (e: unknown) => live && setRead({ error: (e as Error).message }),
+      (e: unknown) => live && setRead({ error: e instanceof Error ? e.message : String(e) }),
     );
     return () => {
       live = false;

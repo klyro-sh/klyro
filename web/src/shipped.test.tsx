@@ -446,6 +446,12 @@ describe("the panel", () => {
     expect([inPanel().queryByRole("alert"), linkNames()]).toEqual([null, LINKS]);
   });
 
+  it("shows the reason also when the read fails with no Error", async () => {
+    routes[`GET ${details(102)}`] = () => Promise.reject("the tab went offline");
+    await show("/shipped?item=o/r%23102");
+    expect(inPanel().getByRole("alert").textContent).toContain("the tab went offline");
+  });
+
   it("drops a slow answer for an item that is no longer open", async () => {
     let give: (d: ShippedDetails) => void = () => {};
     routes[`GET ${details(102)}`] = () => new Promise<ShippedDetails>((done) => void (give = done));
