@@ -152,10 +152,11 @@ export function changesWorktree(command: string): boolean {
 
 /**
  * Why a worker's edit or git command waits for `klyro prove`, or undefined.
- * While prove runs, the worktree holds the merge base's non-test files and
+ * While prove runs, the worktree may hold the merge base's non-test files and
  * prove puts the head's back when it ends: an edit there is overwritten, and
- * a commit records the reverted files. A journal left by a stopped run means
- * the files are still reverted. `affects` is asked first, so most calls read
+ * a commit records the reverted files. While prove still waits to start, an
+ * edit makes it stop. A journal left by a stopped run means the files may
+ * still be reverted. `affects` is asked first, so most calls read
  * nothing. A seatbelt like the rest of the guard: a shell redirect or `sed -i`
  * is not caught. Never throws.
  */
@@ -172,8 +173,8 @@ export function proveLockReason(
     const journal = find(root);
     if (journal === undefined) return undefined;
     return journal.running
-      ? `klyro prove is running in this worktree (pid ${journal.pid}): it has put your non-test files back to the merge base and restores them when it ends. Wait for its completion notice before you edit, commit or check out anything. If no notice comes, run \`klyro prove --restore\`: it changes nothing while that process runs, and says what to do if prove is gone.`
-      : "A stopped klyro prove left your non-test files reverted to the merge base. Run `klyro prove --restore` before you edit, commit or check out anything.";
+      ? `klyro prove is running in this worktree (pid ${journal.pid}): it may have put your non-test files back to the merge base, and restores them when it ends. Wait for its completion notice before you edit, commit or check out anything. If no notice comes, run \`klyro prove --restore\`: it changes nothing while that process runs, and says what to do if prove is gone.`
+      : "A stopped klyro prove may have left your non-test files put back to the merge base. Run `klyro prove --restore` before you edit, commit or check out anything.";
   } catch {
     return undefined;
   }

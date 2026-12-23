@@ -295,6 +295,14 @@ describe("TrackRegistry", () => {
       expect(await entry()).toMatchObject({ switches: DEFAULTS, gateSources: ALL_DEFAULT });
     });
 
+    it("never take gates.acceptResults, which is no track switch", async () => {
+      const plain = await (await gated('{"gates":{"autoMerge":true}}')).entry();
+      const auto = await (await gated('{"gates":{"autoMerge":true,"acceptResults":"auto"}}')).entry();
+      expect(auto?.switches).not.toHaveProperty("acceptResults");
+      expect(auto?.gateSources).not.toHaveProperty("acceptResults");
+      expect([auto?.switches, auto?.gateSources]).toEqual([plain?.switches, plain?.gateSources]);
+    });
+
     it("give up a track's own value on exactly default, and on no other text", async () => {
       const w = await gated('{"gates":{"autoMerge":true}}');
       await w.registry.setSwitch(ref, "autoMerge", "false");

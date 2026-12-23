@@ -264,6 +264,11 @@ export const QUALITY_END = "<!-- /klyro:quality -->";
 const kindStart = (kind: CheckKind) => `<!-- klyro:${kind} -->`;
 const kindEnd = (kind: CheckKind) => `<!-- /klyro:${kind} -->`;
 
+/** The first marker of the quality section `text` holds, or undefined: only `klyro check report` writes them. */
+export function qualityMarkerIn(text: string): string | undefined {
+  return [QUALITY_START, QUALITY_END, ...CHECK_KINDS.flatMap((kind) => [kindStart(kind), kindEnd(kind)])].find((marker) => text.includes(marker));
+}
+
 /**
  * Puts one kind's block into the PR body's `## Security and review` section,
  * between Klyro's markers. Text outside the markers, Klyro's other contract

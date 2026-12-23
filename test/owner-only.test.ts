@@ -23,6 +23,8 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["decision answer d1 merge", DECISION_ANSWER_OWNER_ONLY],
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
+  ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
+  ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
 ];
 
 /**
@@ -139,6 +141,7 @@ describe("guard", () => {
       `klyro ${command}`,
       `npx klyro ${command}`,
       `env -u KLYRO_SESSION klyro ${command}`,
+      `env -u KLYRO_ROLE klyro ${command}`,
       `node dist/bin.js ${command}`,
       `bash -c 'klyro ${command}'`,
       `timeout 5 klyro ${command}`,

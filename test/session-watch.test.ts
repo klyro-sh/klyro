@@ -98,7 +98,7 @@ describe("deriveActivity", () => {
 
   it("waits on the manager from the time it asked, even after its turn ended", () => {
     const asked = rec("worker-ask", T0 - 2 * MIN, { askedAt: new Date(T0 - 30 * MIN).toISOString(), message: "Which cache?" });
-    expect(deriveActivity({ ...base, record: asked, transcriptAt: T0 - 2 * MIN, now: T0 })).toEqual({ state: "waiting-manager", since: T0 - 30 * MIN, detail: "Which cache?" });
+    expect(deriveActivity({ ...base, record: asked, transcriptAt: T0 - 2 * MIN, now: T0 })).toEqual({ state: "waiting-manager", since: T0 - 30 * MIN, detail: "Which cache?", turnEndedAt: T0 - 2 * MIN });
   });
 
   it("is idle after a turn ended, until the transcript moves again", () => {
@@ -472,6 +472,7 @@ describe("recordActivity", () => {
     expect(deriveActivity({ tmux: "running", record, transcriptAt: T0 + 2 * MIN, startedAt: T0 - MIN, now: T0 + 3 * MIN })).toEqual({
       state: "waiting-manager",
       since: T0,
+      turnEndedAt: Date.parse(record.at),
       detail: "Which cache?",
     });
   });
@@ -635,14 +636,14 @@ describe("klyro session list --json", () => {
 });
 
 describe("session service", () => {
-  async function setup(screen: string | (() => string) = "") {
+  async function setup(screen: string | (() => string) = "", startedAt = T0 - 60 * MIN) {
     const read = typeof screen === "string" ? () => screen : screen;
     const stateDir = await tempDir();
     const clock = new FakeClock(T0);
     const keys: Array<[string, string]> = [];
     const live: TmuxSession[] = [{ name: "w", alive: true, createdAt: "" }];
     const registry = new SessionRegistry(join(stateDir, "sessions.json"));
-    await registry.put({ name: "w", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(T0 - 60 * MIN).toISOString() });
+    await registry.put({ name: "w", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(startedAt).toISOString() });
     const svc = new SessionService({
       tmux: {
         newSession: async () => {},
@@ -688,6 +689,16 @@ describe("session service", () => {
     await appendFile(transcript, ended("b2", T0 - 5 * MIN));
     await recordActivity(stateDir, "w", { event: "stop" }, T0 - 5 * MIN);
     expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 5 * MIN });
+  });
+
+  it("counts a background shell for four hours, longer than a klyro prove can take", async () => {
+    const { svc, stateDir } = await setup("", T0 - 10 * HOUR);
+    const transcript = join(stateDir, "t.jsonl");
+    const launch = (id: string, at: number) => entry("user", at, { message: { content: [{ type: "tool_result" }] }, toolUseResult: { backgroundTaskId: id } });
+    await writeFile(transcript, launch("old", T0 - 4 * HOUR - MIN) + launch("proof", T0 - 4 * HOUR + MIN) + entry("assistant", T0 - 3 * HOUR));
+    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 5 * HOUR);
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 3 * HOUR);
+    expect((await svc.list())[0]?.activity).toMatchObject({ state: "idle", background: 1 });
   });
 
   it("picks a menu option only while the screen shows a menu that lists it", async () => {

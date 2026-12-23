@@ -43,6 +43,154 @@ export async function auditDependencies(githubActions: string | undefined): Prom
   }
 }
 
+/** The account the AI review decides as, as GraphQL names it (REST adds a `[bot]` suffix). */
+const REVIEW_APP = "klyro-worker-bee";
+
+/** A comment that starts with one of these asks the reviewer for something: ai-review.yml's `if` matches the same two, in any case. */
+const REVIEW_COMMANDS = [`@${REVIEW_APP} review`, `@${REVIEW_APP} accept`];
+
+const CommitSha = z.string().regex(/^[0-9a-f]{40}$/);
+
+/** The part of GitHub's event payload that says what started the run. */
+const EventAction = z.object({ action: z.string() });
+
+/** The part of a `ready_for_review` payload that names the pull request and its head. */
+const ReadyEvent = z.object({ pull_request: z.object({ number: z.number().int().positive(), head: z.object({ sha: CommitSha }) }) });
+
+const RepositoryName = z.string().regex(/^[\w.-]+\/[\w.-]+$/);
+
+const GitHubTime = z.iso.datetime().transform((time) => Date.parse(time));
+
+/**
+ * What the skip decision asks GitHub. The base changes are read as `nodes`,
+ * because the timeline's `totalCount` counts every event, whatever the filter.
+ */
+const REVIEW_STATE_QUERY = `query ($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    pullRequest(number: $number) {
+      headRefOid
+      reviews(last: 100) { nodes { state submittedAt body author { __typename login } commit { oid } } }
+      comments(last: 100) { pageInfo { hasPreviousPage } nodes { createdAt body } }
+      timelineItems(first: 1, itemTypes: [BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, BASE_REF_FORCE_PUSHED_EVENT]) {
+        nodes { __typename }
+      }
+    }
+  }
+}`;
+
+const ReviewState = z.object({
+  // GitHub answers a partial failure with `errors` beside `data`: that is a failed read.
+  errors: z.undefined().optional(),
+  data: z.object({
+    repository: z.object({
+      pullRequest: z.object({
+        headRefOid: CommitSha,
+        reviews: z.object({
+          nodes: z.array(
+            z.object({
+              state: z.string(),
+              submittedAt: GitHubTime.nullable(),
+              body: z.string(),
+              author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+              commit: z.object({ oid: CommitSha }).nullable(),
+            }),
+          ),
+        }),
+        comments: z.object({
+          pageInfo: z.object({ hasPreviousPage: z.boolean() }),
+          nodes: z.array(z.object({ createdAt: GitHubTime, body: z.string() })),
+        }),
+        timelineItems: z.object({ nodes: z.array(z.object({ __typename: z.string() })) }),
+      }),
+    }),
+  }),
+});
+
+type ReviewedPull = z.infer<typeof ReviewState>["data"]["repository"]["pullRequest"];
+
+/** Whether the App's newest decision approves exactly `head`, on a base that never changed, with no request to the App since. */
+function approvalStands(pull: ReviewedPull, head: string): boolean {
+  if (pull.headRefOid !== head || pull.timelineItems.nodes.length > 0) return false;
+  const decisions = pull.reviews.nodes.filter(
+    (review) =>
+      review.author?.__typename === "Bot" &&
+      review.author.login === REVIEW_APP &&
+      ["APPROVED", "CHANGES_REQUESTED", "DISMISSED"].includes(review.state),
+  );
+  // On a tie the later entry wins: GitHub lists reviews oldest first.
+  const newest = decisions.reduce<(typeof decisions)[number] | undefined>(
+    (best, review) => (best === undefined || (review.submittedAt ?? Infinity) >= (best.submittedAt ?? Infinity) ? review : best),
+    undefined,
+  );
+  if (newest?.state !== "APPROVED" || newest.submittedAt === null || newest.commit?.oid !== head) return false;
+  // After a clean merge of the base branch GitHub moves an older approval to
+  // the new head; only the body still names the commit that was reviewed.
+  // The texts are those of @zuke/ai 2.19.1 (src/approval.js, src/hosts/github_pull_reviews.js):
+  // when a release rewords them, nothing matches and every run reviews until this follows.
+  // test/review-skip.test.ts reads them from the installed package, so such an update fails the tests.
+  if (!newest.body.startsWith("<!-- zuke-ai-decision:APPROVE -->") || !newest.body.includes(`passed on \`${head}\``)) return false;
+  const approvedAt = newest.submittedAt;
+  // GitHub's times are whole seconds, so a comment in the approval's own second counts as newer.
+  const { pageInfo, nodes: comments } = pull.comments;
+  if (pageInfo.hasPreviousPage && !comments.some((comment) => comment.createdAt < approvedAt)) return false;
+  return !comments.some(
+    (comment) => comment.createdAt >= approvedAt && REVIEW_COMMANDS.some((command) => comment.body.toLowerCase().startsWith(command)),
+  );
+}
+
+/**
+ * Whether the `review` target runs its reviewers: false only for the run that
+ * marking a pull request ready starts, when the App already approved exactly
+ * its head and nothing since asks for another look. An approval counts towards
+ * a merge, so every doubt and every fact that cannot be read means a review.
+ * It never throws, and prints only fixed text and the head's short SHA: the
+ * token, a review, a comment and an error's message can all hold something a
+ * log must not. `env` reads the run's environment and `request` makes the one
+ * call to GitHub. Exported for test/review-skip.test.ts.
+ */
+export async function needsReview(env: (name: string) => string | undefined, request: typeof fetch): Promise<boolean> {
+  if (env("GITHUB_EVENT_NAME") !== "pull_request_target") return true;
+  let ready: z.infer<typeof ReadyEvent>["pull_request"];
+  try {
+    const payload: unknown = JSON.parse(await readFile(env("GITHUB_EVENT_PATH") ?? "", "utf8"));
+    if (EventAction.parse(payload).action !== "ready_for_review") return true;
+    ready = ReadyEvent.parse(payload).pull_request;
+  } catch {
+    console.log("review: cannot read the event payload (GITHUB_EVENT_PATH), so the review runs.");
+    return true;
+  }
+  if (env("ZUKE_REVIEW_PR") !== String(ready.number)) {
+    console.log("review: the event payload names another pull request than ZUKE_REVIEW_PR, so the review runs.");
+    return true;
+  }
+  const token = env("GITHUB_TOKEN") ?? "";
+  if (token === "") {
+    console.log("review: GITHUB_TOKEN is not set, so the pull request's reviews cannot be read and the review runs.");
+    return true;
+  }
+  const head = ready.head.sha;
+  try {
+    const [owner, name] = RepositoryName.parse(env("GITHUB_REPOSITORY")).split("/");
+    const response = await request("https://api.github.com/graphql", {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, "content-type": "application/json", "user-agent": "klyro-build" },
+      body: JSON.stringify({ query: REVIEW_STATE_QUERY, variables: { owner, name, number: ready.number } }),
+      redirect: "error",
+      signal: AbortSignal.timeout(15_000),
+    });
+    if (response.status !== 200) throw new Error("unexpected status");
+    if (!approvalStands(ReviewState.parse(await response.json()).data.repository.pullRequest, head)) {
+      console.log(`review: ${REVIEW_APP} has no approval of ${head.slice(0, 7)} that still stands, so the review runs.`);
+      return true;
+    }
+  } catch {
+    console.log("review: cannot read the pull request's reviews and comments from GitHub, so the review runs.");
+    return true;
+  }
+  console.log(`review: ${REVIEW_APP} already approved ${head.slice(0, 7)}, so this run skips the review.`);
+  return false;
+}
+
 /** Dependabot's login. GitHub allows no brackets in a person's login, so only the app has it. */
 const DEPENDABOT = "dependabot[bot]";
 
@@ -724,9 +872,20 @@ class KlyroBuild extends Build {
       );
     });
 
+  /**
+   * Marking a pull request ready starts a run of its own. That run skips the
+   * reviewers when the App already approved exactly this head, the base branch
+   * was never changed and nobody asked the reviewer for anything since: a
+   * second look at the same code could only take the approval back. The
+   * approval's body is compared too, because GitHub moves an older approval to
+   * the new head after a clean merge of the base branch, and only the body
+   * still names the commit that was reviewed. Any other run, and any fact that
+   * cannot be read, means a review (`needsReview`).
+   */
   review = target()
     .description("AI review of the diff against the PR's base branch, main locally (security and code quality); needs a model key")
     .dependsOn(this.reviewBase)
+    .onlyWhen(() => needsReview((name) => EnvTasks.get(name), fetch))
     .validateBefore(this.securityReview, this.generalReview)
     .executes(() => {});
 

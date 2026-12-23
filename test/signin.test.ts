@@ -167,6 +167,12 @@ describe("sign-in on the localhost page: signing in", () => {
     expect((await s.signIn(code)).status).toBe(200);
   });
 
+  it("refuses an assertion with an empty response, and starts no session", async () => {
+    const s = await gated();
+    expect((await s.api("/api/v1/signin", { assertion: { response: {} } })).status).toBe(403);
+    expect([await s.stored("devices"), await s.stored("sessions")]).toEqual([0, 0]);
+  });
+
   it("adds a passkey with no device record only with the right code, once", async () => {
     const s = await gated();
     const none = await s.signIn();
@@ -247,6 +253,14 @@ describe("sign-in on the localhost page: registering the passkey", () => {
     for (const config of [SIGN_IN_ON, JSON.stringify({ timeZone: "UTC" })]) {
       const s = await gated({ passkey: false, config });
       expect((await s.api("/api/v1/passkey/register", { response: {} })).status, config).toBe(403);
+      expect([await s.passkeyFile(), await s.stored("devices"), await s.stored("sessions")]).toEqual([undefined, 0, 0]);
+    }
+  });
+
+  it("refuses a registration with an empty response, with sign-in on and off", async () => {
+    for (const config of [SIGN_IN_ON, JSON.stringify({ timeZone: "UTC" })]) {
+      const s = await gated({ passkey: false, config });
+      expect((await s.api("/api/v1/passkey/register", { response: { response: {} } })).status, config).toBe(403);
       expect([await s.passkeyFile(), await s.stored("devices"), await s.stored("sessions")]).toEqual([undefined, 0, 0]);
     }
   });

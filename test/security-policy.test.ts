@@ -40,6 +40,7 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["klyro track list", "klyro change view *"],
   ["klyro change view *", "klyro change checks *"],
   ["klyro change checks *", "klyro change list *"],
+  ["klyro change list *", "klyro change open *"],
 ];
 
 const stateDir = "/klyro-test/state";

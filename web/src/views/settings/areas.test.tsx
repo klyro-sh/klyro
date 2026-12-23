@@ -17,7 +17,7 @@ describe("settings areas", () => {
     }
   });
 
-  it("holds exactly the twelve signed keys of Safety", () => {
+  it("holds exactly the thirteen signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
@@ -31,6 +31,7 @@ describe("settings areas", () => {
       "qualityGate.semgrepConfig",
       "github.checksApp.id",
       "sensitivePaths",
+      "gates.sensitiveExcept",
       "github.acceptedBypass",
     ]);
     expect(safety.filter((key) => !configChangeSigned(key))).toEqual([]);

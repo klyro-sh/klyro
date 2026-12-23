@@ -248,7 +248,8 @@ function withDefaults(stored: StoredSwitches, gates: KlyroConfig["gates"] | unde
     return gates !== undefined && gateLooser(name, gates[name]) ? "gates" : "default";
   };
   return {
-    switches: { ...DEFAULT_SWITCHES, ...gates, ...set } as TrackSwitches,
+    // Only the gates that are track switches: gates.acceptResults is not one.
+    switches: { ...DEFAULT_SWITCHES, ...(gates !== undefined ? Object.fromEntries(GATE_NAMES.map((name) => [name, gates[name]])) : {}), ...set } as TrackSwitches,
     gateSources: Object.fromEntries(GATE_NAMES.map((name) => [name, sourceOf(name)])) as Record<GateName, GateSource>,
   };
 }

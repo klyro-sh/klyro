@@ -5,6 +5,7 @@ import {
   ConfigError,
   GATE_NAMES,
   gateLooser,
+  GLOBAL_GATE_NAMES,
   getConfigValue,
   loadConfig,
   parseConfig,
@@ -19,6 +20,7 @@ import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "../src/github/budget-guard.js";
 import { explainSetting, levenshtein, suggestSettings } from "../src/settings-explain.js";
 import { FakeClock, tempPaths } from "./helpers.js";
+import { runtimeDisplayNames } from "./runtime-names.js";
 
 describe("config", () => {
   it("defaults github.budgetGuardPercent to 20, takes 0 to 50, and refuses -1, 51 and 20.5", () => {
@@ -349,8 +351,8 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true });
-    expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES].sort());
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", sensitiveExcept: [] });
+    expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
       expect(gateLooser(name, gates[name]), name).toBe(false);
@@ -362,6 +364,20 @@ describe("gates", () => {
     expect(setConfigValue({}, "gates.autoMerge", "true")).toEqual({ gates: { autoMerge: true } });
     expect(() => setConfigValue({}, "gates.autoMerge", "yes")).toThrow(ConfigError);
     expect(() => setConfigValue({}, "gates.other", "true")).toThrow(ConfigError);
+  });
+
+  it("accept results only as ask or auto, and only auto is looser", () => {
+    expect(setConfigValue({}, "gates.acceptResults", "auto")).toEqual({ gates: { acceptResults: "auto" } });
+    expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
+    expect(gateLooser("acceptResults", "auto")).toBe(true);
+    expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("take relative globs as sensitive files that need no question, with a repo or without, and any entry is looser", () => {
+    expect(setConfigValue({}, "gates.sensitiveExcept", '["src/plugin/**","o/r:build.ts"]')).toEqual({ gates: { sensitiveExcept: ["src/plugin/**", "o/r:build.ts"] } });
+    for (const bad of ["/etc", "../x", "o/r:/etc", "o/r:"]) expect(() => setConfigValue({}, "gates.sensitiveExcept", JSON.stringify([bad])), bad).toThrow(ConfigError);
+    expect(gateLooser("sensitiveExcept", [])).toBe(false);
+    expect(gateLooser("sensitiveExcept", ["build.ts"])).toBe(true);
   });
 });
 
@@ -386,7 +402,11 @@ describe("config against the runtime catalog", () => {
   });
 
   it("names no single runtime in klyro --help", () => {
-    expect(buildProgram().helpInformation().replace(/\s+/g, " ")).toContain("Takes GitHub issues from a brief to a merged pull request with AI coding sessions.");
+    // test/descriptions.test.ts holds the description's exact words.
+    const program = buildProgram();
+    expect(program.description()).not.toBe("");
+    expect(program.helpInformation().replace(/\s+/g, " ")).toContain(program.description());
+    for (const name of runtimeDisplayNames()) expect(program.description()).not.toContain(name);
   });
 
   it("clears a role's runtime to null with the value the Roles page sends for its empty option", async () => {

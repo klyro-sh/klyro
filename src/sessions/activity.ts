@@ -71,10 +71,11 @@ export const QUIET_MS = 10 * 60_000;
 export const RECORD_TOLERANCE_MS = 15_000;
 /**
  * A background shell started longer ago than this no longer keeps an idle
- * session waiting, ended or not: `klyro prove` runs the test command at most
- * twice for an hour, and `klyro worker wait-review` at most two hours.
+ * session waiting, ended or not: `klyro prove` waits at most 80 minutes and
+ * runs the test command at most twice for an hour, and `klyro worker
+ * wait-review` takes at most two hours.
  */
-export const BACKGROUND_SHELL_MAX_MS = 3 * 60 * 60_000;
+export const BACKGROUND_SHELL_MAX_MS = 4 * 60 * 60_000;
 /** A retry that has not resumed the session this long after it was due is not coming: the session is stalled. */
 export const RETRY_GRACE_MS = 2 * 60_000;
 
@@ -112,8 +113,10 @@ export interface SessionActivity {
   readonly since: number;
   /** The prompt's text or the question, when there is one. */
   readonly detail?: string;
+  /** For `waiting-manager`: when the turn that asked ended, as epoch milliseconds. Unset while it may still run. */
+  readonly turnEndedAt?: number;
   /**
-   * For `idle`: background shells the session started that have not ended.
+   * For `idle` and `waiting-manager`: background shells the session started that have not ended.
    * The runtime resumes the turn when each ends, so the session is waiting, not idle.
    */
   readonly background?: number;
@@ -344,8 +347,11 @@ export function deriveActivity(input: DeriveInput): SessionActivity {
       }
       case "ask":
         return { state: "waiting-input", since: recordAt, ...detail };
-      case "worker-ask":
-        return { state: "waiting-manager", since: Date.parse(record.askedAt ?? record.at), ...detail };
+      case "worker-ask": {
+        const askedAt = Date.parse(record.askedAt ?? record.at);
+        // The question is recorded in the middle of a turn; the Stop hook then writes the record again with its own time.
+        return { state: "waiting-manager", since: askedAt, ...detail, ...(recordAt > askedAt ? { turnEndedAt: recordAt } : {}) };
+      }
       case "stop":
       case "session-end":
         return { state: "idle", since: recordAt };

@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
 import { formatTicketRef, type ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
@@ -629,6 +629,8 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
   const gates = config?.gates;
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
+  const is = (value: string | readonly string[]) => (typeof value === "string" ? `is ${value}` : `has ${value.length} ${value.length === 1 ? "entry" : "entries"}`);
+  if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} ${is(gates[name])}`));
   for (const entry of await trackRegistry(deps.paths).list()) {
     // A gate the track only inherits is already named as gates.<name>.
     const own = looserGates(entry).filter((gate) => gate.from === "track");
@@ -650,13 +652,13 @@ const STALL_ITEMS = 5;
 /**
  * Sessions the clerk's stall watchdog found stalled with nothing it could name,
  * past its threshold (SPEC "Stall watchdog"): one `stallLine` each, with no
- * screen text. Then the stuck workers their manager has not cleared.
+ * screen text. Then the stuck workers their manager has not cleared, and managers that did not brief a short track.
  */
 async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
   const now = deps.now ?? Date.now();
   const stalled = healthStalls(state.watchdog);
-  // Workers only their manager can help; one the watchdog names as well counts once.
+  // What is a manager's to clear; a session the watchdog names as well counts once.
   const named = new Set(stalled.map((e) => e.session));
   const left = escalationsOf(state).filter((e) => e.forManager && !named.has(e.session));
   const lines = [...stalled.map((e) => stallLine(e, now)), ...left.map((e) => safeText(e.text))];

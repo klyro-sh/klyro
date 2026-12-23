@@ -27,7 +27,7 @@ import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.j
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import { WebViews } from "../src/web/views.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -247,6 +247,39 @@ describe("remote.full off", () => {
     const send = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect([send.status, send.json().error]).toEqual([403, NOT_SERVED]);
     expect(r.seen).toEqual([]);
+  });
+});
+
+describe("an assertion that cannot be read, over Tailscale", () => {
+  it.each([false, true])("is refused as a wrong signature is, and changes, starts, answers and registers nothing (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    const phone = new SoftAuthenticator(ORIGIN, HOST);
+    const options = await r.call("/api/v1/passkey/options", { body: { code: (await r.enrollment.issue()).code } });
+    expect(options.status).toBe(200);
+    expect((await r.call("/api/v1/passkey/register", { body: { response: phone.register(options.json()), label: "phone" } })).status).toBe(200);
+    const { decision } = await r.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const trust = (await r.inbox.post(sampleTrustDecision({ id: "trust-a" }), { clerk: true })).decision;
+    const state = async () => [await readFile(r.configFile, "utf8"), await readFile(join(r.dir, "remote-keys.json"), "utf8")];
+    const before = await state();
+    for (const malformed of [{}, { response: {} }]) {
+      for (const [path, body] of [
+        ["/api/v1/settings", { kind: "config", key: "timeZone", value: "Europe/Sofia", assertion: malformed }],
+        ["/api/v1/updates/run", { assertion: malformed }],
+        ["/api/v1/away", { on: true, assertion: malformed }],
+        ["/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: decision.digest, assertion: malformed }],
+        ["/api/v1/decision-batch/answer", { entries: [{ id: "trust-a", digest: trust.digest }], chosen: "trust", assertion: malformed }],
+        ["/api/v1/passkey/register", { response: malformed, label: "tablet" }],
+      ] as const) {
+        const refused = await r.call(path, { body });
+        expect([refused.status, refused.json()], `${path} ${JSON.stringify(malformed)}`).toEqual([403, { error: "the passkey response cannot be read" }]);
+      }
+    }
+    expect(await state()).toEqual(before);
+    expect(r.started).toEqual([]);
+    for (const id of ["deploy", "trust-a"]) {
+      const stored = await r.inbox.store.get(id);
+      expect([stored.status, stored.answer], id).toEqual(["open", undefined]);
+    }
   });
 });
 
