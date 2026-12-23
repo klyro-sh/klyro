@@ -35,3 +35,23 @@ export function mergeRecordDetail(pr: string, line: string): string {
 export function unsignedAnswerDetail(id: string, source: GateSource): string {
   return `${id}: answer accepted without a passkey signature: ${gateSource("requireSignature", source)}`;
 }
+
+/** What the clerk's `sent` key of each result accepted under `gates.acceptResults` starts with; the ticket and the result's id follow. */
+export const RESULT_ACCEPTED_KEY = "gate-skipped:acceptresults:";
+
+/** Starts the key of every result of ticket `t` accepted under `gates.acceptResults`; the colon keeps `#21` from matching `#219`. */
+export function acceptedResultPrefix(t: string): string {
+  return `${RESULT_ACCEPTED_KEY}${t.toLowerCase()}:`;
+}
+
+const ACCEPT_RESULTS = "without owner approval: `gates.acceptResults` is auto.";
+
+/** The comment a result accepted under `gates.acceptResults` leaves on its ticket: what Klyro checked, and what it did not. */
+export function resultRecordLine(resultId: number): string {
+  return `${PREFIX}accepted result ${resultId} ${ACCEPT_RESULTS} Klyro checked that the brief says ships: none and was reviewed as it stands with no risk: line, that this result comment is posted under your login (a worker's report posts there too) and marks every acceptance item PASS, and that no PR is linked; it did not read the result against the brief.`;
+}
+
+/** The `gate-skipped` event's detail for that accept. */
+export function resultRecordDetail(t: string, resultId: number): string {
+  return `${t}: result ${resultId} accepted ${ACCEPT_RESULTS}`;
+}

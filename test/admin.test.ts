@@ -480,6 +480,8 @@ describe("All settings", () => {
   it("marks a gate looser than its default, and no other field", () => {
     const looser = (raw: RawConfig) => configFields(parseConfig(raw), raw).filter((f) => "looser" in f).map((f) => [f.key, f.looser]);
     expect(looser({ gates: { autoMerge: true, requireSignature: false } }).sort()).toEqual([["gates.autoMerge", true], ["gates.requireSignature", true]]);
+    expect(looser({ gates: { acceptResults: "auto" } })).toEqual([["gates.acceptResults", true]]);
+    expect(looser({ gates: { acceptResults: "ask" } })).toEqual([]);
     expect(looser({})).toEqual([]);
     expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
   });
@@ -636,6 +638,7 @@ describe("All settings", () => {
       "gates.autoMerge",
       "gates.holdNewDependencies",
       "gates.requireSignature",
+      "gates.acceptResults",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
       "sessions.sandbox",
@@ -809,9 +812,12 @@ describe("All settings", () => {
     expect((await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "5" })).status).toBe(403);
   });
 
-  it("changes a gate only with a registered passkey's signature over that exact change", async () => {
+  it.each([
+    ["gates.autoMerge", "true", { autoMerge: true }],
+    ["gates.acceptResults", "auto", { acceptResults: "auto" }],
+  ])("changes %s only with a registered passkey's signature over that exact change", async (name, value, saved) => {
     const s = await serve();
-    const change = { key: "gates.autoMerge", value: "true" };
+    const change = { key: name, value };
     const before = await readFile(s.configFile, "utf8");
     expect((await s.api("/api/admin/config", change)).status).toBe(409);
     const key = await s.register();
@@ -821,7 +827,7 @@ describe("All settings", () => {
     expect(await readFile(s.configFile, "utf8")).toBe(before);
     const assertion = await s.sign(key, { kind: "config", ...change });
     expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(200);
-    expect(JSON.parse(await readFile(s.configFile, "utf8")).gates).toEqual({ autoMerge: true });
+    expect(JSON.parse(await readFile(s.configFile, "utf8")).gates).toEqual(saved);
   });
 
   it("never sets a signed or parent config key through the older settings route", async () => {

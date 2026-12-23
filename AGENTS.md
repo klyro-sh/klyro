@@ -1,6 +1,6 @@
 # Klyro: context for agents and reviewers
 
-Klyro is an AI software factory on the owner's own machine: it runs Claude Code sessions and takes tickets from a brief to a merged change, today GitHub issues to GitHub pull requests. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
+Klyro is an AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request. [README.md](README.md) says how to install and use it. [SPEC.md](SPEC.md) is the source of truth for scope: a change that goes beyond it updates SPEC.md first.
 
 - Build and test only through Zuke: `./zuke` runs the full check CI runs. There are no npm scripts.
 - Every dependency is pinned to an exact version; pin a new one to a version published more than about 7 days ago. On CI, the build checks registry signatures (`npm audit signatures` in the `audit` target; a local run skips it, since a worker's sandbox cannot reach sigstore), and `test/dependency-policy.test.ts` checks exact pins, licences, that the lockfile resolves only from the npm registry, and that the launchers install with `--ignore-scripts`. Dependabot (`.github/dependabot.yml`) proposes updates weekly after a 7-day cooldown.
@@ -9,8 +9,8 @@ Klyro is an AI software factory on the owner's own machine: it runs Claude Code 
 ## What Klyro is
 
 - One person, their repos on GitHub, and their own Mac or Linux box. Nothing is hosted and no other service calls Klyro, except the owner's own devices over Tailscale when remote access is on.
-- GitHub Issues is the only tracker implementation, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
-- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker or code host other than GitHub, Projects v2, several Claude organizations.
+- GitHub Issues is the only tracker implementation, behind the tracker provider SPEC.md's "Providers" describes, and GitHub the only code host. Claude Code is the only AI runtime implementation, behind the interface SPEC.md's "AI runtime" describes. A **track** is a parent issue labelled `klyro:track`; its sub-issues are **tickets**, keyed `owner/repo#number`, and a ticket's status is one `klyro:*` label. A ticket's **brief** is the `<!-- klyro:brief -->` section of its issue body. One ticket becomes one PR.
+- One fixed pipeline with per-track switches, not a flow engine. SPEC.md's "Non-goals for v1" lists what is left out on purpose: deploys, release and QA sessions, a tracker or code host other than GitHub, an AI runtime other than Claude Code, Projects v2, several Claude organizations.
 - Written in TypeScript only. No Python, anywhere.
 
 ## Architecture
@@ -61,7 +61,7 @@ flowchart LR
 | Path | What lives there |
 | --- | --- |
 | `src/bin.ts`, `src/cli.ts` | The `klyro` entry point and the commander program. |
-| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `changes` (`klyro change` view, checks and list), `roles`, `helper` (a helper agent as its own process), `remote`, `janitor`, `findings`, `memory` (remember, recall, forget), `mcp` (the MCP server and its write services), `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
+| `src/commands/` | One file per command group: `tracks` (and `ticket`), `briefs` (and `hook`), `sessions` (and `worker`), `pipeline` (runner, clerk, events), `decisions` (decision, inbox, passkey), `checks` (quality gate), `changes` (`klyro change` view, checks, list and open), `roles`, `helper` (a helper agent as its own process), `remote`, `janitor`, `findings`, `memory` (remember, recall, forget), `mcp` (the MCP server and its write services), `overlaps` (the overlap check and accepting a pair), `extras` (away, snapshot, friction, triage, scorecard, stats, daily). One exception: `admin.ts` registers no command; it builds the admin pages' service for `klyro inbox serve`. |
 | `src/mcp/` | `klyro mcp`'s MCP server over stdio for the owner's own client (`server.ts`): five read tools over the track and inbox services, with untrusted text escaped, and two write tools (a finding, a friction entry). |
 | `src/refusal.ts` | `Refusal` and `InvalidRequest`: errors the CLI prints and the server answers with 409 and 400. |
 | `src/gates.ts` | The texts of the record Klyro leaves when a gate the owner loosened (`autoMerge` on, `requireSignature` off, on the track or in the config's `gates`) lets a merge or an answer go ahead. |
@@ -82,7 +82,7 @@ flowchart LR
 | `src/helper.ts` | `klyro helper`'s checks and run: which helper, session, folders, runtime and environment (SPEC.md "Helper agents on another runtime"). Its read guard is `src/plugin/helper-guard.ts`, which fails closed. |
 | `src/decisions/` | The decision store and inbox, the blind pick, local and remote passkeys (WebAuthn). |
 | `src/events/` | The per-track event bus (`events/*.jsonl`) with counted ids, wait and ack. |
-| `src/quality/` | The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result; the scenario result that sets `klyro/scenario` (`scenario.ts`); the revert check behind `klyro prove` (`proof.ts`) and its journal, which the guard also reads (`journal.ts`). |
+| `src/quality/` | The quality gate's scanners (gitleaks, osv-scanner, semgrep) and the report that sets `klyro/security` and `klyro/review`, and also `klyro/proof` from a `klyro prove` result; the scenario result that sets `klyro/scenario` (`scenario.ts`); the revert check behind `klyro prove` (`proof.ts`), the machine-wide turn and the load wait before its runs (`prove-queue.ts`), and its journal, which the guard also reads (`journal.ts`). |
 | `src/janitor/` | Cleanup of worktrees, finished branches, session files and Klyro's Docker resources. |
 | `src/remote/` | Tailscale: `tailscale serve` routes Klyro added, request checks, `whois`; `admin.ts` holds remote setup, off and enroll, shared by the CLI and the page. |
 | `src/web/` | The HTTP server, the API route table and zod schemas (`api.ts`, `schemas.ts`, `schemas-admin.ts`), the views' data (`views.ts`), the admin pages' service (`admin.ts`), the owner's actions on the page (`actions.ts`), the types and texts the server and the React app share (`shared-actions.ts`, `shared-admin.ts`), the event stream (`feed.ts`), the remote listener (`remote.ts`). |

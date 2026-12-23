@@ -271,6 +271,23 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/tracks/registry.ts",
     related: ["track.requireSignature", "gates.autoMerge"],
   },
+  "gates.acceptResults": {
+    title: "Accept results without asking",
+    what: "What happens when a ships: none ticket, one that opens no PR, reports its result. With auto, the clerk accepts the result and closes the ticket without asking you, when the brief was reviewed as it stands and has no risk: line, and the result's acceptance list marks every item PASS. Each one leaves a comment on the ticket. Any other result still asks. It holds for every track; no track switch overrides it.",
+    when: "Set it to auto when you trust your workers' own reports on tickets that change no files.",
+    default: "ask: you accept each result in the inbox.",
+    options: [
+      { value: "ask", text: "Each result waits for your answer in the inbox." },
+      { value: "auto", text: "A result that marks every acceptance item PASS closes its ticket without asking, unless its brief has a risk: line or is not reviewed as it stands." },
+    ],
+    risk: "high",
+    confirm: {
+      text: "With auto, Klyro closes a ships: none ticket when its result marks every acceptance item PASS, without asking you. The result is posted under your login (a worker's report posts there too), and Klyro does not read it against the brief. Change it?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/acceptance.ts",
+    related: ["gates.autoMerge", "gates.requireSignature"],
+  },
 
   // ---- Sessions ----
   defaultRuntime: {

@@ -138,6 +138,8 @@ export interface PullHost {
   linked(ticket: TicketRef): Promise<LinkedPull[]>;
   merge(pull: ChangeRef, headSha: string): Promise<void>;
   closeIssue(ref: TicketRef): Promise<void>;
+  /** Posts a comment on a ticket from the owner's login: only the record of a result accepted under `gates.acceptResults` (src/gates.ts). */
+  commentTicket?(ref: TicketRef, body: string): Promise<void>;
   /** The signed-in GitHub login. Klyro merges only PRs this login opened. */
   viewer(): Promise<string>;
   /**
@@ -204,6 +206,8 @@ export interface ClerkDeps {
   readonly checksApp?: number | null;
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
+  /** The config's gates with no track switch, as this run read them; missing means `ask`. */
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults">;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -756,6 +760,10 @@ export class TrackRun {
         }
         this.finished.add(t);
       },
+      sent: (key) => this.state.sent[key] !== undefined,
+      sentAt: (key) => this.state.sent[key],
+      sentWith: (prefix) => Object.keys(this.state.sent).some((key) => key.startsWith(prefix)),
+      recordNow: (key, event) => this.recordNow(key, event),
     });
     this.held = new HeldFindings(deps, {
       track,
@@ -792,6 +800,24 @@ export class TrackRun {
     if (this.state.sent[key] !== undefined || this.pending.some((p) => p.key === key)) return false;
     this.pending.push({ key, event });
     return true;
+  }
+
+  /**
+   * Saves the event in the outbox with its key marked sent, in one write, so
+   * a stop right after loses neither; the next run writes it. A failed save
+   * throws and leaves both out.
+   */
+  private async recordNow(key: string, event: NewEvent): Promise<void> {
+    const item = { track: formatTicketRef(this.track), event: { ...event } };
+    this.state.outbox.push(item);
+    this.state.sent[key] = this.now;
+    try {
+      await this.save();
+    } catch (error) {
+      this.state.outbox = this.state.outbox.filter((queued) => queued !== item);
+      delete this.state.sent[key];
+      throw error;
+    }
   }
 
   private act(line: string): void {
@@ -932,8 +958,8 @@ export class TrackRun {
     if (ticket.closed) {
       // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
       await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
-      // A ships: none ticket closed after its result was accepted, with its status not yet written.
-      if (linked.length === 0 && !isFinished(ticket) && (await this.accepts.hasAcceptAnswer(ticket))) await this.accepts.check(ticket, linked, true);
+      // A ships: none ticket closed after its result was accepted, by the owner or under gates.acceptResults, with its status not yet written.
+      if (linked.length === 0 && !isFinished(ticket) && (this.accepts.autoAccepted(ticket) || (await this.accepts.hasAcceptAnswer(ticket)))) await this.accepts.check(ticket, linked, true);
       for (const p of pulls) {
         await this.withdrawStaleMergeQuestions(p, `${t} was closed`, true);
         await this.held.withdraw(p.ref, `${t} was closed`);

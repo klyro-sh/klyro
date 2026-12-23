@@ -635,14 +635,14 @@ describe("klyro session list --json", () => {
 });
 
 describe("session service", () => {
-  async function setup(screen: string | (() => string) = "") {
+  async function setup(screen: string | (() => string) = "", startedAt = T0 - 60 * MIN) {
     const read = typeof screen === "string" ? () => screen : screen;
     const stateDir = await tempDir();
     const clock = new FakeClock(T0);
     const keys: Array<[string, string]> = [];
     const live: TmuxSession[] = [{ name: "w", alive: true, createdAt: "" }];
     const registry = new SessionRegistry(join(stateDir, "sessions.json"));
-    await registry.put({ name: "w", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(T0 - 60 * MIN).toISOString() });
+    await registry.put({ name: "w", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(startedAt).toISOString() });
     const svc = new SessionService({
       tmux: {
         newSession: async () => {},
@@ -688,6 +688,16 @@ describe("session service", () => {
     await appendFile(transcript, ended("b2", T0 - 5 * MIN));
     await recordActivity(stateDir, "w", { event: "stop" }, T0 - 5 * MIN);
     expect((await svc.list())[0]?.activity).toEqual({ state: "idle", since: T0 - 5 * MIN });
+  });
+
+  it("counts a background shell for four hours, longer than a klyro prove can take", async () => {
+    const { svc, stateDir } = await setup("", T0 - 10 * HOUR);
+    const transcript = join(stateDir, "t.jsonl");
+    const launch = (id: string, at: number) => entry("user", at, { message: { content: [{ type: "tool_result" }] }, toolUseResult: { backgroundTaskId: id } });
+    await writeFile(transcript, launch("old", T0 - 4 * HOUR - MIN) + launch("proof", T0 - 4 * HOUR + MIN) + entry("assistant", T0 - 3 * HOUR));
+    await recordActivity(stateDir, "w", { event: "start", transcriptPath: transcript }, T0 - 5 * HOUR);
+    await recordActivity(stateDir, "w", { event: "stop" }, T0 - 3 * HOUR);
+    expect((await svc.list())[0]?.activity).toMatchObject({ state: "idle", background: 1 });
   });
 
   it("picks a menu option only while the screen shows a menu that lists it", async () => {

@@ -9,6 +9,7 @@ import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
+import type { ProveQueue } from "./quality/prove-queue.js";
 import { ServeRecordStore } from "./remote/serve.js";
 import { PasskeyStore } from "./decisions/passkey.js";
 import { DecisionStore } from "./decisions/store.js";
@@ -86,6 +87,8 @@ export interface ContextDeps {
   readonly isTerminal?: () => boolean;
   /** The home folder the sessions' `~/` deny rules mean; tests pass their own. Defaults to `os.homedir()`. */
   readonly home?: string;
+  /** The queue `klyro prove` waits in; tests pass their own. Defaults to the machine's. */
+  readonly proveQueue?: ProveQueue;
 }
 
 /** The sessions Klyro started, `<state>/sessions.json`. */
@@ -552,6 +555,9 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
       },
       merge: (pull, sha) => codeHostFor(hosts, pull).merge(pull, sha),
       closeIssue: (ref) => trackerFor(trackers, ref).closeTicket(ref),
+      commentTicket: async (ref, body) => {
+        await trackerFor(trackers, ref).comment(ref, body);
+      },
       files: (pull) => codeHostFor(hosts, pull).changeFiles(pull),
       body: (pull) => codeHostFor(hosts, pull).readChange(pull).then((p) => p.body),
       findingThreads: (pull) => codeHostFor(hosts, pull).findingThreads(pull),
@@ -584,6 +590,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     signedIn: async (role) => (await resolveRuntime(config, roleRuntime(config, role)).probe(deps.run)).signedIn,
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
+    gates: config.gates,
     budgetGuardPercent: config.github.budgetGuardPercent,
     ...(options.dryRun ? { dryRun: true } : {}),
   });

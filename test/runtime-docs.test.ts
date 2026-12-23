@@ -10,7 +10,7 @@ import { RUNTIME_CASES } from "./runtime-contract.js";
 
 /**
  * Keeps docs/runtimes.md and docs/runtimes/claude-code.md true: the paths,
- * links, names and values they give. Each check returns its problems, so a
+ * links, names and values they give, and the README's links. Each check returns its problems, so a
  * case can show that it fails on a wrong text. Whether the prose is right is
  * a reviewer's job.
  */
@@ -180,6 +180,17 @@ describe.each([
 
   it("links only to files and headings that exist", () => {
     expect(linkProblems(page, text)).toEqual([]);
+  });
+});
+
+describe("README.md", () => {
+  it("links only to files and headings that exist", () => {
+    expect(linkProblems("README.md", read("README.md"))).toEqual([]);
+  });
+
+  it("fails on a wrong anchor and a missing file", () => {
+    const text = change(change(read("README.md"), "(SPEC.md#providers)", "(SPEC.md#gone)"), "(docs/providers.md)", "(docs/gone.md)");
+    expect([...new Set(linkProblems("README.md", text))]).toEqual(["docs/gone.md", "SPEC.md#gone"]);
   });
 });
 

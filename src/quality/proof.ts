@@ -9,6 +9,7 @@ import { safeText } from "../text.js";
 import { JOURNAL_NAME } from "./journal.js";
 import { defuseMarkers, inline, isTestPath, sha } from "./report.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
+import { type ProveQueue, takeTurn, type Turn, TURN_ENV, TURN_HELD, waitForLoad, type WaitIo } from "./prove-queue.js";
 
 /**
  * The revert check (SPEC "Quality gate", Proof): `klyro prove` runs the repo's
@@ -17,7 +18,8 @@ import { jsonProblem, schemaProblems } from "./problems.js";
  * its test files kept, where it must fail. Plain code, no model. It runs in
  * the worker's own worktree, inside its sandbox, and puts every file back
  * however it ends: a journal in the worktree's git folder lets the next run
- * undo a run that was killed.
+ * undo a run that was killed. Before its runs it waits for its turn on the
+ * machine and for a calmer load (prove-queue.ts).
  */
 
 export const PROOF_SETTINGS = ".klyro/proof.json";
@@ -492,6 +494,8 @@ export interface ProveDeps {
   readonly kill?: Kill;
   readonly signals?: OnSignals;
   readonly pid?: number;
+  /** The machine's queue of proofs and its load; without it, `prove` neither queues nor waits. */
+  readonly queue?: ProveQueue;
   readonly out: (line: string) => void;
 }
 
@@ -523,6 +527,8 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const kill = deps.kill ?? ((pid, signal) => process.kill(pid, signal));
   const clock = deps.clock ?? systemClock;
   const say = (line: string) => deps.out(line);
+  // A proof that another proof's test command started runs inside that one's turn.
+  const queue = deps.env[TURN_ENV] === TURN_HELD ? undefined : deps.queue;
 
   if (options.restore === true) {
     if (options.base !== undefined || options.out !== undefined) throw new Error("--restore takes only --dir");
@@ -620,15 +626,23 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   const state: Journal = { version: 1, pid: deps.pid ?? process.pid, pgid: null, head, paths: record.reverted };
   let interrupted: NodeJS.Signals | undefined;
   let active: GroupHandle | undefined;
+  let turn: Turn | undefined;
   const unsubscribe = (deps.signals ?? processSignals)((signal) => {
     interrupted ??= signal;
     active?.stop();
   });
   try {
     await writeJournal(journalFile, state);
+    const io: WaitIo = { say, interrupted: () => interrupted !== undefined };
+    /** Ends a run a signal stopped while it waited: nothing is reverted then, so no file is touched. */
+    const finishWait = async (signal: NodeJS.Signals): Promise<ProveEnd> => {
+      await unlink(journalFile).catch(() => undefined);
+      say(`Interrupted by ${signal} while waiting; nothing was reverted.`);
+      return { code: EXIT_ON[signal] ?? 1 };
+    };
     const runOnce = async (): Promise<{ run: GroupRun; rec: RunRecord }> => {
       const started = clock.now();
-      const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: deps.env, timeoutMs });
+      const handle = runGroup({ spawn: deps.spawn ?? nodeSpawn, after: deps.after ?? realAfter, kill, command, cwd: top, env: { ...deps.env, [TURN_ENV]: TURN_HELD }, timeoutMs });
       active = handle;
       if (handle.pgid !== undefined) await writeJournal(journalFile, { ...state, pgid: handle.pgid });
       if (interrupted !== undefined) handle.stop();
@@ -649,6 +663,18 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
       return { code: EXIT_ON[signal] ?? 1 };
     };
 
+    if (queue !== undefined) {
+      turn = await takeTurn(queue, io);
+      await waitForLoad(queue, io);
+      if (interrupted !== undefined) return await finishWait(interrupted);
+      const moved = await changedWhileWaiting(git, head);
+      if (interrupted !== undefined) return await finishWait(interrupted);
+      if (moved !== undefined) {
+        await unlink(journalFile).catch(() => undefined);
+        throw new Error(`${moved} while klyro prove waited, so nothing was run; run klyro prove again`);
+      }
+    }
+
     // The head run.
     const first = await runOnce();
     if (interrupted !== undefined) return await finishInterrupted(interrupted);
@@ -661,6 +687,11 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     };
     if (first.run.timedOut) return await headFailed(`\`${shown(command)}\` timed out at the head after ${timeoutMs / 60_000} min`, first.run.output);
     if (first.run.code !== 0) return await headFailed(`\`${shown(command)}\` fails at the head`, first.run.output);
+    if (queue !== undefined) {
+      // Before the checks below, so nothing waits between them and the revert.
+      await waitForLoad(queue, io);
+      if (interrupted !== undefined) return await finishWait(interrupted);
+    }
     const changed = await git(["status", "--porcelain", "-z", "--untracked-files=no", "--ignore-submodules=dirty"]);
     if (changed.code !== 0) {
       await unlink(journalFile).catch(() => undefined);
@@ -721,8 +752,19 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
     printTail(say, second.run.output);
     return end;
   } finally {
+    await turn?.release();
     unsubscribe();
   }
+}
+
+/** What changed in the worktree since `prove` checked it at `head`, or undefined. */
+async function changedWhileWaiting(git: Git, head: string): Promise<string | undefined> {
+  const now = await git(["rev-parse", "--verify", "HEAD^{commit}"]);
+  if (now.code !== 0) return `HEAD stopped resolving (${safeText(now.stderr.trim())})`;
+  if (now.stdout.trim() !== head) return `HEAD moved from ${head.slice(0, 7)} to ${now.stdout.trim().slice(0, 7)}`;
+  const status = await git(["status", "--porcelain", "-z", "--untracked-files=normal", "--ignore-submodules=dirty"]);
+  if (status.code !== 0) return `git status started to fail (${safeText(status.stderr.trim())})`;
+  return status.stdout === "" ? undefined : `the worktree changed (${list(statusPaths(status.stdout))})`;
 }
 
 function alive(kill: Kill, pid: number): boolean {

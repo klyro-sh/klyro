@@ -496,6 +496,8 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
         },
         interactive: async () => 0,
         clock: new FakeClock(),
+        // Its own queue folder: the machine's may be held by the proof that runs these tests.
+        proveQueue: { folder: join(scratch, "cli-queue"), load: () => 0, cores: () => 1, clock: new FakeClock(), every: () => () => undefined },
       });
       program.exitOverride();
       await program.parseAsync(["node", "klyro", "prove", "--dir", repo, "--base", base, "--out", out()]);

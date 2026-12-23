@@ -114,7 +114,7 @@ export const configSchema = z.strictObject({
     .default([]),
   /**
    * The owner-decision gates for every track; a track's own switch of the same
-   * name overrides one. Only the owner changes them (src/owner-only.ts).
+   * name, where there is one, overrides it. Only the owner changes them (src/owner-only.ts).
    */
   gates: z
     .strictObject({
@@ -124,6 +124,12 @@ export const configSchema = z.strictObject({
       holdNewDependencies: z.boolean().default(true),
       /** An "ask me first" answer needs the owner's passkey signature; off is looser. */
       requireSignature: z.boolean().default(true),
+      /**
+       * `auto`: the clerk accepts a `ships: none` result whose acceptance list
+       * marks every item PASS without asking (src/pipeline/acceptance.ts);
+       * looser. It has no track switch.
+       */
+      acceptResults: z.enum(["ask", "auto"]).default("ask"),
     })
     .prefault({}),
   sessions: z
@@ -387,14 +393,18 @@ export const configSchema = z.strictObject({
 
 export type KlyroConfig = z.infer<typeof configSchema>;
 
-/** The gates of the `gates` section, each also a track switch. */
+/** The gates of the `gates` section that are also track switches. */
 export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature"] as const;
 export type GateName = (typeof GATE_NAMES)[number];
+
+/** The gates of the `gates` section with no track switch: they hold for every track. */
+export const GLOBAL_GATE_NAMES = ["acceptResults"] as const;
+export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.parse(undefined);
 
 /** Whether a gate set to `value` lets more go ahead than its default does. */
-export function gateLooser(name: GateName, value: boolean): boolean {
+export function gateLooser<N extends GateName | GlobalGateName>(name: N, value: KlyroConfig["gates"][N]): boolean {
   return value !== DEFAULT_GATES[name];
 }
 

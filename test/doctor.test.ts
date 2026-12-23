@@ -83,6 +83,7 @@ describe("runDoctor", () => {
       expect(await gates({ records: { "o/r#5": record() } })).toEqual(ok(`every gate at its default; ${PENDING}`));
       expect(await gates({ records: { "o/r#5": record({ confirmed: false }) } })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
+      expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
     });
 
     it("still names a track's own gate when the config cannot be read", async () => {

@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { SKIPPABLE_GATES } from "../gates.js";
+import { RESULT_ACCEPTED_KEY, SKIPPABLE_GATES } from "../gates.js";
 import { ACTIVITY_STATES } from "../sessions/activity.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
@@ -286,7 +286,7 @@ export function mergeHolds(state: Pick<ClerkState, "heldForMerge" | "tickets">):
   );
 }
 
-/** Dedupe keys older than this are dropped, so the file stays small. */
+/** Dedupe keys older than this are dropped, so the file stays small; the keys of results accepted under `gates.acceptResults` stay. */
 export const SENT_RETENTION_MS = 30 * 24 * 60 * 60_000;
 
 export function emptyState(): ClerkState {
@@ -321,6 +321,8 @@ export class ClerkStateStore {
 
   async write(state: ClerkState, now: number): Promise<void> {
     for (const [key, at] of Object.entries(state.sent)) {
+      // Kept for good: it is what stops Klyro from accepting the same result again after a reopen.
+      if (key.startsWith(RESULT_ACCEPTED_KEY)) continue;
       if (now - at > SENT_RETENTION_MS) delete state.sent[key];
     }
     for (const map of [state.approvals, state.workerMissing]) {

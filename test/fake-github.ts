@@ -80,6 +80,8 @@ export interface FakePull {
   checkSuites?: Array<FakeCheckSuite | null>;
   /** GitHub's count of the App's suites on the last commit; the fixtures' length when missing. */
   checkSuitesTotal?: number;
+  /** The repo (`owner/repo`) the head branch is in; the PR's own when missing, null when GitHub no longer has it. */
+  headRepo?: string | null;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
 }
@@ -149,6 +151,8 @@ export class FakeGitHub {
   readonly repoLabels = new Map<string, Set<string>>();
   readonly requests: FakeRequest[] = [];
   readonly pulls: FakePull[] = [];
+  /** Branches a branch read finds, keyed `owner/repo` in lower case. */
+  readonly branches = new Map<string, Set<string>>();
   /** Bodies of merge requests, so tests can check the method and head sha. */
   readonly merges: Array<Record<string, unknown>> = [];
   /** The login of the token the client reads with. */
@@ -206,6 +210,13 @@ export class FakeGitHub {
   static idOf(issue: FakeIssue): number {
     let h = 7;
     for (const c of `${issue.owner}/${issue.repo}#${issue.number}`.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 1_000_000_007;
+    return h;
+  }
+
+  /** A repo's database id: names ignore case, and no two repos share one. */
+  static repoIdOf(repo: string): number {
+    let h = 11;
+    for (const c of repo.toLowerCase()) h = (h * 31 + c.charCodeAt(0)) % 1_000_000_007;
     return h;
   }
 
@@ -711,6 +722,35 @@ export class FakeGitHub {
       });
       return json(201, { state: body?.state, context: body?.context });
     }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/branches\/(.+)$/.exec(path);
+    if (m && method === "GET") {
+      const branch = m[3] ?? "";
+      if (this.branches.get(`${m[1]}/${m[2]}`.toLowerCase())?.has(branch) !== true) return json(404, { message: "Branch not found" });
+      return json(200, { name: branch, commit: { sha: "a".repeat(40) } });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(path);
+    if (m && method === "GET") {
+      // The state is honoured, the `head` filter is not: a caller must not rely on it.
+      const repo = `${m[1]}/${m[2]}`;
+      const state = new URLSearchParams(search).get("state") ?? "open";
+      const pulls = this.pulls.filter((p) => `${p.owner}/${p.repo}`.toLowerCase() === repo.toLowerCase() && (state === "all" || (state === "open") === (p.state === "OPEN")));
+      return json(200, pulls.map((p) => this.restPull(p)));
+    }
+    if (m && method === "POST") {
+      const [owner = "", repo = ""] = [m[1], m[2]];
+      const here = (i: { owner: string; repo: string }) => `${i.owner}/${i.repo}`.toLowerCase() === `${owner}/${repo}`.toLowerCase();
+      const number = Math.max(0, ...[...this.issues.values(), ...this.pulls].filter(here).map((i) => i.number)) + 1;
+      const text = String(body?.body ?? "");
+      const pull = this.addPull(`${owner}/${repo}#${number}`, {
+        author: this.viewer,
+        isDraft: body?.draft === true,
+        headRefName: String(body?.head),
+        baseRefName: String(body?.base),
+        body: text,
+        closes: [...text.matchAll(/\bCloses ([\w.-]+\/[\w.-]+#\d+)/gi)].map((c) => c[1] ?? ""),
+      });
+      return json(201, this.restPull(pull));
+    }
     m = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/files$/.exec(path);
     if (m && method === "GET") {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
@@ -832,6 +872,21 @@ export class FakeGitHub {
       }
     }
     return json(404, { message: `fake: no route ${method} ${path}` });
+  }
+
+  /** A pull request as the REST list and create calls give it, with the ids of its head and base repos. */
+  private restPull(p: FakePull): Record<string, unknown> {
+    const base = `${p.owner}/${p.repo}`;
+    const head = p.headRepo === undefined ? base : p.headRepo;
+    return {
+      number: p.number,
+      html_url: `https://github.com/${base}/pull/${p.number}`,
+      state: p.state === "OPEN" ? "open" : "closed",
+      draft: p.isDraft,
+      user: { login: p.author },
+      head: { ref: p.headRefName, sha: p.headRefOid, repo: head === null ? null : { id: FakeGitHub.repoIdOf(head), full_name: head } },
+      base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base } },
+    };
   }
 
   private labelsOf(repo: string): Set<string> {

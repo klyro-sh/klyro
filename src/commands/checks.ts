@@ -10,6 +10,7 @@ import type { GitHubClient } from "../github/codehost.js";
 import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
+import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
@@ -76,7 +77,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
           ...(options.out !== undefined ? { out: options.out } : {}),
           ...(options.restore === true ? { restore: true } : {}),
         },
-        { run: deps.run, env: { ...deps.env }, ...(deps.clock !== undefined ? { clock: deps.clock } : {}), out: print },
+        { run: deps.run, env: { ...deps.env }, ...(deps.clock !== undefined ? { clock: deps.clock } : {}), queue: deps.proveQueue ?? realProveQueue(), out: print },
       );
       if (end.code === 1) io.fail();
       else if (end.code !== 0) process.exitCode = end.code;
