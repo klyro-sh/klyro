@@ -707,10 +707,12 @@ describe("doctor: the AI runtime check", () => {
     });
 
     it("reports Pi's version and the versions known to work, and does not fail another one", async () => {
-      vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "tiny" }] }));
+      vi.stubGlobal("fetch", () => {
+        throw new Error("the global fetch was used");
+      });
       try {
         const { run } = fakeRunner((program, args) => (program === "pi" ? { stdout: "9.9.9\n" } : allToolsWork(program, args)));
-        const d = await deps({ run });
+        const d = await deps({ run, localFetch: async () => Response.json({ data: [{ id: "tiny" }] }) });
         await withConfig(d, { runtimes: { desk: { kind: "local-pi", local: { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:11434/v1" } } }, inbox: { blindPickRuntime: "desk" } });
         expect((await runDoctor(d)).find((r) => r.name === "runtime desk")).toEqual({
           name: "runtime desk",

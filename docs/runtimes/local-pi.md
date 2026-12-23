@@ -62,6 +62,7 @@ The error names the step and never holds the model's output or a program's own t
 | Error | What to do |
 | --- | --- |
 | `pi` or `rec` not found or not working | Install it, or put it on PATH. |
+| `pi --version` exited with a code, or did not answer in time | Pi is installed but does not run: run `pi --version` yourself to see why. |
 | no model server answers | Start the server, or correct `baseUrl`. |
 | the server does not list the model | Load or download the model, or correct `model`. |
 | Rec says Flint is not ready | Start Flint in Rec. |
