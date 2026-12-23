@@ -1204,7 +1204,9 @@ export class TrackRun {
     }
     if (unmet.length > 0 || !mergeable) {
       // Blocked while green, or blocked with checks pending: a required check
-      // that never reports shows as expected, which reads as pending.
+      // that never reports shows as expected, which reads as pending. A PR that lacks
+      // only the gate or the scenario is never stuck: it is green (so its checks are not
+      // "none") and mergeable (so not "blocked").
       const stuck =
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);

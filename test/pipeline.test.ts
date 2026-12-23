@@ -2126,6 +2126,16 @@ describe("clerk", () => {
       expect((await never.clerk().run()).notes.join("\n")).not.toContain("no longer ready");
     });
 
+    it.each(cases.filter(([reason]) => reason === "quality gate not passed" || reason === "scenario not passed"))("does not report a PR as blocked when it is mergeable and lacks only this: %s", async (_reason, make, breakIt) => {
+      const w = await make();
+      breakIt(w);
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS);
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).not.toContain("merge-blocked");
+      expect(w.gh.merges).toEqual([]);
+    });
+
     it("merges a second ready PR on the run after the one that merged the first", async () => {
       const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
       w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
