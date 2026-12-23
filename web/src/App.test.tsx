@@ -360,11 +360,11 @@ describe("over Tailscale with remote.full", () => {
         configFile: "/c",
         stateDir: "/s",
         passkey: true,
-        fields: [{ key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false }],
+        fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
       } satisfies ConfigView;
       render(<App remote />);
-      const input = await screen.findByLabelText(/janitor\.intervalMinutes/);
-      fireEvent.change(input, { target: { value: "120" } });
+      const input = await screen.findByLabelText(/inbox\.port/);
+      fireEvent.change(input, { target: { value: "6800" } });
       const row = (input as HTMLElement).closest(".row") as HTMLElement;
       await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
       expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
@@ -1666,7 +1666,7 @@ describe("Updates", () => {
     render(<App />);
     const line = await screen.findByText(paragraph("Auto update:"));
     expect(line.textContent).toBe("Auto update: off. Turn it on in Settings.");
-    expect(line.querySelector("a")?.getAttribute("href")).toBe("/settings");
+    expect(line.querySelector("a")?.getAttribute("href")).toBe("/settings?setting=updates.auto");
   });
 
   it("says when auto update checks next, what its last check found, and marks an automatic run", async () => {
@@ -1913,7 +1913,7 @@ describe("Settings admin", () => {
     configFile: "/h/.config/klyro/config.json",
     stateDir: "/h/.local/state/klyro",
     passkey: false,
-    fields: [{ key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false }],
+    fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
   };
 
   it("shows both addresses, the config paths, and changes any key with the command it runs", async () => {
@@ -1921,17 +1921,17 @@ describe("Settings admin", () => {
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = remote;
     routes["GET /api/admin/config"] = config;
-    routes["POST /api/admin/config"] = { command: "klyro config set janitor.intervalMinutes 120", config };
+    routes["POST /api/admin/config"] = { command: "klyro config set inbox.port 6800", config };
     render(<App />);
     expect(await screen.findByText("https://mac.tail1234.ts.net:8443/decisions")).toBeTruthy();
     expect(screen.getByText("http://localhost:6767/now")).toBeTruthy();
     expect(await screen.findByText("/h/.config/klyro/config.json")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/janitor\.intervalMinutes/), { target: { value: "120" } });
-    expect(screen.getByText("klyro config set janitor.intervalMinutes 120")).toBeTruthy();
-    const row = (screen.getByLabelText(/janitor\.intervalMinutes/) as HTMLElement).closest(".row") as HTMLElement;
+    fireEvent.change(screen.getByLabelText(/inbox\.port/), { target: { value: "6800" } });
+    expect(screen.getByText("klyro config set inbox.port 6800")).toBeTruthy();
+    const row = (screen.getByLabelText(/inbox\.port/) as HTMLElement).closest(".row") as HTMLElement;
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
-    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "janitor.intervalMinutes", value: "120" });
-    expect(await screen.findByText("Ran: klyro config set janitor.intervalMinutes 120")).toBeTruthy();
+    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "inbox.port", value: "6800" });
+    expect(await screen.findByText("Ran: klyro config set inbox.port 6800")).toBeTruthy();
   });
 
   it("needs the passkey to remove a device key once one is registered, and sends nothing without it", async () => {

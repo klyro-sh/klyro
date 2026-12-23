@@ -142,11 +142,11 @@ async function open(path = "/settings?section=safety", view?: ConfigView) {
 const readAgain = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
 
 describe("the Safety section", () => {
-  it("comes after Tracks and before Access, with a row per key", async () => {
+  it("comes after Tracks and before Housekeeping, with a row per key", async () => {
     await open();
     expect(section()).toBe("Safety");
     const names = [...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent);
-    expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Access"]);
+    expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Feedback", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Claude Code", "Before a merge"]);
     for (const key of KEYS) {
@@ -164,7 +164,7 @@ describe("the Safety section", () => {
     const extra = { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true } as const;
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, extra] });
     const all = screen.getByRole("heading", { name: "All settings" }).closest("section") as HTMLElement;
-    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-janitor.intervalMinutes", "config-identity.signIn"]);
+    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-inbox.port", "config-identity.signIn"]);
     expect(within(all).getByText(/those under Safety/)).toBeTruthy();
     expect(findRow("identity.signIn")).toBeNull();
   });
@@ -257,10 +257,10 @@ describe("reading the config", () => {
 
   it("shares a save with All settings", async () => {
     await open();
-    const janitor = screen.getByLabelText(/janitor\.intervalMinutes/) as HTMLInputElement;
-    routes["POST /api/admin/config"] = { command: "klyro config set janitor.intervalMinutes 120", config: configView({ "janitor.intervalMinutes": "120", [HOSTS]: '["a.example"]' }) };
-    fireEvent.change(janitor, { target: { value: "120" } });
-    await click(within(janitor.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
+    const port = screen.getByLabelText(/inbox\.port/) as HTMLInputElement;
+    routes["POST /api/admin/config"] = { command: "klyro config set inbox.port 6800", config: configView({ "inbox.port": "6800", [HOSTS]: '["a.example"]' }) };
+    fireEvent.change(port, { target: { value: "6800" } });
+    await click(within(port.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
     expect(items(HOSTS)).toEqual(["a.example"]);
   });
 });
@@ -330,7 +330,7 @@ describe("checking what is typed", () => {
   it("sends an emptied App id as null", async () => {
     await open(undefined, configView({ "github.checksApp.id": "42" }));
     expect(field("github.checksApp.id").value).toBe("42");
-    expect(field("github.checksApp.id").placeholder).toBe("None");
+    expect(field("github.checksApp.id").placeholder).toBe("Not set");
     type("github.checksApp.id", "");
     await press("github.checksApp.id");
     expect(sentTo("/api/admin/config")).toMatchObject([{ key: "github.checksApp.id", value: "null" }]);
@@ -461,9 +461,9 @@ describe("All settings", () => {
   const status = () => screen.getByRole("heading", { name: "All settings", hidden: true }).closest("section")?.querySelector('p[role="status"]')?.textContent;
   const RUNTIMES_VALUE = '{"second":{"kind":"claude-code"}}';
   const more = (key: string, type: "string" | "boolean", value: string) => ({ key, group: "general", type, nullable: false, value, default: value, set: false, signed: true }) as const;
-  const openAll = (auto = "false") => {
+  const openAll = (remote = "false") => {
     const view = configView();
-    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("updates.auto", "boolean", auto)] });
+    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("remote.enabled", "boolean", remote)] });
   };
 
   it.each([
@@ -488,18 +488,18 @@ describe("All settings", () => {
   it.each([
     ["true", "false", 1],
     ["false", "true", 0],
-  ])("asks about auto update set to %s as the catalogue says", async (value, saved, asked) => {
+  ])("asks about remote access set to %s as the catalogue says", async (value, saved, asked) => {
     await openAll(saved);
-    fireEvent.click(all("updates.auto"));
-    await saveAll("updates.auto");
+    fireEvent.click(all("remote.enabled"));
+    await saveAll("remote.enabled");
     expect(confirm).toHaveBeenCalledTimes(asked);
-    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "updates.auto", value }]);
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "remote.enabled", value }]);
   });
 
   it("asks nothing for a key without a question", async () => {
     await openAll();
-    fireEvent.change(all("janitor.intervalMinutes"), { target: { value: "120" } });
-    await saveAll("janitor.intervalMinutes");
+    fireEvent.change(all("inbox.port"), { target: { value: "6800" } });
+    await saveAll("inbox.port");
     expect(confirm).not.toHaveBeenCalled();
     expect(sentTo("/api/admin/config")).toHaveLength(1);
   });

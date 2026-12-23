@@ -499,7 +499,7 @@ describe("Settings links and search", () => {
     ["a selector as the setting", `/settings?setting=${encodeURIComponent('"],[data-setting')}`, "General"],
     ["a broken escape", "/settings?setting=%E0%A4%A", "General"],
     ["an unknown setting with a section", "/settings?setting=nonsense&section=tracks", "Tracks"],
-    ["a setting with no area", "/settings?setting=janitor.enabled", "General"],
+    ["a setting with no area", "/settings?setting=inbox.port", "General"],
   ])("takes %s as plain text", async (_, path, shown) => {
     await open(path);
     expect(section()).toBe(shown);
@@ -585,8 +585,8 @@ describe("Settings links and search", () => {
 
   it("opens All settings for a result with no area, and focuses its section link", async () => {
     await open("/settings");
-    type("janitor");
-    const link = within(results()).getByRole("link", { name: "Janitor" });
+    type("inbox.port");
+    const link = within(results()).getByRole("link", { name: "Web app port" });
     expect(link.getAttribute("href")).toBe("/settings?section=advanced");
     expect(within(link.closest("li")!).getByText("All settings")).toBeTruthy();
     fireEvent.click(link);

@@ -208,6 +208,22 @@ describe("settings help catalogue", () => {
     expect(entry("selfImprovement.fixes").confirm?.text).toMatch(/\bprs\b.*\bissues\b/);
   });
 
+  it("asks about the triage's track and the disposable files with a text that is true for every value", () => {
+    const track = entry("selfImprovement.track").confirm?.text;
+    for (const word of [/\bprs\b/, /\bissues\b/, /tickets/, /\bPRs\b/, /\bno track\b/]) expect(track).toMatch(word);
+    const files = entry("janitor.disposableIgnored").confirm?.text;
+    for (const word of [/whole list/, /on GitHub/]) expect(files).toMatch(word);
+  });
+
+  it("names everything the watchdog does, not only its messages", () => {
+    for (const key of ["watchdog.autoFix", "watchdog.capPerHour", "watchdog.stopAfter"]) {
+      expect(entry(key).what, key).toMatch(/message/);
+      expect(entry(key).what, key).toMatch(/restart/);
+    }
+    for (const key of ["watchdog.autoFix", "watchdog.capPerHour"]) expect(entry(key).what, key).toMatch(/compaction/);
+    for (const key of ["watchdog.capPerHour", "watchdog.stopAfter"]) expect(entry(key).units, key).not.toBe("messages");
+  });
+
   it("matches each field's range and default, and each switch's default, with readyFloor from 0 to 50", () => {
     expect(badRangesAndDefaults(SETTINGS_HELP)).toEqual([]);
     expect(entry("track.readyFloor").range).toEqual({ min: 0, max: 50 });

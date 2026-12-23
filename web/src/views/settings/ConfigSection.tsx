@@ -1,0 +1,171 @@
+import { useMemo, useState } from "react";
+import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
+import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
+import type { ConfigSource } from "../Admin";
+import type { SettingGroup } from "./areas";
+import { confirmed, type DraftField, DraftRow, helpOf, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { invalidItem, invalidList } from "./validate";
+
+/** A section of config rows, with a notice of the rows that need a passkey while none is registered. */
+export function ConfigSection({ id, title, groups, config }: { id: string; title: string; groups: readonly SettingGroup[]; config: ConfigSource }) {
+  const { view } = config;
+  const keys = groups.flatMap((group) => group.keys);
+  // The server says which fields are signed; the page keeps no list of its own.
+  const signed = view?.passkey === false ? keys.filter((key) => view.fields.some((f) => f.key === key && f.signed)) : [];
+  return (
+    <section aria-labelledby={id}>
+      <h2 id={id}>{title}</h2>
+      {signed.length > 0 && (
+        <p className="notice">
+          A change of these needs your passkey: {signed.map((key) => settingLabel(key)).join(", ")}. Register one under Access on the localhost page, or run the command a row shows in a terminal.
+        </p>
+      )}
+      <ConfigGroups groups={groups} config={config} />
+    </section>
+  );
+}
+
+/**
+ * The rows of a section built on the config view, under their headings. A row
+ * shows only what the server answered, never a default in place of a value the
+ * page could not read.
+ */
+export function ConfigGroups({ groups, config: { view, error, save } }: { groups: readonly SettingGroup[]; config: ConfigSource }) {
+  return (
+    <>
+      {error !== undefined && <ErrorState title="Could not load the settings" message={error} />}
+      {view === undefined && error === undefined && <LoadingState />}
+      {view !== undefined &&
+        groups.map(({ title, keys }) => (
+          <div key={title} className="setting-list">
+            <h3>{title}</h3>
+            {keys.map((key) => {
+              const field = view.fields.find((f) => f.key === key);
+              return field !== undefined && <ConfigFieldRow key={key} field={field} save={save} />;
+            })}
+          </div>
+        ))}
+    </>
+  );
+}
+
+interface RowProps {
+  field: ConfigField;
+  /** The value in use and the default, as `klyro config set` takes them. */
+  saved: string;
+  fallback: string;
+  result: SettingResult;
+  save: (value: string) => Promise<void>;
+}
+
+const NO_RESULT: SettingResult = { text: "", error: false };
+
+function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSource["save"] }) {
+  const [result, setResult] = useState(NO_RESULT);
+  const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
+  return (
+    <Row
+      field={field}
+      saved={asText(field.value)}
+      fallback={asText(field.default ?? field.value)}
+      result={result}
+      save={async (value) => {
+        // An old result must not stand beside a change that is still being signed.
+        setResult(NO_RESULT);
+        setResult(await save(field, value));
+      }}
+    />
+  );
+}
+
+/** A value given as JSON, as `klyro config set` takes it: a text without its quotes, the rest as JSON. */
+function asText(json: string): string {
+  const value: unknown = JSON.parse(json);
+  return typeof value === "string" ? value : json;
+}
+
+/** A switch that applies on click: it shows the saved value until the server has accepted another. */
+function ToggleRow({ field: { key }, saved, fallback, result, save }: RowProps) {
+  const [saving, setSaving] = useState(false);
+  const set = async (value: string) => {
+    if (saving || !confirmed(key, value)) return;
+    setSaving(true);
+    await save(value);
+    setSaving(false);
+  };
+  const on = saved === "true";
+  return (
+    <SettingRow setting={key} saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} result={result}>
+      <Toggle label={settingLabel(key)} hint={optionText(helpOf(key), saved)} checked={on} onChange={(checked) => void set(String(checked))} />
+    </SettingRow>
+  );
+}
+
+/** The control of a field that is neither a switch nor a list. The App id has no lower bound, so it is a text: a number field's hint would show its range, up to 9007199254740991. */
+function draftField({ type, nullable, min, max, choices = [] }: ConfigField): DraftField {
+  if (type === "enum") {
+    const options = choices.map((value) => ({ value, label: value }));
+    return { kind: "select", options: nullable ? [{ value: "", label: "Not set" }, ...options] : options };
+  }
+  const placeholder = nullable ? "Not set" : undefined;
+  if (min !== undefined && max !== undefined) return { kind: "number", placeholder, step: type === "number" ? "any" : undefined };
+  return { kind: "text", placeholder };
+}
+
+/** A choice, a number or a text, edited as a draft. */
+function FieldRow({ field, saved, fallback, result, save }: RowProps) {
+  const { key, nullable } = field;
+  return (
+    <DraftRow
+      setting={key}
+      saved={saved}
+      fallback={fallback}
+      nullable={nullable}
+      field={draftField(field)}
+      command={(value) => configCommand(key, value)}
+      save={save}
+      result={result}
+    />
+  );
+}
+
+/** A list, edited as a draft and saved whole. */
+function ListRow({ field: { key, choices }, saved, fallback, result, save }: RowProps) {
+  const [draft, setDraft] = useDraft(saved);
+  // ListField places the focus when the array changes, so it changes only with the draft.
+  const items = useMemo(() => JSON.parse(draft) as string[], [draft]);
+  const [saving, setSaving] = useState(false);
+  const error = invalidList(key, draft);
+  const onSave = async () => {
+    if (!confirmed(key, draft)) return;
+    setSaving(true);
+    await save(draft);
+    setSaving(false);
+  };
+  return (
+    <SettingRow
+      setting={key}
+      saved={saved}
+      fallback={fallback}
+      draft={draft}
+      error={error}
+      onReset={() => {
+        if (!saving) setDraft(fallback);
+      }}
+      change={draft !== saved ? configCommand(key, draft) : undefined}
+      onSave={() => void onSave()}
+      busy={saving}
+      result={result}
+    >
+      <ListField
+        label={settingLabel(key)}
+        items={items}
+        onChange={(next) => setDraft(JSON.stringify(next))}
+        validate={(item) => invalidItem(key, item)}
+        choices={choices?.map((value) => ({ value, label: `${value}: ${optionText(helpOf(key), value) ?? ""}` }))}
+        error={error}
+        disabled={saving}
+      />
+    </SettingRow>
+  );
+}

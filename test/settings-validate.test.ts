@@ -2,10 +2,21 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getConfigValue, parseConfig, setConfigValue } from "../src/config.js";
+import { configFields } from "../src/web/admin.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
+import { FEEDBACK_GROUPS, HOUSEKEEPING_GROUPS } from "../web/src/views/settings/areas.js";
 import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
+
+const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
+
+/** The page's check of a value, told what the server's own field list says of the setting, as a row tells it. */
+function check(key: string, value: string): string | undefined {
+  const field = FIELDS.get(key);
+  if (field === undefined) throw new Error(`no config field ${key}`);
+  return invalid(key, value, { nullable: field.nullable, fraction: field.type === "number" });
+}
 
 /** Whether the server stores the value: POST /api/settings checks the request, then the settings service runs setConfigValue. */
 function serverAccepts(key: string, value: string): boolean {
@@ -31,7 +42,7 @@ const HOURS = [
 const MODELS = ["opus", "claude-opus-5-5", "x".repeat(200), "x".repeat(201), "123", "true", "[1]", '"opus"', '""', "null"];
 
 function samples(key: string): string[] {
-  if (SETTINGS_HELP[key]?.range !== undefined) return SETTINGS_HELP[key].default === "none" || key.endsWith(".autoCompactPercent") ? [...NUMBERS, "null"] : NUMBERS;
+  if (SETTINGS_HELP[key]?.range !== undefined) return [...NUMBERS, "null"];
   if (key === "timeZone") return ZONES;
   if (key === "awayHours") return [...HOURS, "null"];
   if (key.endsWith(".model")) return MODELS;
@@ -46,7 +57,7 @@ describe("the Settings page's checks", () => {
   });
 
   it.each(checked)("refuse exactly what the server refuses for %s", (key) => {
-    const disagree = samples(key).filter((value) => (invalid(key, value) === undefined) !== serverAccepts(key, value));
+    const disagree = samples(key).filter((value) => (check(key, value) === undefined) !== serverAccepts(key, value));
     expect(disagree).toEqual([]);
   });
 });
@@ -90,16 +101,16 @@ describe("the Safety section's checks", () => {
 
   it("refuses exactly the App ids the server refuses", () => {
     const samples = ["0", "-1", "1.5", "15368", "abc", "null", "123456", "1", "", "true", '"5"', "1e3", "9007199254740991", "9007199254740992"];
-    expect(samples.filter((id) => (invalid("github.checksApp.id", id) === undefined) !== stores("github.checksApp.id", id))).toEqual([]);
-    expect(invalid("github.checksApp.id", "null")).toBeUndefined();
-    expect(invalid("github.checksApp.id", "123456")).toBeUndefined();
-    expect(() => setConfigValue({}, "github.checksApp.id", "15368")).toThrow(invalid("github.checksApp.id", "15368"));
+    expect(samples.filter((id) => (check("github.checksApp.id", id) === undefined) !== stores("github.checksApp.id", id))).toEqual([]);
+    expect(check("github.checksApp.id", "null")).toBeUndefined();
+    expect(check("github.checksApp.id", "123456")).toBeUndefined();
+    expect(() => setConfigValue({}, "github.checksApp.id", "15368")).toThrow(check("github.checksApp.id", "15368"));
   });
 
   it("accepts only a ruleset the server stores as that same text", () => {
     const key = "qualityGate.semgrepConfig";
     const samples = ["p/default", "p/a b", "auto", "/rules/my.yml", "r/x,y", "", "123", "true", "null", '"x"', "[1]", "{}", "x".repeat(200), "x".repeat(201)];
-    const accepted = samples.filter((value) => invalid(key, value) === undefined);
+    const accepted = samples.filter((value) => check(key, value) === undefined);
     expect(accepted).toEqual(["p/default", "p/a b", "auto", "/rules/my.yml", "r/x,y", "x".repeat(200)]);
     for (const value of accepted) expect(getConfigValue(parseConfig(setConfigValue({}, key, value)), key)).toBe(value);
   });
@@ -108,12 +119,12 @@ describe("the Safety section's checks", () => {
     const key = "runtimes.claude-code.command";
     const long = `/${"x".repeat(199)}`;
     for (const value of ["claude", "claude-next", "/opt/claude", "/opt/my tools/claude", long]) {
-      expect(invalid(key, value), value).toBeUndefined();
+      expect(check(key, value), value).toBeUndefined();
       expect(setConfigValue({}, key, value).runtimes, value).toEqual({ "claude-code": { kind: "claude-code", command: value } });
     }
     const refused = "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude.";
-    for (const value of ["", "123", "true", "null", '"x"', "bin/claude", "./claude", "~/claude", "claude --x", "-x"]) expect(invalid(key, value), value).toBe(refused);
-    expect(invalid(key, `${long}x`)).toBe("At most 200 characters.");
+    for (const value of ["", "123", "true", "null", '"x"', "bin/claude", "./claude", "~/claude", "claude --x", "-x"]) expect(check(key, value), value).toBe(refused);
+    expect(check(key, `${long}x`)).toBe("At most 200 characters.");
   });
 
   it("limits a whole list as the server does", () => {
@@ -123,6 +134,56 @@ describe("the Safety section's checks", () => {
     const entries = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `d${i}`));
     for (const n of [200, 201]) expect(invalidList("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
     expect(invalidList("sensitivePaths", entries(201))).toBe("At most 200 entries.");
+  });
+});
+
+describe("the Housekeeping and Feedback sections' checks", () => {
+  const texts: Record<string, { good: string[]; bad: string[] }> = {
+    "selfImprovement.repo": { good: ["klyro-sh/klyro", "o/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/", "null", "123"] },
+    "selfImprovement.track": { good: ["klyro-sh/klyro#14", "o/r#1", "null"], bad: ["", "o/r", "o/r#0", "o/r#01", "o/r#x", "r#1", "o/r#1 ", "123"] },
+    "memoryDigest.at": { good: ["00:00", "09:00", "23:59"], bad: ["", "24:00", "9:00", "07:60", "null", "0900"] },
+    "snapshots.dir": { good: ["/backups", "/a b/c", `/${"x".repeat(299)}`, "null"], bad: ["", "backups", "~/backups", "./x", "123"] },
+    "janitor.warnGb": { good: ["1", "2.5", "10000"], bad: ["0.5", "10001", "", "abc", "null", "-1"] },
+    "github.checksApp.id": { good: ["null"], bad: [] },
+    ...Object.fromEntries(["manager", "worker", "triage"].map((role) => [`sessions.${role}.autoCompactPercent`, { good: ["null"], bad: ["1.5"] }])),
+  };
+  const numbers = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS]
+    .flatMap((group): readonly string[] => group.keys)
+    .filter((key) => SETTINGS_HELP[key]?.range !== undefined && FIELDS.get(key)?.type === "integer");
+
+  it.each(Object.entries(texts))("refuse exactly what the server refuses for %s", (key, { good, bad }) => {
+    for (const value of [...good, ...bad]) {
+      expect(check(key, value) === undefined, value).toBe(good.includes(value));
+      expect(stores(key, value), value).toBe(good.includes(value));
+    }
+  });
+
+  it("covers each whole-number key", () => {
+    expect(numbers).toHaveLength(11);
+  });
+
+  it("are told that snapshots.dir is a text that can be unset", () => {
+    expect(FIELDS.get("snapshots.dir")).toMatchObject({ type: "string", nullable: true });
+  });
+
+  it("have a control for every key: the server lists none of them as an object", () => {
+    const keys = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS].flatMap((group): readonly string[] => group.keys);
+    expect(keys).toHaveLength(24);
+    expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
+  });
+
+  it("refuses null and a fraction for a range when the row says nothing of its type", () => {
+    for (const key of ["janitor.warnGb", "sessions.worker.autoCompactPercent"]) {
+      for (const value of ["null", "50.5"]) expect(invalid(key, value), `${key} ${value}`).toMatch(/^Must be a whole number from /);
+      expect(invalid(key, "50"), key).toBeUndefined();
+    }
+  });
+
+  it.each(numbers)("refuse exactly the numbers the server refuses for %s", (key) => {
+    const { min = 0, max = 0 } = SETTINGS_HELP[key]?.range ?? {};
+    const samples = [min - 1, min, min + 0.5, max, max + 1].map(String).concat("null", "", "abc", "05");
+    expect(samples.filter((value) => (check(key, value) === undefined) !== stores(key, value))).toEqual([]);
+    expect(samples.filter((value) => check(key, value) === undefined)).toEqual([String(min), String(max)]);
   });
 });
 

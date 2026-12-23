@@ -66,11 +66,51 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
 /** The raw record All settings keeps for a second runtime. */
 const RUNTIMES = signed("runtimes", "object", "{}", { group: "general" });
 
-const JANITOR: ConfigField = { key: "janitor.intervalMinutes", group: "janitor", type: "integer", nullable: false, min: 10, max: 1440, value: "60", default: "60", set: false, signed: false };
+const unsigned = (key: string, type: ConfigField["type"], value: string, more: Partial<ConfigField> = {}): ConfigField => signed(key, type, value, { signed: false, ...more });
 
-/** A config answer with the Safety keys and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
+const DISPOSABLE = JSON.stringify([
+  "node_modules", "dist", "build", "out", ".next", ".nuxt", "target", ".venv", "venv", "__pycache__", "coverage", ".turbo",
+  ".cache", ".parcel-cache", ".pytest_cache", ".mypy_cache", ".gradle", ".DS_Store", ".eslintcache", ".zuke", ".dart_tool", "*.log", "*.tsbuildinfo", "*.pyc",
+]);
+
+/** The Housekeeping section's keys at their defaults, as GET /api/admin/config sends them. */
+export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
+  unsigned("janitor.enabled", "boolean", "true"),
+  unsigned("janitor.intervalMinutes", "integer", "60", { min: 10, max: 1440 }),
+  unsigned("janitor.docker", "boolean", "true"),
+  signed("janitor.disposableIgnored", "list", DISPOSABLE),
+  unsigned("janitor.reportKeptAfterDays", "integer", "7", { min: 1, max: 365 }),
+  unsigned("janitor.warnGb", "number", "20", { min: 1, max: 10000 }),
+  unsigned("memoryDigest.enabled", "boolean", "true"),
+  unsigned("memoryDigest.at", "string", '"09:00"'),
+  unsigned("memoryDigest.minActivity", "integer", "3", { min: 1, max: 1000 }),
+  unsigned("snapshots.dir", "string", "null", { nullable: true }),
+  unsigned("snapshots.keepDays", "integer", "14", { min: 1, max: 365 }),
+  signed("updates.auto", "boolean", "false"),
+  unsigned("updates.intervalMinutes", "integer", "30", { min: 10, max: 1440 }),
+  unsigned("watchdog.autoFix", "boolean", "true"),
+  unsigned("watchdog.thresholdMinutes", "integer", "15", { min: 5, max: 240 }),
+  unsigned("watchdog.capPerHour", "integer", "1", { min: 1, max: 6 }),
+  unsigned("watchdog.stopAfter", "integer", "2", { min: 1, max: 10 }),
+  unsigned("github.budgetGuardPercent", "integer", "20", { min: 0, max: 50 }),
+  unsigned("github.searchSpacingMs", "integer", "2000", { min: 0, max: 60000 }),
+];
+
+/** The Feedback section's keys at their defaults. */
+export const FEEDBACK_FIELDS: readonly ConfigField[] = [
+  unsigned("selfImprovement.enabled", "boolean", "true"),
+  unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
+  signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
+  signed("selfImprovement.repo", "string", '"klyro-sh/klyro"'),
+  signed("selfImprovement.track", "string", "null", { nullable: true }),
+];
+
+/** A key that stays in All settings and needs no passkey to exist. */
+const PORT = unsigned("inbox.port", "integer", "6767", { min: 1024, max: 65535 });
+
+/** A config answer with the keys of Safety, Housekeeping and Feedback and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
-  const fields = [RUNTIMES, ...SAFETY_FIELDS, JANITOR].map((f) => {
+  const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, PORT].map((f) => {
     const value = values[f.key];
     return value === undefined ? f : { ...f, value, set: true };
   });

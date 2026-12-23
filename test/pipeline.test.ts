@@ -1494,6 +1494,217 @@ describe("clerk", () => {
     expect((await new ClerkStateStore(join(w.dir, "clerk.json")).read()).pullHeads["o/r#2"]?.heads).toEqual([NEW_HEAD]);
   });
 
+  describe("settle time from GitHub's own times", () => {
+    /** A PR whose times are all `ago` ms before the clerk's clock; each test then moves one. */
+    const setup = async (ago: number, switches: Record<string, string> = {}) => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches });
+      const at = (ms: number) => new Date(w.clock.now() - ms).toISOString();
+      const check = { __typename: "CheckRun", name: "test", status: "COMPLETED", conclusion: "SUCCESS", startedAt: at(ago), completedAt: at(ago) };
+      const status = { __typename: "StatusContext", state: "SUCCESS", createdAt: at(ago) };
+      const pull = w.gh.addPull("o/r#10", {
+        closes: ["o/r#2"],
+        rollupContexts: [check, status],
+        reviews: [{ state: "APPROVED", oid: HEAD, at: at(ago) }],
+        timeline: [],
+      });
+      return { ...w, at, check, status, pull };
+    };
+    const MERGED = [{ pull: "o/r#10", merge_method: "squash", sha: HEAD }];
+
+    it("merges on the first run that sees a PR ready for two minutes already", async () => {
+      const w = await setup(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("merges with an old event on its timeline", async () => {
+      const w = await setup(SETTLE_MS);
+      w.pull.timeline = [{ type: "READY_FOR_REVIEW_EVENT", at: w.at(SETTLE_MS) }];
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    type Ready = Awaited<ReturnType<typeof setup>>;
+    const RECENT = SETTLE_MS - 1000;
+    const waits: Array<[string, (w: Ready) => void]> = [
+      ["a check completed just now", (w) => (w.pull.rollupContexts = [{ ...w.check, completedAt: w.at(RECENT) }, w.status])],
+      ["a status was set just now", (w) => (w.pull.rollupContexts = [w.check, { ...w.status, createdAt: w.at(RECENT) }])],
+      ["a review came just now", (w) => w.pull.reviews.push({ state: "APPROVED", oid: HEAD, by: "second", at: w.at(RECENT) })],
+      ...["READY_FOR_REVIEW", "REVIEW_DISMISSED", "HEAD_REF_FORCE_PUSHED", "BASE_REF_CHANGED", "AUTOMATIC_BASE_CHANGE_SUCCEEDED", "REOPENED"].map(
+        (type): [string, (w: Ready) => void] => [`${type} happened just now`, (w) => (w.pull.timeline = [{ type: `${type}_EVENT`, at: w.at(RECENT) }])],
+      ),
+      ["GitHub has more reviews than it returned", (w) => (w.pull.moreReviews = true)],
+      ["a check has no time", (w) => (w.pull.rollupContexts = [{ ...w.check, completedAt: null }, w.status])],
+      ["a status has no time", (w) => (w.pull.rollupContexts = [w.check, { ...w.status, createdAt: null }])],
+      ["a review has no time", (w) => w.pull.reviews.push({ state: "APPROVED", oid: HEAD, by: "second" })],
+      ["an event has no time", (w) => (w.pull.timeline = [{ type: "REOPENED_EVENT", at: null }])],
+      ["the timeline was not read", (w) => delete w.pull.timeline],
+      ["the checks were not read", (w) => delete w.pull.rollupContexts],
+      ["GitHub's time is ahead of this machine's", (w) => (w.pull.timeline = [{ type: "REOPENED_EVENT", at: w.at(-60 * 60_000) }])],
+    ];
+    it.each(waits)("waits from the run that first saw it ready when %s", async (_why, change) => {
+      const w = await setup(60 * 60_000);
+      change(w);
+      const report = await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("merges on the next run once GitHub's times are two minutes old, though the clerk saw it ready later", async () => {
+      const w = await setup(RECENT);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(1000);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("waits when it left draft and came back between two runs, though the clerk saw it ready long before", async () => {
+      const w = await setup(RECENT);
+      await w.clerk().run();
+      w.clock.advance(10 * 60_000);
+      w.pull.timeline = [{ type: "READY_FOR_REVIEW_EVENT", at: w.at(5000) }];
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    const untimed: Array<[string, Record<string, string>, (w: Ready) => () => void]> = [
+      ["a merge state that was blocked", {}, (w) => {
+        w.pull.mergeStateStatus = "BLOCKED";
+        return () => (w.pull.mergeStateStatus = "CLEAN");
+      }],
+      ["a conflict", {}, (w) => {
+        Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
+        return () => Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
+      }],
+      ["a conflict seen together with a pending check", {}, (w) => {
+        Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", checks: "PENDING" });
+        return () => Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", checks: "SUCCESS" });
+      }],
+      ["a blocked merge state that only a missing gate stood next to", {}, (w) => {
+        Object.assign(w.pull, { mergeStateStatus: "BLOCKED", gate: "none" });
+        return () => Object.assign(w.pull, { mergeStateStatus: "CLEAN", gate: "pass" });
+      }],
+      ["a second closed ticket", {}, (w) => {
+        w.pull.closes = ["o/r#2", "o/r#3"];
+        return () => (w.pull.closes = ["o/r#2"]);
+      }],
+      ["another base branch", {}, (w) => {
+        w.pull.baseRefName = "other";
+        return () => (w.pull.baseRefName = "main");
+      }],
+      ["a scenario the brief no longer has", { scenarioBeforeMerge: "true" }, (w) => {
+        const issue = w.gh.issue("o/r#2");
+        const before = issue.body;
+        const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: "1. Run it." } };
+        issue.body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+        return () => (issue.body = before);
+      }],
+      ["ships: none", {}, (w) => {
+        const issue = w.gh.issue("o/r#2");
+        const before = issue.body;
+        const brief = { ...BRIEF, ships: "none" as const };
+        issue.body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+        return () => (issue.body = before);
+      }],
+    ];
+    it.each(untimed)("settles afresh after %s, for which GitHub gives no time", async (_why, switches, hold) => {
+      const w = await setup(60 * 60_000, switches);
+      const release = hold(w);
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      release();
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+      const { sent } = await new ClerkStateStore(join(w.dir, "clerk.json")).read();
+      expect(Object.keys(sent).filter((k) => k.startsWith("settle-afresh:"))).toEqual([]);
+    });
+
+    it("still waits for a newer GitHub time while it settles afresh", async () => {
+      const w = await setup(60 * 60_000);
+      w.pull.mergeStateStatus = "BLOCKED";
+      await w.clerk().run();
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      w.clock.advance(10 * 60_000);
+      w.pull.timeline = [{ type: "READY_FOR_REVIEW_EVENT", at: w.at(5000) }];
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("merges on the first run after an unknown merge state, and after a check that ended two minutes before", async () => {
+      const w = await setup(60 * 60_000);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+
+      const pending = await setup(60 * 60_000);
+      pending.pull.checks = "PENDING";
+      await pending.clerk().run();
+      pending.pull.checks = "SUCCESS";
+      pending.pull.rollupContexts = [{ ...pending.check, completedAt: pending.at(0) }];
+      pending.clock.advance(SETTLE_MS);
+      await pending.clerk().run();
+      expect(pending.gh.merges).toEqual(MERGED);
+    });
+
+    it("keeps GitHub's times after a pending check, a missing approval or a missing gate, even while GitHub calls the PR blocked", async () => {
+      const holds: Array<[Partial<FakePull>, Partial<FakePull>]> = [
+        [{ checks: "PENDING", mergeStateStatus: "BLOCKED" }, { checks: "SUCCESS", mergeStateStatus: "CLEAN" }],
+        [{ reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED" }, { reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }],
+        [{ gate: "none" }, { gate: "pass" }],
+      ];
+      for (const [hold, release] of holds) {
+        const w = await setup(60 * 60_000);
+        Object.assign(w.pull, hold);
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+        Object.assign(w.pull, release);
+        await w.clerk().run();
+        expect(w.gh.merges, JSON.stringify(hold)).toEqual(MERGED);
+      }
+    });
+
+    it("waits when a new head read as unknown and the branch went back to the old one", async () => {
+      const w = await setup(RECENT);
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS * 5);
+      Object.assign(w.pull, { headRefOid: NEW_HEAD, reviews: [{ state: "APPROVED", oid: NEW_HEAD, at: w.at(SETTLE_MS) }], mergeStateStatus: "UNKNOWN" });
+      await w.clerk().run();
+      Object.assign(w.pull, { headRefOid: HEAD, reviews: [{ state: "APPROVED", oid: HEAD, at: w.at(SETTLE_MS) }], mergeStateStatus: "CLEAN" });
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("waits on a head that follows another one the clerk saw ready, whatever GitHub's times say", async () => {
+      const w = await setup(RECENT);
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.headRefOid = NEW_HEAD;
+      w.pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD, at: w.at(SETTLE_MS * 5) }];
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+    });
+  });
+
   it("merges past a cancelled AI review run a later review took over, and still sends ci-failed for one nothing took over", async () => {
     const reviewRun = (conclusion: string, completedAt: string) => ({
       __typename: "CheckRun",
