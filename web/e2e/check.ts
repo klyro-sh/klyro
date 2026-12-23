@@ -308,7 +308,7 @@ async function headerProblems(browser: Browser, path: string, theme: Theme, widt
   const { context, page } = await open(browser, theme, width);
   try {
     await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (header)`));
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     return await page.evaluate(headerWraps);
   } finally {
@@ -371,7 +371,7 @@ async function readPage<T>(browser: Browser, path: string, theme: Theme, width: 
   try {
     await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (look)`));
     await prepare?.(context);
-    await page.goto(`${ORIGIN}${path}`, { waitUntil: "networkidle" });
+    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     return await read(page);
   } finally {

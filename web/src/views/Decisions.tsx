@@ -188,13 +188,17 @@ export function Decisions() {
       <p className={status?.error ? "status error" : "status"} role="status" aria-live="polite">
         {status?.text ?? ""}
       </p>
-      {data !== undefined && !data.passkey && data.remote !== true && signIn && <PasskeyNotice linkToAccess />}
-      {data !== undefined && !data.passkey && data.remote !== true && !signIn && (
-        <div className="notice">
-          No passkey yet. Answers to risky decisions need one.{" "}
-          <Button onClick={() => void register()}>Register a passkey</Button>
-        </div>
-      )}
+      {data !== undefined &&
+        !data.passkey &&
+        data.remote !== true &&
+        (signIn ? (
+          <PasskeyNotice linkToAccess />
+        ) : (
+          <div className="notice">
+            No passkey yet. Answers to risky decisions need one.{" "}
+            <Button onClick={() => void register()}>Register a passkey</Button>
+          </div>
+        ))}
       {data !== undefined && !data.passkey && data.remote === true && (
         <div className="notice decision-enroll">
           <p>To sign answers from this device, generate a code on Klyro's local Settings page and enter it here.</p>
