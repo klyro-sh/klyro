@@ -18,6 +18,10 @@ const SEC = 1_000;
 const MIN = 60 * SEC;
 const S = "klyro-worker-a";
 const ENV = { KLYRO_SESSION: S, KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" };
+/** These hooks answer nothing. */
+const noPrint = (output: string) => {
+  throw new Error(`printed ${output}`);
+};
 const iso = (at: number) => new Date(at).toISOString();
 
 /** failures.json's lock, held by another hook; `meanwhile` runs once, when someone first waits for it. */
@@ -416,7 +420,7 @@ describe("how the hook is started", () => {
     const paths = await tempPaths();
     const stdin = async () => JSON.stringify({ error: "server_error" });
     expect(FAST_HOOKS.has("stop-failure")).toBe(true);
-    expect(await runFastHook("stop-failure", { env: ENV, stdin, paths, clock: new FakeClock(T0), detach: async (a) => void fast.push([...a]) })).toBe(true);
+    expect(await runFastHook("stop-failure", { env: ENV, stdin, paths, clock: new FakeClock(T0), print: noPrint, detach: async (a) => void fast.push([...a]) })).toBe(true);
     expect(fast).toEqual([argv]);
     expect(await readActivity(paths.stateDir, S)).toMatchObject({ event: "stop-failure", retryAt: iso(T0 + MIN) });
     expect(await readFailures(paths.stateDir, S)).toEqual([{ at: T0, error: "server_error", retryAt: T0 + MIN }]);
@@ -424,7 +428,7 @@ describe("how the hook is started", () => {
 
   it("leaves the other hooks on their own paths", async () => {
     const paths = await tempPaths();
-    const deps = { env: ENV, stdin: async () => "{}", paths, clock: new FakeClock(T0) };
+    const deps = { env: ENV, stdin: async () => "{}", paths, clock: new FakeClock(T0), print: noPrint };
     expect(await runFastHook("stop", deps)).toBe(true);
     expect((await readActivity(paths.stateDir, S))?.event).toBe("stop");
     const unread = async () => {

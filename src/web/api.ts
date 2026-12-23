@@ -139,7 +139,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read" },
   { id: "getDecisions", method: "GET", path: "/decisions", summary: "Open decisions and answers not acted on yet", query: { all: "1 lists the last 100 decisions" }, response: decisionsSchema, remote: "read" },
   { id: "getSessions", method: "GET", path: "/sessions", summary: "Manager and worker sessions with what each is doing", response: sessionsSchema, remote: "read" },
-  { id: "getEvents", method: "GET", path: "/events", summary: "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges", response: "event-stream", remote: "read" },
+  { id: "getEvents", method: "GET", path: "/events", summary: "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges, tickets closed as already fixed", response: "event-stream", remote: "read" },
   { id: "getOpenApi", method: "GET", path: "/openapi.json", summary: "This document", response: z.record(z.string(), z.unknown()), remote: "read" },
   { id: "postDecisionChallenge", method: "POST", path: "/decisions/{id}/challenge", summary: "Passkey options to sign one answer", body: challengeBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postDecisionAnswer", method: "POST", path: "/decisions/{id}/answer", summary: "Answer a decision; one that needs a signature carries the passkey assertion", body: answerBody, response: answeredSchema, remote: "allowed" },

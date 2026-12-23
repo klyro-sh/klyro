@@ -44,6 +44,17 @@ describe("clerkAfterMergeAnswer", () => {
     expect(runs).toBe(1);
   });
 
+  it("runs the clerk for its question to close a finished track", async () => {
+    let runs = 0;
+    const answered = clerkAfterMergeAnswer(async () => void runs++, () => {});
+    answered(asked("close-track-1-a-b", "klyro-manager-o-r-1", "approval"));
+    await settle();
+    expect(runs).toBe(0);
+    answered(asked("close-track-1-a-b", "clerk", "approval"));
+    await settle();
+    expect(runs).toBe(1);
+  });
+
   it("logs what a run threw, also when it is no Error", async () => {
     const lines: string[] = [];
     clerkAfterMergeAnswer(() => Promise.reject("no token"), (line) => lines.push(line))(merge);

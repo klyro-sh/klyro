@@ -1,5 +1,6 @@
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
+import { chatQuestionsLine } from "./chat-questions.js";
 import type { Clock } from "./clock.js";
 import type { DecisionStore } from "./decisions/store.js";
 import type { EventBus, KlyroEvent } from "./events/bus.js";
@@ -212,6 +213,7 @@ export async function writeScorecard(deps: ScorecardDeps, options: { days?: numb
     "",
     `- Posted: ${decisionsNow.posted} (before: ${decisionsBefore.posted}); answered: ${decisionsNow.answered} (before: ${decisionsBefore.answered}).`,
     `- Median time to an answer: ${hours(decisionsNow.median)} (before: ${hours(decisionsBefore.median)}).`,
+    await chatQuestionsLine(deps.stateDir, allDecisions, from, before, now),
     "",
     "## Friction",
     "",

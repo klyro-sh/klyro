@@ -261,7 +261,7 @@ export class WebViews {
     return { names: tracks.map(({ entry, name, set }) => ({ ref: formatTicketRef(entry.ref), name, set })) };
   }
 
-  /** Tickets the clerk merged in the last seven days, newest day first, in the owner's time zone. */
+  /** Tickets the clerk merged, and those closed as already fixed, in the last seven days, newest day first, in the owner's time zone. */
   async shipped(): Promise<ShippedView> {
     const { timeZone } = await this.deps.config();
     const since = this.deps.clock.now() - SHIPPED_DAYS * 24 * 60 * 60_000;
@@ -278,19 +278,20 @@ export class WebViews {
         return [];
       });
       for (const event of events) {
-        if (event.type !== "merged" || Date.parse(event.at) < since) continue;
+        if ((event.type !== "merged" && event.type !== "ticket-closed") || Date.parse(event.at) < since) continue;
         const title = event.ticket !== undefined ? titles.get(event.ticket.toLowerCase()) : undefined;
         items.push({
           track: formatTicketRef(entry.ref),
           at: event.at,
           detail: event.detail,
+          ...(event.type === "ticket-closed" ? { closed: true as const } : {}),
           ...(event.ticket !== undefined ? { ticket: event.ticket } : {}),
           ...(event.pr !== undefined ? { pr: event.pr } : {}),
           ...(title !== undefined ? { title } : {}),
           related: [
             link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
             event.ticket !== undefined ? refLink("ticket", event.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
-            prLink(event.pr, "no PR recorded"),
+            prLink(event.pr, event.type === "ticket-closed" ? "closed without a PR" : "no PR recorded"),
           ],
         });
       }
@@ -304,7 +305,7 @@ export class WebViews {
       if (last?.date === date) last.items.push(item);
       else days.push({ date, items: [item] });
     }
-    return { days, timeZone, total: items.length, ...(unread.length > 0 ? { unread } : {}) };
+    return { days, timeZone, total: items.filter((i) => i.closed !== true).length, ...(unread.length > 0 ? { unread } : {}) };
   }
 
   async settings(): Promise<SettingsView> {

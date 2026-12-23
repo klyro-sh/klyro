@@ -116,7 +116,7 @@ export const nowSchema = z
   .meta({ id: "NowView" });
 
 const shippedItem = z
-  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string(), related: z.array(related).optional() })
+  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string(), closed: z.literal(true).optional(), related: z.array(related).optional() })
   .meta({ id: "ShippedItem" });
 export const shippedSchema = z
   .strictObject({
@@ -293,7 +293,7 @@ const decision = z
       .optional(),
     answer: z.looseObject({ chosen: z.string(), note: z.string(), at: iso, by: z.string() }).optional(),
     acted: z.strictObject({ chosen: z.string(), at: iso }).optional(),
-    withdrawn: z.strictObject({ reason: z.string(), at: iso }).optional(),
+    withdrawn: z.strictObject({ reason: z.string(), at: iso, by: z.literal("clerk").optional() }).optional(),
   })
   .meta({ id: "Decision" });
 export const decisionViewSchema = z
@@ -505,6 +505,8 @@ export const feedEventSchema = z
       at: iso,
     }),
     z.strictObject({ type: z.literal("merged"), track: z.string(), ticket: z.string().optional(), pr: z.string().optional(), detail: z.string(), at: iso }),
+    /** `klyro ticket close` closed a ticket as already fixed. */
+    z.strictObject({ type: z.literal("ticket-closed"), track: z.string(), ticket: z.string().optional(), detail: z.string(), at: iso }),
     z.strictObject({
       type: z.literal("changed"),
       /**

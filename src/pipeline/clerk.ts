@@ -29,6 +29,7 @@ import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensiti
 import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
+import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { HeldFindings } from "./held-findings.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -195,6 +196,8 @@ type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boole
 export interface ClerkDeps {
   readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief" | "readResult">;
   readonly registry: Pick<TrackRegistry, "list">;
+  /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
+  readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;
   readonly sessions: Pick<SessionService, "list" | "stop" | "trustProblems" | "answerTrust" | "readScreen" | "send" | "restart" | "compact">;
   /** Builds the stall watchdog's restart command for a worker stalled on an API error; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
@@ -341,6 +344,12 @@ export class Clerk {
     const ciRuns: CiRunFound[] = [];
     /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
     const repos = new Map<string, TicketRef>();
+    const { inbox, removeTrack } = this.deps;
+    const finished = inbox === undefined || removeTrack === undefined ? undefined : new FinishedTracks({ ...this.deps, inbox, removeTrack });
+    const act = (line: string) => void report.actions.push(this.deps.dryRun === true ? `would ${line}` : line);
+    const note = (line: string) => void report.notes.push(line);
+    /** The tracks this run closed, lowercased: nothing below follows them. */
+    const closedTracks = new Set<string>();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
@@ -370,11 +379,14 @@ export class Clerk {
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save);
+      /** A ticket this run should have followed and did not, so its status may still change. */
+      let unfollowed: string | undefined;
       for (const ticket of view.track.tickets) {
         if (!needsClerk(ticket)) continue;
         if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
           // Not read until the budget resets; its review wait is kept, since this run did not read everything.
           readAll = false;
+          unfollowed = formatTicketRef(ticket.ref);
           continue;
         }
         try {
@@ -383,6 +395,7 @@ export class Clerk {
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
           readAll = false;
+          unfollowed = formatTicketRef(ticket.ref);
         }
         // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
         // so a later low run still reads it. A ticket read in full keeps only what that read found.
@@ -397,7 +410,7 @@ export class Clerk {
       }
       const startable = view.track.tickets.filter(isStartable).length;
       if (!entry.switches.paused && !view.track.closed) {
-        run.readyFloor(startable);
+        run.readyFloor(startable, allTicketsClosed(view.track));
         run.urgentTickets(view.track.tickets);
       }
       facts.set(name.toLowerCase(), {
@@ -415,6 +428,22 @@ export class Clerk {
       }
       await run.dropPostedRecords();
       ciRuns.push(...run.ciRunsFound);
+      if (finished === undefined) continue;
+      try {
+        const ofTrack = (w: SessionView) => w.record.track?.toLowerCase() === name.toLowerCase() || view.track.tickets.some((t) => sameTicket(t.ref, parseTicketRef(w.record.ref)));
+        const running = workers.find((w) => !stopped.has(w.record.name) && ofTrack(w));
+        const busy = running !== undefined ? `${running.record.name} still runs` : unfollowed !== undefined ? `${unfollowed} could not be followed on this run` : undefined;
+        const result = await finished.follow({ entry, track: view.track, reread: () => this.deps.tracks.read(entry.ref), busy, sessions: sessions.filter((s) => !stopped.has(s.record.name)), act, note });
+        for (const session of result.stopped) stopped.add(session);
+        if (result.closed) closedTracks.add(name.toLowerCase());
+      } catch (error) {
+        note(`${name}: whether it is finished could not be followed (${errorReason(error)}); tried again next run`);
+      }
+    }
+    try {
+      await finished?.dropUnlisted(entries.map((e) => e.ref), { act, note });
+    } catch (error) {
+      note(`the questions about finished tracks could not be read (${errorReason(error)}); tried again next run`);
     }
     // Under the budget guard the default branches wait for a later run.
     if (low === undefined) await this.rerunDefaultBranches([...repos.values()], state, report);
@@ -424,14 +453,15 @@ export class Clerk {
       for (const key of Object.keys(state.gateMissingSince)) if (key.endsWith("#review") && !reviewWaits.has(key)) delete state.gateMissingSince[key];
     }
     const left = sessions.filter((s) => !stopped.has(s.record.name));
-    const trackNames = entries.map((e) => formatTicketRef(e.ref));
-    const active = new Set(entries.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
+    const kept = entries.filter((e) => !closedTracks.has(formatTicketRef(e.ref).toLowerCase()));
+    const trackNames = kept.map((e) => formatTicketRef(e.ref));
+    const active = new Set(kept.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
     const resumed = await resumeSignedIn(this.deps, state, report, left, active);
     const told = await this.watchSessions(state, report, left, trackNames, resumed);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
-    const watched = entries.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
+    const watched = kept.map((e) => ({ name: formatTicketRef(e.ref), paused: e.switches.paused }));
     await watchStalls(this.deps, state, report, left, watched, facts, told);
     if (this.deps.dryRun !== true && ciRuns.length > 0) {
       try {
@@ -981,9 +1011,9 @@ export class TrackRun {
     ) {
       return this.finishMerged(ticket, merged);
     }
-    // Closed by hand, not by a merge: the owner's call, so leave its labels.
+    // Closed by hand, not by a merge: the owner's call, or its manager's for a problem already gone, so leave its labels.
     if (ticket.closed) {
-      // Closed by hand while a question waited: the close is the owner's call, so a later answer must not move it.
+      // Closed by hand while a question waited: the close stands, so a later answer must not move it.
       await this.accepts.withdraw(ticket, undefined, `${t} was closed`, true);
       // A ships: none ticket closed after its result was accepted, by the owner or under gates.acceptResults, with its status not yet written.
       if (linked.length === 0 && !isFinished(ticket) && (this.accepts.autoAccepted(ticket) || (await this.accepts.hasAcceptAnswer(ticket)))) await this.accepts.check(ticket, linked, true);
@@ -1985,11 +2015,11 @@ export class TrackRun {
     });
   }
 
-  /** Wakes the manager once each time startable tickets drop below the track's floor. */
-  readyFloor(startable: number): void {
+  /** Wakes the manager once each time startable tickets drop below the track's floor. Never on a finished track: it has nothing left to brief. */
+  readyFloor(startable: number, finished: boolean): void {
     const key = `ready-low:${ticketIdentity(this.track)}`;
     const floor = this.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor;
-    if (startable >= floor) {
+    if (finished || startable >= floor) {
       delete this.state.sent[key];
       return;
     }

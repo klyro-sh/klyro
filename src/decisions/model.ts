@@ -181,7 +181,8 @@ export const decisionSchema = z.strictObject({
     .optional(),
   /** Set when the asker acted on the answer; the answer cannot change after it. */
   acted: z.strictObject({ chosen: z.string(), at: z.iso.datetime() }).optional(),
-  withdrawn: z.strictObject({ reason: z.string(), at: z.iso.datetime() }).optional(),
+  /** `by` is set when Klyro's clerk took back its own question to close a finished track, so it may ask again. */
+  withdrawn: z.strictObject({ reason: z.string(), at: z.iso.datetime(), by: z.literal("clerk").optional() }).optional(),
 });
 
 /** A decision as the CLI and the API show it. */
@@ -271,6 +272,11 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
  */
 export function isClerkFindingQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("finding-");
+}
+
+/** Whether the clerk asked this decision: may a finished track be closed (src/pipeline/finished-track.ts)? `Inbox.post` keeps the prefix for the clerk. */
+export function isClerkCloseQuestion(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("close-track-");
 }
 
 /** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */

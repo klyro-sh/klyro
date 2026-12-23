@@ -1,7 +1,7 @@
 import { readFile, realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import type { Command } from "commander";
-import { createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
+import { closeFixedDeps, createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
 import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
 import { refsAsJson } from "../github/ref-json.js";
@@ -13,9 +13,10 @@ import { marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
+import { closeFixed } from "../tracks/close-fixed.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
-import { refuseInSession, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -164,6 +165,18 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
       print(`${formatTicketRef(ref)} is a new ticket on ${formatTicketRef(parent)}.`);
+    });
+
+  ticket
+    .command("close <issue>")
+    .description("Close a ticket whose problem is already gone: one the owner opened, new or ready, with no worker, open PR or open decision")
+    .requiredOption("--body-file <file>", "a file with the closing comment: what fixed it and how you checked")
+    .action(async (issue: string, options: { bodyFile: string }) => {
+      refuseInSession(deps.env, TICKET_CLOSE_MANAGER_ONLY, "manager");
+      const ref = parseTicketRef(issue);
+      const note = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
+      await closeFixed(ref, note, await closeFixedDeps(deps, ref));
+      print(`${formatTicketRef(ref)} is closed as already fixed.`);
     });
 
   ticket

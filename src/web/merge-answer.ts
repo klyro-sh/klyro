@@ -1,9 +1,9 @@
-import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { isClerkMergeQuestion } from "../pipeline/clerk.js";
 
 /**
  * Starts a clerk run when the owner answers the clerk's merge question, a
- * held-finding question or a trust decision on the page (local or over
+ * held-finding question, the question to close a finished track or a trust decision on the page (local or over
  * Tailscale, both call it after an answer), so the merge, the accept or fix,
  * or the folder-trust answer does not wait for the next
  * scheduled run. The clerk checks the answer, its signature and the PR or the
@@ -27,7 +27,7 @@ export function clerkAfterMergeAnswer(run: () => Promise<unknown>, log: (line: s
     }
   };
   return (decision) => {
-    if (!isClerkMergeQuestion(decision) && !isTrustDecision(decision) && !isClerkFindingQuestion(decision)) return;
+    if (!isClerkMergeQuestion(decision) && !isTrustDecision(decision) && !isClerkFindingQuestion(decision) && !isClerkCloseQuestion(decision)) return;
     if (running) again = true;
     else void start();
   };
