@@ -2,8 +2,8 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { DecisionsResponse, SessionsResponse } from "../../src/web/shared";
 import type { HealthView } from "../../src/web/shared-admin";
 import { api } from "./api";
+import { groupOf } from "./decision-groups";
 import { type Polled, usePoll } from "./usePoll";
-import { groupOf } from "./views/Decisions";
 
 /** What the navigation counts; undefined for zero, before the first answer and after a failed read. */
 export interface Counts {

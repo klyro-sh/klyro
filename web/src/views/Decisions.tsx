@@ -3,6 +3,7 @@ import type { DecisionsResponse, DecisionViewJson } from "../../../src/web/share
 import { useActions } from "../action-dialog";
 import { api } from "../api";
 import { Badge, Button, Checkbox, EmptyState, ErrorState, LoadingState, TextField } from "../components";
+import { groupOf } from "../decision-groups";
 import { useIdentity } from "../identity";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { RelatedBar } from "../related";
@@ -247,16 +248,6 @@ export function Decisions() {
         )}
     </section>
   );
-}
-
-/**
- * Where a decision is listed. An answer that still needs its signature leaves
- * the decision open: nobody may act on it until the owner signs.
- */
-export function groupOf(view: DecisionViewJson): "open" | "answered" | "past" {
-  const d = view.decision;
-  if (d.status === "withdrawn" || d.acted !== undefined) return "past";
-  return view.settled ? "answered" : "open";
 }
 
 /**
