@@ -39,6 +39,8 @@ export interface PollOptions {
   readonly always?: boolean;
   /** Starts again when it changes, such as another session's name. */
   readonly key?: string;
+  /** Reads nothing while true, such as a route this page's server does not serve. */
+  readonly off?: boolean;
 }
 
 /**
@@ -60,7 +62,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
   loader.current = load;
   // Only the newest request may set state: an older poll that lands after a save must not undo it.
   const latest = useRef(0);
-  const { always = false, key = "" } = options;
+  const { always = false, key = "", off = false } = options;
   const topics = options.on?.join(" ");
 
   const reload = useCallback(async () => {
@@ -80,6 +82,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
   }, []);
 
   useEffect(() => {
+    if (off) return;
     // An empty list wants no topic: dropping the "" that splitting "" gives leaves an empty set.
     const wanted = topics === undefined ? undefined : new Set(topics.split(" ").filter((t) => t !== ""));
     // A reload put off while the tab was hidden or the owner was busy.
@@ -121,7 +124,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
       document.removeEventListener("close", blurred, true);
       releases.delete(resume);
     };
-  }, [reload, everyMs, always, key, topics]);
+  }, [reload, everyMs, always, key, topics, off]);
 
   return { data, error, loading, reload };
 }

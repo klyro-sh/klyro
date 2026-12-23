@@ -305,6 +305,18 @@
   height: var(--control-height);
 }
 
+.sample--safe-bottom {
+  height: var(--safe-bottom);
+}
+
+.sample--safe-left {
+  height: var(--safe-left);
+}
+
+.sample--safe-right {
+  height: var(--safe-right);
+}
+
 .sample--shadow-1 {
   box-shadow: var(--shadow-1);
 }

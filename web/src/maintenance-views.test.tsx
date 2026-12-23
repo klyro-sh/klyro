@@ -82,11 +82,14 @@ describe("Health on the shared components", () => {
 
   it("announces the checks as they run", async () => {
     at("/system?tab=health");
-    let answer: (r: Response) => void = () => {};
-    routes["GET /api/health"] = () => new Promise<Response>((resolve) => (answer = resolve));
+    // The view and the navigation's count each ask.
+    const answers: Array<(r: Response) => void> = [];
+    routes["GET /api/health"] = () => new Promise<Response>((resolve) => void answers.push(resolve));
     render(<App />);
     expect((await screen.findByText("Running the checks…")).getAttribute("role")).toBe("status");
-    await act(async () => answer(new Response(JSON.stringify(health), { status: 200 })));
+    await act(async () => {
+      for (const answer of answers) answer(new Response(JSON.stringify(health), { status: 200 }));
+    });
     expect(await screen.findByRole("region", { name: "Every check" })).toBeTruthy();
   });
 

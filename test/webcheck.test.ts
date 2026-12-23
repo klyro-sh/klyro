@@ -96,13 +96,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks /design, /more and /signin, which the header does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/design", "/more", "/signin"]);
+  it("checks the System page's other tabs, /design and /signin, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin"]);
   });
 
-  it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/more", "/signin"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/more", "/signin"]);
+  it("adds each unlisted view after the navigation's views, once", () => {
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin"]);
   });
 
   it("opens /board for /signin, and every other view at its own name", () => {

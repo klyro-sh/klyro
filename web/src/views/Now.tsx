@@ -47,7 +47,7 @@ export function Now() {
   const waiting = data?.needsYou.length ?? 0;
   // The tab's title counts what needs the owner, so it shows from another tab.
   useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) Now · Klyro` : "Now · Klyro";
+    document.title = waiting > 0 ? `(${waiting}) Board · Klyro` : "Board · Klyro";
   }, [waiting]);
   return (
     <section className="view">

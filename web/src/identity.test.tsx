@@ -201,13 +201,22 @@ describe("a later read", () => {
 });
 
 describe("the screen in place of the page", () => {
+  /** What the header of a signed-in page holds, by role and name. */
+  const parts = () => [
+    screen.queryByRole("navigation", { name: "Views" }),
+    screen.queryByRole("button", { name: "Turn on", hidden: true }),
+    within(screen.getByRole("banner")).queryByRole("status", { name: "Connection" }),
+  ].map((part) => part !== null);
+
   /** The page with Now, the chip, the stream and an open dialog. */
   async function open(view: IdentityView): Promise<void> {
     routes["GET /api/identity"] = view;
     routes["GET /api/away"] = { away: false, hours: null, timeZone: "UTC" };
     routes["GET /api/events"] = () => new Promise(() => {});
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
+    const turnOn = await screen.findByRole("button", { name: "Turn on" });
+    expect(parts()).toEqual([true, true, true]);
+    fireEvent.click(turnOn);
     expect(document.querySelector("dialog")).not.toBeNull();
     await flush();
     expect(signals.get("/api/events")?.aborted).toBe(false);
@@ -216,8 +225,9 @@ describe("the screen in place of the page", () => {
     const heading = await screen.findByRole("heading", HEADING);
     await flush();
     expect(screen.queryByRole("heading", { name: "Now" })).toBeNull();
+    expect(parts()).toEqual([false, false, false]);
     expect(screen.queryByRole("navigation")).toBeNull();
-    expect(document.querySelector(".away-chip, .live, dialog")).toBeNull();
+    expect(document.querySelector("dialog")).toBeNull();
     expect(signals.get("/api/events")?.aborted).toBe(true);
     expect(document.title).toBe("Sign in · Klyro");
     expect(document.activeElement).toBe(heading);

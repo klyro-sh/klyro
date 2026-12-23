@@ -1,12 +1,11 @@
 /**
- * `./zuke webcheck`: opens every view the header links to, `/design`, `/more` and
+ * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
  * the sign-in screen (`/signin`, a name only this check knows) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
- * It also fails when the header of /board takes a second line at 1280px
- * (`header-wrap`), and on what the look sets that only a browser can tell
- * (`lookProblems`): the font, control heights, the gap between flags, the
+ * It also fails on what the look sets that only a browser can tell
+ * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the gap between flags, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font.
  *
@@ -37,10 +36,10 @@ import {
   escapes,
   flagGaps,
   fontMissing,
-  headerWraps,
   healthLinkUnderline,
   type ListDetailState,
   listDetailState,
+  navigationProblems,
   overlap,
   pageScroll,
   type Problem,
@@ -276,7 +275,17 @@ async function settle(page: Page): Promise<void> {
   });
 }
 
-/** Loads the address of the view `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything reads the page, and runs every check. */
+/**
+ * Scrolls a phone's page to its end, where the bar stands at its own place, below the view. Above that end it covers
+ * part of the view, as a sticky bar does, so `overlap` would report what is only scrolled under it.
+ */
+async function toEnd(page: Page, width: number): Promise<void> {
+  if (width > 720) return;
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await settle(page);
+}
+
+/** Loads the address of the view `path`, waits for it to settle, runs `afterSettle` (the screenshot) before anything moves or reads the page, and runs every check. */
 async function checkPage(
   browser: Browser,
   path: string,
@@ -291,6 +300,7 @@ async function checkPage(
     await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
     await settle(page);
     if (afterSettle !== undefined) await afterSettle(page);
+    await toEnd(page, width);
     const found: Array<[CheckName, Problem[]]> = [
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
@@ -304,32 +314,6 @@ async function checkPage(
   } finally {
     await context.close();
   }
-}
-
-/** Loads `path` at `width`, waits for it to settle, and runs `headerWraps`. */
-async function headerProblems(browser: Browser, path: string, theme: Theme, width: number): Promise<Problem[]> {
-  const { context, page } = await open(browser, theme, width);
-  try {
-    await context.route(`${ORIGIN}/**`, (route) => answer(route, path, `${path} ${theme} ${width} (header)`));
-    await page.goto(`${ORIGIN}${viewAddress(path)}`, { waitUntil: "networkidle" });
-    await settle(page);
-    return await page.evaluate(headerWraps);
-  } finally {
-    await context.close();
-  }
-}
-
-/**
- * `header-wrap`: the app's header must fit on one line at 1280px in each theme.
- * It is not in CHECKS, so known-issues.json cannot allowlist it.
- */
-async function headerFits(browser: Browser): Promise<Array<{ theme: Theme; lines: string[] }>> {
-  const out: Array<{ theme: Theme; lines: string[] }> = [];
-  for (const theme of THEMES) {
-    const problems = await headerProblems(browser, "/board", theme, 1280);
-    out.push({ theme, lines: problems.map((p) => `/board ${theme} 1280 header-wrap ${p.selector} ${p.detail}`) });
-  }
-  return out;
 }
 
 /**
@@ -518,7 +502,7 @@ interface LookCheck {
 const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "link-row"];
 
 /**
- * The look docs/design.md sets, where only a browser can tell: the font loads under each page
+ * The look docs/design.md sets, where only a browser can tell: the navigation is a sidebar or a phone's bar, the font loads under each page
  * policy, controls have their heights, neighbouring flags stand apart, a link in a text is
  * underlined, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
  * known-issues.json cannot allowlist one.
@@ -529,6 +513,14 @@ async function lookProblems(browser: Browser): Promise<string[]> {
   const add = (name: string, path: string, theme: Theme, width: number, read: (page: Page) => Promise<Problem[]>, prepare?: (context: BrowserContext) => Promise<unknown>) =>
     checks.push({ name, path, theme, width, problems: () => readPage(browser, path, theme, width, read, prepare) });
 
+  for (const theme of THEMES) {
+    for (const [path, width] of [["/board", 1280], ["/board", 768], ["/board", 360], ["/more", 360]] as const) {
+      add("navigation", path, theme, width, async (page) => {
+        await toEnd(page, width);
+        return page.evaluate(navigationProblems);
+      });
+    }
+  }
   // One page per Content-Security-Policy.
   for (const path of ["/board", "/sessions"]) add("font", path, "light", 1280, (page) => page.evaluate(fontMissing));
   for (const path of ["/design", "/settings"]) {
@@ -552,6 +544,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       async (page) => {
         // The page must really be in the fallback font, or this proves nothing.
         if ((await page.evaluate(fontMissing)).length === 0) return [{ selector: "body", detail: "Archivo loaded although its request was blocked" }];
+        await toEnd(page, width);
         return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap))];
       },
       (context) => context.route("**/*.woff2", (route) => route.abort()),
@@ -572,6 +565,12 @@ function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
 
+/** The rules of `navigation` the self-test page must break at each width: the sidebar's, then the bar's. */
+const NAVIGATION_RULES: ReadonlyArray<readonly [number, readonly string[]]> = [
+  [1280, ["header-width", "header-left", "header-height", "link-lines", "more-hidden"]],
+  [360, ["header-bottom", "link-count", "link-row", "link-lines", "view-above"]],
+];
+
 /** What the self-test page must report: each check, and the element it must name (any for console). */
 const SELF_TEST_EXPECTS: ReadonlyArray<{ check: CheckName; selector?: string; detail?: string }> = [
   { check: "page-scroll", selector: "#wide" },
@@ -590,12 +589,13 @@ async function selfTest(browser: Browser): Promise<string[]> {
         (f) => f.check === e.check && (e.selector === undefined || f.selector === e.selector) && (e.detail === undefined || f.detail.startsWith(e.detail)),
       ),
   ).map((e) => `webcheck self-test: ${e.check} did not fire`);
-  const header = await headerProblems(browser, "/__webcheck/broken", "light", 360);
-  const fired =
-    header.some((p) => p.selector === "#header-wrap-nav" && p.detail.startsWith("links on")) &&
-    header.some((p) => (p.selector === "#header-wrap-nav" || p.selector.startsWith('a "')) && p.detail.startsWith("text wraps")) &&
-    header.some((p) => p.selector === "#header-row-b" && p.detail.startsWith("on a second row"));
-  if (!fired) missed.push("webcheck self-test: header-wrap did not fire");
+  for (const [width, rules] of NAVIGATION_RULES) {
+    const broken = await readPage(browser, "/__webcheck/broken", "light", width, async (page) => {
+      await toEnd(page, width);
+      return page.evaluate(navigationProblems);
+    });
+    for (const rule of rules) if (!broken.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: navigation ${rule} did not fire at ${width}`);
+  }
   // The self-test page has no Archivo, no flags and no Health link, so each of these must report it.
   const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
     font: await page.evaluate(fontMissing),
@@ -677,8 +677,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the header does not link to: `/design`, `/more`, and the sign-in screen, which has no address of its own (`viewAddress`). */
-export const UNLISTED_VIEWS = ["/design", "/more", "/signin"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -757,14 +757,6 @@ async function main(): Promise<number> {
           console.log(`${path} ${theme} ${width}: ${fresh.length === 0 ? "ok" : `${fresh.length} failed`}${allowed > 0 ? `, ${allowed} known` : ""}`);
         }
       }
-    }
-
-    for (const { theme, lines } of await headerFits(browser)) {
-      for (const l of lines) {
-        problems.push(l);
-        console.error(l);
-      }
-      console.log(`header /board ${theme} 1280: ${lines.length === 0 ? "ok" : `${lines.length} failed`}`);
     }
 
     for (const l of await lookProblems(browser)) {

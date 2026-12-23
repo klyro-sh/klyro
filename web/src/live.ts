@@ -46,7 +46,7 @@ function setState(next: LiveState): void {
   for (const fn of [...watchers]) fn();
 }
 
-/** The stream's state now, for the header's indicator. */
+/** The stream's state now, for the navigation's connection line. */
 export function liveState(): LiveState {
   return state;
 }

@@ -9,7 +9,7 @@ import { clearToken, dropToken, onAskIdentity, storedToken } from "./session";
  * not served there.
  */
 export interface IdentityState {
-  /** The first read has ended, with an answer or without one; until then only the header shows. */
+  /** The first read has ended, with an answer or without one; until then only the logo shows. */
   readonly settled: boolean;
   /** The last answer; undefined before one came, which reads as sign-in off. */
   readonly view: IdentityView | undefined;
