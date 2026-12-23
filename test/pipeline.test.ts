@@ -4163,11 +4163,23 @@ describe("clerk", () => {
           await expectKept(w);
         });
 
-        it("also when another session posted a look-alike under the next id", async () => {
+        it.each<[string, (w: Held) => unknown]>([
+          ["the look-alike stays open", () => {}],
+          ["the look-alike is withdrawn", (w) => w.inbox.store.withdraw(FIRST + "-2", "gone")],
+          ["the PR conflicts", conflict],
+          ["a new head is pushed", push],
+          ["changes are requested", askChanges],
+        ])("also when another session posted a look-alike under the next id, and then %s", async (_name, then) => {
           const w = await lateHold();
-          const { posted } = await w.question(FIRST);
+          const { posted, answer } = await w.question(FIRST);
           await w.inbox.store.post(posted, { fresh: true });
           expect(await w.ids()).toEqual([FIRST, FIRST + "-2"]);
+          await w.run();
+          await w.run(); // the PR settles again after the conflict
+          await expectHeld(w);
+          expect(await w.hold()).toEqual({ at: Date.parse(answer?.at ?? ""), question: FIRST });
+          expect((await w.question(FIRST)).acted).toMatchObject({ chosen: "hold" });
+          await then(w);
           await expectKept(w);
         });
       });

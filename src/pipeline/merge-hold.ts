@@ -9,12 +9,6 @@ import type { TrackService } from "../tracks/service.js";
 import { errorReason } from "./errors.js";
 import { type ClerkState, type MergeHold, mergeQuestionKey } from "./state.js";
 
-/**
- * The clerk's own hold on a ticket whose merge waits for the owner: which
- * question it is about, when it ends, and the "Hold it" that keeps it
- * (SPEC.md "Pipeline"). The clerk makes the hold and asks the question.
- */
-
 export interface MergeHoldDeps {
   readonly tracks: Pick<TrackService, "setStatus">;
   readonly inbox?: Pick<Inbox, "store">;
@@ -29,6 +23,11 @@ export interface MergeHoldRun {
   readonly save: () => Promise<void>;
 }
 
+/**
+ * The clerk's own hold on a ticket whose merge waits for the owner: which
+ * question it is about, when it ends, and the "Hold it" that keeps it
+ * (SPEC.md "Pipeline"). The clerk makes the hold and asks the question.
+ */
 export class MergeHoldKeeper {
   constructor(
     private readonly deps: MergeHoldDeps,
@@ -108,12 +107,12 @@ export class MergeHoldKeeper {
   }
 
   /**
-   * Whether a "Hold it" about this head waits for the clerk to act on it. Any
-   * of the `questions` counts, not the newest alone: any session can post one
-   * under the next id, and that must not hide the owner's answer.
+   * The question about this head whose "Hold it" waits for the clerk to act on
+   * it. Any of the PR's questions counts, not the newest alone: any session can
+   * post one under the next id, and that must not hide the owner's answer.
    */
-  holdDue(questions: readonly Decision[], pull: LinkedPull): boolean {
-    return questions.some((d) => d.status === "answered" && d.answer?.chosen === "hold" && d.acted === undefined && asksAboutHead(d.posted.id, pull));
+  async holdDue(pull: LinkedPull): Promise<Decision | undefined> {
+    return (await this.questions(pull)).find((d) => d.status === "answered" && d.answer?.chosen === "hold" && d.acted === undefined && asksAboutHead(d.posted.id, pull));
   }
 
   /**

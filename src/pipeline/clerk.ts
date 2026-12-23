@@ -1426,7 +1426,7 @@ export class TrackRun {
    */
   private async waitsForAnswer(ticket: Ticket, pull: LinkedPull): Promise<boolean> {
     if (this.deps.inbox === undefined) return false;
-    if (ticket.status !== "held") return this.holds.holdDue(await this.holds.questions(pull), pull);
+    if (ticket.status !== "held") return (await this.holds.holdDue(pull)) !== undefined;
     const hold = this.state.heldForMerge[formatTicketRef(ticket.ref).toLowerCase()];
     if (hold !== undefined && (await this.holds.saidHold(hold, await this.holds.questions(pull)))) return true;
     const question = await this.deps.inbox.store.latest(mergeQuestionId(pull));
@@ -1565,7 +1565,8 @@ export class TrackRun {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     const base = mergeQuestionId(pull);
-    let decision = await inbox.store.latest(base);
+    // A "Hold it" to act on comes first, whatever was posted after it: the hold is made for that answer, and counts from it.
+    let decision = (await this.holds.holdDue(pull)) ?? (await inbox.store.latest(base));
     // Set when an earlier question under this id was settled and must be asked again.
     let askAgain = decision !== undefined && (decision.status === "withdrawn" || decision.acted !== undefined);
     /** An answer other than "merge" to mark acted on, once the ticket is held for it. */
