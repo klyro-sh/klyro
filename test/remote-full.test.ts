@@ -157,7 +157,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
     // The real removal, but for the made-up key "abcdef".
     removeRemoteKey: async (key: string) => {
-      if (key !== "abcdef") return new AdminService({ remoteKeys } as unknown as AdminDeps).removeRemoteKey(key);
+      if (key !== "abcdef") return new AdminService({ remoteKeys, identity: new IdentityStore(dir, clock) } as unknown as AdminDeps).removeRemoteKey(key);
       adminCalls.push(`removeRemoteKey ${key}`);
       return [];
     },
@@ -211,7 +211,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     servers.push(server);
   };
   const call = (path: string, init: { body?: unknown; method?: string; headers?: Record<string, string | undefined>; port?: number } = {}) =>
-    new Promise<{ status: number; body: string; json: () => any }>((resolve, reject) => {
+    new Promise<{ status: number; body: string; location: string | undefined; json: () => any }>((resolve, reject) => {
       const data = init.body === undefined ? undefined : JSON.stringify(init.body);
       const toLocal = init.port !== undefined;
       const all: Record<string, string | undefined> = {
@@ -228,7 +228,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
       const req = request({ host: "127.0.0.1", port: init.port ?? server.port, path, method, headers }, (res) => {
         let body = "";
         res.on("data", (c) => (body += c));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, json: () => JSON.parse(body) }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, location: res.headers.location, json: () => JSON.parse(body) }));
       });
       req.on("error", reject);
       req.end(data);
@@ -276,8 +276,10 @@ describe("remote.full off", () => {
       const answer = await r.call(c.path, { method: c.method, body: c.body });
       expect([answer.status, answer.json().error], route.id).toEqual([403, NOT_SERVED]);
     }
-    expect((await r.call("/now")).status).toBe(404);
-    expect((await r.call("/design")).status).toBe(404);
+    for (const path of ["/now", "/board", "/health", "/system", "/updates", "/improve", "/shipped", "/design"]) {
+      const page = await r.call(path);
+      expect([page.status, page.location], path).toEqual([404, undefined]);
+    }
     // The scenario's step 4: the same send that full mode serves.
     const send = await r.call("/api/v1/sessions/send", { body: { session: "klyro-worker-x", text: "hi" } });
     expect([send.status, send.json().error]).toEqual([403, NOT_SERVED]);
@@ -340,10 +342,53 @@ describe("the page's full-mode signal", () => {
   });
 });
 
+describe("old addresses over Tailscale", () => {
+  it("lead only to Decisions with remote.full off, which serves Decisions and Sessions alone", async () => {
+    const r = await serve();
+    for (const path of ["/inbox", "/sessions"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
+    for (const [from, to] of [["/", "/inbox"], ["/decisions?id=x", "/inbox?id=x"]] as const) {
+      const page = await r.call(from);
+      expect([page.status, page.location], from).toEqual([302, to]);
+    }
+  });
+
+  it("each lead to the new one with remote.full on", async () => {
+    const r = await serve({ full: true });
+    for (const [from, to] of [
+      ["/", "/inbox"],
+      ["/decisions?id=a%26b", "/inbox?id=a%26b"],
+      ["/now", "/board"],
+      ["/improve?finding=N-1&tab=x", "/system?tab=improve&finding=N-1"],
+      ["/health", "/system?tab=health"],
+      ["/updates", "/system?tab=updates"],
+    ] as const) {
+      const page = await r.call(from);
+      expect([page.status, page.location], from).toEqual([302, to]);
+    }
+    for (const [from, start] of [["/decisions?//evil.example", "/inbox?"], ["/decisions?%0d%0aX:%20y", "/inbox?"], ["/health?tab=//evil.example", "/system?tab=health"]] as const) {
+      const { location } = await r.call(from);
+      expect(location?.startsWith(start), `${from} to ${location}`).toBe(true);
+      expect(location).not.toMatch(/[\r\n]/);
+    }
+    expect((await r.call("//evil.example/decisions")).location ?? "").not.toContain("evil.example");
+    expect((await r.call("/decisions/")).status).toBe(404);
+  });
+
+  it.each([false, true])("answer a refused device as any page does, not with a redirect (remote.full %s)", async (full) => {
+    const r = await serve({ full });
+    for (const headers of [{ "Tailscale-User-Login": "someone@else.com" }, { "X-Forwarded-For": undefined }, { Host: "evil.example:8443" }]) {
+      const old = await r.call("/decisions", { headers });
+      const page = await r.call("/inbox", { headers });
+      expect([403, 421]).toContain(old.status);
+      expect([old.status, old.body, old.location]).toEqual([page.status, page.body, undefined]);
+    }
+  });
+});
+
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/now", "/design"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }
@@ -577,7 +622,7 @@ describe("remote.full on", () => {
     expect(far.status).toBe(200);
     const view = far.json();
     expect(view.findings[0].related).toEqual([
-      { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+      { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
       { kind: "track", label: "Track", missing: "not a ticket ref" },
       { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
     ]);

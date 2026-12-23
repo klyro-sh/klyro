@@ -22,7 +22,7 @@ const fails = (raw: Record<string, unknown>) => {
 
 describe("runtime registry", () => {
   it("has the claude-code kind, which declares every capability", () => {
-    expect(Object.keys(RUNTIMES)).toEqual(["claude-code"]);
+    expect(Object.keys(RUNTIMES).sort()).toEqual(["claude-code", "local-pi"]);
     expect(RUNTIME_CAPABILITIES).toHaveLength(9);
     const runtime = resolveRuntime(load({}), "claude-code");
     expect(runtime).toMatchObject({ id: "claude-code", kind: "claude-code", command: "claude", permissionMode: null, plugin: true });
@@ -53,7 +53,7 @@ describe("runtime config", () => {
     const mixed = resolveRuntime(load({ sessions: { permissionMode: "plan" }, runtimes: { "claude-code": { kind: "claude-code", command: "/new" } } }), "claude-code");
     expect(mixed).toMatchObject({ command: "/new", permissionMode: "plan", plugin: true });
     // A null new value is a value: it is not the old key's.
-    expect(resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", permissionMode: null } } }), "claude-code").permissionMode).toBeNull();
+    expect(resolveRuntime(load({ runtimes: { "claude-code": { kind: "claude-code", permissionMode: null } } }), "claude-code")).toMatchObject({ permissionMode: null });
   });
 
   it("refuses an old key and its new key set to different values, naming both, and loads them equal", () => {
@@ -295,5 +295,13 @@ describe("runtimeVerdict", () => {
     expect(runtimeVerdict(runtime, probe({ versionOk: null }))).toEqual({ kind: "version-unknown", signInUnknown: false });
     expect(runtimeVerdict(runtime, probe({ signedIn: null }))).toEqual({ kind: "cannot-say" });
     expect(runtimeVerdict(runtime, probe({}))).toEqual({ kind: "ok" });
+    expect(runtimeVerdict(runtime, probe({ problem: "the server is off", versionOk: null, signedIn: null }))).toEqual({ kind: "not-ready", problem: "the server is off" });
+  });
+
+  it("is ok without a sign-in, and never asks for one, on a runtime that has none", () => {
+    const local = { command: "pi", signInArgs: null };
+    expect(runtimeVerdict(local, probe({ requirement: null, signedIn: null }))).toEqual({ kind: "ok" });
+    expect(runtimeVerdict(local, probe({ requirement: null, version: null, signedIn: null }))).toEqual({ kind: "ok" });
+    expect(runtimeVerdict(local, probe({ requirement: null, signedIn: null, problem: "the server is off" }))).toEqual({ kind: "not-ready", problem: "the server is off" });
   });
 });

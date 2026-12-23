@@ -44,7 +44,7 @@ export function TicketMenu({ card, status, board }: { card: TicketCard; status: 
     items.push({
       label: "Approve on Decisions (signed)",
       onSelect: () => {
-        history.pushState(null, "", "/decisions");
+        history.pushState(null, "", "/inbox");
         dispatchEvent(new PopStateEvent("popstate"));
       },
     });

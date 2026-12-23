@@ -1,6 +1,6 @@
 # Adding an AI runtime
 
-Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation today. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
+Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation that runs sessions today; [Local Pi](runtimes/local-pi.md) answers one-shot asks only. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
 
 ## The interface
 
@@ -41,11 +41,13 @@ A session role does not start on a runtime that lacks a capability the role need
 
 ## What a first version needs
 
-SPEC.md's hard requirements are that a runtime can probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules and list its models. Without all six it cannot be configured at all.
+SPEC.md's hard requirements are that a runtime can probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules and list its models. Without all six it cannot run a session. A one-shot-only kind needs the probe, the one-shot ask and the models.
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
 
-A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version.
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version. The Settings page offers such a runtime for the blind pick only (`runsSessions` in `src/runtimes/catalog.ts`).
+
+`src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
 ## Register it
 
@@ -68,7 +70,7 @@ No compile error catches a missing entry in `CREDENTIAL_SEGMENT`. Check it yours
 
 Every file under `src/runtimes/` is already on the `KLYRO_EXTRAS` list in `src/pipeline/sensitive-paths.ts`, so the clerk asks the owner before it merges a new runtime.
 
-The config entry and the `RUNTIMES` constructors take Claude Code's settings today, so the first other kind must also change those types.
+Each constructor in `RUNTIMES` takes its own kind's settings. The entry in the config file holds every kind's settings as optional keys, so `parseConfig` refuses a key another kind owns.
 
 ## Not behind the interface yet
 
@@ -99,10 +101,11 @@ Two more files are Claude-only without such an import, or inside `src/runtimes/`
 
 Each case runs isolated: one that starts a process, calls the network or leaves a file in the home or temp folder fails. Only a test file can mock a module, so each one needs its own `vi.mock` of `node:child_process` with functions that throw. Without it every case fails.
 
-Copy one of the two existing runs:
+Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
+- `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
 Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
 

@@ -2,7 +2,7 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
 
 /**
  * The AI runtime seam (SPEC "AI runtime"): what runs every session, helper
- * agent and one-shot model call. Claude Code is the only kind; each later
+ * agent and one-shot model call. Claude Code is the default kind; each later
  * piece of Claude Code coupling moves behind `AgentRuntime` one operation at
  * a time, so this file names only what every runtime is today.
  */
@@ -14,7 +14,7 @@ import type { SandboxSupport } from "../sessions/os-sandbox.js";
 import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code"] as const;
+export const RUNTIME_KINDS = ["claude-code", "local-pi"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
@@ -426,18 +426,22 @@ export interface RuntimeProbe {
   readonly version: string | null;
   /** The version Klyro needs, such as `2.1.314 or newer`; null when it needs none. */
   readonly requirement: string | null;
-  /** Null when the version cannot be read. */
+  /** Null when the version cannot be read; true for a runtime that needs none. */
   readonly versionOk: boolean | null;
-  /** Null when the CLI cannot say. */
+  /** Null when the CLI cannot say, and for a runtime with no sign-in (`signInArgs` null). */
   readonly signedIn: boolean | null;
+  /** Why an installed runtime cannot answer now, such as a local model server that is not running; Klyro's own words. */
+  readonly problem?: string;
+  /** What the owner may want to know of one that can; Klyro's own words. */
+  readonly note?: string;
 }
 
 /** The probe members every runtime has (klyro-sh/klyro#263). */
 export interface RuntimeReadiness {
   /** Where to get it, for a runtime that is not installed. */
   readonly installHint: string;
-  /** What follows `command` to sign in, run on the owner's terminal. */
-  readonly signInArgs: readonly string[];
+  /** What follows `command` to sign in, run on the owner's terminal; null for a runtime with no sign-in. */
+  readonly signInArgs: readonly string[] | null;
   /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
   probe(run: ProbeRun): Promise<RuntimeProbe>;
   /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */

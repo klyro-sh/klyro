@@ -92,7 +92,7 @@ function harness(script: Script = {}) {
     },
     klyro: async (args) => {
       if (args[0] === "config" && args[1] === "set") configSet.push(`${args[2]}=${args[3]}`);
-      if (args[0] === "inbox" && args[1] === "url") return captured(0, "http://localhost:6767/decisions\n");
+      if (args[0] === "inbox" && args[1] === "url") return captured(0, "http://localhost:6767/inbox\n");
       return captured(0);
     },
     klyroInteractive: async (args) => {
@@ -231,6 +231,14 @@ describe("setup wizard", () => {
     expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
   });
 
+  it("names why a local runtime is not ready, and asks for no sign-in", async () => {
+    const config = parseConfig({ runtimes: { flint: { kind: "local-pi", local: { server: "rec", model: "flint" } } }, inbox: { blindPickRuntime: "flint" } });
+    const h = harness({ platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [resolveRuntime(config, "flint")] } });
+    await runWizard(h.deps);
+    expect(h.said.join("\n")).toContain("Local Pi is not ready: `rec status` gave an answer Klyro cannot read");
+    expect(h.said.join("\n")).not.toContain("signed in");
+  });
+
   it("checks the configured runtime command, after tmux and before gitleaks", async () => {
     const custom = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/my cc/cl'aude;x" } } }), "claude-code");
     const h = harness({ missing: ["/opt/my cc/cl'aude;x"], platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [custom] } });
@@ -353,7 +361,7 @@ describe("setup wizard", () => {
   it("waits for the passkey and lets the owner skip it", async () => {
     const h = harness({ asks: ["", "", "", "", "skip", ""], confirms: [undefined, true], state: { passkeyRegistered: async () => false } });
     const results = await h.go();
-    expect(h.ran).toContain("open http://localhost:6767/decisions");
+    expect(h.ran).toContain("open http://localhost:6767/inbox");
     expect(h.said).toContain("No passkey is registered yet.");
     expect(h.outcome(results, "Passkey")).toBe("skipped");
   });

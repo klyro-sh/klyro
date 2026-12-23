@@ -57,7 +57,7 @@ describe("Health on the shared components", () => {
   };
 
   it("puts the checks in a table with a text badge per status", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
     const region = await screen.findByRole("region", { name: "Every check" });
@@ -70,7 +70,7 @@ describe("Health on the shared components", () => {
   });
 
   it("draws the page's buttons in their variants", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
     await screen.findByRole("region", { name: "Every check" });
@@ -81,7 +81,7 @@ describe("Health on the shared components", () => {
   });
 
   it("announces the checks as they run", async () => {
-    at("/health");
+    at("/system?tab=health");
     let answer: (r: Response) => void = () => {};
     routes["GET /api/health"] = () => new Promise<Response>((resolve) => (answer = resolve));
     render(<App />);
@@ -91,7 +91,7 @@ describe("Health on the shared components", () => {
   });
 
   it("shows a failed read as an alert", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = failed;
     render(<App />);
     const alert = await screen.findByRole("alert");
@@ -117,7 +117,7 @@ describe("Updates on the shared components", () => {
   };
 
   it("lists what an update brings in a table, with a tone per type", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = ok(updates);
     render(<App />);
     await screen.findByText("Drafts survive a slow load.");
@@ -132,7 +132,7 @@ describe("Updates on the shared components", () => {
   });
 
   it("shows why it cannot update as an alert", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = ok({ ...updates, blocked: "/k has local changes" });
     render(<App />);
     const alert = await screen.findByRole("alert");
@@ -140,7 +140,7 @@ describe("Updates on the shared components", () => {
   });
 
   it("says nothing is new, and shows no table for it", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = ok({ ...updates, behind: 0, available: [], unlisted: 0 });
     render(<App />);
     expect(await screen.findByText("Nothing new on origin/main.")).toBeTruthy();
@@ -149,7 +149,7 @@ describe("Updates on the shared components", () => {
   });
 
   it("shows an entry's markup as text", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     const text = "<img src=x onerror=1>";
     routes["GET /api/updates"] = ok({ ...updates, available: [{ type: "fix", text, file: "changes/x.md", commit: "c3", date: "2026-12-10T10:00:00Z" }] });
     const { container } = render(<App />);
@@ -191,7 +191,7 @@ describe("Improve on the shared components", () => {
   };
 
   it("puts each list in its own table region", async () => {
-    at("/improve");
+    at("/system?tab=improve");
     routes["GET /api/improve"] = ok(improve);
     render(<App />);
     expect(await screen.findByRole("region", { name: "Triage runs" })).toBeTruthy();
@@ -201,7 +201,7 @@ describe("Improve on the shared components", () => {
   });
 
   it("shows handled entries once the box is checked", async () => {
-    at("/improve");
+    at("/system?tab=improve");
     routes["GET /api/improve"] = ok(improve);
     render(<App />);
     const box = await screen.findByLabelText("Show handled entries");
@@ -212,7 +212,7 @@ describe("Improve on the shared components", () => {
   });
 
   it("shows a failed read as an alert", async () => {
-    at("/improve");
+    at("/system?tab=improve");
     routes["GET /api/improve"] = failed;
     render(<App />);
     const alert = await screen.findByRole("alert");

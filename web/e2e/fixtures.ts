@@ -120,7 +120,7 @@ const STUCK_PARTS = {
 export const now = {
   at: AT,
   needsYou: [
-    { kind: "decision", text: LONG_TITLE, link: "/decisions" },
+    { kind: "decision", text: LONG_TITLE, link: "/inbox" },
     {
       kind: "session",
       text: `${LONG_REF} waits for you to trust its folder`,
@@ -277,7 +277,7 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null } },
     triage: { ...role, model: null, effort: null },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [
     { ref: LONG_REF, switches, looser: [] },

@@ -48,6 +48,43 @@ describe("IdentityStore", () => {
     expect((await stat(w.devicesFile)).mode & 0o777).toBe(0o600);
   });
 
+  it("binds a session to the address it was issued to, and one issued to none to none", async () => {
+    const w = await world();
+    const device = await w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: w.record.publicKey });
+    expect((await w.store.devices()).map((d) => d.kind)).toEqual(["local-browser", "remote-browser"]);
+    const bound = await w.store.startSession(device.id, ORIGIN, "100.64.0.7");
+    const free = await w.store.startSession(w.device.id, ORIGIN);
+    // Before and after the time a check records lastSeenAt, which writes the row again.
+    for (const wait of [0, 2 * 60_000, 2 * 60_000]) {
+      w.clock.advance(wait);
+      expect(await w.store.check(bound.token, ORIGIN, "100.64.0.8")).toBeUndefined();
+      expect(await w.store.check(bound.token, ORIGIN)).toBeUndefined();
+      expect(await w.store.check(bound.token, ORIGIN, "100.64.0.7")).toMatchObject({ device: device.id, peer: "100.64.0.7" });
+      expect(await w.store.check(free.token, ORIGIN, "100.64.0.7")).toBeUndefined();
+      expect(await w.store.check(free.token, ORIGIN)).toMatchObject({ device: w.device.id });
+    }
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions.map((s: { peer?: string }) => s.peer)).toEqual(["100.64.0.7", undefined]);
+  });
+
+  it("refuses an empty address, and keeps the sessions there are", async () => {
+    const w = await world();
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    await expect(w.store.startSession(w.device.id, ORIGIN, "")).rejects.toBeInstanceOf(IdentityStoreError);
+    expect(await w.store.check(token, ORIGIN)).toBeDefined();
+  });
+
+  it("reads files written before a session had an address and a device could be remote", async () => {
+    const w = await world();
+    const at = new Date(w.clock.now()).toISOString();
+    const token = "fake-test-token".padEnd(43, "x");
+    const device = { id: "d1", kind: "local-browser", label: "localhost browser", credentialId: "key", alg: -7, scopes: ["read", "answer", "act", "admin"], enrolledAt: at, lastSeenAt: at };
+    const session = { hash: createHash("sha256").update(token).digest("hex"), device: "d1", origin: ORIGIN, createdAt: at, lastSeenAt: at };
+    await writeFile(w.devicesFile, JSON.stringify({ version: 1, devices: [device] }));
+    await writeFile(w.sessionsFile, JSON.stringify({ version: 1, sessions: [session] }));
+    expect(await w.store.devices()).toEqual([device]);
+    expect(await w.store.check(token, ORIGIN)).toMatchObject(session);
+  });
+
   it("fails a session 12 h 1 min idle", async () => {
     const w = await world();
     const { token } = await w.store.startSession(w.device.id, ORIGIN);
@@ -288,7 +325,7 @@ describe("klyro identity", () => {
     const k = await cli();
     const out = await k.run("identity", "code");
     expect(out).toMatch(/^Code: [A-Z2-9]{5}-[A-Z2-9]{5}$/m);
-    expect(out).toContain("http://localhost:6767/now");
+    expect(out).toContain("http://localhost:6767/inbox");
     expect(out).toContain("sign-in screen");
     expect(out).not.toMatch(/#\d/);
     expect(out).toContain("only once");

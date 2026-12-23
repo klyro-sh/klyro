@@ -19,6 +19,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
+import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
@@ -58,9 +59,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, NEEDS_CODE, needLocalhost, openRoute, type SignInConfig, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, type SignInConfig };
 
@@ -68,7 +69,7 @@ export { HttpError, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve", "/memory", "/design"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -179,7 +180,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   await syncOwnerKey(deps);
   return {
     port,
-    url: `http://localhost:${port}/now`,
+    url: `http://localhost:${port}/inbox`,
     fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
@@ -229,6 +230,24 @@ export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
 }
 
+/** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
+function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): SignInPage {
+  const host = `localhost:${deps.port}`;
+  return {
+    origin: `http://${host}`,
+    // Passkeys, and so sessions, belong to the name "localhost": a request to 127.0.0.1 or [::1] is never signed in.
+    onHost: (req) => (req.headers.host ?? "").toLowerCase() === host,
+    peer: () => undefined,
+    kind: "local-browser",
+    passkey: async (credentialId) => {
+      const record = await deps.passkeys.read();
+      return record?.id === credentialId ? { publicKey: record.publicKey, label: "localhost browser" } : undefined;
+    },
+    recovery: SIGN_IN_RECOVERY,
+    warning: async () => ((await deps.signInConfig.remoteOn().catch(() => false)) ? SIGN_IN_REMOTE_WARNING : undefined),
+  };
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling): Promise<void> {
   const { port } = deps;
   // A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host: refused.
@@ -241,9 +260,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   const method = req.method ?? "GET";
 
   if (method === "GET" && apiPath(url.pathname) === undefined) {
+    const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
-    if (host !== localhost) return redirect(res, `http://${localhost}${url.pathname === "/" ? "/now" : url.pathname}`);
-    if (url.pathname === "/") return redirect(res, "/now");
+    if (host !== localhost) return redirect(res, `http://${localhost}${moved ?? `${url.pathname}${url.search}`}`);
+    if (moved !== undefined) return redirect(res, moved);
     // Only the Sessions page runs the terminal; every other page keeps the strict policy.
     return serveApp(res, url.pathname, deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
   }
@@ -252,7 +272,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps))) return send(res, 401, { error: "sign in first" });
+  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
   try {
     return await dispatch(req, res, url, localHandlers(deps, localMode(deps)));
   } catch (error) {
@@ -394,6 +414,7 @@ export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
 }
 
 function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
+  const page = localPage(deps);
   const updates = deps.updates;
   const roles = deps.roles;
   const none: RouteHandler = async () => {
@@ -520,14 +541,14 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
-    ...signInHandlers(deps),
+    ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {
       const { code } = body as z.infer<typeof passkeyOptionsBody>;
       if (!(await signInNeeded(deps))) {
         if (code !== undefined) throw new HttpError(400, "the localhost page registers its passkey without a code while sign-in is off");
         return deps.signer.registrationOptions();
       }
-      needLocalhost(req, deps.port);
+      needPageHost(req, page);
       // Before the code is taken: a passkey that exists, or a file that cannot be read, must not cost the owner the code.
       if (await deps.signer.registered()) throw new SignatureError(PASSKEY_REGISTERED);
       if (code === undefined) throw new HttpError(403, NEEDS_CODE);
@@ -536,10 +557,10 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     postPasskeyRegister: async ({ req, body }) => {
       const gated = await signInNeeded(deps);
-      if (gated) needLocalhost(req, deps.port);
+      if (gated) needPageHost(req, page);
       // Options issued while sign-in was off took no code, so they register nothing now.
       const result = await deps.signer.register((body as z.infer<typeof registerBody>).response as never, gated ? { only: ["code", "replacement"] } : {});
-      if (gated && result.codeTaken) return { registered: true, ...(await startBrowserSession(deps, await addBrowser(deps, result.id))) };
+      if (gated && result.codeTaken) return { registered: true, ...(await startBrowserSession(deps, page, req, await addBrowser(deps, page, result.id))) };
       if (result.replaced !== undefined) {
         // The devices the old passkey signed in follow the new one; the replacement stands if this fails.
         try {
@@ -649,7 +670,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       ADMIN_ROUTE_IDS.map((id) => [id, none]),
     );
   }
-  const localUrl = `http://localhost:${deps.port}/now`;
+  const localUrl = `http://localhost:${deps.port}/inbox`;
   // Tailscale, its serve config or an enrollment code refusing is the owner's to read (409); any other error stays a server error.
   const refused = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {
