@@ -38,6 +38,8 @@ const CHECKS: ReadonlyMap<string, Known> = new Map<string, Known>([
   ["state dir", { group: "Storage", label: "State folder" }],
   ["snapshots", { group: "Storage", label: "Snapshots" }],
   ["disk", { group: "Storage", label: "Disk" }],
+  // Runs only with a Linear tracker configured, and fits none of the groups above.
+  ["linear", { group: "Other", label: "Linear" }],
   // What the server sends when the checks themselves fail.
   ["setup checks", { group: "Other", label: "Setup checks" }],
 ]);
