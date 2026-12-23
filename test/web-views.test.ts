@@ -737,7 +737,13 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null });
+  });
+
+  it("offers a one-shot runtime to the blind pick and to no session role", async () => {
+    const w = await world({ config: { runtimes: { desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
+    const { runtimes } = (await w.views.settings()).settings;
+    expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
   });
 
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {

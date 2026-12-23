@@ -553,11 +553,14 @@ export function isolateEach(): void {
   });
 }
 
+/** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe"].includes(c.name));
+
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
-export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>): void {
+export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {
   describe(label, () => {
     isolateEach();
-    for (const c of RUNTIME_CASES) {
+    for (const c of cases) {
       it(c.name, async () => {
         await c.run(await make());
       });

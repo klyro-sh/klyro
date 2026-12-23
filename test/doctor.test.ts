@@ -2,7 +2,7 @@ import { generateKeyPairSync } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
@@ -625,6 +625,58 @@ describe("doctor: the AI runtime check", () => {
     await runDoctor(signedOut);
     await runDoctor(signedOut);
     expect(probes(out.calls)).toBe(2);
+  });
+
+  describe("a local runtime", () => {
+    const REC = { runtimes: { flint: { kind: "local-pi", local: { server: "rec", model: "flint" } } } };
+    const USED = { ...REC, inbox: { blindPickRuntime: "flint" } };
+    const ready = { stdout: JSON.stringify({ ready: true, model: "flint", endpoint: "http://127.0.0.1:11500/v1", context: 4096 }) };
+    const recCheck = async (config: unknown, status: { code?: number; stdout?: string }) => {
+      const { run, calls } = fakeRunner((program, args) => (program === "rec" ? status : allToolsWork(program, args)));
+      const d = await deps({ run });
+      await withConfig(d, config);
+      const checks = (await runDoctor(d)).filter((r) => r.name.includes("flint"));
+      return { checks, probes: () => calls.filter((c) => c.program === "rec").length, d };
+    };
+
+    it("is ok with no sign-in when the blind pick uses it, in one check and one probe", async () => {
+      const { checks, probes, d } = await recCheck(USED, ready);
+      expect(checks).toEqual([{ name: "runtime flint", status: "ok", detail: expect.stringMatching(/^Local Pi \(version unknown\); Rec serves flint, context 4096 tokens/) }]);
+      expect(checks[0]?.detail).not.toContain("signed in");
+      expect(probes()).toBe(1);
+      // Never kept: the owner may stop the server at any time.
+      await runDoctor(d);
+      expect(probes()).toBe(2);
+    });
+
+    it("fails when it is stopped and the blind pick uses it, and names the step", async () => {
+      const { checks } = await recCheck(USED, { code: 3, stdout: "private diagnostics" });
+      expect(checks).toEqual([{ name: "runtime flint", status: "fail", detail: "Local Pi (version unknown) is not ready: `rec status` exited 3; start Flint in Rec" }]);
+    });
+
+    it("is ok and says so when it is stopped or not installed and nothing uses it", async () => {
+      const stopped = await recCheck(REC, { stdout: '{"ready":false}' });
+      expect(stopped.checks).toEqual([{ name: "runtime flint", status: "ok", detail: "only `klyro local-ask` uses it; Local Pi (version unknown) is not ready: Rec says Flint is not ready; start Flint in Rec" }]);
+      expect(stopped.probes()).toBe(1);
+      const missing = await recCheck(REC, { code: 127 });
+      expect(missing.checks).toEqual([{ name: "runtime flint", status: "ok", detail: expect.stringMatching(/^only `klyro local-ask` uses it; rec not found or not working/) }]);
+    });
+
+    it("reports Pi's version and the versions known to work, and does not fail another one", async () => {
+      vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "tiny" }] }));
+      try {
+        const { run } = fakeRunner((program, args) => (program === "pi" ? { stdout: "9.9.9\n" } : allToolsWork(program, args)));
+        const d = await deps({ run });
+        await withConfig(d, { runtimes: { desk: { kind: "local-pi", local: { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:11434/v1" } } }, inbox: { blindPickRuntime: "desk" } });
+        expect((await runDoctor(d)).find((r) => r.name === "runtime desk")).toEqual({
+          name: "runtime desk",
+          status: "ok",
+          detail: "Local Pi 9.9.9; known to work with Pi 1.10.0; http://127.0.0.1:11434/v1 lists tiny",
+        });
+      } finally {
+        vi.unstubAllGlobals();
+      }
+    });
   });
 
   it("keeps the entries of two runtimes probed in one run, so neither runs again within 10 minutes", async () => {

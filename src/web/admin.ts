@@ -8,13 +8,14 @@ import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRunt
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
+import type { IdentityStore } from "../identity/store.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
-import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
+import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remoteState } from "../remote/admin.js";
 import type { ChangeSource } from "../settings.js";
 import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingStanding, rulingsFirst, searchTerms } from "../memory.js";
@@ -81,6 +82,8 @@ export interface AdminDeps {
   readonly triage: () => Promise<{ readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number }>;
   readonly remote: RemoteAdminDeps;
   readonly remoteKeys: Pick<RemoteKeyStore, "list" | "remove">;
+  /** Forgets the sign-in devices of a removed remote passkey. */
+  readonly identity: Pick<IdentityStore, "removeForCredential">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */
@@ -498,9 +501,9 @@ export class AdminService {
   }
 
   async removeRemoteKey(id: string): Promise<string[]> {
-    const removed = await this.deps.remoteKeys.remove(id);
+    const removed = await removeRemotePasskey(this.deps, id);
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
-    return [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
+    return removed.lines;
   }
 }
 
@@ -600,7 +603,7 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
 
 /**
  * The built-in runtime's settings, every one its entry's schema has but the
- * `kind`: they lie under the `runtimes` record, so the schema walk does not
+ * `kind` and other kinds' own: they lie under the `runtimes` record, so the schema walk does not
  * reach them. Each shows the value in use, whichever key sets it: its own,
  * else the old key it replaced, else the default.
  */
@@ -609,7 +612,7 @@ function defaultRuntimeFields(runtimes: JsonSchema, config: KlyroConfig, raw: Ra
   const used = runtimeEntries(config);
   const defaults = runtimeEntries(parseConfig({}));
   return Object.entries(entry)
-    .filter(([setting]) => setting !== "kind")
+    .filter(([setting]) => setting !== "kind" && Object.hasOwn(defaults[DEFAULT_RUNTIME_ID] ?? {}, setting))
     .map(([setting, schema]) => {
       const path = ["runtimes", DEFAULT_RUNTIME_ID, setting];
       const key = path.join(".");

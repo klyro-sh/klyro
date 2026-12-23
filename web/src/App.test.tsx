@@ -1014,7 +1014,7 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true }, looser: [] }],
   log: [],
@@ -1307,7 +1307,7 @@ describe("Settings roles", () => {
 });
 
 describe("Settings roles: runtimes", () => {
-  const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
+  const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
   const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
   const adminCalls = () => calls.filter((c) => c.path.startsWith("/api/admin/") && c.body !== undefined);
   const saveRow = async (select: HTMLElement) => {
@@ -1338,6 +1338,13 @@ describe("Settings roles: runtimes", () => {
     expect(texts(screen.getByLabelText("Blind pick runtime"))[0]).toBe("Default (claude-code)");
     const summary = (manager.closest("details") as HTMLElement).querySelector("summary") as HTMLElement;
     expect(within(summary).getByText(/^claude-code/)).toBeTruthy();
+  });
+
+  it("offers a runtime that cannot run sessions to the blind pick only", async () => {
+    routes["GET /api/settings"] = { ...twoRuntimes, settings: { ...twoRuntimes.settings, runtimes: { ...twoRuntimes.settings.runtimes, sessionIds: ["claude-code"] } } };
+    render(<App />);
+    for (const name of ["Manager", "Worker", "Triage"]) expect(texts(await screen.findByLabelText(`${name} runtime`)).slice(1)).toEqual(["claude-code"]);
+    expect(texts(screen.getByLabelText("Blind pick runtime")).slice(1)).toEqual(["claude-code", "second"]);
   });
 
   it("shows no runtime select before the roles have loaded", async () => {

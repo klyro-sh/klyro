@@ -1,11 +1,15 @@
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, enrollmentStore, remoteKeyStore, serveRecordStore, settingsService } from "../context.js";
-import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState, remoteStatusLines } from "../remote/admin.js";
+import { type ContextDeps, enrollmentStore, identityStore, remoteKeyStore, serveRecordStore, settingsService } from "../context.js";
+import { refuseInSession } from "../owner-only.js";
+import { Refusal } from "../refusal.js";
+import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remoteState, remoteStatusLines } from "../remote/admin.js";
 import { serveOrigin } from "../remote/serve.js";
 import { Tailscale } from "../remote/tailscale.js";
 import type { CommandIo } from "./tracks.js";
+
+const ENROLL_OWNER_ONLY = "run `klyro remote enroll` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 
 /**
  * `klyro remote …`: Klyro over Tailscale, through `tailscale serve` (SPEC
@@ -56,9 +60,8 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
     .description("Print a one-time code (10 minutes) that lets one of your devices register a passkey on the Tailscale page")
     .action(async () => {
       // Only the owner, typing in a terminal: never a Klyro session, never a script.
-      if (deps.env.KLYRO_SESSION !== undefined || !(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) {
-        throw new Error("run `klyro remote enroll` yourself, in a terminal on Klyro's machine");
-      }
+      refuseInSession(deps.env, ENROLL_OWNER_ONLY);
+      if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(ENROLL_OWNER_ONLY);
       const record = await records.read();
       const { remote: r } = (await loadConfig(deps.paths.configFile)).config;
       if (!r.enabled || record === undefined) throw new Error("remote access is off; run `klyro remote setup` first");
@@ -80,7 +83,9 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
     .command("remove <id>")
     .description("Remove one (by id, or its first 6 or more characters); answers it signed stop counting as signed")
     .action(async (id: string) => {
-      const removed = await remoteKeyStore(deps).remove(id);
-      print(removed === undefined ? `No remote passkey matches ${id}.` : `Removed ${removed.label} (${removed.id.slice(0, 12)}).`);
+      const removed = await removeRemotePasskey({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps) }, id);
+      if (removed === undefined) return print(`No remote passkey matches ${id}.`);
+      for (const line of removed.lines) print(line);
+      if (!removed.complete) io.fail();
     });
 }
