@@ -108,6 +108,14 @@ export interface Tracker {
   readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>>;
   writeBody(ref: TicketRef, body: string): Promise<void>;
   setStatus(ref: TicketRef, status: TicketStatus, options?: SetStatusOptions): Promise<void>;
+  /**
+   * Adds or removes the urgent mark (`marksFor(…).urgent`), and touches no
+   * other label and no status. A label the tracker already has is found
+   * ignoring case, as `isUrgent` reads it; a missing one is created. Takes the
+   * ticket as the caller just read it, so a tracker that needs only its labels
+   * does not read it again; one that needs more may (Linear needs the ids).
+   */
+  setUrgent(ticket: Pick<Ticket, "ref" | "labels">, on: boolean): Promise<void>;
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;
   readResult(ref: TicketRef): Promise<ResultComment | undefined>;
   /** Opens a new ticket on the track. Callers name it by its ref only, so no link is returned. */

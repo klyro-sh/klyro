@@ -20,6 +20,25 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Where a line ends, for any program that may show or read the text. */
+export const LINE_END = /\r\n|[\n\r\u2028\u2029]/;
+
+/** What stands before each line of other people's text in a plain listing. */
+export const OTHERS_MARK = "| ";
+
+/**
+ * The lines of a text other people wrote, each escaped by itself: `safeText`
+ * over the whole text would escape its line breaks too.
+ */
+export function othersLines(text: string): string[] {
+  return text.split(LINE_END).map(safeText);
+}
+
+/** The same lines behind OTHERS_MARK, so that none can pose as a line Klyro wrote. */
+export function markedLines(text: string): string[] {
+  return othersLines(text).map((line) => `${OTHERS_MARK}${line}`);
+}
+
 /** `text` for a cell of a Markdown table: `safeText`, with `\` and `|` escaped. */
 export function tableText(text: string): string {
   return safeText(text.replaceAll("\\", "\\\\").replaceAll("|", "\\|"));

@@ -30,9 +30,10 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { ServeConfigError } from "../remote/serve.js";
-import type { AwayControl, PortalActions } from "./actions.js";
+import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
   awayBody,
+  ticketPriorityBody,
   clerkBody,
   findingDismissBody,
   findingPromoteBody,
@@ -104,6 +105,8 @@ export interface InboxServerDeps {
   readonly actions?: PortalActions;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
+  /** Sets a ticket's priority; absent, its route answers 404. */
+  readonly priority?: TicketPriority;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
   /** Sign-in devices and sessions. */
@@ -586,6 +589,11 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
+    },
+    postTicketPriority: async ({ body }) => {
+      if (deps.priority === undefined) throw new HttpError(404, "not found");
+      const { issue, on } = body as z.infer<typeof ticketPriorityBody>;
+      return deps.priority(parseTicketRef(issue), on);
     },
     ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {

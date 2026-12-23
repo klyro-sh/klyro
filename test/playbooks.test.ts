@@ -1330,9 +1330,19 @@ describe("guardBash", () => {
       expect(guardBash('klyro change comment --body-file "$(id)"', "worker")).toBe(REASON);
     });
 
-    it("names the eight commands among what a worker may run", () => {
+    it("holds klyro change threads, klyro change reply and klyro change resolve to the same rule", () => {
+      for (const command of ["klyro change threads o/r#10 --all", "klyro change reply PRRT_kwDO-a_b= --body-file reply.md", "klyro change resolve PRRT_kwDO-a_b="]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+        expect(guardBash(`${command}; id`, "worker"), command).toBe(REASON);
+      }
+      for (const command of ['klyro change threads "$(id)"', 'klyro change reply "$(id)" --body-file reply.md', 'klyro change resolve "$(id)"']) {
+        expect(guardBash(command, "worker"), command).toBe(REASON);
+      }
+    });
+
+    it("names the eleven commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 

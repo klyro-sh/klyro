@@ -16,7 +16,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { TrackService } from "../src/tracks/service.js";
 import { StatusConflictError } from "../src/tracker/tracker.js";
-import { awayControl, type AwayControl, type PortalActions, portalActions } from "../src/web/actions.js";
+import { awayControl, type AwayControl, type PortalActions, portalActions, ticketPriority, type TicketPriority } from "../src/web/actions.js";
 import { API_ROUTES, matchRoute, type RouteContext } from "../src/web/api.js";
 import { actionResultSchema, awayResultSchema, awaySchema } from "../src/web/schemas-actions.js";
 import { startRemoteServer, type RunningRemoteServer } from "../src/web/remote.js";
@@ -29,7 +29,7 @@ import { buildProgram } from "../src/cli.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
-import { findingStore, klyroFiles, trackRegistry } from "../src/context.js";
+import { createTrackService, findingStore, klyroFiles, trackRegistry } from "../src/context.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
@@ -124,8 +124,14 @@ async function base() {
   return { dir, clock, inbox, passkeys, remoteKeys, settings, views };
 }
 
-async function local(options: { actions?: boolean; real?: PortalActions } = {}) {
-  const b = await base();
+/** Replaces the views and gives the priority action, for a test on a fake GitHub. */
+interface PriorityWorld {
+  readonly views: WebViews;
+  readonly priority: TicketPriority;
+}
+
+async function local(options: { actions?: boolean; real?: PortalActions; world?: PriorityWorld } = {}) {
+  const b = { ...(await base()), ...options.world };
   const fake = fakeActions();
   const actions = options.real ?? fake.actions;
   const seen = fake.seen;
@@ -141,6 +147,7 @@ async function local(options: { actions?: boolean; real?: PortalActions } = {}) 
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false, remoteOn: async () => false },
     ...(options.actions !== false ? { actions, away } : {}),
+    ...(options.world !== undefined ? { priority: options.world.priority } : {}),
   });
   closing.push(server);
   const origin = `http://localhost:${server.port}`;
@@ -211,7 +218,7 @@ describe("owner actions on the localhost page", () => {
   it("refuses every action without its header, from another page, without an origin, or not in JSON", async () => {
     const s = await local();
     const posts = API_ROUTES.filter((r) => r.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/findings/", "/jobs/", "/away"].some((p) => r.path.startsWith(p)));
-    expect(posts.length).toBe(16);
+    expect(posts.length).toBe(17);
     for (const route of posts) {
       const path = `/api/v1${route.path}`;
       expect((await s.api(path, {}, { "X-Klyro": "0" })).status, path).toBe(403);
@@ -239,6 +246,7 @@ describe("owner actions on the localhost page", () => {
     const s = await local({ actions: false });
     expect((await s.api("/api/jobs/runner", {})).status).toBe(404);
     expect((await s.api("/api/away")).status).toBe(404);
+    expect((await s.api("/api/tickets/priority", { issue: "o/r#2", on: true })).status).toBe(404);
   });
 
   it("withdraws an open decision and turns away mode on and off", async () => {
@@ -272,8 +280,9 @@ describe("away mode", () => {
 const HOST = "mac.tail1234.ts.net";
 const ORIGIN = `https://${HOST}:8443`;
 
-async function remote() {
-  const b = await base();
+async function remote(options: { world?: PriorityWorld; full?: boolean } = {}) {
+  const b = { ...(await base()), ...options.world };
+  const opened = options.full === true ? (await local(options.world !== undefined ? { world: options.world } : {})).server : undefined;
   const { away, set } = fakeAway();
   const enrollment = new EnrollmentStore(join(b.dir, "remote-enroll.json"), b.clock);
   const server = await startRemoteServer({
@@ -286,6 +295,8 @@ async function remote() {
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false, remoteOn: async () => true },
     away,
+    ...(options.world !== undefined ? { priority: options.world.priority } : {}),
+    ...(opened !== undefined ? { full: opened.fullRemote, listedConfig: opened.listedConfig } : {}),
     clock: b.clock,
     port: 0,
     host: HOST,
@@ -356,6 +367,83 @@ describe("owner actions over Tailscale", () => {
     expect(signed.status).toBe(200);
     expect(signed.json()).toMatchObject({ command: "klyro away on", away: { away: true } });
     expect(r.set).toEqual([true]);
+  });
+});
+
+describe("a ticket's priority, on a fake GitHub with the real views", () => {
+  async function priorityWorld() {
+    const gh = new FakeGitHub();
+    gh.addIssue("o/r#1", { title: "Track", labels: ["klyro:track"], subIssues: ["o/r#2", "o/r#3"] });
+    gh.addIssue("o/r#2", { title: "Two", labels: ["klyro:new"] });
+    gh.addIssue("o/r#3", { title: "Three", labels: ["klyro:new"] });
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const deps = { env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, clock, github: { fetch: gh.fetch, throttle: false } };
+    const registry = trackRegistry(paths);
+    await registry.add(parseTicketRef("o/r#1"), new Date(0));
+    const views = new WebViews({
+      registry,
+      tracks: () => createTrackService(deps),
+      sessions: async () => ({ list: async () => [] }),
+      store: new DecisionStore({ dir: join(paths.stateDir, "decisions"), clock }),
+      settled: async () => false,
+      events: new EventBus({ dir: join(paths.stateDir, "events"), clock, waitForChange: async () => {} }),
+      doctor: async () => [],
+      config: async () => (await loadConfig(paths.configFile)).config,
+      settings: new SettingsService({ configFile: paths.configFile, registry, logFile: join(paths.stateDir, "settings.log"), clock }),
+      clock,
+    });
+    return { gh, world: { views, priority: ticketPriority(deps, views) } };
+  }
+  const urgentOf = (now: any): boolean => now.tracks[0].columns.new.find((c: { ref: string }) => c.ref === "o/r#2").urgent;
+  const PATH = "/api/v1/tickets/priority";
+
+  it("sets it on the localhost page with no assertion, and the next view shows it", async () => {
+    const { gh, world } = await priorityWorld();
+    const s = await local({ world });
+    expect(urgentOf((await s.api("/api/now")).body)).toBe(false);
+    const on = await s.api("/api/tickets/priority", { issue: "https://github.com/o/r/issues/2", on: true });
+    expect(on).toEqual({ status: 200, body: { command: "klyro ticket priority o/r#2 on", text: "o/r#2 is prioritized." } });
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:new", "klyro:urgent"]);
+    expect(urgentOf((await s.api("/api/now")).body)).toBe(true);
+    expect((await s.api(PATH, { issue: "o/r#2", on: false })).body.text).toBe("o/r#2 is no longer prioritized.");
+    expect(urgentOf((await s.api("/api/now")).body)).toBe(false);
+    expect((await s.api(PATH, { issue: "o/r#1", on: true })).status).toBe(409);
+    expect((await s.api(PATH, { issue: "two", on: true })).status).toBe(400);
+  });
+
+  it.each([false, true])("over Tailscale needs a fresh signature over that ticket and that value (remote.full %s)", async (full) => {
+    const { gh, world } = await priorityWorld();
+    const r = await remote({ world, full });
+    const challenge = (issue: string, on: boolean) => r.call("/api/v1/sign/challenge", { action: { kind: "ticket-priority", issue, on } });
+    const unenrolled = await challenge("o/r#2", true);
+    const away = await r.call("/api/v1/sign/challenge", { action: { kind: "away", on: true } });
+    expect([unenrolled.status, unenrolled.json().error]).toEqual([403, away.json().error.replace("turning away mode on or off", "changing a ticket's priority")]);
+    await r.enroll();
+
+    const refused = async (body: Record<string, unknown>) => {
+      const requests = gh.requests.length;
+      expect((await r.call(PATH, body)).status).toBe(403);
+      expect(gh.requests.length).toBe(requests);
+    };
+    await refused({ issue: "o/r#2", on: true });
+    await refused({ issue: "o/r#2", on: true, assertion: r.phone.sign((await challenge("o/r#3", true)).json()) });
+    await refused({ issue: "o/r#2", on: true, assertion: r.phone.sign((await challenge("o/r#2", false)).json()) });
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:new"]);
+
+    expect(urgentOf((await r.call("/api/v1/now")).json())).toBe(false);
+    // Asked with the issue's URL, sent with its ref.
+    const assertion = r.phone.sign((await challenge("https://github.com/o/r/issues/2", true)).json());
+    const signed = await r.call(PATH, { issue: "o/r#2", on: true, assertion });
+    expect([signed.status, signed.json()]).toEqual([200, { command: "klyro ticket priority o/r#2 on", text: "o/r#2 is prioritized." }]);
+    expect(gh.issue("o/r#2").labels).toEqual(["klyro:new", "klyro:urgent"]);
+    expect(urgentOf((await r.call("/api/v1/now")).json())).toBe(true);
+    await refused({ issue: "o/r#2", on: true, assertion });
+  });
+
+  it("answers 404 over Tailscale when the listener has no such action", async () => {
+    const r = await remote();
+    expect((await r.call(PATH, { issue: "o/r#2", on: true })).status).toBe(404);
   });
 });
 
