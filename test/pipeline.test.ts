@@ -4114,20 +4114,49 @@ describe("clerk", () => {
         expect(await w.ids()).toEqual([FIRST]);
       });
 
-      it("holds again on an answer changed to Hold it after a conflict, though autoMerge was turned on since", async () => {
-        const w = await stale();
-        await w.answer(FIRST, "merge");
-        conflict(w);
-        await w.run();
-        await expectEnded(w);
-        await w.answer(FIRST, "hold");
-        await w.registry.setSwitch(parseTicketRef(TRACK), "autoMerge", "true");
-        clean(w);
-        await w.run();
-        await w.run();
-        await w.run();
-        expect(w.gh.merges).toEqual([]);
-        await expectHeld(w);
+      describe("holds again on an answer changed to Hold it after a conflict, though autoMerge was turned on since", () => {
+        /** Back in review with an unacted "Hold it" about HEAD, which no gate asks about any more. */
+        async function lateHold() {
+          const w = await stale();
+          await w.answer(FIRST, "merge");
+          conflict(w);
+          await w.run();
+          await expectEnded(w);
+          await w.answer(FIRST, "hold");
+          await w.registry.setSwitch(parseTicketRef(TRACK), "autoMerge", "true");
+          clean(w);
+          return w;
+        }
+        const expectKept = async (w: Held) => {
+          for (let i = 0; i < 3; i++) await w.run();
+          expect(w.gh.merges).toEqual([]);
+          await expectHeld(w);
+        };
+
+        it("on the next run the head is ready", async () => {
+          const w = await lateHold();
+          await expectKept(w);
+          expect((await w.question(FIRST)).acted).toMatchObject({ chosen: "hold" });
+        });
+
+        it("also when moving the ticket to held fails once", async () => {
+          const w = await lateHold();
+          w.clerkFail.held = new Error("GitHub is down");
+          await w.run();
+          await w.run();
+          expect(w.labels(T)).toEqual(["klyro:review"]);
+          expect((await w.question(FIRST)).acted).toBeUndefined();
+          w.clerkFail.held = undefined;
+          await expectKept(w);
+        });
+
+        it("also when another session posted a look-alike under the next id", async () => {
+          const w = await lateHold();
+          const { posted } = await w.question(FIRST);
+          await w.inbox.store.post(posted, { fresh: true });
+          expect(await w.ids()).toEqual([FIRST, FIRST + "-2"]);
+          await expectKept(w);
+        });
       });
 
       it("stays for the run in which the owner answers between the read and the withdrawal", async () => {

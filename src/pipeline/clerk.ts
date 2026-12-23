@@ -1426,10 +1426,7 @@ export class TrackRun {
    */
   private async waitsForAnswer(ticket: Ticket, pull: LinkedPull): Promise<boolean> {
     if (this.deps.inbox === undefined) return false;
-    if (ticket.status !== "held") {
-      const last = await this.deps.inbox.store.latest(mergeQuestionId(pull));
-      return last?.status === "answered" && last.answer?.chosen === "hold" && last.acted === undefined;
-    }
+    if (ticket.status !== "held") return this.holds.holdDue(await this.holds.questions(pull), pull);
     const hold = this.state.heldForMerge[formatTicketRef(ticket.ref).toLowerCase()];
     if (hold !== undefined && (await this.holds.saidHold(hold, await this.holds.questions(pull)))) return true;
     const question = await this.deps.inbox.store.latest(mergeQuestionId(pull));
@@ -1571,6 +1568,8 @@ export class TrackRun {
     let decision = await inbox.store.latest(base);
     // Set when an earlier question under this id was settled and must be asked again.
     let askAgain = decision !== undefined && (decision.status === "withdrawn" || decision.acted !== undefined);
+    /** An answer other than "merge" to mark acted on, once the ticket is held for it. */
+    let toMark: { readonly id: string; readonly chosen: string } | undefined;
 
     if (decision?.status === "answered" && decision.answer !== undefined) {
       const view = await inbox.viewOf(decision);
@@ -1590,7 +1589,7 @@ export class TrackRun {
         return view.signature.state === "signed" ? "signed" : "unsigned";
       } else if (decision.acted === undefined) {
         this.act(`keep ${t} held: you answered ${decision.posted.id} with "${chosen}"`);
-        if (!this.dry) await inbox.store.acted(decision.posted.id, chosen);
+        toMark = { id: decision.posted.id, chosen };
       } else if (ticket.status === "held") {
         // A hold from before questions were recorded learns its own here, so the Now page knows the owner answered it.
         if (decision.posted.id === base) await this.recordQuestion(t, base);
@@ -1625,6 +1624,8 @@ export class TrackRun {
     // Held because of a "Hold it" given while the ticket was in review: the hold counts from that answer, so it is one of this hold (saidHold).
     const answer = askAgain ? undefined : decision?.answer;
     await this.askOwner(ticket, pull, decision?.posted.id, files, question, answer?.chosen === "hold" ? Date.parse(answer.at) : undefined);
+    // Only now: marked before a move that fails, it would read as a hold the owner has since ended.
+    if (toMark !== undefined && !this.dry) await inbox.store.acted(toMark.id, toMark.chosen);
     return undefined;
   }
 

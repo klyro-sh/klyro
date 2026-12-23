@@ -108,6 +108,15 @@ export class MergeHoldKeeper {
   }
 
   /**
+   * Whether a "Hold it" about this head waits for the clerk to act on it. Any
+   * of the `questions` counts, not the newest alone: any session can post one
+   * under the next id, and that must not hide the owner's answer.
+   */
+  holdDue(questions: readonly Decision[], pull: LinkedPull): boolean {
+    return questions.some((d) => d.status === "answered" && d.answer?.chosen === "hold" && d.acted === undefined && asksAboutHead(d.posted.id, pull));
+  }
+
+  /**
    * Whether the owner answered "Hold it" in this hold: on the question it
    * records, or on any of the PR's merge `questions` since it began. The
    * status does not matter: a new head withdraws an answer not acted on yet.
