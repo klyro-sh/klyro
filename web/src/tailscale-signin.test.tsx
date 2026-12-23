@@ -298,14 +298,27 @@ describe("registering this device", () => {
     expect(codeField()?.value).toBe("");
   });
 
-  it("offers only a new code when the registration failed and the page still has no passkey", async () => {
+  it("names both ways on when neither the registration nor the read after it is answered, on a page with no passkey before", async () => {
     server.passkey = false;
-    routes["POST /api/passkey/register"] = fail(500, "remote-keys.json cannot be written");
+    routes["POST /api/passkey/register"] = network;
+    await enrolling();
+    routes["GET /api/identity"] = network;
+    await press(button("Register a passkey"));
+    expect(statusText()).toContain("This device may be registered");
+    expect(statusText()).toContain("klyro identity code");
+    expect(statusText()).toContain("klyro remote enroll");
+    expect(statusText()).not.toContain("no passkey");
+  });
+
+  it("points a device that already has a passkey to signing in, and asks for no new enrollment code", async () => {
+    passkey.create.mockRejectedValue(new DOMException("The authenticator was previously registered.", "InvalidStateError"));
     await enrolling();
     await press(button("Register a passkey"));
-    expect(statusText()).toContain("this page has no passkey yet");
-    expect(statusText()).toContain("klyro remote enroll");
-    expect(statusText()).not.toContain("klyro identity code");
+    expect(alertText()).toContain("Already registeredThis device already has a passkey for this page.");
+    expect(statusText()).toContain("Go back and sign in");
+    expect(statusText()).toContain("klyro identity code");
+    expect(statusText()).not.toMatch(/not registered|klyro remote enroll/);
+    expect(sent("/api/passkey/register")).toHaveLength(0);
   });
 });
 

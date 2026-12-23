@@ -22,8 +22,17 @@ function reason(e: unknown, remote: boolean): string {
 /** The two commands that make a code. A code of one is never sent as the other's: "identity" signs in, and on localhost registers the first passkey; "enroll" registers a device on the Tailscale page. */
 type CodeKind = "identity" | "enroll";
 
-/** How far a registration that did not sign in came after the server took its code: the prompt gave nothing, the server's answer to the new passkey was a failure, or the passkey is registered. */
-type Stopped = "prompt" | "register" | "registered";
+/**
+ * How far a registration that did not sign in came after the server took its code: the prompt gave nothing, the device
+ * already holds a passkey for this page, the server's answer to the new passkey was a failure, or it is registered.
+ */
+type Stopped = "prompt" | "held" | "register" | "registered";
+
+/** The error's title on the Tailscale page where "Not registered" would be wrong. */
+const NOT_REGISTERED: Partial<Record<Stopped, string>> = { held: "Already registered", register: "The registration did not finish" };
+
+/** What a browser throws when the device holds one of the passkeys the options exclude: those registered for this page. */
+const alreadyHeld = (e: unknown) => e instanceof PromptError && e.cause instanceof Error && e.cause.name === "InvalidStateError";
 
 const hasChallenge = (data: { challenge?: unknown }) => typeof data.challenge === "string";
 const hasToken = (data: { token?: unknown }) => typeof data.token === "string";
@@ -73,7 +82,7 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
       }
     } catch (e) {
       const pointer = remote && !registers && e instanceof PromptError ? " If this device has no passkey for this page yet, register this device." : "";
-      setError(reason(e, remote) + pointer);
+      setError(remote && registers && alreadyHeld(e) ? "This device already has a passkey for this page." : reason(e, remote) + pointer);
     }
     const came = reached.current;
     if (stored || came !== undefined) setCode("");
@@ -107,7 +116,10 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
     if (remote) setEnrolling(true);
     const options = await post<{ challenge: string }>("/api/passkey/options", typed !== "" ? { code: typed } : {}, hasChallenge);
     reached.current = "prompt";
-    const response = await createPasskey(options);
+    const response = await createPasskey(options).catch((e: unknown) => {
+      if (alreadyHeld(e)) reached.current = "held";
+      throw e;
+    });
     reached.current = "register";
     const { token } = await post<Registered>("/api/passkey/register", { response }, isRegistered);
     reached.current = "registered";
@@ -142,7 +154,7 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
       ) : (
         <>
           {unopened?.kind === "refused" && error === undefined && <ErrorState title="Not signed in" message="The sign-in did not hold. Try again." />}
-          {error !== undefined && <ErrorState title={!registers ? "Not signed in" : remote && stopped === "register" ? "The registration did not finish" : "Not registered"} message={<CommandText text={error} />} />}
+          {error !== undefined && <ErrorState title={!registers ? "Not signed in" : (remote && stopped !== undefined && NOT_REGISTERED[stopped]) || "Not registered"} message={<CommandText text={error} />} />}
           {stopped !== undefined && (
             <p role="status">
               <CommandText text={remote ? nextStep(stopped, passkey) : passkey ? "Your passkey is registered. Sign in with it." : "That code is used up. Get a new one before you try again."} />
@@ -210,7 +222,8 @@ function nextStep(stopped: Stopped, passkey: boolean): string {
   const again = "get a new enrollment code with `klyro remote enroll` and register again";
   if (stopped === "registered") return "This device's passkey is registered. Sign in with it.";
   if (stopped === "prompt") return `This device is not registered, and that code is used up. To try again, ${again}.`;
-  // With no passkey on this page at all, there is none to sign in with.
-  if (!passkey) return `That code is used up, and this page has no passkey yet. To try again, ${again}.`;
+  if (stopped === "held") return "That code is used up, and no new one is needed. Go back and sign in with the passkey this device has; if a code is asked for, get it with `klyro identity code`.";
+  // The answer that says so may be older than the registration, so this device may be registered all the same.
+  if (!passkey) return `That code is used up. This device may be registered: reload the page, and if it offers to sign in, do so with a code from \`klyro identity code\`. If it does not, ${again}.`;
   return `That code is used up. This device may be registered: go back and sign in with a code from \`klyro identity code\`. If that fails, ${again}.`;
 }
