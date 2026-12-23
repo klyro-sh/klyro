@@ -165,6 +165,18 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
     expect(helperAgentChoices(input({}, runtimeOf), "klyro-code-reviewer").acceptsOtherModels).toBe(false);
   });
 
+  it("takes any model for a helper bound to a second Claude Code runtime, as for a role on it", () => {
+    const runtimeOf: RuntimeOf = () => ({ catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"] });
+    const agents = { "klyro-code-reviewer": "claude-new-model" };
+    const bound = { "klyro-code-reviewer": "claude-second" };
+    expect(problem({ agentRuntimes: bound, agents }, runtimeOf)).toBeUndefined();
+    expect(helperAgentChoices(input({ agentRuntimes: bound }, runtimeOf), "klyro-code-reviewer")).toMatchObject({
+      runtime: "claude-second", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true,
+    });
+    // Without the binding the same model is refused.
+    expect(problem({ agents }, runtimeOf)).toContain('"claude-new-model" is not a model of runtime claude-code');
+  });
+
   it("reports a role's model problem before its effort problem", () => {
     expect(problem({ worker: { runtime: "fake", model: "m2", effort: "high", autoCompactPercent: 40, remoteControl: "owner" } })).toBe('sessions.worker.model: "m2" is not a model of runtime fake (m1)');
   });
