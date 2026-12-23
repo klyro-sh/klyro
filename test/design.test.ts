@@ -149,6 +149,10 @@ describe("design tokens", async () => {
     ["--good", "--good-soft"],
     ["--warn", "--warn-soft"],
     ["--bad", "--bad-soft"],
+    // A badge in a chosen row.
+    ["--good", "--accent-soft"],
+    ["--warn", "--accent-soft"],
+    ["--bad", "--accent-soft"],
     ["--term-fg", "--term-bg"],
     ["--accent-text", "--accent"],
   ];
@@ -518,7 +522,7 @@ describe("the components", async () => {
   const css = await readFile(join(COMPONENTS, "components.css"), "utf8");
 
   it("give every focusable class its own focus outline", () => {
-    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap", "k-tab", "k-tabpanel", "k-menu-item", "k-link-row"]) {
+    for (const cls of ["k-button", "k-icon-button", "k-input", "k-checkbox", "k-toggle", "k-table-wrap", "k-tab", "k-tabpanel", "k-menu-item", "k-link-row", "k-row"]) {
       const decls = declsFor(css, `.${cls}:focus-visible`);
       expect(decls.outline, cls).toBe("2px solid var(--accent)");
       expect(decls["outline-offset"], cls).toBe("2px");
