@@ -5,12 +5,13 @@
 .decision-card-target { border-color: var(--accent); }
 .decision-meta { color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
 .decision-card .decision-related { margin: var(--space-3) 0; }
-.decision-badges { display: flex; flex-wrap: wrap; gap: var(--space-3); margin: var(--space-3) 0; }
+.decision-badges { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin: var(--space-3) 0; }
+.decision-badges > .k-badge { margin-left: 0; }
 .decision-evidence { margin: 0; padding-left: var(--space-7); }
 .decision-source { color: var(--muted); font-size: var(--text-sm); }
 .decision-option { border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-6); margin: var(--space-4) 0; }
 .decision-option p { margin: var(--space-2) 0; }
-.decision-option .decision-option-label { font-weight: 600; }
+.decision-option .decision-option-label { font-weight: var(--weight-strong); }
 .decision-option .decision-option-example { color: var(--muted); font-size: var(--text-sm); }
 .decision-option-recommended { border-color: var(--accent); }
 .decision-option-chosen { background: var(--accent-soft); }

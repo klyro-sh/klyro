@@ -107,7 +107,7 @@ describe("the Design page", () => {
 
   it("gives each token that should have one its sample class, and the rule behind it", () => {
     render(<Design />);
-    const sampled = new Set(["Colour", "Spacing", "Type", "Radius", "Elevation"]);
+    const sampled = new Set(["Colour", "Spacing", "Type", "Radius", "Size", "Elevation"]);
     const missing: string[] = [];
     for (const token of tokens) {
       const sample = within(rowFor(token.name)).getAllByRole("cell")[1]?.querySelector(".sample");

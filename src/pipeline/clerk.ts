@@ -1196,16 +1196,36 @@ export class TrackRun {
     const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
     this.watchReview(t, pr, pull, waitsOnReview, scenario, workerBusy);
 
-    if (!(approved && green && mergeable)) {
+    // Every condition but the merge state itself, in one list: a new one added here is part of each check below.
+    const unmet = [
+      ...(approved ? [] : ["not approved"]),
+      ...(green ? [] : [`checks ${pull.checks}`]),
+      ...(!mergeable && (pull.conflicting || pull.mergeState === "dirty") ? ["conflicts"] : []),
+      ...(gateGaps.length > 0 ? ["quality gate not passed"] : []),
+      ...(scenario.state === "missing" ? ["scenario not passed"] : []),
+    ];
+    // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
+    // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    // A settle time of another head goes, or a branch set back to that head would merge with no new one.
+    if (unmet.length === 0 && pull.mergeState === "unknown") {
+      if (this.state.readySince[key]?.head !== pull.headSha) delete this.state.readySince[key];
+      if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+      return;
+    }
+    if (unmet.length > 0 || !mergeable) {
       // Blocked while green, or blocked with checks pending: a required check
-      // that never reports shows as expected, which reads as pending.
+      // that never reports shows as expected, which reads as pending. A PR that lacks
+      // only the gate or the scenario is never stuck: it is green (so its checks are not
+      // "none") and mergeable (so not "blocked").
       const stuck =
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
+      if (this.state.readySince[key]?.head === pull.headSha) {
+        this.report.notes.push(`${pr}: no longer ready (${unmet[0] ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
+      }
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
-    if (gateGaps.length > 0 || scenario.state === "missing") return this.notReady(key);
     // Not read this run, so nothing is known: wait for the next one.
     if (scenario.state === "unread") return;
 

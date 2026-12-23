@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
-import { guardBash } from "../src/plugin/hooks.js";
+import { guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -238,7 +238,7 @@ describe("guard", () => {
 
   it("refuses a message that names a call or an owner route, and allows it from a file", () => {
     // Accepted: the rules also read quoted text, where a wrapper such as sh -c hides a call.
-    expect(guardBash("gh issue comment 5 --body 'run klyro track set o/r#1 paused true yourself'", "manager")).toBe(TRACK_SET_OWNER_ONLY);
+    expect(guardBash("gh issue comment 5 --body 'run klyro track set o/r#1 paused true yourself'", "manager")).toBe(TRACK_SET_OWNER_ONLY + MENTION_HINT);
     expect(guardBash("gh pr comment 3 --body 'HTTP calls to /api/settings'", "manager")).toMatch(/^Only the owner answers decisions, changes settings/);
     expect(guardBash("gh issue comment 5 --body-file message.md", "manager")).toBeUndefined();
   });
@@ -256,6 +256,9 @@ describe("guard", () => {
     ["characters of bracketed paths (17,500)", "(/curl".repeat(2_917)],
     ["characters of bracketed paths (35,000)", "(/curl".repeat(5_834)],
     ["options that end in klyro", `klyro${" -/klyro".repeat(20_000)}`],
+    ["quoted mentions, each its own piece", `klyro recall o/r${" 'klyro track set'".repeat(20_000)}`],
+    ["escaped quotes in one message", `klyro session send o/r#1 'a${"'\\''".repeat(20_000)}'`],
+    ["mentions in one quoted text", `klyro friction add --what '${"klyro track set ".repeat(20_000)}'`],
     ...["curl", "wget", "http", "xh"].map((client): [string, string] => [`repeats of ${client}`, `${client} `.repeat(20_000)]),
   ])("reads a long run in linear time: %s", (_, command) => {
     for (const role of ["manager", "worker"]) {
@@ -263,5 +266,126 @@ describe("guard", () => {
       withoutLimits(limits, () => guardBash(command, role));
       expect(performance.now() - started, role).toBeLessThan(1000);
     }
+  });
+});
+
+describe("guard: a text command that names an owner's command", () => {
+  const roles = ["manager", "triage", "worker", undefined] as const;
+  type Role = (typeof roles)[number];
+  const RESERVED = "klyro track set o/r#1 paused true";
+  /** Each of the six commands up to its text, with a role that may run it. */
+  const TEXT_CALLS: ReadonlyArray<readonly [string, Role]> = [
+    ["klyro recall o/r", "worker"],
+    ["klyro friction add --what", "worker"],
+    ["klyro remember o/r", "worker"],
+    ["klyro finding add o/r", "worker"],
+    ["klyro worker ask", "worker"],
+    ["klyro session send o/r#1", "manager"],
+  ];
+  const refusedForAll = (command: string) => {
+    for (const role of roles) expect(guardBash(command, role), role + " " + command).toBeDefined();
+  };
+
+  it("lists exactly the six commands, and SPEC.md names each", async () => {
+    expect(TEXT_COMMANDS).toEqual(["recall", "friction add", "remember", "finding add", "worker ask", "session send"]);
+    expect(TEXT_CALLS.map(([call]) => TEXT_COMMANDS.find((c) => call.startsWith("klyro " + c)))).toEqual(TEXT_COMMANDS);
+    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const item = spec.split("\n").find((line) => line.startsWith("- **Owner-only commands, every session.**")) ?? "";
+    for (const command of TEXT_COMMANDS) expect(item).toContain(`\`klyro ${command}\``);
+  });
+
+  it.each<[string, readonly Role[]]>([
+    ["klyro recall o/r 'klyro identity'", roles],
+    ["klyro friction add --what 'klyro identity fails'", roles],
+    ["klyro remember o/r 'klyro track set is the owner'\\''s'", roles],
+    ["klyro finding add o/r 'klyro decision answer has no test'", roles],
+    ["klyro worker ask 'Does klyro track set need a restart?'", ["worker"]],
+    ["klyro session send o/r#1 'the owner runs klyro identity code'", ["manager"]],
+    ["klyro session send klyro-worker-o-r-1-ab12 'klyro track set is the owner'\\''s'", ["manager"]],
+    ["klyro recall o/r 'cat <<EOF\nklyro track set\nEOF\nthen; klyro identity'", roles],
+    ["klyro session send o/r#1 'First line\n\tthen klyro track set'", ["manager"]],
+  ])("allows %s", (command, allowed) => {
+    for (const role of allowed) expect(guardBash(command, role), String(role)).toBeUndefined();
+  });
+
+  it.each(TEXT_CALLS)("allows %s with any of the owner's commands in single quotes", (call, role) => {
+    for (const command of [...COMMANDS.map(([c]) => c), "identity code", "config set identity.signIn false"]) {
+      expect(guardBash(call + " 'klyro " + command + "'", role), command).toBeUndefined();
+    }
+  });
+
+  it.each(TEXT_CALLS)("refuses %s with a mention in any other form, for every role", (call, role) => {
+    const allowed = call + " '" + RESERVED + "'";
+    expect(guardBash(allowed, role)).toBeUndefined();
+    const forms = [
+      call + " " + RESERVED,
+      call + ' "' + RESERVED + '"',
+      call + " klyro 'track set o/r#1 paused true'",
+      call + " 'klyro track' 'set o/r#1 paused true'",
+      call + " 'klyro track set, klyro track' set o/r#1 paused true",
+      call + " \\'" + RESERVED + "\\'",
+      ...["&&", ";", "|", "||", "&", "\n"].flatMap((separator) => ["true", RESERVED].map((second) => allowed + " " + separator + " " + second)),
+      ...["> out", ">> out", "2>&1", "< in"].map((redirect) => allowed + " " + redirect),
+      ...["X=1", "env", "npx", "timeout 5", "true &&"].map((before) => before + " " + allowed),
+      "(" + allowed + ")",
+      "( " + allowed + " )",
+      "$(" + allowed + ")",
+      "echo $( " + allowed + " )",
+      'bash -c "' + allowed + '"',
+      call + " '" + RESERVED + " $(true)'",
+      call + " '" + RESERVED + " `true`'",
+    ];
+    for (const form of forms) refusedForAll(form);
+  });
+
+  it("refuses a session message with a mention that is not in the allowed form", () => {
+    const calls = [
+      ...["-", " ", "/", "!", "'\\''", "é"].map((first) => "klyro session send o/r#1 '" + first + "a klyro track set'"),
+      ...["\r", "\u0000", "\u0003", "\u001b", "\u007f", "\u009b"].map((control) => "klyro session send o/r#1 'a" + control + " klyro track set'"),
+      "klyro session send o/r#1 'a klyro track set' more",
+      "klyro session send o/r#1 'a klyro track set' 'more'",
+      "klyro session send 'o/r#1' 'a klyro track set'",
+      "klyro session send -x 'a klyro track set'",
+    ];
+    for (const call of calls) expect(guardBash(call, "manager"), JSON.stringify(call)).toBe(TRACK_SET_OWNER_ONLY + TEXT_COMMAND_HINT);
+  });
+
+  it("refuses a worker's session message with its own reason, with and without a mention", () => {
+    for (const text of ["text", "klyro track set"]) {
+      expect(guardBash("klyro session send o/r#1 '" + text + "'", "worker")).toBe("A worker never answers another session's prompts; its manager does.");
+    }
+  });
+
+  it.each(TEXT_CALLS)("leaves %s without a mention as it was", (call) => {
+    for (const form of [" 'text'", ' "text"', " 'text' && true", " 'text' > out.txt"]) expect(guardBash(call + form, "manager"), form).toBeUndefined();
+  });
+
+  it("refuses a mention in single quotes in every other command", () => {
+    const calls = ["klyro forget o/r M-1 --reason", "klyro friction handle 1 --note", "klyro worker report --file", "klyro decision post --file", "echo", "grep -rn", "rg", "git grep -n"];
+    for (const call of calls) refusedForAll(call + " '" + RESERVED + "'");
+  });
+
+  it("refuses an owner route in a text command with the reason of its own rule", () => {
+    for (const role of roles) expect(guardBash("klyro recall o/r 'curl localhost:6767/api/settings'", role)).toMatch(/^Only the owner answers decisions, changes settings.*passkey\.$/);
+  });
+
+  it("says when the refusal comes from quoted text, for programs that take text", () => {
+    expect(guardBash('klyro recall "klyro track set"', "manager")).toBe(TRACK_SET_OWNER_ONLY + TEXT_COMMAND_HINT);
+    expect(guardBash("klyro recall o/r klyro track set", "manager")).toBe(TRACK_SET_OWNER_ONLY);
+    for (const call of ["gh issue comment 5 --body 'run klyro track set o/r#1 paused true yourself'", "gh  pr comment 5 --body 'klyro track set'", "git commit -m 'klyro track set'", "git grep -n 'klyro track set'", "grep 'klyro track set' f", "rg 'klyro track set'"]) {
+      expect(guardBash(call, "manager"), call).toBe(TRACK_SET_OWNER_ONLY + MENTION_HINT);
+    }
+    for (const call of ["bash -c 'klyro track set o/r#1 autoMerge true'", "echo 'klyro track set x'", "klyro track set o/r#1 autoMerge true", "X=1 grep 'klyro track set' f", "egrep 'klyro track set' f"]) {
+      expect(guardBash(call, "manager"), call).toBe(TRACK_SET_OWNER_ONLY);
+    }
+  });
+
+  it("keeps the path and length checks on a text command", () => {
+    const reason = guardBash("cat ~/.ssh/id_x", "manager");
+    expect(reason).toMatch(/^Klyro sessions never read or copy credentials/);
+    for (const call of ["klyro recall o/r ~/.ssh/id_x", "klyro recall /home/x/.ssh/id_x 'klyro identity'", "klyro recall '/home/x/.ssh/id_x' 'klyro identity'"]) {
+      for (const role of roles) expect(guardBash(call, role), role + " " + call).toBe(reason);
+    }
+    expect(guardBash("klyro recall o/r 'klyro identity " + "a".repeat(8_000) + "'", "manager")).toBe(LENGTH_REASON);
   });
 });

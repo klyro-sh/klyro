@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+// The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline } from "../e2e/page-checks";
+
+const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  // withFaces puts its own document.fonts in place.
+  if (ownFonts) Object.defineProperty(document, "fonts", ownFonts);
+  else Reflect.deleteProperty(document, "fonts");
+  document.body.innerHTML = "";
+  document.body.removeAttribute("style");
+});
+
+/** Gives each element the box its data-box names, "left,top,width,height"; happy-dom lays nothing out. */
+function layOut(html: string): void {
+  document.body.innerHTML = html;
+  vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(function (this: Element) {
+    const [x = 0, y = 0, w = 0, h = 0] = (this.getAttribute("data-box") ?? "0,0,0,0").split(",").map(Number);
+    return new DOMRect(x, y, w, h);
+  });
+}
+
+describe("controlHeights", () => {
+  it("names each kind of control, and leaves out what has no height of its own", () => {
+    const box = 'data-box="0,0,50,20"';
+    layOut(
+      [
+        `<button ${box}>a</button><button class="k-button" ${box}>b</button>`,
+        `<button class="k-button k-button-sm" ${box}>c</button><button class="small-button" ${box}>d</button>`,
+        `<button class="k-icon-button" ${box}>e</button><button class="k-icon-button k-icon-button-sm" ${box}>f</button>`,
+        `<input type="checkbox" class="k-toggle" ${box}><input type="checkbox" ${box}><input type="radio" class="k-checkbox" ${box}>`,
+        `<input ${box}><input type="number" ${box}><input type="time" ${box}><select ${box}></select>`,
+        `<input type="range" ${box}><input type="file" ${box}><textarea ${box}></textarea><button class="k-tab" ${box}>g</button><button class="k-menu-item" ${box}>h</button>`,
+        "<button>not laid out</button>",
+      ].join(""),
+    );
+    const found = controlHeights();
+    expect(found.map((c) => c.kind)).toEqual(
+      ["button", "button", "small-button", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "field", "field", "field", "field"],
+    );
+    expect(found[1]).toEqual({ kind: "button", selector: 'button.k-button "b"', height: 20 });
+  });
+});
+
+describe("controlHeightToken", () => {
+  it("answers the page's --control-height, and nothing when no stylesheet sets it", () => {
+    expect(controlHeightToken()).toBe("");
+    document.documentElement.style.setProperty("--control-height", " 46px ");
+    try {
+      expect(controlHeightToken()).toBe("46px");
+    } finally {
+      document.documentElement.removeAttribute("style");
+    }
+  });
+});
+
+describe("flagGaps", () => {
+  const card = (...boxes: string[]) => `<span class="now-ticket-flags">${boxes.map((b, i) => `<span data-box="${b}">f${i}</span>`).join("")}</span>`;
+
+  it("passes flags 8px apart side by side and one above the other", () => {
+    layOut(card("0,0,40,10", "48,0,40,10", "0,18,40,10"));
+    expect(flagGaps()).toEqual([]);
+  });
+
+  it("names flags that stand too close either way", () => {
+    layOut(card("0,0,40,10", "44,0,40,10", "0,12,40,10"));
+    expect(flagGaps().map((p) => p.detail)).toEqual(['"f0" and "f1" are 4.0px apart', '"f1" and "f2" are 2.0px apart']);
+  });
+
+  it("fails a page with no two flags side by side", () => {
+    layOut(card("0,0,40,10") + card("0,0,40,10", "0,18,40,10"));
+    expect(flagGaps().map((p) => p.detail)).toEqual(["no two flags side by side"]);
+  });
+});
+
+describe("fontMissing", () => {
+  const withFaces = (...faces: Array<{ family: string; status: string }>) => Object.defineProperty(document, "fonts", { value: new Set(faces), configurable: true });
+
+  it("passes a page set in Archivo whose face has loaded", () => {
+    withFaces({ family: '"Archivo"', status: "loaded" });
+    document.body.style.fontFamily = "Archivo, sans-serif";
+    expect(fontMissing()).toEqual([]);
+  });
+
+  it("names a face that did not load, and a page set in another font", () => {
+    withFaces({ family: "Archivo", status: "error" });
+    document.body.style.fontFamily = "Arial, Archivo";
+    expect(fontMissing().map((p) => p.selector)).toEqual(["body", "document.fonts"]);
+  });
+});
+
+describe("healthLinkUnderline", () => {
+  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/health" style="${style}">Every check</a></p></section>`;
+
+  it("passes an underlined link and names one without, or a missing one", () => {
+    layOut(page("text-decoration-line: underline"));
+    expect(healthLinkUnderline()).toEqual([]);
+    layOut(page("text-decoration-line: none"));
+    expect(healthLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
+    layOut("");
+    expect(healthLinkUnderline()).toHaveLength(1);
+  });
+});

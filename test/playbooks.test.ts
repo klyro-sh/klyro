@@ -2767,6 +2767,13 @@ describe("the playbooks on a PR that waits on review", () => {
     ]) {
       expect(review, phrase).toContain(phrase);
     }
+    const waits = review.split("\n").find((line) => line.startsWith("- After each push, and after each review request")) ?? "";
+    expect(waits).toContain("After a review request with nothing to push, add `--after-request`");
+    expect(waits).toContain("after a push, leave it out");
+    expect(review.split("\n").find((line) => line.includes("post `@klyro-worker-bee review`")) ?? "").toContain("wait with `--after-request`");
+    const spec = section(await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8"), "### Waiting for a review", "\n### ");
+    expect(spec).toContain("the worker adds `--after-request`");
+    expect(spec).toContain("An approval on the head ends it only when the head's checks are settled");
     expect(review).not.toContain("Push fixes only for findings where");
     // A held finding goes to the owner through the clerk, with a thread or without one.
     expect(review).toContain("Otherwise end your turn: Klyro's clerk asks the owner in the decision inbox whether to accept it or have you fix it");

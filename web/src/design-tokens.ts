@@ -102,6 +102,7 @@ const SAMPLE_SHAPES: ReadonlyMap<string, string> = new Map([
   ["Spacing", "sample-bar"],
   ["Type", "sample-type"],
   ["Radius", "sample-box"],
+  ["Size", "sample-height"],
   ["Elevation", "sample-raised"],
 ]);
 

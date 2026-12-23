@@ -1988,6 +1988,221 @@ describe("clerk", () => {
     });
   });
 
+  describe("a merge state GitHub has not worked out yet", () => {
+    const WAITING = "o/r#10: ready, but GitHub has not worked out yet whether it can merge; checked again next run";
+    const MERGED = [{ pull: "o/r#10", merge_method: "squash", sha: HEAD }];
+    const dropped = (reason: string) => `o/r#10: no longer ready (${reason}); its settle time starts over`;
+    const setup = async (switches: Record<string, string> = {}, over: Parameters<Awaited<ReturnType<typeof world>>["gh"]["addPull"]>[1] = {}) => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], ...over });
+      return { ...w, pull };
+    };
+    const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
+    const withScenario = async () => {
+      const w = await setup({ scenarioBeforeMerge: "true" });
+      const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: SCENARIO } };
+      w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+      const outcome = settleScenario({ version: 1, head: HEAD, steps: [{ step: "Run it", result: "passed", observed: "y" }] }, SCENARIO);
+      const status = { repo: "o/r", sha: HEAD, context: "klyro/scenario", state: outcome.state, description: outcome.description, creator: "owner" };
+      w.gh.statuses.push(status);
+      return { ...w, status };
+    };
+
+    it("keeps the settle time that runs, and merges as soon as GitHub has the answer", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      const report = await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(report.notes).toContain(WAITING);
+      expect(report.notes.join("\n")).not.toContain("no longer ready");
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("starts no settle time", async () => {
+      const w = await setup({}, { mergeStateStatus: "UNKNOWN" });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "CLEAN";
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("starts the settle time over on a head pushed meanwhile", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      w.pull.headRefOid = NEW_HEAD;
+      w.pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD }];
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+    });
+
+    it("starts the settle time over when the branch goes back to a head that had settled", async () => {
+      const w = await setup();
+      const push = (oid: string) => {
+        w.pull.headRefOid = oid;
+        w.pull.reviews = [{ state: "APPROVED", oid }];
+      };
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      push(NEW_HEAD);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      push(HEAD);
+      w.pull.mergeStateStatus = "CLEAN";
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    type Ready = Awaited<ReturnType<typeof setup>>;
+    const removeStatus = (w: Ready, context: string) => {
+      const at = w.gh.statuses.findIndex((s) => s.context === context);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const [status] = w.gh.statuses.splice(at, 1);
+      return () => void w.gh.statuses.push(status!);
+    };
+    /** Each breaks one thing about a ready PR and returns what puts it right. */
+    const cases: [reason: string, make: () => Promise<Ready>, breakIt: (w: Ready) => () => void][] = [
+      ["not approved", setup, (w) => {
+        w.pull.reviews = [];
+        return () => void (w.pull.reviews = [{ state: "APPROVED", oid: HEAD }]);
+      }],
+      ["checks failure", setup, (w) => {
+        w.pull.checks = "FAILURE";
+        return () => void (w.pull.checks = "SUCCESS");
+      }],
+      ["conflicts", setup, (w) => {
+        w.pull.mergeable = "CONFLICTING";
+        return () => void (w.pull.mergeable = "MERGEABLE");
+      }],
+      ["quality gate not passed", async () => {
+        const w = await setup({ qualityGate: "true" }, { gate: "none" });
+        for (const context of ["klyro/security", "klyro/review", "klyro/proof"]) w.gh.statuses.push({ repo: "o/r", sha: HEAD, context, state: "success", creator: "owner", description: "" });
+        return w;
+      }, (w) => removeStatus(w, "klyro/proof")],
+      ["scenario not passed", withScenario, (w) => removeStatus(w, "klyro/scenario")],
+    ];
+    it.each(cases)("still drops the settle time when something else is missing: %s", async (reason, make, breakIt) => {
+      const w = await make();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      const putRight = breakIt(w);
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(dropped(reason));
+      expect(report.notes).not.toContain(WAITING);
+      putRight();
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("keeps the settle time when the brief cannot be read in the same run", async () => {
+      const w = await withScenario();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      // What an earlier run read of the brief is kept only while the scenario passes: without the status the clerk reads it again.
+      const putBack = removeStatus(w, "klyro/scenario");
+      w.gh.failIssueBrief = true;
+      const report = await w.clerk().run();
+      expect(report.notes.join("\n")).toContain("could not read o/r#2's brief to check its scenario");
+      expect(report.notes).not.toContain(WAITING);
+      expect(report.notes.join("\n")).not.toContain("no longer ready");
+      expect(w.gh.merges).toEqual([]);
+      putBack();
+      w.gh.failIssueBrief = false;
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("posts no merge question until GitHub has the answer", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+      pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("keeps the time a PR has been blocked", async () => {
+      const w = await setup({}, { mergeStateStatus: "BLOCKED" });
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS / 2);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS / 2);
+      expect((await w.log()).map((e) => e.type)).toEqual([]);
+      w.pull.mergeStateStatus = "BLOCKED";
+      await w.clerk().run();
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).toEqual(["merge-blocked"]);
+    });
+
+    it("notes a dropped settle time only when one was running", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.pull.mergeStateStatus = "BLOCKED";
+      expect((await w.clerk().run()).notes).toContain(dropped("merge state blocked"));
+      expect((await w.clerk().run()).notes.join("\n")).not.toContain("no longer ready");
+
+      const never = await setup({}, { mergeStateStatus: "BLOCKED" });
+      expect((await never.clerk().run()).notes.join("\n")).not.toContain("no longer ready");
+    });
+
+    it.each(cases.filter(([reason]) => reason === "quality gate not passed" || reason === "scenario not passed"))("does not report a PR as blocked when it is mergeable and lacks only this: %s", async (_reason, make, breakIt) => {
+      const w = await make();
+      breakIt(w);
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS);
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).not.toContain("merge-blocked");
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("merges a second ready PR on the run after the one that merged the first", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      const second = w.gh.addPull("o/r#11", { closes: ["o/r#3"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      second.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      expect(w.gh.merges.map((m) => m.pull)).toEqual(["o/r#10"]);
+      second.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges.map((m) => m.pull)).toEqual(["o/r#10", "o/r#11"]);
+    });
+  });
+
   it("holds a PR that adds a dependency for the owner, reading its files once per head", async () => {
     const reads: string[] = [];
     const files = async (pull: ChangeRef): Promise<PullFile[]> => {
