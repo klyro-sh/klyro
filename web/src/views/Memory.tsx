@@ -72,10 +72,13 @@ export function Memory() {
 
   // The repo shown stays the one asked for once the owner filters, even when the server picked it.
   const shown = repo ?? data?.repo;
+  // How often the owner picked a repo: a challenge asked for before a pick is dropped, even when they come back.
+  const picks = useRef(0);
   // Every change of the filter also takes the words typed so far, so none are dropped unseen.
   const filter = (change: { readonly repo?: string; readonly all?: boolean } = {}) => {
     const next = typed.trim();
     if (next === words && change.repo === undefined && change.all === undefined) return;
+    if (change.repo !== undefined) picks.current += 1;
     setRepo(change.repo ?? shown);
     setWords(next);
     if (change.all !== undefined) setAll(change.all);
@@ -141,9 +144,10 @@ export function Memory() {
   const makeRuling = async (row: MemoryFactRow) => {
     if (acting === undefined) return;
     setFailed(undefined);
+    const picked = picks.current;
     try {
       const challenge = await api<MemoryRulingChallenge>("/api/memory/ruling/challenge", { repo: acting, text: row.text });
-      if (actingNow.current === acting) show({ kind: "ruling", challenge, typed: false });
+      if (picks.current === picked && actingNow.current === acting) show({ kind: "ruling", challenge, typed: false });
     } catch (e) {
       setFailed((e as Error).message);
     }

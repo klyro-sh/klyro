@@ -491,6 +491,11 @@ describe("owner rulings on the Memory page", () => {
     routes["GET /api/memory?repo=a%2Fb"] = ok(view([fact("M-00000a")], { repo: "a/b" }));
     const pickOther = () => act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "a/b" } }));
     const makeRuling = () => act(async () => fireEvent.click(screen.getByRole("button", { name: "Make ruling M-000001" })));
+    const thereAndBack = async () => {
+      await pickOther();
+      await act(async () => fireEvent.change(screen.getByLabelText("Repo"), { target: { value: "o/r" } }));
+      await screen.findByText("M-000001");
+    };
     // Opened again: the answer belongs to the form that closed, not to the new one.
     const reopen = async () => {
       fireEvent.click(addButton());
@@ -504,6 +509,7 @@ describe("owner rulings on the Memory page", () => {
     for (const [ask, leave] of [
       [viaForm, pickOther],
       [makeRuling, pickOther],
+      [makeRuling, thereAndBack],
       [viaForm, reopen],
     ] as const) {
       routes["GET /api/memory?repo=o%2Fr"] = ok(view([fact("M-000001")]));
