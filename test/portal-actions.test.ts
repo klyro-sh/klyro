@@ -145,7 +145,7 @@ async function local(options: { actions?: boolean; real?: PortalActions; world?:
     settings: b.settings,
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+    signInConfig: { signInOn: async () => false },
     ...(options.actions !== false ? { actions, away } : {}),
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
   });
@@ -293,7 +293,7 @@ async function remote(options: { world?: PriorityWorld; full?: boolean } = {}) {
     enrollment,
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => true },
+    signInConfig: { signInOn: async () => false },
     away,
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
     ...(opened !== undefined ? { full: opened.fullRemote, listedConfig: opened.listedConfig } : {}),

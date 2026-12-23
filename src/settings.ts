@@ -1,7 +1,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, type KlyroConfig, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
@@ -33,8 +33,8 @@ export type ChangeSource = "page" | "cli" | "remote";
 export class SettingsService {
   constructor(private readonly deps: SettingsDeps) {}
 
-  /** Sets one config key; returns the value now in use, the command it ran and the config it saved. */
-  async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string; config: KlyroConfig }> {
+  /** Sets one config key; returns the value now in use and the command it ran. */
+  async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string }> {
     const lock = { clock: this.deps.clock, waitMs: 30_000, retryMs: 50 };
     const next = await withLock(`${this.deps.configFile}.lock`, lock, async () => {
       const { raw } = await loadConfig(this.deps.configFile);
@@ -45,8 +45,7 @@ export class SettingsService {
     // The CLI accepts any key; the command is logged as typed.
     const command = changeCommand({ kind: "config", key: key as never, value });
     await this.log(by, command);
-    const config = parseConfig(next);
-    return { value: getConfigValue(config, key), command, config };
+    return { value: getConfigValue(parseConfig(next), key), command };
   }
 
   async setSwitch(track: string, name: string, value: string, by: ChangeSource): Promise<{ switches: TrackSwitches; command: string }> {
