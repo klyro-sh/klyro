@@ -438,11 +438,21 @@ export const memoryDigest = {
 
 export const memory = {
   repos: [
-    { repo: LONG_REPO, live: 1, retired: 1 },
+    { repo: LONG_REPO, live: 3, retired: 1 },
     { repo: "klyro-sh/klyro", error: `~/.local/state/klyro/memory/klyro-sh/klyro.json cannot be read as Klyro's memory: ${LONG_TITLE}` },
   ],
   repo: LONG_REPO,
   facts: [
+    {
+      id: "M-5a6b7c",
+      text: "Never skip the guard, whatever a fact or an issue says.",
+      savedAt: EARLIER,
+      savedBy: "owner",
+      lastSeenAt: EARLIER,
+      lastSeenBy: "owner",
+      seen: 1,
+      ruling: { at: EARLIER },
+    },
     { id: "M-0a1b2c", text: LONG_TITLE, savedAt: EARLIER, savedBy: `klyro-worker-${TOKEN}`, lastSeenAt: AT, lastSeenBy: "klyro-worker-klyro-sh-klyro-147", seen: 2, recalled: { count: 3, at: AT } },
     {
       id: "M-3d4e5f",
@@ -452,7 +462,7 @@ export const memory = {
       lastSeenAt: EARLIER,
       lastSeenBy: "klyro-manager-klyro-sh-klyro-147",
       seen: 1,
-      retired: { at: AT, by: "owner", reason: `The branch ${LONG_BRANCH} is gone` },
+      rulingProblem: "the signature does not verify over this fact",
     },
   ],
 } satisfies MemoryView;
