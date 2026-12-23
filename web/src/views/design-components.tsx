@@ -12,18 +12,22 @@ import {
   FactList,
   IconButton,
   LinkRow,
+  ListDetail,
   ListField,
   type ListFieldProps,
+  ListRow,
   LoadingState,
   Menu,
   SaveBar,
   Select,
+  SidePanel,
   Table,
   type TableColumn,
   Tabs,
   TextField,
   ToastHost,
   Toggle,
+  useChosen,
   useToast,
 } from "../components";
 
@@ -35,7 +39,7 @@ import {
 export type Demo = { state: string; wide?: boolean | undefined; force?: "hover" | "focus" | undefined; Example: () => ReactNode };
 
 /** Helpers and hooks shown by another export's demo, by the export that shows them. */
-export const SHOWN_WITH: Readonly<Record<string, string>> = { placePopover: "Menu", useToast: "ToastHost" };
+export const SHOWN_WITH: Readonly<Record<string, string>> = { placePopover: "Menu", useChosen: "ListDetail", useToast: "ToastHost" };
 
 /** An unbroken ref of 60 characters, so each new part shows that long text wraps. */
 export const LONG_REF = "klyro/a-branch-name-with-no-space-to-wrap-at-that-never-ends";
@@ -151,6 +155,54 @@ function ToastDemo() {
 function SaveBarDemo({ change, command, busy }: { change: string; command: string; busy?: boolean }) {
   const toast = useToast();
   return <SaveBar change={change} command={command} busy={busy} onUndo={() => toast.show("Undo chosen")} onSave={() => toast.show("Save chosen")} />;
+}
+
+const ITEMS = [
+  { id: "runner", title: "The runner claims a ticket", meta: "Portal redesign", dot: "good" as const, status: "running" },
+  { id: "clerk", title: "The clerk waits for a review", meta: "Portal redesign", dot: "warn" as const, status: "needs you" },
+  { id: "long", title: LONG_REF, meta: LONG_REF, dot: "idle" as const, status: "idle" },
+];
+
+/** The rows, the open item's text and what opens or closes one, the same for each ListDetail demo. */
+function ListDetailExample({ state, panel, id, choose, close }: { state: string; panel?: boolean | undefined; id: string | undefined; choose: (id: string) => void; close: () => void }) {
+  const list = ITEMS.map((item) => <ListRow key={item.id} title={item.title} meta={item.meta} dot={item.dot} status={item.status} chosen={item.id === id} onClick={() => choose(item.id)} />);
+  // The id may come from the address: an unknown one opens nothing.
+  const item = ITEMS.find((i) => i.id === id);
+  const listLabel = `Work (${state})`;
+  const body = item && (
+    <>
+      <p>{`Branch ${LONG_REF}`}</p>
+      <Button variant="secondary">Show the log</Button>
+    </>
+  );
+  if (panel === true) {
+    return (
+      <ListDetail
+        shape="panel"
+        list={list}
+        listLabel={listLabel}
+        onClose={close}
+        detail={
+          item && (
+            <SidePanel title={item.title} level={3} onClose={close}>
+              {body}
+            </SidePanel>
+          )
+        }
+      />
+    );
+  }
+  return <ListDetail shape="detail" list={list} listLabel={listLabel} detailLabel={`Chosen work (${state})`} empty={<EmptyState title="Choose a row to see it here" />} onClose={close} detail={body} />;
+}
+
+function ListDetailDemo({ state, panel, initial }: { state: string; panel?: boolean; initial?: string }) {
+  const [id, setId] = useState(initial);
+  return <ListDetailExample state={state} panel={panel} id={id} choose={setId} close={() => setId(undefined)} />;
+}
+
+function AddressDemo() {
+  const { id, choose, close } = useChosen("design-item");
+  return <ListDetailExample state="nothing chosen" id={id} choose={choose} close={close} />;
 }
 
 /** Every component export's states, by export name. design-components.test.tsx checks each key against the index. */
@@ -335,6 +387,41 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "hover", force: "hover", Example: () => <LinkRow label="Health" value="All good" to="/health" /> },
     { state: "focus", force: "focus", Example: () => <LinkRow label="Sessions" value="3 running" to="/sessions" /> },
     { state: "unsafe", Example: () => <LinkRow label="Pull request" value="#12" to="javascript:alert(1)" /> },
+  ],
+  ListDetail: [
+    { state: "nothing chosen", wide: true, Example: () => <AddressDemo /> },
+    { state: "chosen", wide: true, Example: () => <ListDetailDemo state="chosen" initial="clerk" /> },
+    { state: "panel closed", wide: true, Example: () => <ListDetailDemo state="panel closed" panel /> },
+    { state: "panel open", wide: true, Example: () => <ListDetailDemo state="panel open" panel initial="clerk" /> },
+  ],
+  ListRow: [
+    { state: "default", Example: () => <ListRow title={LONG_REF} meta={LONG_REF} chosen={false} /> },
+    { state: "status", Example: () => <ListRow lead="10:24" title="Merged" meta="Portal redesign" status={<Badge tone="good">done</Badge>} chosen={false} /> },
+    {
+      state: "dots",
+      Example: () => (
+        <>
+          <ListRow dot="good" title="Runner" status="running" chosen={false} />
+          <ListRow dot="warn" title="Clerk" status="needs you" chosen={false} />
+          <ListRow dot="bad" title="Janitor" status="failed" chosen={false} />
+          <ListRow dot="idle" title="Daily job" status="idle" chosen={false} />
+        </>
+      ),
+    },
+    { state: "chosen", Example: () => <ListRow title="Portal redesign" meta="3 tickets" status={<Badge tone="warn">needs you</Badge>} chosen /> },
+    { state: "hover", force: "hover", Example: () => <ListRow title="Portal redesign" meta="3 tickets" chosen={false} /> },
+    { state: "focus", force: "focus", Example: () => <ListRow title="Portal redesign" meta="3 tickets" chosen={false} /> },
+    { state: "disabled", Example: () => <ListRow title="Portal redesign" meta="3 tickets" chosen={false} disabled /> },
+  ],
+  SidePanel: [
+    {
+      state: "default",
+      Example: () => (
+        <SidePanel title={LONG_REF} level={3} onClose={() => {}}>
+          <p>{`Merged from ${LONG_REF}.`}</p>
+        </SidePanel>
+      ),
+    },
   ],
   Dialog: [{ state: "default", Example: () => <DialogDemo /> }],
   Menu: [

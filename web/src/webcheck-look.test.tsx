@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline } from "../e2e/page-checks";
+import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -115,5 +115,44 @@ describe("healthLinkUnderline", () => {
     expect(healthLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
     layOut("");
     expect(healthLinkUnderline()).toHaveLength(1);
+  });
+});
+
+describe("listDetailState", () => {
+  /** A demo as /design shows it; an open item is a side panel at `item`. */
+  const page = (list: string, item?: { box: string; back: string; close: string }) =>
+    `<section class="design-component"><h3>ListRow</h3><figure class="design-demo"><figcaption>chosen</figcaption></figure></section>
+    <section class="design-component"><h3>ListDetail</h3><figure class="design-demo"><figcaption>chosen</figcaption><div class="k-list-detail">
+      <section class="k-list-detail-list" data-box="${list}"><button class="k-row">a</button><button class="k-row">b</button></section>
+      ${item === undefined ? "" : `<div class="k-list-detail-item" data-box="${item.box}"><button class="k-list-detail-back" data-box="${item.back}">Back</button><button class="k-side-panel-close" data-box="${item.close}">Close</button></div>`}
+    </div></figure></section>`;
+
+  it("reads a list alone, and nothing for a demo that is not there", () => {
+    layOut(page("0,0,300,200"));
+    expect(listDetailState("chosen")).toEqual({ listShown: true, listWidth: 300, open: false, beside: false, backShown: false, closeShown: false, focus: "body", chosen: null });
+    expect(listDetailState("panel open")).toBeNull();
+    layOut("");
+    expect(listDetailState("chosen")).toBeNull();
+  });
+
+  it("tells an item beside its list from one that took its place, and one below it", () => {
+    layOut(page("0,0,300,200", { box: "300,0,500,400", back: "0,0,0,0", close: "700,0,44,40" }));
+    expect(listDetailState("chosen")).toMatchObject({ listShown: true, open: true, beside: true, backShown: false, closeShown: true });
+    layOut(page("0,0,0,0", { box: "0,0,360,400", back: "0,0,44,46", close: "0,0,0,0" }));
+    expect(listDetailState("chosen")).toMatchObject({ listShown: false, open: true, backShown: true, closeShown: false });
+    layOut(page("0,0,300,200", { box: "0,200,300,400", back: "0,200,44,46", close: "0,0,0,0" }));
+    expect(listDetailState("chosen")).toMatchObject({ beside: false });
+  });
+
+  it("names where the focus is", () => {
+    layOut(page("0,0,300,200", { box: "300,0,500,400", back: "300,0,44,46", close: "700,0,44,40" }));
+    for (const [selector, name] of [
+      [".k-row:nth-child(2)", "row 2"],
+      [".k-list-detail-back", "Back"],
+      [".k-side-panel-close", "Close"],
+    ] as const) {
+      document.querySelector<HTMLElement>(`.k-list-detail ${selector}`)?.focus();
+      expect(listDetailState("chosen")?.focus).toBe(name);
+    }
   });
 });
