@@ -837,6 +837,8 @@ describe("a change signed from a phone", () => {
       const change = make("abcdef");
       for (const answer of [await r.call(change.path, { body: change.body }), await r.challenge(change.action)]) {
         expect([answer.status, answer.json().error], name).toEqual([403, expect.stringContaining(ENROLL)]);
+        // The refusal names the admin action, by the command it stands for.
+        if (change.action.kind === "admin") expect(answer.json().error, name).toContain(make("abcdef").command.replace("config set remote.enabled false", "remote off"));
       }
     }
     expect(await r.state()).toEqual(before);
@@ -956,6 +958,30 @@ describe("what stays on the Mac", () => {
 });
 
 describe("the wider challenge", () => {
+  it("accepts and refuses the same config keys and prompts as the routes it signs for", async () => {
+    const r = await signingRig();
+    const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, path: "/api/v1/admin/config", body: { key, value } });
+    const prompt = (text: string) => ({ action: { kind: "prompt", role: "worker", text }, path: "/api/v1/roles/prompt", body: { role: "worker", text } });
+    for (const [name, { action, path, body }, status] of [
+      ["a listed key", config("inbox.port", "6790"), 200],
+      ["an unknown key", config("no.such", "1"), 400],
+      ["a parent key", config("sessions", "{}"), 400],
+      ["a read-only key", config("sessions.agents", "{}"), 400],
+      ["a value that is too long", config("timeZone", "x".repeat(4001)), 400],
+      ["a prompt", prompt("Be brief."), 200],
+      ["a prompt to normalize", prompt("\r\n Be brief.\rBe kind.\r\n\r\n"), 200],
+      ["an empty prompt", prompt(""), 200],
+      ["a prompt with a hidden character", prompt("a\u200bb"), 400],
+      ["a prompt that is too long", prompt("x".repeat(4001)), 400],
+    ] as const) {
+      const asked = await r.challenge(action);
+      expect(asked.status, `${name}: ${asked.body}`).toBe(status);
+      const assertion = r.phone.sign(asked.status === 200 ? asked.json() : { challenge: "abc" });
+      const answer = await r.call(path, { body: { ...body, assertion } });
+      expect(answer.status, `${name}: ${answer.body}`).toBe(status);
+    }
+  });
+
   it("does not widen POST /settings", async () => {
     const r = await signingRig();
     const before = await r.state();

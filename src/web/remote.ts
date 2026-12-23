@@ -18,7 +18,7 @@ import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP,
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
-import type { ConfigView } from "./shared-admin.js";
+import { adminCommand, type ConfigView } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
@@ -35,7 +35,7 @@ function signedWhat(action: SignedAction): string {
     case "prompt":
       return "changing a role's prompt";
     case "admin":
-      return "that action";
+      return action.action.id === "passkey-replace" ? "replacing the passkey" : adminCommand(action.action);
   }
 }
 
