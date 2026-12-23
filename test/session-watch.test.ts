@@ -598,6 +598,8 @@ describe("activity hooks", () => {
     const k = await cli(env);
     const answer = JSON.parse(await k.run(["hook", "stop"], JSON.stringify(question)));
     expect(answer).toEqual({ decision: "block", reason: expect.stringContaining("klyro decision post") });
+    // Counted for the scorecard's cost report.
+    expect(JSON.parse(await readFile(join(k.paths.stateDir, "chat-questions.jsonl"), "utf8"))).toEqual({ at: T0, session: "klyro-manager-a" });
     // The turn goes on, so no turn end is recorded.
     expect(await readActivity(k.paths.stateDir, "klyro-manager-a")).toBeUndefined();
     // The next end of the same turn always ends it, even on a question.

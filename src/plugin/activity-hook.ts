@@ -44,6 +44,8 @@ export async function runActivityHook(hook: string, env: Env, stdin: string, sta
   if (activity === undefined) return "";
   // Not recorded as a turn's end, since the turn goes on; at most once a turn, so it always ends.
   if (event?.kind === "stop" && env.KLYRO_ROLE === "manager" && event.continued !== true && asksInChat(event.lastMessage ?? "")) {
+    // Counted for the scorecard: what the extra turns cost against what they brought.
+    await import("../chat-questions.js").then(({ recordSentBack }) => recordSentBack(stateDir, { at: now, session })).catch(() => {});
     return CLAUDE_CODE_HOOKS.reply("stop", { kind: "go-on", reason: CHAT_QUESTION_REASON });
   }
   try {

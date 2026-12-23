@@ -33,6 +33,8 @@ import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
 import { trackRegistry, tracksFile } from "./tracks/registry.js";
+import type { TicketRef } from "./refs.js";
+import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
@@ -327,6 +329,18 @@ export function mcpServices(deps: ContextDeps): McpReadServices {
 export async function createTrackService(deps: ContextDeps): Promise<TrackService> {
   await loadConfig(deps.paths.configFile); // fail early on a broken config
   return trackServiceFor(deps, await signIn(deps));
+}
+
+/** What `klyro ticket close` checks a ticket with, signed in once. */
+export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise<CloseFixedDeps> {
+  const client = await signIn(deps);
+  return {
+    tracker: trackerFor(createTrackers(client), ref),
+    host: codeHostFor(createCodeHosts(client), ref),
+    tracks: trackRegistry(deps.paths),
+    decisions: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock: deps.clock ?? systemClock }),
+    sessions: sessionRegistry(deps.paths),
+  };
 }
 
 /** A GitHub client signed in with the owner's token. */
