@@ -133,7 +133,7 @@ describe("safeCommand", () => {
   it("takes an absolute command as it is, and refuses a relative or a missing one", async () => {
     const file = await program(await folder("safe"));
     expect(await safeCommand(file, "", roots, "x")).toEqual({ file });
-    for (const command of ["./claude", "bin/claude"]) expect(await safeCommand(command, join(home, "safe"), roots, "x")).toEqual({ reason: NOT_ON_PATH.reason.replace("claude", command) });
+    for (const command of ["./claude", "bin/claude"]) expect(await safeCommand(command, join(home, "safe"), roots, "x")).toEqual({ reason: `${command} is a relative path; set runtimes.x.command to an absolute path` });
     const gone = join(home, "safe", "gone");
     expect(await safeCommand(gone, "", roots, "x")).toEqual({ reason: `${gone} is not an executable file; set runtimes.x.command to the full path of one` });
   });

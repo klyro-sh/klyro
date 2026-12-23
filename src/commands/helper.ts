@@ -1,9 +1,13 @@
 import { realpath } from "node:fs/promises";
+import { userInfo } from "node:os";
 import { resolve } from "node:path";
 import type { Command } from "commander";
-import type { KlyroConfig } from "../config.js";
+import { type KlyroConfig, loadConfig } from "../config.js";
+import { type ContextDeps, sessionRegistry } from "../context.js";
 import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
+import type { InstallDeps } from "../install.js";
 import { isInside } from "../plugin/helper-guard.js";
+import { pluginDir } from "../plugin/hooks.js";
 import { Refusal } from "../refusal.js";
 import { roleRuntime } from "../runtimes/index.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
@@ -19,6 +23,59 @@ export interface HelperCommandDeps extends Omit<HelperDeps, "config" | "signal">
   readonly out: (text: string) => void;
   readonly err: (text: string) => void;
   readonly exit: (code: number) => void;
+}
+
+/** `klyro helper`'s deps from this process. The home folder is the account's, never `$HOME`, and read only when the command runs. */
+export function helperCommandDeps(deps: ContextDeps & Pick<HelperCommandDeps, "out">, { bin, node }: Pick<InstallDeps, "bin" | "node">): HelperCommandDeps {
+  const { stateDir, configDir, configFile } = deps.paths;
+  let reading = false;
+  return {
+    run: deps.run,
+    config: async () => (await loadConfig(configFile)).config,
+    env: deps.env,
+    get home() {
+      return userInfo().homedir;
+    },
+    stateDir,
+    configDir,
+    pluginDir: deps.pluginDir ?? pluginDir(),
+    bin,
+    node,
+    cwd: () => deps.cwd ?? process.cwd(),
+    sessions: sessionRegistry(deps.paths),
+    stdin: {
+      get isTTY() {
+        return process.stdin.isTTY === true;
+      },
+      read: async (maxBytes) => {
+        reading = true;
+        const chunks: Buffer[] = [];
+        let length = 0;
+        // Leaving the loop closes standard input, so an endless one is not read further.
+        for await (const chunk of process.stdin) {
+          chunks.push(chunk as Buffer);
+          length += (chunk as Buffer).length;
+          if (length >= maxBytes) break;
+        }
+        return Buffer.concat(chunks).subarray(0, maxBytes);
+      },
+    },
+    onSignal: (handler) => {
+      process.on("SIGTERM", handler);
+      process.on("SIGINT", handler);
+      return () => {
+        process.off("SIGTERM", handler);
+        process.off("SIGINT", handler);
+      };
+    },
+    out: deps.out,
+    err: (text) => process.stderr.write(text),
+    exit: (code) => {
+      process.exitCode = code;
+      // After a signal the read may still wait on standard input, which would keep the process alive.
+      if (reading) process.stdin.destroy();
+    },
+  };
 }
 
 /** `klyro helper <name>`: runs a read-only helper agent as its own process and prints its reply (SPEC "Helper agents on another runtime"). */

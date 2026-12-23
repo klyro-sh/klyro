@@ -1,7 +1,6 @@
 import { writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
-import { userInfo } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
@@ -15,20 +14,19 @@ import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
-import { type ContextDeps, sessionRegistry, settingsService } from "./context.js";
+import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
 import { registerMemoryCommands } from "./commands/memory.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
-import { type HelperCommandDeps, registerHelperCommand } from "./commands/helper.js";
+import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
-import { pluginDir } from "./plugin/hooks.js";
 import { resolvePaths } from "./paths.js";
 import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
@@ -300,59 +298,6 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerRepoTrustCommands(program, deps, { out: deps.out });
 
   return program;
-}
-
-/** `klyro helper`'s deps from this process. The home folder is the account's, never `$HOME`, and read only when the command runs. */
-export function helperCommandDeps(deps: ProgramDeps, { bin, node }: Pick<InstallDeps, "bin" | "node">): HelperCommandDeps {
-  const { stateDir, configDir, configFile } = deps.paths;
-  let reading = false;
-  return {
-    run: deps.run,
-    config: async () => (await loadConfig(configFile)).config,
-    env: deps.env,
-    get home() {
-      return userInfo().homedir;
-    },
-    stateDir,
-    configDir,
-    pluginDir: deps.pluginDir ?? pluginDir(),
-    bin,
-    node,
-    cwd: () => deps.cwd ?? process.cwd(),
-    sessions: sessionRegistry(deps.paths),
-    stdin: {
-      get isTTY() {
-        return process.stdin.isTTY === true;
-      },
-      read: async (maxBytes) => {
-        reading = true;
-        const chunks: Buffer[] = [];
-        let length = 0;
-        // Leaving the loop closes standard input, so an endless one is not read further.
-        for await (const chunk of process.stdin) {
-          chunks.push(chunk as Buffer);
-          length += (chunk as Buffer).length;
-          if (length >= maxBytes) break;
-        }
-        return Buffer.concat(chunks).subarray(0, maxBytes);
-      },
-    },
-    onSignal: (handler) => {
-      process.on("SIGTERM", handler);
-      process.on("SIGINT", handler);
-      return () => {
-        process.off("SIGTERM", handler);
-        process.off("SIGINT", handler);
-      };
-    },
-    out: deps.out,
-    err: (text) => process.stderr.write(text),
-    exit: (code) => {
-      process.exitCode = code;
-      // After a signal the read may still wait on standard input, which would keep the process alive.
-      if (reading) process.stdin.destroy();
-    },
-  };
 }
 
 /** `klyro update --scheduled`: one auto update tick, printed as one line. */

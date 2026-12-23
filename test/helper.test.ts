@@ -3,8 +3,8 @@ import { delimiter, join } from "node:path";
 import { Command } from "commander";
 import { beforeEach, describe, expect, it } from "vitest";
 import { awayFile } from "../src/away.js";
-import { buildProgram, helperCommandDeps } from "../src/cli.js";
-import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
+import { buildProgram } from "../src/cli.js";
+import { type HelperCommandDeps, helperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
 import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
@@ -322,7 +322,7 @@ describe("the program klyro helper starts", () => {
     for (const [command, reason] of [
       [inside, `${inside} is in a folder a session can write; set runtimes.claude-code.command to a path outside them`],
       [link, `${link} is ${real}, which a session can write`],
-      ["./claude", NOT_ON_PATH.replace("claude", "./claude")],
+      ["./claude", "./claude is a relative path; set runtimes.claude-code.command to an absolute path"],
     ] as const) {
       const ran = await helper([HELPER, ...FILE], { from: "w1", config: { runtimes: { "claude-code": { kind: "claude-code", command } } } });
       expect(ran, command).toMatchObject({ calls: [], codes: [1], out: "" });
@@ -348,7 +348,7 @@ describe("the program klyro helper starts", () => {
   });
 
   it("counts the system's temp folders as ones a session can write, and the CLI names no others", async () => {
-    const program = { env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 };
+    const program = { env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {} };
     expect(helperCommandDeps(program, { bin: "/b", node: "/n" })).not.toHaveProperty("tempRoots");
     // The test's own folder is under the system's temp folder, so without its tempRoots the same program is refused.
     const { run, calls } = fakeRunner(() => undefined);

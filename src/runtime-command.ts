@@ -50,15 +50,16 @@ export async function safePath(path: string | undefined, roots: readonly string[
 /**
  * The file to start for a runtime's `command`, or why none may be: the first
  * executable of that name on `path`, which `safePath` has filtered, or the
- * absolute path itself. It is given as found, not by its real path, since some
+ * absolute path itself; a relative path is refused as one. It is given as found, not by its real path, since some
  * CLIs read their own name. `id` is the runtime's, for the refusal.
  */
 export async function safeCommand(command: string, path: string, roots: readonly string[], id: string): Promise<{ readonly file: string } | { readonly reason: string }> {
+  if (!isAbsolute(command) && command.includes("/")) return { reason: `${command} is a relative path; set runtimes.${id}.command to an absolute path` };
   const notFound = { reason: `${command} is not on PATH outside the folders a session can write; set runtimes.${id}.command to its full path` };
   let file: string | undefined;
   if (isAbsolute(command)) {
     file = command;
-  } else if (!command.includes("/")) {
+  } else {
     for (const entry of path.split(delimiter).filter(isAbsolute)) {
       const candidate = join(entry, command);
       if (!(await isExecutable(candidate))) continue;
