@@ -24,6 +24,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
+  ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
 ];
 
 /**

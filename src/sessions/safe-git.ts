@@ -225,8 +225,8 @@ export async function trustWorktree(run: Runner, repoDir: string, path: string):
   return { admin, ...(branch !== undefined ? { branch } : {}) };
 }
 
-/** Runs git in one worktree of Klyro's clone; see `openWorktree`. */
-export type WorktreeGit = (args: readonly string[], timeoutMs?: number) => Promise<RunResult>;
+/** Runs git in one worktree of Klyro's clone; see `openWorktree`. `maxOutputBytes` is the Runner's. */
+export type WorktreeGit = (args: readonly string[], timeoutMs?: number, maxOutputBytes?: number) => Promise<RunResult>;
 
 export interface OpenWorktree {
   /** The worktree's top folder. */
@@ -262,10 +262,10 @@ export async function openWorktree(run: Runner, repoDir: string, dir: string): P
   const trusted = await trustWorktree(run, repoDir, top);
   if (typeof trusted === "string") return { problem: trusted };
   const env = { ...ownerGitEnv(), GIT_NO_LAZY_FETCH: "1" };
-  const guarded = async (options: readonly string[], args: readonly string[], timeoutMs = 30_000): Promise<RunResult> => {
+  const guarded = async (options: readonly string[], args: readonly string[], timeoutMs = 30_000, maxOutputBytes?: number): Promise<RunResult> => {
     const guard = await guardRepo(run, repoDir, trusted.admin);
     if ("problem" in guard) return { code: 1, stdout: "", stderr: `Klyro's clone cannot be trusted: ${guard.problem}` };
-    return run("git", [`--git-dir=${trusted.admin}`, `--work-tree=${top}`, ...SAFE_GIT_CONFIG, ...options, ...guard.args, ...args], { cwd: top, env, timeoutMs });
+    return run("git", [`--git-dir=${trusted.admin}`, `--work-tree=${top}`, ...SAFE_GIT_CONFIG, ...options, ...guard.args, ...args], { cwd: top, env, timeoutMs, ...(maxOutputBytes !== undefined ? { maxOutputBytes } : {}) });
   };
   // Reading config starts no program; git exits 1 when no key matches, higher when it cannot read it.
   const listed = await guarded([], ["config", "--includes", "--null", "--name-only", "--get-regexp", "^(filter|diff|merge)\\."]);
@@ -279,7 +279,7 @@ export async function openWorktree(run: Runner, repoDir: string, dir: string): P
     named.set(`${section}.${name}`, driverOff(section, name));
   }
   const drivers = [...named.values()].flat();
-  const git: WorktreeGit = (args, timeoutMs) => guarded(drivers, args, timeoutMs);
+  const git: WorktreeGit = (args, timeoutMs, maxOutputBytes) => guarded(drivers, args, timeoutMs, maxOutputBytes);
   return { top, git };
 }
 

@@ -92,9 +92,6 @@ export class Inbox {
     if (options.clerk !== true && claimsReservedPrefix(input, "finding-")) {
       throw new DecisionError(`only Klyro's clerk asks the owner about a held review finding; a session cannot post a decision whose id starts with "finding-"`);
     }
-    if (options.clerk !== true && claimsReservedPrefix(input, "stall-ready-")) {
-      throw new DecisionError(`only Klyro's clerk asks whether to brief a short track; a session cannot post a decision whose id starts with "stall-ready-"`);
-    }
     const result = await this.deps.store.post(input, options.fresh !== undefined ? { fresh: options.fresh } : {});
     // Only the post that created it runs the pick; a repeated post leaves it alone.
     if (result.created && result.decision.blindPick?.state === "pending") {

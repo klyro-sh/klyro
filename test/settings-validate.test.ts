@@ -66,6 +66,10 @@ describe("the Safety section's checks", () => {
     "sessions.network.allow": { good: ["example.com", "*.example.com", "a.b:8080", "localhost"], bad: ["", "https://example.com", "a b", "*.*.com", "a.com/x", "a.com:", "*"] },
     "github.acceptedBypass": { good: ["o/r", "my-org/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/"] },
     sensitivePaths: { good: ["deploy/**", "**/*.pem", ".github/x", "..x/y", "x".repeat(200)], bad: ["", "/etc", "./a", "../a", "x".repeat(201)] },
+    "gates.sensitiveExcept": {
+      good: ["src/plugin/**", ".github/**", "o/r:build.ts", "my-org/my.repo_1:.github/**", "o/r", "x".repeat(200)],
+      bad: ["", "/etc", "./a", "../a", "o/r:", "o/r:/etc", "o/r:./a", "o/r:../a", "x".repeat(201)],
+    },
   };
 
   it.each(Object.entries(items))("refuse exactly the items the server refuses for %s", (key, { good, bad }) => {

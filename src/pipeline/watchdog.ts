@@ -1,9 +1,7 @@
-import { createHash } from "node:crypto";
-import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { configSchema, type KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkFindingQuestion, MAX_FACT, type postSchema } from "../decisions/model.js";
+import { isClerkFindingQuestion } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { LockTimeoutError } from "../lock.js";
@@ -16,7 +14,7 @@ import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
-import { cut, safeText } from "../text.js";
+import { safeText } from "../text.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
@@ -26,8 +24,9 @@ import { type ClerkState, managerKey, type StallCause, type StallEntry, type Sta
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
  * which worker and manager sessions should be working, and names why each
  * one is not. Code only: no model call and no GitHub call. It raises what only
- * the owner can clear as a "Needs you" item, asks one decision per short
- * track, and records a health issue for what it cannot name. For a worker idle
+ * the owner can clear as a "Needs you" item, tells an idle manager once to
+ * brief the tickets its short track waits for, and records a health issue for
+ * what it cannot name. For a worker idle
  * on a review that asks for changes it sends one fixed message, within caps and
  * a stop rule, and it tells the manager of that cause and of a worker's unsent
  * line with a `stall` event. A worker stalled on a retried API error after its
@@ -193,7 +192,7 @@ export interface TrackFacts {
   readonly startable: number;
   readonly floor: number;
   /** Open `new` tickets with no status problem and no open or unread blocker, in sub-issue order. */
-  readonly briefable: readonly { readonly ref: string; readonly title: string }[];
+  readonly briefable: readonly string[];
 }
 
 /** A registered track: its name as `owner/repo#n` and whether it is paused. */
@@ -207,7 +206,7 @@ export interface WatchdogDeps {
   /** Builds a worker's restart command; without it, no worker is restarted. */
   readonly restorer?: Pick<SessionRestore, "resumeStart">;
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
-  readonly inbox?: Pick<Inbox, "post" | "store" | "viewOf">;
+  readonly inbox?: Pick<Inbox, "store" | "viewOf">;
   readonly clock: Clock;
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
@@ -226,26 +225,21 @@ const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "need
 /** A manager in one of these states already shows on the Now page at once (src/web/views.ts): the watchdog only records it. */
 const MANAGER_SHOWN: ReadonlySet<string> = new Set(["waiting-permission", "waiting-input", "quiet", "stalled"]);
 
-/** The base id of the ready-short decision for a track. */
-export function readyShortBase(track: string): string {
-  return `stall-ready-${createHash("sha256").update(track.toLowerCase()).digest("hex").slice(0, 10)}`;
+/** A short track's `head`: the tickets its manager could brief when the entry was made. */
+function readyShortHead(briefable: readonly string[]): string {
+  return briefable.map((t) => t.toLowerCase()).sort().join(",");
 }
 
-function readyShortDigest(facts: TrackFacts): string {
-  const refs = facts.briefable.map((t) => t.ref.toLowerCase()).sort().join(",");
-  return createHash("sha256").update(`${facts.startable}|${facts.floor}|${refs}`).digest("hex").slice(0, 12);
+/** Whether `head` holds every one of these tickets: fewer tickets are nothing new to tell the manager. An older Klyro's `head` is a hash and holds none. */
+function coversAll(head: string | undefined, briefable: readonly string[]): boolean {
+  const known = new Set(head?.split(","));
+  return briefable.every((t) => known.has(t.toLowerCase()));
 }
 
-/** The evidence line that lists the briefable tickets, within MAX_FACT. */
-function briefableFact(briefable: TrackFacts["briefable"]): string {
-  const items = briefable.slice(0, 10).map((t) => `${t.ref} ${cut(safeText(t.title), 120)}`);
-  let more = briefable.length - items.length;
-  for (;;) {
-    const fact = `New tickets with no open blocker: ${items.join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
-    if (fact.length <= MAX_FACT || items.length <= 1) return cut(fact, MAX_FACT);
-    items.pop();
-    more += 1;
-  }
+/** Up to 5 refs, then a count of the rest. */
+function refList(refs: readonly string[]): string {
+  const more = refs.length - 5;
+  return `${refs.slice(0, 5).join(", ")}${more > 0 ? ` and ${more} more` : ""}`;
 }
 
 /** Runs the watchdog once; the clerk calls it after the trust watch, before it writes its state. */
@@ -264,6 +258,8 @@ export async function watchStalls(
 
 class Watchdog {
   private readonly thresholdMs: number;
+  /** The tickets open decisions name, read once per run, when the first short track needs them. */
+  private asked: Promise<ReadonlySet<string | undefined>> | undefined;
   private readonly settings: KlyroConfig["watchdog"];
 
   constructor(
@@ -834,25 +830,34 @@ class Watchdog {
       return;
     }
     // Not read this run: nothing is known, so nothing changes.
-    if (facts === undefined) return;
-    if (!(facts.startable < facts.floor && facts.briefable.length > 0)) {
-      if (entry !== undefined) {
-        await this.drop(key, entry, facts.startable >= facts.floor ? `${track.name} is no longer short of startable tickets` : `${track.name} has no new ticket left to brief`);
-      }
+    if (facts === undefined) return this.keepUnbriefed(track.name, entry);
+    if (facts.startable >= facts.floor) {
+      if (entry !== undefined) await this.drop(key, entry, `${track.name} is no longer short of startable tickets`);
       return;
     }
-    const head = readyShortDigest(facts);
-    if (entry !== undefined && entry.head !== head && !(await this.drop(key, entry, `${track.name}'s startable count or new tickets changed`))) return;
+    const briefable = await this.withoutAsked(track.name, facts.briefable);
+    // The decisions could not be read: nothing is known, so nothing changes.
+    if (briefable === undefined) return this.keepUnbriefed(track.name, entry);
+    if (briefable.length === 0) {
+      if (entry !== undefined) await this.drop(key, entry, `${track.name} has no new ticket its manager can brief`);
+      return;
+    }
+    // An entry from before Klyro told the manager covers no ticket, so the question it asked the owner is withdrawn here.
+    if (entry !== undefined && !coversAll(entry.head, briefable)) {
+      const reason = entry.decision === undefined ? `${track.name} has a new ticket to brief` : "Klyro tells the track's manager instead";
+      if (!(await this.drop(key, entry, reason))) return;
+    }
     let current = this.state.watchdog[key];
     if (current === undefined) {
-      current = { cause: "ready-short", ownerOnly: true, track: track.name, since: this.now, head, fixes: 0 };
+      current = { cause: "ready-short", ownerOnly: false, track: track.name, since: this.now, head: readyShortHead(briefable), fixes: 0 };
       this.state.watchdog[key] = current;
     }
-    await this.askReadyShort(track, facts, current);
+    await this.nudgeManager(track.name, facts, briefable, current);
   }
 
   /**
-   * Deletes a track entry, withdrawing its decision first while it is open.
+   * Deletes a track entry, first withdrawing the decision an older Klyro
+   * posted for it while that is open.
    * Returns false, keeping the entry, when the withdraw failed.
    */
   private async drop(key: string, entry: StallEntry, reason: string): Promise<boolean> {
@@ -875,73 +880,80 @@ class Watchdog {
     return true;
   }
 
-  /** Asks the owner once whether to brief more tickets, after the track and its idle manager have both waited the threshold. */
-  private async askReadyShort(track: WatchedTrack, facts: TrackFacts, entry: StallEntry): Promise<void> {
-    if (this.now - entry.since < this.thresholdMs || entry.decision !== undefined) return;
-    const manager = this.sessions.find(
-      (s) => s.record.role === "manager" && s.record.ref.toLowerCase() === track.name.toLowerCase() && LIVE.has(s.state),
-    );
-    const activity = manager?.activity;
-    if (manager === undefined || activity === undefined || activity.state !== "idle" || this.now - activity.since < this.thresholdMs) return;
+  /** The tickets no open decision names: one that waits for the owner's answer is not the manager's to brief yet. Undefined when the decisions could not be read. */
+  private async withoutAsked(track: string, briefable: readonly string[]): Promise<readonly string[] | undefined> {
     const inbox = this.deps.inbox;
-    if (inbox === undefined) {
-      this.report.notes.push(`${track.name} is short of startable tickets, but there is no inbox to ask the owner in`);
-      return;
-    }
-    const base = readyShortBase(track.name);
+    if (inbox === undefined || briefable.length === 0) return briefable;
     try {
-      const latest = await inbox.store.latest(base);
-      if (latest !== undefined && latest.status === "open") {
-        entry.decision = latest.posted.id;
-        this.report.notes.push(`${track.name}: ${latest.posted.id} already asks the owner whether to brief more tickets`);
-        return;
-      }
-      const content = this.readyShortQuestion(base, track.name, facts, manager.record.name, activity.since);
-      if (this.dry) {
-        this.act(`ask the owner ${base} (${track.name} is short)`);
-        return;
-      }
-      const { decision } = await inbox.post(content, { clerk: true, fresh: true });
-      entry.decision = decision.posted.id;
-      this.act(`ask the owner ${decision.posted.id} (${track.name} is short)`);
+      this.asked ??= inbox.store.list({ status: "open" }).then((open) => new Set(open.map((d) => d.posted.ticket?.toLowerCase())));
+      const asked = await this.asked;
+      return briefable.filter((t) => !asked.has(t.toLowerCase()));
     } catch (error) {
-      this.report.notes.push(`${track.name}: the question whether to brief more tickets could not be posted (${(error as Error).message}); tried again next run`);
+      this.report.notes.push(`${track}: its open decisions could not be read (${errorReason(error)}); its new tickets are checked again next run`);
+      return undefined;
     }
   }
 
-  /** The ready-short decision: fixed words, refs, counts, a time and escaped, cut titles as evidence. */
-  private readyShortQuestion(base: string, track: string, facts: TrackFacts, manager: string, idleSince: number): z.input<typeof postSchema> {
-    const first = facts.briefable[0]?.ref ?? "";
-    const minutes = Math.floor((this.now - idleSince) / 60_000);
-    return {
-      id: base,
-      track,
-      session: "clerk",
-      kind: "decision",
-      question: `Brief more tickets on ${track}? It has ${facts.startable} startable, below its floor of ${facts.floor}.`,
-      why: `Only ${facts.startable} ticket(s) can start, below the track's floor of ${facts.floor}. ${facts.briefable.length} new ticket(s) have no brief, and the manager has been idle ${minutes} minutes without briefing them. Klyro cannot tell whether you want them built, so it asks once.`,
-      evidence: [
-        { fact: `Startable tickets: ${facts.startable}; readyFloor: ${facts.floor}`, source: `klyro track show ${track}` },
-        { fact: briefableFact(facts.briefable), source: `klyro track show ${track}` },
-        { fact: `${manager} has been idle since ${new Date(idleSince).toISOString()}`, source: "klyro session list" },
-      ],
-      options: [
-        {
-          id: "brief",
-          label: "Brief the next ticket",
-          effect: `The manager hears your answer and briefs ${first}, then readies it.`,
-          example: `${first} moves to ready with a reviewed brief.`,
-        },
-        {
-          id: "leave",
-          label: "Leave the track short",
-          effect: "Nothing is briefed. Klyro does not ask again until the startable count or the set of new tickets changes.",
-          example: `${track} stays at ${facts.startable} startable.`,
-        },
-      ],
-      recommended: "brief",
-      recommendedBecause: "The track is below its floor and the only way on is a brief, which waits for your go-ahead.",
-      meanwhile: "The manager stays idle on this track; workers on other tickets go on.",
+  /**
+   * Tells the manager once to brief these tickets, and again only for a new
+   * one, after the track has been short and the manager idle for the
+   * threshold. When the manager is idle for the threshold again after that,
+   * the Health page says so. The owner is never asked: keeping the floor is
+   * the manager's work.
+   */
+  private async nudgeManager(track: string, facts: TrackFacts, briefable: readonly string[], entry: StallEntry): Promise<void> {
+    const manager = this.idleManager(track, entry);
+    if (manager === undefined) return;
+    const { name, activity } = manager;
+    const minutes = Math.floor((this.now - activity.since) / 60_000);
+    const refs = refList(briefable);
+    const short = `${facts.startable} startable ticket${facts.startable === 1 ? "" : "s"}, below the floor of ${facts.floor}`;
+    if (entry.lastFixAt !== undefined) return this.raiseUnbriefed(track, entry, manager, refs);
+    this.act(`tell the manager of ${track} to brief ${refs}`);
+    if (this.dry) return;
+    const event: NewEvent = {
+      type: "ready-low",
+      detail: `${short}; you have been idle ${minutes} min and these new tickets have no brief: ${refs}. Brief them now. If one needs the owner's answer first, post a decision that names it as its ticket`,
     };
+    try {
+      await this.deps.events.append(parseTicketRef(track), [event]);
+    } catch (error) {
+      this.report.notes.push(`${track}: its manager could not be told to brief more tickets (${(error as Error).message}); tried again next run`);
+      return;
+    }
+    this.report.events += 1;
+    entry.lastFixAt = this.now;
+    this.log({ ...this.fixFields(entry, name, undefined), cause: "ready-short", action: "report", what: `told the manager of ${track} to brief more tickets`, outcome: "reported" });
+  }
+
+  /** The track's manager once it has been idle for the threshold since the entry was made or, later, since it was told. */
+  private idleManager(track: string, entry: StallEntry): { readonly name: string; readonly activity: SessionActivity } | undefined {
+    const manager = this.sessions.find((s) => s.record.role === "manager" && s.record.ref.toLowerCase() === track.toLowerCase() && LIVE.has(s.state));
+    const activity = manager?.activity;
+    if (manager === undefined || activity === undefined || activity.state !== "idle") return undefined;
+    if (this.now - Math.max(entry.lastFixAt ?? entry.since, activity.since) < this.thresholdMs) return undefined;
+    return { name: manager.record.name, activity };
+  }
+
+  /** Writes the Health page's item for a manager that did not brief after it was told; written again on every run while it stands. */
+  private raiseUnbriefed(track: string, entry: StallEntry, { name, activity }: { readonly name: string; readonly activity: SessionActivity }, refs: string): void {
+    if (entry.raisedAt === undefined) this.act(`raise ${name} (ready-short) to Health`);
+    entry.raisedAt ??= this.now;
+    this.state.escalated[managerKey(`stall:ready-short:${name.toLowerCase()}`)] = {
+      kind: "stall",
+      track,
+      session: name,
+      state: activity.state,
+      since: activity.since,
+      at: entry.raisedAt,
+      text: `${name} has been idle ${Math.floor((this.now - activity.since) / 60_000)} min and has not briefed ${refs}, although Klyro told it to; ${track} is below its ready floor`,
+    };
+  }
+
+  /** Keeps an item already on the Health page on a run that could not read the track or its decisions: the session watch clears them all first. */
+  private keepUnbriefed(track: string, entry: StallEntry | undefined): void {
+    if (entry?.raisedAt === undefined) return;
+    const manager = this.idleManager(track, entry);
+    if (manager !== undefined) this.raiseUnbriefed(track, entry, manager, "its new tickets");
   }
 }

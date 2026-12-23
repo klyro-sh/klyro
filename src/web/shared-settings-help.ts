@@ -224,20 +224,20 @@ const CONFIG_HELP: SettingsHelp = {
   },
   sensitivePaths: {
     title: "Sensitive paths",
-    what: "Globs of files, relative to a repo's top folder, such as deploy/** or **/*.pem. The clerk always asks you before it merges a PR that changes one, in every repo, whatever auto_merge says. They add to Klyro's built-in list of workflows, build files, launchers, lockfiles and its own guard and update code, and never remove from it.",
+    what: "Globs of files, relative to a repo's top folder, such as deploy/** or **/*.pem. The clerk always asks you before it merges a PR that changes one, in every repo, whatever auto_merge says. They add to Klyro's built-in list of workflows, build files, launchers, lockfiles and its own guard and update code; gates.sensitiveExcept removes from it.",
     when: "Add the paths of a repo whose change you want to see before it merges, such as its deploy scripts.",
     default: "[]: only the built-in list.",
     risk: "high",
     confirm: { text: "Removing a glob lets PRs that change those files merge without asking you. Change the list?" },
     takesEffect: "now",
     source: "src/pipeline/sensitive-paths.ts",
-    related: ["track.autoMerge", "track.holdNewDependencies"],
+    related: ["gates.sensitiveExcept", "track.autoMerge", "track.holdNewDependencies"],
   },
 
   // ---- Gates ----
   "gates.autoMerge": {
     title: "Auto merge on every track",
-    what: "The clerk merges green, approved and settled PRs without asking you, on every track that does not set its own autoMerge switch. Each such merge leaves a comment on its PR. A PR that changes a sensitive file still asks.",
+    what: "The clerk merges green, approved and settled PRs without asking you, on every track that does not set its own autoMerge switch. Each such merge leaves a comment on its PR. A PR that changes a sensitive file still asks, unless gates.sensitiveExcept names the file.",
     when: "Turn it on when you trust the reviews on all your tracks to stand without you.",
     default: "false: the clerk asks you before each merge.",
     options: onOff("Approved PRs merge without asking, unless the track says otherwise.", "Each merge waits for your answer, unless the track says otherwise."),
@@ -249,10 +249,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.holdNewDependencies": {
     title: "Ask before new dependencies on every track",
-    what: "The merge question names each dependency a PR adds or changes, on every track that does not set its own holdNewDependencies switch. Off drops only those lines: dependency files still ask through the sensitive-path gate.",
+    what: "The merge question names each dependency a PR adds or changes, on every track that does not set its own holdNewDependencies switch. Off drops only those lines: dependency files still ask through the sensitive-path gate, unless gates.sensitiveExcept names them.",
     when: "Leave it on, so the question tells you which dependencies change.",
     default: "true: the question names them.",
-    options: onOff("The merge question names dependency changes.", "The question leaves them out; dependency files still ask through the sensitive-path gate."),
+    options: onOff("The merge question names dependency changes.", "The question leaves them out; dependency files still ask through the sensitive-path gate, unless gates.sensitiveExcept names them."),
     risk: "high",
     confirm: { text: "This decides for every track without its own switch whether merge questions name dependency changes. Change it?" },
     takesEffect: "now",
@@ -287,6 +287,17 @@ const CONFIG_HELP: SettingsHelp = {
     takesEffect: "now",
     source: "src/pipeline/acceptance.ts",
     related: ["gates.autoMerge", "gates.requireSignature"],
+  },
+  "gates.sensitiveExcept": {
+    title: "Sensitive files that need no question",
+    what: "Globs of files on Klyro's built-in sensitive list, such as build.ts, whose change no longer makes the clerk ask before a merge. Start one with owner/repo: to limit it to that repo, as in my-org/app:build.ts. Klyro's own guard and update code needs klyro-sh/klyro: in front. * and ** match no name that starts with a dot, so name .github/** itself. Your own sensitive paths still ask, and so do an ask-before-merge label, a changed dependency while its gate is on, and a track without auto merge. A PR you were already asked about still waits for that answer.",
+    when: "Add the files you keep being asked about and always approve.",
+    default: "[]: every file on the built-in list asks.",
+    risk: "high",
+    confirm: { text: "On a track with auto merge, a PR that changes these files merges once it is green and approved, without asking you. The built-in list covers CI workflows, build files, lockfiles, and Klyro's own guard and update code. Change the list?" },
+    takesEffect: "now",
+    source: "src/pipeline/sensitive-paths.ts",
+    related: ["sensitivePaths", "gates.autoMerge", "gates.holdNewDependencies"],
   },
 
   // ---- Sessions ----
