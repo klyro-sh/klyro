@@ -498,7 +498,12 @@ class TrustWatch {
     return true;
   }
 
-  /** What may cover this worker session, or undefined when nothing does or it was already pressed under. */
+  /**
+   * What may cover this worker session, or undefined when nothing does or it
+   * was already pressed under. It also reports: when `gates.folderTrust` lists
+   * the repository but the state of its standing approval keeps the clerk
+   * asking, it adds a note that says so. Call it once per session and run.
+   */
   private async standingUse(session: SessionView, trust: TrustTarget): Promise<StandingUse | undefined> {
     const record = session.record;
     let ticket: TicketRef;
