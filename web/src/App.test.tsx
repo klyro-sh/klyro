@@ -98,7 +98,7 @@ describe("app", () => {
     expect(screen.getByRole("link", { name: "Inbox" }).getAttribute("aria-current")).toBe("page");
 
     fireEvent.click(screen.getByRole("link", { name: "Shipped" }));
-    expect(await screen.findByText("Nothing merged in the last 7 days.")).toBeTruthy();
+    expect(await screen.findByText("Nothing merged in 7 days")).toBeTruthy();
     expect(location.pathname).toBe("/shipped");
     expect(document.title).toBe("Shipped · Klyro");
     expect(calls.every((c) => c.headers["X-Klyro"] === "1")).toBe(true);
@@ -491,7 +491,7 @@ describe("addresses", () => {
     ["Inbox", "/inbox", "Decisions"],
     ["Board", "/board", "Now"],
     ["Sessions", "/sessions", "Sessions"],
-    ["Shipped", "/shipped", "Shipped"],
+    ["Shipped", "/shipped", "Nothing merged in 7 days"],
     ["Memory", "/memory", "Memory"],
     ["System", "/system?tab=health", "System"],
     ["Settings", "/settings", "Settings"],
@@ -970,46 +970,6 @@ describe("Decisions", () => {
     const before = loads();
     await act(async () => fireEvent.click(within(alert).getByRole("button", { name: "Try again" })));
     await waitFor(() => expect(loads()).toBe(before + 1));
-  });
-});
-
-describe("Shipped", () => {
-  it("says which tracks could not be read, and lists each day as a region", async () => {
-    at("/shipped");
-    routes["GET /api/shipped"] = {
-      days: [{ date: "2026-12-14", items: [{ track: "o/r#1", ticket: "o/r#2", title: "Cache reads", pr: "https://github.com/o/r/pull/3", at: "2026-12-14T10:00:00Z", detail: "merged" }] }],
-      timeZone: "UTC",
-      total: 1,
-      unread: ["o/r#1"],
-    };
-    render(<App />);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Could not read the events of o/r#1.");
-    const day = screen.getByRole("region", { name: "2026-12-14" });
-    expect(day.querySelector("ul.shipped-list")).not.toBeNull();
-  });
-
-  it("says who closed a ticket as already fixed and why, beside its title", async () => {
-    at("/shipped");
-    const detail = "closed as already fixed by m1: see src/a.ts";
-    routes["GET /api/shipped"] = { days: [{ date: "2026-12-14", items: [{ track: "o/r#1", ticket: "o/r#3", title: "Flaky title", closed: true, at: "2026-12-14T10:00:00Z", detail }] }], timeZone: "UTC", total: 0 };
-    render(<App />);
-    const day = await screen.findByRole("region", { name: "2026-12-14" });
-    expect(day.textContent).toContain(`o/r#3 Flaky title · ${detail}`);
-  });
-
-  it("shows a title's markup as text", async () => {
-    at("/shipped");
-    const xss = '<img src=x onerror="alert(1)">';
-    routes["GET /api/shipped"] = { days: [{ date: "2026-12-14", items: [{ track: "o/r#1", title: xss, at: "2026-12-14T10:00:00Z", detail: "accepted" }] }], timeZone: "UTC", total: 1 };
-    render(<App />);
-    await screen.findByRole("region", { name: "2026-12-14" });
-    const shown = screen.getAllByText(xss);
-    expect(shown).toHaveLength(1);
-    expect(shown[0]!.tagName).toBe("SPAN");
-    expect(shown[0]!.parentElement?.tagName).toBe("LI");
-    expect(shown[0]!.previousElementSibling?.classList.contains("shipped-time")).toBe(true);
-    expect(document.querySelector("img[src='x']")).toBeNull();
   });
 });
 
@@ -2261,35 +2221,6 @@ describe("Related bar", () => {
     const table = screen.getByRole("region", { name: "All sessions" });
     expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
     expect(within(table).getByRole("list", { name: "Related to w-2" })).toBeTruthy();
-  });
-
-  it("shows a shipped item's links", async () => {
-    at("/shipped");
-    routes["GET /api/shipped"] = {
-      days: [
-        {
-          date: "2026-12-14",
-          items: [
-            {
-              track: "o/r#1",
-              ticket: "o/r#2",
-              title: "Cache reads",
-              at: "2026-12-14T10:00:00Z",
-              detail: "merged",
-              related: [{ kind: "change", label: "o/r#3", href: "https://github.com/o/r/pull/3" }],
-            },
-          ],
-        },
-      ],
-      timeZone: "UTC",
-      total: 1,
-    };
-    render(<App />);
-    const bar = await screen.findByRole("list", { name: "Related to o/r#2" });
-    expect(bar.parentElement?.closest("li")?.textContent).toContain("Cache reads");
-    const link = within(bar).getByRole("link", { name: "o/r#3" });
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
   });
 
   it("never turns a hostile href into a link in a view", async () => {

@@ -284,20 +284,6 @@ export function controlHeightToken(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
 }
 
-/** `session-open`: each visible element `selector` finds that is under `least` px high; none to measure is a problem too. */
-export function shortControls({ selector, least }: { readonly selector: string; readonly least: number }): Problem[] {
-  const out: Problem[] = [];
-  let seen = 0;
-  for (const el of document.querySelectorAll(selector)) {
-    const r = el.getBoundingClientRect();
-    if (r.width === 0 || r.height === 0) continue;
-    seen++;
-    if (r.height < least) out.push({ selector: `${el.tagName.toLowerCase()} "${(el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40)}"`, detail: `is ${Math.round(r.height * 100) / 100}px high, under ${least}px` });
-  }
-  if (seen === 0) out.push({ selector, detail: "none shows" });
-  return out;
-}
-
 /** `session-open`: the box `selector` finds is not there, or does not scroll sideways inside itself. */
 export function stuckSideways(selector: string): Problem[] {
   const box = document.querySelector(selector);

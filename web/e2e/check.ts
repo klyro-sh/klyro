@@ -8,8 +8,8 @@
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the gap between flags, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), and a session opened over Tailscale
- * (`sessionOpenProblems`). Last, it opens three sections
+ * with its form and every Details open (`memoryOpenProblems`), Shipped with an item open on a phone
+ * (`shippedOpenProblems`), and a session opened over Tailscale (`sessionOpenProblems`). Last, it opens three sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways.
  *
@@ -47,7 +47,6 @@ import {
   overlap,
   pageScroll,
   type Problem,
-  shortControls,
   stuckSideways,
 } from "./page-checks.ts";
 import {
@@ -657,8 +656,54 @@ async function memoryOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
-/** The least height of what a finger presses on a phone, in px. */
-const TOUCH = 44;
+/** The least height of a control a thumb must hit, in px. */
+const THUMB = 44;
+
+/** One problem per element of `selector` under THUMB high, and one when the page shows none. */
+async function lowControls(page: Page, selector: string): Promise<Problem[]> {
+  const boxes = await Promise.all((await page.locator(selector).all()).map((l) => l.boundingBox()));
+  const heights = boxes.flatMap((b) => (b === null ? [] : [b.height]));
+  if (heights.length === 0) return [{ selector, detail: "height: none shows" }];
+  return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
+}
+
+/**
+ * `shipped-open`: /shipped at 360px with an item open must not scroll sideways, let nothing past its edge, and break
+ * no axe rule; the item is a screen of its own, with its details, and everything to tap is THUMB high. On a phone no
+ * item opens by itself, so the view's own check there sees only the list. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
+ */
+async function shippedOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/shipped", theme, 360, async (page) => {
+      const found = [...(await lowControls(page, ".shipped-row")), ...(await lowControls(page, ".shipped-filter select"))];
+      const panel = page.locator(".k-side-panel");
+      try {
+        await page.locator(".shipped-row").first().click({ timeout: STEP_MS });
+        await panel.getByText("Comes next", { exact: true }).waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".k-side-panel", detail: "details: Comes next does not show" });
+      }
+      await settle(page);
+      if (!(await panel.getByRole("link", { name: /^Pull request/ }).isVisible())) found.push({ selector: ".k-side-panel", detail: "details: the pull request's link does not show" });
+      for (const selector of [".shipped-top h1", ".shipped-filter"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open item" });
+      found.push(...(await lowControls(page, ".k-list-detail-back")), ...(await lowControls(page, ".k-side-panel a")));
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`/shipped ${theme} 360 shipped-open ${p.selector} ${p.detail}`);
+    console.log(`shipped-open /shipped ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 /** The fewest columns the page may give a session's window. */
 const MIN_COLS = 80;
 
@@ -709,7 +754,7 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
             }
           };
           const short = async (selector: string) => {
-            if (width <= 720) problems.push(...(await page.evaluate(shortControls, { selector, least: TOUCH })));
+            if (width <= 720) problems.push(...(await lowControls(page, selector)));
           };
           await layout("closed");
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
@@ -943,6 +988,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await memoryOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await shippedOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

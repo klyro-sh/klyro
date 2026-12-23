@@ -1,6 +1,6 @@
 # Adding an AI runtime
 
-Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation that runs sessions today; [Codex CLI](runtimes/codex.md) answers only the blind pick, and [Local Pi](runtimes/local-pi.md) answers one-shot asks only. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
+Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation that runs sessions today; [Codex CLI](runtimes/codex.md) answers the blind pick and runs read-only helpers, and [Local Pi](runtimes/local-pi.md) answers one-shot asks only. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
 
 ## The interface
 
@@ -30,6 +30,7 @@ A runtime declares what it can do, from `RUNTIME_CAPABILITIES` in `src/runtimes/
 - `auto-compact`
 - `remote-control`
 - `tool-limits`
+- `helper-confinement`
 
 A session role does not start on a runtime that lacks a capability the role needs. `missingCapabilities` in `src/runtimes/capabilities.ts` computes the need:
 
@@ -39,13 +40,15 @@ A session role does not start on a runtime that lacks a capability the role need
 | `file-deny-rules` | every session role | while `sessions.sandbox.enabled` is on |
 | `os-sandbox` | the worker | while `sessions.sandbox.enabled` is on and `sessions.sandbox.whenUnavailable` is `refuse` |
 
+A read-only helper that runs as its own process needs `tool-limits` and one of two ways to keep it in its folder (`missingHelperCapabilities` in `src/runtimes/catalog.ts`). With `helper-confinement` the runtime's OS sandbox does it: implement `runHelper`, which checks the confinement before every run, and `helperIsolation`, the same check for doctor. Such a runtime runs only a helper bound to it. Without it the runtime needs `file-deny-rules` and `pre-tool-hook`, and `os-sandbox` for a worker's helper.
+
 ## What a first version needs
 
 SPEC.md's hard requirements are that a runtime can probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules and list its models. Without all six it cannot run a session. A one-shot-only kind needs the probe, the one-shot ask and the models.
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
 
-A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares no capability, and its session members throw. The Settings page offers such a runtime for the blind pick only (`runsSessions` in `src/runtimes/catalog.ts`).
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits` and `helper-confinement`, and its session members throw. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
 
 `src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
@@ -105,7 +108,7 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
-- `test/codex-contract.test.ts`: Codex, a kind that answers one-shot asks only. It runs `ONE_SHOT_CASES` and the `ask` case.
+- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `ask` case.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
 Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
@@ -123,10 +126,11 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `hook replies` | A refusal carries its reason unchanged; no reply prints nothing. |
 | `screen` | Typed text, an empty box, menus, a running session and the trust prompt are told apart; suggested text stays out of a peek; an empty screen never throws. |
 | `trust prompt` | The reader accepts the prompt for the right folder and cursor only, and names keys Klyro can press. |
-| `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time; a sandbox without deny rules throws. |
+| `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time, and keep a session from loading an MCP server at any of Klyro's own addresses (`ownMcpAddresses`), with deny rules and without; a sandbox without deny rules throws. |
 | `credential files` | Every session's deny list holds each file in `credentialPaths`. |
 | `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |
 | `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
+| `confined helper` | A runtime with `helper-confinement` has `runHelper` and `helperIsolation`; the prompt is in no argument, a failing CLI gives an error and a failed check, and nothing stays in the state folder. |
 | `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
 | `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
 

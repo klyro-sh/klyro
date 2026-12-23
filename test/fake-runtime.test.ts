@@ -41,6 +41,10 @@ const POLICY: SecurityPolicy = {
   role: "worker",
   autoCompactPercent: null,
   remoteControl: "owner",
+  ownMcpAddresses: [
+    { kind: "localhost", port: 7171 },
+    { kind: "domain", domain: "ts.net", path: "/mcp" },
+  ],
   rules: [
     { kind: "read", path: "~/.ssh/**" },
     { kind: "command", pattern: "gh auth *" },
@@ -110,7 +114,9 @@ describe("the fake's own formats", () => {
     expect(readFakeSettings(JSON.stringify(fake.security.render(POLICY)))).toEqual({
       forbid: POLICY.rules,
       cage: { hosts: ["a.example"], write: ["/cache"], outside: ["gh pr view *"], must: true },
+      shun: ["here:7171", "under ts.net /mcp"],
     });
+    expect(fakeWorld(fake).security.ownMcpAddresses?.(fake.security.render(POLICY))).toEqual(POLICY.ownMcpAddresses);
     for (const text of ["not json", "{}", JSON.stringify(claude.security.render(POLICY))]) {
       expect(() => readFakeSettings(text), text).toThrow("not fake-agent settings");
     }

@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
-import type { DenyRule, SecurityPolicy } from "../runtimes/types.js";
+import type { DenyRule, McpAddress, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
 import type { Role } from "./registry.js";
@@ -218,12 +218,28 @@ export const WORKER_DENY: readonly string[] = [
   "klyro hook*",
 ];
 
+/**
+ * Where Klyro's own MCP endpoint is once klyro-sh/klyro#178 adds it: on the
+ * inbox page's local port, and at `/mcp` on its Tailscale name. Only the
+ * config decides it, never the state of remote access or this machine's
+ * name: the settings' hash is in each launch record, so a change here
+ * makes a restore refuse the sessions that run.
+ */
+export function ownMcpAddresses(inboxPort: number): readonly McpAddress[] {
+  return [
+    { kind: "localhost", port: inboxPort },
+    { kind: "domain", domain: "ts.net", path: "/mcp" },
+  ];
+}
+
 /** The settings a role has whether or not the sandbox and deny rules are on. */
 export interface BaseSettingsInput {
   /** `sessions.<role>.autoCompactPercent`; null leaves the runtime's own threshold. */
   readonly autoCompactPercent: number | null;
   /** `sessions.<role>.remoteControl`; "owner" leaves the owner's own setting. */
   readonly remoteControl: RemoteControl;
+  /** Klyro's own MCP addresses (`ownMcpAddresses`), which no session loads a server from. */
+  readonly ownMcpAddresses: readonly McpAddress[];
 }
 
 export interface SessionSettingsInput extends BaseSettingsInput {
@@ -278,6 +294,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     role: input.role,
     autoCompactPercent: input.autoCompactPercent,
     remoteControl: input.remoteControl,
+    ownMcpAddresses: input.ownMcpAddresses,
     rules,
     sandbox: input.sandbox
       ? {

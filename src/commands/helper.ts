@@ -97,7 +97,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
       try {
         // A signal ends the wait for the prompt too. The runner sees the same signal and kills the helper.
         const result = await Promise.race([runCommand(deps, name, options, signal), stopped]);
-        if (!result.ok) throw new Refusal(result.error);
+        if (!result.ok) throw new Refusal(`${name} failed: ${result.error}`);
         deps.out(result.reply);
         deps.exit(0);
       } catch (error) {
