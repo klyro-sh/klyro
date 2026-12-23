@@ -250,6 +250,7 @@ klyro config show                                # every setting, defaults inclu
 klyro config explain maxWorkingSessions           # what a setting does, its default, range and risk
 klyro config set maxWorkingSessions 2
 klyro track set owner/repo#123 autoMerge false
+klyro track name owner/repo#123 "Portal"           # a short name; "" goes back to the one from the issue title
 klyro role set worker model opus
 ```
 

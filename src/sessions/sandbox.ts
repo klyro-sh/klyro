@@ -132,7 +132,7 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // helper's environment).
   "klyro helper *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
-  // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
+  // No `*`: it needs no arguments, and `klyro track add|remove|set|name` stay denied.
   "klyro track list",
   // Read a change, its head's checks and the changes that close a ticket with
   // the owner's token, which the sandbox hides, and open the worker's own
@@ -168,6 +168,7 @@ export const WORKER_DENY: readonly string[] = [
   "klyro track add *",
   "klyro track remove *",
   "klyro track set *",
+  "klyro track name *",
   "klyro config *",
   "klyro away *",
   "klyro remote *",

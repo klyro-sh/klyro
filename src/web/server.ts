@@ -14,7 +14,7 @@ import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { RegistryError } from "../tracks/registry.js";
-import { TicketRefError } from "../refs.js";
+import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
@@ -44,9 +44,10 @@ import type {
   ticketIssueBody,
   ticketStatusBody,
   trackIssueBody,
+  trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import { actionCommand } from "./shared-actions.js";
+import { actionCommand, type ActionResult } from "./shared-actions.js";
 import type { AdminService } from "./admin.js";
 import type {
   adminActionBody,
@@ -405,6 +406,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const handlers: Handlers = {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
+    getTrackNames: async () => deps.views.trackNames(),
     getSettings: async () => deps.views.settings(),
     getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: updates !== undefined ? async () => updates.view() : none,
@@ -474,6 +476,13 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
           ? await deps.settings.setConfig(change.key, change.value, mode.by)
           : await deps.settings.setSwitch(change.track, change.name, change.value, mode.by);
       return { command: result.command, settings: await deps.views.settings() };
+    },
+    // Here, not in PortalActions, which does not know where a change comes from (mode.by). Unsigned, as adding and removing a track are.
+    postTrackName: async ({ body }): Promise<ActionResult> => {
+      const input = body as z.infer<typeof trackNameBody>;
+      const { name, command } = await deps.settings.setTrackName(input.issue, input.name, mode.by);
+      const track = formatTicketRef(parseTicketRef(input.issue));
+      return { command, text: name !== undefined ? `${track} is now named "${name}".` : `${track} takes its name from its issue title again.` };
     },
     getRoles: roles !== undefined ? async () => roles.view() : none,
     postRoleSet:

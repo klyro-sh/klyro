@@ -9,6 +9,8 @@ export async function runAction(request: ActionRequest, remote = false): Promise
       return api("/api/tracks/add", { issue: request.issue });
     case "track-remove":
       return api("/api/tracks/remove", { issue: request.issue });
+    case "track-name":
+      return api("/api/tracks/name", { issue: request.issue, name: request.name });
     case "session-start":
       return api("/api/sessions/start", { role: request.role, issue: request.issue, ...(request.track !== undefined ? { track: request.track } : {}) });
     case "ticket-claim":

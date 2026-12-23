@@ -87,6 +87,36 @@
         }
       }
     },
+    "/tracks/names": {
+      "get": {
+        "operationId": "getTrackNames",
+        "summary": "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub",
+        "description": "Served over Tailscale.",
+        "x-klyro-remote": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TrackNamesView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/settings": {
       "get": {
         "operationId": "getSettings",
@@ -1187,6 +1217,46 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/TrackIssueRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActionResult"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/tracks/name": {
+      "post": {
+        "operationId": "postTrackName",
+        "summary": "Set a track's short name; an empty one goes back to the name from its issue title (`klyro track name`)",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TrackNameRequest"
               }
             }
           }
@@ -7051,6 +7121,58 @@
         },
         "required": [
           "issue"
+        ],
+        "additionalProperties": false
+      },
+      "TrackNameRequest": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 1000
+          }
+        },
+        "required": [
+          "issue",
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "TrackNamesView": {
+        "type": "object",
+        "properties": {
+          "names": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "ref": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "set": {
+                  "type": "boolean",
+                  "description": "Whether the owner set the name"
+                }
+              },
+              "required": [
+                "ref",
+                "name",
+                "set"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "names"
         ],
         "additionalProperties": false
       },

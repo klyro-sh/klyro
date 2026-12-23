@@ -24,6 +24,8 @@ export const actionResultSchema = z
   .meta({ id: "ActionResult" });
 
 export const trackIssueBody = z.strictObject({ issue }).meta({ id: "TrackIssueRequest" });
+/** `name` is only bounded here: `checkTrackName` (src/tracks/name.ts) has the rule and says why it refuses one. */
+export const trackNameBody = z.strictObject({ issue, name: z.string().max(1000) }).meta({ id: "TrackNameRequest" });
 /** `track`, for a worker only, as in the CLI: the track its ticket belongs to, so its questions reach that track's manager. */
 export const sessionStartBody = z
   .strictObject({ role: z.enum(["manager", "worker"]), issue, track: issue.optional() })

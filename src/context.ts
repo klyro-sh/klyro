@@ -248,6 +248,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   let github: Promise<GitHubClient> | undefined;
   return new WebViews({
     registry: trackRegistry(deps.paths),
+    cache: createReadCache(deps.paths.cacheDir, deps.clock ?? systemClock),
     tracks: () => {
       tracks ??= signIn(deps).then((client) => trackServiceFor(deps, client));
       // A failed sign-in is tried again on the next view.

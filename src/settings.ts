@@ -8,11 +8,12 @@ import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import { configRuntimeOf, helperAgentModels, sessionRoleRuntime } from "./runtimes/catalog.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
+import { actionCommand } from "./web/shared-actions.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
-  readonly registry: Pick<TrackRegistry, "setSwitch">;
+  readonly registry: Pick<TrackRegistry, "setSwitch" | "setName">;
   /** One JSON line per change: when, from where, and the command. */
   readonly logFile: string;
   readonly clock: Clock;
@@ -53,6 +54,15 @@ export class SettingsService {
     const command = changeCommand({ kind: "switch", track: formatTicketRef(ref), name: name as never, value });
     await this.log(by, command);
     return { switches, command };
+  }
+
+  /** Sets a track's short name; "" goes back to the derived one. The name and the command are as stored, not as typed. */
+  async setTrackName(track: string, name: string, by: ChangeSource): Promise<{ name: string | undefined; command: string }> {
+    const ref = parseTicketRef(track);
+    const stored = await this.deps.registry.setName(ref, name);
+    const command = actionCommand({ kind: "track-name", issue: formatTicketRef(ref), name: stored ?? "" });
+    await this.log(by, command);
+    return { name: stored, command };
   }
 
   /**

@@ -287,6 +287,27 @@ describe("remote.full off", () => {
   });
 });
 
+describe("track names over Tailscale", () => {
+  const rename = { issue: "o/r#1", name: "Portal" };
+
+  it("are read, and not set, with remote.full off", async () => {
+    const r = await serve();
+    const refused = await r.call("/api/v1/tracks/name", { body: rename });
+    expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    const names = await r.call("/api/v1/tracks/names");
+    expect([names.status, names.json()]).toEqual([200, { names: [{ ref: "o/r#1", name: "o/r#1", set: false }] }]);
+    expect(await r.logged()).toEqual([]);
+  });
+
+  it("are set with remote.full on, logged as remote", async () => {
+    const r = await serve({ full: true });
+    const set = await r.call("/api/v1/tracks/name", { body: rename });
+    expect([set.status, set.json().command]).toEqual([200, "klyro track name o/r#1 Portal"]);
+    expect((await r.call("/api/v1/tracks/names")).json()).toEqual({ names: [{ ref: "o/r#1", name: "Portal", set: true }] });
+    expect(await r.logged()).toEqual([{ by: "remote", command: "klyro track name o/r#1 Portal" }]);
+  });
+});
+
 describe("an assertion that cannot be read, over Tailscale", () => {
   it.each([false, true])("is refused as a wrong signature is, and changes, starts, answers and registers nothing (remote.full %s)", async (full) => {
     const r = await serve({ full });

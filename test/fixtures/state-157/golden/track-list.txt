@@ -16,7 +16,9 @@
       "autoMerge": "track",
       "holdNewDependencies": "default",
       "requireSignature": "default"
-    }
+    },
+    "name": "o/r#1",
+    "nameSet": false
   },
   {
     "ref": "Zed/App#1",
@@ -35,7 +37,9 @@
       "autoMerge": "default",
       "holdNewDependencies": "default",
       "requireSignature": "default"
-    }
+    },
+    "name": "Zed/App#1",
+    "nameSet": false
   },
   {
     "ref": "acme/Lib#1",
@@ -54,6 +58,8 @@
       "autoMerge": "default",
       "holdNewDependencies": "default",
       "requireSignature": "default"
-    }
+    },
+    "name": "acme/Lib#1",
+    "nameSet": false
   }
 ]

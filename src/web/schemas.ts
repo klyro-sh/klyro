@@ -15,6 +15,7 @@ import {
   type SessionsResponse,
   type SettingsView,
   type ShippedView,
+  type TrackNamesView,
   SWITCHES,
   TICKET_STATUSES,
   type UpdatesView,
@@ -125,6 +126,10 @@ export const shippedSchema = z
     unread: z.array(z.string()).optional(),
   })
   .meta({ id: "ShippedView" });
+
+export const trackNamesSchema = z
+  .strictObject({ names: z.array(z.strictObject({ ref: z.string(), name: z.string(), set: z.boolean().describe("Whether the owner set the name") })) })
+  .meta({ id: "TrackNamesView" });
 
 const switches = z
   .strictObject({
@@ -462,6 +467,7 @@ export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({
 export type SchemaChecks = [
   Assert<Matches<z.infer<typeof nowSchema>, NowView>>,
   Assert<Matches<z.infer<typeof shippedSchema>, ShippedView>>,
+  Assert<Matches<z.infer<typeof trackNamesSchema>, TrackNamesView>>,
   Assert<Matches<z.infer<typeof settingsSchema>, SettingsView>>,
   Assert<Matches<z.infer<typeof updatesSchema>, UpdatesView>>,
   Assert<Matches<z.infer<typeof sessionsSchema>, SessionsResponse>>,

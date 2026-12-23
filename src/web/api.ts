@@ -29,6 +29,7 @@ import {
   settingsHelpSchema,
   settingsSchema,
   shippedSchema,
+  trackNamesSchema,
   signChallengeBody,
   signedInSchema,
   signedOutSchema,
@@ -55,6 +56,7 @@ import {
   ticketIssueBody,
   ticketStatusBody,
   trackIssueBody,
+  trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
 import {
@@ -131,6 +133,7 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
+  { id: "getTrackNames", method: "GET", path: "/tracks/names", summary: "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub", response: trackNamesSchema, remote: "read" },
   { id: "getSettings", method: "GET", path: "/settings", summary: "Settings, track switches and the recent changes", response: settingsSchema, remote: "read" },
   { id: "getSettingsHelp", method: "GET", path: "/settings/help", summary: "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect", response: settingsHelpSchema, remote: "read" },
   { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read" },
@@ -163,6 +166,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   // The owner's actions: each runs what its `klyro` command runs and answers with that command.
   { id: "postTrackAdd", method: "POST", path: "/tracks/add", summary: "Run a parent issue as a track (`klyro track add`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTrackRemove", method: "POST", path: "/tracks/remove", summary: "Stop running a track here (`klyro track remove`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postTrackName", method: "POST", path: "/tracks/name", summary: "Set a track's short name; an empty one goes back to the name from its issue title (`klyro track name`)", body: trackNameBody, response: actionResultSchema, remote: "local-only" },
   { id: "postSessionStart", method: "POST", path: "/sessions/start", summary: "Start a track's manager or a ticket's worker (`klyro session start`)", body: sessionStartBody, response: actionResultSchema, remote: "local-only" },
   { id: "postSessionStop", method: "POST", path: "/sessions/stop", summary: "End a session (`klyro session stop`)", body: sessionStopBody, response: actionResultSchema, remote: "local-only" },
   { id: "postSessionSend", method: "POST", path: "/sessions/send", summary: "Type a message into a session (`klyro session send`)", body: sessionSendBody, response: actionResultSchema, remote: "local-only" },

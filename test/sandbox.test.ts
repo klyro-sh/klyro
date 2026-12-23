@@ -231,6 +231,7 @@ describe("buildSessionSettings", () => {
       "Bash(gh api *--hostname*)",
       "Bash(gh * --hostname*)",
       "Bash(klyro track set *)",
+      "Bash(klyro track name *)",
       "Bash(klyro away *)",
       "Bash(klyro remote *)",
       "Bash(klyro install*)",
@@ -331,6 +332,8 @@ describe("buildSessionSettings", () => {
     for (const other of ["klyro change edit", "klyro change ready", "klyro change rerun", "klyro change comment"].flatMap((c) => [c, `${c} o/r#10`]).concat("klyro change")) expect(outside(other), other).toBe(false);
     // The matcher does match what is denied.
     expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
+    expect(denied("klyro track name o/r#1 x")).toBe(true);
+    expect(denied("klyro track list")).toBe(false);
   });
 
   it("gives a manager or the triage the deny rules and their role settings, without a sandbox", () => {

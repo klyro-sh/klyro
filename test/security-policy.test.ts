@@ -44,6 +44,9 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["klyro change list *", "klyro change open *"],
 ];
 
+/** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
+const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [["Bash(klyro track set *)", "Bash(klyro track name *)"]];
+
 const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
 const host = (ok: boolean) => ({ configDir, support: async () => ({ ok, detail: ok ? "ok" : "no sandbox here" }) });
@@ -53,18 +56,23 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
-/** The fixture with ADDED_EXCLUDED put in, each after an entry the fixture must hold once; settings with no sandbox block hold none of them. */
-function withAdded(fixture: string): string {
-  if (!fixture.includes('"excludedCommands"')) return fixture;
-  return ADDED_EXCLUDED.reduce((text, [after, added]) => {
+/** `fixture` with each addition put in after an entry it must hold once. */
+function insert(fixture: string, additions: ReadonlyArray<readonly [after: string, added: string]>): string {
+  return additions.reduce((text, [after, added]) => {
     const line = `      "${after}",\n`;
     const parts = text.split(line);
-    expect(parts, `"${after}" in excludedCommands`).toHaveLength(2);
+    expect(parts, `"${after}" in the fixture`).toHaveLength(2);
     return parts.join(`${line}      "${added}",\n`);
   }, fixture);
 }
 
-/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus ADDED_EXCLUDED. */
+/** The fixture with ADDED_DENY put in where it holds a worker's deny rules, and ADDED_EXCLUDED where it has a sandbox block. */
+function withAdded(fixture: string): string {
+  const denied = fixture.includes('"Bash(klyro ') ? insert(fixture, ADDED_DENY) : fixture;
+  return denied.includes('"excludedCommands"') ? insert(denied, ADDED_EXCLUDED) : denied;
+}
+
+/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus the additions. */
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
   // The fixture is the base commit's own output: its hash is the literal.
   expect(sha256(expected(name)), `${name} fixture`).toBe(BASE_COMMIT_SHA256[name]);

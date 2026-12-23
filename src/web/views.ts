@@ -18,9 +18,11 @@ import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
+import type { ReadCache } from "../tracker/tracker.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
+import { namedTracks } from "../tracks/names.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
@@ -38,6 +40,7 @@ import {
   type TicketCard,
   type TicketStatusName,
   type TrackBoard,
+  type TrackNamesView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
 } from "./shared.js";
@@ -55,6 +58,8 @@ export type RaisedItem = Escalation & { readonly forManager?: boolean };
 
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
+  /** The kept track reads, whose titles name the tracks the owner did not; absent, no title is known. */
+  readonly cache?: Pick<ReadCache, "peek">;
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
   readonly sessions: () => Promise<Pick<SessionService, "list">>;
@@ -248,6 +253,12 @@ export class WebViews {
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
     };
+  }
+
+  /** Each registered track's name, the one `klyro track list` prints. It calls no GitHub. */
+  async trackNames(): Promise<TrackNamesView> {
+    const tracks = await namedTracks(this.deps.registry, this.deps.cache ?? { peek: async () => undefined });
+    return { names: tracks.map(({ entry, name, set }) => ({ ref: formatTicketRef(entry.ref), name, set })) };
   }
 
   /** Tickets the clerk merged in the last seven days, newest day first, in the owner's time zone. */
