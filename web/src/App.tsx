@@ -5,7 +5,7 @@ import { movedPage } from "../../src/web/pages";
 import type { DecisionsResponse } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
 import { api } from "./api";
-import { type Away, useAway } from "./away";
+import { type Away, AwayProvider, useAway } from "./away";
 import { ErrorState, LoadingState } from "./components";
 import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
 import { liveState, onLiveState } from "./live";
@@ -35,7 +35,7 @@ export const VIEWS = [
 /** The page an address with no view of its own opens, and the logo's link. */
 const HOME = "/inbox";
 
-/** What the Tailscale page's header links to with `remote.full` off: only the inbox, the session list and MORE are served. */
+/** What the Tailscale page's header links to with `remote.full` off. MORE is served there too, with no link in the header. */
 export const REMOTE_VIEWS = [
   { path: "/inbox", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
@@ -204,31 +204,33 @@ function Page({ remote }: { remote: boolean }) {
 
   return (
     <ActionHost remote={remote} full={full}>
-      <div className="shell">
-        <header className="top">
-          {brand}
-          <nav aria-label="Views">
-            {views.map((v) => (
-              <a key={v.path} href={v.path} aria-current={v.path === path ? "page" : undefined} onClick={(e) => go(e, v.path)}>
-                {v.label}
-              </a>
-            ))}
-          </nav>
-          <AwayChip />
-          <LiveIndicator />
-        </header>
-        <main>
-          {known && path === "/board" && <Now />}
-          {known && path === "/inbox" && <Decisions />}
-          {known && path === "/shipped" && <Shipped />}
-          {known && path === "/settings" && <Settings />}
-          {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
-          {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
-          {known && path === "/memory" && <Memory />}
-          {known && path === "/design" && <Design />}
-          {known && path === "/more" && <More go={go} />}
-        </main>
-      </div>
+      <AwayProvider>
+        <div className="shell">
+          <header className="top">
+            {brand}
+            <nav aria-label="Views">
+              {views.map((v) => (
+                <a key={v.path} href={v.path} aria-current={v.path === path ? "page" : undefined} onClick={(e) => go(e, v.path)}>
+                  {v.label}
+                </a>
+              ))}
+            </nav>
+            <AwayChip />
+            <LiveIndicator />
+          </header>
+          <main>
+            {known && path === "/board" && <Now />}
+            {known && path === "/inbox" && <Decisions />}
+            {known && path === "/shipped" && <Shipped />}
+            {known && path === "/settings" && <Settings />}
+            {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
+            {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
+            {known && path === "/memory" && <Memory />}
+            {known && path === "/design" && <Design />}
+            {known && path === "/more" && <More go={go} />}
+          </main>
+        </div>
+      </AwayProvider>
     </ActionHost>
   );
 }

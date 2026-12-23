@@ -1,3 +1,4 @@
+import { createContext, type ReactNode, useContext } from "react";
 import type { AwayView } from "../../src/web/shared-actions";
 import { useActions } from "./action-dialog";
 import { api } from "./api";
@@ -15,8 +16,19 @@ export interface Away {
   readonly press: () => void;
 }
 
+const AwayContext = createContext<Away | undefined>(undefined);
+
 /** Away mode for the header's chip and the More page; undefined until the server answers, and for a server without the away routes. */
 export function useAway(): Away | undefined {
+  return useContext(AwayContext);
+}
+
+/** Reads away mode once for everything on the page that shows it. It goes inside the ActionHost, whose dialog asks. */
+export function AwayProvider({ children }: { children: ReactNode }) {
+  return <AwayContext.Provider value={usePolledAway()}>{children}</AwayContext.Provider>;
+}
+
+function usePolledAway(): Away | undefined {
   const { ask } = useActions();
   // Away mode also turns on by the clock, which no stream event reports: keep polling.
   const { data: view } = usePoll(() => api<AwayView>("/api/away"), 60_000, { on: ["away", "config"], always: true });

@@ -174,6 +174,8 @@ describe("away mode on /more", () => {
     await show();
     expect(main().getByText(line)).toBeTruthy();
     expect(main().getByText(hours)).toBeTruthy();
+    // The header's chip and this line share one read.
+    expect(loads("/api/away")).toBe(1);
     await act(async () => fireEvent.click(main().getByRole("button", { name: label })));
     const dialog = screen.getByRole("dialog", { name: title });
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: label })));
