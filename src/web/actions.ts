@@ -190,7 +190,7 @@ export function ticketPriority(deps: ContextDeps, views: { dropBoard(track: Tick
     const issue = formatTicketRef(ref);
     return {
       command: actionCommand({ kind: "ticket-priority", issue, on }),
-      text: priorityText(issue, on, { ...result, openBlockers: result.openBlockers.map(formatTicketRef) }),
+      text: priorityText(ref, on, result),
     };
   };
 }

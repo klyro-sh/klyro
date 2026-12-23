@@ -337,7 +337,7 @@ describe("a ticket's priority on the Now page", () => {
     expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: false });
   });
 
-  it("works on a board headed by the track's short name, before and after a rename", async () => {
+  it("works on a board headed by the track's short name, after a rename", async () => {
     at("/board");
     let name = "Portal";
     routes["GET /api/now"] = board({ new: [card(2)] });

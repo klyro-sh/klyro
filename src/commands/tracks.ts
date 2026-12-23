@@ -191,7 +191,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const ref = parseTicketRef(issue);
       if (value !== "on" && value !== "off") throw new InvalidRequest(`"${value}" is not a priority; use on or off`);
       const result = await (await service()).setPriority(ref, value === "on");
-      print(priorityText(formatTicketRef(ref), value === "on", { ...result, openBlockers: result.openBlockers.map(formatTicketRef) }));
+      print(priorityText(ref, value === "on", result));
     });
 
   ticket
