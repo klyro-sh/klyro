@@ -186,7 +186,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   return {
     port,
     url: `http://localhost:${port}/inbox`,
-    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local, oauth: authorization }, remote),
+    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
       return deps.admin.config(false);
@@ -238,6 +238,9 @@ async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | 
 
 export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
+}
+
+interface LocalHandling extends Handling {
   /** This page's OAuth endpoints and routes. One for the server's life: it holds the codes. */
   readonly oauth: AuthorizationServer;
 }
@@ -260,7 +263,7 @@ function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): 
   };
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHandling): Promise<void> {
   const { port } = deps;
   // A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host: refused.
   const host = (req.headers.host ?? "").toLowerCase();
@@ -288,7 +291,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
   if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
   try {
-    return await dispatch(req, res, url, localHandlers(deps, localMode(deps)));
+    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.oauth.handlers() });
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
@@ -596,7 +599,6 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
     ...signInHandlers(deps, page),
-    ...deps.oauth.handlers(),
     postPasskeyOptions: async ({ req, body }) => {
       const { code } = body as z.infer<typeof passkeyOptionsBody>;
       if (!(await signInNeeded(deps))) {

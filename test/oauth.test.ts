@@ -314,13 +314,25 @@ describe("registration", () => {
 });
 
 describe("reading an authorization request", () => {
-  it("matches a redirect URI only exactly, on loopback too", async () => {
+  it("matches a redirect URI only exactly, but for the port on a loopback host", async () => {
     const w = await world();
     const registered = "http://localhost:4567/a%2Fb?x=1";
     const id = await w.client({ redirect_uris: [registered] });
     expect((await w.page("request", { query: w.query(id, { redirect_uri: registered }) })).body).toMatchObject({ redirectUri: registered, redirectHost: "localhost:4567", loopback: true });
+    for (const [uri, host] of [["http://localhost:4568/a%2Fb?x=1", "localhost:4568"], ["http://localhost/a%2Fb?x=1", "localhost"]]) {
+      expect((await w.page("request", { query: w.query(id, { redirect_uri: uri }) })).body, uri).toMatchObject({ redirectUri: uri, redirectHost: host, client: { redirectUris: [registered] } });
+    }
+    for (const host of ["127.0.0.1", "[::1]"]) {
+      const other = await w.client({ redirect_uris: [`http://${host}/cb`] });
+      expect((await w.page("request", { query: w.query(other, { redirect_uri: `http://${host}:4568/cb` }) })).status, host).toBe(200);
+      expect((await w.page("request", { query: w.query(other, { redirect_uri: "http://localhost:4568/cb" }) })).status, host).toBe(400);
+    }
+    const web = await w.client({ redirect_uris: ["https://app.example/cb", "https://localhost:4567/cb"] });
+    for (const uri of ["https://app.example:8443/cb", "https://app.example:443/cb", "https://localhost:4568/cb", "https://localhost/cb", "http://localhost:4567/cb"]) {
+      expect((await w.page("request", { query: w.query(web, { redirect_uri: uri }) })).status, uri).toBe(400);
+    }
     for (const uri of [
-      "http://localhost:4568/a%2Fb?x=1", "http://localhost/a%2Fb?x=1", "http://localhost:04567/a%2Fb?x=1", "http://localhost:4567/a%2fb?x=1", "http://localhost:4567/a/b?x=1", "http://localhost:4567/%61%2Fb?x=1", "http://localhost:4567/a%2Fb", "http://localhost:4567/a%2Fb?x=2",
+      "http://localhost:4568/a%2Fb", "http://localhost:4568/other?x=1", "http://localhost:99999/a%2Fb?x=1", "http://localhost:4567/a%2fb?x=1", "http://localhost:4567/a/b?x=1", "http://localhost:4567/%61%2Fb?x=1", "http://localhost:4567/a%2Fb", "http://localhost:4567/a%2Fb?x=2",
       "http://127.0.0.1:4567/a%2Fb?x=1", "https://localhost:4567/a%2Fb?x=1", "http://localhost:4567@evil.example/a%2Fb?x=1", "http://localhost:4567/c/../a%2Fb?x=1", `${registered}#x`, `http://localhost:${w.server.port}/a%2Fb?x=1`, undefined,
     ]) {
       const answer = await w.page("request", { query: w.query(id, { redirect_uri: uri }) });
@@ -385,6 +397,7 @@ describe("approval", () => {
       ["the same one again", used],
       ["other scopes", await w.assertion(w.query(id, { scope: "read" }))],
       ["another redirect URI", await w.assertion(w.query(id, { redirect_uri: other }))],
+      ["another loopback port", await w.assertion(w.query(id, { redirect_uri: "http://127.0.0.1:4568/callback" }))],
       ["another challenge", await w.assertion(w.query(id, { code_challenge: s256("other") }))],
       ["another state", await w.assertion(w.query(id, { state: "other" }))],
       ["a sign-in", signIn],
@@ -486,6 +499,17 @@ describe("approval", () => {
 });
 
 describe("a code", () => {
+  it("goes to the request's own loopback port, and is exchanged only for that address", async () => {
+    const w = await world();
+    const id = await w.client();
+    const asked = CALLBACK.replace("4567", "4568");
+    const query = w.query(id, { redirect_uri: asked });
+    const answer = await w.page("answer", { query, approve: true, assertion: await w.assertion(query) });
+    expect((answer.body.redirect as string).startsWith(`${asked}?code=`)).toBe(true);
+    expect((await w.exchange(id, w.codeIn(answer))).body.error).toBe("invalid_grant");
+    expect((await w.exchange(id, await w.again(query), { redirect_uri: asked })).status).toBe(200);
+  });
+
   it("counts once, for its client, verifier, redirect URI and resource, for 60 seconds, and not after a restart", async () => {
     const w = await world();
     const id = await w.client();

@@ -406,9 +406,16 @@ export function loggedAddress(url: string | undefined): string {
   return (url ?? "?").split("?", 1)[0] || "?";
 }
 
-/** Whether a request may go to `asked` when the client registered `registered`: exactly the same text, the port included. */
+/**
+ * Whether a request may go to `asked` when the client registered `registered`:
+ * the same text, but for the port of an `http` address on a loopback host,
+ * which a client picks anew for each sign-in (RFC 8252, 7.3). Both have passed
+ * `redirectUriProblem`, so the host is spelt as here and what follows it is a
+ * port, a path or a query.
+ */
 function sameRedirectUri(registered: string, asked: string): boolean {
-  return registered === asked;
+  const portless = (uri: string) => uri.replace(/^(http:\/\/(?:localhost|127\.0\.0\.1|\[::1\])):\d+(?=[/?]|$)/i, "$1");
+  return portless(registered) === portless(asked);
 }
 
 /** Why a client may not register this redirect URI on the page at `origin`, or undefined. The text is judged as written, before a parser tidies it. */
