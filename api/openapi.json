@@ -97,8 +97,8 @@
           {
             "name": "pr",
             "in": "query",
-            "required": false,
-            "description": "The merged PR as owner/repo#number; required",
+            "required": true,
+            "description": "The merged PR as owner/repo#number",
             "schema": {
               "type": "string"
             }

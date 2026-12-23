@@ -118,6 +118,8 @@ export interface ApiRoute {
   readonly summary: string;
   readonly body?: z.ZodType;
   readonly query?: Readonly<Record<string, string>>;
+  /** The names in `query` a request must give; the handler refuses one without them. */
+  readonly requiredQuery?: readonly string[];
   /** The JSON answer, "event-stream" for server-sent events, or "websocket" for a WebSocket upgrade. */
   readonly response: z.ZodType | "event-stream" | "websocket";
   readonly status?: 200 | 202;
@@ -132,7 +134,7 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
-  { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number; required" }, response: shippedDetailsSchema, remote: "read" },
+  { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number" }, requiredQuery: ["pr"], response: shippedDetailsSchema, remote: "read" },
   { id: "getSettings", method: "GET", path: "/settings", summary: "Settings, track switches and the recent changes", response: settingsSchema, remote: "read" },
   { id: "getSettingsHelp", method: "GET", path: "/settings/help", summary: "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect", response: settingsHelpSchema, remote: "read" },
   { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read" },
@@ -342,7 +344,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
   for (const route of routes) {
     const parameters = [
       ...[...route.path.matchAll(/\{([a-z]+)\}/g)].map((m) => ({ name: m[1], in: "path", required: true, schema: { type: "string", pattern: PARAM.source } })),
-      ...Object.entries(route.query ?? {}).map(([name, description]) => ({ name, in: "query", required: false, description, schema: { type: "string" } })),
+      ...Object.entries(route.query ?? {}).map(([name, description]) => ({ name, in: "query", required: route.requiredQuery?.includes(name) === true, description, schema: { type: "string" } })),
       ...(route.response === "websocket"
         ? [
             { name: "Upgrade", in: "header", required: true, schema: { type: "string", enum: ["websocket"] } },

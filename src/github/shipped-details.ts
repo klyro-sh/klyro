@@ -280,9 +280,7 @@ export class ShippedReader {
       const read = await this.search(pullKey, keptPullSchema, run);
       limited = read.limited;
       if (read.value !== undefined) pull = read.value;
-      // Kept under its own key, since it changes and the pull request does not.
-      const taken = issue;
-      if (issueKey !== undefined && issueComplete && !limited && taken !== undefined) await this.deps.cache.search(issueKey, async () => taken).catch(() => undefined);
+      if (issueKey !== undefined && issueComplete && !limited && issue !== undefined) await this.keepIssue(issueKey, issue);
     } else if (due !== undefined && issueKey !== undefined) {
       const run = async (): Promise<KeptIssue> => {
         const { data, errors } = await ask(await this.deps.client(), ISSUE_QUERY, issueVariables(due));
@@ -322,6 +320,17 @@ export class ShippedReader {
     } catch (error) {
       return { limited: error instanceof RateLimitedError };
     }
+  }
+
+  /**
+   * Keeps an issue that came with the pull request under its own key, since it
+   * changes and the pull request does not. The read cache keeps only what a
+   * `search` returns, so this one answers with the value at hand and calls no
+   * one. The cache itself warns when it cannot write; the answer does not
+   * depend on it, and the next request then reads the issue again.
+   */
+  private async keepIssue(key: string, issue: KeptIssue): Promise<void> {
+    await this.deps.cache.search(key, async () => issue).catch(() => undefined);
   }
 
   private current(issue: KeptIssue): boolean {
