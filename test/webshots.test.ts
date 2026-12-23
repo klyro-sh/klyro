@@ -259,6 +259,8 @@ describe("shot names and where shots run", () => {
     expect(shots.expectedShots(["/board"])).toEqual(["board-dark-1280", "board-dark-360", "board-dark-768", "board-light-1280", "board-light-360", "board-light-768"]);
     expect(shots.SHOT_PATHS).toEqual(["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/signin"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
+    // A name is a file name: a view with a query that shotName does not turn into dashes fails here.
+    for (const name of all) expect(name).toMatch(/^[a-z0-9-]+$/);
     expect(all).toHaveLength(66);
     expect(all).toContain("design-dark-1280");
     expect(all).toContain("settings-light-360");
