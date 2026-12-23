@@ -502,10 +502,12 @@ export async function workerPush(deps: WorkerGitDeps, options: { forceWithLease?
 /**
  * Refuses a push of commits, new to origin, that add a file `klyro worker
  * artifact` saved or one unpacked from it. Every new commit is read, not only
- * the last: a file a later commit deletes would still be pushed.
+ * the last: a file a later commit deletes would still be pushed. `-c` lists
+ * what a merge commit adds itself, not what came in from a parent, and
+ * `--full-history` keeps a merged side branch that added and deleted one.
  */
 async function refuseSavedArtifacts(git: (args: readonly string[]) => Promise<string>, branch: string): Promise<void> {
-  const added = await git(["log", "-z", "--format=", "--name-only", "--no-renames", "--diff-filter=A", `refs/heads/${branch}`, "--not", "--remotes=origin", "--", ":(top)artifact-*"]);
+  const added = await git(["log", "-z", "--format=", "--name-only", "--no-renames", "--full-history", "-c", "--diff-filter=A", `refs/heads/${branch}`, "--not", "--remotes=origin", "--", ":(top)artifact-*"]);
   const saved = [...new Set(added.split(/[\0\n]/).map(savedArtifactIn).filter((name) => name !== undefined))];
   if (saved.length === 0) return;
   throw new Refusal(`nothing was pushed: a commit on ${branch} adds ${saved.join(", ")}, which klyro worker artifact saved; take it out of every commit that is not pushed yet, delete it, then push again`);

@@ -554,5 +554,33 @@ describe("klyro worker push and a saved artifact", () => {
     await commit("c.txt");
     expect(await push()).toContain("Pushed klyro/2");
     expect(pushes).toBe(2);
+
+    // Origin's main gains such a name too: merging it in is no saved artifact.
+    await writeFile(join(repoDir, "artifact-5.zip"), "x");
+    await git(repoDir, "add", "-A");
+    await git(repoDir, "commit", "-q", "-m", "main");
+    await git(repoDir, "update-ref", "refs/remotes/origin/main", "main");
+    await git(wt, "merge", "-q", "--no-ff", "-m", "m", "main");
+    expect(await push()).toContain("Pushed klyro/2");
+    expect(pushes).toBe(3);
+
+    // One a merged side branch added and deleted again.
+    await git(wt, "checkout", "-q", "-b", "side");
+    await commit("artifact-7.zip");
+    await git(wt, "rm", "-q", "artifact-7.zip");
+    await git(wt, "commit", "-q", "-m", "c");
+    await git(wt, "checkout", "-q", "klyro/2");
+    await commit("d.txt");
+    await git(wt, "merge", "-q", "--no-ff", "-m", "m", "side");
+    await expect(push()).rejects.toThrow(/adds artifact-7\.zip, which/);
+    await git(wt, "reset", "-q", "--hard", "HEAD~1");
+
+    // One the merge commit itself adds.
+    await git(repoDir, "commit", "-q", "--allow-empty", "-m", "main");
+    await git(repoDir, "update-ref", "refs/remotes/origin/main", "main");
+    await git(wt, "merge", "-q", "--no-ff", "--no-commit", "main");
+    await commit("artifact-8.zip");
+    await expect(push()).rejects.toThrow(/adds artifact-8\.zip, which/);
+    expect(pushes).toBe(3);
   });
 });
