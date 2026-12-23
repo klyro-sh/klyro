@@ -2018,6 +2018,19 @@ describe("Needs you: what each item is called", () => {
     expect(now.tracks).toHaveLength(1);
   });
 
+  it("checks no signature of an answer that never needs one, which is settled as it is", async () => {
+    const w = await world();
+    const checked: string[] = [];
+    for (const id of ["plain", "risky"]) await w.store.post(sampleDecision({ id, ...(id === "risky" ? { askFirst: "production" } : {}) }));
+    for (const id of ["plain", "risky"]) await w.store.answer(id, { chosen: "disk", ...signed });
+    w.setSettledBy((d) => {
+      checked.push(d.posted.id);
+      return false;
+    });
+    expect((await w.views.now()).needsYou.filter((n) => n.kind === "decision").map((n) => n.id)).toEqual(["risky"]);
+    expect(checked).toEqual(["risky"]);
+  });
+
   it("names the sign-in item once for every session, since the first of them stopped", async () => {
     const w = await world();
     const activity = (since: number) => ({ state: "stalled" as const, since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" as const } });
@@ -2425,6 +2438,15 @@ describe("GET /now/waiting: the count", () => {
     // The older read ended last and replaced nothing.
     expect(await w.count()).toBe(fresh);
     expect(w.reads()).toBe(started + 1);
+  });
+
+  it("starts a new read after one that ended with something not an Error", async () => {
+    const w = await countWorld();
+    w.setNext(() => Promise.reject(null));
+    await expect(w.count()).rejects.toThrow();
+    w.setNext(() => broken(3));
+    await w.count();
+    expect(w.reads()).toBe(2);
   });
 
   it("does not keep the read a drop let go of, when it ends before the next count", async () => {

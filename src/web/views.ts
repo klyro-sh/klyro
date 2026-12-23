@@ -5,7 +5,7 @@ import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
-import { optionLabel, type Decision } from "../decisions/model.js";
+import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
 import { NeedNames, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
@@ -176,9 +176,10 @@ export class WebViews {
     const holds = holdsRead.map;
     // Read after the boards, so a track read just now gives its name too.
     const names = new NeedNames(await namedTracks({ list: async () => entries }, this.deps.cache ?? { peek: async () => undefined }), boards);
-    // The answers whose asker may act on them. A check that fails settles nothing: that decision still waits.
+    // The answers whose asker may act on them. One that needs no signature under any switch is settled as it is, so this
+    // reads no key for it. A check that fails settles nothing: that decision still waits.
     const unacted = decisions.filter((d) => d.status === "answered" && d.acted === undefined);
-    const checked = await Promise.all(unacted.map(async (d) => this.deps.settled(d).catch(() => false)));
+    const checked = await Promise.all(unacted.map(async (d) => !needsSignature(d, true) || this.deps.settled(d).catch(() => false)));
     const answered = new Set(unacted.filter((_, i) => checked[i] === true).map((d) => d.posted.id));
     // Those that wait for the owner, as the Decisions page groups them: an answer without the signature it needs leaves one open.
     const waitingDecisions = decisions.filter((d) => d.status !== "withdrawn" && d.acted === undefined && !answered.has(d.posted.id));
@@ -469,15 +470,16 @@ export class WebViews {
     if (inFlight !== undefined) return { ...(await inFlight), ...switches };
     const read = this.readBoard(entry, key);
     this.reading.set(key, read);
-    const board = await read;
-    if (this.reading.get(key) === read) {
-      this.reading.delete(key);
-      this.boards.set(key, { at: now, value: board });
+    try {
+      const board = await read;
+      if (this.reading.get(key) === read) this.boards.set(key, { at: now, value: board });
+      return board;
+    } finally {
+      if (this.reading.get(key) === read) this.reading.delete(key);
     }
-    return board;
   }
 
-  /** Reads a track from its tracker; it never throws. */
+  /** Reads a track from its tracker; a failed read gives the last good copy, or an empty board, with the error. */
   private async readBoard(entry: TrackEntry, key: string): Promise<TrackBoard> {
     try {
       return toBoard(entry, await (await this.deps.tracks()).read(entry.ref));

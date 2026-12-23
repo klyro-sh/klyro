@@ -5317,15 +5317,15 @@
             }
           },
           "id": {
-            "description": "Unique within one answer, and the same in the next while the thing stands; always sent",
+            "description": "Unique within one answer, and the same in the next while the thing stands",
             "type": "string"
           },
           "label": {
-            "description": "The kind in words; always sent",
+            "description": "The kind in words",
             "type": "string"
           },
           "title": {
-            "description": "One plain sentence; always sent",
+            "description": "One plain sentence",
             "type": "string"
           },
           "track": {
