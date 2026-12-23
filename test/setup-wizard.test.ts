@@ -92,7 +92,7 @@ function harness(script: Script = {}) {
     },
     klyro: async (args) => {
       if (args[0] === "config" && args[1] === "set") configSet.push(`${args[2]}=${args[3]}`);
-      if (args[0] === "inbox" && args[1] === "url") return captured(0, "http://localhost:6767/decisions\n");
+      if (args[0] === "inbox" && args[1] === "url") return captured(0, "http://localhost:6767/inbox\n");
       return captured(0);
     },
     klyroInteractive: async (args) => {
@@ -353,7 +353,7 @@ describe("setup wizard", () => {
   it("waits for the passkey and lets the owner skip it", async () => {
     const h = harness({ asks: ["", "", "", "", "skip", ""], confirms: [undefined, true], state: { passkeyRegistered: async () => false } });
     const results = await h.go();
-    expect(h.ran).toContain("open http://localhost:6767/decisions");
+    expect(h.ran).toContain("open http://localhost:6767/inbox");
     expect(h.said).toContain("No passkey is registered yet.");
     expect(h.outcome(results, "Passkey")).toBe("skipped");
   });

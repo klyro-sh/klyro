@@ -254,9 +254,10 @@ describe("comparing two shots", () => {
 
 describe("shot names and where shots run", () => {
   it("names each shot by view, theme and width", () => {
-    expect(shots.shotName("/now", "dark", 768)).toBe("now-dark-768");
-    expect(shots.expectedShots(["/now"])).toEqual(["now-dark-1280", "now-dark-360", "now-dark-768", "now-light-1280", "now-light-360", "now-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/now", "/decisions", "/sessions", "/shipped", "/settings", "/updates", "/health", "/improve", "/memory", "/design", "/signin"]);
+    expect(shots.shotName("/board", "dark", 768)).toBe("board-dark-768");
+    expect(shots.shotName("/system?tab=health", "dark", 360)).toBe("system-health-dark-360");
+    expect(shots.expectedShots(["/board"])).toEqual(["board-dark-1280", "board-dark-360", "board-dark-768", "board-light-1280", "board-light-360", "board-light-768"]);
+    expect(shots.SHOT_PATHS).toEqual(["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/signin"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
     expect(all).toHaveLength(66);
     expect(all).toContain("design-dark-1280");
@@ -264,12 +265,12 @@ describe("shot names and where shots run", () => {
     expect(all).toContain("signin-light-360");
   });
 
-  it("shoots /now full page and every other view as its first screen", () => {
-    expect(shots.FULL_PAGE_SHOTS).toEqual(["/now"]);
+  it("shoots /board full page and every other view as its first screen", () => {
+    expect(shots.FULL_PAGE_SHOTS).toEqual(["/board"]);
     expect(shots.VIEWPORT_HEIGHT).toBe(900);
-    expect(shots.fullPageShot("/now")).toBe(true);
-    for (const p of shots.SHOT_PATHS.filter((p) => p !== "/now")) expect(shots.fullPageShot(p), p).toBe(false);
-    expect(shots.shotHeight("now-dark-768")).toBeUndefined();
+    expect(shots.fullPageShot("/board")).toBe(true);
+    for (const p of shots.SHOT_PATHS.filter((p) => p !== "/board")) expect(shots.fullPageShot(p), p).toBe(false);
+    expect(shots.shotHeight("board-dark-768")).toBeUndefined();
     expect(shots.shotHeight("design-light-360")).toBe(900);
     // 20 MiB: the size gate of the brief for #393 (rule 5), from decision screenshot-baselines-repo-size.
     const twentyMiB = 20 * 1024 * 1024;
@@ -286,19 +287,19 @@ describe("shot names and where shots run", () => {
   });
 
   it("lists a checked view that is not shot", () => {
-    expect(shots.unshotViews(["/now"], ["/now", "/decisions", "/design"])).toEqual([
-      "webcheck screenshots: /decisions is checked but not shot; add it to SHOT_PATHS",
+    expect(shots.unshotViews(["/board"], ["/board", "/inbox", "/design"])).toEqual([
+      "webcheck screenshots: /inbox is checked but not shot; add it to SHOT_PATHS",
       "webcheck screenshots: /design is checked but not shot; add it to SHOT_PATHS",
     ]);
     expect(shots.unshotViews(shots.SHOT_PATHS, shots.SHOT_PATHS)).toEqual([]);
   });
 
   it("lists both kinds of shot list problem, and none when shots are not compared", () => {
-    expect(shots.shotListProblems(true, ["/now", "/gone"], ["/now", "/design"])).toEqual([
+    expect(shots.shotListProblems(true, ["/board", "/gone"], ["/board", "/design"])).toEqual([
       "webcheck screenshots: /gone is not a checked view",
       "webcheck screenshots: /design is checked but not shot; add it to SHOT_PATHS",
     ]);
-    expect(shots.shotListProblems(false, ["/now", "/gone"], ["/now", "/design"])).toEqual([]);
+    expect(shots.shotListProblems(false, ["/board", "/gone"], ["/board", "/design"])).toEqual([]);
     expect(shots.shotListProblems(true, shots.SHOT_PATHS, shots.SHOT_PATHS)).toEqual([]);
   });
 
@@ -310,33 +311,33 @@ describe("shot names and where shots run", () => {
   });
 
   it("names a baseline that does not decode", () => {
-    const rel = "web/e2e/screenshots/now-dark-768.png";
+    const rel = "web/e2e/screenshots/board-dark-768.png";
     expect(shots.baselineError(rel, png.encodePng(image(2, 2)))).toBeUndefined();
     expect(shots.baselineError(rel, Buffer.from("not a png"))).toBe(
-      "webcheck: web/e2e/screenshots/now-dark-768.png is not a usable PNG (not a PNG); delete it or replace it with ./zuke webshots",
+      "webcheck: web/e2e/screenshots/board-dark-768.png is not a usable PNG (not a PNG); delete it or replace it with ./zuke webshots",
     );
   });
 
   it("lists a shot path the run does not check", () => {
-    expect(shots.unshotPaths(["/now", "/gone"], ["/now", "/design"])).toEqual(["webcheck screenshots: /gone is not a checked view"]);
+    expect(shots.unshotPaths(["/board", "/gone"], ["/board", "/design"])).toEqual(["webcheck screenshots: /gone is not a checked view"]);
   });
 
   it("lists baseline files no shot makes", () => {
-    expect(shots.staleShots(["now-dark-768.png", "old-light-360.png", "notes.txt", "now-dark-768.diff.png"], shots.expectedShots(["/now"]))).toEqual([
+    expect(shots.staleShots(["board-dark-768.png", "old-light-360.png", "notes.txt", "board-dark-768.diff.png"], shots.expectedShots(["/board"]))).toEqual([
+      "board-dark-768.diff.png",
       "notes.txt",
-      "now-dark-768.diff.png",
       "old-light-360.png",
     ]);
-    expect(shots.staleShots(undefined, shots.expectedShots(["/now"]))).toEqual([]);
+    expect(shots.staleShots(undefined, shots.expectedShots(["/board"]))).toEqual([]);
   });
 
   it("leaves the files each outcome needs for the artifact", () => {
-    expect(shots.outFiles("now-dark-768", "differs")).toEqual(["now-dark-768.png", "now-dark-768.expected.png", "now-dark-768.diff.png"]);
-    expect(shots.outFiles("now-dark-768", "size")).toEqual(["now-dark-768.png", "now-dark-768.expected.png"]);
-    expect(shots.outFiles("now-dark-768", "missing")).toEqual(["now-dark-768.png"]);
-    expect(shots.outFiles("now-dark-768", "unstable")).toEqual(["now-dark-768.png"]);
-    expect(shots.outFiles("now-dark-768", "same")).toEqual([]);
-    expect(shots.outFiles("now-dark-768", "stale")).toEqual([]);
+    expect(shots.outFiles("board-dark-768", "differs")).toEqual(["board-dark-768.png", "board-dark-768.expected.png", "board-dark-768.diff.png"]);
+    expect(shots.outFiles("board-dark-768", "size")).toEqual(["board-dark-768.png", "board-dark-768.expected.png"]);
+    expect(shots.outFiles("board-dark-768", "missing")).toEqual(["board-dark-768.png"]);
+    expect(shots.outFiles("board-dark-768", "unstable")).toEqual(["board-dark-768.png"]);
+    expect(shots.outFiles("board-dark-768", "same")).toEqual([]);
+    expect(shots.outFiles("board-dark-768", "stale")).toEqual([]);
   });
 });
 
@@ -386,19 +387,19 @@ describe("the job summary", () => {
   it("tables the shots that do not match", () => {
     const md = shots.summaryMarkdown(
       [
-        { name: "now-dark-768", outcome: "differs", detail: "21 pixels differ (max delta 3)" },
-        { name: "now-light-360", outcome: "missing", detail: "no baseline" },
-        { name: "now-light-768", outcome: "same", detail: "" },
+        { name: "board-dark-768", outcome: "differs", detail: "21 pixels differ (max delta 3)" },
+        { name: "board-light-360", outcome: "missing", detail: "no baseline" },
+        { name: "board-light-768", outcome: "same", detail: "" },
       ],
       "140.0.1",
     );
     expect(md).toContain("## Screenshots");
     expect(md).toContain("Chrome 140.0.1. 2 of 3 screenshots do not match");
-    expect(md).toContain("| now-dark-768 | 21 pixels differ (max delta 3) |");
-    expect(md).toContain("| now-light-360 | no baseline |");
+    expect(md).toContain("| board-dark-768 | 21 pixels differ (max delta 3) |");
+    expect(md).toContain("| board-light-360 | no baseline |");
     expect(md).toContain("./zuke webshots");
-    expect(md).not.toContain("now-light-768");
-    expect(shots.summaryMarkdown([{ name: "now-light-768", outcome: "same", detail: "" }], "140.0.1")).toBe("");
+    expect(md).not.toContain("board-light-768");
+    expect(shots.summaryMarkdown([{ name: "board-light-768", outcome: "same", detail: "" }], "140.0.1")).toBe("");
   });
 
   it("appends to GITHUB_STEP_SUMMARY only when it is set and there is something to say", async () => {
@@ -424,63 +425,63 @@ describe("picking screenshots from an artifact", () => {
   it("takes only expected names that are regular, valid PNGs of the right width", async () => {
     const dir = await tempDir();
     const outside = await tempDir();
-    await writeFile(join(dir, "now-dark-768.png"), valid768);
-    await writeFile(join(dir, "now-dark-768.expected.png"), valid768);
-    await writeFile(join(dir, "now-dark-768.diff.png"), valid768);
+    await writeFile(join(dir, "board-dark-768.png"), valid768);
+    await writeFile(join(dir, "board-dark-768.expected.png"), valid768);
+    await writeFile(join(dir, "board-dark-768.diff.png"), valid768);
     await writeFile(join(dir, "evil.png"), valid768);
     await writeFile(join(outside, "target.png"), png.encodePng(image(360, 900)));
-    await symlink(join(outside, "target.png"), join(dir, "now-light-360.png"));
-    await writeFile(join(dir, "now-light-768.png"), "not a png");
-    await writeFile(join(dir, "now-light-1280.png"), png.encodePng(image(1000, 900)));
-    await mkdir(join(dir, "now-dark-1280.png"));
+    await symlink(join(outside, "target.png"), join(dir, "board-light-360.png"));
+    await writeFile(join(dir, "board-light-768.png"), "not a png");
+    await writeFile(join(dir, "board-light-1280.png"), png.encodePng(image(1000, 900)));
+    await mkdir(join(dir, "board-dark-1280.png"));
     await mkdir(join(dir, "sub"));
-    await writeFile(join(dir, "sub", "now-dark-360.png"), png.encodePng(image(360, 900)));
+    await writeFile(join(dir, "sub", "board-dark-360.png"), png.encodePng(image(360, 900)));
 
-    const { picked, refused } = await shots.pickShots(dir, shots.expectedShots(["/now"]));
-    expect(picked).toEqual(["now-dark-768.png"]);
-    for (const entry of ["evil.png", "now-light-360.png", "now-light-768.png", "now-light-1280.png", "now-dark-1280.png", "sub"]) {
+    const { picked, refused } = await shots.pickShots(dir, shots.expectedShots(["/board"]));
+    expect(picked).toEqual(["board-dark-768.png"]);
+    for (const entry of ["evil.png", "board-light-360.png", "board-light-768.png", "board-light-1280.png", "board-dark-1280.png", "sub"]) {
       expect(refused.filter((r) => r.startsWith(`${entry}:`)), entry).toHaveLength(1);
     }
     expect(refused).toHaveLength(6);
     expect(refused.some((r) => r.includes(".expected.png") || r.includes(".diff.png"))).toBe(false);
   });
 
-  it("refuses a shot of a view other than /now that is not 900px tall", async () => {
-    expect(shots.shotProblem("decisions-dark-768.png", png.encodePng(image(768, 901)))).toBe("901px tall, not 900px");
-    expect(shots.shotProblem("decisions-dark-768.png", png.encodePng(image(768, 900)))).toBeUndefined();
-    expect(shots.shotProblem("now-dark-768.png", png.encodePng(image(768, 5000)))).toBeUndefined();
+  it("refuses a shot of a view other than /board that is not 900px tall", async () => {
+    expect(shots.shotProblem("inbox-dark-768.png", png.encodePng(image(768, 901)))).toBe("901px tall, not 900px");
+    expect(shots.shotProblem("inbox-dark-768.png", png.encodePng(image(768, 900)))).toBeUndefined();
+    expect(shots.shotProblem("board-dark-768.png", png.encodePng(image(768, 5000)))).toBeUndefined();
     const dir = await tempDir();
-    await writeFile(join(dir, "decisions-dark-768.png"), png.encodePng(image(768, 1200)));
+    await writeFile(join(dir, "inbox-dark-768.png"), png.encodePng(image(768, 1200)));
     expect(await shots.pickShots(dir, shots.expectedShots(shots.SHOT_PATHS))).toEqual({
       picked: [],
-      refused: ["decisions-dark-768.png: 1200px tall, not 900px"],
+      refused: ["inbox-dark-768.png: 1200px tall, not 900px"],
     });
   });
 
   it("checks the bytes it copies as it checks a picked file", () => {
-    expect(shots.shotProblem("now-dark-768.png", valid768)).toBeUndefined();
-    expect(shots.shotProblem("now-dark-360.png", valid768)).toBe("768px wide, not 360px");
-    expect(shots.shotProblem("now-dark-768.png", Buffer.from("not a png"))).toMatch(/not a PNG/);
+    expect(shots.shotProblem("board-dark-768.png", valid768)).toBeUndefined();
+    expect(shots.shotProblem("board-dark-360.png", valid768)).toBe("768px wide, not 360px");
+    expect(shots.shotProblem("board-dark-768.png", Buffer.from("not a png"))).toMatch(/not a PNG/);
   });
 
   it("prints a refused name with a line break or a terminal escape quoted and escaped", async () => {
     const dir = await tempDir();
-    await writeFile(join(dir, "x\nwebshots: wrote now-dark-768.png"), "x");
+    await writeFile(join(dir, "x\nwebshots: wrote board-dark-768.png"), "x");
     await writeFile(join(dir, "red\u001b[31m\u009b.png"), "x");
-    await writeFile(join(dir, "now-dark-768\u202egnp.png"), "x");
-    const { refused } = await shots.pickShots(dir, shots.expectedShots(["/now"]));
+    await writeFile(join(dir, "board-dark-768\u202egnp.png"), "x");
+    const { refused } = await shots.pickShots(dir, shots.expectedShots(["/board"]));
     expect(refused).toEqual([
-      '"now-dark-768\\u202egnp.png": not an expected screenshot name',
+      '"board-dark-768\\u202egnp.png": not an expected screenshot name',
       '"red\\u001b[31m\\u009b.png": not an expected screenshot name',
-      '"x\\nwebshots: wrote now-dark-768.png": not an expected screenshot name',
+      '"x\\nwebshots: wrote board-dark-768.png": not an expected screenshot name',
     ]);
     for (const r of refused) expect(r).toMatch(/^[\x20-\x7e]+$/);
   });
 
   it("refuses a file over the size limit", async () => {
     const dir = await tempDir();
-    await writeFile(join(dir, "now-dark-768.png"), valid768);
-    const { picked } = await shots.pickShots(dir, shots.expectedShots(["/now"]), valid768.length - 1);
+    await writeFile(join(dir, "board-dark-768.png"), valid768);
+    const { picked } = await shots.pickShots(dir, shots.expectedShots(["/board"]), valid768.length - 1);
     expect(picked).toEqual([]);
   });
 });
@@ -503,7 +504,7 @@ interface FakeOptions {
 function fakeExec(options: FakeOptions = {}) {
   const calls: Array<[string, string[]]> = [];
   const runs = options.runList ?? JSON.stringify([{ databaseId: 42, status: "completed", conclusion: "failure", headSha: SHA }]);
-  const files = options.downloadFiles ?? { "now-dark-768.png": valid768, "evil.png": valid768 };
+  const files = options.downloadFiles ?? { "board-dark-768.png": valid768, "evil.png": valid768 };
   let downloadDir: string | undefined;
   const exec = async (command: string, args: string[]): Promise<{ code: number; stdout: string }> => {
     calls.push([command, args]);
@@ -534,8 +535,8 @@ describe("./zuke webshots", () => {
     await fetch.fetchShots({ root, exec: fake.exec, log: (l) => lines.push(l) });
 
     const out = join(root, "web", "e2e", "screenshots");
-    expect(readFileSync(join(out, "now-dark-768.png")).equals(valid768)).toBe(true);
-    expect(readdirSync(out)).toEqual(["now-dark-768.png"]);
+    expect(readFileSync(join(out, "board-dark-768.png")).equals(valid768)).toBe(true);
+    expect(readdirSync(out)).toEqual(["board-dark-768.png"]);
     const tmp = fake.downloadDir() ?? "";
     expect(fake.calls).toEqual([
       ["git", ["rev-parse", "HEAD"]],
@@ -556,7 +557,7 @@ describe("./zuke webshots", () => {
     for (const l of lines) {
       expect(
         /^webshots: refused evil\.png: .+$/.test(l) ||
-          l === "webshots: wrote web/e2e/screenshots/now-dark-768.png" ||
+          l === "webshots: wrote web/e2e/screenshots/board-dark-768.png" ||
           l === "webshots: 1 screenshot(s) from run 42; commit web/e2e/screenshots/",
         l,
       ).toBe(true);
@@ -566,13 +567,13 @@ describe("./zuke webshots", () => {
   it("with --from, picks from the folder and runs no gh command", async () => {
     const root = await tempDir();
     const from = await tempDir();
-    await writeFile(join(from, "now-dark-768.png"), valid768);
+    await writeFile(join(from, "board-dark-768.png"), valid768);
     await writeFile(join(from, "evil.png"), valid768);
     const fake = fakeExec();
     await fetch.fetchShots({ root, from, exec: fake.exec, log: () => {} });
-    expect(readdirSync(join(root, "web", "e2e", "screenshots"))).toEqual(["now-dark-768.png"]);
+    expect(readdirSync(join(root, "web", "e2e", "screenshots"))).toEqual(["board-dark-768.png"]);
     expect(fake.calls).toEqual([["git", ["rev-parse", "HEAD"]]]);
-    expect(readdirSync(from).sort()).toEqual(["evil.png", "now-dark-768.png"]);
+    expect(readdirSync(from).sort()).toEqual(["board-dark-768.png", "evil.png"]);
   });
 
   it.each<[string, FakeOptions, RegExp]>([

@@ -64,9 +64,9 @@ function posted(path: string): unknown {
 
 describe("owner actions on the Now page", () => {
   it("turns a Needs-you item's action into a button that shows the command, runs it and says what it ran", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView({
-      needsYou: [{ kind: "held", text: "o/r#4 waits for your merge approval: T4", link: "/decisions", actions: [{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }] }],
+      needsYou: [{ kind: "held", text: "o/r#4 waits for your merge approval: T4", link: "/inbox", actions: [{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }] }],
     });
     routes["POST /api/tickets/approve-merge"] = { command: "klyro ticket approve-merge o/r#4", text: "Approved o/r#4 at abc1234." };
     render(<App />);
@@ -82,7 +82,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("offers a worker's stop options from its role, whatever the session is named", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView({
       needsYou: [
         { kind: "session", text: "w-odd went quiet", actions: [{ id: "stop", label: "Stop", session: "w-odd", role: "worker" }] },
@@ -98,7 +98,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("links a session's terminal, never a command to type", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView({
       needsYou: [{ kind: "session", text: "klyro-worker-o-r-7 waits for you to trust its folder", actions: [{ id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7" }] }],
     });
@@ -109,7 +109,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("adds a track from the form, starts a track's manager and says how to answer the trust prompt", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/tracks/add"] = { command: "klyro track add o/r#9", text: "Added o/r#9 as a track." };
     routes["POST /api/sessions/start"] = { command: "klyro session start manager o/r#1", text: "Started klyro-manager-o-r-1-abc.", session: "klyro-manager-o-r-1-abc" };
@@ -133,7 +133,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("sets a ticket's status and starts its worker from the card's menu", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/tickets/status"] = { command: "klyro ticket status o/r#2 held", text: "o/r#2 is now held." };
     render(<App />);
@@ -151,7 +151,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("claims a ready ticket through the runner, and restarts a working ticket's worker on its track", async () => {
-    at("/now");
+    at("/board");
     const view = nowView();
     const gone = { ...card(6), activity: { state: "no-worker" as const } };
     routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, working: [gone] } }] };
@@ -178,7 +178,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("closes the action dialog on Escape and gives focus back", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     render(<App />);
     const open = await screen.findByRole("button", { name: "Actions for o/r#2" });
@@ -195,7 +195,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("points a held ticket to the signed answer on a track that requires signatures", async () => {
-    at("/now");
+    at("/board");
     const view = nowView();
     const held = { ...card(4), related: [{ kind: "change" as const, label: "o/r#14", href: "https://github.com/o/r/pull/14" }] };
     routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, requireSignature: true, columns: { ...view.tracks[0]!.columns, held: [held] } }] };
@@ -211,11 +211,11 @@ describe("owner actions on the Now page", () => {
 
     fireEvent.click(trigger);
     fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#4" })).getByRole("menuitem", { name: "Approve on Decisions (signed)" }));
-    expect(location.pathname).toBe("/decisions");
+    expect(location.pathname).toBe("/inbox");
   });
 
   it("opens a ticket's issue in a new tab, and only over https", async () => {
-    at("/now");
+    at("/board");
     const view = nowView();
     const unsafe = { ...card(5), url: "javascript:alert(1)" };
     routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, new: [unsafe] } }] };
@@ -235,7 +235,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("leaves Open PR off for a ticket with no PR link or an unsafe one", async () => {
-    at("/now");
+    at("/board");
     const view = nowView();
     const none = card(5);
     const unsafe = { ...card(6), related: [{ kind: "change" as const, label: "o/r#16", href: "javascript:alert(1)" }] };
@@ -254,7 +254,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("peeks at a session at once, and stops a worker keeping its worktree", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/sessions/peek"] = { command: "klyro session peek klyro-worker-o-r-3 --lines 40", text: "The last 40 lines.", screen: "> Do you want to proceed?\n 1. Yes\n 2. No" };
     routes["POST /api/sessions/stop"] = { command: "klyro session stop klyro-worker-o-r-3 --keep-worktree", text: "Stopped klyro-worker-o-r-3." };
@@ -275,7 +275,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("shows what the runner would claim before it runs it", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/jobs/runner"] = (body: unknown) =>
       (body as { peek: boolean }).peek
@@ -295,7 +295,7 @@ describe("owner actions on the Now page", () => {
 
 describe("away mode in the header", () => {
   it("shows away mode and the away hours, and turns it on", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     let on = false;
     routes["GET /api/away"] = () => ({ away: on, ...(on ? { why: "flag", since: "2026-12-10T12:00:00Z" } : {}), hours: { start: "23:00", end: "07:00" }, timeZone: "Europe/Sofia" });
@@ -315,7 +315,7 @@ describe("away mode in the header", () => {
   });
 
   it("offers to keep away mode on after the hours while the away hours hold it on", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     routes["GET /api/away"] = { away: true, why: "hours", hours: { start: "23:00", end: "07:00" }, timeZone: "Europe/Sofia" };
     routes["POST /api/away"] = { command: "klyro away on", away: { away: true, why: "flag", hours: null, timeZone: "UTC" } };
@@ -332,7 +332,7 @@ describe("away mode in the header", () => {
 
 describe("decisions", () => {
   it("withdraws an open decision with a reason", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [
         {
@@ -378,7 +378,7 @@ describe("sessions", () => {
 
 describe("live updates", () => {
   it("reloads the view when the event stream reports a change, sending the X-Klyro header", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = nowView();
     stream = () =>
       new Response(

@@ -106,7 +106,7 @@ describe("fontMissing", () => {
 });
 
 describe("healthLinkUnderline", () => {
-  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/health" style="${style}">Every check</a></p></section>`;
+  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/system?tab=health" style="${style}">Every check</a></p></section>`;
 
   it("passes an underlined link and names one without, or a missing one", () => {
     layOut(page("text-decoration-line: underline"));

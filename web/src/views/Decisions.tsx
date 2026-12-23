@@ -39,7 +39,7 @@ export function Decisions() {
   const [failed, setFailed] = useState<FailedBatch>();
   // The double-submit guard: set before the first await, so a second click before React re-renders finds it.
   const inFlight = useRef(false);
-  // The decision a link names (/decisions?id=<id>, a Related bar's decision entry), read once when the page loads.
+  // The decision a link names (/inbox?id=<id>, a Related bar's decision entry), read once when the page loads.
   const [target] = useState(() => new URLSearchParams(location.search).get("id") ?? undefined);
   const scrolled = useRef(false);
 

@@ -288,7 +288,7 @@ describe("klyro identity", () => {
     const k = await cli();
     const out = await k.run("identity", "code");
     expect(out).toMatch(/^Code: [A-Z2-9]{5}-[A-Z2-9]{5}$/m);
-    expect(out).toContain("http://localhost:6767/now");
+    expect(out).toContain("http://localhost:6767/inbox");
     expect(out).toContain("sign-in screen");
     expect(out).not.toMatch(/#\d/);
     expect(out).toContain("only once");

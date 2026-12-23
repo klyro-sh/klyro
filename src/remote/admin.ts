@@ -65,7 +65,7 @@ export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: 
       ? `Added one route to tailscale serve: ${origin} → ${backend}. Nothing else in your serve config changed; funnel stays off.`
       : `Klyro's route is already in tailscale serve: ${origin} → ${backend}.`,
   );
-  lines.push(`Remote access is on for ${self.login}. Within 30 seconds the running inbox serves it; open ${origin}/decisions on a device signed in to Tailscale as ${self.login}.`);
+  lines.push(`Remote access is on for ${self.login}. Within 30 seconds the running inbox serves it; open ${origin}/inbox on a device signed in to Tailscale as ${self.login}.`);
   lines.push("To sign answers, settings and updates from that device, generate an enrollment code on Klyro's local Settings page (or run `klyro remote enroll` here) and register a passkey on its page.");
   return lines;
 }

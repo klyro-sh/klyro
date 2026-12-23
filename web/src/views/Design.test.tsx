@@ -169,6 +169,6 @@ describe("the /design address", () => {
   it("is a view on localhost and with remote.full, and Decisions over Tailscale without it", () => {
     expect(viewFor("/design")).toBe("/design");
     expect(viewFor("/design", true, true)).toBe("/design");
-    expect(viewFor("/design", true, false)).toBe("/decisions");
+    expect(viewFor("/design", true, false)).toBe("/inbox");
   });
 });
