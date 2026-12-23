@@ -326,8 +326,6 @@ export interface IdentityView {
   readonly signedIn: boolean;
   /** How to get back in without a passkey this page knows. */
   readonly recovery: string;
-  /** On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet. */
-  readonly warning?: string;
 }
 
 /** How the owner gets back in on the localhost page, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
@@ -343,10 +341,11 @@ export const REMOTE_SIGN_IN_RECOVERY =
   "A passkey this page does not know: run `klyro identity code` and sign in with the code. " +
   "Locked out: `klyro identity reset`, or `klyro config set identity.signIn false`.";
 
-/** What the localhost page's `GET /identity`, `klyro doctor` and `klyro config set identity.signIn true` say while `identity.signIn` and `remote.enabled` are both on. */
-export const SIGN_IN_REMOTE_WARNING =
-  "remote access is on, and the Tailscale page has no sign-in screen yet: it stays locked while sign-in is on. " +
-  "To use it, turn sign-in off in a terminal on Klyro's machine: `klyro config set identity.signIn false`.";
+/**
+ * What `POST /signin` answers with a 403 when the passkey has no device record and no code came with it. The sign-in
+ * screen opens its code field for this text and for no other refusal.
+ */
+export const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
 
 /** Config keys a change of which weakens a security check: signed with the passkey once one is registered (SPEC "Web UI"). */
 export const SIGNED_CONFIG_PREFIXES = [

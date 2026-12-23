@@ -4,9 +4,8 @@ import { api } from "./api";
 import { clearToken, dropToken, onAskIdentity, storedToken } from "./session";
 
 /**
- * Whether the localhost page needs a sign-in, read from `/api/identity`. App
- * decides from it what to show. The Tailscale page never asks: it has no
- * sign-in screen yet, and while sign-in is on it shows the server's refusal.
+ * Whether this page, the localhost one or the Tailscale one, needs a sign-in,
+ * read from `/api/identity`. App decides from it what to show.
  */
 export interface IdentityState {
   /** The first read has ended, with an answer or without one; until then only the logo shows. */
@@ -22,6 +21,8 @@ export interface IdentityState {
 export interface Identity extends IdentityState {
   /** Reads `/api/identity`, or once more after the read that is open. */
   ask(): void;
+  /** Resolves when no read of `/api/identity` is open or due. */
+  idle(): Promise<void>;
   /** Starts a sign-in attempt; nothing is read until it ends. False while one runs. */
   begin(): boolean;
   /** Ends the attempt and reads once; `stored` when it stored a token. Resolves when that read has ended. */
@@ -34,16 +35,21 @@ export function needsSignIn(view: IdentityView | undefined): boolean {
   return view?.signIn === true && view.signedIn !== true;
 }
 
+/** Whether this browser has a live session. */
+export function isSignedIn(view: IdentityView | undefined): boolean {
+  return view?.signIn === true && view.signedIn === true;
+}
+
 interface Store {
   readonly state: () => IdentityState;
   readonly subscribe: (fn: () => void) => () => void;
   readonly start: () => () => void;
-  readonly actions: Pick<Identity, "ask" | "begin" | "finish" | "signOut">;
+  readonly actions: Pick<Identity, "ask" | "idle" | "begin" | "finish" | "signOut">;
 }
 
 /** The reads of `/api/identity`, one at a time, and what they answered. */
-function createStore(remote: boolean): Store {
-  let state: IdentityState = { settled: remote, view: undefined, leaving: undefined, unopened: undefined };
+function createStore(): Store {
+  let state: IdentityState = { settled: false, view: undefined, leaving: undefined, unopened: undefined };
   const watchers = new Set<() => void>();
   let open: AbortController | undefined;
   /** A reason to ask came while a read was open or an attempt ran: one more read follows. */
@@ -53,6 +59,8 @@ function createStore(remote: boolean): Store {
   /** A stored token that no answer has confirmed yet. */
   let confirming = false;
   let waiters: Array<() => void> = [];
+  /** Those who wait until no read is open or due. */
+  let idlers: Array<() => void> = [];
 
   const update = (next: Partial<IdentityState>) => {
     state = { ...state, ...next };
@@ -111,6 +119,10 @@ function createStore(remote: boolean): Store {
       for (const done of waiting) done();
     }
     if (again && !attempting) void read();
+    if (open !== undefined || again) return;
+    const idle = idlers;
+    idlers = [];
+    for (const done of idle) done();
   };
 
   return {
@@ -120,7 +132,6 @@ function createStore(remote: boolean): Store {
       return () => void watchers.delete(fn);
     },
     start: () => {
-      if (remote) return () => {};
       running = true;
       const stop = onAskIdentity(ask);
       ask();
@@ -133,6 +144,7 @@ function createStore(remote: boolean): Store {
     },
     actions: {
       ask,
+      idle: () => (open === undefined && !again ? Promise.resolve() : new Promise((done) => idlers.push(done))),
       begin: () => {
         if (attempting) return false;
         attempting = true;
@@ -167,6 +179,7 @@ const IdentityContext = createContext<Identity>({
   leaving: undefined,
   unopened: undefined,
   ask: () => {},
+  idle: async () => {},
   begin: () => false,
   finish: async () => {},
   signOut: () => {},
@@ -177,8 +190,8 @@ export function useIdentity(): Identity {
   return useContext(IdentityContext);
 }
 
-export function IdentityProvider({ remote, children }: { remote: boolean; children: ReactNode }) {
-  const [store] = useState(() => createStore(remote));
+export function IdentityProvider({ children }: { children: ReactNode }) {
+  const [store] = useState(createStore);
   const state = useSyncExternalStore(store.subscribe, store.state);
   useEffect(() => store.start(), [store]);
 

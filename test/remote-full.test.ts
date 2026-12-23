@@ -1410,7 +1410,7 @@ describe("sign-in over Tailscale: the gate", () => {
       expect(await r.now()).toBe(401);
     }
     const no = async () => Promise.reject(new Error("no"));
-    expect(await (await signInRig({ signInConfig: { signInOn: no, remoteOn: no } })).now()).toBe(401);
+    expect(await (await signInRig({ signInConfig: { signInOn: no } })).now()).toBe(401);
   });
 });
 

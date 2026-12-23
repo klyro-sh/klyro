@@ -4,11 +4,11 @@ import logo from "../../docs/assets/logo.png";
 import { movedPage } from "../../src/web/pages";
 import type { DecisionsResponse } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
-import { api } from "./api";
+import { ApiError, api } from "./api";
 import { AwayProvider } from "./away";
 import { ErrorState, LoadingState } from "./components";
 import { CountsProvider, useCounts } from "./counts";
-import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
+import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
 import { PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
@@ -19,7 +19,7 @@ import { More } from "./views/More";
 import { Now } from "./views/Now";
 import { Settings } from "./views/Settings";
 import { Shipped } from "./views/Shipped";
-import { SignIn } from "./views/SignIn";
+import { NO_ANSWER, SignIn } from "./views/SignIn";
 import { System, type SystemTab } from "./views/System";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
@@ -27,6 +27,9 @@ import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 const HOME = "/inbox";
 
 const isView = (path: string): path is ViewPath => Object.hasOwn(TITLES, path);
+
+/** A 401 for the page's first read, while `/api/identity` asks for no sign-in or cannot be read. */
+const REFUSED = "Klyro refused the request, and it is not clear that a sign-in is needed. Check this device's connection, and that klyro inbox serve runs on Klyro's machine, then try again.";
 
 /** The page is remote when it is not reached as this machine's loopback. */
 export function isRemote(hostname: string): boolean {
@@ -93,25 +96,87 @@ function fullAddress(): string {
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
   return (
-    <IdentityProvider remote={remote}>
+    <IdentityProvider>
       <Page remote={remote} />
     </IdentityProvider>
   );
 }
 
+/** What the page knows of `remote.full`. "refused" is a 401 that `/api/identity` does not explain; "asking", one after which `/api/identity` is read. */
+type Full = "reading" | "on" | "off" | "asking" | "refused" | { readonly error: string };
+
+/**
+ * Whether the Tailscale page has every view, read from the server each time the views come to show, a sign-in included
+ * (`shows`): before the answer, and after a read that failed while signed in, no view may show. The localhost page has
+ * them all and never asks.
+ */
+function useFull(remote: boolean, shows: boolean, { view, ask, idle }: Identity): { full: Full; retry: () => void } {
+  const wanted = remote && shows;
+  const [full, setFull] = useState<Full>("reading");
+  const [was, setWas] = useState(wanted);
+  if (was !== wanted) {
+    // During the render, so that no view mounts on the answer of an earlier session.
+    setWas(wanted);
+    setFull("reading");
+  }
+
+  const askIdentityFirst = (then: Full) => {
+    setFull("asking");
+    // Unless the sign-in screen came meanwhile.
+    void idle().then(() => setFull((now) => (now === "asking" ? then : now)));
+  };
+  useEffect(() => {
+    if (!wanted || full !== "reading") return;
+    let live = true;
+    api<Partial<DecisionsResponse> | null>("/api/decisions")
+      .then((data) => {
+        if (!Array.isArray(data?.decisions)) throw new Error("The answer was not Klyro's.");
+        return data.full === true;
+      })
+      .then(
+        (on) => {
+          if (live) setFull(on ? "on" : "off");
+        },
+        (e: unknown) => {
+          if (!live) return;
+          // The refused request has asked for `/api/identity` already.
+          if (e instanceof ApiError && e.status === 401) askIdentityFirst("refused");
+          else setFull({ error: e instanceof ApiError && e.fromKlyro ? e.message : NO_ANSWER });
+        },
+      );
+    return () => {
+      live = false;
+    };
+  }, [wanted, full]);
+
+  if (!remote) return { full: "on", retry: () => {} };
+  const retry = () => {
+    if (full !== "refused") return setFull("reading");
+    ask();
+    askIdentityFirst("reading");
+  };
+  // With sign-in off, or while nothing says that it is on, a failed read counts as off.
+  return { full: typeof full === "object" && !isSignedIn(view) ? "off" : full, retry };
+}
+
 function Page({ remote }: { remote: boolean }) {
-  const { settled, view: identity, leaving, ask } = useIdentity();
+  const session = useIdentity();
+  const { settled, view: identity, leaving, ask } = session;
   const signIn = needsSignIn(identity);
   const shows = settled && !signIn && leaving === undefined;
-  // The sign-in screen takes the focus only when it replaces a view, not on a page load.
-  const shown = useRef(false);
-  useEffect(() => {
-    if (shows) shown.current = true;
-  }, [shows]);
-  // Over Tailscale, whether `remote.full` is on comes from the server, read once; the localhost page never asks.
-  const [full, setFull] = useState(false);
-  const [known, setKnown] = useState(!remote);
+  const { full: answer, retry } = useFull(remote, shows, session);
+  const full = remote && answer === "on";
+  const known = answer === "on" || answer === "off";
   const all = !remote || full;
+  const failed = shows && (answer === "refused" || typeof answer === "object");
+  // The views' frame: with no sign-in, the navigation shows while `remote.full` is read.
+  const frame = shows && (known || (answer === "reading" && !isSignedIn(identity)));
+  // The sign-in screen takes the focus only when it replaces a view or an error, not on a page load.
+  const shown = useRef(false);
+  const replaces = (shows && known) || failed;
+  useEffect(() => {
+    if (replaces) shown.current = true;
+  }, [replaces]);
   // The address is state and the view is derived from it on each render, so a back or forward press that lands
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
   const [address, setAddress] = useState(here);
@@ -119,31 +184,15 @@ function Page({ remote }: { remote: boolean }) {
   const tab = systemTab(path);
 
   useEffect(() => {
-    if (!remote) return;
-    let live = true;
-    api<DecisionsResponse>("/api/decisions")
-      .then((data) => data.full === true, () => false)
-      .then((on) => {
-        if (!live) return;
-        setFull(on);
-        setAddress(here());
-        setKnown(true);
-      });
-    return () => {
-      live = false;
-    };
-  }, [remote]);
-
-  useEffect(() => {
     const onPop = () => setAddress(here());
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
 
-  // Once a view shows, ViewTitle writes the title.
+  // Once the views' frame shows, ViewTitle writes the title.
   useEffect(() => {
-    if (!shows) document.title = settled ? "Sign in · Klyro" : tabTitle(path);
-  }, [path, settled, shows]);
+    if (!frame) document.title = settled && !shows ? "Sign in · Klyro" : tabTitle(path);
+  }, [path, settled, shows, frame]);
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
@@ -169,7 +218,7 @@ function Page({ remote }: { remote: boolean }) {
     </a>
   );
   // Nothing of the owner's is mounted here: no view, navigation, away mode, count, dialog, event stream or terminal.
-  if (!shows) {
+  if (!frame) {
     return (
       <div className="shell">
         <header className="top">{brand}</header>
@@ -180,8 +229,12 @@ function Page({ remote }: { remote: boolean }) {
             ) : (
               <ErrorState title="Signed out, but the page could not be loaded" message={leaving.error} onRetry={ask} />
             )
+          ) : signIn ? (
+            <SignIn remote={remote} takeFocus={shown.current} />
+          ) : failed ? (
+            <ErrorState title="The page could not be loaded" message={typeof answer === "object" ? answer.error : REFUSED} onRetry={retry} />
           ) : (
-            signIn && <SignIn takeFocus={shown.current} />
+            shows && <LoadingState />
           )}
         </main>
       </div>

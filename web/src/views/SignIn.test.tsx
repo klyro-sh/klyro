@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/inbox"}
 import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { IdentityView } from "../../../src/web/shared-admin";
+import { type IdentityView, NEEDS_CODE } from "../../../src/web/shared-admin";
 import { App } from "../App";
 import { storedToken } from "../session";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
@@ -14,13 +14,12 @@ configure({ asyncUtilTimeout: 3_000 });
 const TOKEN = "fake-test-token";
 const CODE = "ABCDE-FGHJK";
 const HEADING = { name: "Sign in to Klyro" };
-const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
 
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};
 let passkey: ReturnType<typeof stubPasskey>;
 /** What the server knows; `/api/identity` answers from it and the request's token, as the real one does. */
-let server: { signIn: boolean; passkey: boolean; recovery: string; warning?: string; live: boolean };
+let server: { signIn: boolean; passkey: boolean; recovery: string; live: boolean };
 
 beforeEach(() => {
   calls = [];
@@ -112,9 +111,10 @@ describe("signing in with the passkey", () => {
     render(<App />);
     expect(codeField()).toBeNull();
     await press(await signInButton());
-    expect(alertText()).toContain(NEEDS_CODE);
+    expect(alertText()).toContain(NEEDS_CODE.replaceAll("`", ""));
     expect(codeField()).not.toBeNull();
-    expect(screen.getByText("klyro identity code")).toBeTruthy();
+    // In the error, and beside the field.
+    expect(screen.getAllByText("klyro identity code", { selector: "code" })).toHaveLength(2);
 
     type(CODE);
     routes["POST /api/signin"] = fail(403, "that code is wrong");
@@ -132,6 +132,15 @@ describe("signing in with the passkey", () => {
     render(<App />);
     await press(await signInButton());
     expect(alertText()).toContain("sessions.json cannot be read");
+    expect(codeField()).toBeNull();
+    expect((await signInButton()).disabled).toBe(false);
+  });
+
+  it.each(["passkeys work only at http://localhost:6767", "busy; try again"])("shows a 403 that asks for no code (%s), and opens no code field", async (text) => {
+    routes["POST /api/signin"] = fail(403, text);
+    render(<App />);
+    await press(await signInButton());
+    expect(alertText()).toContain(text);
     expect(codeField()).toBeNull();
     expect((await signInButton()).disabled).toBe(false);
   });
@@ -312,17 +321,33 @@ describe("after the token is stored", () => {
   });
 });
 
-describe("the server's text", () => {
-  it("is shown as text, never as markup", async () => {
-    const markup = "<img src=x>";
-    server.recovery = `recovery ${markup}`;
-    server.warning = `warning ${markup}`;
-    routes["POST /api/signin"] = fail(403, `error ${markup}`);
-    render(<App />);
+describe.each([
+  ["localhost", false],
+  ["the Tailscale page", true],
+])("the server's text on %s", (_name, remote) => {
+  const RECOVERY = "Locked out: `klyro identity reset`, or `klyro config set identity.signIn false`.";
+  const codesIn = (element: Element | null | undefined) => [...(element?.querySelectorAll("code") ?? [])].map((c) => c.textContent);
+
+  it("shows its commands as code, with no backtick", async () => {
+    server.recovery = RECOVERY;
+    routes["POST /api/signin"] = fail(403, NEEDS_CODE);
+    render(<App remote={remote} />);
     await press(await signInButton());
-    await waitFor(() => expect(alertText()).toContain(`error ${markup}`));
-    expect(screen.getByText(`recovery ${markup}`)).toBeTruthy();
-    expect(screen.getByText(`warning ${markup}`).className).toBe("notice");
+    expect(codesIn(screen.getByRole("alert"))).toEqual(["klyro identity code"]);
+    expect(codesIn(screen.getByText(/^Locked out:/))).toEqual(["klyro identity reset", "klyro config set identity.signIn false"]);
+    expect(screen.getByText(/^Locked out:/).textContent).toBe(RECOVERY.replaceAll("`", ""));
+    expect(document.body.textContent).not.toContain("`");
+  });
+
+  it("is shown as text, never as markup, and keeps a single backtick", async () => {
+    const markup = "<img src=x>";
+    server.recovery = `recovery ${markup} and one ` + "` alone";
+    routes["POST /api/signin"] = fail(403, `error ${markup} with ` + "`" + markup + "`");
+    render(<App remote={remote} />);
+    await press(await signInButton());
+    await waitFor(() => expect(alertText()).toContain(`error ${markup} with ${markup}`));
+    expect(codesIn(screen.getByRole("alert"))).toEqual([markup]);
+    expect(codesIn(screen.getByText(server.recovery))).toEqual([]);
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });

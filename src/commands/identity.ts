@@ -20,10 +20,14 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
   };
   const printCode = async () => {
     const { code } = await identityCodes(deps).issue();
-    const { inbox, identity: signIn } = (await loadConfig(deps.paths.configFile)).config;
+    const { inbox, identity: signIn, remote } = (await loadConfig(deps.paths.configFile)).config;
     print(`Code: ${code}`);
     print(`It works once, within 10 minutes, at http://localhost:${inbox.port}/inbox; a new code replaces it.`);
     print("Enter it on the page's sign-in screen.");
+    if (remote.enabled) {
+      print("On the Tailscale page it signs in a passkey that has no device record yet.");
+      print("A new device registers its passkey there with a code from `klyro remote enroll` instead.");
+    }
     if (!signIn.signIn) print("Sign-in is off: the code works only once `klyro config set identity.signIn true` turned it on.");
   };
 

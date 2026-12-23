@@ -6,13 +6,12 @@ import { Refusal } from "../refusal.js";
 import { apiPath, type Handlers, HttpError, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
 import type { signInBody } from "./schemas.js";
 import type { InboxServerDeps } from "./server.js";
+import { NEEDS_CODE } from "./shared-admin.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */
 export interface SignInConfig {
   /** `identity.signIn`; a failure counts as true. */
   signInOn(): Promise<boolean>;
-  /** `remote.enabled`, for the localhost page's warning that the Tailscale page is locked while sign-in is on. */
-  remoteOn(): Promise<boolean>;
 }
 
 /**
@@ -32,8 +31,6 @@ export interface SignInPage {
   readonly passkey: (credentialId: string) => Promise<{ readonly publicKey: string; readonly label: string } | undefined>;
   /** How the owner gets back in. */
   readonly recovery: string;
-  /** What to warn of while sign-in is on, if anything. */
-  readonly warning: () => Promise<string | undefined>;
 }
 
 /** What sign-in uses, whichever server the page is on. */
@@ -74,8 +71,6 @@ export async function signedIn(req: IncomingMessage, deps: Pick<SignInDeps, "ide
 export async function liveToken(token: string, req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
   return page.onHost(req) && (await deps.identity.check(token, page.origin, page.peer(req))) !== undefined;
 }
-
-export const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
 
 export function needPageHost(req: IncomingMessage, page: SignInPage): void {
   if (!page.onHost(req)) throw new HttpError(403, `passkeys work only at ${page.origin}`);
@@ -124,15 +119,12 @@ export function signInHandlers(deps: SignInDeps, page: SignInPage): Handlers {
   };
   return {
     getIdentity: async ({ req }) => {
-      const signIn = await signInNeeded(deps);
-      const warning = signIn ? await page.warning() : undefined;
       return {
-        signIn,
+        signIn: await signInNeeded(deps),
         // An unreadable passkey.json is no passkey here, so the page can still show how to recover; signing with it fails.
         passkey: await deps.signer.registered().catch(() => false),
         signedIn: await signedIn(req, deps, page),
         recovery: page.recovery,
-        ...(warning !== undefined ? { warning } : {}),
       };
     },
     postSignInOptions: async () => {

@@ -452,7 +452,6 @@ export const identitySchema = z
     /** Whether this request's bearer token is a live session. */
     signedIn: z.boolean(),
     recovery: z.string().describe("How to get back in without a passkey this page knows"),
-    warning: z.string().optional().describe("On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet"),
   })
   .meta({ id: "Identity" });
 /** `code` is the one-time code from `klyro identity code`, for a passkey with no device record. */

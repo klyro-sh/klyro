@@ -46,7 +46,7 @@ import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./re
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
-import { actionFix, type CheckFix, configCommand, SIGN_IN_REMOTE_WARNING } from "./web/shared-admin.js";
+import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -242,7 +242,7 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
-/** Passkey sign-in (SPEC "Identity"): it covers the Tailscale page too, which has no sign-in screen yet and so stays locked. */
+/** Passkey sign-in (SPEC "Identity"), which covers the localhost page and the Tailscale page. */
 async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -250,8 +250,7 @@ async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
   } catch {
     return { status: "ok", detail: "see the config check" };
   }
-  if (!config.identity.signIn) return { status: "ok", detail: "sign-in off" };
-  return config.remote.enabled ? { status: "warn", detail: SIGN_IN_REMOTE_WARNING } : { status: "ok", detail: "sign-in on" };
+  return { status: "ok", detail: config.identity.signIn ? "sign-in on" : "sign-in off" };
 }
 
 /**

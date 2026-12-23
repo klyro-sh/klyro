@@ -139,7 +139,7 @@ async function local(options: { actions?: boolean; real?: PortalActions } = {}) 
     settings: b.settings,
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+    signInConfig: { signInOn: async () => false },
     ...(options.actions !== false ? { actions, away } : {}),
   });
   closing.push(server);
@@ -284,7 +284,7 @@ async function remote() {
     enrollment,
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => true },
+    signInConfig: { signInOn: async () => false },
     away,
     clock: b.clock,
     port: 0,

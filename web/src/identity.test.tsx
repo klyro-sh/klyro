@@ -78,15 +78,18 @@ describe("the first read of /api/identity", () => {
     for (const alert of screen.queryAllByRole("alert")) expect(alert.textContent).not.toMatch(/identity/);
   });
 
-  it("is never made over Tailscale", async () => {
-    routes["GET /api/decisions"] = fail(401, "sign in first");
+  it("comes first over Tailscale too, and is made again when asked for", async () => {
+    routes["GET /api/identity"] = OUT;
     render(<App remote />);
-    await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions")).toBe(true));
+    expect(await screen.findByRole("heading", HEADING)).toBeTruthy();
+    expect(calls.map((c) => c.path)).toEqual(["/api/identity"]);
     act(() => askIdentity());
+    await flush();
     await storage(null);
+    await flush();
     act(() => void dispatchEvent(new Event("focus")));
     await flush();
-    expect(reads()).toHaveLength(0);
+    expect(calls.map((c) => c.path)).toEqual(Array.from({ length: 4 }, () => "/api/identity"));
   });
 });
 

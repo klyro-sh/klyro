@@ -4483,10 +4483,6 @@
           "recovery": {
             "type": "string",
             "description": "How to get back in without a passkey this page knows"
-          },
-          "warning": {
-            "description": "On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet",
-            "type": "string"
           }
         },
         "required": [

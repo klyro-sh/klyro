@@ -86,7 +86,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     enrollment,
     identity: new IdentityStore(dir, clock),
     identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock),
-    signInConfig: { signInOn: async () => false, remoteOn: async () => true },
+    signInConfig: { signInOn: async () => false },
     clock,
     port: 0,
     host: HOST,
