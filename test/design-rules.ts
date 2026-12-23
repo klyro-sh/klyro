@@ -154,7 +154,8 @@ export function remoteUrls(css: string): string[] {
 
 /** Each `href` or `src` in an HTML page that names another origin, besides what its styles do. */
 export function remoteHtmlUrls(html: string): string[] {
-  const text = html.replace(/<!--[\s\S]*?-->/g, " ");
+  // Written as -{2}: semgrep reads the plain opening of an HTML comment as one, and cannot parse the file.
+  const text = html.replace(/<!-{2}[\s\S]*?-{2}>/g, " ");
   const targets = [...text.matchAll(/\s(?:href|src)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'>]+))/gi)].map((m) => (m[1] ?? m[2] ?? m[3] ?? "").trim());
   return [...targets.filter(namesOrigin), ...remoteUrls(text)];
 }
