@@ -74,7 +74,10 @@ const NO_RESULT: SettingResult = { text: "", error: false };
 function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSource["save"] }) {
   const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
-  if (staysOnMac(field.key)) return <MacSettingRow setting={field.key} value={valueText(field)} changed={asText(field.value) !== asText(field.default ?? field.value)} />;
+  if (staysOnMac(field.key)) {
+    const changed = field.default === undefined ? field.set : asText(field.value) !== asText(field.default);
+    return <MacSettingRow setting={field.key} value={valueText(field)} changed={changed} />;
+  }
   const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
   return (
     <Row

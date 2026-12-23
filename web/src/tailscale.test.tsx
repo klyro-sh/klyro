@@ -316,6 +316,17 @@ describe("what stays on the Mac", () => {
     expect(document.querySelector("img[src='x']")).toBeNull();
   });
 
+  it.each([true, false])("says that a value with no default is changed only when the config file sets it (%s)", async (set) => {
+    const view = configView();
+    serve(true, { ...view, fields: view.fields.map((f) => {
+      if (f.key !== "sessions.sandbox.writable") return f;
+      const { default: _, ...rest } = f;
+      return { ...rest, set };
+    }) });
+    await open("/settings?section=safety");
+    expect(within(rowOf("sessions.sandbox.writable")).queryByText("changed") !== null).toBe(set);
+  });
+
   it.each(["not JSON", '{"a":1}', "[1]"])("shows a list value that is %s as it came, and keeps the section", async (value) => {
     serve(true, configView({ "sessions.sandbox.writable": value }));
     await open("/settings?section=safety");
