@@ -571,6 +571,17 @@ describe("the navigation", async () => {
     expect(declsFor(phone, ":root")["scroll-padding-bottom"]).toBe(`calc(${height.join(" + ")})`);
   });
 
+  it("moves the first link of the foot, and the ones after it, to the bottom of the sidebar", () => {
+    expect(declsFor(wide, ".side nav")).toMatchObject({ "flex-grow": "1", "flex-direction": "column" });
+    expect(declsFor(wide, ".side nav a:not(.side-foot) + .side-foot")).toEqual({ "margin-top": "auto" });
+  });
+
+  it("gives the sign-in screen and the view one width, and the phone's view none", () => {
+    expect(styles.match(/max-width: 1200px/g)).toHaveLength(1);
+    expect(declsFor(wide, ".app > main")["max-width"]).toBe(declsFor(wide, ".shell")["max-width"]);
+    expect(declsFor(phone, ".app > main")["max-width"]).toBe("none");
+  });
+
   it("changes a link under the pointer, but never the current place", () => {
     const hovers = rules(styles).flatMap((r) => r.selectors).filter((s) => s.startsWith(".side") && s.includes(":hover"));
     expect(hovers).toEqual([".side nav a:not([aria-current]):hover", ".side .k-button:hover:enabled"]);

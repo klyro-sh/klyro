@@ -113,6 +113,11 @@ describe("the places", () => {
     ]);
   });
 
+  it("puts System and Settings at the foot of the sidebar", async () => {
+    await show("/shipped");
+    expect(links().filter((a) => a.classList.contains("side-foot")).map((a) => a.textContent)).toEqual(["System", "Settings"]);
+  });
+
   it.each([
     ["/inbox", [["Inbox", "page"]]],
     ["/board", [["Board", "page"]]],

@@ -16,8 +16,8 @@ export function Navigation({ brand, place, all, go }: { brand: ReactNode; place:
     <header className="side">
       {brand}
       <nav aria-label="Views">
-        {(all ? PLACES : REMOTE_PLACES).map(({ path, label, on }) => (
-          <a key={path} href={path} className={on === "both" ? undefined : `side-${on}`} aria-current={currentMark(path, place)} onClick={(e) => go(e, path)}>
+        {(all ? PLACES : REMOTE_PLACES).map(({ path, label, ...where }) => (
+          <a key={path} href={path} className={linkClass(where)} aria-current={currentMark(path, place)} onClick={(e) => go(e, path)}>
             <span>{label}</span>
             <Count path={path} counts={counts} />
           </a>
@@ -27,6 +27,12 @@ export function Navigation({ brand, place, all, go }: { brand: ReactNode; place:
       <AwayLine />
     </header>
   );
+}
+
+/** The classes styles.css shows and places a link by. */
+function linkClass({ on, foot = false }: { on: "wide" | "phone" | "both"; foot?: boolean }): string | undefined {
+  if (on === "both") return undefined;
+  return foot ? `side-${on} side-foot` : `side-${on}`;
 }
 
 /** "page" on the link of the open place; "true" on More while a place is open that a phone reaches through it. */
