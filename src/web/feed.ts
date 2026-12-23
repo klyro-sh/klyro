@@ -205,6 +205,7 @@ function decisionEvent(d: Decision, change: "posted" | "answered" | "acted" | "w
 function trackEvent(e: KlyroEvent): FeedEvent | undefined {
   const where = { track: e.track, ...(e.ticket !== undefined ? { ticket: e.ticket } : {}) };
   if (e.type === "merged") return { type: "merged", ...where, ...(e.pr !== undefined ? { pr: e.pr } : {}), detail: e.detail, at: e.at };
+  if (e.type === "ticket-closed") return { type: "ticket-closed", ...where, detail: e.detail, at: e.at };
   if (SESSION_EVENTS.has(e.type)) {
     return { type: "session", change: e.type as "worker-question", ...where, ...(e.session !== undefined ? { session: e.session } : {}), detail: e.detail, at: e.at };
   }

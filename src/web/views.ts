@@ -13,7 +13,7 @@ import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
-import { configRuntimeOf, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { configRuntimeOf, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
@@ -250,7 +250,7 @@ export class WebViews {
     };
   }
 
-  /** Tickets the clerk merged in the last seven days, newest day first, in the owner's time zone. */
+  /** Tickets the clerk merged, and those closed as already fixed, in the last seven days, newest day first, in the owner's time zone. */
   async shipped(): Promise<ShippedView> {
     const { timeZone } = await this.deps.config();
     const since = this.deps.clock.now() - SHIPPED_DAYS * 24 * 60 * 60_000;
@@ -267,19 +267,20 @@ export class WebViews {
         return [];
       });
       for (const event of events) {
-        if (event.type !== "merged" || Date.parse(event.at) < since) continue;
+        if ((event.type !== "merged" && event.type !== "ticket-closed") || Date.parse(event.at) < since) continue;
         const title = event.ticket !== undefined ? titles.get(event.ticket.toLowerCase()) : undefined;
         items.push({
           track: formatTicketRef(entry.ref),
           at: event.at,
           detail: event.detail,
+          ...(event.type === "ticket-closed" ? { closed: true as const } : {}),
           ...(event.ticket !== undefined ? { ticket: event.ticket } : {}),
           ...(event.pr !== undefined ? { pr: event.pr } : {}),
           ...(title !== undefined ? { title } : {}),
           related: [
             link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
             event.ticket !== undefined ? refLink("ticket", event.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
-            prLink(event.pr, "no PR recorded"),
+            prLink(event.pr, event.type === "ticket-closed" ? "closed without a PR" : "no PR recorded"),
           ],
         });
       }
@@ -293,18 +294,19 @@ export class WebViews {
       if (last?.date === date) last.items.push(item);
       else days.push({ date, items: [item] });
     }
-    return { days, timeZone, total: items.length, ...(unread.length > 0 ? { unread } : {}) };
+    return { days, timeZone, total: items.filter((i) => i.closed !== true).length, ...(unread.length > 0 ? { unread } : {}) };
   }
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers, the default and the blind pick's.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
     const manager = { ...config.sessions.manager, choices: choices("manager") };
     const worker = { ...config.sessions.worker, choices: choices("worker") };
     const triage = { ...config.sessions.triage, choices: choices("triage") };
-    const runtimes = { ids: Object.keys(runtimeEntries(config)), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
+    const ids = Object.keys(runtimeEntries(config));
+    const runtimes = { ids, sessionIds: ids.filter((id) => runsSessions(runtimeOf(id))), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,

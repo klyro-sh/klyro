@@ -15,7 +15,7 @@ async function readStdin(): Promise<string> {
 }
 
 try {
-  if (command === "hook" && hook !== undefined && (await runFastHook(hook, { env: process.env, stdin: readStdin, clock: systemClock }))) {
+  if (command === "hook" && hook !== undefined && (await runFastHook(hook, { env: process.env, stdin: readStdin, clock: systemClock, print: (output) => process.stdout.write(`${output}\n`) }))) {
     // A hook of every turn end and notification: recorded without the whole CLI.
   } else if (command === "hook" && hook !== undefined && GUARD_HOOKS.includes(hook)) {
     // Nothing reads stdin before the import, so a rerun after `klyro update` swapped the build mid-load gets it whole.

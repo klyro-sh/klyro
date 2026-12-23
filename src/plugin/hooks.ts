@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { isAbsolute, join, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
@@ -228,6 +228,8 @@ function checkReading(command: string, stripped: string, role: string | undefine
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
+  // Read over the whole command: `export` or `unset` in one part changes the next.
+  if (SESSION_VARIABLE.test(stripped) && TICKET_CLOSE.test(ownerText ?? stripped) && role === "manager") return TICKET_CLOSE_IDENTITY_REASON;
   // Each part of a chain, pipe or background `&` is checked on its own, after
   // heredoc bodies are removed and quoted text is made one word (see withoutQuoted).
   // An `&` in a redirection (`2>&1`, `>&2`, `&>file`) is not a separator, and
@@ -345,7 +347,7 @@ const DOWNLOAD_REASON =
 
 /** Credential locations, by the path segment that names them anywhere in a path. */
 export const CREDENTIAL_SEGMENT =
-  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json)(?:\/|$)/;
+  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json)(?:\/|$)/;
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
@@ -625,6 +627,13 @@ function ownerCall(...words: readonly string[]): RegExp {
   return new RegExp(String.raw`${KLYRO_NAME}${first}${words.join(next)}(?![A-Za-z0-9_-])`, "i");
 }
 
+const TICKET_CLOSE = ownerCall("ticket", "close");
+/** The variables that name the calling session. */
+const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
+/** Why a manager's `klyro ticket close` is refused when the command also names one of SESSION_VARIABLE. */
+export const TICKET_CLOSE_IDENTITY_REASON =
+  "Run klyro ticket close without KLYRO_ROLE or KLYRO_SESSION in the command: it closes a ticket as the session that calls it, never as another one.";
+
 const IDENTITY_CALL = ownerCall("identity");
 /** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
 const IDENTITY_CONFIG = new RegExp(String.raw`${KLYRO_NAME}[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)`, "i");
@@ -723,6 +732,8 @@ interface OwnerCallTest {
   readonly ownerCall: RegExp;
   /** True for the call a session may make as its whole command, in plain form (see isPlainDecisionPost). */
   readonly plainAllowed?: true;
+  /** The one role the rule leaves alone. */
+  readonly except?: "manager";
 }
 /** What a rule looks for in a part: a pattern, a function where one pattern could not stay linear, or an owner-only call. */
 type RuleTest = RegExp | ((part: string) => boolean) | OwnerCallTest;
@@ -733,6 +744,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}gh\\s+api\\b.*\\benablePullRequestAutoMerge\\b`), "Klyro does not use GitHub auto-merge; the clerk merges."],
   [new RegExp(`${START}gh\\s+pr\\s+review\\b.*\\s(?:--approve|-a)(?=\\s|$)`), "A Klyro session never approves a PR; approval comes from a reviewer."],
   [{ ownerCall: ownerCall("ticket", "approve-merge") }, APPROVE_MERGE_OWNER_ONLY],
+  [{ ownerCall: TICKET_CLOSE, except: "manager" }, TICKET_CLOSE_MANAGER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
   [{ ownerCall: ownerCall("decision", "answer") }, DECISION_ANSWER_OWNER_ONLY],
   [{ ownerCall: ownerCall("decision", "post"), plainAllowed: true }, DECISION_POST_ALONE_REASON],
@@ -970,6 +982,7 @@ function guardOne(part: string, role: string | undefined, ownerPart: string | un
       if (rule(part)) return reason;
     } else if ("ownerCall" in rule) {
       if (plainPost && rule.plainAllowed === true) continue;
+      if (rule.except !== undefined && rule.except === role) continue;
       const found = ownerPart === undefined ? null : rule.ownerCall.exec(ownerPart);
       if (found !== null) return reason + mentionHint(part, found[0]);
     } else if (rule.test(part)) return reason;

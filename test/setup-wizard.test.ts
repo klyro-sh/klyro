@@ -231,6 +231,14 @@ describe("setup wizard", () => {
     expect(results[0]).toMatchObject({ outcome: "attention", detail: "Claude Code 2.1.200 is too old: Klyro needs 2.1.314 or newer" });
   });
 
+  it("names why a local runtime is not ready, and asks for no sign-in", async () => {
+    const config = parseConfig({ runtimes: { flint: { kind: "local-pi", local: { server: "rec", model: "flint" } } }, inbox: { blindPickRuntime: "flint" } });
+    const h = harness({ platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [resolveRuntime(config, "flint")] } });
+    await runWizard(h.deps);
+    expect(h.said.join("\n")).toContain("Local Pi is not ready: `rec status` gave an answer Klyro cannot read");
+    expect(h.said.join("\n")).not.toContain("signed in");
+  });
+
   it("checks the configured runtime command, after tmux and before gitleaks", async () => {
     const custom = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/my cc/cl'aude;x" } } }), "claude-code");
     const h = harness({ missing: ["/opt/my cc/cl'aude;x"], platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [custom] } });

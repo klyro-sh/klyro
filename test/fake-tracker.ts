@@ -152,6 +152,7 @@ export class FakeTracker implements Tracker {
       closed: ticket.closed,
       status: this.status(ticket),
       editor: ticket.editedBy ?? ticket.author,
+      author: ticket.author,
       viewer: this.ownerLogin,
     };
   }

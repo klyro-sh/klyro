@@ -302,6 +302,8 @@ export interface IssueBrief extends Omit<IssueText, "title"> {
    * token Klyro writes with.
    */
   readonly editor?: string;
+  /** Who opened the issue; undefined for a deleted account. */
+  readonly author?: string;
   /** The login of the token Klyro reads with: the owner. */
   readonly viewer: string;
 }
@@ -360,6 +362,7 @@ function toIssueBrief(issue: GqlIssueBrief, viewer: string): IssueBrief {
     closed: issue.state === "CLOSED",
     labels: labelNames(issue.labels),
     ...(editor !== undefined ? { editor } : {}),
+    ...(issue.author !== null ? { author: issue.author.login } : {}),
     viewer,
   };
 }

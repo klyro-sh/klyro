@@ -6,7 +6,7 @@ import { type KlyroConfig, loadConfig } from "../config.js";
 import { type ContextDeps, sessionRegistry } from "../context.js";
 import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
 import type { InstallDeps } from "../install.js";
-import { isInside } from "../plugin/helper-guard.js";
+import { isInside } from "../paths-inside.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { Refusal } from "../refusal.js";
 import { roleRuntime } from "../runtimes/index.js";

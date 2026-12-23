@@ -190,6 +190,7 @@ describe("away mode on /more", () => {
     stubPasskey();
     await show(true);
     await act(async () => fireEvent.click(main().getByRole("button", { name: "Turn on" })));
+    expect(screen.getByText(/^Sessions are told you are away, decide what they can and leave the rest in the decision inbox/)).toBeTruthy();
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Turn on" })));
     await flush();
     expect(calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body])).toEqual([

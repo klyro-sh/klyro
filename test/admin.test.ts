@@ -132,6 +132,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
       clock,
     },
     remoteKeys,
+    identity: new IdentityStore(stateDir, clock),
     enrollment,
     passkeys,
     memory: new MemoryStore({ stateDir, clock }),
@@ -665,6 +666,8 @@ describe("All settings", () => {
     for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX", "gatesX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
+    // Another kind's setting is not a field of the built-in runtime.
+    expect([...keys].filter((key) => key.startsWith("runtimes.")).sort()).toEqual(["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"]);
     for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
@@ -973,6 +976,54 @@ describe("remote access", () => {
     const removed = await s.api("/api/admin/action", { action: remove, assertion: await s.sign(key, { kind: "admin", action: remove }) });
     expect(removed.body).toMatchObject({ command: "klyro remote keys remove phonekey123456", lines: ["Removed phone (phonekey1234)."] });
     expect(await s.remoteKeys.list()).toEqual([]);
+  });
+
+  /** Two device keys, each with a sign-in device and its session, and the localhost page's own. */
+  async function signedInDevices(s: Awaited<ReturnType<typeof serve>>) {
+    const key = await s.register();
+    const local = await s.passkeys.read();
+    if (local === undefined) throw new Error("no passkey");
+    const origin = `https://${HOST}:8443`;
+    const identity = new IdentityStore(s.stateDir, new FakeClock());
+    const signIn = async (kind: "local-browser" | "remote-browser", credentialId: string) =>
+      identity.startSession((await identity.addDevice({ kind, label: credentialId, credentialId, publicKey: local.publicKey })).id, origin);
+    for (const id of ["phonekey123456", "tabletkey12345"]) {
+      await s.remoteKeys.add({ kind: "webauthn", id, publicKey: "x", counter: 0, rpId: HOST, origin, label: id.slice(0, -8), registeredAt: new Date(0).toISOString() });
+    }
+    const phone = await signIn("remote-browser", "phonekey123456");
+    const tablet = await signIn("remote-browser", "tabletkey12345");
+    const page = await signIn("local-browser", local.id);
+    const remove = async (start: string) => {
+      const action = { id: "remote-key-remove", key: start };
+      return s.api("/api/admin/action", { action, assertion: await s.sign(key, { kind: "admin", action }) });
+    };
+    return { identity, origin, phone, tablet, page, localId: local.id, remove };
+  }
+
+  it("removes a device key's sign-in with it, and leaves every other device's", async () => {
+    const s = await serve();
+    const d = await signedInDevices(s);
+    const removed = await d.remove("phonekey");
+    expect(removed.status).toBe(200);
+    expect(removed.body.lines).toEqual(["Removed phonek (phonekey1234)."]);
+    expect((await d.identity.devices()).map((x) => x.credentialId)).toEqual(["tabletkey12345", d.localId]);
+    expect(await d.identity.check(d.phone.token, d.origin)).toBeUndefined();
+    expect(await d.identity.check(d.tablet.token, d.origin)).toBeDefined();
+    expect(await d.identity.check(d.page.token, d.origin)).toBeDefined();
+    expect(JSON.parse(await readFile(join(s.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
+  });
+
+  it("removes a device key and says its sign-in may remain when the devices cannot be read", async () => {
+    const s = await serve();
+    const d = await signedInDevices(s);
+    const devices = join(s.stateDir, "identity", "devices.json");
+    await writeFile(devices, "{");
+    const removed = await d.remove("phonekey123456");
+    expect(removed.status).toBe(200);
+    expect(removed.body.lines).toEqual(["Removed phonek (phonekey1234).", expect.stringMatching(/a sign-in file does not parse.*sign-in may remain.*`klyro identity reset`/)]);
+    expect(String(removed.body.lines)).not.toContain(s.stateDir);
+    expect((await s.remoteKeys.list()).map((k) => k.id)).toEqual(["tabletkey12345"]);
+    expect(await readFile(devices, "utf8")).toBe("{");
   });
 });
 

@@ -20,7 +20,7 @@ let nextId = 1;
 const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
 const settingsView: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null } },
   tracks: [],
   log: [],
   defaults: SETTINGS_DEFAULTS,
@@ -87,6 +87,7 @@ describe("every view is live without a click", () => {
   const cases: ReadonlyArray<{ view: string; path: string; event: Record<string, unknown>; other: Record<string, unknown> }> = [
     { view: "/inbox", path: "/api/decisions", event: { type: "decision" }, other: { type: "merged" } },
     { view: "/shipped", path: "/api/shipped", event: { type: "merged" }, other: { type: "decision" } },
+    { view: "/shipped", path: "/api/shipped", event: { type: "ticket-closed" }, other: { type: "decision" } },
     { view: "/settings", path: "/api/settings", event: changed("config"), other: { type: "merged" } },
     { view: "/settings", path: "/api/settings", event: changed("switches"), other: changed("tracks") },
     { view: "/settings", path: "/api/roles", event: changed("config"), other: changed("tracks") },

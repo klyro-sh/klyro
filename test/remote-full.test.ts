@@ -157,7 +157,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
     // The real removal, but for the made-up key "abcdef".
     removeRemoteKey: async (key: string) => {
-      if (key !== "abcdef") return new AdminService({ remoteKeys } as unknown as AdminDeps).removeRemoteKey(key);
+      if (key !== "abcdef") return new AdminService({ remoteKeys, identity: new IdentityStore(dir, clock) } as unknown as AdminDeps).removeRemoteKey(key);
       adminCalls.push(`removeRemoteKey ${key}`);
       return [];
     },

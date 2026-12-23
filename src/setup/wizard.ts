@@ -230,6 +230,11 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
       io.say(problem);
       return [problem];
     }
+    case "not-ready": {
+      const problem = `${displayName} is not ready: ${verdict.problem}`;
+      io.say(problem);
+      return [problem];
+    }
     case "version-unknown":
       io.say(`${displayName} ${version}: could not read its version, so could not tell whether it is ${requirementText(probe)}`);
       if (verdict.signInUnknown) io.say(`${displayName} ${version}: could not tell whether it is signed in`);

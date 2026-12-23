@@ -1,12 +1,11 @@
 import type { IncomingMessage } from "node:http";
 import type { z } from "zod";
-import { SignatureError } from "../decisions/passkey.js";
-import type { Device } from "../identity/store.js";
+import { SignatureError, type Signer } from "../decisions/passkey.js";
+import type { Device, IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { apiPath, type Handlers, HttpError, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
 import type { signInBody } from "./schemas.js";
-import type { Handling, InboxServerDeps } from "./server.js";
-import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "./shared-admin.js";
+import type { InboxServerDeps } from "./server.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */
 export interface SignInConfig {
@@ -14,6 +13,35 @@ export interface SignInConfig {
   signInOn(): Promise<boolean>;
   /** `remote.enabled`, for the warning that remote access is a way around sign-in. */
   remoteOn(): Promise<boolean>;
+}
+
+/**
+ * What differs between the pages that sign in. The localhost page's is built in
+ * server.ts, the only one so far: klyro-sh/klyro#206 builds the Tailscale page's.
+ */
+export interface SignInPage {
+  /** The page's origin, which its passkeys and sessions are bound to. */
+  readonly origin: string;
+  /** Whether the request names the page's own host. */
+  readonly onHost: (req: IncomingMessage) => boolean;
+  /** The address a token is bound to, read from the request; undefined on a page that binds none. */
+  readonly peer: (req: IncomingMessage) => string | undefined;
+  /** What a browser that signs in here is recorded as. */
+  readonly kind: Device["kind"];
+  /** A registered passkey of this page by its credential id: its public key, and the label its device gets. */
+  readonly passkey: (credentialId: string) => Promise<{ readonly publicKey: string; readonly label: string } | undefined>;
+  /** How the owner gets back in. */
+  readonly recovery: string;
+  /** What to warn of while sign-in is on, if anything. */
+  readonly warning: () => Promise<string | undefined>;
+}
+
+/** What sign-in uses, whichever server the page is on. */
+export interface SignInDeps {
+  readonly identity: Pick<IdentityStore, "devices" | "addDevice" | "removeForCredential" | "startSession" | "check" | "endSession">;
+  readonly identityCodes: InboxServerDeps["identityCodes"];
+  readonly signInConfig: SignInConfig;
+  readonly signer: Pick<Signer, "registered" | "signInOptions" | "verifySignIn">;
 }
 
 /** Fails closed: when nobody can say whether sign-in is on, the page needs it. */
@@ -32,34 +60,29 @@ export function openRoute(method: string, pathname: string): boolean {
   return route !== undefined && OPEN_ROUTE_IDS.includes(route.id);
 }
 
-/** Passkeys, and so sessions, belong to the name "localhost": a request to 127.0.0.1 or [::1] is never signed in. */
-function onLocalhost(req: IncomingMessage, port: number): boolean {
-  return (req.headers.host ?? "").toLowerCase() === `localhost:${port}`;
-}
-
 function bearerToken(req: IncomingMessage): string | undefined {
   return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
 }
 
 /** Whether the request carries a live session's token for this page. */
-export async function signedIn(req: IncomingMessage, deps: Pick<Handling, "identity" | "port">): Promise<boolean> {
+export async function signedIn(req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
   const token = bearerToken(req);
-  return token !== undefined && onLocalhost(req, deps.port) && (await deps.identity.check(token, `http://localhost:${deps.port}`)) !== undefined;
+  return token !== undefined && page.onHost(req) && (await deps.identity.check(token, page.origin, page.peer(req))) !== undefined;
 }
 
 export const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
 
-export function needLocalhost(req: IncomingMessage, port: number): void {
-  if (!onLocalhost(req, port)) throw new HttpError(403, `passkeys work only at http://localhost:${port}`);
+export function needPageHost(req: IncomingMessage, page: SignInPage): void {
+  if (!page.onHost(req)) throw new HttpError(403, `passkeys work only at ${page.origin}`);
 }
 
-/** Records this browser as a device of the local passkey `credentialId`, which just signed or was just registered. */
-export async function addBrowser(deps: Handling, credentialId: string): Promise<Device> {
-  const record = await deps.passkeys.read();
-  if (record?.id !== credentialId) throw new SignatureError(PASSKEY_GONE);
-  const device = await deps.identity.addDevice({ kind: "local-browser", label: "localhost browser", credentialId, publicKey: record.publicKey });
-  // `klyro passkey remove` deletes the passkey, then its devices: one added in between would outlive it.
-  if ((await deps.passkeys.read())?.id !== credentialId) {
+/** Records this browser as a device of the page's passkey `credentialId`, which just signed or was just registered. */
+export async function addBrowser(deps: Pick<SignInDeps, "identity">, page: SignInPage, credentialId: string): Promise<Device> {
+  const record = await page.passkey(credentialId);
+  if (record === undefined) throw new SignatureError(PASSKEY_GONE);
+  const device = await deps.identity.addDevice({ kind: page.kind, label: record.label, credentialId, publicKey: record.publicKey });
+  // `klyro passkey remove` and `klyro remote keys remove` delete the passkey, then its devices: one added in between would outlive it.
+  if ((await page.passkey(credentialId)) === undefined) {
     await deps.identity.removeForCredential(credentialId);
     throw new SignatureError(PASSKEY_GONE);
   }
@@ -67,25 +90,27 @@ export async function addBrowser(deps: Handling, credentialId: string): Promise<
 }
 const PASSKEY_GONE = "that passkey is no longer registered; start again";
 
-export function startBrowserSession(deps: Handling, device: Device): Promise<{ token: string; expiresAt: string }> {
-  return deps.identity.startSession(device.id, `http://localhost:${deps.port}`);
+/** Starts a session on this page for the device, bound to the address the request came from where the page has one. */
+export async function startBrowserSession(deps: Pick<SignInDeps, "identity">, page: SignInPage, req: IncomingMessage, device: Device): Promise<{ token: string; expiresAt: string }> {
+  return deps.identity.startSession(device.id, page.origin, page.peer(req));
 }
 
-/** Sign-in on the localhost page (SPEC "Identity"). */
-export function signInHandlers(deps: Handling): Handlers {
+/** The sign-in routes of one page (SPEC "Identity"). */
+export function signInHandlers(deps: SignInDeps, page: SignInPage): Handlers {
   const needOn = async (): Promise<void> => {
     if (!(await signInNeeded(deps))) throw new Refusal("sign-in is off (`identity.signIn`)");
   };
   return {
     getIdentity: async ({ req }) => {
       const signIn = await signInNeeded(deps);
+      const warning = signIn ? await page.warning() : undefined;
       return {
         signIn,
         // An unreadable passkey.json is no passkey here, so the page can still show how to recover; signing with it fails.
         passkey: await deps.signer.registered().catch(() => false),
-        signedIn: await signedIn(req, deps),
-        recovery: SIGN_IN_RECOVERY,
-        ...(signIn && (await deps.signInConfig.remoteOn().catch(() => false)) ? { warning: SIGN_IN_REMOTE_WARNING } : {}),
+        signedIn: await signedIn(req, deps, page),
+        recovery: page.recovery,
+        ...(warning !== undefined ? { warning } : {}),
       };
     },
     postSignInOptions: async () => {
@@ -95,16 +120,16 @@ export function signInHandlers(deps: Handling): Handlers {
     postSignIn: async ({ req, body }) => {
       const { assertion, code } = body as z.infer<typeof signInBody>;
       await needOn();
-      needLocalhost(req, deps.port);
+      needPageHost(req, page);
       // The passkey signs before a code is looked at, so nobody without it can guess or use up a code here.
       const { credentialId } = await deps.signer.verifySignIn(assertion as never);
       let device = (await deps.identity.devices()).find((d) => d.credentialId === credentialId);
       if (device === undefined) {
         if (code === undefined) throw new HttpError(403, NEEDS_CODE);
         await deps.identityCodes.take(code);
-        device = await addBrowser(deps, credentialId);
+        device = await addBrowser(deps, page, credentialId);
       }
-      return startBrowserSession(deps, device);
+      return startBrowserSession(deps, page, req, device);
     },
     postSignOut: async ({ req }) => {
       const token = bearerToken(req);
