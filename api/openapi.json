@@ -5317,7 +5317,7 @@
             }
           },
           "id": {
-            "description": "Unique within one answer, and the same in the next while the thing stands",
+            "description": "Unique within one answer, and the same in the next while the thing stands. Items that would share one get ~2, ~3 after it by their order, so those can shift when an earlier one goes away",
             "type": "string"
           },
           "label": {

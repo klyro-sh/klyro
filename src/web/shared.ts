@@ -46,7 +46,7 @@ export interface NeedItem {
   readonly parts?: NeedParts;
   /** What this item links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
-  /** `<type>:<subject>`, unique within one answer and the same in the next while the thing stands; a decision's own id on an item of kind `decision`. The Now view always sets it. */
+  /** `<type>:<subject>`, unique within one answer and the same in the next while the thing stands, except that items which would share one get `~2`, `~3` by their order, so those can shift when an earlier one goes; a decision's own id on an item of kind `decision`. The Now view always sets it. */
   readonly id?: string;
   /** The kind in words, such as "Merge". The Now view always sets it. */
   readonly label?: string;

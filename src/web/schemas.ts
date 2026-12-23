@@ -78,7 +78,7 @@ const need = z
     actions: z.array(ownerActionSchema).optional(),
     parts: needParts.optional(),
     related: z.array(related).optional(),
-    id: z.string().optional().describe("Unique within one answer, and the same in the next while the thing stands"),
+    id: z.string().optional().describe("Unique within one answer, and the same in the next while the thing stands. Items that would share one get ~2, ~3 after it by their order, so those can shift when an earlier one goes away"),
     label: z.string().optional().describe("The kind in words"),
     title: z.string().optional().describe("One plain sentence"),
     track: z.string().optional().describe("The registered track it is about, as owner/repo#n"),

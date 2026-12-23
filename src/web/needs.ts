@@ -162,7 +162,7 @@ export class NeedNames {
   }
 }
 
-/** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. */
+/** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. Such an id can pass to the next item when an earlier one goes away. */
 export function uniqueIds(items: readonly NeedDraft[]): NeedDraft[] {
   const used = new Set<string>();
   return items.map((item) => {
