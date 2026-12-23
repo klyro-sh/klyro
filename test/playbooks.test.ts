@@ -1300,9 +1300,18 @@ describe("guardBash", () => {
       expect(guardBash(`${open}; id`, "worker")).toBe(REASON);
     });
 
-    it("names the four commands among what a worker may run", () => {
+    it("holds klyro change edit and klyro change ready to the same rule", () => {
+      const edit = "klyro change edit --title 'feat(x): it'\\''s done' --body-file pr-body.md";
+      for (const command of [edit, "klyro change ready"]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+        expect(guardBash(`${command}; id`, "worker"), command).toBe(REASON);
+      }
+      expect(guardBash('klyro change edit --title "$(id)" --body-file pr-body.md', "worker")).toBe(REASON);
+    });
+
+    it("names the six commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 

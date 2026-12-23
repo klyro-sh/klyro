@@ -34,7 +34,7 @@ import {
   suppressions,
 } from "../src/quality/scan.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
-import { hasRollbackSection } from "../src/quality/pr-body.js";
+import { cutQualitySection, hasRollbackSection } from "../src/quality/pr-body.js";
 import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quality/proof.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
@@ -877,6 +877,29 @@ const PROVED = {
   reason: "`./zuke test` passes at the head and fails without the change (1 file reverted)",
   runs: { head: RUN_OK, reverted: RUN_FAILED },
 };
+
+describe("cutQualitySection", () => {
+  const [START, END] = ["<!-- klyro:quality -->", "<!-- /klyro:quality -->"];
+
+  it("gives the text before, the section and the text after, as they are", () => {
+    expect(cutQualitySection(`a \n${START}\nx\n${END}\r\n b`)).toEqual({ before: "a \n", section: `${START}\nx\n${END}`, after: "\r\n b" });
+    expect(cutQualitySection(`${START}${END}`)).toEqual({ before: "", section: `${START}${END}`, after: "" });
+  });
+
+  it.each([
+    ["no marker", "a"],
+    ["a start only", `a ${START} b`],
+    ["an end only", `a ${END} b`],
+    ["an end before the start", `${END} a ${START}`],
+  ])("gives nothing for a body with %s", (_, body) => {
+    expect(cutQualitySection(body)).toBeUndefined();
+  });
+
+  it("ends at the first end marker, and does not judge the markers inside", () => {
+    const section = `${START}${START}<!-- klyro:review -->${END}`;
+    expect(cutQualitySection(`${END}a${section}b${END}`)).toEqual({ before: `${END}a`, section, after: `b${END}` });
+  });
+});
 
 describe("hasRollbackSection", () => {
   const OPEN = "<!" + "--";

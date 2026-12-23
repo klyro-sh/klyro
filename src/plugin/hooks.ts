@@ -497,9 +497,10 @@ const OUTSIDE_CALL_FIRST = new RegExp(`^${OUTSIDE_CALL.source}`);
 /**
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
- * `klyro change open` is not one: its title is held to the plain-arguments
- * rule every command in EXCLUDED_COMMANDS gets, as the title of `gh pr create`
- * is, and its longer text comes from a file the command checks itself.
+ * `klyro change open` and `klyro change edit` are not: their title is held to
+ * the plain-arguments rule every command in EXCLUDED_COMMANDS gets, as the
+ * title of `gh pr create` is, and their longer text comes from a file the
+ * command checks itself.
  */
 export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
@@ -953,7 +954,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open` and `klyro track list`; track switches are the owner's alone, and away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open`, `klyro change edit`, `klyro change ready` and `klyro track list`; track switches are the owner's alone, and away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 

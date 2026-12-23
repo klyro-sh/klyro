@@ -282,6 +282,15 @@ export interface OpenChange {
   readonly ref: ChangeRef;
   /** The author's login; "" when the host gives none. */
   readonly author: string;
+  readonly draft: boolean;
+  /** The repo's default branch; "" when the host names none. */
+  readonly defaultBranch: string;
+}
+
+/** What to write to a change: only the fields given are sent. */
+export interface ChangeEdit {
+  readonly title?: string;
+  readonly body?: string;
 }
 
 /** A draft change to open: from which branch, and its texts. */
@@ -299,10 +308,10 @@ export class BranchNotFoundError extends Error {
   }
 }
 
-/** The host did not say how the request to open a change ended: the change may have been made. */
+/** The host did not say how a write to a change ended (opening it, editing it, marking it ready): it may have worked. */
 export class ChangeMaybeMadeError extends Error {
   constructor(detail: string, options?: ErrorOptions) {
-    super(`the code host did not confirm the change: ${detail}`, options);
+    super(`the code host did not confirm the write: ${detail}`, options);
     this.name = "ChangeMaybeMadeError";
   }
 }
@@ -334,6 +343,14 @@ export interface CodeHost {
   /** Every check on the change's head, read fresh. */
   changeChecks(change: ChangeRef): Promise<ChangeChecks>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
+  /**
+   * Edits a change's title, body or both with one request that is never
+   * repeated after a failure: a late second one could overwrite a newer body.
+   * Throws a ChangeMaybeMadeError when the host does not say whether it worked.
+   */
+  editChange(change: ChangeRef, edit: ChangeEdit): Promise<void>;
+  /** Marks a draft change ready for review, sent once like `editChange`; throws a ChangeMaybeMadeError when the host does not confirm it. */
+  markChangeReady(change: ChangeRef): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
   /** Posts a top-level comment on the change from the owner's login. */

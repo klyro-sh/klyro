@@ -6,7 +6,7 @@ import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, newestCheckTime, newestEpoch, r
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeMaybeMadeError } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
 
@@ -377,7 +377,24 @@ export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, bra
       const from = p.head.repo as { id: number } | null;
       return p.state === "open" && p.head.ref === branch && from !== null && from.id === p.base.repo.id;
     })
-    .map((p) => ({ ref: changeFromParts({ owner, repo, number: p.number }), author: p.user?.login ?? "" }));
+    .map((p) => ({
+      ref: changeFromParts({ owner, repo, number: p.number }),
+      author: p.user?.login ?? "",
+      draft: p.draft === true,
+      // The client's types promise a name; an answer without one must not read as a branch.
+      defaultBranch: (p.base.repo.default_branch as string | undefined) ?? "",
+    }));
+}
+
+/**
+ * What to throw for a write that failed: GitHub's own error when it refused
+ * the request, else a ChangeMaybeMadeError. Only a 4xx says it refused; the
+ * client gives a lost connection the status 500.
+ */
+function writeFailure(error: unknown): unknown {
+  const { status, message } = error as { status?: number; message?: string };
+  if (status !== undefined && status >= 400 && status < 500) return error;
+  return new ChangeMaybeMadeError(message ?? "no answer", { cause: error });
 }
 
 /**
@@ -403,10 +420,7 @@ export async function openDraftPull(client: GitHubClient, at: TicketRef, draft: 
     });
     number = data.number;
   } catch (error) {
-    const { status, message } = error as { status?: number; message?: string };
-    // Only a 4xx says GitHub refused the request; the client gives a lost connection the status 500.
-    if (status !== undefined && status >= 400 && status < 500) throw error;
-    throw new ChangeMaybeMadeError(message ?? "no answer", { cause: error });
+    throw writeFailure(error);
   }
   if (!Number.isSafeInteger(number)) throw new ChangeMaybeMadeError("the answer was cut short");
   return changeFromParts({ owner, repo, number: number as number });
@@ -463,6 +477,67 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
 
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
   await client.rest.pulls.update({ ...pullParams(pull), body });
+}
+
+/** Writes a pull request's title, body or both, without the client's retries. Any 2xx is done. */
+export async function editPull(client: GitHubClient, pull: ChangeRef, edit: ChangeEdit): Promise<void> {
+  const { title, body } = edit;
+  try {
+    await client.rest.pulls.update({
+      ...pullParams(pull),
+      ...(title !== undefined ? { title } : {}),
+      ...(body !== undefined ? { body } : {}),
+      request: { retries: 0 },
+    });
+  } catch (error) {
+    throw writeFailure(error);
+  }
+}
+
+const MARK_READY_MUTATION = `
+mutation KlyroMarkReady($id: ID!) {
+  markPullRequestReadyForReview(input: { pullRequestId: $id }) { pullRequest { isDraft } }
+}`;
+
+/** GitHub's error for a query it did not finish: what the query did until then may stand. */
+const UNFINISHED = /Something went wrong while executing your query/i;
+
+/** The answer to MARK_READY_MUTATION, as far as GitHub gave one. */
+interface MarkReadyAnswer {
+  readonly data?: { readonly markPullRequestReadyForReview?: { readonly pullRequest?: { readonly isDraft?: unknown } | null } | null } | null | undefined;
+  readonly errors?: unknown;
+}
+
+/**
+ * Marks a draft pull request ready for review. Only this mutation does it, and
+ * it takes the pull request's node id, read first. It is sent without the
+ * client's retries, and only its own answer says whether it worked.
+ */
+export async function markPullReady(client: GitHubClient, pull: ChangeRef): Promise<void> {
+  const { data: read } = await client.rest.pulls.get(pullParams(pull));
+  // An answer that was cut short is text, whatever the client's types say.
+  const id = (read as { node_id?: unknown } | null)?.node_id;
+  if (typeof id !== "string" || id === "") throw new Error(`GitHub gave no id for ${formatChangeRef(pull)}, so it was not marked ready; run the same command again`);
+
+  let answer: MarkReadyAnswer | undefined;
+  let failure: unknown;
+  try {
+    answer = { data: await client.graphql<MarkReadyAnswer["data"]>(MARK_READY_MUTATION, { id, request: { retries: 0 } }) };
+  } catch (error) {
+    failure = error;
+    const { status, message, name, response } = error as { status?: number; message?: string; name?: string; response?: unknown };
+    if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeMaybeMadeError(message ?? "", { cause: error }) : writeFailure(error);
+    // An answer with errors: the graphql client's own error holds it as `response`, the throttling plugin's one level down.
+    answer = (name === "GraphqlResponseError" ? response : (response as { data?: unknown } | undefined)?.data) as MarkReadyAnswer | undefined;
+  }
+  const errors = (Array.isArray(answer?.errors) ? answer.errors : []).map((e: unknown) => String((e as { message?: unknown } | null)?.message ?? "no reason given"));
+  const reason = errors.join("; ");
+  const options = failure === undefined ? undefined : { cause: failure };
+  if (UNFINISHED.test(reason)) throw new ChangeMaybeMadeError(reason, options);
+  const result = answer?.data?.markPullRequestReadyForReview;
+  if (result?.pullRequest?.isDraft === false) return;
+  if (errors.length > 0 && (result === undefined || result === null)) throw new Error(`GitHub did not mark ${formatChangeRef(pull)} ready: ${reason}`, options);
+  throw new ChangeMaybeMadeError(reason === "" ? "the answer does not say that the pull request is ready" : reason, options);
 }
 
 /** Posts a top-level comment on a pull request (GitHub keeps them as issue comments). */
