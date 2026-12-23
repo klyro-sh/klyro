@@ -100,7 +100,7 @@ export async function claudeAsk(command: string, run: Runner, input: AskInput): 
  * owner's or the worktree's loads. The prompt goes on standard input, so `ps`
  * does not show it.
  */
-export async function claudeRunHelper(command: string, run: Runner, input: HelperInput): Promise<AskResult> {
+export async function claudeRunHelper(run: Runner, input: HelperInput): Promise<AskResult> {
   const args = [
     "-p",
     "--permission-mode",
@@ -120,8 +120,8 @@ export async function claudeRunHelper(command: string, run: Runner, input: Helpe
     "--append-system-prompt",
     input.system,
   ];
-  const result = await run(command, args, { cwd: input.cwd, env: { ...input.env }, timeoutMs: input.timeoutMs, signal: input.signal, input: input.prompt });
-  return askResult(command, result);
+  const result = await run(input.command, args, { cwd: input.cwd, env: { ...input.env }, timeoutMs: input.timeoutMs, signal: input.signal, input: input.prompt });
+  return askResult(input.command, result);
 }
 
 /** A run's reply, or an error with the command, the exit code and stderr's last line. */

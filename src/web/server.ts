@@ -19,6 +19,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
+import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
@@ -68,7 +69,7 @@ export { HttpError, type SignInConfig };
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
 
 /** Paths the web app handles itself; each serves its index.html. */
-export const APP_ROUTES: ReadonlySet<string> = new Set(["/now", "/decisions", "/shipped", "/settings", "/updates", "/inbox", "/sessions", "/health", "/improve", "/memory", "/design"]);
+export const APP_ROUTES: ReadonlySet<string> = new Set(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/settings", "/design"]);
 
 const TYPES: Record<string, string> = {
   ".js": "text/javascript; charset=utf-8",
@@ -179,7 +180,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   await syncOwnerKey(deps);
   return {
     port,
-    url: `http://localhost:${port}/now`,
+    url: `http://localhost:${port}/inbox`,
     fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
@@ -241,9 +242,10 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   const method = req.method ?? "GET";
 
   if (method === "GET" && apiPath(url.pathname) === undefined) {
+    const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
-    if (host !== localhost) return redirect(res, `http://${localhost}${url.pathname === "/" ? "/now" : url.pathname}`);
-    if (url.pathname === "/") return redirect(res, "/now");
+    if (host !== localhost) return redirect(res, `http://${localhost}${moved ?? `${url.pathname}${url.search}`}`);
+    if (moved !== undefined) return redirect(res, moved);
     // Only the Sessions page runs the terminal; every other page keeps the strict policy.
     return serveApp(res, url.pathname, deps.uiDir ?? DEFAULT_UI_DIR, APP_ROUTES, url.pathname === "/sessions" ? LOCAL_PAGE_CSP : undefined);
   }
@@ -649,7 +651,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       ADMIN_ROUTE_IDS.map((id) => [id, none]),
     );
   }
-  const localUrl = `http://localhost:${deps.port}/now`;
+  const localUrl = `http://localhost:${deps.port}/inbox`;
   // Tailscale, its serve config or an enrollment code refusing is the owner's to read (409); any other error stays a server error.
   const refused = async <T>(fn: () => Promise<T>): Promise<T> => {
     try {

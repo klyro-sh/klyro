@@ -382,9 +382,9 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "loading", wide: true, Example: () => <SaveBarDemo change="Workers at once: 8 to 9" command="klyro config set runner.maxWorkers 9" busy /> },
   ],
   LinkRow: [
-    { state: "app", Example: () => <LinkRow label={LONG_REF} value={LONG_REF} to="/now" /> },
+    { state: "app", Example: () => <LinkRow label={LONG_REF} value={LONG_REF} to="/board" /> },
     { state: "new tab", Example: () => <LinkRow label="Pull request" value="#12" to="https://example.com/pull/12" /> },
-    { state: "hover", force: "hover", Example: () => <LinkRow label="Health" value="All good" to="/health" /> },
+    { state: "hover", force: "hover", Example: () => <LinkRow label="Health" value="All good" to="/system?tab=health" /> },
     { state: "focus", force: "focus", Example: () => <LinkRow label="Sessions" value="3 running" to="/sessions" /> },
     { state: "unsafe", Example: () => <LinkRow label="Pull request" value="#12" to="javascript:alert(1)" /> },
   ],

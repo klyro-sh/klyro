@@ -120,7 +120,7 @@ const STUCK_PARTS = {
 export const now = {
   at: AT,
   needsYou: [
-    { kind: "decision", text: LONG_TITLE, link: "/decisions" },
+    { kind: "decision", text: LONG_TITLE, link: "/inbox" },
     {
       kind: "session",
       text: `${LONG_REF} waits for you to trust its folder`,

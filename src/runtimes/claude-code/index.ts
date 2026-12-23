@@ -65,7 +65,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     parseLaunchArgs: claudeParseLaunchArgs,
     resumeArgs: claudeResumeArgs,
     ask: (run, input) => claudeAsk(command, run, input),
-    runHelper: (run, input) => claudeRunHelper(command, run, input),
+    runHelper: claudeRunHelper,
     launchOptions: () => ({ permissionMode }),
     // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.
     hooks: CLAUDE_CODE_HOOKS,

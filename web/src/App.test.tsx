@@ -69,14 +69,17 @@ function decision(id: string, extra: { askFirst?: string; needsSignature?: boole
 }
 
 describe("app", () => {
-  it("opens the view the address names, and /inbox as Decisions", () => {
-    expect(viewFor("/inbox")).toBe("/decisions");
-    expect(viewFor("/nowhere")).toBe("/now");
+  it("opens the view the address names, and Decisions for an unknown one", () => {
+    expect(viewFor("/inbox")).toBe("/inbox");
+    expect(viewFor("/nowhere")).toBe("/inbox");
+    expect(viewFor("/system")).toBe("/system?tab=health");
+    expect(viewFor("/system?tab=x")).toBe("/system?tab=health");
+    expect(viewFor("/system?finding=N-1&tab=improve")).toBe("/system?tab=improve");
   });
 
   it("lists Memory after Improve on the localhost page, and only there", async () => {
     expect(viewFor("/memory")).toBe("/memory");
-    expect(viewFor("/memory", true, false)).toBe("/decisions");
+    expect(viewFor("/memory", true, false)).toBe("/inbox");
     at("/memory");
     routes["GET /api/memory"] = { repos: [], facts: [] };
     render(<App />);
@@ -106,14 +109,14 @@ describe("over Tailscale", () => {
   it("offers only Decisions and Sessions, and sends a passkey answer to the localhost page", async () => {
     expect(isRemote("localhost")).toBe(false);
     expect(isRemote("mac.tail1234.ts.net")).toBe(true);
-    expect(viewFor("/settings", true)).toBe("/decisions");
+    expect(viewFor("/settings", true)).toBe("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [decision("plain"), decision("deploy", { askFirst: "production", needsSignature: true })],
       passkey: false,
       remote: true,
     };
     routes["GET /api/sessions"] = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
-    at("/decisions");
+    at("/inbox");
     render(<App remote />);
     const nav = screen.getByRole("navigation", { name: "Views" });
     expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Decisions", "Sessions"]);
@@ -132,7 +135,7 @@ describe("over Tailscale", () => {
 describe("over Tailscale with a passkey for the Tailscale page", () => {
   it("offers to sign there, and asks for the enrollment code before registering", async () => {
     routes["GET /api/decisions"] = { decisions: [decision("deploy", { askFirst: "production", needsSignature: true })], passkey: true, remote: true };
-    at("/decisions");
+    at("/inbox");
     const { unmount } = render(<App remote />);
     const deploy = await screen.findByRole("article", { name: "Question deploy?" });
     expect(within(deploy).getAllByRole("button").map((b) => b.textContent?.startsWith("Sign: "))).toContain(true);
@@ -167,14 +170,16 @@ describe("over Tailscale with remote.full", () => {
   };
 
   it("picks the views by remote and full", () => {
-    expect(viewFor("/settings", true)).toBe("/decisions");
+    expect(viewFor("/settings", true)).toBe("/inbox");
     expect(viewFor("/settings", true, true)).toBe("/settings");
-    expect(viewFor("/", true, true)).toBe("/decisions");
-    expect(viewFor("/", false)).toBe("/now");
+    expect(viewFor("/", true, true)).toBe("/inbox");
+    expect(viewFor("/", false)).toBe("/inbox");
+    expect(viewFor("/health", true)).toBe("/inbox");
+    expect(viewFor("/health", true, true)).toBe("/system?tab=health");
   });
 
   it("shows every view once the server says full is on", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     render(<App remote />);
@@ -183,7 +188,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("shows no view until the read answers, then the one the address names", async () => {
-    at("/health");
+    at("/system?tab=health");
     let answer: (v: unknown) => void = () => {};
     routes["GET /api/decisions"] = () => new Promise((resolve) => (answer = resolve));
     routes["GET /api/health"] = health;
@@ -197,7 +202,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("follows the browser's back and forward with every view", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     routes["GET /api/settings"] = settingsView;
@@ -211,7 +216,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("follows a back or forward pressed as the first view shows, before React re-subscribes", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     routes["GET /api/settings"] = settingsView;
@@ -252,7 +257,7 @@ describe("over Tailscale with remote.full", () => {
       health: [],
     };
     const show = async (full: boolean) => {
-      at("/now");
+      at("/board");
       routes["GET /api/now"] = now;
       if (full) {
         routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
@@ -285,7 +290,7 @@ describe("over Tailscale with remote.full", () => {
     expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
     expect(navLinks()).toEqual(["Decisions", "Sessions"]);
     cleanup();
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = fail(500, "broken");
     render(<App remote />);
     await waitFor(() => expect(calls.filter((c) => c.path === "/api/decisions").length).toBeGreaterThan(1));
@@ -294,7 +299,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("never reads the full signal on the localhost page", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
@@ -324,7 +329,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("loads the Sessions page, and leaves it, as a page with full on", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     render(<App remote />);
@@ -339,7 +344,7 @@ describe("over Tailscale with remote.full", () => {
     expect(clickTakenOver(screen.getByRole("link", { name: "Health" }))).toBe(false);
     // Between two other views the page still moves without loading.
     cleanup();
-    at("/health");
+    at("/system?tab=health");
     render(<App remote />);
     await screen.findByRole("heading", { name: "Health" });
     expect(clickTakenOver(screen.getByRole("link", { name: "Shipped" }))).toBe(true);
@@ -373,7 +378,7 @@ describe("over Tailscale with remote.full", () => {
 
     it("shows the refusal when Health uninstalls the jobs, and sends nothing", async () => {
       base();
-      at("/health");
+      at("/system?tab=health");
       routes["GET /api/health"] = { ...health, passkey: true };
       routes["GET /api/health/jobs"] = {};
       vi.stubGlobal("confirm", vi.fn(() => true));
@@ -438,7 +443,7 @@ describe("over Tailscale with remote.full", () => {
     at("/settings?section=tracks");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/settings"] = settingsView;
-    routes["GET /api/admin/remote"] = { enabled: true, login: "owner@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered: true }, full: true } satisfies RemoteView;
+    routes["GET /api/admin/remote"] = { enabled: true, login: "owner@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered: true }, full: true } satisfies RemoteView;
     routes["POST /api/sign/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App remote />);
@@ -473,18 +478,132 @@ describe("over Tailscale with remote.full", () => {
 });
 
 describe("Header", () => {
-  it("shows the logo as the link to the first view", async () => {
-    at("/decisions");
+  it("shows the logo as the link to Decisions", async () => {
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [], passkey: true };
     render(<App />);
     expect(within(screen.getByRole("link", { name: "Klyro" })).getByRole("img").getAttribute("alt")).toBe("Klyro");
-    expect(screen.getByRole("link", { name: "Klyro" }).getAttribute("href")).toBe("/now");
+    expect(screen.getByRole("link", { name: "Klyro" }).getAttribute("href")).toBe("/inbox");
+  });
+});
+
+describe("addresses", () => {
+  const PAGES = [
+    ["Now", "/board"],
+    ["Decisions", "/inbox"],
+    ["Sessions", "/sessions"],
+    ["Shipped", "/shipped"],
+    ["Settings", "/settings"],
+    ["Updates", "/system?tab=updates"],
+    ["Health", "/system?tab=health"],
+    ["Improve", "/system?tab=improve"],
+    ["Memory", "/memory"],
+  ] as const;
+  const nav = () => within(screen.getByRole("navigation", { name: "Views" }));
+  const current = () => nav().getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
+  const heading = () => document.querySelector("main h1")?.textContent;
+  const pop = (path: string) =>
+    act(async () => {
+      history.pushState(null, "", path);
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+
+  beforeEach(() => {
+    routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
+    routes["GET /api/decisions"] = { decisions: [], passkey: true };
+    routes["GET /api/sessions"] = { sessions: [] };
+    routes["GET /api/shipped"] = { days: [], timeZone: "UTC", total: 0 };
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/memory"] = { repos: [], facts: [] };
+    routes["GET /api/health"] = { at: new Date().toISOString(), passkey: false, checks: [], fixes: [] } satisfies HealthView;
+    routes["GET /api/updates"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto: { enabled: false, intervalMinutes: 30, skips: 0 } } satisfies UpdatesView;
+    routes["GET /api/improve"] = { enabled: true, friction: [], pending: 0, runs: [], triage: { paused: false, idleRuns: 0, stopAfter: 3 }, findings: [] };
+  });
+
+  it("opens each page from its link, the only one marked", async () => {
+    at("/shipped");
+    render(<App />);
+    await screen.findByRole("navigation", { name: "Views" });
+    expect(nav().getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(PAGES.map((p) => [...p]));
+    for (const [label, path] of PAGES.filter(([l]) => l !== "Sessions")) {
+      await act(async () => fireEvent.click(nav().getByRole("link", { name: label })));
+      expect(location.pathname + location.search).toBe(path);
+      expect(current()).toEqual([label]);
+      expect(document.title).toBe(`${label} · Klyro`);
+      await waitFor(() => expect(heading()).toBe(label));
+    }
+    // Sessions loads as a page, so it is opened by its address.
+    cleanup();
+    at("/sessions");
+    render(<App />);
+    await waitFor(() => expect(heading()).toBe("Sessions"));
+    expect(current()).toEqual(["Sessions"]);
+  });
+
+  it("goes back from Updates to Health, two tabs of one path", async () => {
+    at("/system?tab=health");
+    render(<App />);
+    await waitFor(() => expect(heading()).toBe("Health"));
+    await act(async () => fireEvent.click(nav().getByRole("link", { name: "Updates" })));
+    await waitFor(() => expect(heading()).toBe("Updates"));
+    await pop("/system?tab=health");
+    await waitFor(() => expect(heading()).toBe("Health"));
+    expect(current()).toEqual(["Health"]);
+  });
+
+  it("shows Health for /system with no tab or an unknown one, and Decisions for an unknown address", async () => {
+    for (const [path, label] of [["/system", "Health"], ["/system?tab=x", "Health"], ["/nowhere", "Decisions"]] as const) {
+      at(path);
+      render(<App />);
+      await waitFor(() => expect(heading(), path).toBe(label));
+      expect(current()).toEqual([label]);
+      cleanup();
+    }
+  });
+
+  it("opens an old address the browser's history still holds", async () => {
+    at("/shipped");
+    render(<App />);
+    await pop("/health");
+    await waitFor(() => expect(heading()).toBe("Health"));
+    await pop("/now");
+    await waitFor(() => expect(heading()).toBe("Now"));
+  });
+
+  it("keeps the page mounted when only its query changes", async () => {
+    at("/settings");
+    render(<App />);
+    await waitFor(() => expect(heading()).toBe("Settings"));
+    const access = await screen.findByRole("link", { name: "Access" });
+    const page = document.querySelector("main > *");
+    await act(async () => fireEvent.click(access));
+    expect(location.search).toBe("?section=access");
+    await pop("/settings?section=tracks");
+    expect(document.querySelector("main > *")).toBe(page);
+  });
+
+  it("links Now to Health, Health to Updates, and an /updates fix to its new address", async () => {
+    at("/board");
+    routes["GET /api/health"] = {
+      at: new Date().toISOString(),
+      passkey: false,
+      fixes: [],
+      checks: [{ name: "updates", status: "warn", detail: "12 behind", fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }] }],
+    } satisfies HealthView;
+    render(<App />);
+    expect((await screen.findByRole("link", { name: /^Every check, and the buttons/ })).getAttribute("href")).toBe("/system?tab=health");
+    cleanup();
+    at("/system?tab=health");
+    render(<App />);
+    expect((await screen.findByRole("link", { name: "Update on the Updates page" })).getAttribute("href")).toBe("/system?tab=updates");
+    const main = document.querySelector("main") as HTMLElement;
+    expect(within(main).getByRole("link", { name: "Updates" }).getAttribute("href")).toBe("/system?tab=updates");
   });
 });
 
 describe("Decisions", () => {
   it("shows the recommendation first and sends a plain answer with its note and digest", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
     routes["POST /api/decisions/cache/answer"] = { told: true };
     render(<App />);
@@ -499,7 +618,7 @@ describe("Decisions", () => {
   });
 
   it("shows an answered decision as answered, apart from the open ones, and lets its answer change", async () => {
-    at("/decisions");
+    at("/inbox");
     const answered = (id: string, extra: Partial<DecisionViewJson>): DecisionViewJson => {
       const view = decision(id, { askFirst: "merge", needsSignature: true });
       return { ...view, decision: { ...view.decision, status: "answered", answer: { chosen: "disk", note: "", at: "2026-12-10T10:05:00Z", by: "page" } }, ...extra };
@@ -522,7 +641,7 @@ describe("Decisions", () => {
   });
 
   it("asks for a passkey on an ask-first question, and says so when the browser has none", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [decision("deploy", { askFirst: "production", needsSignature: true })], passkey: false };
     routes["POST /api/decisions/deploy/challenge"] = { challenge: "abc" };
     render(<App />);
@@ -540,7 +659,7 @@ describe("Decisions", () => {
       vi.stubGlobal("PublicKeyCredential", { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
       get = vi.fn(async () => ({ toJSON: () => ({ id: "cred" }) }));
       Object.defineProperty(navigator, "credentials", { value: { get }, configurable: true });
-      at("/decisions");
+      at("/inbox");
     });
 
     afterEach(() => {
@@ -794,7 +913,7 @@ describe("Decisions", () => {
   });
 
   it("shows each badge in its tone, and an answered card undimmed", async () => {
-    at("/decisions");
+    at("/inbox");
     const view = decision("deploy", { askFirst: "merge", needsSignature: true });
     const signed: DecisionViewJson = {
       ...view,
@@ -812,7 +931,7 @@ describe("Decisions", () => {
   });
 
   it("shows a session's markup in a decision as text", async () => {
-    at("/decisions");
+    at("/inbox");
     const xss = '<img src=x onerror="alert(1)">';
     const view = decision("x");
     const posted = {
@@ -832,7 +951,7 @@ describe("Decisions", () => {
   });
 
   it("asks for past decisions too once \"Show past decisions\" is checked", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [], passkey: true };
     routes["GET /api/decisions?all=1"] = { decisions: [], passkey: true };
     render(<App />);
@@ -843,7 +962,7 @@ describe("Decisions", () => {
   });
 
   it("shows a failed load as an alert that loads again on \"Try again\"", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = fail(500, "down");
     render(<App />);
     const alert = await screen.findByRole("alert");
@@ -1324,7 +1443,7 @@ describe("Settings roles: runtimes", () => {
 
 describe("Now", () => {
   it("shows what needs the owner and each track's tickets by status", async () => {
-    at("/now");
+    at("/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
       at: new Date().toISOString(),
@@ -1352,7 +1471,7 @@ describe("Now", () => {
   });
 
   it("lists only failed checks in the health summary, and counts the warnings when none failed", async () => {
-    at("/now");
+    at("/board");
     const view = (health: NowView["health"]): NowView => ({ at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health });
     routes["GET /api/now"] = view([
       { name: "config", status: "ok", detail: "valid" },
@@ -1375,7 +1494,7 @@ describe("Now", () => {
   });
 
   it("shows a held card's reason as plain text", async () => {
-    at("/now");
+    at("/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const reason = "<img src=x onerror=alert(1)>";
     const held = [{ ref: "o/r#4", title: "T4", url: "https://github.com/o/r/issues/4", askBeforeMerge: false, blocked: false, heldReason: reason }];
@@ -1393,7 +1512,7 @@ describe("Now", () => {
   });
 
   it("shows the first 5 review cards per track, the ones that need a look first", async () => {
-    at("/now");
+    at("/board");
     const card = (n: number, extra: Partial<NowView["tracks"][number]["columns"]["review"][number]> = {}) => ({
       ref: `o/r#${n}`,
       title: `T${n}`,
@@ -1421,7 +1540,7 @@ describe("Now", () => {
   });
 
   it("shows a stall watchdog item with Peek and Open terminal, and no Send", async () => {
-    at("/now");
+    at("/board");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
     const text = "klyro-manager-o-r-1 has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it";
     const session = "klyro-manager-o-r-1";
@@ -1439,7 +1558,7 @@ describe("Now", () => {
   });
 
   it("shows what each worker really does, stuck ones first, and counts what needs the owner in the title", async () => {
-    at("/now");
+    at("/board");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
     const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
     const card = (n: number, activity: NowView["tracks"][number]["columns"]["working"][number]["activity"]) => ({
@@ -1469,7 +1588,7 @@ describe("Now", () => {
   });
 
   it("puts the sessions in a named table, the card menu beside its link, states in toned badges and problems in the health list", async () => {
-    at("/now");
+    at("/board");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
     const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
     const card = (n: number, extra: Partial<NowView["tracks"][number]["columns"]["working"][number]> = {}) => ({
@@ -1514,7 +1633,7 @@ describe("Now", () => {
 
   /** Renders the Now view alone (no header logo, so a stray `img` is the item's) with these Needs-you items, and returns the `li` that shows `shown`. */
   async function needs(items: NowView["needsYou"], shown: string): Promise<HTMLElement> {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: items, tracks: [], sessions: [], health: [] } satisfies NowView;
     render(
       <ActionHost remote={false}>
@@ -1594,14 +1713,14 @@ describe("Now", () => {
     for (const link of refused) expect(needHref(link)).toBeUndefined();
     expect(needHref(undefined)).toBeUndefined();
     expect(needHref("https://github.com/o/r/pull/10")).toEqual({ href: "https://github.com/o/r/pull/10", tab: true });
-    expect(needHref("/decisions")).toEqual({ href: "/decisions", tab: false });
+    expect(needHref("/inbox")).toEqual({ href: "/inbox", tab: false });
   });
 
   it("links a Klyro route in this tab, and shows no link without one", async () => {
     const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["6 review rounds."] };
-    const li = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/decisions", parts }], "raised 2 min ago.");
+    const li = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/inbox", parts }], "raised 2 min ago.");
     const a = li.querySelector(".now-need-body a");
-    expect(a?.getAttribute("href")).toBe("/decisions");
+    expect(a?.getAttribute("href")).toBe("/inbox");
     expect(a?.hasAttribute("target")).toBe(false);
     expect(a?.hasAttribute("rel")).toBe(false);
     cleanup();
@@ -1628,7 +1747,7 @@ describe("Updates", () => {
   };
 
   it("lists what an update brings with links to each PR, and updates once the owner agrees", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     const running: UpdatesView = { ...updatesView, update: { state: "running", startedAt: "2026-12-10T12:00:00Z", by: "page", pid: 1 }, log: ["fetching origin/main"] };
     let started = false;
     routes["GET /api/updates"] = () => (started ? running : updatesView);
@@ -1650,7 +1769,7 @@ describe("Updates", () => {
   });
 
   it("says why it cannot update, and offers no button", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = { ...updatesView, blocked: "/k has local changes; commit or discard them first" };
     render(<App />);
     expect(await screen.findByText("Cannot update from here: /k has local changes; commit or discard them first.")).toBeTruthy();
@@ -1661,7 +1780,7 @@ describe("Updates", () => {
   const paragraph = (start: string) => (_: string, node: Element | null) => node?.tagName === "P" && (node.textContent ?? "").startsWith(start);
 
   it("says auto update is off and links to Settings with the defaults", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = updatesView;
     render(<App />);
     const line = await screen.findByText(paragraph("Auto update:"));
@@ -1670,7 +1789,7 @@ describe("Updates", () => {
   });
 
   it("says when auto update checks next, what its last check found, and marks an automatic run", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     const nextCheckAt = new Date(2026, 11, 10, 14, 30).toISOString();
     routes["GET /api/updates"] = {
       ...updatesView,
@@ -1685,7 +1804,7 @@ describe("Updates", () => {
   });
 
   it("says the first check comes within 10 minutes, and marks a failed update as an error", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
       auto: { enabled: true, intervalMinutes: 30, last: { outcome: "waiting", message: "the update to abc1234 failed; waiting for a newer commit or `klyro update`" }, skips: 0, failed: { commit: "abc1234", at: "2026-12-10T12:00:00Z", message: "the build of abc1234 failed" } },
@@ -1696,7 +1815,7 @@ describe("Updates", () => {
   });
 
   it("shows a Related row per change: its PR, or for a direct push its commit", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
       available: [
@@ -1721,7 +1840,7 @@ describe("Updates", () => {
   });
 
   it("shows a hostile commit href as text, never as a link", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
       available: [{ type: "fix", text: "Hostile work.", file: "changes/hostile.md", commit: "3".repeat(40), date: "2026-12-10T10:00:00Z", related: [{ kind: "commit", label: "Commit 3333333", href: "javascript:alert(1)" }] }],
@@ -1734,7 +1853,7 @@ describe("Updates", () => {
   });
 
   it("keeps the Source cell as it was when an entry has no related links", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
       available: [{ type: "feature", text: "Local work.", file: "changes/local.md", commit: "4".repeat(40), date: "2026-12-10T10:00:00Z", pr: 17, related: [] }],
@@ -1748,7 +1867,7 @@ describe("Updates", () => {
 
 describe("Updates when offline", () => {
   it("says the list may be old when the check could not fetch", async () => {
-    at("/updates");
+    at("/system?tab=updates");
     const auto = { enabled: false, intervalMinutes: 30, skips: 0 };
     routes["GET /api/updates"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", auto };
     routes["POST /api/updates/check"] = { behind: 0, available: [], installed: [], unlisted: 0, log: [], upstream: "origin/main", commit: "a", built: "a", fetchFailed: true, auto };
@@ -1773,7 +1892,7 @@ describe("Health", () => {
   };
 
   it("shows a stalls check's detail as text, never as markup", async () => {
-    at("/health");
+    at("/system?tab=health");
     const detail = "1 stalled session(s): klyro-worker-o-r-2 (o/r#2): idle with nothing Klyro can name for 15 min; last lines: <img src=x onerror=1>";
     routes["GET /api/health"] = { ...health, checks: [{ name: "stalls", status: "warn", detail }] };
     routes["GET /api/health/jobs"] = {};
@@ -1785,7 +1904,7 @@ describe("Health", () => {
   });
 
   it("lists the automatic fixes as text, never as markup, with each outcome's words", async () => {
-    at("/health");
+    at("/system?tab=health");
     const at2 = new Date(Date.now() - 5 * 60_000).toISOString();
     routes["GET /api/health"] = {
       ...health,
@@ -1803,7 +1922,7 @@ describe("Health", () => {
   });
 
   it("says there are no automatic fixes yet", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = health;
     routes["GET /api/health/jobs"] = {};
     render(<App />);
@@ -1812,14 +1931,14 @@ describe("Health", () => {
   });
 
   it("links a check's fix to the section of Settings that does it", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = health;
     render(<App />);
     expect((await screen.findByRole("link", { name: "Set up remote access again in Settings" })).getAttribute("href")).toBe("/settings?section=access");
   });
 
   it("shows every check, runs a fix with a button and shows the command it ran", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = health;
     routes["GET /api/health?refresh=1"] = health;
     routes["GET /api/health/jobs"] = {};
@@ -1844,7 +1963,7 @@ describe("Health", () => {
       checks: [{ name: "branch protection", status: "warn", detail: "admins can bypass it", fixes: [{ kind: "setting", key: "github.acceptedBypass", value, add: true, label: "Keep the bypass", command, why: "nothing changes on GitHub" }] }],
     };
     const press = async (passkey: boolean) => {
-      at("/health");
+      at("/system?tab=health");
       routes["GET /api/health"] = { ...bypass, passkey };
       routes["GET /api/health/jobs"] = {};
       routes["POST /api/admin/sign"] = { challenge: "abc" };
@@ -1870,7 +1989,7 @@ describe("Health", () => {
   });
 
   it("asks before uninstalling the jobs, and sends nothing when the owner declines", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = health;
     routes["GET /api/health/jobs"] = {};
     const confirm = vi.fn(() => false);
@@ -1883,7 +2002,7 @@ describe("Health", () => {
   });
 
   it("signs uninstalling the jobs once a passkey is registered, and sends nothing unsigned", async () => {
-    at("/health");
+    at("/system?tab=health");
     routes["GET /api/health"] = { ...health, passkey: true };
     routes["GET /api/health/jobs"] = {};
     routes["POST /api/admin/sign"] = { challenge: "abc" };
@@ -1901,8 +2020,8 @@ describe("Settings admin", () => {
   const remote: RemoteView = {
     enabled: true,
     login: "owner@example.com",
-    localUrl: "http://localhost:6767/now",
-    remoteUrl: "https://mac.tail1234.ts.net:8443/decisions",
+    localUrl: "http://localhost:6767/inbox",
+    remoteUrl: "https://mac.tail1234.ts.net:8443/inbox",
     route: { ok: true, detail: "The route is in place." },
     httpsPort: 8443,
     keys: [{ id: "phonekey123456", label: "phone", origin: "https://mac.tail1234.ts.net:8443", registeredAt: new Date().toISOString() }],
@@ -1923,8 +2042,8 @@ describe("Settings admin", () => {
     routes["GET /api/admin/config"] = config;
     routes["POST /api/admin/config"] = { command: "klyro config set inbox.port 6800", config };
     render(<App />);
-    expect(await screen.findByText("https://mac.tail1234.ts.net:8443/decisions")).toBeTruthy();
-    expect(screen.getByText("http://localhost:6767/now")).toBeTruthy();
+    expect(await screen.findByText("https://mac.tail1234.ts.net:8443/inbox")).toBeTruthy();
+    expect(screen.getByText("http://localhost:6767/inbox")).toBeTruthy();
     expect(await screen.findByText("/h/.config/klyro/config.json")).toBeTruthy();
     fireEvent.change(screen.getByLabelText(/inbox\.port/), { target: { value: "6800" } });
     expect(screen.getByText("klyro config set inbox.port 6800")).toBeTruthy();
@@ -2015,7 +2134,7 @@ describe("Settings admin", () => {
       routes["GET /api/admin/remote"] = { ...remote, enabled: false };
       render(<App />);
       expect(await screen.findByRole("heading", { name: "Remote access" })).toBeTruthy();
-      expect(await screen.findByText("http://localhost:6767/now")).toBeTruthy();
+      expect(await screen.findByText("http://localhost:6767/inbox")).toBeTruthy();
       expect(screen.queryByText("Full portal")).toBeNull();
     });
 
@@ -2063,7 +2182,7 @@ describe("Related bar", () => {
   });
 
   it("shows each card's, Needs-you item's and session row's links on Now", async () => {
-    at("/now");
+    at("/board");
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
       needsYou: [{ kind: "session", text: "w-2 waits", related: [{ kind: "worker-session", label: "w-2", href: "/sessions?session=w-2" }] }],
@@ -2155,7 +2274,7 @@ describe("Related bar", () => {
   });
 
   it("never turns a hostile href into a link in a view", async () => {
-    at("/now");
+    at("/board");
     const hostile = [
       { kind: "change", label: "PR", href: "javascript:alert(1)" },
       { kind: "ticket", label: "x", href: "//evil.example/x" },
@@ -2189,7 +2308,7 @@ describe("Decisions: related links", () => {
   });
 
   it("shows an open card's Related bar: GitHub links in a new tab, a missing entry as text", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [
         {
@@ -2218,7 +2337,7 @@ describe("Decisions: related links", () => {
   });
 
   it("names the track, ticket and PR once: in the Related bar when it shows, else in the meta line", async () => {
-    at("/decisions");
+    at("/inbox");
     const posted = (id: string) => ({ ...decision(id).decision.posted, ticket: "o/r#2", pr: "o/r#9" });
     routes["GET /api/decisions"] = {
       decisions: [
@@ -2235,7 +2354,7 @@ describe("Decisions: related links", () => {
   });
 
   it("shows the Related bar on a collapsed answered card", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [answered("deploy", [{ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" }])], passkey: true };
     render(<App />);
     const card = await screen.findByRole("article", { name: "Question deploy?" });
@@ -2245,14 +2364,14 @@ describe("Decisions: related links", () => {
   });
 
   it("keeps a decision entry one in-app route, whatever its encoded id holds", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [
         {
           ...decision("cache"),
           related: [
-            { kind: "decision", label: "x", href: "/decisions?id=%2F%2Fevil.example%2Fx" },
-            { kind: "decision", label: "y", href: "/decisions?id=javascript%3Aalert(1)" },
+            { kind: "decision", label: "x", href: "/inbox?id=%2F%2Fevil.example%2Fx" },
+            { kind: "decision", label: "y", href: "/inbox?id=javascript%3Aalert(1)" },
           ],
         },
       ],
@@ -2261,8 +2380,8 @@ describe("Decisions: related links", () => {
     render(<App />);
     const list = await screen.findByRole("list", { name: "Related to cache" });
     const cases = [
-      ["x", "/decisions?id=%2F%2Fevil.example%2Fx", "//evil.example/x"],
-      ["y", "/decisions?id=javascript%3Aalert(1)", "javascript:alert(1)"],
+      ["x", "/inbox?id=%2F%2Fevil.example%2Fx", "//evil.example/x"],
+      ["y", "/inbox?id=javascript%3Aalert(1)", "javascript:alert(1)"],
     ] as const;
     for (const [name, href, id] of cases) {
       const a = within(list).getByRole("link", { name }) as HTMLAnchorElement;
@@ -2271,13 +2390,13 @@ describe("Decisions: related links", () => {
       expect(a.hasAttribute("rel")).toBe(false);
       const url = new URL(a.href);
       expect(url.origin).toBe(location.origin);
-      expect(url.pathname).toBe("/decisions");
+      expect(url.pathname).toBe("/inbox");
       expect(url.searchParams.get("id")).toBe(id);
     }
   });
 
   it("shows hostile hrefs on a decision as unsafe text, never as links", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [
         {
@@ -2301,7 +2420,7 @@ describe("Decisions: related links", () => {
   });
 
   it("shows markup in a label or reason as text", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = {
       decisions: [
         {
@@ -2325,7 +2444,7 @@ describe("Decisions: related links", () => {
   });
 
   it("shows no Related bar when a decision has no related links", async () => {
-    at("/decisions");
+    at("/inbox");
     routes["GET /api/decisions"] = { decisions: [decision("cache"), { ...decision("empty"), related: [] }], passkey: true };
     render(<App />);
     for (const id of ["cache", "empty"]) {
@@ -2338,7 +2457,7 @@ describe("Decisions: related links", () => {
   it("marks the decision ?id= names and scrolls to it once, open or answered", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     try {
-      at("/decisions?id=b");
+      at("/inbox?id=b");
       routes["GET /api/decisions"] = { decisions: [decision("a"), decision("b")], passkey: true };
       const { unmount } = render(<App />);
       const b = await screen.findByRole("article", { name: "Question b?" });
@@ -2352,7 +2471,7 @@ describe("Decisions: related links", () => {
       unmount();
 
       scroll.mockClear();
-      at("/decisions?id=deploy");
+      at("/inbox?id=deploy");
       routes["GET /api/decisions"] = { decisions: [answered("deploy", undefined)], passkey: true };
       render(<App />);
       const deploy = await screen.findByRole("article", { name: "Question deploy?" });
@@ -2369,7 +2488,7 @@ describe("Decisions: related links", () => {
   it("scrolls only once, when the list first shows the named decision", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     try {
-      at("/decisions?id=old");
+      at("/inbox?id=old");
       routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
       routes["GET /api/decisions?all=1"] = { decisions: [decision("cache"), withdrawn("old")], passkey: true };
       const { unmount } = render(<App />);
@@ -2391,7 +2510,7 @@ describe("Decisions: related links", () => {
       unmount();
 
       scroll.mockClear();
-      at("/decisions?id=deploy");
+      at("/inbox?id=deploy");
       routes["GET /api/decisions"] = { decisions: [answered("deploy", undefined)], passkey: true };
       render(<App />);
       const collapsed = await screen.findByRole("article", { name: "Question deploy?" });
@@ -2409,7 +2528,7 @@ describe("Decisions: related links", () => {
   it("marks nothing when ?id= names no card, and never reads it as markup", async () => {
     const scroll = vi.spyOn(Element.prototype, "scrollIntoView");
     try {
-      for (const path of ["/decisions?id=nope", "/decisions?id=" + encodeURIComponent("\"]<img src=x onerror=alert(1)>")]) {
+      for (const path of ["/inbox?id=nope", "/inbox?id=" + encodeURIComponent("\"]<img src=x onerror=alert(1)>")]) {
         at(path);
         routes["GET /api/decisions"] = { decisions: [decision("cache")], passkey: true };
         const { unmount } = render(<App />);
@@ -2434,7 +2553,7 @@ describe("Decisions: related links", () => {
       ],
     } satisfies DecisionViewJson;
     routes["GET /api/decisions"] = { decisions: [view], passkey: false, remote: true };
-    at("/decisions");
+    at("/inbox");
     const { unmount } = render(<App remote />);
     const list = await screen.findByRole("list", { name: "Related to cache" });
     for (const name of ["o/r#1", "o/r#9"]) {
@@ -2444,7 +2563,7 @@ describe("Decisions: related links", () => {
     }
     unmount();
 
-    at("/decisions?id=cache");
+    at("/inbox?id=cache");
     render(<App remote />);
     expect((await screen.findByRole("article", { name: "Question cache?" })).getAttribute("aria-current")).toBe("true");
   });

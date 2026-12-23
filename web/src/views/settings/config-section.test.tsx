@@ -21,7 +21,7 @@ const FIXES = "selfImprovement.fixes";
 const REPO = "selfImprovement.repo";
 const TRACK = "selfImprovement.track";
 
-const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
+const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
 
 /** A posted value as the config view holds it: text that is not JSON becomes a JSON string. */
 function asJson(value: string): string {

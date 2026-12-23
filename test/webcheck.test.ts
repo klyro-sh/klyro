@@ -48,7 +48,7 @@ const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
 const { FIXTURES } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>> };
 
 const failure = (over: Partial<Failure> = {}): Failure => ({
-  path: "/now",
+  path: "/board",
   theme: "light",
   width: 360,
   check: "page-scroll",
@@ -57,7 +57,7 @@ const failure = (over: Partial<Failure> = {}): Failure => ({
   ...over,
 });
 const entry = (over: Partial<KnownIssue> = {}): KnownIssue => ({
-  path: "/now",
+  path: "/board",
   check: "page-scroll",
   selector: 'table.table "Sessions"',
   reason: "the table has no scrolling wrapper",
@@ -89,9 +89,9 @@ describe("webcheck's known issues", () => {
 
   it("reports an entry that matched nothing as stale, and no entry that matched", () => {
     const used = entry();
-    const unused = entry({ path: "/improve", check: "escapes", selector: 'table.table "Findings"' });
+    const unused = entry({ path: "/system?tab=improve", check: "escapes", selector: 'table.table "Findings"' });
     const { matched } = check.matchKnownIssues([failure()], [used, unused]);
-    expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /improve escapes table.table "Findings"']);
+    expect(check.staleKnownIssues([used, unused], matched)).toEqual(['stale known issue: /system?tab=improve escapes table.table "Findings"']);
   });
 });
 
@@ -101,19 +101,19 @@ describe("webcheck's paths", () => {
   });
 
   it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/now", "/decisions"])).toEqual(["/now", "/decisions", "/design", "/signin"]);
-    expect(check.checkedPaths(["/now", "/design"])).toEqual(["/now", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/signin"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/signin"]);
   });
 
-  it("opens /now for /signin, and every other view at its own name", () => {
-    expect(check.viewAddress("/signin")).toBe("/now");
-    for (const view of ["/now", "/decisions", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  it("opens /board for /signin, and every other view at its own name", () => {
+    expect(check.viewAddress("/signin")).toBe("/board");
+    for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
   });
 });
 
 describe("webcheck's API answers", () => {
   it("answers every shared fixture on a view with no fixtures of its own", () => {
-    for (const view of ["/now", "/design"]) {
+    for (const view of ["/board", "/design"]) {
       for (const [path, body] of Object.entries(FIXTURES)) expect(check.apiAnswer(view, "GET", path), path).toEqual({ status: 200, body });
     }
     expect(FIXTURES["/api/identity"]).toMatchObject({ signIn: false });
@@ -132,13 +132,13 @@ describe("webcheck's API answers", () => {
   });
 
   it("answers the event stream with 204, but fails the run for it on /signin", () => {
-    expect(check.apiAnswer("/now", "GET", "/api/events")).toEqual({ status: 204 });
+    expect(check.apiAnswer("/board", "GET", "/api/events")).toEqual({ status: 204 });
     expect(check.apiAnswer("/design", "GET", "/api/events")).toEqual({ status: 204 });
     expect(check.apiAnswer("/signin", "GET", "/api/events")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/events") });
   });
 
   it("fails the run for a path no table has, and for any request that is not a GET", () => {
-    for (const view of ["/now", "/signin"]) {
+    for (const view of ["/board", "/signin"]) {
       expect(check.apiAnswer(view, "GET", "/api/nope")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/nope") });
       expect(check.apiAnswer(view, "POST", "/api/identity")).toMatchObject({ status: 405, error: "unexpected POST /api/identity" });
     }

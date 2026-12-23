@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// @vitest-environment-options {"url": "http://localhost:6767/now"}
+// @vitest-environment-options {"url": "http://localhost:6767/inbox"}
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ApiError, api } from "./api";
 import { onChange } from "./live";

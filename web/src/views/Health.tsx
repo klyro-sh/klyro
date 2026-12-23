@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, HealthView, JobsRun, StallFixRow } from "../../../src/web/shared-admin";
+import { movedPage } from "../../../src/web/pages";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
@@ -143,7 +144,7 @@ export function Health() {
           </Card>
         )}
         <p className="muted small">
-          Updates are on the <a href="/updates">Updates</a> page.
+          Updates are on the <a href="/system?tab=updates">Updates</a> page.
         </p>
       </section>
     </section>
@@ -218,6 +219,12 @@ function Checks({ checks, ...does }: Does & { checks: readonly HealthCheck[] }) 
   );
 }
 
+/** Where a page fix leads: its `page` value is the API's, and /updates has moved since. */
+function fixHref(fix: Extract<CheckFix, { kind: "page" }>): string {
+  const search = fix.section === undefined ? "" : `?section=${fix.section}`;
+  return movedPage(fix.page, search) ?? `${fix.page}${search}`;
+}
+
 function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
   if (fix.kind === "setting") {
     return (
@@ -243,7 +250,7 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
   if (fix.kind === "page") {
     return (
       <span className="pending">
-        <a href={fix.section === undefined ? fix.page : `${fix.page}?section=${fix.section}`}>{fix.label}</a>
+        <a href={fixHref(fix)}>{fix.label}</a>
         <code>{fix.command}</code>
       </span>
     );

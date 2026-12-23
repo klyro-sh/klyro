@@ -288,10 +288,10 @@ export function flagGaps(): Problem[] {
 
 /** `link-underline`: the Health link in the paragraph under Now's Health summary has no underline, or is not there. */
 export function healthLinkUnderline(): Problem[] {
-  const link = document.querySelector('section[aria-labelledby="health-summary"] p a[href="/health"]');
-  if (link === null) return [{ selector: 'a[href="/health"]', detail: "not under the Health summary" }];
+  const link = document.querySelector('section[aria-labelledby="health-summary"] p a[href="/system?tab=health"]');
+  if (link === null) return [{ selector: 'a[href="/system?tab=health"]', detail: "not under the Health summary" }];
   const line = getComputedStyle(link).textDecorationLine;
-  return line.includes("underline") ? [] : [{ selector: 'a[href="/health"]', detail: `text-decoration-line is ${line}` }];
+  return line.includes("underline") ? [] : [{ selector: 'a[href="/system?tab=health"]', detail: `text-decoration-line is ${line}` }];
 }
 
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */

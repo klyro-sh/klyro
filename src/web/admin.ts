@@ -472,7 +472,7 @@ export class AdminService {
       enabled: state.enabled,
       login: state.login,
       localUrl,
-      ...(state.origin !== undefined ? { remoteUrl: `${state.origin}/decisions` } : {}),
+      ...(state.origin !== undefined ? { remoteUrl: `${state.origin}/inbox` } : {}),
       ...(state.route !== undefined ? { route: state.route } : {}),
       httpsPort: state.httpsPort,
       keys: keys.map((k) => ({ id: k.id, label: k.label, origin: k.origin, registeredAt: k.registeredAt })),
@@ -494,7 +494,7 @@ export class AdminService {
     const state = await remoteState(this.deps.remote);
     if (!state.enabled || state.origin === undefined) throw new Refusal("remote access is off; set it up first");
     const { code, expires } = await this.deps.enrollment.issue();
-    return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/decisions` };
+    return { code, expires: new Date(expires).toISOString(), url: `${state.origin}/inbox` };
   }
 
   async removeRemoteKey(id: string): Promise<string[]> {
