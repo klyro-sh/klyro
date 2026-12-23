@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { type IncomingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
@@ -28,7 +28,7 @@ import { API_ROUTES } from "../src/web/api.js";
 import { LiveFeed } from "../src/web/feed.js";
 import { checkAccessToken } from "../src/web/oauth.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
-import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
+import { type RunningInboxServer, SECURITY_HEADERS, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
@@ -232,7 +232,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     servers.push(server);
   };
   const call = (path: string, init: { body?: unknown; raw?: string; method?: string; headers?: Record<string, string | undefined>; port?: number } = {}) =>
-    new Promise<{ status: number; body: string; location: string | undefined; json: () => any }>((resolve, reject) => {
+    new Promise<{ status: number; body: string; headers: IncomingHttpHeaders; location: string | undefined; json: () => any }>((resolve, reject) => {
       const data = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
       const toLocal = init.port !== undefined;
       const all: Record<string, string | undefined> = {
@@ -249,7 +249,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
       const req = request({ host: "127.0.0.1", port: init.port ?? server.port, path, method, headers }, (res) => {
         let body = "";
         res.on("data", (c) => (body += c));
-        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, location: res.headers.location, json: () => JSON.parse(body) }));
+        res.on("end", () => resolve({ status: res.statusCode ?? 0, body, headers: res.headers, location: res.headers.location, json: () => JSON.parse(body) }));
       });
       req.on("error", reject);
       req.end(data);
@@ -385,9 +385,9 @@ describe("the page's full-mode signal", () => {
 });
 
 describe("old addresses over Tailscale", () => {
-  it("lead only to Decisions with remote.full off, which serves Decisions, Sessions and More alone", async () => {
+  it("lead only to Decisions with remote.full off, which serves Decisions, Sessions, More and the approval page alone", async () => {
     const r = await serve();
-    for (const path of ["/inbox", "/sessions", "/more"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
+    for (const path of ["/inbox", "/sessions", "/more", "/oauth/authorize?client_id=c1"]) expect((await r.call(path)).body, path).toBe("<!doctype html>app");
     for (const [from, to] of [["/", "/inbox"], ["/decisions?id=x", "/inbox?id=x"]] as const) {
       const page = await r.call(from);
       expect([page.status, page.location], from).toEqual([302, to]);
@@ -425,6 +425,8 @@ describe("old addresses over Tailscale", () => {
       expect([old.status, old.body, old.location]).toEqual([page.status, page.body, undefined]);
       const more = await r.call("/more", { headers });
       expect([more.status, more.body]).toEqual([page.status, page.body]);
+      const authorize = await r.call("/oauth/authorize?client_id=c1", { headers });
+      expect([authorize.status, authorize.body]).toEqual([page.status, page.body]);
     }
   });
 });
@@ -432,7 +434,7 @@ describe("old addresses over Tailscale", () => {
 describe("remote.full on", () => {
   it("serves the app's pages, the design tokens page among them", async () => {
     const r = await serve({ full: true });
-    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more"]) {
+    for (const path of ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/settings", "/design", "/more", "/oauth/authorize?client_id=c1"]) {
       const page = await r.call(path);
       expect([path, page.status, page.body]).toEqual([path, 200, "<!doctype html>app"]);
     }
@@ -1623,6 +1625,14 @@ async function oauthRig(options: Parameters<typeof serve>[0] = {}) {
 }
 
 describe("the OAuth flow over Tailscale", () => {
+  it.each([[false, false], [false, true], [true, false], [true, true]])("serves the approval page with the strict policy (remote.full %s, sign-in %s)", async (full, signIn) => {
+    const r = await serve({ full, signIn });
+    const page = await r.call("/oauth/authorize?client_id=c1&state=a%2Fb");
+    expect([page.status, page.body]).toEqual([200, "<!doctype html>app"]);
+    for (const [name, value] of Object.entries(SECURITY_HEADERS)) expect(page.headers[name.toLowerCase()], name).toBe(value);
+    expect([page.headers["x-frame-options"], page.headers["cache-control"]]).toEqual(["DENY", "no-store"]);
+  });
+
   it.each([false, true])("works with a device's passkey (remote.full %s)", async (full) => {
     const r = await oauthRig({ full });
     const metadata = await r.call("/.well-known/oauth-authorization-server", { headers: { "X-Klyro": undefined } });
