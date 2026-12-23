@@ -335,11 +335,11 @@ describe("klyro identity", () => {
     expect(await k.run("config", "explain", "identity.signIn")).toContain("Tailscale page");
   });
 
-  it("reports sign-in as turned on when the config cannot be read again after the save", async () => {
-    const whole = await (await cli()).run("config", "set", "identity.signIn", "true");
+  it("decides on the Tailscale warning from the config it saved, not from a second read", async () => {
     // The first line is printed once the setting is saved; the file is torn from then on.
     const k = await cli({ onOut: (configFile) => writeFileSync(configFile, "{") });
-    expect(await k.run("config", "set", "identity.signIn", "true")).toBe(whole);
+    await writeFile(k.paths.configFile, JSON.stringify({ timeZone: "UTC", remote: { enabled: true } }));
+    expect(await k.run("config", "set", "identity.signIn", "true")).toContain(SIGN_IN_REMOTE_WARNING);
   });
 
   it("prints a code and the local page, and says when it works", async () => {

@@ -174,9 +174,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       deps.out("Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.\n");
       deps.out("If it is not yours, or there is none, turn sign-in off again: klyro config set identity.signIn false. Then remove a passkey that is not yours: klyro passkey remove.\n");
       deps.out(`${OPEN_STREAMS_STAY}\n`);
-      // The change is saved: a config that cannot be read now only leaves the warning out.
-      const remoteOn = await loadConfig(paths.configFile).then(({ config: now }) => now.remote.enabled, () => false);
-      if (remoteOn) deps.out(`${SIGN_IN_REMOTE_WARNING}\n`);
+      if (result.config.remote.enabled) deps.out(`${SIGN_IN_REMOTE_WARNING}\n`);
     });
 
   registerTrackCommands(program, deps, { out: deps.out, fail: deps.fail });
