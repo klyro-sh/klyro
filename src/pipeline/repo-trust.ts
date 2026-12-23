@@ -86,7 +86,7 @@ export function expiryReason(expiresAt: string): string {
   return `expired at ${expiresAt}`;
 }
 
-/** Where a repository's standing approval stands; only `active` lets the clerk trust a folder. */
+/** Where a repository's standing approval stands. Only `active` lets the clerk trust a folder under it; `folderTrustApplies` says which states leave that to `gates.folderTrust`. */
 export type StandingApproval =
   | { readonly state: "none" }
   /** `expired`: an approval the owner signed that only ran out, and the clerk withdrew for that. */

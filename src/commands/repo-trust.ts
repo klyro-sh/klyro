@@ -3,6 +3,7 @@ import { systemClock } from "../clock.js";
 import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
+import { FOLDER_TRUST_GATE } from "../gates.js";
 import { approvalOf, folderTrustApplies, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval, standingApproval } from "../pipeline/repo-trust.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 
@@ -22,7 +23,7 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
   const printListed = async (inbox: Inbox, listed: readonly string[], repos: readonly string[]) => {
     for (const repo of repos) {
       if (!folderTrustApplies(listed, repo, await standingApproval(inbox, repo, now()))) continue;
-      print(`gates.folderTrust lists ${repo}: the clerk still trusts its new worker folders; remove it from that list to stop it`);
+      print(`${FOLDER_TRUST_GATE} lists ${repo}: the clerk still trusts its new worker folders; remove it from that list to stop it`);
     }
   };
 

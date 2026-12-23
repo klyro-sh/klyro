@@ -456,7 +456,7 @@ class TrustWatch {
     const checked = await standingProblem(this.deps.stateDir, this.state, use);
     if ("reason" in checked) return this.notCovered(use, checked.reason);
     if (this.dry) {
-      this.act(`press "Yes, I trust this folder" in ${use.record.name} (${standingHow(use)})`);
+      this.actStandingPress(use);
       return true;
     }
     if (use.source.kind === "gate") return this.underGate(use, track, checked.real);
@@ -493,7 +493,7 @@ class TrustWatch {
     }
     const pressed = await this.pressStanding(use, real);
     if ("config" in pressed) return this.notCovered(use, `it holds ${pressed.config.join(", ")}`);
-    if (pressed.message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${standingHow(use)})`);
+    if (pressed.message === "") this.actStandingPress(use);
     else this.note(`${record.name}: ${standingHow(use)}: the prompt may not be answered (${pressed.message}); the next clerk run asks you if it is still open`);
     return true;
   }
@@ -528,6 +528,11 @@ class TrustWatch {
     // At most one standing press per session instance and folder.
     if (entry?.sent !== undefined) return undefined;
     return { record, folder: trust.folder, ticket, repo, source, key, entry };
+  }
+
+  /** Adds the action line of a press under the approval or the list; on a dry run, of the one it would make. */
+  private actStandingPress(use: StandingUse): void {
+    this.act(`press "Yes, I trust this folder" in ${use.record.name} (${standingHow(use)})`);
   }
 
   /** Notes that the approval or the list does not cover the folder, and returns false so the owner is asked per folder. */
@@ -572,7 +577,7 @@ class TrustWatch {
     const { record } = use;
     this.state.trust[use.key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: approval.id };
     await this.deps.state.write(this.state, this.now);
-    if (message === "") this.act(`press "Yes, I trust this folder" in ${record.name} (${standingHow(use)})`);
+    if (message === "") this.actStandingPress(use);
     else this.note(`${record.name}: the folder-trust prompt was not answered (${message})`);
   }
 
