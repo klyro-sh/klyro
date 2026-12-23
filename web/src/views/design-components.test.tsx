@@ -25,6 +25,9 @@ const STATES: Record<string, string[]> = {
   Banner: ["default", "no action"],
   SaveBar: ["default", "loading"],
   LinkRow: ["app", "new tab", "hover", "focus", "unsafe"],
+  ListDetail: ["nothing chosen", "chosen", "panel closed", "panel open"],
+  ListRow: ["default", "status", "dots", "chosen", "hover", "focus", "disabled"],
+  SidePanel: ["default"],
   Dialog: ["default"],
   Menu: ["default", "icon", "focus"],
   Tabs: ["default", "hover", "focus"],
@@ -70,6 +73,7 @@ describe("the gallery", () => {
     expect(headings).toEqual(Object.keys(DEMOS).sort());
     expect(headings).not.toContain("placePopover");
     expect(headings).not.toContain("useToast");
+    expect(headings).not.toContain("useChosen");
     expect(screen.queryByText(/No demo for/)).toBeNull();
   });
 
@@ -108,10 +112,10 @@ describe("the gallery", () => {
     expect(within(figureFor("ErrorState", "no retry")).queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("gives the facts, banner and save bar demos the gallery's whole row, and no other", () => {
+  it("gives the facts, banner, list with detail and save bar demos the gallery's whole row, and no other", () => {
     render(<ComponentGallery />);
     const wide = [...document.querySelectorAll("figure.design-demo-wide")].map((f) => `${f.closest("section")?.querySelector("h3")?.textContent} ${f.querySelector("figcaption")?.textContent}`);
-    expect(wide).toEqual(["Banner default", "Banner no action", "FactList default", "SaveBar default", "SaveBar loading"]);
+    expect(wide).toEqual(["Banner default", "Banner no action", "FactList default", "ListDetail nothing chosen", "ListDetail chosen", "ListDetail panel closed", "ListDetail panel open", "SaveBar default", "SaveBar loading"]);
   });
 
   it("puts an unbroken 60-character ref in every text of each new part's first state", () => {
@@ -127,6 +131,14 @@ describe("the gallery", () => {
       ["Banner", "default", "p"],
       ["SaveBar", "default", "p:first-child"],
       ["SaveBar", "default", "code"],
+      ["ListRow", "default", ".k-row-title"],
+      ["ListRow", "default", ".k-row-meta"],
+      ["ListDetail", "nothing chosen", ".k-row-title"],
+      ["ListDetail", "nothing chosen", ".k-row-meta"],
+      ["ListDetail", "chosen", ".k-list-detail-item p"],
+      ["ListDetail", "panel open", ".k-side-panel p"],
+      ["SidePanel", "default", "h3"],
+      ["SidePanel", "default", "p"],
     ] as const) {
       expect(holds(name, state, selector), `${name} ${selector}`).toBe(true);
     }
@@ -155,6 +167,33 @@ describe("the gallery", () => {
     expect(tabs.getByRole("tab", { selected: true }).textContent).toBe("Second");
     fireEvent.click(tabs.getByRole("tab", { name: "Third" }));
     expect(tabs.getByRole("tab", { selected: true }).textContent).toBe("Third");
+  });
+
+  it("shows three rows in each list, each dot, and an item only where its state says one is open", () => {
+    render(<ComponentGallery />);
+    const shown = (state: string) => {
+      const figure = figureFor("ListDetail", state);
+      return { rows: figure.querySelectorAll(".k-row").length, open: figure.querySelector(".k-list-detail-open") !== null, panel: figure.querySelector("aside") !== null };
+    };
+    expect(shown("nothing chosen")).toEqual({ rows: 3, open: false, panel: false });
+    expect(shown("chosen")).toEqual({ rows: 3, open: true, panel: false });
+    expect(shown("panel closed")).toEqual({ rows: 3, open: false, panel: false });
+    expect(shown("panel open")).toEqual({ rows: 3, open: true, panel: true });
+    for (const dot of ["good", "warn", "bad", "idle"]) expect(figureFor("ListRow", "dots").querySelector(`.k-row-dot-${dot}`), dot).not.toBeNull();
+  });
+
+  it("keeps the first list's choice in the address, and opens nothing for an unknown id", () => {
+    history.replaceState(null, "", "/design?design-item=nope");
+    try {
+      render(<ComponentGallery />);
+      const figure = figureFor("ListDetail", "nothing chosen");
+      expect(figure.querySelector(".k-list-detail-open")).toBeNull();
+      fireEvent.click(figure.querySelectorAll(".k-row")[1] as Element);
+      expect(figure.querySelector(".k-list-detail-open")).not.toBeNull();
+      expect(location.search).toBe("?design-item=clerk");
+    } finally {
+      history.replaceState(null, "", "/");
+    }
   });
 
   it("opens the dialog from its button, and Cancel closes it", () => {

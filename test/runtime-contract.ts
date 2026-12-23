@@ -18,11 +18,11 @@
  */
 import * as childProcess from "node:child_process";
 import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { homedir, tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Runner } from "../src/exec.js";
-import type { Env } from "../src/paths.js";
+import { type Env, resolvePaths } from "../src/paths.js";
 import { readAgents } from "../src/roles.js";
 import {
   type AgentRuntime,
@@ -439,6 +439,24 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     },
   },
   {
+    name: "ask isolation",
+    async run({ runtime }) {
+      const { askIsolation } = runtime;
+      if (askIsolation === undefined) return;
+      // `isolate` gave this case a fresh folder as its home.
+      const paths = resolvePaths({ HOME: homedir() });
+      const failing: Runner = async () => ({ code: 1, stdout: "", stderr: "" });
+      const throwing: Runner = async () => {
+        throw new Error("the CLI did not start");
+      };
+      for (const run of [failing, throwing]) {
+        const isolation = await resolved("askIsolation", () => askIsolation(run, {}, paths));
+        expect(isolation.status).toBe("fail");
+        expect(isolation.detail.trim()).not.toBe("");
+      }
+    },
+  },
+  {
     name: "delivery",
     async run({ runtime: { delivery } }) {
       const additions = "klyro contract addition 5f1c";
@@ -554,7 +572,9 @@ export function isolateEach(): void {
 }
 
 /** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
-export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe"].includes(c.name));
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation"].includes(c.name));
+// A renamed case must not leave the list unseen.
+if (ONE_SHOT_CASES.length !== 5) throw new Error(`ONE_SHOT_CASES names 5 cases, but only ${ONE_SHOT_CASES.length} exist`);
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {

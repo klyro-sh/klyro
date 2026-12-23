@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
+import { capabilityRefusal, missingCapabilities } from "./runtimes/capabilities.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -738,7 +739,15 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       if (probe === undefined) throw new Error("the probe did not run");
       if (probe.status === "rejected") throw probe.reason;
       const result = runtimeResult(runtime, probe.value);
-      return used.includes(id) ? result : { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
+      if (!used.includes(id)) return { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
+      const refusals = (["manager", "worker", "triage"] as const)
+        .filter((role) => roleRuntime(config, role) === id)
+        .map((role) => ({ role, missing: missingCapabilities(role, runtime, config) }))
+        .flatMap(({ role, missing }) => (missing.length > 0 ? [capabilityRefusal(role, runtime, missing)] : []));
+      if (refusals.length > 0) return { status: "fail", detail: [result.detail, ...refusals].join(". ") };
+      if (runtime.askIsolation === undefined || result.status !== "ok") return result;
+      const isolation = await runtime.askIsolation(deps.run, deps.env, deps.paths);
+      return { status: isolation.status, detail: `${result.detail}. ${isolation.detail}` };
     }),
   );
 }

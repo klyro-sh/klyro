@@ -127,13 +127,13 @@ async function cli(env: Record<string, string> = {}) {
 }
 
 describe("away hooks", () => {
-  it("refuses a manager's AskUserQuestion only while the owner is away", async () => {
+  it("refuses a manager's AskUserQuestion, and says so when the owner is away", async () => {
     const k = await cli({ KLYRO_SESSION: "klyro-manager-a", KLYRO_ROLE: "manager" });
-    expect(await k.run(["hook", "ask"], "{}")).toBe("");
+    expect(JSON.parse(await k.run(["hook", "ask"], "{}")).hookSpecificOutput.permissionDecisionReason).not.toContain("away");
     await k.run(["away", "on"]);
     const denied = JSON.parse(await k.run(["hook", "ask"], "{}"));
     expect(denied.hookSpecificOutput).toMatchObject({ hookEventName: "PreToolUse", permissionDecision: "deny" });
-    expect(denied.hookSpecificOutput.permissionDecisionReason).toContain("decision inbox");
+    expect(denied.hookSpecificOutput.permissionDecisionReason).toMatch(/^Klyro: The owner is away.*decision inbox/);
   });
 
   it("ends away mode on a prompt the owner typed, never on one Klyro sent", async () => {

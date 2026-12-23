@@ -1,6 +1,7 @@
 import { AUTO_TICK_MINUTES, RUNNER_TICK_MINUTES } from "./web/shared.js";
 import type { Env, KlyroPaths } from "./paths.js";
 import type { JobSpec, Scheduler } from "./platform/types.js";
+import { recordCredentialFiles } from "./sessions/credential-files.js";
 
 export interface InstallDeps {
   readonly scheduler: () => Scheduler;
@@ -32,7 +33,7 @@ export const JOBS: readonly JobDef[] = [
 ];
 
 /** Variables a job needs from the shell that installs it; nothing secret. */
-const PASSED_ON = ["PATH", "KLYRO_CONFIG_DIR", "KLYRO_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "LANG"] as const;
+const PASSED_ON = ["PATH", "KLYRO_CONFIG_DIR", "KLYRO_STATE_DIR", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "LANG", "CODEX_HOME"] as const;
 
 /**
  * The job specs `klyro install` writes. Scheduled jobs start with a bare
@@ -72,6 +73,8 @@ export async function installJobs(deps: InstallDeps): Promise<string[]> {
   const scheduler = deps.scheduler();
   const lines: string[] = [];
   const env = jobEnv(deps.env);
+  // Sessions that already run are guarded by it too, before the first job starts one.
+  await recordCredentialFiles(deps.paths.stateDir, deps.env);
   for (const job of JOBS) {
     await scheduler.install(jobSpec(deps, env, job));
     lines.push(

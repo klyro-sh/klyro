@@ -305,7 +305,7 @@ describe("update status", () => {
 
 describe("helpers", () => {
   it("runs a detached command on Linux as its own unit, with only the environment it needs", () => {
-    const args = systemdRunArgs(["/n", "bin.js", "update"], { PATH: "/usr/bin", HOME: "/h", KLYRO_STATE_DIR: "/s", KLYRO_API_TOKEN: "t", SECRET: "x" }, 5);
+    const args = systemdRunArgs(["/n", "bin.js", "update"], { PATH: "/usr/bin", HOME: "/h", KLYRO_STATE_DIR: "/s", CODEX_HOME: "/c", KLYRO_API_TOKEN: "t", SECRET: "x" }, 5);
     expect(args).toEqual([
       "--user",
       "--collect",
@@ -314,6 +314,7 @@ describe("helpers", () => {
       "--setenv=PATH=/usr/bin",
       "--setenv=HOME=/h",
       "--setenv=KLYRO_STATE_DIR=/s",
+      "--setenv=CODEX_HOME=/c",
       "--",
       "/n",
       "bin.js",

@@ -8,6 +8,7 @@ import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
 import { PROVIDER_IDS, type ProviderId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
+import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
 import { LOCAL_PI_SETTINGS, type LocalPiSettings } from "./runtimes/local-pi/index.js";
 import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS } from "./runtimes/types.js";
 import { REMOTE_CONTROL, type RemoteControl, RUNNER_TICK_MINUTES } from "./web/shared.js";
@@ -78,7 +79,7 @@ export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
  */
 const runtimeEntry = z.strictObject({
   kind: z.enum(RUNTIME_KINDS, { error: () => `must be a runtime kind Klyro has: ${RUNTIME_KINDS.join(", ")}` }),
-  /** The Claude Code CLI to run; a name on PATH or an absolute path. */
+  /** The CLI to run; a name on PATH or an absolute path. */
   command: z.string().min(1).optional(),
   /** Passed as `--permission-mode`; null leaves Claude Code's own default. */
   permissionMode: z.enum(PERMISSION_MODES).nullable().optional(),
@@ -99,6 +100,16 @@ export const configSchema = z.strictObject({
   runtimes: z
     .record(z.string().regex(RUNTIME_ID), runtimeEntry, {
       error: (issue) => (issue.code === "invalid_key" ? "must be a runtime id: a lowercase letter, then up to 31 lowercase letters, digits or -" : undefined),
+    })
+    .superRefine((entries, ctx) => {
+      for (const [id, entry] of Object.entries(entries)) {
+        // parseConfig checks a local-pi entry (`localPiProblem`).
+        if (entry.kind !== "codex") continue;
+        if (id === DEFAULT_RUNTIME_ID) ctx.addIssue({ code: "custom", path: [id, "kind"], message: `the id ${id} is Claude Code's; give a ${entry.kind} runtime another id` });
+        for (const key of ["permissionMode", "plugin"] as const) {
+          if (entry[key] !== undefined) ctx.addIssue({ code: "custom", path: [id, key], message: `a ${entry.kind} runtime has no ${key} setting; remove it` });
+        }
+      }
     })
     .default({}),
   /** IANA time zone for away hours and daily jobs. Defaults to the machine's. */
@@ -621,7 +632,10 @@ function firstSet<T>(...values: [...(T | undefined)[], T]): T {
 }
 
 /** A configured runtime's kind and its settings, resolved. */
-export type RuntimeEntry = ({ readonly kind: "claude-code" } & ClaudeCodeSettings) | { readonly kind: "local-pi"; readonly local: LocalPiSettings };
+export type RuntimeEntry =
+  | ({ readonly kind: "claude-code" } & ClaudeCodeSettings)
+  | ({ readonly kind: "codex" } & CodexSettings)
+  | { readonly kind: "local-pi"; readonly local: LocalPiSettings };
 
 /**
  * Every configured runtime by id, its settings resolved: the `runtimes`
@@ -635,6 +649,10 @@ export function runtimeEntries(config: KlyroConfig): Readonly<Record<string, Run
   const configured: KlyroConfig["runtimes"] = { [DEFAULT_RUNTIME_ID]: { kind: "claude-code" }, ...config.runtimes };
   const none: Partial<KlyroConfig["sessions"]> = {};
   for (const [id, entry] of Object.entries(configured)) {
+    if (entry.kind === "codex") {
+      entries[id] = { kind: entry.kind, command: entry.command ?? CODEX_DEFAULT_COMMAND };
+      continue;
+    }
     if (entry.kind === "local-pi") {
       // parseConfig refuses an entry without its settings.
       if (entry.local !== undefined) entries[id] = { kind: "local-pi", local: entry.local };

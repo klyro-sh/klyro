@@ -31,8 +31,11 @@ import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
+import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
 import { trackRegistry, tracksFile } from "./tracks/registry.js";
+import type { TicketRef } from "./refs.js";
+import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
 import { type CodeHosts, codeHostFor, createCodeHosts } from "./codehost/registry.js";
@@ -329,6 +332,22 @@ export async function createTrackService(deps: ContextDeps): Promise<TrackServic
   return trackServiceFor(deps, await signIn(deps));
 }
 
+/** What `klyro ticket close` checks a ticket with, signed in once. */
+export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise<CloseFixedDeps> {
+  const client = await signIn(deps);
+  return {
+    tracker: trackerFor(createTrackers(client), ref),
+    host: codeHostFor(createCodeHosts(client), ref),
+    tracks: trackRegistry(deps.paths),
+    decisions: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock: deps.clock ?? systemClock }),
+    sessions: sessionRegistry(deps.paths),
+    events: eventBus(deps),
+    // A session with no name is still a session: it matches no record and is refused, never taken for the owner.
+    ...(inSession(deps.env) ? { session: deps.env.KLYRO_SESSION ?? "" } : {}),
+    cwd: deps.cwd ?? process.cwd(),
+  };
+}
+
 /** A GitHub client signed in with the owner's token. */
 async function signIn(deps: ContextDeps): Promise<GitHubClient> {
   return (await obtainCredentials(deps.env, deps.run, { ...deps.github, budget: budgetTarget(deps.paths.stateDir, deps.env, deps.clock) })).client;
@@ -542,6 +561,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   return new Clerk({
     tracks: trackServiceFor(deps, client),
     registry: trackRegistry(deps.paths),
+    removeTrack: (ref) => trackServiceFor(deps, client).remove(ref),
     sessions: await createSessionService(deps),
     restorer: await createRestore(deps),
     events: eventBus(deps),

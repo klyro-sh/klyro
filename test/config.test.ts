@@ -457,8 +457,12 @@ describe("config against the runtime catalog", () => {
       expect(() => setConfigValue(raw, `sessions.agentRuntimes.${name}`, "cc9")).toThrow(`sessions.agentRuntimes.${name}: unknown runtime "cc9"; configured runtimes: claude-code, cc2`);
     }
     // A runtime that answers one-shot prompts only cannot hold a helper to its tools.
-    const pi = { runtimes: { pi: { kind: "local-pi", local: { server: "rec", model: "flint" } } } };
-    expect(() => setConfigValue(pi, key, "pi")).toThrow(`${key}: runtime pi cannot run a helper agent: it lacks tool-limits, file-deny-rules, pre-tool-hook`);
+    const oneShot = { runtimes: { pi: { kind: "local-pi", local: { server: "rec", model: "flint" } }, cx: { kind: "codex" } } };
+    for (const id of ["pi", "cx"]) {
+      const refusal = `${key}: runtime ${id} cannot run a helper agent: it lacks tool-limits, file-deny-rules, pre-tool-hook`;
+      expect(() => setConfigValue(oneShot, key, id)).toThrow(refusal);
+      expect(() => parseConfig({ ...oneShot, sessions: { agentRuntimes: { "klyro-code-reviewer": id } } })).toThrow(refusal);
+    }
     expect(() => setConfigValue(raw, "sessions.agentRuntimes.klyro-editor", "cc2")).toThrow('"sessions.agentRuntimes.klyro-editor" is not a setting');
     expect(() => parseConfig({ ...raw, sessions: { agentRuntimes: { "klyro-editor": "cc2" } } })).toThrow("klyro-editor");
   });

@@ -25,7 +25,7 @@ export const ACTIVITY_EVENTS = [
   "prompt",
   /** Notification: Claude Code shows the owner something (a permission prompt, an idle prompt, a question). */
   "notification",
-  /** PreToolUse AskUserQuestion: the session asks in chat and waits for an answer. */
+  /** The session asked in chat. No longer written, since the question tool is always refused; kept so an old record still reads. */
   "ask",
   /** `klyro worker ask`: a worker asked its manager and waits for the answer. */
   "worker-ask",
