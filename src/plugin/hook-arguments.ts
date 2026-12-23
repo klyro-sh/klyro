@@ -52,3 +52,8 @@ export function rerunExit(call: HookCall | undefined, code: number): number {
 export const NO_HOOK_KIND = "this hook command names no runtime Klyro has hooks for; it takes `--runtime <kind>` and nothing else.";
 /** The stderr line of a hook that failed on a kind other than Claude Code: never the error's own message, which can quote the hook's input. */
 export const HOOK_FAILED = "this hook failed, so Klyro could not check or record the call.";
+
+/** The stderr line and exit code of a hook call whose arguments name no kind with hooks; undefined for every other command. */
+export function refusedArguments(call: HookCall | undefined): { readonly message: string; readonly exitCode: 1 | 2 } | undefined {
+  return call !== undefined && call.kind === undefined ? { message: NO_HOOK_KIND, exitCode: call.failure } : undefined;
+}

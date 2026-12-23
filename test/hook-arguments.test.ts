@@ -3,7 +3,7 @@ import { closeSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GUARD_HOOKS, HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, OTHER_HOOKS, rerunExit, TOOL_HOOKS } from "../src/plugin/hook-arguments.js";
+import { GUARD_HOOKS, HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, OTHER_HOOKS, refusedArguments, rerunExit, TOOL_HOOKS } from "../src/plugin/hook-arguments.js";
 import { buildProgram } from "../src/cli.js";
 import { failsClosed, hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
@@ -32,6 +32,15 @@ describe("a hook command's arguments", () => {
     for (const hook of TOOL_HOOKS) expect(hookCall(["hook", hook, ...args]), hook).toEqual({ hook, kind, failure });
     expect(hookCall(["hook", "guard-helper", ...args])).toEqual({ hook: "guard-helper", kind, failure: 2 });
     for (const hook of OTHER_HOOKS) expect(hookCall(["hook", hook, ...args]), hook).toEqual({ hook, kind, failure: 1 });
+  });
+
+  it("are answered with one fixed line and the hook's failure code when they name no kind with hooks", () => {
+    for (const [args, kind, failure] of ARGUMENTS) {
+      expect(refusedArguments(hookCall(["hook", "guard-bash", ...args])), args.join(" ")).toEqual(kind === undefined ? { message: NO_HOOK_KIND, exitCode: failure } : undefined);
+      expect(refusedArguments(hookCall(["hook", "prompt", ...args])), args.join(" ")).toEqual(kind === undefined ? { message: NO_HOOK_KIND, exitCode: 1 } : undefined);
+    }
+    expect(NO_HOOK_KIND).toMatch(/\S/);
+    expect(refusedArguments(undefined)).toBeUndefined();
   });
 
   it("are no hook call for another command, an unknown hook or none", () => {
@@ -69,18 +78,18 @@ describe("a hook command's arguments", () => {
 });
 
 /**
- * A real process on purpose: the exit code and stderr of a hook that fails
- * outside its own code are what refuse the call, and only src/bin.ts's top
- * level sets them. A fault there would let every call run with the unit tests green.
+ * A real process on purpose, for this one case: when a hook fails outside its
+ * own code, only src/bin.ts's top level sets the exit code and stderr line
+ * that refuse the call. A fault there would let every call run with the unit tests green.
  */
 describe("the hook process", () => {
-  const ROOT = join(import.meta.dirname, "..");
-  /** Runs `klyro hook …` from src/ with a stdin that cannot be read, so the hook fails before it can reply. */
-  const run = async (...args: string[]) => {
+  it("refuses with a fixed line when the hook fails on Codex before it can reply", async () => {
+    const root = join(import.meta.dirname, "..");
     const dir = await tempDir();
+    // Standard input opened only for writing: reading it fails outside runGuardHook.
     const stdin = openSync(join(dir, "write-only"), "w");
     try {
-      const child = spawn(process.execPath, ["--import", join(ROOT, "test", "ts-loader.mjs"), join(ROOT, "src", "bin.ts"), "hook", ...args], {
+      const child = spawn(process.execPath, ["--import", join(root, "test", "ts-loader.mjs"), join(root, "src", "bin.ts"), "hook", "guard-bash", "--runtime", "codex"], {
         stdio: [stdin, "pipe", "pipe"],
         env: { PATH: process.env.PATH, HOME: dir, KLYRO_STATE_DIR: join(dir, "s"), KLYRO_CONFIG_DIR: join(dir, "c") },
       });
@@ -89,16 +98,9 @@ describe("the hook process", () => {
       child.stdout?.on("data", (chunk: Buffer) => (stdout += chunk.toString()));
       child.stderr?.on("data", (chunk: Buffer) => (stderr += chunk.toString()));
       const code = await new Promise((done) => child.on("close", done));
-      return { code, stdout, stderr };
+      expect({ code, stdout, stderr }).toEqual({ code: 2, stdout: "", stderr: `klyro: ${HOOK_FAILED}\n` });
     } finally {
       closeSync(stdin);
     }
-  };
-
-  it("refuses with a fixed line when it fails on Codex, and says no more about arguments it cannot read", async () => {
-    const [failed, unknown, prompt] = await Promise.all([run("guard-bash", "--runtime", "codex"), run("guard-bash", "--runtime", "nope"), run("prompt", "--runtime")]);
-    expect(failed).toEqual({ code: 2, stdout: "", stderr: `klyro: ${HOOK_FAILED}\n` });
-    expect(unknown).toEqual({ code: 2, stdout: "", stderr: `klyro: ${NO_HOOK_KIND}\n` });
-    expect(prompt).toEqual({ code: 1, stdout: "", stderr: `klyro: ${NO_HOOK_KIND}\n` });
   });
 });

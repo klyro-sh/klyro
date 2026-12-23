@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { systemClock } from "./clock.js";
 import { runFastHook } from "./plugin/fast-hooks.js";
-import { GUARD_HOOKS, HOOK_FAILED, hookCall, NO_HOOK_KIND, rerunExit } from "./plugin/hook-arguments.js";
+import { GUARD_HOOKS, HOOK_FAILED, hookCall, refusedArguments, rerunExit } from "./plugin/hook-arguments.js";
 import { importOrRerun, processReloadDeps } from "./reload.js";
 import { safeText } from "./text.js";
 
@@ -39,10 +39,11 @@ async function runHook(hook: string, kind: string): Promise<boolean> {
 }
 
 try {
-  if (call !== undefined && call.kind === undefined) {
-    // Checked before anything loads: commander would end the process with exit code 1, which lets a tool call run.
-    process.stderr.write(`klyro: ${NO_HOOK_KIND}\n`);
-    process.exitCode = call.failure;
+  // Checked before anything loads: commander would end the process with exit code 1, which lets a tool call run.
+  const refused = refusedArguments(call);
+  if (refused !== undefined) {
+    process.stderr.write(`klyro: ${refused.message}\n`);
+    process.exitCode = refused.exitCode;
   } else if (call?.kind === undefined || !(await runHook(call.hook, call.kind))) {
     const loaded = await importOrRerun(() => import("./cli.js"), processReloadDeps());
     if ("exitCode" in loaded) endAsRerun(loaded.exitCode);
