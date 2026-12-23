@@ -210,6 +210,20 @@ describe("klyro worker waiting", () => {
       await refuses(["ticket", "o/r#6"], /waits on your ticket/);
       expect(await k.wait()).toBeUndefined();
     });
+
+    it("sees the wait another worker is recording at the same moment", async () => {
+      const k = await tracked({ "o/r#2": "working", "o/r#3": "working" });
+      const lock = join(k.dir, "ticket-waits.lock");
+      await writeFile(lock, `${process.pid}\n`);
+      await mkdir(join(k.dir, "sessions", OTHER), { recursive: true });
+      // The other worker holds the lock: it writes its wait and lets go while this one waits.
+      k.clock.sleep = async () => {
+        await recordWait(k.dir, OTHER, { on: "ticket", at: T0, ticket: "o/r#2" });
+        await rm(lock);
+      };
+      await expect(k.exec(["worker", "waiting", "ticket", "o/r#3"])).rejects.toThrow(/waits on your ticket/);
+      expect(await k.wait()).toBeUndefined();
+    });
   });
 
   it("reads a broken wait.json as no wait", async () => {

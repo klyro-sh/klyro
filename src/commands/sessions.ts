@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
+import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
@@ -360,8 +361,11 @@ async function recordWorkerWait(deps: ContextDeps, on: string, ticket?: string):
   const clock = deps.clock ?? systemClock;
   const now = clock.now();
   if (kind === "ticket") {
-    const other = await checkWaitedTicket(deps, record.ref, ticket);
-    return recordWait(deps.paths.stateDir, session, { on: kind, at: now, ticket: other }, waitLock(clock));
+    // One lock for every worker's ticket wait, over the check and the write, so two workers cannot each miss the other's.
+    return withLock(join(deps.paths.stateDir, "ticket-waits.lock"), waitLock(clock), async () => {
+      const other = await checkWaitedTicket(deps, record.ref, ticket);
+      return recordWait(deps.paths.stateDir, session, { on: kind, at: now, ticket: other }, waitLock(clock));
+    });
   }
   if (ticket !== undefined) throw new InvalidRequest(`only \`klyro worker waiting ticket\` takes a ticket, not \`${kind}\``);
   if (kind === "compact") return recordWait(deps.paths.stateDir, session, { on: kind, at: now }, waitLock(clock));

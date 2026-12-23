@@ -348,12 +348,14 @@ async function world(
     },
   };
   /** Runs once the runner sets a ticket to working, before it starts the worker: an edit between scan and claim. */
-  const claimHooks = { onClaim: undefined as (() => void) | undefined, failBriefRead: false };
+  const claimHooks = { onClaim: undefined as (() => void) | undefined, onBriefRead: undefined as (() => void) | undefined, failBriefRead: false };
   const runnerTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     readBrief: async (ref: TicketRef) => {
       if (claimHooks.failBriefRead) throw new Error("GitHub is down");
-      return tracks.readBrief(ref);
+      const brief = await tracks.readBrief(ref);
+      claimHooks.onBriefRead?.();
+      return brief;
     },
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
       const result = await tracks.setStatus(...args);
@@ -528,14 +530,10 @@ describe("runner", () => {
     const w = await world({ "o/r#2": ["klyro:held"], "o/r#4": ["klyro:ready"] });
     w.sessions.push(workerOn(w, 2));
     // The owner answers while the run reads the brief.
-    const runner = w.runner(1);
-    const peeked = (runner as unknown as { peekWith: (...args: unknown[]) => Promise<unknown> }).peekWith.bind(runner);
-    (runner as unknown as { peekWith: unknown }).peekWith = async (...args: unknown[]) => {
-      const result = await peeked(...args);
+    w.claimHooks.onBriefRead = () => {
       w.sessions[0] = workerOn(w, 2, { state: "working" });
-      return result;
     };
-    expect(await runner.run()).toMatchObject({ kind: "ran", claimed: [], failed: [], notes: [expect.stringContaining("filled up during this run")] });
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [], failed: [], notes: [expect.stringContaining("filled up during this run")] });
     expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
   });
 
