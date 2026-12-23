@@ -78,6 +78,8 @@ export interface TicketBrief {
    * A brief counts as reviewed only when this is the owner.
    */
   readonly editor?: string;
+  /** Who opened the ticket; undefined for a deleted account. */
+  readonly author?: string;
   /** The login Klyro reads with: the owner. */
   readonly viewer: string;
 }

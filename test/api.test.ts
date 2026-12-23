@@ -156,6 +156,7 @@ describe("the live event stream", () => {
       { type: "worker-stalled", ticket: "o/r#3", session: "klyro-worker-o-r-3", detail: "stalled on an API error" },
       { type: "claimed", ticket: "o/r#4", detail: "not for the app" },
       { type: "merged", ticket: "o/r#3", pr: "o/r#10", detail: "merged" },
+      { type: "ticket-closed", ticket: "o/r#5", session: "m1", detail: "closed as already fixed by m1: gone" },
     ]);
     await w.feed.poll();
     await w.store.answer("old", { chosen: "disk", note: "", by: "cli" });
@@ -163,16 +164,17 @@ describe("the live event stream", () => {
     await w.feed.poll();
     await w.store.acted("old", "disk");
     await w.feed.poll();
-    const shown = (d: FeedEvent) => (d.type === "decision" ? `${d.change} ${d.id}` : d.type === "session" ? d.change : d.type === "merged" ? d.pr : d.what);
+    const shown = (d: FeedEvent) => (d.type === "decision" ? `${d.change} ${d.id}` : d.type === "session" ? d.change : d.type === "merged" ? d.pr : d.type === "ticket-closed" ? d.ticket : d.what);
     expect(s.events().map((e) => [e.id, e.event, shown(e.data)])).toEqual([
       [1, "decision", "posted deploy"],
       [2, "session", "worker-waiting"],
       [3, "session", "worker-stalled"],
       [4, "merged", "o/r#10"],
+      [5, "ticket-closed", "o/r#5"],
       // The claim has no event of its own: it changes the track's board.
-      [5, "changed", "tracks"],
-      [6, "decision", "answered old"],
-      [7, "decision", "acted old"],
+      [6, "changed", "tracks"],
+      [7, "decision", "answered old"],
+      [8, "decision", "acted old"],
     ]);
 
     s.close();

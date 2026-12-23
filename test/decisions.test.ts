@@ -362,6 +362,10 @@ describe("trust-folder decisions", () => {
     // A held-finding question is the clerk's too.
     await expect(inbox.post({ ...sampleDecision(), id: "finding-x-0123456789" })).rejects.toThrow('a session cannot post a decision whose id starts with "finding-"');
     expect((await inbox.post({ ...sampleDecision(), id: "finding-x-0123456789" }, { clerk: true })).created).toBe(true);
+    // And so is the question to close a finished track, in any case.
+    await expect(inbox.post({ ...sampleDecision(), id: "close-track-1-x" })).rejects.toThrow('a session cannot post a decision whose id starts with "close-track-"');
+    await expect(inbox.post({ ...sampleDecision(), id: "Close-Track-1-x" })).rejects.toThrow('starts with "close-track-"');
+    expect((await inbox.post({ ...sampleDecision(), id: "close-track-1-x" }, { clerk: true })).created).toBe(true);
   });
 
   it("stops counting as signed when the file is edited after signing, for every kind", async () => {

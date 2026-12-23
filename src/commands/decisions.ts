@@ -14,7 +14,7 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
-import { isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
@@ -162,6 +162,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const view = await box.view(id);
       if (isTrustDecision(view.decision)) throw new Error(TRUST_ONLY_CLERK(id));
       if (isClerkFindingQuestion(view.decision)) throw new Error(`${id} is the clerk's held-finding question; only Klyro's clerk acts on it`);
+      if (isClerkCloseQuestion(view.decision)) throw new Error(`${id} asks to close a finished track; only Klyro's clerk acts on it`);
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
       print(`Recorded: ${id} acted on with ${option}.`);
@@ -174,7 +175,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string, options: { reason: string }) => {
       const box = await inbox();
       // Only the owner's Decisions page (which calls withdraw() directly) or the clerk takes one back: a session must not withdraw the owner's signed answer.
-      if (isClerkFindingQuestion(await box.store.get(id))) {
+      const asked = await box.store.get(id);
+      if (isClerkCloseQuestion(asked)) {
+        throw new Error(`${id} asks to close a finished track; only the owner on the Decisions page, or Klyro's clerk, withdraws it`);
+      }
+      if (isClerkFindingQuestion(asked)) {
         throw new Error(`${id} is the clerk's held-finding question; only the owner on the Decisions page, or Klyro's clerk, withdraws it`);
       }
       print((await withdraw(box, id, options.reason)).text);
