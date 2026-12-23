@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
-import { guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
+import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
@@ -262,6 +262,8 @@ describe("guard", () => {
     ["options that end in klyro", `klyro${" -/klyro".repeat(20_000)}`],
     ["quoted mentions, each its own piece", `klyro recall o/r${" 'klyro track set'".repeat(20_000)}`],
     ["escaped quotes in one message", `klyro session send o/r#1 'a${"'\\''".repeat(20_000)}'`],
+    ["decision posts", "klyro decision post ".repeat(20_000)],
+    ["decision posts after another command", `true && ${"klyro decision post ".repeat(20_000)}`],
     ["mentions in one quoted text", `klyro friction add --what '${"klyro track set ".repeat(20_000)}'`],
     ...["curl", "wget", "http", "xh"].map((client): [string, string] => [`repeats of ${client}`, `${client} `.repeat(20_000)]),
   ])("reads a long run in linear time: %s", (_, command) => {
@@ -391,5 +393,76 @@ describe("guard: a text command that names an owner's command", () => {
       for (const role of roles) expect(guardBash(call, role), role + " " + call).toBe(reason);
     }
     expect(guardBash("klyro recall o/r 'klyro identity " + "a".repeat(8_000) + "'", "manager")).toBe(LENGTH_REASON);
+  });
+});
+
+describe("guard: klyro decision post runs on its own", () => {
+  const roles = ["manager", "triage", "worker", undefined] as const;
+  const POST = "klyro decision post --file d.json";
+  const WORKER_REASON = "A worker asks through its manager: `klyro worker ask '<question>'`.";
+
+  it.each([POST, "klyro decision post --file '/tmp/a b/d.json'"])("allows the plain call %s, except for a worker", (call) => {
+    for (const role of ["manager", "triage", undefined]) expect(guardBash(call, role), String(role)).toBeUndefined();
+    expect(guardBash(call, "worker")).toBe(WORKER_REASON);
+  });
+
+  it.each([
+    `npx ${POST}`,
+    `env -u KLYRO_SESSION ${POST}`,
+    `env -u KLYRO_ROLE ${POST}`,
+    "node dist/bin.js decision post --file d.json",
+    `bash -c '${POST}'`,
+    `timeout 5 ${POST}`,
+    `true && ${POST}`,
+    `(${POST})`,
+    `echo $(${POST})`,
+    `script -q /dev/null ${POST}`,
+    `true\n${POST}`,
+    `${POST}\ntrue`,
+    `${POST} && true`,
+    `${POST}; true`,
+    `cat d.json | ${POST}`,
+    `${POST} | cat`,
+    `${POST} > out`,
+    `${POST} 2>&1`,
+    "klyro decision post --file - < d.json",
+    "klyro decision post --file - <<'EOF'\n{}\nEOF",
+    `X=1 ${POST}`,
+    'klyro decision post --file "d.json"',
+    "klyro decision post --file $FILE",
+    "klyro decision post --file '$(true)'",
+    `cat <<EOF\n$(${POST})\nEOF`,
+    "klyro --quiet decision post --file d.json",
+    "klyro  decision post --file d.json",
+    "KLYRO DECISION POST --file d.json",
+  ])("refuses %j, for every role", (form) => {
+    for (const role of roles) expect(guardBash(form, role), String(role)).toBe(DECISION_POST_ALONE_REASON);
+  });
+
+  it("turns off only its own rule for the plain call", () => {
+    expect(guardBash("klyro decision post --file ~/.ssh/id_x", "manager")).toBe(DECISION_POST_ALONE_REASON);
+    expect(guardBash("klyro decision post --file /home/x/.ssh/id_x", "manager")).toMatch(/^Klyro sessions never read or copy credentials/);
+    expect(guardBash("klyro decision post --file 'klyro track set'", "manager")).toBe(TRACK_SET_OWNER_ONLY);
+  });
+
+  it("adds the hints for a mention in quoted text", () => {
+    expect(guardBash("git commit -m 'klyro decision post'", "manager")).toBe(DECISION_POST_ALONE_REASON + MENTION_HINT);
+    expect(guardBash('klyro recall "klyro decision post"', "manager")).toBe(DECISION_POST_ALONE_REASON + TEXT_COMMAND_HINT);
+  });
+
+  it.each([
+    ["klyro recall o/r", "worker"],
+    ["klyro friction add --what", "worker"],
+    ["klyro remember o/r", "worker"],
+    ["klyro finding add o/r", "worker"],
+    ["klyro worker ask", "worker"],
+    ["klyro session send o/r#1", "manager"],
+  ])("allows a mention in single quotes in %s", (call, role) => {
+    expect(guardBash(`${call} 'the ${POST} call'`, role)).toBeUndefined();
+  });
+
+  it.each(["klyro decision show d1", "klyro decision wait d1", "klyro decision acted d1 merge"])("leaves %s alone for a manager", (call) => {
+    expect(guardBash(call, "manager")).toBeUndefined();
+    expect(guardBash(`true && ${call}`, "manager")).toBeUndefined();
   });
 });

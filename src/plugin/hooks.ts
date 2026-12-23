@@ -130,7 +130,9 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
   if (stripped.length > MAX_READING_LENGTH || legacy.length > MAX_READING_LENGTH) return LENGTH_REASON;
   // Only the command as typed can be a text command, never a substitution's text.
   const ownerText = depth === 0 ? ownerCallText(command) : undefined;
-  const reason = checkReading(command, stripped, role, context, ownerText) ?? checkReading(command, legacy, role, context, ownerText);
+  // The same holds for the plain `klyro decision post`.
+  const plainPost = depth === 0 && isPlainDecisionPost(command);
+  const reason = checkReading(command, stripped, role, context, ownerText, plainPost) ?? checkReading(command, legacy, role, context, ownerText, plainPost);
   if (reason !== undefined) return reason;
   // Then each command substitution the shell would run, as its own command.
   const texts = substitutionTexts(command);
@@ -214,9 +216,10 @@ const PART_SEPARATORS = /(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/;
 /**
  * The checks guardBash runs on one reading (`stripped`) of the command.
  * `ownerText` is what the owner-call rules read in place of it, for a text
- * command that stands alone (see ownerCallText).
+ * command that stands alone (see ownerCallText). `plainPost` says that the
+ * command is the plain `klyro decision post`.
  */
-function checkReading(command: string, stripped: string, role: string | undefined, context: GuardContext, ownerText: string | undefined): string | undefined {
+function checkReading(command: string, stripped: string, role: string | undefined, context: GuardContext, ownerText: string | undefined, plainPost: boolean): string | undefined {
   // A download piped or substituted into a shell runs code nobody read. Checked
   // before the split, which would cut the pipe in two.
   if (DOWNLOAD_TO_SHELL.some((pattern) => pattern.test(stripped))) return DOWNLOAD_REASON;
@@ -240,7 +243,7 @@ function checkReading(command: string, stripped: string, role: string | undefine
     let ownerPart: string | undefined = part.trim();
     if (ownerText !== undefined) ownerPart = i === 0 ? ownerText : undefined;
     const reason =
-      guardOne(part.trim(), role, ownerPart) ??
+      guardOne(part.trim(), role, ownerPart, plainPost) ??
       ghWatchReason(part, role) ??
       guardPaths(part, context) ??
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
@@ -643,6 +646,16 @@ function mentionHint(part: string, matched: string): string {
   return HINTS.find(([program]) => program.test(part))?.[1] ?? "";
 }
 
+/** Why a `klyro decision post` that is not the whole plain command is refused, in every role. */
+export const DECISION_POST_ALONE_REASON =
+  "Run klyro decision post on its own, as the whole command: write the JSON to a file first, then klyro decision post --file <file>.";
+
+/** Whether a whole command, as typed, is only `klyro decision post` with plain or single-quoted arguments. */
+function isPlainDecisionPost(command: string): boolean {
+  const call = command.trim();
+  return /^klyro decision post(?= |$)/.test(call) && !SHELL_EXPANSION.test(call) && onlyPlainText(call);
+}
+
 /** An HTTP client's name anywhere in a part. What follows it is not part of a longer name or a URL, so `http://…` is no client. */
 const PAGE_CLIENT = new RegExp(String.raw`${NAME_START}(?:curl|wget|http|xh)(?![A-Za-z0-9_.:\/-])`, "i");
 /** The same at the start of a part, with a looser end: `curl.x` counts here. */
@@ -666,6 +679,8 @@ function callsOwnerRoute(part: string): boolean {
 /** An owner-call rule: it reads the owner part guardOne is given, and its refusal may get a hint. */
 interface OwnerCallTest {
   readonly ownerCall: RegExp;
+  /** True for the call a session may make as its whole command, in plain form (see isPlainDecisionPost). */
+  readonly plainAllowed?: true;
 }
 /** What a rule looks for in a part: a pattern, a function where one pattern could not stay linear, or an owner-only call. */
 type RuleTest = RegExp | ((part: string) => boolean) | OwnerCallTest;
@@ -678,6 +693,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: ownerCall("ticket", "approve-merge") }, APPROVE_MERGE_OWNER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
   [{ ownerCall: ownerCall("decision", "answer") }, DECISION_ANSWER_OWNER_ONLY],
+  [{ ownerCall: ownerCall("decision", "post"), plainAllowed: true }, DECISION_POST_ALONE_REASON],
   [{ ownerCall: ownerCall("track", "set") }, TRACK_SET_OWNER_ONLY],
   [{ ownerCall: ownerCall("track", "remove") }, TRACK_REMOVE_OWNER_ONLY],
   [{ ownerCall: ownerCall("config", "set", `["']?gates`) }, GATE_OWNER_ONLY],
@@ -903,13 +919,15 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
  * The rules on one part. The owner-call rules read quoted text too, since a
  * wrapper such as `sh -c` runs it, except that for a text command that stands
  * alone they read its ownerCallText. `ownerPart` is what they read here,
- * undefined when they have nothing to read with this part.
+ * undefined when they have nothing to read with this part. `plainPost` turns
+ * off only the rule on `klyro decision post`.
  */
-function guardOne(part: string, role: string | undefined, ownerPart: string | undefined): string | undefined {
+function guardOne(part: string, role: string | undefined, ownerPart: string | undefined, plainPost: boolean): string | undefined {
   for (const [rule, reason] of RULES) {
     if (typeof rule === "function") {
       if (rule(part)) return reason;
     } else if ("ownerCall" in rule) {
+      if (plainPost && rule.plainAllowed === true) continue;
       const found = ownerPart === undefined ? null : rule.ownerCall.exec(ownerPart);
       if (found !== null) return reason + mentionHint(part, found[0]);
     } else if (rule.test(part)) return reason;

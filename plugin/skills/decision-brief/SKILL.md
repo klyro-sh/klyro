@@ -19,7 +19,7 @@ Ask only what the evidence cannot decide: a trade-off between things the owner v
 
 ## The JSON
 
-Write it to a file in your folder, then `klyro decision post --file <file>`. It prints the id; keep it in `current-state.md`. Where it prints `Not asked:` instead, there is no id (see `askFirst` below).
+Write it to a file in your folder, then run `klyro decision post --file <file>` on its own, as the whole command: the guard refuses it joined with another command, a pipe or a redirect, and a path with a space goes in single quotes. It prints the id; keep it in `current-state.md`. Where it prints `Not asked:` instead, there is no id (see `askFirst` below).
 
 ```json
 {
