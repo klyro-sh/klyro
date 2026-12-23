@@ -1,6 +1,6 @@
 # Klyro specification
 
-Klyro is an AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
+Klyro is the autonomous engineering orchestration layer. It coordinates AI coding agents, engineering workflows and development infrastructure to take work from an engineering objective to a verified, merged change. The AI, the tracker and the code host are pluggable providers. Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request. Scripts handle the routine steps. Only the decisions that need you reach you, and they wait in one local decision inbox.
 
 This document records what v1 is and why. It is the source of truth for scope. A change that goes beyond it updates this file first.
 

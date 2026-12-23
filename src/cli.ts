@@ -101,7 +101,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   const root = deps.root ?? CLONE_ROOT;
   const program = new Command()
     .name("klyro")
-    .description("An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers. It takes tickets from a brief to a merged change.")
+    .description("The autonomous engineering orchestration layer. Klyro coordinates AI coding agents, engineering workflows and development infrastructure to take work from an engineering objective to a verified, merged change.")
     .version(packageVersion())
     // --version counts only before the command: a passkey id after it may start with -V.
     .enablePositionalOptions()

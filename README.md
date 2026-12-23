@@ -6,8 +6,15 @@
 </p>
 
 <p align="center">
-  <strong>An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.</strong><br>
-  Only the decisions that need you reach you.
+  <strong>The autonomous engineering orchestration layer.</strong>
+</p>
+
+<p align="center">
+  Klyro coordinates AI coding agents, engineering workflows and development infrastructure to take work from an engineering objective to a verified, merged change.
+</p>
+
+<p align="center">
+  Your repositories. Your AI providers. Your infrastructure. Your decisions.
 </p>
 
 <p align="center">
@@ -21,9 +28,13 @@
 
 ---
 
-Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from a brief to a merged change. Today tickets are GitHub issues and changes are GitHub pull requests. Scheduled scripts do the routine work without model calls: claiming tickets, following CI, merging what is green and approved. A manager session per track writes the briefs, and a worker session per ticket delivers one PR. When a session needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
+You set the objective and split it into tickets. For each ticket, one AI agent writes a brief, others check it, and another delivers the change in its own sandboxed worktree. Every change goes through a security and code review and your CI before it merges. Plain code runs the routine steps between them, with no model calls: claiming tickets, following checks, merging what is green and approved.
 
-**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers open the pull requests. [The track](https://github.com/klyro-sh/klyro/issues/147) shows what it is working on.
+When an agent needs you, it posts a decision to a local inbox instead of waiting in a chat, and keeps working on what it can.
+
+Klyro reaches your AI, your tracker and your code host through provider interfaces. [Providers](#providers) lists what ships today and what is planned.
+
+**Klyro is built with Klyro.** Its own features run as a track in this repository: a Klyro manager writes the briefs, and Klyro workers deliver the changes. [The track](https://github.com/klyro-sh/klyro/issues/147) shows what it is working on.
 
 <p align="center">
   <img src="docs/assets/mascot.png" alt="The Klyro bee, arms crossed, wearing a tool pack" width="180">
@@ -32,8 +43,8 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from 
 ## Contents
 
 - [Why Klyro](#why-klyro)
-- [How it works](#how-it-works)
 - [Providers](#providers)
+- [How it works](#how-it-works)
 - [Features](#features)
 - [Requirements](#requirements)
 - [Install](#install)
@@ -50,19 +61,37 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from 
 
 ## Why Klyro
 
-- **Your machine, your account.** Klyro runs where your code and your AI's sign-in already are. Nothing is hosted, and no other service calls it.
-- **Your tracker is the board.** With GitHub Issues, the only tracker today, a track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
-- **Cheap to leave running.** Waiting and checking happen in plain code: the runner exits when nothing is startable, and a manager blocks on an event file instead of polling with model calls.
-- **You stay in charge.** No session ever merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
+- **Your repositories.** Agents work in clones and worktrees on your machine, and deliver each ticket as one change on your code host. Your tracker is the board: a ticket's status lives there, with no second board to keep in sync.
+- **Your AI providers.** Klyro uses your AI's sign-in, on your own account. The AI runtime, the model and the effort are set per role, so each job can get the model that suits it.
+- **Your infrastructure.** Klyro runs on your own Mac or Linux box. Nothing is hosted, and no other service calls it. It is cheap to leave running: waiting and checking happen in plain code, not in model calls.
+- **Your decisions.** No agent merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
+
+## Providers
+
+Klyro reaches the outside world through three kinds of provider, each behind its own interface. The pipeline, the decision inbox and the safety rules are Klyro's own; a provider plugs in underneath them.
+
+The interfaces are in place, and the list of implementations is still short. Today GitHub is the only tracker and code host. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
+
+| Provider | What it does | Ships today | Add one |
+| --- | --- | --- | --- |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
+| Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
+
+The tracker is chosen with `providers.tracker`, and the code host per repo with `providers.codeHost` and `providers.repoCodeHosts`. A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+
+[SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
 ## How it works
 
+An objective is a **track** in your tracker, and the steps towards it are its **tickets**. One ticket becomes one **change** on your code host. With GitHub, a track is a parent issue, its tickets are the sub-issues, a ticket's status is one `klyro:*` label, and a change is a pull request.
+
 ```mermaid
 flowchart LR
-  I["Track: parent issue<br/>Tickets: sub-issues"] --> M["Manager session<br/>writes and reviews briefs"]
-  M -->|klyro:ready| R["Runner<br/>every 15 min by default"]
-  R -->|claims, starts| W["Worker session<br/>one ticket, one PR"]
-  W -->|PR + quality gate| C["Clerk<br/>every 10 min"]
+  I["Track: your objective<br/>split into tickets"] --> M["Manager session<br/>writes and reviews briefs"]
+  M -->|ready tickets| R["Runner<br/>every 15 min by default"]
+  R -->|claims, starts| W["Worker session<br/>one ticket, one change"]
+  W -->|change + quality gate| C["Clerk<br/>every 10 min"]
   C -->|green, approved, settled| G["Merged"]
   C -->|events| M
   M -.->|questions| D["Decision inbox"]
@@ -74,35 +103,21 @@ flowchart LR
 | --- | --- | --- |
 | `klyro` CLI | on demand | One binary for every command: tracks, tickets, sessions, the inbox, settings, install, update, doctor. |
 | Runner | scheduled, every 15 minutes (`runner.intervalMinutes`) | Claims the top startable ticket of each active track and starts its worker. With nothing startable it exits, no model call made. |
-| Clerk | scheduled, every 10 minutes | Follows each PR and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
+| Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
-| Worker | An AI session under tmux, one per ticket | Delivers the ticket as one PR in its own git worktree, inside a sandbox, and works through review findings. |
+| Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
 | Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Now, Shipped, Settings and Updates views, on `http://localhost:6767`. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
-| Claude Code plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
-
-## Providers
-
-Klyro works through three providers. GitHub is the only tracker and code host today. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
-
-| Provider | What it does | Ships today | Add one |
-| --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
-| Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
-| Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
-
-A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
-
-[SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
+| Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
 ## Features
 
 - **Briefs that are checked before work starts.** A ticket moves to ready only after a read-only helper checks the brief's claims about the code and a second one reviews it. A worker refuses a brief that changed after that review.
-- **A quality gate before merge.** Each PR gets a secret scan and an independent security and code review, recorded as commit statuses the clerk requires.
+- **A quality gate before merge.** Each change gets a secret scan and an independent security and code review, recorded as commit statuses the clerk requires.
 - **Per-track switches.** Merge on green or ask first, require a passkey signature, require brief review, pause a track, set its ready floor: `klyro track set`, or the Settings page.
 - **Decisions, not chat.** Each decision brings its evidence, two or three concrete options and a recommendation. For important ones, a fresh model that never saw the recommendation picks too, and you see both picks.
 - **Away mode.** Sessions never ask in chat: every question waits in the inbox. While you are away, they are also told so and keep working on what does not need you.
-- **Per-role tuning.** Set the AI runtime, model, effort, auto-compact threshold and Claude Code Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or, for all but the runtime, `klyro role`.
+- **Per-role tuning.** Set the AI runtime, model, effort, auto-compact threshold and, on Claude Code, Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or, for all but the runtime, `klyro role`.
 - **A janitor.** No more hundreds of gigabytes of abandoned worktrees and `node_modules`. Anything with unpushed work is kept and listed instead.
 - **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself. Type `/klyro:gripe <what went wrong>` in any session to report a problem yourself; the triage then starts within the hour.
 - **Snapshots and a weekly scorecard.** Throughput, time per stage, decisions, and fixes that did not hold.
@@ -112,10 +127,14 @@ A role can run on its own runtime: set `sessions.<role>.runtime`. Today every ro
 
 - macOS (launchd) or Linux (systemd user units)
 - Node 26 or newer
-- `git`, `tmux`, and the GitHub CLI (`gh`) signed in with `gh auth login`
-- [Claude Code](docs/runtimes/claude-code.md) (`claude`) 2.1.314 or newer, the AI runtime
+- `git` and `tmux`
 - `gitleaks`, for the quality gate's secret scan
 - Optional: Tailscale, to reach Klyro from your phone
+
+And what today's [providers](#providers) need:
+
+- AI runtime: [Claude Code](docs/runtimes/claude-code.md) (`claude`) 2.1.314 or newer
+- Tracker and code host: the GitHub CLI (`gh`), signed in with `gh auth login`
 
 ## Install
 
@@ -134,7 +153,7 @@ The wizard builds Klyro, then goes through each step and asks before it changes 
 3. **Settings:** your time zone, how many workers may run at once, and a free port for the inbox page.
 4. **Scheduled jobs** with `klyro install`, then a `klyro doctor` check.
 5. **Your passkey,** registered on the inbox page with Touch ID.
-6. **A first track** (a GitHub issue whose sub-issues are its tickets) and its manager session.
+6. **A first track** (with GitHub, an issue whose sub-issues are its tickets) and its manager session.
 7. **Your phone,** over Tailscale (optional).
 
 Run `./zuke setup` again at any time: it skips what is already done. On Linux, if `klyro install` warns that the jobs would stop when you log out, run `loginctl enable-linger $USER`.
@@ -166,7 +185,7 @@ Run `klyro install` from the same shell setup you normally use. The jobs keep th
 
 ## Quick start
 
-The wizard can do the first three steps for you; these are the same steps by hand.
+The wizard can do the first three steps for you; these are the same steps by hand, with GitHub as the tracker and code host.
 
 1. Open the inbox and register your passkey. On a Mac this is Touch ID.
 
@@ -196,7 +215,7 @@ The wizard can do the first three steps for you; these are the same steps by han
    klyro runner
    ```
 
-Then watch the Now page. Questions wait under Decisions, and each PR merges once the clerk finds it green, approved and settled.
+Then watch the Now page. Questions wait under Decisions, and each change merges once the clerk finds it green, approved and settled.
 
 ## The web app
 
@@ -208,13 +227,13 @@ Then watch the Now page. Questions wait under Decisions, and each PR merges once
 | **Decisions** | The inbox. Answer, and sign with your passkey when the decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
-| **Updates** | What an update would bring, from each PR's changelog entry, and a button that updates Klyro. |
+| **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |
 
 The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI document in [`api/openapi.json`](api/openapi.json) and a live event stream, for clients such as a mobile app.
 
 ### Connect an MCP client
 
-Your own Claude Code, or another MCP client you start, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. Klyro's own sessions cannot start it; they use the CLI.
+An MCP client you start, such as your own Claude Code, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. Klyro's own sessions cannot start it; they use the CLI.
 
 ## Your phone, over Tailscale
 
@@ -231,11 +250,11 @@ klyro remote status
 
 ## Safety
 
-Klyro assumes your machine and every session on it are yours. What it guards against is a session that follows instructions injected through GitHub content, such as an issue, a review comment or a dependency's code.
+Klyro assumes your machine and every session on it are yours. What it guards against is a session that follows instructions injected through content from your tracker or code host, such as a ticket, a review comment or a dependency's code.
 
-- **Workers run in a sandbox.** Claude Code's Bash sandbox (Seatbelt on macOS, bubblewrap on Linux) lets a worker write only its worktree, the temp folder and the package managers' caches, and reach only GitHub and the package registries.
-- **Credentials stay out of reach.** Deny rules cover SSH, cloud and GitHub credentials, Klyro's config, decisions and passkeys. A few named commands, such as `klyro worker push`, run outside the sandbox with their own sign-in, so the model never sees a token.
-- **A guard on every session.** Hooks refuse merges, approvals, force-pushes, pushes to the default branch, hand-set commit statuses, downloads piped into a shell, and printing the GitHub token.
+- **Workers run in a sandbox.** The AI runtime's sandbox (in Claude Code, Seatbelt on macOS and bubblewrap on Linux) lets a worker's commands write only its worktree, the temp folder and the package managers' caches, and reach only the code host and the package registries.
+- **Credentials stay out of reach.** Deny rules cover SSH, cloud and code host credentials, Klyro's config, decisions and passkeys. A few named commands, such as `klyro worker push`, run outside the sandbox with their own sign-in, so the model never sees a token.
+- **A guard on every session.** Hooks refuse merges, approvals, force-pushes, pushes to the default branch, hand-set commit statuses, downloads piped into a shell, and printing the code host's token.
 - **Only the clerk merges,** and only what is green, approved by someone other than its author, and settled. With `requireSignature` on, a merge needs your passkey-signed answer.
 - **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them. To keep a bypass on purpose, press Keep the bypass on the Health page, or run `klyro config set github.acceptedBypass '["owner/repo"]'`.
 
