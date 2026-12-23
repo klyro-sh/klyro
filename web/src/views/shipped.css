@@ -1,14 +1,27 @@
-/* The Shipped view: one list of merged work per day. Classes start shipped-. */
-.shipped-day h2 { margin-top: var(--space-7); }
-.shipped-list { list-style: none; padding: 0; margin: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.shipped-list li { display: grid; grid-template-columns: 4rem 1fr auto; gap: var(--space-5); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); }
-.shipped-list li:last-child { border-bottom: none; }
-.shipped-time { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
-.shipped-item { min-width: 0; overflow-wrap: anywhere; }
-.shipped-track { min-width: 0; max-width: 14rem; overflow-wrap: anywhere; color: var(--muted); font-size: var(--text-sm); }
-.shipped-related { grid-column: 1 / -1; }
+/* The Shipped view: the merged work per day, and the open item beside it. Classes start shipped-. */
+.shipped-heading { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-5); min-width: 0; }
+.shipped .shipped-filter { flex: 0 1 16rem; width: auto; min-width: 0; }
+
+.shipped-day > h2 { margin: var(--space-7) 0 var(--space-3); padding: 0 var(--space-5); }
+.shipped-count { color: var(--muted); font-weight: normal; }
+.shipped-list { list-style: none; margin: 0; padding: 0; }
+.shipped-closed, .shipped-track { display: block; }
+
+.shipped-when { margin: 0 0 var(--space-6); }
+.shipped-what { margin: 0 0 var(--space-6); font-size: var(--text-lead); line-height: var(--leading-lead); }
+.shipped-next { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.shipped-missing { margin: 0; padding: var(--space-5) 0; border-top: 1px solid var(--line); }
+
+/* Beside an open item the list is narrow, so the track stands under the title there well before a phone's width. */
+@media (max-width: 1100px) {
+  .shipped-open .shipped-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-5); align-items: baseline; }
+  .shipped-open .shipped-row > .k-row-status { grid-column: 2; max-width: none; text-align: left; }
+}
 
 @media (max-width: 720px) {
-  .shipped-list li { grid-template-columns: 3.5rem 1fr; }
-  .shipped-track { grid-column: 1 / -1; max-width: none; }
+  .shipped .shipped-filter { flex: 1 1 100%; }
+  .shipped .shipped-row { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 var(--space-5); align-items: baseline; }
+  .shipped .shipped-row > .k-row-status { grid-column: 2; max-width: none; text-align: left; }
+  /* The open item is a screen of its own. */
+  .shipped-open > .shipped-top { display: none; }
 }

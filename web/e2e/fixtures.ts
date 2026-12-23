@@ -16,6 +16,7 @@ import type {
   RolesView,
   SessionsResponse,
   SettingsView,
+  ShippedDetails,
   ShippedView,
   TicketCard,
   TrackNamesView,
@@ -222,6 +223,11 @@ export const decisions = {
   passkey: true,
 } satisfies DecisionsResponse;
 
+const shippedTrack = { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" } as const;
+const shippedTicket = { kind: "ticket", label: REF, href: "https://github.com/klyro-sh/klyro/issues/167" } as const;
+/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
+const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
+
 export const shipped = {
   days: [
     {
@@ -231,23 +237,50 @@ export const shipped = {
           track: TRACK,
           ticket: LONG_REF,
           title: LONG_TITLE,
-          pr: `https://github.com/${LONG_REPO}/pull/4243`,
+          pr: `${LONG_REPO}#4243`,
           at: AT,
           detail: "merged",
-          related: [
-            { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
-            { kind: "ticket", label: LONG_REF, href: LONG_URL },
-            { kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` },
-          ],
+          related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }, { kind: "change", label: `${LONG_REPO}#4243`, href: `https://github.com/${LONG_REPO}/pull/4243` }],
         },
-        { track: TRACK, ticket: REF, title: "Short title", pr: "https://github.com/klyro-sh/klyro/pull/210", at: EARLIER, detail: "merged" },
+        {
+          track: TRACK,
+          ticket: REF,
+          title: "Short title",
+          pr: "klyro-sh/klyro#210",
+          at: EARLIER,
+          detail: "merged",
+          related: [shippedTrack, shippedTicket, { kind: "change", label: "klyro-sh/klyro#210", href: "https://github.com/klyro-sh/klyro/pull/210" }],
+        },
       ],
     },
     {
       date: "2026-12-13",
       items: [
-        { track: LONG_REF, title: LONG_TITLE, at: EARLIER, detail: "accepted" },
-        { track: TRACK, ticket: REF, at: EARLIER, detail: "merged" },
+        {
+          track: LONG_REF,
+          title: LONG_TITLE,
+          at: AT.replace("12-14", "12-13"),
+          detail: "accepted",
+          related: [
+            { kind: "track", label: LONG_REF, href: LONG_URL },
+            { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
+            { kind: "change", label: "PR", missing: "no PR recorded" },
+          ],
+        },
+        { track: TRACK, ticket: REF, at: DAY_BEFORE, detail: "merged", related: [shippedTrack, shippedTicket, { kind: "change", label: "PR", missing: "no PR recorded" }] },
+        {
+          track: TRACK,
+          ticket: "klyro-sh/klyro#168",
+          title: "A ticket that was already fixed",
+          closed: true,
+          at: EARLIER.replace("12-14", "12-13"),
+          detail: `closed as already fixed by klyro-manager-klyro-sh-klyro-147: ${LONG_TITLE}`,
+          related: [
+            shippedTrack,
+            { kind: "ticket", label: "klyro-sh/klyro#168", href: "https://github.com/klyro-sh/klyro/issues/168" },
+            { kind: "change", label: "PR", missing: "closed without a PR" },
+          ],
+        },
       ],
     },
   ],
@@ -255,6 +288,23 @@ export const shipped = {
   total: 4,
   unread: [LONG_REF, TRACK],
 } satisfies ShippedView;
+
+/** The one answer for whichever item is open, with every field. */
+const shippedDetails = {
+  pr: `${LONG_REPO}#4243`,
+  track: TRACK,
+  mergedAt: AT,
+  ticket: LONG_REF,
+  change: { type: "feature", text: `${LONG_TITLE}. See ${LONG_BRANCH}.` },
+  builtMs: 11_400_000,
+  review: { verdict: "approved", rounds: 2 },
+  checks: "success",
+  size: { files: 14, added: 420, removed: 12 },
+  owner: { approvedAt: "2026-12-13T20:40:00.000Z" },
+  next: { items: [{ ref: LONG_REF, title: LONG_TITLE }, { ref: "klyro-sh/klyro#266", title: "Runtime per role in setup" }], more: 3 },
+  related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }],
+  limited: true,
+} satisfies ShippedDetails;
 
 /** A `claude-code` role's choices, as the server sends them with the default config. */
 const choices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
@@ -598,6 +648,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/tracks/names": trackNames,
   "/api/decisions": decisions,
   "/api/shipped": shipped,
+  "/api/shipped/details": shippedDetails,
   "/api/settings": settings,
   "/api/roles": roles,
   "/api/sessions": sessionsList,
