@@ -320,7 +320,7 @@ describe("buildSessionSettings", () => {
   it("runs the klyro commands of the worker playbook outside the sandbox, which closes Klyro's config and state", () => {
     // Listed here, not read from the skill's text: its wording must never decide
     // what leaves the sandbox. Adding a command needs a security review.
-    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro worker report", "klyro finding add", "klyro remember", "klyro forget", "klyro check scan", "klyro check report"];
+    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro worker report", "klyro worker artifact", "klyro finding add", "klyro remember", "klyro forget", "klyro check scan", "klyro check report"];
     const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     for (const command of commands) {

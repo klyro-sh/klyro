@@ -14,12 +14,13 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
-import { adminCommand, type ConfigView } from "./shared-admin.js";
+import { adminCommand, type ConfigView, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
@@ -55,7 +56,14 @@ export interface RemoteServerDeps {
   /** The Updates view; absent, its routes answer 404. */
   readonly updates?: Pick<UpdatesService, "view" | "start">;
   readonly remoteKeys: RemoteKeyStore;
+  /** Takes the codes `klyro remote enroll` makes: they register a passkey here, and sign none in. */
   readonly enrollment: Pick<EnrollmentStore, "take">;
+  /** Sign-in devices and sessions, the localhost page's too. */
+  readonly identity: InboxServerDeps["identity"];
+  /** Takes the codes `klyro identity code` makes: they sign in a passkey with no device record, and register none here. */
+  readonly identityCodes: InboxServerDeps["identityCodes"];
+  /** Whether this page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
+  readonly signInConfig: InboxServerDeps["signInConfig"];
   readonly feed?: LiveFeed;
   /** Sessions' screens, read-only; with `full`, also the terminal's WebSocket, after this listener's own checks. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "attach">;
@@ -105,7 +113,10 @@ export interface RunningRemoteServer {
  * request must come from a tailnet address whose `tailscale whois` login is
  * the one recorded at setup, on a device with no tags, with that login in
  * the header, and name this machine in its Host header. API calls need the
- * `X-Klyro` header; POSTs need the page's own https Origin.
+ * `X-Klyro` header; POSTs need the page's own https Origin. While
+ * `identity.signIn` is on, every request but the page's files and the open
+ * routes also needs a live session of this page, from the address it was
+ * issued to (SPEC "Identity"); a signature never stands in for it.
  *
  * What each API route does here is API_ROUTES' `remote` policy: reads are
  * served, settings changes and updates need a remote passkey's signature
@@ -119,7 +130,8 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   const opened = deps.full?.(signer);
   const full = opened !== undefined;
   const side = full ? "remote-full" : "remote";
-  const handlers = { ...remoteHandlers(deps, signer, opened), ...opened };
+  const page = remotePage(deps, origin);
+  const handlers = { ...remoteHandlers(deps, signer, opened, page), ...opened };
   assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
   // One whois per device at a time: requests that arrive together share it.
@@ -155,7 +167,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
 
   const hosts = new Set([deps.httpsPort === 443 ? deps.host : `${deps.host}:${deps.httpsPort}`, `${deps.host}:${deps.httpsPort}`].map((h) => h.toLowerCase()));
   const server: Server = createServer((req, res) => {
-    handle(req, res, { deps, admit, hosts, origin, handlers, side }).catch((error: unknown) => {
+    handle(req, res, { deps, admit, hosts, origin, handlers, side, page }).catch((error: unknown) => {
       // The details stay in Klyro's log; the other device hears only that it failed.
       deps.log?.(`remote request ${req.method ?? "?"} ${req.url ?? "?"} failed: ${(error as Error).message}`);
       if (!res.headersSent) send(res, 500, { error: "something went wrong on Klyro's machine; its inbox log has the details" });
@@ -177,8 +189,8 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
     if (refused !== undefined) return refuseUpgrade(socket, refused.status, refused.error);
     if (req.headers.origin !== origin) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
-    // Never gated by the localhost page's sign-in: this listener let the device in already.
-    await deps.terminal.attach(req, socket, head, origin, { gated: false });
+    const gated = await signInNeeded(deps);
+    await deps.terminal.attach(req, socket, head, origin, { gate: gated ? (token) => liveToken(token, req, deps, page) : undefined });
   };
   if (full) {
     // The same checks as every request, then the ts.net page's own Origin (a browser cannot send X-Klyro on a WebSocket).
@@ -240,6 +252,24 @@ function lastForwarded(header: string | string[] | undefined): string | undefine
   return last === undefined || last === "" ? undefined : last;
 }
 
+/** Sign-in on the Tailscale page: its passkeys are the ones registered on its origin, and a session is bound to the device's tailnet address. */
+function remotePage(deps: Pick<RemoteServerDeps, "remoteKeys">, origin: string): SignInPage {
+  return {
+    origin,
+    // The listener's own check (gate) refused every other name before anything asks.
+    onHost: () => true,
+    // The address admit checked.
+    peer: (req) => lastForwarded(req.headers["x-forwarded-for"]),
+    kind: "remote-browser",
+    passkey: async (credentialId) => {
+      const key = (await deps.remoteKeys.forOrigin(origin)).find((k) => k.id === credentialId);
+      return key === undefined ? undefined : { publicKey: key.publicKey, label: key.label };
+    },
+    recovery: REMOTE_SIGN_IN_RECOVERY,
+    warning: async () => undefined,
+  };
+}
+
 interface Handling {
   readonly deps: RemoteServerDeps;
   readonly admit: (req: IncomingMessage) => Promise<string | undefined>;
@@ -247,6 +277,7 @@ interface Handling {
   readonly origin: string;
   readonly handlers: Handlers;
   readonly side: "remote" | "remote-full";
+  readonly page: SignInPage;
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
@@ -267,6 +298,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== h.origin) return send(res, 403, { error: "requests from other pages are refused" });
+  if ((await signInNeeded(h.deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, h.deps, h.page))) return send(res, 401, { error: "sign in first" });
   try {
     return await dispatch(req, res, url, h.handlers, h.side);
   } catch (error) {
@@ -277,7 +309,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
 
 
 /** `opened`: the handlers `remote.full` adds, while it is on. */
-function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined): Handlers {
+function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined, page: SignInPage): Handlers {
   const updates = deps.updates;
   const requireAssertion = (body: { assertion?: Record<string, unknown> | undefined }, what: string) => {
     if (body.assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
@@ -398,12 +430,17 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const code = (body as z.infer<typeof passkeyOptionsBody>).code;
       if (code === undefined) throw new EnrollmentError("registering a passkey over Tailscale needs a code: generate one on Klyro's local Settings page");
       await deps.enrollment.take(code);
-      return signer.registrationOptions();
+      return signer.registrationOptions({ codeTaken: true });
     },
-    postPasskeyRegister: async ({ body }) => {
+    postPasskeyRegister: async ({ req, body }) => {
       const input = body as z.infer<typeof registerBody>;
-      await signer.register(input.response as never, input.label !== undefined ? { label: input.label } : {});
+      const gated = await signInNeeded(deps);
+      const { id } = await signer.register(input.response as never, { only: ["code"], ...(input.label !== undefined ? { label: input.label } : {}) });
+      // The code came from the Mac, so the device is recorded with sign-in on or off.
+      if (gated) return { registered: true, ...(await startBrowserSession(deps, page, req, await addBrowser(deps, page, id))) };
+      await recordRegisteredBrowser(deps, page, id);
       return { registered: true };
     },
+    ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, signer }, page),
   };
 }

@@ -243,7 +243,7 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
-/** Passkey sign-in on the localhost page (SPEC "Identity"): remote access is a way around it until the Tailscale listener asks for one too. */
+/** Passkey sign-in (SPEC "Identity"): it covers the Tailscale page too, which has no sign-in screen yet and so stays locked. */
 async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -252,7 +252,7 @@ async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
     return { status: "ok", detail: "see the config check" };
   }
   if (!config.identity.signIn) return { status: "ok", detail: "sign-in off" };
-  return config.remote.enabled ? { status: "warn", detail: SIGN_IN_REMOTE_WARNING } : { status: "ok", detail: "sign-in on for the localhost page" };
+  return config.remote.enabled ? { status: "warn", detail: SIGN_IN_REMOTE_WARNING } : { status: "ok", detail: "sign-in on" };
 }
 
 /**

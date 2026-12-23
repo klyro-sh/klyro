@@ -271,6 +271,38 @@ export interface DefaultBranchCiRun extends CiRun {
   readonly headSha: string;
 }
 
+/** One run of any CI workflow, and what it ran on. */
+export interface CiRunSource {
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** The run's head is in the repo itself, not in a fork; false when the host names no head repo. */
+  readonly fromOwnRepo: boolean;
+  /** The branch it ran on; "" when the host gives none. */
+  readonly headBranch: string;
+  readonly headSha: string;
+}
+
+/** A file a CI run uploaded, as the code host lists it. */
+export interface CiArtifact {
+  readonly id: number;
+  readonly name: string;
+  /** The size the host lists, in bytes. */
+  readonly bytes: number;
+  readonly expired: boolean;
+}
+
+/**
+ * An artifact's bytes were not read. Its message says why in words Klyro
+ * wrote: never the host's answer, nor the download's address, which carries a
+ * signature.
+ */
+export class ArtifactDownloadError extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = "ArtifactDownloadError";
+  }
+}
+
 /** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
 export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;
 
@@ -385,4 +417,14 @@ export interface CodeHost {
   defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
   /** Re-runs the failed and cancelled jobs of a CI run in `at`'s repo. */
   rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
+  /** A CI run of `at`'s repo by its id; undefined when the repo has no such run. */
+  ciRunSource?(at: TicketRef, runId: number): Promise<CiRunSource | undefined>;
+  /** Every artifact of that run whose name is exactly `name`, expired ones included. */
+  ciArtifacts?(at: TicketRef, runId: number, name: string): Promise<CiArtifact[]>;
+  /**
+   * An artifact's archive as the host serves it, in the pieces it came in: joining
+   * them would hold it in memory twice. Reading stops, with an
+   * ArtifactDownloadError, once it is over `maxBytes` or `signal` aborts.
+   */
+  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]>;
 }

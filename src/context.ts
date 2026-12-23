@@ -327,7 +327,7 @@ async function signIn(deps: ContextDeps): Promise<GitHubClient> {
 
 /** The code hosts, signed in with the owner's token. */
 export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
-  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)));
+  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)), deps.github?.fetch);
 }
 
 /** The provider settings where a broken config stops nothing else: its error is kept for the first Linear ticket. */
@@ -463,7 +463,7 @@ export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): Ident
 const SIGN_IN_REREAD_MS = 5_000;
 
 /**
- * Whether the localhost page needs sign-in and remote access is on, read from
+ * Whether both pages need sign-in, and whether remote access is on, read from
  * config.json at most every 5 seconds, so a change needs no restart. It fails
  * closed: a read that fails keeps the last values, and with none yet sign-in
  * counts as on. A missing file means the defaults only at the first read or

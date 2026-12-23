@@ -3,8 +3,10 @@
  * uploaded (its `webshots` artifact) into web/e2e/screenshots/, so a worker on
  * macOS commits baselines made on Linux in CI.
  *
- * With `--from <dir>` it runs no `gh` command and picks from a folder the
- * worker downloaded with `gh run download` itself. Either way a file reaches
+ * With `--from <dir>` it runs no `gh` command and picks from a folder that
+ * holds the unpacked artifact. A Klyro worker, whose sandbox closes gh's
+ * sign-in, gets one with `klyro worker artifact <run> webshots` and `unzip`;
+ * anyone else with `gh run download`. Either way a file reaches
  * the checkout only through `pickShots`, and nothing from the download runs.
  *
  * Node runs this file with type stripping, so relative imports use `.ts`.
@@ -60,7 +62,12 @@ export async function fetchShots(deps: FetchDeps): Promise<void> {
       source = dir;
     } else {
       const { code, stdout } = await deps.exec("gh", ["--version"]);
-      if (code !== 0) throw new Error("webshots: gh does not start; install gh 2.63.1 or later");
+      if (code !== 0) {
+        throw new Error(
+          "webshots: gh does not start; install gh 2.63.1 or later. In a Klyro worker's sandbox, run klyro worker artifact <run> webshots, " +
+            "then the unzip command it prints, then ./zuke webshots --from <folder>, each as its own command",
+        );
+      }
       const match = /^gh version (\d+)\.(\d+)\.(\d+)/.exec(stdout.split("\n")[0] ?? "");
       if (match === null) throw new Error("webshots: gh --version gave unexpected output");
       const version = [Number(match[1]), Number(match[2]), Number(match[3])];

@@ -3,7 +3,7 @@
   "info": {
     "title": "Klyro API",
     "version": "1",
-    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. On localhost, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered, and Host `localhost:<inbox.port>`. `x-klyro-remote` on each operation says what it does over Tailscale."
+    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. On both pages, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered. A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. It never stands in for a passkey's signature, nor a signature for it. `x-klyro-remote` on each operation says what it does over Tailscale."
   },
   "servers": [
     {
@@ -874,7 +874,7 @@
     "/passkey/options": {
       "post": {
         "operationId": "postPasskeyOptions",
-        "summary": "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page, and on localhost while sign-in is on one from `klyro identity code`",
+        "summary": "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`",
         "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
         "x-klyro-remote": "allowed",
         "requestBody": {
@@ -914,8 +914,8 @@
     "/passkey/register": {
       "post": {
         "operationId": "postPasskeyRegister",
-        "summary": "Register the passkey the options were made for",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "summary": "Register the passkey the options were made for; while sign-in is on, one registered with a code is signed in at once",
+        "description": "Served over Tailscale without a token, only for options issued for a code. It records the device for sign-in, and while `identity.signIn` is on answers a session token too.",
         "x-klyro-remote": "allowed",
         "requestBody": {
           "required": true,
@@ -954,9 +954,9 @@
     "/identity": {
       "get": {
         "operationId": "getIdentity",
-        "summary": "Whether sign-in is on, a passkey is registered and this browser is signed in, and how to get back in",
-        "description": "Refused over Tailscale, even with `remote.full` on.",
-        "x-klyro-remote": "local-always",
+        "summary": "Whether sign-in is on, this page has a passkey registered and this browser is signed in, and how to get back in",
+        "description": "Served over Tailscale without a token: `passkey` and `signedIn` are about the Tailscale page, and `recovery` is its own.",
+        "x-klyro-remote": "allowed",
         "responses": {
           "200": {
             "description": "OK",
@@ -984,9 +984,9 @@
     "/signin/options": {
       "post": {
         "operationId": "postSignInOptions",
-        "summary": "Passkey options to sign in on the localhost page; 409 while sign-in is off",
-        "description": "Refused over Tailscale, even with `remote.full` on.",
-        "x-klyro-remote": "local-always",
+        "summary": "Passkey options to sign in on this page; 409 while sign-in is off",
+        "description": "Served over Tailscale without a token, for the passkeys registered on the Tailscale page.",
+        "x-klyro-remote": "allowed",
         "requestBody": {
           "required": true,
           "content": {
@@ -1025,8 +1025,8 @@
       "post": {
         "operationId": "postSignIn",
         "summary": "Sign in with the passkey, and with a code from `klyro identity code` for a passkey this page does not know; answers the session's token",
-        "description": "Refused over Tailscale, even with `remote.full` on.",
-        "x-klyro-remote": "local-always",
+        "description": "Served over Tailscale without a token, for a passkey registered on the Tailscale page. The token it answers counts only on that page and from the tailnet address that signed in. A code from `klyro remote enroll` does not count here.",
+        "x-klyro-remote": "allowed",
         "requestBody": {
           "required": true,
           "content": {
@@ -1065,8 +1065,8 @@
       "post": {
         "operationId": "postSignOut",
         "summary": "End the session of the request's bearer token",
-        "description": "Refused over Tailscale, even with `remote.full` on.",
-        "x-klyro-remote": "local-always",
+        "description": "Served over Tailscale; while `identity.signIn` is on it needs the token it ends.",
+        "x-klyro-remote": "allowed",
         "requestBody": {
           "required": true,
           "content": {
@@ -1191,7 +1191,7 @@
         ],
         "responses": {
           "101": {
-            "description": "Switching Protocols. A WebSocket (RFC 6455), served only on the localhost page. The browser sends `Origin`, which must be the page's own. The first message is text, a TerminalSize, within 10 seconds; on the localhost page, while `identity.signIn` is on, it must hold a sign-in session's `token` (not used over Tailscale until klyro-sh/klyro#206). Later text messages resize. Binary messages are keys typed into the session (at most 1 MiB each). The server sends the pane's history and screen, then everything the session writes, as binary messages; on a refusal it sends one text message `{\"error\": \"…\"}` and closes. Closing the socket detaches; the session keeps running."
+            "description": "Switching Protocols. A WebSocket (RFC 6455), served on the localhost page, and on the Tailscale page with `remote.full` on. The browser sends `Origin`, which must be the page's own. The first message is text, a TerminalSize, within 10 seconds; while `identity.signIn` is on, it must hold the `token` of a sign-in session of that page (over Tailscale, one issued to the same tailnet address). Later text messages resize. Binary messages are keys typed into the session (at most 1 MiB each). The server sends the pane's history and screen, then everything the session writes, as binary messages; on a refusal it sends one text message `{\"error\": \"…\"}` and closes. Closing the socket detaches; the session keeps running."
           },
           "default": {
             "description": "An error",
@@ -4485,7 +4485,7 @@
             "description": "How to get back in without a passkey this page knows"
           },
           "warning": {
-            "description": "Set while remote access leaves a way around sign-in",
+            "description": "On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet",
             "type": "string"
           }
         },
@@ -7185,7 +7185,7 @@
             "maximum": 1000
           },
           "token": {
-            "description": "A sign-in session's token: the first message needs it on the localhost page while `identity.signIn` is on; not used over Tailscale until klyro-sh/klyro#206",
+            "description": "A sign-in session's token for the page that opens the terminal: the first message needs it while `identity.signIn` is on",
             "type": "string",
             "maxLength": 200
           }

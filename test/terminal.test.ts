@@ -827,7 +827,7 @@ describe("gated web terminal", () => {
     const near = new PassThrough();
     void second.terminal.upgrade(upgradeRequest(), near, Buffer.alloc(0), 6767);
     const far = new PassThrough();
-    void second.terminal.attach(upgradeRequest(), far, Buffer.alloc(0), "https://mac.tail1234.ts.net", { gated: false });
+    void second.terminal.attach(upgradeRequest(), far, Buffer.alloc(0), "https://mac.tail1234.ts.net", { gate: undefined });
     while (reads < 2) await tick();
     expect(() => near.emit("error", reset)).not.toThrow();
     expect(() => far.emit("error", reset)).not.toThrow();
@@ -959,7 +959,7 @@ describe("session screen route", () => {
 
 describe("web terminal over Tailscale", () => {
   const HOST = "mac.tail1234.ts.net";
-  async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer>; log?: (line: string) => void; terminal?: SetupOptions } = {}) {
+  async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer>; log?: (line: string) => void; terminal?: SetupOptions; signInOn?: () => Promise<boolean> } = {}) {
     const s = await setup(options.terminal);
     // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
     let localServer: RunningInboxServer | undefined;
@@ -981,6 +981,8 @@ describe("web terminal over Tailscale", () => {
       settings: s.settings,
       remoteKeys: s.remoteKeys,
       enrollment: new EnrollmentStore(join(s.dir, "remote-enroll.json"), s.clock),
+      ...signInOff(s.dir, s.clock),
+      ...(options.signInOn !== undefined ? { signInConfig: { signInOn: options.signInOn, remoteOn: async () => true } } : {}),
       terminal: s.terminal,
       clock: s.clock,
       port: 0,
@@ -1041,15 +1043,51 @@ describe("web terminal over Tailscale", () => {
     t.ws.close();
   });
 
-  it("with remote.full, needs no token while the localhost page needs sign-in", async () => {
-    let checks = 0;
-    const { server, headers, tmux } = await remote({ full: true, terminal: { signInOn: async () => true, authorize: async () => (checks++, false) } });
+  it("with remote.full and sign-in on, takes only a token of this page from the address it was issued to", async () => {
+    const rejects = async (): Promise<boolean> => Promise.reject(new Error("no"));
+    for (const signInOn of [async () => true, rejects]) {
+      // The localhost page's own check is never asked: it throws here.
+      const { server, headers, tmux, dir, clock, remoteKeys, localServer } = await remote({ full: true, signInOn });
+      const page = `https://${HOST}:8443`;
+      const identity = new IdentityStore(dir, clock);
+      const signer = new Signer({ remoteKeys, clock, origin: page });
+      await signer.register(new SoftAuthenticator(page, HOST).register(await signer.registrationOptions()) as never, { label: "phone" });
+      const [phone] = await remoteKeys.list();
+      if (phone === undefined) throw new Error("no passkey");
+      const device = await identity.addDevice({ kind: "remote-browser", label: phone.label, credentialId: phone.id, publicKey: phone.publicKey });
+      const token = async (origin: string, peer?: string) => (await identity.startSession(device.id, origin, peer)).token;
+      const dial = (address = "100.64.0.9") => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, "X-Forwarded-For": address, Origin: page });
+      const own = await token(page, "100.64.0.9");
+      const refused: Array<[string | undefined, string?]> = [
+        [undefined],
+        [TOKEN],
+        [own, "100.64.0.10"],
+        [await token(page, "100.64.0.10")],
+        [await token(page)],
+        [await token(`http://localhost:${localServer?.port}`)],
+      ];
+      for (const [bad, address] of refused) {
+        const t = await dial(address);
+        t.ws.send(hello(bad));
+        await expectRefused(t);
+      }
+      expect(tmux.spawned).toHaveLength(0);
+      const t = await dial();
+      t.ws.send(hello(own));
+      await t.next(1);
+      expect(t.messages[0]?.text).toContain("old 2");
+      expect(tmux.spawned).toHaveLength(1);
+      t.ws.close();
+    }
+  });
+
+  it("with remote.full and sign-in off, needs no token", async () => {
+    // The localhost page's sign-in does not decide here.
+    const { server, headers, tmux } = await remote({ full: true, signInOn: async () => false, terminal: { signInOn: async () => true } });
     const t = await open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, Origin: `https://${HOST}:8443` });
     t.ws.send(hello());
     await t.next(1);
-    expect(t.messages[0]?.text).toContain("old 2");
     expect(tmux.spawned).toHaveLength(1);
-    expect(checks).toBe(0);
     t.ws.close();
   });
 

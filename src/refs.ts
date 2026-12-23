@@ -134,8 +134,9 @@ export function changeShortId(ref: ChangeRef): string {
   return codec(ref).shortId(ref.key);
 }
 
-/** Orders two tickets of one repository. */
+/** Orders two tickets of one repository. Two trackers can hold tickets of one repository and share no numbering, so theirs go by tracker. */
 export function compareTickets(a: TicketRef, b: TicketRef): number {
+  if (a.provider !== b.provider) return a.provider < b.provider ? -1 : 1;
   return codec(a).compare(a.key, b.key);
 }
 
