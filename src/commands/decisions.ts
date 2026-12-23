@@ -35,7 +35,7 @@ export interface DecisionIo extends BriefIo {
  * it is the manager Klyro started for the decision's own registered track, on
  * the config and state folders Klyro started it with, and nothing was ever
  * posted under the decision's id. Any doubt means no, and the owner is asked;
- * it never throws.
+ * it never throws. It is for cooperative sessions (SPEC "Gates").
  */
 export async function decidePathAllowed(deps: Pick<ContextDeps, "env" | "paths">, store: Pick<DecisionStore, "get">, input: unknown): Promise<boolean> {
   try {
