@@ -46,7 +46,7 @@ export const RUNTIMES: {
   readonly [K in RuntimeKind]: (id: string, settings: Omit<Extract<RuntimeEntry, { kind: K }>, "kind">, deps?: RuntimeDeps) => Extract<KnownRuntime, { kind: K }>;
 } = {
   "claude-code": claudeCodeRuntime,
-  codex: codexRuntime,
+  codex: (id, settings) => codexRuntime(id, settings),
   "local-pi": localPiRuntime,
 };
 

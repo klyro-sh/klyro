@@ -1,8 +1,9 @@
-import { vi } from "vitest";
-import { parseConfig } from "../src/config.js";
-import { resolveRuntime } from "../src/runtimes/index.js";
+import { tmpdir } from "node:os";
+import { describe, expect, it, vi } from "vitest";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import type { ProbeRun } from "../src/runtimes/types.js";
-import { ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract } from "./runtime-contract.js";
+import { isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
 
 // The contract watches these functions and refuses to run without them (`isolate`).
 vi.mock("node:child_process", async (importOriginal) => {
@@ -21,28 +22,43 @@ const codexCli =
 
 const MARKER = "codexgarbagemarker";
 
-/** `codex` answers one-shot asks only, so its world has no hooks, screens or settings to read back. */
-runtimeContract(
-  "the codex runtime",
-  () => ({
-    runtime: resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx"),
+/** `codex` runs no sessions, so its world has no hooks, screens or settings to read back. */
+function world(): RuntimeWorld {
+  const answer = (reply: string) => ({
+    code: 0,
+    stdout: [{ type: "thread.started" }, { type: "turn.started" }, { type: "item.completed", item: { type: "agent_message", text: reply } }, { type: "turn.completed" }]
+      .map((event) => `${JSON.stringify(event)}\n`)
+      .join(""),
+    stderr: "",
+  });
+  return {
+    // The helper check's own temp folder is the one the case watches: a worker's sandbox refuses /tmp.
+    runtime: codexRuntime("cx", { command: "codex" }, tmpdir()),
     id: "cx",
     promptOf: () => undefined,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },
     screens: { typed: "", empty: "", menu: { screen: "", options: [] }, boxMenu: "", running: "", hidden: null, trust: null },
-    answer: (reply) => ({
-      code: 0,
-      stdout: [{ type: "thread.started" }, { type: "turn.started" }, { type: "item.completed", item: { type: "agent_message", text: reply } }, { type: "turn.completed" }]
-        .map((event) => `${JSON.stringify(event)}\n`)
-        .join(""),
-      stderr: "",
-    }),
+    answer,
+    helperAnswer: (args, reply) => (args[0] === "sandbox" ? { code: 0, stdout: HELPER_ISOLATED, stderr: "" } : answer(reply)),
     probe: {
       ready: codexCli("Logged in using ChatGPT"),
       signedOut: codexCli("Not logged in"),
       garbage: { run: async () => ({ code: 0, stdout: `${MARKER} out`, stderr: `${MARKER} err` }), marker: MARKER },
     },
     security: { denies: () => false, sandbox: () => null },
-  }),
-  [...ONE_SHOT_CASES, ...RUNTIME_CASES.filter((c) => c.name === "ask")],
-);
+  };
+}
+
+runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...RUNTIME_CASES.filter((c) => c.name === "ask")]);
+
+describe("a runtime that declares helper-confinement", () => {
+  isolateEach();
+  it.each(["runHelper", "helperIsolation"] as const)("fails the contract without %s", async (member) => {
+    const made = world();
+    const { [member]: _left, ...runtime } = made.runtime;
+    for (const name of ["capabilities match members", "confined helper"]) {
+      const found = RUNTIME_CASES.find((c) => c.name === name) ?? expect.fail(name);
+      await expect(found.run({ ...made, runtime }), name).rejects.toThrow(member);
+    }
+  });
+});

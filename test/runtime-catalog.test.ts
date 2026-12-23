@@ -1,8 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, HELPER_CAPABILITIES, helperAgentChoices, helperAgentModels, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, helperAgentChoices, helperAgentModels, missingHelperCapabilities, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
 import { resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
+
+/** What a runtime without `helper-confinement` needs to run a manager's helper. */
+const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
 
 const config = (raw: Record<string, unknown> = {}) => parseConfig({ timeZone: "UTC", ...raw });
 
@@ -60,7 +63,7 @@ describe("runtime catalogs", () => {
     expect(RUNTIME_CATALOGS["claude-code"]).toEqual(CLAUDE_CODE_CATALOG);
     expect(resolveRuntime(config(), "claude-code").catalog).toBe(CLAUDE_CODE_CATALOG);
     expect(RUNTIME_CAPABILITY_SETS["claude-code"]).toEqual(resolveRuntime(config(), "claude-code").capabilities);
-    expect([...RUNTIME_CAPABILITY_SETS["claude-code"]].sort()).toEqual([...RUNTIME_CAPABILITIES].sort());
+    expect([...RUNTIME_CAPABILITY_SETS["claude-code"]].sort()).toEqual(RUNTIME_CAPABILITIES.filter((c) => c !== "helper-confinement").sort());
   });
 
   it("finds no problem in the default config", () => {
@@ -151,6 +154,17 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
     }
   });
 
+  it("takes any model for a helper bound to a runtime that accepts other models, and offers that on the pages", () => {
+    const runtimeOf: RuntimeOf = (id) => ({ catalog: RUNTIME_CATALOGS[id === "cx" ? "codex" : "claude-code"], capabilities: RUNTIME_CAPABILITY_SETS[id === "cx" ? "codex" : "claude-code"] });
+    const agents = { "klyro-code-reviewer": "gpt-5.5" };
+    const bound = { "klyro-code-reviewer": "cx" };
+    expect(problem({ agentRuntimes: bound, agents }, runtimeOf)).toBeUndefined();
+    expect(problem({ agents }, runtimeOf)).toBe('sessions.agents.klyro-code-reviewer: "gpt-5.5" is not a model of runtime claude-code (haiku, sonnet, opus, fable)');
+    expect(helperAgentChoices(input({ agentRuntimes: bound }, runtimeOf), "klyro-code-reviewer")).toMatchObject({ runtime: "cx", models: [], acceptsOtherModels: true });
+    // claude-code takes other models for a role, and none for a helper that is not bound.
+    expect(helperAgentChoices(input({}, runtimeOf), "klyro-code-reviewer").acceptsOtherModels).toBe(false);
+  });
+
   it("reports a role's model problem before its effort problem", () => {
     expect(problem({ worker: { runtime: "fake", model: "m2", effort: "high", autoCompactPercent: 40, remoteControl: "owner" } })).toBe('sessions.worker.model: "m2" is not a model of runtime fake (m1)');
   });
@@ -186,5 +200,19 @@ describe("effectiveCapabilitySettings", () => {
     const loaded = config({ sessions: { manager: { autoCompactPercent: 70 }, worker: { remoteControl: "owner" } } });
     expect(effectiveCapabilitySettings(loaded, "manager")).toEqual({ autoCompactPercent: 70, remoteControl: "owner" });
     expect(effectiveCapabilitySettings(loaded, "worker")).toEqual({ autoCompactPercent: null, remoteControl: "owner" });
+  });
+});
+
+describe("missingHelperCapabilities", () => {
+  it.each<[string, ReadonlySet<RuntimeCapability>, RuntimeCapability[], RuntimeCapability[]]>([
+    ["claude-code", RUNTIME_CAPABILITY_SETS["claude-code"], [], []],
+    ["codex", RUNTIME_CAPABILITY_SETS.codex, [], []],
+    ["only tool-limits", new Set(["tool-limits"]), ["file-deny-rules", "pre-tool-hook"], ["file-deny-rules", "pre-tool-hook", "os-sandbox"]],
+    ["only helper-confinement", new Set(["helper-confinement"]), ["tool-limits"], ["tool-limits"]],
+    ["nothing", new Set(), ["tool-limits", "file-deny-rules", "pre-tool-hook"], ["tool-limits", "file-deny-rules", "pre-tool-hook", "os-sandbox"]],
+  ])("%s", (_name, capabilities, manager, worker) => {
+    expect(missingHelperCapabilities(capabilities)).toEqual(manager);
+    expect(missingHelperCapabilities(capabilities, "manager")).toEqual(manager);
+    expect(missingHelperCapabilities(capabilities, "worker")).toEqual(worker);
   });
 });

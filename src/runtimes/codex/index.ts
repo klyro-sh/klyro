@@ -3,17 +3,17 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../../exec.js";
-import type { Env, KlyroPaths } from "../../paths.js";
+import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
-import type { AgentRuntime, AskInput, AskIsolation, AskResult, RuntimeCapability } from "../types.js";
+import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
-import { askProfile, codexHomeProblem, probeSandbox, profileArgs } from "./sandbox.js";
+import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
-/** None: Codex answers one-shot prompts only, so no session role runs on it. */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set();
+/** What a read-only helper needs, and no more: without `pre-tool-hook` no session role runs on Codex. */
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["tool-limits", "helper-confinement"]);
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -30,14 +30,18 @@ export const CODEX_DEFAULT_COMMAND = "codex";
 /** Variable-name prefixes a session must not inherit: Codex's own settings and session markers. */
 export const CODEX_INHERITED_ENV_PREFIXES: readonly string[] = ["CODEX_"];
 
-const ONE_SHOT_ONLY = "Codex answers one-shot prompts only";
+const NO_SESSIONS = "Codex runs no sessions, only one-shot prompts and read-only helpers";
 
 function unsupported(): never {
-  throw new Error(ONE_SHOT_ONLY);
+  throw new Error(NO_SESSIONS);
 }
 
-/** The `codex` runtime under `id`: a one-shot ask and its probe. Every session member refuses. */
-export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
+/**
+ * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
+ * the probe. Every session member refuses. Only tests set `tempRoot`, the temp
+ * folder of the helper check.
+ */
+export function codexRuntime(id: string, { command }: CodexSettings, tempRoot?: string): CodexRuntime {
   return {
     id,
     kind: "codex",
@@ -55,13 +59,15 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: unsupported,
-      sandboxReadiness: async () => ({ ok: false, detail: ONE_SHOT_ONLY }),
+      sandboxReadiness: async () => ({ ok: false, detail: NO_SESSIONS }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: ["login"],
     probe: (run) => codexProbe(command, run),
     askIsolation: (run, env, paths) => codexIsolation(command, run, env, paths),
     ask: (run, input) => codexAsk(command, run, input),
+    helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths, tempRoot),
+    runHelper: (run, input) => codexRunHelper(run, input, tempRoot),
   };
 }
 
@@ -75,6 +81,24 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
   if (!ok) return { status: "fail", detail };
   if (unrecordedCredentialFiles(paths.stateDir, env).length === 0) return { status: "ok", detail };
   return { status: "warn", detail: `${detail}, but Klyro does not know the folder CODEX_HOME names yet. Run \`klyro install\` in this shell, so its jobs get the variable and its sessions are denied the Codex sign-in file there` };
+}
+
+const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass Klyro's isolation check. Update Codex CLI, or unbind the helper: set its sessions.agentRuntimes key to null";
+
+/** The check every helper run makes first, for doctor. */
+async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths, tempRoot?: string): Promise<AskIsolation> {
+  const kept = helperEnvironment(env);
+  let holds: boolean;
+  try {
+    holds = await helperProfileHolds(command, run, helperProfile(kept, paths), { path: kept.PATH, stateDir: paths.stateDir, tempRoot });
+  } catch {
+    // The profile could not be built, so no helper would start either.
+    holds = false;
+  }
+  if (!holds) return { status: "fail", detail: HELPER_CHECK_FAILED };
+  const detail = "Codex's isolation for helpers verified";
+  if (!env.CODEX_HOME) return { status: "ok", detail };
+  return { status: "warn", detail: `${detail}, but CODEX_HOME is set and helpers do not use it: they use the sign-in in ~/.codex. Run \`codex login\` without CODEX_HOME if there is none` };
 }
 
 /**
@@ -102,27 +126,40 @@ const OFF_SETTINGS = [
  */
 const NO_ENVIRONMENT = { CODEX_EXEC_SERVER_URL: "none" };
 
+/** The tools a helper reads files with. Its permission profile holds the commands they run. */
+const HELPER_FEATURES: readonly string[] = ["shell_tool", "unified_exec"];
+
+/** What an ask and a helper run share: a run without a saved session or the owner's config, its prompt on standard input. */
+function execArgs(options: { readonly flags?: readonly string[]; readonly profile: readonly string[]; readonly off: readonly string[]; readonly settings: readonly string[]; readonly model: string | null }): string[] {
+  return [
+    "exec", "--ephemeral", "--ignore-user-config", ...(options.flags ?? []), "--skip-git-repo-check", "--json",
+    ...options.profile,
+    ...options.off.flatMap((feature) => ["--disable", feature]),
+    ...options.settings.flatMap((setting) => ["-c", setting]),
+    ...(options.model ? ["--model", options.model] : []),
+    "-",
+  ];
+}
+
+const exitError = (command: string, result: { readonly code: number; readonly stderr: string }) =>
+  `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500);
+
+const notStarted = (command: string, error: unknown) => `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500);
+
 /** One fresh Codex run with nothing to read or run and no saved session, in an empty folder, answering one prompt. */
 async function codexAsk(command: string, run: Runner, input: AskInput): Promise<AskResult> {
   let profile: string[];
   try {
-    profile = profileArgs(askProfile(input.env));
+    profile = readOnlyArgs(askProfile(input.env));
   } catch (error) {
     // Without the profile that denies the credentials, Codex is not started.
-    return { ok: false, error: `${command} was not started: ${error instanceof Error ? error.message : String(error)}`.slice(0, 500) };
+    return { ok: false, error: notStarted(command, error) };
   }
   const cwd = await mkdtemp(join(tmpdir(), "klyro-codex-"));
   try {
-    const args = [
-      "exec", "--ephemeral", "--ignore-user-config", "--skip-git-repo-check", "--json",
-      ...profile,
-      ...OFF_FEATURES.flatMap((feature) => ["--disable", feature]),
-      ...OFF_SETTINGS.flatMap((setting) => ["-c", setting]),
-      ...(input.model ? ["--model", input.model] : []),
-      "-",
-    ];
+    const args = execArgs({ profile, off: OFF_FEATURES, settings: OFF_SETTINGS, model: input.model });
     const result = await run(command, args, { cwd, env: { ...input.env, ...NO_ENVIRONMENT }, timeoutMs: input.timeoutMs, input: input.prompt });
-    if (result.code !== 0) return { ok: false, error: `${command} exited ${result.code}: ${result.stderr.trim().split("\n").at(-1) ?? ""}`.slice(0, 500) };
+    if (result.code !== 0) return { ok: false, error: exitError(command, result) };
     const reply = finalReply(result.stdout);
     return reply === undefined ? { ok: false, error: "Incomplete Codex reply or unexpected tool activity" } : { ok: true, reply };
   } finally { await rm(cwd, { force: true, recursive: true }); }
@@ -166,4 +203,114 @@ function finalReply(stdout: string): string | undefined {
   const marked = messages.filter(event => event.item?.phase === "final_answer");
   const answers = marked.length > 0 ? marked : messages.filter(event => !event.item?.phase);
   return answers.length === 1 && answers[0] === items.at(-1) ? answers[0]?.item?.text : undefined;
+}
+
+/** What a helper's own text does not say: its file names Claude Code's tools. */
+const HELPER_TOOLS_NOTE =
+  "You read files with shell commands such as `cat`, `sed -n`, `grep`, `find` and `ls`. There is no Read, Grep or Glob tool, whatever the text above says. Nothing can be written.";
+
+/** A string as TOML writes it: JSON's escapes are TOML's too, but TOML also refuses a bare DEL. */
+const tomlString = (text: string) => JSON.stringify(text).replaceAll("\x7f", "\\u007f");
+
+/**
+ * One read-only helper run. `input.settingsFile`, `input.pluginDir` and
+ * `input.tools` are Claude Code's ways to hold a helper and are not used: here
+ * the permission profile keeps its commands to the session's folder, without
+ * writes or network, `helperProfileHolds` tries that profile before every
+ * run, and `helperReply` drops a run that used anything but commands.
+ */
+async function codexRunHelper(run: Runner, input: HelperInput, tempRoot?: string): Promise<AskResult> {
+  const { command, signal } = input;
+  const env = helperEnvironment(input.env);
+  let profile: ReturnType<typeof helperProfile>;
+  let stateDir: string;
+  try {
+    const paths = resolvePaths(env, env.HOME);
+    profile = helperProfile(env, paths);
+    stateDir = paths.stateDir;
+  } catch (error) {
+    return { ok: false, error: notStarted(command, error) };
+  }
+  const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal, tempRoot });
+  if (signal.aborted) return { ok: false, error: `${command} was stopped` };
+  if (!holds) return { ok: false, error: `${command} was not started: ${HELPER_CHECK_FAILED}` };
+  const args = execArgs({
+    flags: ["--ignore-rules"],
+    profile: profileArgs(profile),
+    off: OFF_FEATURES.filter((feature) => !HELPER_FEATURES.includes(feature)),
+    settings: [
+      ...OFF_SETTINGS,
+      'approval_policy="never"',
+      'shell_environment_policy.inherit="core"',
+      `developer_instructions=${tomlString(`${input.system}\n\n${HELPER_TOOLS_NOTE}`)}`,
+    ],
+    model: input.model,
+  });
+  const result = await run(command, args, { cwd: input.cwd, env, timeoutMs: input.timeoutMs, input: input.prompt, signal });
+  if (signal.aborted) return { ok: false, error: `${command} was stopped` };
+  if (result.code !== 0) return { ok: false, error: exitError(command, result) };
+  return helperReply(result.stdout);
+}
+
+/** One line of a helper's run. Its item types stay open, so an error can name one Klyro does not know. */
+const helperEvent = z.object({
+  type: z.string(),
+  item: z.object({
+    id: z.string().optional(),
+    type: z.string(),
+    tool: z.string().optional(),
+    phase: z.enum(["commentary", "final_answer"]).nullish(),
+    text: z.string().optional(),
+  }).optional(),
+});
+type HelperEvent = z.infer<typeof helperEvent>;
+
+const HELPER_ITEMS: ReadonlySet<string> = new Set(["agent_message", "reasoning", "error", "command_execution", "todo_list", "tool_call"]);
+/** The names a command runs under: current models call `exec`, which wraps the others. */
+const HELPER_TOOLS: ReadonlySet<string> = new Set(["exec", "wait", "exec_command", "write_stdin"]);
+const ITEM_EVENTS: ReadonlySet<string> = new Set(["item.started", "item.updated", "item.completed"]);
+
+/** The item a helper may not use, by its type and its tool's name; undefined for one it may. */
+function forbiddenItem(item: NonNullable<HelperEvent["item"]>): string | undefined {
+  if (!HELPER_ITEMS.has(item.type)) return item.type;
+  if (item.type !== "tool_call" || (item.tool !== undefined && HELPER_TOOLS.has(item.tool))) return undefined;
+  return `tool_call ${item.tool ?? "without a name"}`;
+}
+
+/**
+ * A helper's answer, from one completed turn that used nothing but commands.
+ * It is the one message marked `final_answer`; where none is, the last one
+ * without a phase, since a helper may say what it does between its commands.
+ */
+function helperReply(stdout: string): AskResult {
+  const failed = (reason: string): AskResult => ({ ok: false, error: `Codex gave no reply Klyro can use: ${reason}`.slice(0, 500) });
+  let all: HelperEvent[];
+  try {
+    all = stdout.trim().split("\n").map((line) => helperEvent.parse(JSON.parse(line)));
+  } catch {
+    return failed("its output could not be read");
+  }
+  for (const { item } of all) {
+    const forbidden = item === undefined ? undefined : forbiddenItem(item);
+    if (forbidden !== undefined) return failed(`it used ${forbidden}, which a helper may not`);
+  }
+  const events = all.filter((event) => event.type !== "error" && event.item?.type !== "error");
+  const items = events.slice(2, -1);
+  if (events[0]?.type !== "thread.started" || events[1]?.type !== "turn.started" || events.at(-1)?.type !== "turn.completed") return failed("the turn did not complete");
+  const other = items.find((event) => event.item === undefined || !ITEM_EVENTS.has(event.type));
+  if (other !== undefined) return failed(`unexpected event ${other.type}`);
+
+  const messages = items.filter((event) => event.type === "item.completed" && event.item?.type === "agent_message");
+  const marked = messages.filter((event) => event.item?.phase === "final_answer");
+  if (marked.length > 1) return failed("it marked more than one message as final");
+  const answer = marked[0] ?? messages.findLast((event) => !event.item?.phase);
+  if (answer === undefined) return failed("it holds no final message");
+  const at = items.indexOf(answer);
+  const seen = new Set(items.slice(0, at).map((event) => event.item?.id));
+  // Codex reports some tool calls only once they end, so one first seen after the answer counts as started there.
+  const later = items.slice(at + 1).find(({ type, item }) =>
+    (item?.type === "command_execution" || item?.type === "tool_call") && (type === "item.started" || item.id === undefined || !seen.has(item.id)));
+  if (later !== undefined) return failed("it went on working after its final message");
+  const text = answer.item?.text;
+  return text?.trim() ? { ok: true, reply: text } : failed("its final message is empty");
 }

@@ -50,8 +50,21 @@ export interface CatalogRole {
 export const READ_ONLY_HELPERS = ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"] as const;
 export type ReadOnlyHelperName = (typeof READ_ONLY_HELPERS)[number];
 
-/** What a runtime needs to keep a helper that runs as its own process to its tools and its folder. A worker's also needs `os-sandbox`, checked at the run (src/helper.ts). */
-export const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
+/**
+ * What a runtime with these capabilities lacks to keep a helper that runs as
+ * its own process to its tools and its folder. `helper-confinement` holds it
+ * alone; without it the deny rules and the read hook must, and for a worker's
+ * helper the OS sandbox too. The config check knows no `role`, so a worker's
+ * need for `os-sandbox` is checked at the run (src/helper.ts).
+ */
+export function missingHelperCapabilities(capabilities: ReadonlySet<RuntimeCapability>, role?: CatalogSessionRole): RuntimeCapability[] {
+  const needed: RuntimeCapability[] = ["tool-limits"];
+  if (!capabilities.has("helper-confinement")) {
+    needed.push("file-deny-rules", "pre-tool-hook");
+    if (role === "worker") needed.push("os-sandbox");
+  }
+  return needed.filter((capability) => !capabilities.has(capability));
+}
 
 /** The parsed config's `sessions`, as far as the catalog checks read it. */
 export interface CatalogSessions {
@@ -88,7 +101,7 @@ export function sessionRoleRuntime(config: { readonly defaultRuntime: string; re
 }
 
 /** The runtime id `sessions.agentRuntimes` binds the helper `name` to; null for one not bound, or that cannot be. */
-function boundRuntime(sessions: Pick<CatalogSessions, "agentRuntimes">, name: string): string | null {
+export function boundRuntime(sessions: Pick<CatalogSessions, "agentRuntimes">, name: string): string | null {
   const helper = READ_ONLY_HELPERS.find((known) => known === name);
   return helper === undefined ? null : sessions.agentRuntimes[helper];
 }
@@ -150,7 +163,7 @@ export function helperAgentModels(input: Omit<CatalogInput, "inbox">, name: stri
 
 /**
  * What the pages offer the helper agent `name`: the models `helperAgentModels`
- * names, and nothing else, since a helper's model must be one of them. Its
+ * names, and any other model only for a bound helper whose runtime takes one. Its
  * runtime is the one it is bound to, else the first, by id, of those that run
  * helpers (else the default).
  * A helper has no effort, auto-compact or Remote Control setting.
@@ -158,7 +171,10 @@ export function helperAgentModels(input: Omit<CatalogInput, "inbox">, name: stri
 export function helperAgentChoices(input: Omit<CatalogInput, "inbox">, name: string): RoleChoices {
   const only = { acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false } as const;
   const bound = boundRuntime(input.sessions, name);
-  if (bound !== null) return { runtime: bound, models: input.runtimeOf(bound).catalog.models, ...only };
+  if (bound !== null) {
+    const { models, acceptsOtherModels } = input.runtimeOf(bound).catalog;
+    return { ...only, runtime: bound, models, acceptsOtherModels };
+  }
   const ids = helperRuntimeIds(input);
   const [first, ...rest] = ids.map((id) => input.runtimeOf(id).catalog.models);
   const models = first === undefined ? input.runtimeOf(input.defaultRuntime).catalog.models : first.filter((model) => rest.every((other) => other.includes(model)));
@@ -237,7 +253,7 @@ function agentRuntimesProblem(input: CatalogInput): string | undefined {
     const id = input.sessions.agentRuntimes[name];
     if (id === null) continue;
     const { capabilities } = input.runtimeOf(id);
-    const missing = HELPER_CAPABILITIES.filter((capability) => !capabilities.has(capability));
+    const missing = missingHelperCapabilities(capabilities);
     if (missing.length > 0) return `sessions.agentRuntimes.${name}: runtime ${id} cannot run a helper agent: it lacks ${missing.join(", ")}`;
   }
   return undefined;
@@ -251,7 +267,8 @@ function agentsProblem(input: CatalogInput): string | undefined {
     const ids = bound === null ? shared : [bound];
     if (ids.length === 0) return `sessions.agents.${name}: no session role's runtime runs helper agents`;
     for (const id of ids) {
-      const { models } = input.runtimeOf(id).catalog;
+      const { models, acceptsOtherModels } = input.runtimeOf(id).catalog;
+      if (bound !== null && acceptsOtherModels) continue;
       if (!models.includes(value)) return `sessions.agents.${name}: ${JSON.stringify(value)} is not a model of runtime ${id} (${models.join(", ")})`;
     }
   }
