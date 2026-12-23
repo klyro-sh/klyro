@@ -11,7 +11,7 @@ export interface SettingGroup {
 export const SAFETY_GROUPS = [
   { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
   { title: "Claude Code", keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
-  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "github.acceptedBypass"] },
+  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const satisfies readonly SettingGroup[];
 
 /** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own. */

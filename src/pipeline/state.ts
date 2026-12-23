@@ -25,7 +25,7 @@ const escalationSchema = z.strictObject({
 /** Something the clerk raised: to the owner, or for the Health page when only a manager can act (see `forManager`). */
 export type Escalation = z.infer<typeof escalationSchema>;
 
-/** Starts the key of a stuck worker only its manager can help: the Health page names it, and Now gives it no item. */
+/** Starts the key of a stuck worker only its manager can help, or of a manager that did not brief a short track's tickets: the Health page names it, and Now gives it no item. */
 const MANAGER_KEY = "manager:";
 
 export function managerKey(key: string): string {
@@ -89,7 +89,7 @@ const stallSchema = z.strictObject({
   activitySince: z.number().optional(),
   /** The clerk run's `now` when this entry was made. */
   since: z.number(),
-  /** What keeps it the same stall: an API error run, a ready-short digest, or the PR's head. */
+  /** What keeps it the same stall: an API error run, the tickets of a short track, or the PR's head. */
   head: z.string().optional(),
   /** On a review-finding entry: the session's automatic messages still pending in `stallFixes`, counted each run. */
   fixes: z.number().int().min(0).default(0),
@@ -212,7 +212,7 @@ const stateSchema = z.strictObject({
    * Klyro from before it still reads the file of a track with the default switches.
    */
   gateRecords: z.record(z.string(), gateRecordSchema).optional(),
-  /** Stuck workers, keyed by cause (with `managerKey` when only the manager can act); rebuilt on each run. */
+  /** Stuck sessions, keyed by cause (with `managerKey` when it is the manager's to clear); rebuilt on each run. */
   escalated: z.record(z.string(), escalationSchema).default({}),
   /**
    * Each ticket as last read from GitHub, keyed by its lowercased ref, so the

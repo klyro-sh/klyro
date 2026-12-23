@@ -482,6 +482,8 @@ describe("All settings", () => {
     expect(looser({ gates: { autoMerge: true, requireSignature: false } }).sort()).toEqual([["gates.autoMerge", true], ["gates.requireSignature", true]]);
     expect(looser({ gates: { acceptResults: "auto" } })).toEqual([["gates.acceptResults", true]]);
     expect(looser({ gates: { acceptResults: "ask" } })).toEqual([]);
+    expect(looser({ gates: { sensitiveExcept: ["build.ts"] } })).toEqual([["gates.sensitiveExcept", true]]);
+    expect(looser({ gates: { sensitiveExcept: [] } })).toEqual([]);
     expect(looser({})).toEqual([]);
     expect(looser({ gates: { autoMerge: false, requireSignature: true } })).toEqual([]);
   });
@@ -639,6 +641,7 @@ describe("All settings", () => {
       "gates.holdNewDependencies",
       "gates.requireSignature",
       "gates.acceptResults",
+      "gates.sensitiveExcept",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
       "sessions.sandbox",

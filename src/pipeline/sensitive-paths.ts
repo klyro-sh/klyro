@@ -1,6 +1,7 @@
 /**
- * The sensitive-path gate's list: files whose change the clerk always asks the
- * owner about before it merges, whatever the track's switches say.
+ * The sensitive-path gate's list: files whose change the clerk asks the owner
+ * about before it merges, whatever the track's switches say, unless the
+ * owner's `gates.sensitiveExcept` takes them off it.
  *
  * The list comes from the running Klyro build and the owner's config, never
  * from the PR it judges, so a PR that edits this file is judged by the old
@@ -48,21 +49,26 @@ export const KLYRO_REPO = "klyro-sh/klyro";
 
 /**
  * Sensitive in Klyro's own repo too: the update path, the guard and plugin
- * hooks, the sandbox (its policy, OS probe and each runtime's rendering of
- * it) and safe git, and the code that decides this list.
+ * hooks, the sandbox (its policy and OS probe), the paths every session is
+ * denied, the AI runtimes, the helper command, safe git, and the code that
+ * decides this list.
  */
 export const KLYRO_EXTRAS: readonly string[] = [
   "src/update.ts",
   "src/plugin/**",
   "src/sessions/sandbox.ts",
-  // The session security policy's OS probe, its renderer, the file that wires the renderer and probe into
-  // Claude Code's runtime, and the runtimes' credential files (klyro-sh/klyro#260).
+  // The credential paths and Klyro's own secrets that every session is denied.
+  "src/sessions/protected-paths.ts",
+  // The session security policy's OS probe (klyro-sh/klyro#260).
   "src/sessions/os-sandbox.ts",
-  "src/runtimes/credentials.ts",
-  "src/runtimes/claude-code/index.ts",
-  "src/runtimes/claude-code/settings.ts",
-  "src/runtimes/claude-code/sandbox.ts",
-  "src/runtimes/claude-code/credentials.ts",
+  // Every AI runtime, a new kind's files included: the command line, settings, sandbox and plugin a session
+  // starts with, how the guard reads its calls, the credential files, and the check of what a role needs.
+  "src/runtimes/**",
+  // Who may run `klyro helper`, the file it sends as the prompt, its tools, settings and environment, and the
+  // program it starts (src/runtime-command.ts comes with klyro-sh/klyro#480).
+  "src/helper.ts",
+  "src/commands/helper.ts",
+  "src/runtime-command.ts",
   "src/sessions/safe-git.ts",
   "plugin/hooks/**",
   "plugin/bin/**",
@@ -135,6 +141,30 @@ export function sensitiveGlobs(repo: string, extra: readonly string[]): string[]
 /** Whether one path is sensitive in `repo`, given the owner's extra globs. Case is ignored, so a name that differs only in case counts. */
 export function isSensitive(repo: string, path: string, extra: readonly string[]): boolean {
   return isDependencyFile(path, true) || sensitiveGlobs(repo, extra).some((glob) => matches(path, glob));
+}
+
+/** An entry of `gates.sensitiveExcept` that names its repo: `owner/repo:glob`. */
+const REPO_ENTRY = /^([A-Za-z0-9-]+\/[A-Za-z0-9._-]+):(.+)$/s;
+
+/**
+ * Whether the owner's `gates.sensitiveExcept` takes `path` off the list in
+ * `repo`. It loosens the gate, so it is read narrowly, as Node reads a glob:
+ * a plain `*` or `**` matches no name that starts with a dot. Case is
+ * ignored on every OS, as in the list itself. A file one of the owner's own
+ * `sensitivePaths` globs names stays on the list, and Klyro's own extras come
+ * off it only for an entry that names Klyro's repo: `src/**`, written with
+ * another repo in mind, must not take the guard off.
+ */
+export function isExcepted(repo: string, path: string, extra: readonly string[], except: readonly string[]): boolean {
+  if (extra.some((glob) => matches(path, glob))) return false;
+  const lowerRepo = repo.toLowerCase();
+  const lowerPath = path.toLowerCase();
+  const klyros = lowerRepo === KLYRO_REPO && KLYRO_EXTRAS.some((glob) => matches(path, glob));
+  return except.some((entry) => {
+    const own = REPO_ENTRY.exec(entry);
+    if (own === null) return !klyros && posix.matchesGlob(lowerPath, entry.toLowerCase());
+    return own[1]?.toLowerCase() === lowerRepo && posix.matchesGlob(lowerPath, (own[2] ?? "").toLowerCase());
+  });
 }
 
 /**

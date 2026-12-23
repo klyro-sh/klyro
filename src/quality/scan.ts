@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { z } from "zod";
 import { repoAccess } from "../codehost/access.js";
-import type { Runner, RunResult } from "../exec.js";
+import { type Runner, type RunResult, tooMuchOutput } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
@@ -108,6 +108,10 @@ const SEMGREP_MAX_FILES = 500;
 /** semgrep's --timeout: seconds one rule may take on one file before semgrep gives up on it. */
 const SEMGREP_RULE_TIMEOUT_S = 180;
 
+const DIFF_MAX_MB = 128;
+/** The PR's diff holds both versions of every image. Counted after decoding as UTF-8, where image data counts almost double: about 70 MB of images. */
+const DIFF_MAX_BYTES = DIFF_MAX_MB * 1024 * 1024;
+
 export class ScanError extends Error {
   constructor(message: string) {
     super(message);
@@ -147,11 +151,11 @@ export interface ScanOptions {
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
-  const raw = (on: WorktreeGit) => async (args: readonly string[]) => {
-    const result = await on(args, 60_000);
+  const stdoutOf = (args: readonly string[], result: RunResult) => {
     if (result.code !== 0) throw new ScanError(`git ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
     return result.stdout;
   };
+  const raw = (on: WorktreeGit) => async (args: readonly string[]) => stdoutOf(args, await on(args, 60_000));
   const inWorktree = raw(options.worktree.git);
   const repo = repoOfRemote(await inWorktree(["remote", "get-url", "origin"]));
   const [owner, name] = repo?.split("/") ?? [];
@@ -168,7 +172,13 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const copy = raw(checked.git);
   const mergeBase = (await copy(["merge-base", base, head])).trim();
   const changed = (await copy(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
-  const diff = await copy(["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head]);
+  const diffArgs = ["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head];
+  const diffed = await checked.git(diffArgs, 60_000, DIFF_MAX_BYTES);
+  // Refused, never scanned in part: what the cut leaves out would go unseen.
+  if (diffed.code === 1 && diffed.stderr === tooMuchOutput("git", DIFF_MAX_BYTES)) {
+    throw new ScanError(`the PR's diff is larger than ${DIFF_MAX_MB} MB as text (images count about double), so it was not scanned and nothing was recorded; split the PR into smaller ones`);
+  }
+  const diff = stdoutOf(diffArgs, diffed);
   const tools: ToolRun[] = [suppressions(diff, changed)];
   await checked.withFiles(head, async (dir) => {
     const at: ScanPlace = { dir, historyEnv: checked.historyEnv };
@@ -620,7 +630,10 @@ export function changedLines(diff: string): Map<string, Array<readonly [number, 
     if (hunk && file !== undefined) {
       const start = Number(hunk[1]);
       const count = hunk[2] === undefined ? 1 : Number(hunk[2]);
-      if (count > 0) map.set(file, [...(map.get(file) ?? []), [start, start + count - 1] as const]);
+      if (count === 0) continue;
+      const ranges = map.get(file);
+      if (ranges === undefined) map.set(file, [[start, start + count - 1]]);
+      else ranges.push([start, start + count - 1]);
     }
   }
   return map;

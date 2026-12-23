@@ -57,7 +57,7 @@ export function invalid(setting: string, value: string): string | undefined {
 export function invalidList(setting: string, value: string): string | undefined {
   // POST /api/admin/sign and POST /api/admin/config take a value of at most 4000 characters (src/web/schemas-admin.ts).
   if (value.length > 4000) return "At most 4000 characters in all.";
-  if (setting === "sensitivePaths" && (JSON.parse(value) as unknown[]).length > 200) return "At most 200 entries.";
+  if ((setting === "sensitivePaths" || setting === "gates.sensitiveExcept") && (JSON.parse(value) as unknown[]).length > 200) return "At most 200 entries.";
   return undefined;
 }
 
@@ -79,6 +79,10 @@ export function invalidItem(setting: string, item: string): string | undefined {
       return REPO_NAME.test(item) ? undefined : "Must be owner/repo.";
     case "sensitivePaths":
       return item !== "" && item.length <= 200 && !/^\.{0,2}\//.test(item) ? undefined : "Must be relative to the repo's top folder, such as deploy/**, and at most 200 characters.";
+    case "gates.sensitiveExcept":
+      return item.length <= 200 && !/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+:)?(?:\.{0,2}\/|$)/.test(item)
+        ? undefined
+        : "Must be relative to the repo's top folder, such as src/plugin/** or owner/repo:build.ts, and at most 200 characters.";
     default:
       return undefined;
   }

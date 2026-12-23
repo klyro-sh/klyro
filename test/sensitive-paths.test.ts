@@ -1,8 +1,10 @@
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { configSchema, parseConfig } from "../src/config.js";
 import { dependencyChanges, isDependencyFile } from "../src/pipeline/dependencies.js";
 import { sensitiveFacts } from "../src/pipeline/clerk.js";
-import { fileNames, KLYRO_EXTRAS, MAX_PULL_FILES, SENSITIVE_DEFAULTS, sensitiveFiles } from "../src/pipeline/sensitive-paths.js";
+import { fileNames, isExcepted, KLYRO_EXTRAS, MAX_PULL_FILES, SENSITIVE_DEFAULTS, sensitiveFiles } from "../src/pipeline/sensitive-paths.js";
 import { MAX_FACT } from "../src/decisions/model.js";
 
 const OTHER = "o/r";
@@ -69,12 +71,12 @@ describe("sensitiveFiles", () => {
       "src/update.ts": "src/update.ts",
       "src/plugin/**": "src/plugin/hooks.ts",
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",
+      "src/sessions/protected-paths.ts": "src/sessions/protected-paths.ts",
       "src/sessions/os-sandbox.ts": "src/sessions/os-sandbox.ts",
-      "src/runtimes/credentials.ts": "src/runtimes/credentials.ts",
-      "src/runtimes/claude-code/index.ts": "src/runtimes/claude-code/index.ts",
-      "src/runtimes/claude-code/settings.ts": "src/runtimes/claude-code/settings.ts",
-      "src/runtimes/claude-code/sandbox.ts": "src/runtimes/claude-code/sandbox.ts",
-      "src/runtimes/claude-code/credentials.ts": "src/runtimes/claude-code/credentials.ts",
+      "src/runtimes/**": "src/runtimes/claude-code/hooks.ts",
+      "src/helper.ts": "src/helper.ts",
+      "src/commands/helper.ts": "src/commands/helper.ts",
+      "src/runtime-command.ts": "src/runtime-command.ts",
       "src/sessions/safe-git.ts": "src/sessions/safe-git.ts",
       "plugin/hooks/**": "plugin/hooks/hooks.json",
       "plugin/bin/**": "plugin/bin/klyro",
@@ -89,6 +91,32 @@ describe("sensitiveFiles", () => {
     }
     expect(sensitive("src/plugin/.x/y.ts", "klyro-sh/klyro")).toBe(true);
     expect(sensitive("plugin/hooks/nested/deep.sh", "klyro-sh/klyro")).toBe(true);
+  });
+
+  it("covers every AI runtime file on Klyro's own repo only, a new kind's included", () => {
+    const root = join(import.meta.dirname, "..");
+    const onDisk = readdirSync(join(root, "src/runtimes"), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
+    // Guards the listing itself: it reaches into the folders, so the loop below checks more than the top files.
+    expect(onDisk).toContain("src/runtimes/claude-code/hooks.ts");
+    const named = [
+      "src/runtimes/claude-code/plugin.ts",
+      "src/runtimes/claude-code/argv.ts",
+      "src/runtimes/claude-code/index.ts",
+      "src/runtimes/claude-code/settings.ts",
+      "src/runtimes/claude-code/sandbox.ts",
+      "src/runtimes/claude-code/credentials.ts",
+      "src/runtimes/capabilities.ts",
+      "src/runtimes/credentials.ts",
+      "src/runtimes/index.ts",
+      "src/runtimes/other-kind/hooks.ts",
+    ];
+    for (const path of [...onDisk, ...named]) {
+      expect(sensitive(path, "klyro-sh/klyro"), path).toBe(true);
+      expect(sensitive(path, OTHER), path).toBe(false);
+    }
+    for (const path of ["src/clock.ts", "src/runtimes.ts", "docs/runtimes.md"]) expect(sensitive(path, "klyro-sh/klyro"), path).toBe(false);
   });
 
   it("leaves out files not on the list", () => {
@@ -164,6 +192,51 @@ describe("sensitiveFacts", () => {
     expect(long?.endsWith("…")).toBe(true);
     const [escaped] = sensitiveFacts(["a\u001b[31m.yml"], false, 1);
     expect(escaped).not.toContain("\u001b");
+  });
+});
+
+describe("isExcepted", () => {
+  const excepted = (path: string, except: readonly string[], repo = OTHER, extra: readonly string[] = []) => isExcepted(repo, path, extra, except);
+
+  it("takes the files its globs name off the list, and no other", () => {
+    expect(excepted("src/plugin/hooks.ts", ["src/plugin/**"])).toBe(true);
+    expect(excepted("src/plugin/hooks.ts", [])).toBe(false);
+    expect(excepted("src/update.ts", ["src/plugin/**"])).toBe(false);
+    expect(excepted("web/build.ts", ["build.ts"])).toBe(false);
+  });
+
+  it("holds an owner/repo: entry to that repo, in any case", () => {
+    expect(excepted("build.ts", ["o/r:build.ts"])).toBe(true);
+    expect(excepted("build.ts", ["O/R:build.ts"])).toBe(true);
+    expect(excepted("build.ts", ["o/other:build.ts"])).toBe(false);
+  });
+
+  it("ignores case in the path and the glob, on every OS", () => {
+    expect(excepted("BUILD.ts", ["build.ts"])).toBe(true);
+    expect(excepted("build.ts", ["o/r:Build.*"])).toBe(true);
+    expect(excepted("web/MAKEFILE", ["**/Makefile"])).toBe(true);
+  });
+
+  it("takes Klyro's own guard and update code off only for an entry that names Klyro's repo", () => {
+    const klyro = "klyro-sh/klyro";
+    for (const path of ["src/plugin/hooks.ts", "src/PLUGIN/hooks.ts", "src/update.ts", "src/pipeline/sensitive-paths.ts"]) {
+      expect(excepted(path, ["**", "src/**"], klyro), path).toBe(false);
+      expect(excepted(path, ["klyro-sh/klyro:src/**"], klyro), path).toBe(true);
+    }
+    expect(excepted("build.ts", ["build.ts"], klyro)).toBe(true);
+  });
+
+  it("matches no dot name with a wildcard, only when the glob names the dot", () => {
+    expect(excepted(".github/workflows/ci.yml", ["**"])).toBe(false);
+    expect(excepted("src/plugin/.x", ["src/plugin/**"])).toBe(false);
+    // No negation: `!build.ts` is a name, not every other file.
+    expect(excepted("zuke", ["!build.ts"])).toBe(false);
+    expect(excepted(".github/workflows/ci.yml", [".github/**"])).toBe(true);
+  });
+
+  it("never takes off a file the owner's own sensitivePaths name", () => {
+    expect(excepted("build.ts", ["build.ts"], OTHER, ["build.ts"])).toBe(false);
+    expect(excepted("BUILD.ts", ["*.ts"], OTHER, ["build.ts"])).toBe(false);
   });
 });
 
