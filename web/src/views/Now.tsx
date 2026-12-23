@@ -4,6 +4,7 @@ import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
+import { tabTitle } from "../places";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
@@ -47,7 +48,7 @@ export function Now() {
   const waiting = data?.needsYou.length ?? 0;
   // The tab's title counts what needs the owner, so it shows from another tab.
   useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) Board · Klyro` : "Board · Klyro";
+    document.title = tabTitle("/board", waiting);
   }, [waiting]);
   return (
     <section className="view">

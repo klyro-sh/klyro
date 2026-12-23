@@ -17,3 +17,24 @@ export const MORE_PATHS: ReadonlySet<PlacePath> = new Set(PLACES.filter((p) => p
 const REMOTE_PATHS: ReadonlySet<string> = new Set(["/inbox", "/sessions", "/more"]);
 /** The places the Tailscale listener serves with `remote.full` off. */
 export const REMOTE_PLACES = PLACES.filter((p) => REMOTE_PATHS.has(p.path));
+
+/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, and the design tokens reference. */
+export const TITLES = {
+  "/inbox": "Inbox",
+  "/board": "Board",
+  "/sessions": "Sessions",
+  "/shipped": "Shipped",
+  "/memory": "Memory",
+  "/system?tab=health": "Health",
+  "/system?tab=updates": "Updates",
+  "/system?tab=improve": "Improve",
+  "/settings": "Settings",
+  "/more": "More",
+  "/design": "Design",
+} as const;
+export type ViewPath = keyof typeof TITLES;
+
+/** The browser tab's title at `path`, with the count of what waits before it; none and zero show no count. */
+export function tabTitle(path: ViewPath, waiting = 0): string {
+  return `${waiting > 0 ? `(${waiting}) ` : ""}${TITLES[path]} · Klyro`;
+}

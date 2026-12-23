@@ -10,7 +10,7 @@ import { ErrorState, LoadingState } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { IdentityProvider, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
-import { PLACES, type PlacePath, REMOTE_PLACES } from "./places";
+import { PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
@@ -26,21 +26,6 @@ import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 /** The page an address with no view of its own opens, and the logo's link. */
 const HOME = "/inbox";
 
-/** Every address with a view of its own, and what the tab's title calls it: the places, the System page's tabs, and the design tokens reference. */
-const TITLES = {
-  "/inbox": "Inbox",
-  "/board": "Board",
-  "/sessions": "Sessions",
-  "/shipped": "Shipped",
-  "/memory": "Memory",
-  "/system?tab=health": "Health",
-  "/system?tab=updates": "Updates",
-  "/system?tab=improve": "Improve",
-  "/settings": "Settings",
-  "/more": "More",
-  "/design": "Design",
-} as const;
-type ViewPath = keyof typeof TITLES;
 const isView = (path: string): path is ViewPath => Object.hasOwn(TITLES, path);
 
 /** The page is remote when it is not reached as this machine's loopback. */
@@ -157,7 +142,7 @@ function Page({ remote }: { remote: boolean }) {
 
   // Once a view shows, ViewTitle writes the title.
   useEffect(() => {
-    if (!shows) document.title = `${settled ? "Sign in" : TITLES[path]} · Klyro`;
+    if (!shows) document.title = settled ? "Sign in · Klyro" : tabTitle(path);
   }, [path, settled, shows]);
 
   const openPlace = (to: ViewPath) => {
@@ -238,7 +223,7 @@ function Logo() {
 function ViewTitle({ path, written }: { path: ViewPath; written: boolean }) {
   const { inbox } = useCounts();
   useEffect(() => {
-    if (!written) document.title = `${inbox === undefined ? "" : `(${inbox}) `}${TITLES[path]} · Klyro`;
+    if (!written) document.title = tabTitle(path, inbox);
   }, [path, written, inbox]);
   return null;
 }
