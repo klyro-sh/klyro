@@ -60,7 +60,8 @@ export interface SandboxReadBack {
 
 /**
  * A runtime and what only its own test file knows: its formats. `promptOf`,
- * `hooks.denied` and the readers in `security` never throw, whatever a broken runtime hands them, so it fails with an AssertionError.
+ * `hooks.denied` and the readers in `security` never throw, whatever a broken
+ * runtime hands them, so it fails with an AssertionError.
  */
 export interface RuntimeWorld {
   readonly runtime: AgentRuntime;
