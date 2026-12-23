@@ -1,8 +1,7 @@
 import type { CodeHost } from "../codehost/codehost.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus } from "../events/bus.js";
-import { githubParts } from "../github/refs.js";
-import { formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { SessionRegistry } from "../sessions/registry.js";
 import type { TicketStatus } from "../tickets/status.js";
@@ -46,14 +45,9 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
   const refuse = (why: string): never => {
     throw new Refusal(`${name} ${why}, so it is not closed; post a decision if the owner should close it`);
   };
-  const { owner, repo } = githubParts(ref);
-  const home = `${owner}/${repo}`.toLowerCase();
   const tracks = await deps.tracks.list();
   if (tracks.some((t) => sameTicket(t.ref, ref))) refuse("is a track");
-  const inRepo = tracks.filter((t) => {
-    const at = githubParts(t.ref);
-    return `${at.owner}/${at.repo}`.toLowerCase() === home;
-  });
+  const inRepo = tracks.filter((t) => ticketRepoKey(t.ref) === ticketRepoKey(ref));
   if (inRepo.length === 0) refuse("is in a repo with no track here");
 
   const { ticket, parent } = await deps.tracker.readTicket(ref);
