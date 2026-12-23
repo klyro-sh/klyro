@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { blindPickRuntime, resolveRuntime } from "../src/runtimes/index.js";
 import { runBlindPick } from "../src/decisions/blind.js";
@@ -10,11 +10,12 @@ import { askLocal, LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/index.js";
 import { localReadiness } from "../src/runtimes/local-pi/readiness.js";
 import { readReply } from "../src/runtimes/local-pi/reply.js";
 import { type Runner, tooMuchOutput } from "../src/exec.js";
-import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { resolvePaths } from "../src/paths.js";
 import { buildProgram } from "../src/cli.js";
+import { createInbox, createWebViews } from "../src/context.js";
 
 const local = { server: "rec", model: "flint" } as const;
 const runtimes = { offline: { kind: "local-pi", local } };
@@ -361,4 +362,74 @@ it("says when Rec's status does not answer in time", async () => {
   const runtime = resolveRuntime(parseConfig({ runtimes }), "offline");
   const run: Runner = async () => ({ code: 124, stdout: "", stderr: "" });
   expect(await runtime.ask(run, input)).toEqual({ ok: false, error: "Local Pi (offline): `rec status` did not answer in time; check Rec" });
+});
+
+it.each([
+  { code: 127, found: { state: "missing", problem: "pi not found or not working; install Pi: https://pi.dev" } },
+  { code: 124, found: { state: "not-ready", version: null, problem: "`pi --version` did not answer in time; check Pi" } },
+  { code: 3, found: { state: "not-ready", version: null, problem: "`pi --version` exited 3; run it yourself to see why" } },
+])("tells a Pi that is missing from one that fails: exit $code", async ({ code, found }) => {
+  const request = vi.fn<typeof fetch>();
+  const run: Runner = async () => ({ code, stdout: "private 1.10.0", stderr: "private diagnostics" });
+  expect(await localReadiness(run, compatible, request)).toEqual(found);
+  expect(request).not.toHaveBeenCalled();
+});
+
+/** Klyro's deps with a `desk` runtime whose model server only `localFetch` reaches; the global `fetch` throws. */
+async function deskDeps(run: Runner) {
+  const dir = await tempDir();
+  const paths = resolvePaths({ KLYRO_CONFIG_DIR: join(dir, "config"), KLYRO_STATE_DIR: join(dir, "state") }, dir);
+  await mkdir(dirname(paths.configFile), { recursive: true });
+  await writeFile(paths.configFile, JSON.stringify({ runtimes: DESK, inbox: { blindPickRuntime: "desk" } }));
+  return { paths, env: { HOME: dir, PATH: "/bin" }, run, localFetch: vi.fn<typeof fetch>(listed) };
+}
+
+/** Pi 1.10.0 answering `reply` to whatever prompt it gets; every other program fails. */
+const deskPi = (reply: string): Runner => async (command, args, opts) => {
+  if (command !== "pi") return { code: 127, stdout: "", stderr: "" };
+  if (args[0] === "--version") return ok("1.10.0");
+  return ok(output.replaceAll('"rec"', '"local"').replaceAll('"flint"', '"fixture"')
+    .replaceAll(JSON.stringify(user.content), () => JSON.stringify(opts!.input)).replaceAll('"answer"', () => JSON.stringify(reply)));
+};
+
+const noGlobalFetch = () => {
+  vi.stubGlobal("fetch", async () => {
+    throw new Error("the global fetch was used");
+  });
+};
+
+it("says in klyro local-ask that Pi itself failed", async () => {
+  const deps = await deskDeps(async () => ({ code: 3, stdout: "private", stderr: "private diagnostics" }));
+  const program = buildProgram({ ...deps, stdin: async () => input.prompt, interactive: async () => 0, out: () => expect.fail("unexpected output"), fail: () => {} });
+  await expect(program.parseAsync(["node", "klyro", "local-ask", "desk"]))
+    .rejects.toThrow(/^Local Pi \(desk\): `pi --version` exited 3; run it yourself to see why$/);
+});
+
+describe("with localFetch in place of the global fetch", () => {
+  beforeEach(noGlobalFetch);
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it("answers klyro local-ask and reports the runtime ready in klyro doctor", async () => {
+    const deps = await deskDeps(deskPi("answer"));
+    const klyro = async (...args: string[]) => {
+      const out: string[] = [];
+      await buildProgram({ ...deps, stdin: async () => input.prompt, interactive: async () => 0, out: (text) => out.push(text), fail: () => {} })
+        .parseAsync(["node", "klyro", ...args]);
+      return JSON.parse(out.join("")) as unknown;
+    };
+    expect(await klyro("local-ask", "desk")).toMatchObject({ ok: true, reply: "answer" });
+    expect(await klyro("doctor", "--json")).toContainEqual(expect.objectContaining({ name: "runtime desk", status: "ok", detail: expect.stringContaining("lists fixture") }));
+  });
+
+  it("serves the Health view and the blind pick", async () => {
+    const deps = await deskDeps(deskPi("PICK: disk\nREASON: Offline."));
+    const { inbox } = await createInbox(deps);
+    const { decision } = await inbox.post(sampleDecision({ important: true }));
+    expect(decision.blindPick).toEqual({ state: "done", picked: "disk", reason: "Offline." });
+    const asked = deps.localFetch.mock.calls.length;
+    expect(await createWebViews(deps, inbox).checks(true)).toContainEqual(expect.objectContaining({ name: "runtime desk", status: "ok" }));
+    expect(deps.localFetch.mock.calls.length).toBeGreaterThan(asked);
+  });
 });

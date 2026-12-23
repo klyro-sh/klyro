@@ -20,7 +20,7 @@ export function registerLocalAskCommand(program: Command, deps: ContextDeps, io:
     .action(async (id: string) => {
       const { config } = await loadConfig(deps.paths.configFile);
       const local = Object.entries(runtimeEntries(config)).flatMap(([name, entry]) => (entry.kind === "local-pi" ? [name] : []));
-      const runtime = local.includes(id) ? resolveRuntime(config, id, { clock: deps.clock }) : undefined;
+      const runtime = local.includes(id) ? resolveRuntime(config, id, { clock: deps.clock, request: deps.localFetch }) : undefined;
       if (runtime?.kind !== "local-pi") {
         throw new Refusal(`${JSON.stringify(id)} is not a local-pi runtime; ${local.length === 0 ? "none is configured under runtimes" : `configured: ${local.join(", ")}`}`);
       }
