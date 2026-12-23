@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { InvalidRequest, Refusal } from "../src/refusal.js";
-import { type AdminDeps, AdminService } from "../src/web/admin.js";
+import { type AdminDeps, AdminService, type RulingSigner } from "../src/web/admin.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import { memoryForgetBody, memoryViewSchema } from "../src/web/schemas-admin.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -18,6 +18,9 @@ const facts = [
   { id: "M-000002", text: "Docs live in docs/", seen: [{ at: at(3), by: "w3" }], recalled: { count: 2, at: at(4) } },
   { id: "M-000003", text: "Old: run tests with npm test", seen: [{ at: at(2), by: "w1" }], retired: { at: at(6), by: "m1", reason: "moved to zuke" } },
 ];
+
+/** An ordinary fact retires without a signature: any use of the signer fails the test. */
+const NO_SIGNER = {} as RulingSigner;
 
 async function service() {
   const stateDir = await tempDir();
@@ -96,16 +99,16 @@ describe("AdminService.forgetFact", () => {
   it("retires a fact for the owner, says so once, and refuses what the store refuses", async () => {
     const { admin, write } = await service();
     const file = await write("o/r", { version: 1, repo: "o/r", facts });
-    expect(await admin.forgetFact("O/R", "M-000002", "it's gone")).toEqual({ command: "klyro forget o/r M-000002 --reason 'it'\\''s gone'", text: "Retired M-000002 for o/r." });
+    expect(await admin.forgetFact("O/R", "M-000002", "it's gone", {}, NO_SIGNER)).toEqual({ command: "klyro forget o/r M-000002 --reason 'it'\\''s gone'", text: "Retired M-000002 for o/r." });
     const stored = JSON.parse(await readFile(file, "utf8")) as { facts: Array<{ id: string; retired?: unknown }> };
     expect(stored.facts[1]?.retired).toEqual({ at: at(10), by: "owner", reason: "it's gone" });
     const before = await readFile(file);
-    expect((await admin.forgetFact("o/r", "M-000002", "again")).text).toBe("M-000002 is already retired, since 2026-12-10.");
+    expect((await admin.forgetFact("o/r", "M-000002", "again", {}, NO_SIGNER)).text).toBe("M-000002 is already retired, since 2026-12-10.");
     expect(await readFile(file)).toEqual(before);
-    await expect(admin.forgetFact("../x", "M-000001", "gone")).rejects.toThrow(Refusal);
-    await expect(admin.forgetFact("o/r", "M-0000ff", "gone")).rejects.toThrow("no fact M-0000ff for o/r");
-    await expect(admin.forgetFact("o/r", "M-000001", "x".repeat(241))).rejects.toThrow("the reason has 241 characters; keep it to 240");
-    await expect(admin.forgetFact("o/r", "M-000001", "bell\u0007")).rejects.toThrow(Refusal);
+    await expect(admin.forgetFact("../x", "M-000001", "gone", {}, NO_SIGNER)).rejects.toThrow(Refusal);
+    await expect(admin.forgetFact("o/r", "M-0000ff", "gone", {}, NO_SIGNER)).rejects.toThrow("no fact M-0000ff for o/r");
+    await expect(admin.forgetFact("o/r", "M-000001", "x".repeat(241), {}, NO_SIGNER)).rejects.toThrow("the reason has 241 characters; keep it to 240");
+    await expect(admin.forgetFact("o/r", "M-000001", "bell\u0007", {}, NO_SIGNER)).rejects.toThrow(Refusal);
   });
 });
 

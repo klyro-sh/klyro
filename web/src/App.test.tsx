@@ -2074,6 +2074,22 @@ describe("Settings admin", () => {
     expect(calls.some((c) => c.path === "/api/admin/action")).toBe(false);
   });
 
+  it("asks before removing a device key, naming the rulings it signed, and shows every line of the answer", async () => {
+    at("/settings?section=access");
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/admin/remote"] = remote;
+    routes["GET /api/admin/config"] = config;
+    const lines = ["Removed phone (phonekey1234).", "Delete memory/remote-owner-keys.json to end that.", "Run `klyro identity reset` in a terminal to end it."];
+    routes["POST /api/admin/action"] = { command: "klyro remote keys remove phonekey123456", lines, remote: { ...remote, keys: [] } };
+    const confirm = vi.fn((_question?: string) => true);
+    vi.stubGlobal("confirm", confirm);
+    render(<App />);
+    const button = await screen.findByTitle("klyro remote keys remove phonekey1234");
+    await act(async () => fireEvent.click(button));
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Remove phone? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.");
+    for (const line of lines) expect(await screen.findByText(line, { exact: false })).toBeTruthy();
+  });
+
   describe("Full portal", () => {
     const QUESTION =
       "Open the full portal over Tailscale? Any of your Tailscale devices signed in as owner@example.com can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.";

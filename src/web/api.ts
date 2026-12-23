@@ -224,7 +224,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
     id: "postMemoryRuling",
     method: "POST",
     path: "/memory/ruling",
-    summary: "Store an owner ruling signed with the passkey on the localhost page; no CLI command writes one",
+    summary: "Store an owner ruling signed with a passkey of the page asking: the Mac's on localhost, a device's own over Tailscale; no CLI command writes one",
     body: memoryRulingBody,
     response: memoryRulingResultSchema,
     remote: "local-only",

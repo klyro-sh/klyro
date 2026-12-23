@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { assertionOf, PASSKEY_REGISTERED, type PasskeyStore, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -47,7 +47,7 @@ import type {
   withdrawBody,
 } from "./schemas-actions.js";
 import { actionCommand } from "./shared-actions.js";
-import type { AdminService } from "./admin.js";
+import type { AdminService, RulingSigner } from "./admin.js";
 import type {
   adminActionBody,
   adminChallengeBody,
@@ -176,8 +176,8 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   );
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
   signer = local;
-  // A passkey registered before owner rulings existed gets its public copy here; a stale or orphan copy is fixed.
-  await syncOwnerKey(deps);
+  // Passkeys registered before owner rulings used them get their public copies here; a stale or orphan copy is fixed.
+  await syncOwnerKeys(deps);
   return {
     port,
     url: `http://localhost:${port}/inbox`,
@@ -212,18 +212,23 @@ export function close(server: Server): Promise<void> {
 }
 
 /**
- * Brings `memory/owner-key.json` in line with `passkey.json` and logs one line
- * when it changed it. A failure is logged, not thrown: owner rulings then
- * verify against whatever key recall can read.
+ * Brings `memory/owner-key.json` in line with `passkey.json`, and
+ * `memory/remote-owner-keys.json` with `remote-keys.json`, and logs one line
+ * for each it changed. A failure is logged, not thrown, and does not stop the
+ * other: owner rulings then verify against whatever keys recall can read.
  */
-async function syncOwnerKey(deps: Pick<InboxServerDeps, "passkeys" | "log">): Promise<void> {
+async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | "log">): Promise<void> {
   const log = deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
-  try {
-    const line = await deps.passkeys.syncOwnerKey();
-    if (line !== undefined) log(line);
-  } catch (error) {
-    log(`The owner's public key copy could not be checked: ${(error as Error).message}`);
-  }
+  const sync = async (what: string, run: () => Promise<string | undefined>) => {
+    try {
+      const line = await run();
+      if (line !== undefined) log(line);
+    } catch (error) {
+      log(`${what} could not be checked: ${(error as Error).message}`);
+    }
+  };
+  await sync("The owner's public key copy", () => deps.passkeys.syncOwnerKey());
+  await sync("The public copy of the devices' keys", async () => deps.inbox.remoteKeys?.syncOwnerKeys());
 }
 
 export interface Handling extends InboxServerDeps {
@@ -338,12 +343,15 @@ interface HandlerMode {
   readonly signed: SignedCheck;
   /** The same for a change of a role's prompt additions. */
   readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
+  /** Signs owner rulings with this page's own passkeys. */
+  readonly rulings: RulingSigner;
 }
 
 /** The localhost page: signed with the local passkey once one is registered. */
 function localMode(deps: Handling): HandlerMode {
   return {
     by: "page",
+    rulings: deps.signer,
     signed: async (action, assertion, what) => {
       if (!(await deps.signer.registered())) return;
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
@@ -370,9 +378,7 @@ function staysOnMac(action: SignedAction): boolean {
 export async function phoneMaySign(remote: Signer, action: SignedAction, what: string): Promise<void> {
   if (staysOnMac(action)) throw new SignatureError(`${what} is done only on the localhost page on Klyro's machine`);
   if (!(await remote.registered())) {
-    throw new SignatureError(
-      `${what} needs a passkey of this page, and none is registered; get a code from Settings > Access on the Mac, or with \`klyro remote enroll\` in a terminal there, and register one here`,
-    );
+    throw new SignatureError(needsEnrolledPasskey(what));
   }
 }
 
@@ -394,7 +400,30 @@ function remoteMode(deps: Handling, remote: Signer): HandlerMode {
   return {
     by: "remote",
     signed,
+    rulings: remoteRulings(deps.signer, remote),
     promptSigned: (role, text, assertion) => signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt"),
+  };
+}
+
+/**
+ * Owner rulings over Tailscale: signed and checked by that listener's own
+ * signer (`remote`), and only while the Mac has a passkey (`mac`). Without one
+ * a local process could remove the device's key unsigned, or register its own
+ * key as the Mac's, and undo what the device signed.
+ */
+function remoteRulings(mac: Signer, remote: Signer): RulingSigner {
+  return {
+    rulingReady: async () => {
+      const registered = await mac.registered().catch(() => {
+        throw new SignatureError(RULING_PASSKEY_UNREADABLE);
+      });
+      if (!registered) throw new SignatureError(RULING_NEEDS_MAC_PASSKEY);
+      await remote.rulingReady();
+    },
+    rulingOptions: (content) => remote.rulingOptions(content),
+    verifyRuling: (content, assertion) => remote.verifyRuling(content, assertion),
+    rulingRetireOptions: (content) => remote.rulingRetireOptions(content),
+    verifyRulingRetire: (content, assertion) => remote.verifyRulingRetire(content, assertion),
   };
 }
 
@@ -681,7 +710,6 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     }
   };
   // A key or action that weakens a safety check needs a passkey to exist first: until then a local process could change it with nothing asked.
-  const rulingSigner = mode.by === "remote" ? undefined : deps.signer;
   const signedAdmin: SignedCheck = async (action, assertion, what) => {
     if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
     await signed(action, assertion, what);
@@ -743,22 +771,21 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     postMemoryForget: async ({ body }) => {
       const { repo, id, reason, at, assertion } = body as z.infer<typeof memoryForgetBody>;
-      return admin.forgetFact(repo, id, reason, { at, assertion }, rulingSigner);
+      return admin.forgetFact(repo, id, reason, { at, assertion }, mode.rulings);
     },
-    // Owner rulings are signed only on the localhost page with the local passkey: over Tailscale there is no ruling signer.
     postMemoryForgetChallenge: async ({ body }) => {
       const { repo, id, reason } = body as z.infer<typeof memoryForgetChallengeBody>;
-      await syncOwnerKey(deps);
-      return admin.forgetChallenge(repo, id, reason, rulingSigner);
+      await syncOwnerKeys(deps);
+      return admin.forgetChallenge(repo, id, reason, mode.rulings);
     },
     postMemoryRulingChallenge: async ({ body }) => {
       const { repo, text } = body as z.infer<typeof memoryRulingChallengeBody>;
-      await syncOwnerKey(deps);
-      return admin.rulingChallenge(repo, text, rulingSigner);
+      await syncOwnerKeys(deps);
+      return admin.rulingChallenge(repo, text, mode.rulings);
     },
     postMemoryRuling: async ({ body }) => {
       const { repo, id, text, at, assertion } = body as z.infer<typeof memoryRulingBody>;
-      return admin.rule({ repo, id, text, at }, assertion, rulingSigner);
+      return admin.rule({ repo, id, text, at }, assertion, mode.rulings);
     },
     getConfig: async () => admin.config(await deps.signer.registered()),
     postConfig: async ({ body }) => {

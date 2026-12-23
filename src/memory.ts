@@ -7,7 +7,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { cleanText, hasUnsafeChar, safeText } from "./text.js";
 import { parseRepoName } from "./github/refs.js";
-import { checkSignedRuling, type RulingContent, type RulingSignature, rulingKey, type SignatureCheck } from "./decisions/passkey.js";
+import { checkSignedRuling, type KeyFile, type RulingContent, rulingKeyOf, rulingKeys, type RulingSignature, type SignatureCheck } from "./decisions/passkey.js";
 
 /**
  * memory/<owner>/<repo>.json: short facts sessions learned about a repo, such
@@ -100,7 +100,7 @@ export const RULING_OVER_CAP = `more than ${MAX_RULINGS} live facts carry a ruli
 
 /**
  * Checks the stored rulings of the newest MAX_RULINGS live facts that carry
- * one (by `ruling.at`, ties by id) against the owner's key, read once; each
+ * one (by `ruling.at`, ties by id) against the owner's keys, read once; each
  * older one gets RULING_OVER_CAP as its problem. Never throws: with no key,
  * no fact is a ruling. Retired facts are not checked.
  */
@@ -112,27 +112,30 @@ export async function rulingChecks(stateDir: string, repo: string, facts: readon
   const ruled = all.slice(0, MAX_RULINGS);
   for (const fact of all.slice(MAX_RULINGS)) problems.set(fact.id, RULING_OVER_CAP);
   if (ruled.length === 0) return { verified, problems };
-  const found = await rulingKey(stateDir).catch(() => ({ none: "unreadable" }) as const);
-  const key = "key" in found ? found.key : undefined;
+  const keys = await rulingKeys(stateDir);
   for (const fact of ruled) {
-    const check: SignatureCheck = await checkSignedRuling(repo, fact, key);
+    const check: SignatureCheck = await checkSignedRuling(repo, fact, keys);
     if (check.state === "signed") verified.add(fact.id);
     else if (check.state === "invalid") problems.set(fact.id, check.why);
   }
   return { verified, problems };
 }
 
+/** What a fact's stored ruling is worth now; `unreadable` names the key files that could not be read. */
+export type RulingStanding = { readonly state: "verified" | "ordinary" } | { readonly state: "unreadable"; readonly files: readonly KeyFile[] };
+
 /**
  * Whether retiring `fact` needs the owner's signature: `verified` for a live
- * fact whose ruling verifies against the owner's key, `unreadable` for a live
- * fact with a ruling while that key cannot be read, otherwise `ordinary`.
+ * fact whose ruling verifies against one of the owner's keys, `unreadable` for
+ * a live fact with a ruling no key that was read matches while a key file
+ * cannot be read, otherwise `ordinary`.
  * The one rule both `MemoryStore.retire` and the Memory page decide by.
  */
-export async function rulingStanding(stateDir: string, repo: string, fact: Fact): Promise<"verified" | "unreadable" | "ordinary"> {
-  if (fact.ruling === undefined || fact.retired !== undefined) return "ordinary";
-  const found = await rulingKey(stateDir).catch(() => ({ none: "unreadable" }) as const);
-  if ("none" in found) return found.none === "unreadable" ? "unreadable" : "ordinary";
-  return (await checkSignedRuling(repo, fact, found.key)).state === "signed" ? "verified" : "ordinary";
+export async function rulingStanding(stateDir: string, repo: string, fact: Fact): Promise<RulingStanding> {
+  if (fact.ruling === undefined || fact.retired !== undefined) return { state: "ordinary" };
+  const keys = await rulingKeys(stateDir);
+  if (keys.unreadable.length > 0 && rulingKeyOf(keys, fact.ruling.credentialId) === undefined) return { state: "unreadable", files: keys.unreadable };
+  return { state: (await checkSignedRuling(repo, fact, keys)).state === "signed" ? "verified" : "ordinary" };
 }
 
 /**
@@ -347,7 +350,7 @@ export class MemoryStore {
       if (fact === undefined) throw new Error(`no fact ${id} for ${repo}`);
       if (isRetired(fact)) return { fact, already: true };
       if (signature === undefined) {
-        const standing = await rulingStanding(this.deps.stateDir, repo, fact);
+        const { state: standing } = await rulingStanding(this.deps.stateDir, repo, fact);
         if (standing === "unreadable") throw new Error(`${id} has an owner ruling and the owner's key cannot be read; retire it on the Memory page`);
         if (standing === "verified") throw new Error(`${id} is an owner ruling; only the owner retires it, on the Memory page`);
       }

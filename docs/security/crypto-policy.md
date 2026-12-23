@@ -51,7 +51,7 @@ Every stored key and credential records its algorithm and has a way to rotate it
 | Store | Path | Algorithm recorded | Rotation |
 | --- | --- | --- | --- |
 | Local passkey | `passkey.json` | Only inside the stored COSE public key (its `alg`, key 3) | Replaced on the Settings page, signed by the current passkey; or removed with `klyro passkey remove` and registered again |
-| Remote passkeys | `remote-keys.json` | Only inside each stored COSE public key | `klyro remote keys remove <id>`, then enroll the device again |
+| Remote passkeys | `remote-keys.json`, public copy `memory/remote-owner-keys.json` | Only inside each stored COSE public key | `klyro remote keys remove <id>`, then enroll the device again |
 | Enrollment code | `remote-enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro remote enroll` replaces it |
 | Sign-in sessions | `identity/sessions.json` | Explicitly: each session holds the SHA-256 of its token (`hash`), never the token | Signing out ends one session; `klyro identity reset` ends them all. A session ends 12 hours idle or 7 days after sign-in |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |

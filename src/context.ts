@@ -31,7 +31,7 @@ import { SessionRestore } from "./sessions/restore.js";
 import { SessionService } from "./sessions/service.js";
 import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
-import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile } from "./paths.js";
+import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
 import { trackRegistry, tracksFile } from "./tracks/registry.js";
 import { TrackService } from "./tracks/service.js";
 import { createReadCache, createTrackers, trackerFor } from "./tracker/registry.js";
@@ -63,7 +63,7 @@ export const klyroFiles = {
   sessions: (stateDir: string) => join(stateDir, "sessions.json"),
   clerk: (stateDir: string) => join(stateDir, "clerk.json"),
   passkey: passkeyFile,
-  remoteKeys: (stateDir: string) => join(stateDir, "remote-keys.json"),
+  remoteKeys: remoteKeysFile,
   remoteServe: (stateDir: string) => join(stateDir, "remote-serve.json"),
   tracks: tracksFile,
 } as const;
@@ -431,9 +431,9 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
   return { inbox, passkeys, remoteKeys, config };
 }
 
-/** Passkeys registered from the owner's other devices over Tailscale. */
+/** Passkeys registered from the owner's other devices over Tailscale, with the public copy owner rulings are checked against. */
 export function remoteKeyStore(deps: Pick<ContextDeps, "paths" | "clock">): RemoteKeyStore {
-  return new RemoteKeyStore(klyroFiles.remoteKeys(deps.paths.stateDir), deps.clock ?? systemClock);
+  return new RemoteKeyStore(klyroFiles.remoteKeys(deps.paths.stateDir), deps.clock ?? systemClock, remoteOwnerKeysFile(deps.paths.stateDir));
 }
 
 /** What taking a sign-in code says when none is waiting. */
