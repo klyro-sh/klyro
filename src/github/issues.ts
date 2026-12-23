@@ -257,23 +257,17 @@ export async function setTicketStatus(
   }
 }
 
-/** Each repo's urgent label as it is written there, so a second change does not list the repo's labels again. */
-const urgentNames = new WeakMap<GitHubClient, Map<string, string>>();
-
-/** The repo's urgent label, found ignoring case so no second one is created; a missing one is created. */
+/** The repo's urgent label as it is written there, found ignoring case so no second one is created; a missing one is created. */
 async function urgentLabelOf(client: GitHubClient, ref: TicketRef): Promise<string> {
   const { owner, repo } = githubParts(ref);
-  const key = `${owner}/${repo}`.toLowerCase();
-  const names = urgentNames.get(client) ?? new Map<string, string>();
-  urgentNames.set(client, names);
-  const known = names.get(key);
-  if (known !== undefined) return known;
-  const existing = await client.paginate(client.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 });
-  const found = existing.map((label) => label.name).find(isUrgentName);
-  if (found === undefined) await createLabel(client, owner, repo, URGENT_SPEC);
-  const name = found ?? URGENT_LABEL;
-  names.set(key, name);
-  return name;
+  try {
+    // GitHub looks a label up ignoring case, so one request finds it without listing the repo's labels.
+    return (await client.rest.issues.getLabel({ owner, repo, name: URGENT_LABEL })).data.name;
+  } catch (error) {
+    if ((error as { status?: number }).status !== 404) throw error;
+  }
+  await createLabel(client, owner, repo, URGENT_SPEC);
+  return URGENT_LABEL;
 }
 
 const isUrgentName = (name: string): boolean => name.toLowerCase() === URGENT_LABEL;

@@ -628,7 +628,14 @@ export class FakeGitHub {
   }
 
   private rest(method: string, path: string, body: Record<string, unknown> | undefined, search = ""): Response {
-    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
+    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels\/(.+)$/.exec(path);
+    if (m && method === "GET") {
+      // As GitHub does, one label is looked up ignoring case and answered as it is written.
+      const wanted = decodeURIComponent(m[3] ?? "").toLowerCase();
+      const name = [...this.labelsOf(`${m[1]}/${m[2]}`)].find((label) => label.toLowerCase() === wanted);
+      return name === undefined ? json(404, { message: "Not Found" }) : json(200, { name });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
     if (m) {
       const labels = this.labelsOf(`${m[1]}/${m[2]}`);
       if (method === "GET") return json(200, [...labels].map((name) => ({ name })));

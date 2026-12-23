@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { createTrackService, trackRegistry } from "../src/context.js";
+import { trackRegistry } from "../src/context.js";
 import { parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
 import { blockersText, priorityText } from "../src/tickets/priority-text.js";
@@ -43,8 +43,7 @@ async function world() {
   };
   const labels = (ref: string) => gh.issue(ref).labels;
   const repoLabels = () => [...(gh.repoLabels.get("o/r") ?? [])];
-  const deps = { env: { GITHUB_TOKEN: "t" }, paths, run: fakeRunner(() => undefined).run, github: { fetch: gh.fetch, throttle: false }, clock: new FakeClock() };
-  return { gh, deps, klyro, labels, repoLabels };
+  return { gh, klyro, labels, repoLabels };
 }
 
 describe("klyro ticket priority", () => {
@@ -69,18 +68,15 @@ describe("klyro ticket priority", () => {
     expect(w.labels("o/r#5")).toEqual(["klyro:working"]);
   });
 
-  it("reads the ticket once, and lists the repo's labels once per service", async () => {
+  it("looks up one label and never lists the repo's, and reads no label to take the mark off", async () => {
     const w = await world();
-    const tracks = await createTrackService(w.deps);
-    const calls = async (ref: string, on: boolean) => {
+    const gets = async (value: "on" | "off") => {
       const from = w.gh.requests.length;
-      await tracks.setPriority(parseTicketRef(ref), on);
-      return w.gh.requests.slice(from).filter((r) => r.method === "GET").map((r) => r.path);
+      await w.klyro("priority", "o/r#2", value);
+      return w.gh.requests.slice(from).filter((r) => r.method === "GET").map((r) => decodeURIComponent(r.path));
     };
-    expect(await calls("o/r#2", true)).toEqual(["/repos/o/r/labels"]);
-    expect(await calls("o/r#4", true)).toEqual([]);
-    expect(await calls("o/r#2", false)).toEqual([]);
-    expect(w.labels("o/r#4")).toEqual(["klyro:ready", "klyro:urgent"]);
+    expect(await gets("on")).toEqual(["/repos/o/r/labels/klyro:urgent"]);
+    expect(await gets("off")).toEqual([]);
     expect(w.labels("o/r#2")).toEqual(["klyro:ready", "bug"]);
   });
 
