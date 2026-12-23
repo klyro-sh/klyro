@@ -45,6 +45,8 @@ Never poll GitHub by hand: no `gh pr checks --watch` (unless `--interval 60` or 
 | `worker-gone` | Run `klyro session restore --dry-run` and find the worker's line. `would restore <session> (<ticket>)`: do nothing; the runner restores it at its next run (every `runner.intervalMinutes`, 15 by default). `would not restore` with a reason starting `GitHub is rate limited` or `its track could not be read`: do nothing now, and check again on the next `worker-gone` event. Any other line for it, or none: start a new worker with `klyro session start worker <ticket>` only if the owner asked you to; otherwise set the ticket back to ready (`klyro ticket status <ticket> ready`) so the runner picks it up. Never run `klyro session restore` without `--dry-run`. |
 | `ready-low` | Brief more tickets (next section), without asking the owner whether to. If a ticket needs the owner's answer first, post a decision with that ticket in its `ticket` field: Klyro then stops reminding you of it until the answer comes. |
 | `urgent-ticket` | A ticket on your track is labelled `klyro:urgent` and has no brief. Brief it now, before any other ticket, with the same checks and review as any brief. The runner claims it first once it is ready. |
+| `blocker-unbriefed` | A ticket on your track has no brief, and other open tickets wait on it; the detail names one and says how many wait. Brief it before your tickets that are not urgent, with the same checks and review as any brief. If it should not block them, remove the dependency. |
+| `held-unblocked` | A held ticket's last open blocker closed. Check the hold's reason in `current-state.md`: set the ticket back to `ready`, or to `review` when it has a PR, or record there why it stays held (see "Holds"). |
 | `brief-not-reviewed` | The runner skips this ready ticket: its brief fails the write checks, was never reviewed, or changed after its review. Check and review it, then write it with `--reviewed` (see "Briefs"). |
 | `overlap` | The runner holds this ready ticket because a ticket in flight changes the same files; the detail names both and the files. If it can wait, do nothing: it is claimed once the other merges. If the order matters, add a GitHub "blocked by" dependency. If they can run together, `klyro overlaps accept <ticket> <other> --reason "<why>"`. Record which, and why, in `current-state.md`. |
 | `worker-question` | A worker asked you with `klyro worker ask`; the detail is its question. Answer it (see "Answering workers"). |
@@ -105,6 +107,15 @@ Workers reach you only through events; you never see their chat. `klyro session 
 ## Holds
 
 `klyro ticket status <ticket> held` keeps a ticket from being started or merged. Record in `current-state.md` why and what releases it, and set it back (`ready` or `review`) when that happens.
+
+A ticket held to wait for other work gets a "blocked by" dependency on that work: a wait written only in a comment or in `current-state.md` is seen by no code. With it, `held-unblocked` tells you when the last blocker closes. Read the id of the blocker `<n>`, which is not its issue number, then add it to the held ticket `<m>`; the blocker may be in another repo:
+
+```
+gh api repos/<owner>/<repo>/issues/<n> --jq .id
+gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>
+```
+
+On a Linear track, add the "blocked by" relation in Linear instead.
 
 ## Never
 

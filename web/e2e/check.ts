@@ -7,7 +7,8 @@
  * It also fails on what the look sets that only a browser can tell
  * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the gap between flags, the
  * underline of a link in a text, how a list and its open item share the
- * screen, and the layout in the fallback font. Last, it opens three sections
+ * screen, and the layout in the fallback font. Then it checks the Memory page
+ * with its form and every Details open (`memoryOpenProblems`). Last, it opens three sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways.
  *
@@ -613,6 +614,40 @@ async function tailscaleProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `memory-open`: /memory at 360px with the ruling form and every Details open must not scroll sideways, let nothing
+ * past its edge, and break no axe rule. The view's own check sees them closed. Not in CHECKS, so known-issues.json
+ * cannot allowlist it.
+ */
+async function memoryOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/memory", theme, 360, async (page) => {
+      await page.getByRole("button", { name: "Add a ruling" }).click();
+      const opened = await page.evaluate(() => {
+        const all = [...document.querySelectorAll<HTMLDetailsElement>(".memory-details")];
+        for (const details of all) details.open = true;
+        return { form: document.querySelector(".memory-form") !== null, details: all.length };
+      });
+      await settle(page);
+      await toEnd(page, 360);
+      const found: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      found.push(["axe", await page.evaluate(axeCheck)]);
+      // With nothing open, the checks above prove nothing.
+      if (!opened.form) found.push(["form", [{ selector: ".memory-form", detail: "did not open" }]]);
+      if (opened.details === 0) found.push(["details", [{ selector: ".memory-details", detail: "the page has none" }]]);
+      return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+    });
+    for (const p of problems) lines.push(`/memory ${theme} 360 memory-open ${p.selector} ${p.detail}`);
+    console.log(`memory-open /memory ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -812,6 +847,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await lookProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await memoryOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }
