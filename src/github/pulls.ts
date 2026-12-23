@@ -246,11 +246,14 @@ function toPull(node: GqlPull): LinkedPull {
 
 /** `LinkedPull.changedAt`: undefined when any of the times it rests on was not read. */
 function lastChange(node: GqlPull, rollup: GqlRollup | null | undefined, reviews: readonly GqlReview[]): number | undefined {
-  const checked = newestCheckTime(rollup);
-  const reviewed = newestEpoch(reviews.map((r) => r?.submittedAt));
   if (node.latestOpinionatedReviews?.pageInfo?.hasNextPage !== false) return undefined;
   const events = node.timelineItems?.nodes;
-  if (checked === undefined || reviewed === undefined || events === undefined || events === null) return undefined;
+  if (events === undefined || events === null) return undefined;
+  const checked = newestCheckTime(rollup);
+  // No review leaves the time not known: a PR ready to merge has an approval.
+  const reviewed = newestEpoch(reviews.map((r) => r?.submittedAt));
+  if (checked === undefined || reviewed === undefined) return undefined;
+  // No event is an answer: most PRs never had one of these.
   if (events.length === 0) return Math.max(checked, reviewed);
   const event = newestEpoch(events.map((e) => e?.createdAt));
   return event === undefined ? undefined : Math.max(checked, reviewed, event);

@@ -52,7 +52,11 @@ export function newestCheckTime(rollup: GqlRollup | null | undefined): number | 
   );
 }
 
-/** The newest of `times` in epoch milliseconds; undefined when there is none, or when one is missing or not a time. */
+/**
+ * The newest of `times` in epoch milliseconds; undefined when one is missing or
+ * not a time, and also when the list is empty. A caller for which an empty list
+ * means "nothing happened", not "not known", handles it before calling this.
+ */
 export function newestEpoch(times: ReadonlyArray<string | null | undefined>): number | undefined {
   const ms = times.map((at) => Date.parse(at ?? ""));
   return ms.length === 0 || ms.some(Number.isNaN) ? undefined : Math.max(...ms);
