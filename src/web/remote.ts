@@ -4,7 +4,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
-import { type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
+import { assertionOf, type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
 import { serveOrigin } from "../remote/serve.js";
 import { checkAdditions } from "../roles.js";
@@ -275,9 +275,9 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
 /** `opened`: the handlers `remote.full` adds, while it is on. */
 function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers | undefined): Handlers {
   const updates = deps.updates;
-  const assertionOf = (body: { assertion?: Record<string, unknown> | undefined }, what: string) => {
+  const requireAssertion = (body: { assertion?: Record<string, unknown> | undefined }, what: string) => {
     if (body.assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
-    return body.assertion as never;
+    return assertionOf(body.assertion);
   };
   return {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
@@ -341,7 +341,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
     },
     postSettings: async ({ body }) => {
       const { assertion, ...change } = body as z.infer<typeof settingsBody>;
-      await signer.verifyAction({ kind: "settings", change }, assertionOf({ assertion }, "a settings change"));
+      await signer.verifyAction({ kind: "settings", change }, requireAssertion({ assertion }, "a settings change"));
       const result =
         change.kind === "config"
           ? await deps.settings.setConfig(change.key, change.value, "remote")
@@ -350,7 +350,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
     },
     postUpdatesRun: async ({ body }) => {
       if (updates === undefined) throw new HttpError(404, "not found");
-      await signer.verifyAction({ kind: "update" }, assertionOf(body as z.infer<typeof updateRunBody>, "an update"));
+      await signer.verifyAction({ kind: "update" }, requireAssertion(body as z.infer<typeof updateRunBody>, "an update"));
       await updates.start();
       return updates.view();
     },
@@ -369,7 +369,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
     postAway: async ({ body }) => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       const { on, assertion } = body as z.infer<typeof awayBody>;
-      await signer.verifyAction({ kind: "away", on }, assertionOf({ assertion }, "turning away mode on or off"));
+      await signer.verifyAction({ kind: "away", on }, requireAssertion({ assertion }, "turning away mode on or off"));
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
     },
     postSignChallenge: async ({ body }) => {
