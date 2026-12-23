@@ -554,6 +554,21 @@ describe("the navigation", async () => {
     expect([signIn[1], signIn[2], signIn[3]].map((side) => /var\(--safe-(\w+)\)/.exec(side ?? "")?.[1])).toEqual(["right", "bottom", "left"]);
   });
 
+  it("keeps the bar's height free for a control that takes the focus, from the values the bar itself uses", () => {
+    const bar = sides(declsFor(phone, ".side").padding);
+    const line = { ...declsFor(wide, ".side .live-lost"), ...declsFor(phone, ".side .live-lost") };
+    // The height of what stands in the bar, top to bottom, and 4px for the outline.
+    const height = [
+      declsFor(phone, ".side nav a")["min-height"],
+      bar[0],
+      ...(/^calc\((.*)\)$/.exec(bar[2] ?? "")?.[1]?.split(" + ") ?? []),
+      `${line["font-size"]} * ${line["line-height"]}`,
+      /^0 0 (\S+)$/.exec(line.margin ?? "")?.[1],
+      "var(--space-2)",
+    ];
+    expect(declsFor(phone, ":root")["scroll-padding-bottom"]).toBe(`calc(${height.join(" + ")})`);
+  });
+
   it("changes a link under the pointer, but never the current place", () => {
     const hovers = rules(styles).flatMap((r) => r.selectors).filter((s) => s.startsWith(".side") && s.includes(":hover"));
     expect(hovers).toEqual([".side nav a:not([aria-current]):hover", ".side .k-button:hover:enabled"]);
