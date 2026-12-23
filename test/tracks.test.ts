@@ -16,7 +16,7 @@ import { createTrackers } from "../src/tracker/registry.js";
 import { TicketNotFoundError } from "../src/tracker/tracker.js";
 import { briefHash, parseBrief, withBrief } from "../src/tickets/brief.js";
 import { nextStartable } from "../src/tickets/model.js";
-import { isUrgent } from "../src/tracker/marks.js";
+import { claimOrder } from "../src/tracks/claim-order.js";
 import { safeText } from "../src/text.js";
 import { formatTrack } from "../src/tracks/format.js";
 import { SearchCache } from "../src/github/search-cache.js";
@@ -82,7 +82,7 @@ describe("fetchTrack", () => {
     gh.addIssue("octo/app#1", { subIssues: ["octo/app#2", "octo/app#3"] });
     const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
     expect(track.tickets.map((t) => t.blockersUnread)).toEqual([5, 1]);
-    expect(nextStartable(track, isUrgent)).toBeUndefined();
+    expect(nextStartable(track, claimOrder(new Map()))).toBeUndefined();
   });
 
   it("flags a ticket whose status label may be past the labels it read", async () => {
@@ -444,7 +444,7 @@ describe("formatTrack", () => {
     gh.addIssue("octo/app#1", { title: "Epic\u001b[2J\u001b]8;;https://evil\u0007", subIssues: ["octo/app#2"] });
     gh.addIssue("octo/app#2", { title: "fix \u202emoc.live" });
     const track = await fetchTrack(client(gh), parseTicketRef("octo/app#1"), () => 0);
-    const text = formatTrack({ track, fresh: true });
+    const text = formatTrack({ track, fresh: true }, new Map());
     expect(text).not.toMatch(/[\u001b\u0007\u202e]/);
     expect(text).toContain("Epic\\u001b[2J");
     expect(text).toContain("fix \\u202emoc.live");
@@ -461,13 +461,13 @@ describe("formatTrack", () => {
       switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
       gateSources: DEFAULT_GATE_SOURCES,
     };
-    expect(formatTrack({ track, fresh: true, entry })).toContain("next: octo/lib#4\n");
-    expect(formatTrack({ track, fresh: false, entry })).toContain("next: octo/lib#4 (from the cached copy; may be out of date)");
-    expect(formatTrack({ track, fresh: false, entry })).toContain("GitHub is rate limited");
-    expect(formatTrack({ track, fresh: true, entry: { ...entry, switches: { ...entry.switches, paused: true } } })).toContain(
+    expect(formatTrack({ track, fresh: true, entry }, new Map())).toContain("next: octo/lib#4\n");
+    expect(formatTrack({ track, fresh: false, entry }, new Map())).toContain("next: octo/lib#4 (from the cached copy; may be out of date)");
+    expect(formatTrack({ track, fresh: false, entry }, new Map())).toContain("GitHub is rate limited");
+    expect(formatTrack({ track, fresh: true, entry: { ...entry, switches: { ...entry.switches, paused: true } } }, new Map())).toContain(
       "next: nothing, the track is paused",
     );
-    expect(formatTrack({ track, fresh: true })).toContain("next: nothing, not a track on this machine");
+    expect(formatTrack({ track, fresh: true }, new Map())).toContain("next: nothing, not a track on this machine");
   });
 });
 
@@ -525,6 +525,34 @@ describe("klyro track and ticket commands", () => {
     await writeFile(configFile, JSON.stringify({ selfImprovement: { repo: "octo/lib", track: "octo/app#1" } }));
     expect(await klyro("ticket", "add", "octo/app#1", "--title", "Fix lib", "--body-file", file, "--repo", "octo/lib")).toBe("octo/lib#5 is a new ticket on octo/app#1.\n");
     expect(gh.issue("octo/app#10")).toMatchObject({ title: "Fix it", body: "evidence\n", labels: ["klyro:new"] });
+  });
+
+  it("names a blocker as next ahead of a ticket above it that blocks nothing, over the tracks the command read", async () => {
+    const gh = new FakeGitHub();
+    gh.addIssue("octo/app#1", { labels: ["klyro:track"], subIssues: ["octo/app#2", "octo/app#3", "octo/app#4"] });
+    gh.addIssue("octo/app#2", { labels: ["klyro:ready"] });
+    gh.addIssue("octo/app#3", { labels: ["klyro:ready"] });
+    gh.addIssue("octo/app#4", { blockedBy: ["octo/app#3"] });
+    // Only the third track's ticket waits on one of the second track.
+    gh.addIssue("octo/app#20", { labels: ["klyro:track"], subIssues: ["octo/app#21", "octo/app#22"] });
+    gh.addIssue("octo/app#21", { labels: ["klyro:ready"] });
+    gh.addIssue("octo/app#22", { labels: ["klyro:ready"] });
+    gh.addIssue("octo/app#30", { labels: ["klyro:track"], subIssues: ["octo/app#31"] });
+    gh.addIssue("octo/app#31", { blockedBy: ["octo/app#22"] });
+    const klyro = await cli(gh);
+    expect(await klyro("track", "add", "octo/app#1")).toContain("next: octo/app#3\n");
+    await klyro("track", "add", "octo/app#20");
+    await klyro("track", "add", "octo/app#30");
+    expect(await klyro("track", "show", "octo/app#1")).toContain("next: octo/app#3\n");
+    // Alone, the second track does not see who waits on it; with every track read, it does.
+    expect(await klyro("track", "show", "octo/app#20")).toContain("next: octo/app#21\n");
+    const all = await klyro("track", "show");
+    expect(all).toContain("next: octo/app#3\n");
+    expect(all).toContain("next: octo/app#22\n");
+    gh.rateLimitedUntilEpochSeconds = Math.floor(new FakeClock().now() / 1000) + 600;
+    const cached = await klyro("track", "show");
+    expect(cached).toContain("next: octo/app#3 (from the cached copy; may be out of date)");
+    expect(cached).toContain("next: octo/app#22 (from the cached copy; may be out of date)");
   });
 
   it("resets a track's own gate with default, so the track reads the config's", async () => {

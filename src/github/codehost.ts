@@ -1,11 +1,11 @@
-import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiRun, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runJobs } from "./actions.js";
+import { downloadArtifact, latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runArtifacts, runJobs, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
@@ -61,7 +61,12 @@ export async function obtainCredentials(env: Env, run: Runner, connection: GitHu
 export class GitHubCodeHost implements CodeHost {
   readonly provider = "github" as const;
 
-  constructor(private readonly client: GitHubClient, private readonly links?: TicketLinks) {}
+  /** `plainFetch` reads the addresses GitHub redirects a download to, without the token; the global fetch when unset. */
+  constructor(
+    private readonly client: GitHubClient,
+    private readonly links?: TicketLinks,
+    private readonly plainFetch?: typeof fetch,
+  ) {}
 
   /** The owner's login for tickets GitHub does not hold, read once: only the owner's changes are followed there. */
   private readonly login = retryingOnce(() => this.owner());
@@ -165,6 +170,18 @@ export class GitHubCodeHost implements CodeHost {
 
   rerunFailedJobs(at: ChangeRef | TicketRef, runId: number): Promise<void> {
     return rerunFailedJobs(this.client, at, runId);
+  }
+
+  ciRunSource(at: TicketRef, runId: number): Promise<CiRunSource | undefined> {
+    return runSource(this.client, at, runId);
+  }
+
+  ciArtifacts(at: TicketRef, runId: number, name: string): Promise<CiArtifact[]> {
+    return runArtifacts(this.client, at, runId, name);
+  }
+
+  downloadCiArtifact(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]> {
+    return downloadArtifact(this.client, this.plainFetch ?? globalThis.fetch, at, artifactId, limits);
   }
 
   /** The signed-in login and GitHub's rate limit; GitHub's alone, so not on CodeHost. */

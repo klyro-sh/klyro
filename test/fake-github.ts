@@ -133,9 +133,22 @@ export interface FakeCiRun {
   attempt: number;
   /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
   headRepo?: string;
+  /** The branch the run's head is on, as a read of the one run gives it. */
+  headBranch?: string;
   /** The branch whose push started the run; missing for a pull request's run. */
   pushedTo?: string;
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
+}
+
+/** An artifact of a run. Its archive request redirects to `location`, or answers `archive` when that is set. */
+export interface FakeArtifact {
+  runId: number;
+  id: number;
+  name: string;
+  size: number;
+  expired?: boolean;
+  location?: string;
+  archive?: () => Response;
 }
 
 /** A check run as the App posted it, with the requests that made it. */
@@ -204,6 +217,8 @@ export class FakeGitHub {
   private nextCheckRunId = 900;
   /** ci.yml runs the Actions routes answer with. */
   readonly ciRuns: FakeCiRun[] = [];
+  /** Artifacts the Actions routes answer with, listed in this order. */
+  readonly artifacts: FakeArtifact[] = [];
   /** The run ids `POST .../rerun-failed-jobs` was called with. */
   readonly reruns: number[] = [];
 
@@ -708,6 +723,46 @@ export class FakeGitHub {
           head_repository: { full_name: r.headRepo ?? r.repo },
         })),
       });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)$/.exec(path);
+    if (m && method === "GET") {
+      const repo = `${m[1]}/${m[2]}`;
+      const run = this.ciRuns.find((r) => r.id === Number(m?.[3]) && r.repo.toLowerCase() === repo.toLowerCase());
+      if (run === undefined) return json(404, { message: "Not Found" });
+      const from = run.headRepo ?? run.repo;
+      return json(200, {
+        id: run.id,
+        status: run.status,
+        head_branch: run.headBranch ?? null,
+        head_sha: run.headSha,
+        repository: { id: FakeGitHub.repoIdOf(repo), full_name: repo },
+        head_repository: { id: FakeGitHub.repoIdOf(from), full_name: from },
+      });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/artifacts$/.exec(path);
+    if (m && method === "GET") {
+      const query = new URLSearchParams(search);
+      const name = query.get("name");
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const all = this.artifacts.filter((a) => a.runId === Number(m?.[3]) && (name === null || a.name === name));
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query.toString()}>; rel="next"`;
+      const answer = json(
+        200,
+        { total_count: all.length, artifacts: all.slice((page - 1) * size, page * size).map((a) => ({ id: a.id, name: a.name, size_in_bytes: a.size, expired: a.expired === true })) },
+        page * size < all.length ? { link: next } : {},
+      );
+      // The client's paging reads the answer's own address, which a made-up Response lacks.
+      Object.defineProperty(answer, "url", { value: `https://api.github.com${path}${search}` });
+      return answer;
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/artifacts\/(\d+)\/zip$/.exec(path);
+    if (m && method === "GET") {
+      const artifact = this.artifacts.find((a) => a.id === Number(m?.[3]));
+      if (artifact === undefined) return json(404, { message: "Not Found" });
+      if (artifact.archive !== undefined) return artifact.archive();
+      return new Response(null, { status: 302, headers: { location: artifact.location ?? `https://artifacts.example/${artifact.id}?sig=SIGNATURE` } });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
     if (m && method === "GET") {

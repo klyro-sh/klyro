@@ -8,18 +8,22 @@ import type { CodeHost } from "./codehost.js";
 /** One code host per provider id. */
 export type CodeHosts = Readonly<Record<ProviderId, CodeHost>>;
 
-/** `linear` gives the mapping and key a Linear ticket's changes are found with, read when one is asked for. */
-export function createCodeHosts(client: GitHubClient, linear: LinearSetup = NO_SETUP): CodeHosts {
+/** `linear` gives the mapping and key a Linear ticket's changes are found with, read when one is asked for; `plainFetch` reads what a host serves from another address, without the owner's token (the global fetch when unset). */
+export function createCodeHosts(client: GitHubClient, linear: LinearSetup = NO_SETUP, plainFetch?: typeof fetch): CodeHosts {
   // Loaded on the first Linear ticket, so an install without one reads nothing more.
   const links = retryingOnce(async () => {
     const { LinearAttachments } = await import("../linear/attachments.js");
     return new LinearAttachments(linear.mapping(), linear.key());
   });
   return {
-    github: new GitHubCodeHost(client, {
-      attached: async (ticket) => (await links()).attached(ticket),
-      closes: async (ticket, link, pull) => (await links()).closes(ticket, link, pull),
-    }),
+    github: new GitHubCodeHost(
+      client,
+      {
+        attached: async (ticket) => (await links()).attached(ticket),
+        closes: async (ticket, link, pull) => (await links()).closes(ticket, link, pull),
+      },
+      plainFetch,
+    ),
   };
 }
 
