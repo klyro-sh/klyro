@@ -1,6 +1,6 @@
 # Adding an AI runtime
 
-Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation that runs sessions today; [Local Pi](runtimes/local-pi.md) answers one-shot asks only. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
+Klyro runs every session, helper agent and one-shot model call through one interface, and adding a runtime means implementing it, registering its kind and passing the contract suite. [Claude Code](runtimes/claude-code.md) is the only implementation that runs sessions today; [Codex CLI](runtimes/codex.md) answers only the blind pick, and [Local Pi](runtimes/local-pi.md) answers one-shot asks only. [SPEC.md "AI runtime"](../SPEC.md#ai-runtime) is the reference for what each operation does; trackers and code hosts have [a guide of their own](providers.md).
 
 ## The interface
 
@@ -15,7 +15,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
 | Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
 | Catalog | `catalog`: the models and effort levels | `src/runtimes/claude-code/index.ts` | No |
-| Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`: whether the CLI is installed, new enough and signed in, and how to connect it to an MCP server | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` is in `src/runtimes/claude-code/index.ts` | Only `mcpAddArgv` |
+| Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`, `askIsolation`: whether the CLI is installed, new enough and signed in, how to connect it to an MCP server, and whether its one-shot isolation holds | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` is in `src/runtimes/claude-code/index.ts`; it has no `askIsolation` | Only `mcpAddArgv` and `askIsolation` |
 
 ## Capabilities
 
@@ -45,7 +45,7 @@ SPEC.md's hard requirements are that a runtime can probe, launch a session, run 
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
 
-A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version. The Settings page offers such a runtime for the blind pick only (`runsSessions` in `src/runtimes/catalog.ts`).
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares no capability, and its session members throw. The Settings page offers such a runtime for the blind pick only (`runsSessions` in `src/runtimes/catalog.ts`).
 
 `src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
@@ -55,7 +55,7 @@ The compiler reports a kind missing from these maps:
 
 - `RUNTIMES` and `INHERITED_ENV_BY_KIND` in `src/runtimes/index.ts`: the kind's constructor, and the variable-name prefixes a session must not inherit.
 - `RUNTIME_CATALOGS` and `RUNTIME_CAPABILITY_SETS` in `src/runtimes/catalog.ts`: its models and effort levels, and its capabilities.
-- `CREDENTIALS_BY_KIND` in `src/runtimes/credentials.ts`: its credential files.
+- `CREDENTIALS_BY_KIND` and `ENV_CREDENTIALS_BY_KIND` in `src/runtimes/credentials.ts`: its credential files under the home folder, and those in a folder that a variable names, such as `$CODEX_HOME/auth.json`.
 
 Change these by hand too:
 
@@ -63,14 +63,14 @@ Change these by hand too:
 - `KnownRuntime` in `src/runtimes/index.ts`: add the kind's runtime type to the union.
 - `runtimeEntry`, `RuntimeEntry` and `runtimeEntries` in `src/config.ts`: the kind's settings in the config file, their resolved type and their defaults.
 - `CREDENTIAL_SEGMENT` in `src/plugin/hooks.ts`: the guard's own credential pattern. Add the kind's credential files.
-- `PASSED_ENV` in `src/platform/index.ts`: only for a CLI whose config folder a variable names, as `CLAUDE_CONFIG_DIR` does for Claude Code.
+- `PASSED_ENV` in `src/platform/index.ts`: only for a CLI whose config folder a variable names, as `CLAUDE_CONFIG_DIR` does for Claude Code and `CODEX_HOME` for Codex. Add the variable to `PASSED_ON` in `src/install.ts` too, so the scheduled jobs get it, and name the credential files in that folder in `ENV_CREDENTIALS_BY_KIND`.
 - The `runtimes` help in `src/web/shared-settings-help.ts`: it names the kinds and their settings.
 
 No compile error catches a missing entry in `CREDENTIAL_SEGMENT`. Check it yourself and name it in the PR.
 
 Every file under `src/runtimes/` is already on the `KLYRO_EXTRAS` list in `src/pipeline/sensitive-paths.ts`, so the clerk asks the owner before it merges a new runtime.
 
-Each constructor in `RUNTIMES` takes its own kind's settings. The entry in the config file holds every kind's settings as optional keys, so `parseConfig` refuses a key another kind owns.
+Each constructor in `RUNTIMES` takes its own kind's settings, as `RuntimeEntry` types them. The entry in the config file holds every kind's settings as optional keys, so `parseConfig` refuses a key another kind owns.
 
 ## Not behind the interface yet
 
@@ -105,6 +105,7 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
+- `test/codex-contract.test.ts`: Codex, a kind that answers one-shot asks only. It runs `ONE_SHOT_CASES` and the `ask` case.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
 Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
@@ -125,6 +126,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time; a sandbox without deny rules throws. |
 | `credential files` | Every session's deny list holds each file in `credentialPaths`. |
 | `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |
+| `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
 | `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
 | `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
 

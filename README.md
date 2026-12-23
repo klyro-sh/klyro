@@ -83,15 +83,15 @@ flowchart LR
 
 ## Providers
 
-Klyro works through three providers. GitHub is the only tracker and code host today. Claude Code runs every session; a local model can answer one-shot prompts.
+Klyro works through three providers. GitHub is the only tracker and code host today. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
 | Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-A role can run on its own runtime: set `sessions.<role>.runtime`. Codex, Gemini CLI and sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
@@ -333,6 +333,7 @@ Before you open a pull request:
 | [AGENTS.md](AGENTS.md) | The architecture, the code map, and the conventions for people and agents working on Klyro. |
 | [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
+| [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, what it can see, and how to go back. |
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |

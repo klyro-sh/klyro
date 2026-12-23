@@ -13,7 +13,8 @@ import { fetchLinkedChanges, fetchLinkedPulls, fetchPullFiles, readPull, squashM
 import { getLinked } from "../src/github/linked-cache.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { createTrackers } from "../src/tracker/registry.js";
-import { jobSpecs } from "../src/install.js";
+import { installJobs, jobSpecs } from "../src/install.js";
+import { credentialFiles } from "../src/sessions/credential-files.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -6249,6 +6250,16 @@ describe("install", () => {
       { name: "daily", program: ["/usr/local/bin/node", "/k/dist/bin.js", "daily"], intervalSeconds: 3600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
       { name: "autoupdate", program: ["/usr/local/bin/node", "/k/dist/bin.js", "update", "--scheduled"], intervalSeconds: 600, env: { PATH: "/opt/homebrew/bin:/usr/bin", KLYRO_STATE_DIR: "/s" } },
     ]);
+  });
+
+  it("gives the jobs CODEX_HOME, and records its sign-in file for every session", async () => {
+    const paths = await tempPaths();
+    const jobs: JobSpec[] = [];
+    const scheduler = { kind: "launchd", install: async (job: JobSpec) => void jobs.push(job) } as unknown as Scheduler;
+    await installJobs({ scheduler: () => scheduler, env: { PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" }, paths, node: "/n", bin: "/b" });
+    expect(jobs.length).toBeGreaterThan(0);
+    for (const job of jobs) expect(job.env).toEqual({ PATH: "/usr/bin", CODEX_HOME: "/klyro-test/codex" });
+    expect(credentialFiles(paths.stateDir)).toEqual(["/klyro-test/codex/auth.json"]);
   });
 
   it("installs and removes every job from the CLI", async () => {

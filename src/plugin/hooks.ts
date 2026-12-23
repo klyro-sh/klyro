@@ -1,10 +1,11 @@
 import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
-import { isAbsolute, join, relative, resolve } from "node:path";
+import { basename, isAbsolute, join, relative, resolve } from "node:path";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
+import { isProtectedPath } from "../sessions/protected-paths.js";
 import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
@@ -69,6 +70,8 @@ export interface GuardContext {
   readonly stateDir?: string;
   /** Klyro's config folder, which holds the GitHub App key. */
   readonly configDir?: string;
+  /** The credential files a variable named (src/sessions/credential-files.ts), by their given and real paths. */
+  readonly credentialFiles?: readonly string[];
   /** The session's own folder (a worker's worktree); a `.env` file outside it is refused. */
   readonly root?: string;
   /** The folder relative paths start from; the root when unset. */
@@ -347,7 +350,7 @@ const DOWNLOAD_REASON =
 
 /** Credential locations, by the path segment that names them anywhere in a path. */
 export const CREDENTIAL_SEGMENT =
-  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json)(?:\/|$)/;
+  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.codex\/auth\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json)(?:\/|$)/;
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
@@ -381,6 +384,7 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
     if (/^(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$)/.test(inState)) return CREDENTIAL_REASON;
   }
   if (context.configDir !== undefined && isAppKey(path, context)) return CREDENTIAL_REASON;
+  if (isCredentialFile(path, context)) return CREDENTIAL_REASON;
   const name = path.split("/").at(-1) ?? "";
   if (context.root !== undefined && ENV_FILE.test(name) && !/[*?$`]/.test(path)) {
     const full = resolve(context.cwd ?? context.root, path);
@@ -405,6 +409,20 @@ function isAppKey(path: string, context: GuardContext): boolean {
   if (relative(configDir, full) === "github-app.pem") return true;
   try {
     return realpathSync.native(full) === join(realpathSync.native(configDir), "github-app.pem");
+  } catch {
+    return false;
+  }
+}
+
+/** Whether a path names one of `credentialFiles`: as written, from the session's current folder, or, under the file's own name, by its real path. */
+function isCredentialFile(path: string, context: GuardContext): boolean {
+  const files = context.credentialFiles ?? [];
+  if (files.length === 0) return false;
+  const full = resolve(context.cwd ?? context.root ?? "/", path);
+  if (isProtectedPath(full, files)) return true;
+  if (!files.some((file) => basename(file).toLowerCase() === basename(full).toLowerCase())) return false;
+  try {
+    return isProtectedPath(realpathSync.native(full), files);
   } catch {
     return false;
   }

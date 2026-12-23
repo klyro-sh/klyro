@@ -63,3 +63,15 @@ export function ownerKeyFile(stateDir: string): string {
 export function configFileIn(configDir: string): string {
   return join(configDir, "config.json");
 }
+
+/**
+ * The runtimes' credential files whose folder a variable names, such as
+ * `$CODEX_HOME/auth.json`. Sessions do not get these variables, and a command
+ * a session runs could set them, so every check reads the paths from a file in
+ * `<state>/sessions/`, which each session's deny rules cover. `klyro install`
+ * and each session start add to it what their own environment names, and
+ * nothing is taken off: an old folder may still hold a sign-in.
+ */
+export function credentialFilesFile(stateDir: string): string {
+  return join(stateDir, "sessions", "credential-files.json");
+}

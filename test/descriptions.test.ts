@@ -19,7 +19,7 @@ import { runtimeDisplayNames } from "./runtime-names.js";
 const TAGLINE = "An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.";
 const INTRO = `Klyro is ${TAGLINE.replace(/^An/, "an")} Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request.`;
 const DESCRIPTION = `${TAGLINE} It takes tickets from a brief to a merged change.`;
-const PLANNED = "Codex, Gemini CLI and sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
+const PLANNED = "Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
 const readme = read("README.md");
@@ -53,7 +53,7 @@ const oldNameProblems = (text: string) => (/software\s+factory/i.test(text) ? ["
 
 /** Each provider's row in the README's table: its first cell and the links it holds. */
 const ROWS: Readonly<Record<string, readonly string[]>> = {
-  "AI runtime": ["docs/runtimes/claude-code.md", "docs/runtimes/local-pi.md", "docs/runtimes.md"],
+  "AI runtime": ["docs/runtimes/claude-code.md", "docs/runtimes/codex.md", "docs/runtimes/local-pi.md", "docs/runtimes.md"],
   Tracker: ["docs/providers.md"],
   "Code host": ["docs/providers.md"],
 };
@@ -148,6 +148,7 @@ describe('the README\'s "Providers"', () => {
     ["rows", "| Tracker |", "| Tracker | x |\n| Other |"],
     ["AI runtime: docs/runtimes/claude-code.md", "| [Claude Code](docs/runtimes/claude-code.md),", "| Claude Code,"],
     ["AI runtime: docs/runtimes/local-pi.md", "[Local Pi](docs/runtimes/local-pi.md) for", "Local Pi for"],
+    ["AI runtime: docs/runtimes/codex.md", "[Codex CLI](docs/runtimes/codex.md) for", "Codex CLI for"],
     ["AI runtime: docs/runtimes.md", "| [docs/runtimes.md](docs/runtimes.md) |\n| Tracker", "| docs/runtimes.md |\n| Tracker"],
     ["Tracker: docs/providers.md", "| GitHub Issues | [docs/providers.md](docs/providers.md) |", "| GitHub Issues | docs/providers.md |"],
     ["Code host: docs/providers.md", "| GitHub | [docs/providers.md](docs/providers.md) |", "| GitHub | docs/providers.md |"],
@@ -169,9 +170,9 @@ describe('the README\'s "Providers"', () => {
   });
 
   it("fails on a runtime it does not name, or names only as planned", () => {
-    expect(unnamedRuntimes(readme, [...DISPLAY_NAMES, "Made Up", "Codex"])).toEqual(["Made Up", "Codex"]);
+    expect(unnamedRuntimes(readme, [...DISPLAY_NAMES, "Made Up", "Gemini CLI"])).toEqual(["Made Up", "Gemini CLI"]);
     expect(unnamedRuntimes(change(readme, "Claude Code", "It"), DISPLAY_NAMES)).toContain("Claude Code");
-    expect(plannedButShipped([...DISPLAY_NAMES, "Codex"])).toEqual(["Codex"]);
+    expect(plannedButShipped([...DISPLAY_NAMES, "Gemini CLI"])).toEqual(["Gemini CLI"]);
   });
 });
 

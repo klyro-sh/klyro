@@ -19,6 +19,7 @@ import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/st
 import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
+import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -43,6 +44,48 @@ async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
 }
 
 describe("runDoctor", () => {
+  it.each(["ready", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
+    const calls: string[] = [];
+    const fallback = fakeRunner(allToolsWork).run;
+    const d = await deps({ env: { GITHUB_TOKEN: "test-token", ...(mode.endsWith("home") ? { CODEX_HOME: mode === "relative home" ? "codex" : "/klyro-test/codex" } : {}) }, run: async (program, args, options) => {
+      if (program !== "cx-cli" && program !== "unused-cli") return fallback(program, args, options);
+      calls.push(program + " " + args[0]);
+      const ok = (stdout: string) => ({ code: 0, stdout, stderr: "" });
+      if (args[0] === "--version") return ok("codex-cli 0.177.4");
+      if (args[0] === "login") return ok(mode === "signed-out" ? "Not logged in" : "Logged in using ChatGPT");
+      return mode === "not isolated" ? { code: 1, stdout: "", stderr: "" } : ok("KLYRO_READ_ONLY_OK");
+    } });
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({
+      runtimes: { cx: { kind: "codex", command: "cx-cli" }, unused: { kind: "codex", command: "unused-cli" } },
+      inbox: { blindPickRuntime: "cx" },
+    }));
+    if (mode === "recorded home") await recordCredentialFiles(d.paths.stateDir, d.env);
+    const checks = await runDoctor(d);
+    const check = checks.find(row => row.name === "runtime cx");
+    expect(check?.status).toBe(mode === "ready" || mode === "recorded home" ? "ok" : mode === "other home" ? "warn" : "fail");
+    const fix = mode === "other home" ? /Run `klyro install` in this shell/ : mode === "relative home" ? /CODEX_HOME is a relative path.*Set it to a plain absolute path, or unset it, then run `klyro install`/ : undefined;
+    if (fix !== undefined) expect(check?.detail).toMatch(fix);
+    else expect(check?.detail).not.toContain("CODEX_HOME");
+    expect(calls).toEqual(["cx-cli --version", "cx-cli login", ...(mode === "signed-out" || mode === "relative home" ? [] : ["cx-cli sandbox"])]);
+  });
+  it("names a role its runtime cannot run in the runtime's own row, and leaves the sandbox row to the sandbox", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    const rows = async (enabled: boolean) => {
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { triage: { runtime: "cx" }, sandbox: { enabled } } }));
+      const checks = await runDoctor(d);
+      return (name: string) => checks.find((r) => r.name === name);
+    };
+    const on = await rows(true);
+    expect(on("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook") });
+    expect(on("runtime claude-code")?.status).toBe("ok");
+    expect(on("sandbox")?.status).toBe("ok");
+    const off = await rows(false);
+    expect(off("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
+    expect(off("sandbox")).toMatchObject({ status: "warn", detail: expect.stringContaining("off (sessions.sandbox.enabled)") });
+  });
+
   it("passes every check on a healthy setup", async () => {
     const d = await deps();
     const home = dirname(d.paths.configDir);

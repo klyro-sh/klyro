@@ -10,3 +10,5 @@ export { type AnchorRect, Menu, type MenuItem, type MenuProps, type Placement, p
 export { type TabItem, Tabs, type TabsProps } from "./tabs";
 export { ToastHost, type ToastTone, useToast } from "./toast";
 export { ListField, type ListFieldProps } from "./list-field";
+export { ListDetail, type ListDetailProps, ListRow, type ListRowProps, SidePanel, type SidePanelProps } from "./list-detail";
+export { type Chosen, useChosen } from "./use-chosen";

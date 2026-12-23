@@ -37,6 +37,8 @@ import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
 import { hasRollbackSection } from "../src/quality/pr-body.js";
 import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quality/proof.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
+import { credentialFilesFile } from "../src/paths.js";
+import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { parseScenarioFile, renderScenarioBlock, scenarioDigest, settleScenario } from "../src/quality/scenario.js";
 import { qualityGateGaps } from "../src/pipeline/clerk.js";
 import { type CachedPull, LINKED_CACHE_MS, putLinked } from "../src/github/linked-cache.js";
@@ -957,7 +959,7 @@ describe("hasRollbackSection", () => {
 });
 
 describe("klyro check report", () => {
-  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string } = {}) {
+  async function world(options: { localHead?: string; issue?: string; dirty?: string; hidden?: string; proof?: ProofGit; body?: string; home?: string; env?: Record<string, string> } = {}) {
     const gh = new FakeGitHub();
     // Never the owner's own home: the protected-path checks read it.
     const home = options.home ?? (await tempDir());
@@ -993,7 +995,7 @@ describe("klyro check report", () => {
       output = "";
       failed = false;
       const program = buildProgram({
-        env: { GITHUB_TOKEN: "t", KLYRO_REF: "o/r#2" },
+        env: { GITHUB_TOKEN: "t", KLYRO_REF: "o/r#2", ...options.env },
         paths,
         run,
         out: (text) => {
@@ -1198,6 +1200,24 @@ describe("klyro check report", () => {
       ];
       for (const path of secrets) expect(await refusal(w, "security", await plant(path))).toMatch(PROTECTED);
       for (const kind of ["scenario", "proof", "review"]) expect(await refusal(w, kind, join(stateDir, "passkey.json"))).toMatch(PROTECTED);
+    });
+
+    it("refuses a recorded credential file by both its names, whatever the caller's variable says", async () => {
+      const real = join(await tempDir(), "codex");
+      const auth = await plant(join(real, "auth.json"));
+      const link = join(await tempDir(), "link");
+      await symlink(real, link, "dir");
+      for (const env of [undefined, { CODEX_HOME: "" }, { CODEX_HOME: "/klyro-test/other" }]) {
+        const w = await world(env === undefined ? {} : { env });
+        await recordCredentialFiles(w.paths.stateDir, { CODEX_HOME: link });
+        for (const path of [auth, join(link, "auth.json")]) expect(await refusal(w, "security", path)).toMatch(PROTECTED);
+      }
+    });
+
+    it("refuses every file while the record of credential files is damaged", async () => {
+      const w = await world();
+      await plant(credentialFilesFile(w.paths.stateDir));
+      expect(await refusal(w, "security", await w.file([]))).toMatch(/credential-files\.json is not a list of credential files; delete it/);
     });
 
     it("refuses a symlink to a secret, and a credential folder reached through its real path", async () => {

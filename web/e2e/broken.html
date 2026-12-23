@@ -19,6 +19,38 @@
       <button id="overlap-b" type="button">Second</button>
       <p id="grey">Grey text on a grey background</p>
       <div id="scroller"><div id="scroller-content">scrolls inside its own box</div></div>
+      <!-- list-detail: items already open, beside a list that never hides, with a Back that takes no focus and a panel deaf to Escape. -->
+      <section class="design-component">
+        <h3>ListDetail</h3>
+        <figure class="design-demo">
+          <figcaption>nothing chosen</figcaption>
+          <div class="k-list-detail k-list-detail-open">
+            <section class="k-list-detail-list" aria-label="List (nothing chosen)">
+              <button class="k-row" type="button" aria-pressed="false">One</button>
+              <button class="k-row" type="button" aria-pressed="true">Two</button>
+              <button class="k-row" type="button" aria-pressed="false">Three</button>
+            </section>
+            <div class="k-list-detail-item">
+              <button class="k-list-detail-back" type="button">Back</button>
+              <p>The item</p>
+            </div>
+          </div>
+        </figure>
+        <figure class="design-demo">
+          <figcaption>panel closed</figcaption>
+          <div class="k-list-detail k-list-detail-open">
+            <section class="k-list-detail-list" aria-label="List (panel closed)">
+              <button class="k-row" type="button" aria-pressed="false">One</button>
+              <button class="k-row" type="button" aria-pressed="true">Two</button>
+              <button class="k-row" type="button" aria-pressed="false">Three</button>
+            </section>
+            <div class="k-list-detail-item">
+              <button class="k-list-detail-back" type="button">Back</button>
+              <aside aria-label="The panel"><button class="k-side-panel-close" type="button">Close</button></aside>
+            </div>
+          </div>
+        </figure>
+      </section>
     </main>
   </body>
 </html>

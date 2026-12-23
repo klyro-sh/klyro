@@ -293,3 +293,53 @@ export function healthLinkUnderline(): Problem[] {
   const line = getComputedStyle(link).textDecorationLine;
   return line.includes("underline") ? [] : [{ selector: 'a[href="/system?tab=health"]', detail: `text-decoration-line is ${line}` }];
 }
+
+/** What a ListDetail demo on /design shows now, as `list-detail` reads it. */
+export interface ListDetailState {
+  readonly listShown: boolean;
+  readonly listWidth: number;
+  /** An item is open: its Back is on the page, shown or not. */
+  readonly open: boolean;
+  /** The open item is on screen, right of the list and level with it. */
+  readonly beside: boolean;
+  readonly backShown: boolean;
+  readonly closeShown: boolean;
+  /** Where the focus is: "Back", "Close", "row 2", "body", or the tag of another element. */
+  readonly focus: string;
+  /** The address's design-item, or null. */
+  readonly chosen: string | null;
+}
+
+/** `list-detail`: reads the ListDetail demo whose caption is `caption`, or null when the page has none. */
+export function listDetailState(caption: string): ListDetailState | null {
+  const section = [...document.querySelectorAll(".design-component")].find((s) => s.querySelector("h3")?.textContent === "ListDetail");
+  const figure = [...(section?.querySelectorAll(".design-demo") ?? [])].find((f) => f.querySelector("figcaption")?.textContent === caption);
+  const demo = figure?.querySelector(".k-list-detail");
+  const list = demo?.querySelector(".k-list-detail-list");
+  if (!demo || !list) return null;
+  const shown = (el: Element | null): boolean => {
+    const r = el?.getBoundingClientRect();
+    return r !== undefined && r.width > 0 && r.height > 0;
+  };
+  const item = demo.querySelector(".k-list-detail-item");
+  const back = demo.querySelector(".k-list-detail-back");
+  const close = demo.querySelector(".k-side-panel-close");
+  const l = list.getBoundingClientRect();
+  const i = item?.getBoundingClientRect();
+  const active = document.activeElement;
+  const row = active === null ? -1 : [...list.querySelectorAll(".k-row")].indexOf(active);
+  let focus = active?.tagName.toLowerCase() ?? "body";
+  if (row >= 0) focus = `row ${row + 1}`;
+  else if (active !== null && active === back) focus = "Back";
+  else if (active !== null && active === close) focus = "Close";
+  return {
+    listShown: shown(list),
+    listWidth: l.width,
+    open: back !== null,
+    beside: back !== null && item !== null && shown(item) && i !== undefined && i.left >= l.right - 1 && i.top < l.bottom && i.bottom > l.top,
+    backShown: shown(back),
+    closeShown: shown(close),
+    focus,
+    chosen: new URLSearchParams(location.search).get("design-item"),
+  };
+}
