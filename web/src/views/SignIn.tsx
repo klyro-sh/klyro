@@ -62,6 +62,8 @@ export function wording(purpose: Purpose, remote: boolean, passkey: boolean, sto
   return { card: "Register this device", errorTitle, status };
 }
 
+type Ended = (came: Stopped | undefined, stored: boolean) => void;
+
 /** One attempt at a time, and what came of the last one. */
 function useAttempt() {
   const { begin, finish } = useIdentity();
@@ -69,8 +71,8 @@ function useAttempt() {
   const [error, setError] = useState<string>();
   const [stopped, setStopped] = useState<Stopped>();
 
-  /** `run` answers a session token; `ended` hears how far a registration came, before the page is read again. */
-  const attempt = async (run: (reach: (now: Stopped) => void) => Promise<string | undefined>, why: (e: unknown) => string, ended: (came: Stopped | undefined) => void) => {
+  /** `run` answers a session token; `ended` hears how far a registration came and whether it signed in, before the page is read again. */
+  const attempt = async (run: (reach: (now: Stopped) => void) => Promise<string | undefined>, why: (e: unknown) => string, ended: Ended) => {
     if (!begin()) return;
     setBusy(true);
     setError(undefined);
@@ -91,7 +93,7 @@ function useAttempt() {
       setError(why(e));
     }
     if (!stored) setStopped(came);
-    ended(came);
+    ended(came, stored);
     const read = finish(stored);
     // A stored token opens the page with this read; after a failure the owner may try again at once.
     if (stored) await read;
@@ -139,11 +141,11 @@ function PasskeyForm({ own, remote, first, tries, codeOpen, openCode, onEnroll }
   const why = (e: unknown) => reason(e, remote) + (remote && e instanceof PromptError ? " If this device has no passkey for this page yet, register this device." : "");
   const submit = (event: FormEvent) => {
     event.preventDefault();
-    void tries.attempt(first ? (reach) => register(remote, typed, reach) : signIn, why, (came) => {
+    void tries.attempt(first ? (reach) => register(remote, typed, reach) : signIn, why, (came, stored) => {
       if (came === undefined) return;
       setCode("");
       // The next sign-in may need a code.
-      openCode("server");
+      if (!stored) openCode("server");
     });
   };
 
@@ -185,7 +187,7 @@ function PasskeyForm({ own, remote, first, tries, codeOpen, openCode, onEnroll }
 }
 
 /** Registers this device on the Tailscale page. Its code is one of `klyro remote enroll`, and goes nowhere else. */
-function EnrollForm({ own, tries, chosen, onUse, onEnd, onBack }: { own: Code; tries: Attempt; chosen: boolean; onUse: () => void; onEnd: (came: Stopped | undefined) => void; onBack: (() => void) | undefined }) {
+function EnrollForm({ own, tries, chosen, onUse, onEnd, onBack }: { own: Code; tries: Attempt; chosen: boolean; onUse: () => void; onEnd: Ended; onBack: (() => void) | undefined }) {
   const [code, setCode] = own;
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -193,9 +195,9 @@ function EnrollForm({ own, tries, chosen, onUse, onEnd, onBack }: { own: Code; t
     void tries.attempt(
       (reach) => register(true, code.trim(), reach),
       (e) => (alreadyHeld(e) ? "This device already has a passkey for this page." : reason(e, true)),
-      (came) => {
+      (came, stored) => {
         if (came !== undefined) setCode("");
-        onEnd(came);
+        onEnd(came, stored);
       },
     );
   };
@@ -239,7 +241,6 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
   const identityCode = useState("");
   const enrollCode = useState("");
   const [codeOpen, setCodeOpen] = useState<CodeOpen>();
-  const openCode = (by: "owner" | "server") => setCodeOpen((open) => open ?? by);
   /** The owner uses the enrollment form: it stays, also when another device registers meanwhile. */
   const [enrolling, setEnrolling] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -257,10 +258,10 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
     // The button that was pressed is gone; the enrollment form's field takes the focus itself.
     heading.current?.focus();
   };
-  const enrolled = (came: Stopped | undefined) => {
+  const enrolled: Ended = (came, stored) => {
     if (came === "registered") setEnrolling(false);
     // The next sign-in may need a code. After a prompt that gave nothing there is none to sign in with on this device.
-    if (came !== undefined && came !== "prompt") openCode("server");
+    if (!stored && came !== undefined && came !== "prompt") setCodeOpen("server");
   };
 
   return (
@@ -289,7 +290,7 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
                 first={purpose === "first"}
                 tries={tries}
                 codeOpen={codeOpen}
-                openCode={openCode}
+                openCode={setCodeOpen}
                 onEnroll={() => {
                   setEnrolling(true);
                   tries.clear();

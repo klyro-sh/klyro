@@ -346,6 +346,28 @@ describe("registering this device", () => {
     expect(statusText()).not.toContain("no passkey");
   });
 
+  it("keeps the focus on the heading when the owner goes back after an attempt, with the code field open", async () => {
+    passkey.create.mockRejectedValue(new DOMException("The authenticator was previously registered.", "InvalidStateError"));
+    await signedOut();
+    await press(button("Enter a code"));
+    await press(button("Register this device"));
+    type(enrollField(), ENROLL_CODE);
+    await press(button("Register a passkey"));
+    await press(button("Back to sign in"));
+    expect(codeField()).not.toBeNull();
+    expect(document.activeElement).toBe(screen.getByRole("heading", HEADING));
+  });
+
+  it("opens no sign-in code field after a registration whose session is refused", async () => {
+    await enrolling();
+    routes["GET /api/identity"] = { signIn: true, passkey: true, signedIn: false, recovery: "" };
+    await press(button("Register a passkey"));
+    expect(sent("/api/passkey/register")).toHaveLength(1);
+    expect(alertText()).toContain("The sign-in did not hold. Try again.");
+    expect(button("Sign in with your passkey")).toBeTruthy();
+    expect(codeField()).toBeNull();
+  });
+
   it("points a device that already has a passkey to signing in, and asks for no new enrollment code", async () => {
     passkey.create.mockRejectedValue(new DOMException("The authenticator was previously registered.", "InvalidStateError"));
     await enrolling();
