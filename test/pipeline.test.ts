@@ -1583,6 +1583,14 @@ describe("clerk", () => {
         Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY" });
         return () => Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN" });
       }],
+      ["a conflict seen together with a pending check", {}, (w) => {
+        Object.assign(w.pull, { mergeable: "CONFLICTING", mergeStateStatus: "DIRTY", checks: "PENDING" });
+        return () => Object.assign(w.pull, { mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", checks: "SUCCESS" });
+      }],
+      ["a blocked merge state that only a missing gate stood next to", {}, (w) => {
+        Object.assign(w.pull, { mergeStateStatus: "BLOCKED", gate: "none" });
+        return () => Object.assign(w.pull, { mergeStateStatus: "CLEAN", gate: "pass" });
+      }],
       ["a second closed ticket", {}, (w) => {
         w.pull.closes = ["o/r#2", "o/r#3"];
         return () => (w.pull.closes = ["o/r#2"]);
@@ -1653,6 +1661,23 @@ describe("clerk", () => {
       pending.clock.advance(SETTLE_MS);
       await pending.clerk().run();
       expect(pending.gh.merges).toEqual(MERGED);
+    });
+
+    it("keeps GitHub's times after a pending check, a missing approval or a missing gate, even while GitHub calls the PR blocked", async () => {
+      const holds: Array<[Partial<FakePull>, Partial<FakePull>]> = [
+        [{ checks: "PENDING", mergeStateStatus: "BLOCKED" }, { checks: "SUCCESS", mergeStateStatus: "CLEAN" }],
+        [{ reviewDecision: "REVIEW_REQUIRED", mergeStateStatus: "BLOCKED" }, { reviewDecision: "APPROVED", mergeStateStatus: "CLEAN" }],
+        [{ gate: "none" }, { gate: "pass" }],
+      ];
+      for (const [hold, release] of holds) {
+        const w = await setup(60 * 60_000);
+        Object.assign(w.pull, hold);
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+        Object.assign(w.pull, release);
+        await w.clerk().run();
+        expect(w.gh.merges, JSON.stringify(hold)).toEqual(MERGED);
+      }
     });
 
     it("waits when a new head read as unknown and the branch went back to the old one", async () => {
