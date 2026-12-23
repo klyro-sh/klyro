@@ -14,7 +14,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, surviveReset, withdraw } from "./server.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
@@ -282,7 +282,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
   return {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getShipped: async () => deps.views.shipped(),
-    getShippedDetails: async ({ query }) => deps.views.shippedDetails(query.get("pr")),
+    getShippedDetails: async ({ query }) => shippedDetails(deps.views, query),
     getSettings: async () => deps.views.settings(),
     getSettingsHelp: async () => SETTINGS_HELP,
     getUpdates: async () => {

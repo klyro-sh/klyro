@@ -6,6 +6,7 @@ import { EventBus, type NewEvent } from "../src/events/bus.js";
 import type { GitHubClient } from "../src/github/codehost.js";
 import { type ShippedGitHub, ShippedReader } from "../src/github/shipped-details.js";
 import { formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type ChangeRef, type TicketRef } from "../src/refs.js";
+import { InvalidRequest } from "../src/refusal.js";
 import { createReadCache } from "../src/tracker/registry.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { shippedDetailsSchema } from "../src/web/schemas.js";
@@ -445,7 +446,12 @@ async function world(read: (pr: ChangeRef, ticket: TicketRef | undefined) => Pro
   return { views, registry, reads, event, question, clock, setUnreadable: (track: string) => (unreadable = track), failStore: () => (storeFails = true) };
 }
 
-const status = (code: number) => expect.objectContaining({ status: code });
+/** The details of a PR that a registered track merged. */
+async function detailsOf(w: Awaited<ReturnType<typeof world>>, pr: string) {
+  const details = await w.views.shippedDetails(pr);
+  if (details === undefined) throw new Error(`${pr} has no details`);
+  return details;
+}
 
 describe("WebViews.shippedDetails", () => {
   it("answers every field, from the event and never from the request", async () => {
@@ -456,7 +462,7 @@ describe("WebViews.shippedDetails", () => {
     const approvedAt = await w.question("merge-1", { answer: "merge", acted: true });
     const mergedAt = await w.event({ type: "merged", ticket: "o/r#2", pr: "o/r#10" });
     await w.event({ type: "claimed", ticket: "o/r#2" });
-    const answer = await w.views.shippedDetails("O/R#10");
+    const answer = await detailsOf(w, "O/R#10");
     expect(shippedDetailsSchema.parse(answer)).toEqual({
       pr: "o/r#10",
       track: "o/r#1",
@@ -479,7 +485,7 @@ describe("WebViews.shippedDetails", () => {
     await w.event({ type: "merged", ticket: "o/r#2", pr: "o/r#10" });
     await w.event({ type: "merged", pr: "o/r#11" });
     expect(await w.views.shippedDetails("o/r#10")).not.toHaveProperty("builtMs");
-    const answer = await w.views.shippedDetails("o/r#11");
+    const answer = await detailsOf(w, "o/r#11");
     for (const field of ["ticket", "builtMs", "next"]) expect(answer).not.toHaveProperty(field);
     expect(answer.related?.[1]).toEqual({ kind: "ticket", label: "Ticket", missing: "no ticket recorded" });
     expect(w.reads.at(-1)).toEqual(["o/r#11", undefined]);
@@ -494,20 +500,20 @@ describe("WebViews.shippedDetails", () => {
     expect(await w.views.shippedDetails("o/r#10")).toMatchObject({ track: "o/r#50", ticket: "o/r#2" });
   });
 
-  it("answers 404 with no GitHub read for a PR no registered track merged", async () => {
+  it("answers nothing, with no GitHub read, for a PR no registered track merged", async () => {
     const w = await world();
     await w.event({ type: "pr-opened", ticket: "o/r#2", pr: "o/r#10" });
     await w.event({ type: "merged", ticket: "o/r#3", pr: "o/r#11" }, "o/r#50");
-    await expect(w.views.shippedDetails("o/r#10")).rejects.toEqual(status(404));
-    await expect(w.views.shippedDetails("x/private#11")).rejects.toEqual(status(404));
+    expect(await w.views.shippedDetails("o/r#10")).toBeUndefined();
+    expect(await w.views.shippedDetails("x/private#11")).toBeUndefined();
     await w.registry.remove(parseTicketRef("o/r#50"));
-    await expect(w.views.shippedDetails("o/r#11")).rejects.toEqual(status(404));
+    expect(await w.views.shippedDetails("o/r#11")).toBeUndefined();
     expect(w.reads).toEqual([]);
   });
 
-  it.each([null, "", "10", "o/r", "o/../r#1", "o/r#0"])("answers 400 for pr=%s", async (pr) => {
+  it.each([null, "", "10", "o/r", "o/../r#1", "o/r#0"])("refuses pr=%s", async (pr) => {
     const w = await world();
-    await expect(w.views.shippedDetails(pr)).rejects.toEqual(status(400));
+    await expect(w.views.shippedDetails(pr)).rejects.toThrow(InvalidRequest);
     expect(w.reads).toEqual([]);
   });
 
@@ -516,7 +522,7 @@ describe("WebViews.shippedDetails", () => {
       throw badGateway();
     });
     const mergedAt = await w.event({ type: "merged", ticket: "o/r#2", pr: "o/r#10" });
-    const answer = await w.views.shippedDetails("o/r#10");
+    const answer = await detailsOf(w, "o/r#10");
     expect(Object.keys(answer).sort()).toEqual(["mergedAt", "pr", "related", "ticket", "track"]);
     expect(answer.mergedAt).toBe(mergedAt);
     expect(JSON.stringify(answer)).not.toMatch(/502|Users|ghp_/);
@@ -533,7 +539,7 @@ describe("WebViews.shippedDetails", () => {
       const w = await world();
       await ask(w);
       await w.event({ type: "merged", ticket: "o/r#2", pr: "o/r#10" });
-      return (await w.views.shippedDetails("o/r#10")).owner;
+      return (await detailsOf(w, "o/r#10")).owner;
     };
     it("takes the newest question answered merge and acted on", async () => {
       let newest = "";

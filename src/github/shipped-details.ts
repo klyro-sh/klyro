@@ -113,6 +113,18 @@ const CHECKS = { SUCCESS: "success", FAILURE: "failure", ERROR: "failure", PENDI
 const gqlErrorSchema = z.object({ type: z.string().optional().catch(undefined), path: z.array(z.union([z.string(), z.number()])).optional().catch(undefined) }).catch({});
 type GqlError = z.infer<typeof gqlErrorSchema>;
 
+/** A ticket's issue as one request gave it; `complete` is false when a part could not be read, so it is not kept. */
+interface IssueRead {
+  readonly issue: KeptIssue;
+  readonly complete: boolean;
+}
+
+/** What one read gave: `whole` when every part was read, so it may be kept, else the `failure` that stopped it, if one did. */
+interface Got<T> {
+  readonly whole?: T | undefined;
+  readonly failure?: unknown;
+}
+
 /** Thrown inside a cache read so an answer with parts missing is not kept. */
 class IncompleteRead extends Error {}
 
@@ -195,8 +207,7 @@ async function readEntry(client: GitHubClient, pr: ChangeRef, expression: string
   }
 }
 
-/** The ticket's issue; `complete` is false when a part could not be read, so it is not kept. */
-function issueOf(data: Record<string, unknown>, errors: readonly GqlError[], at: number): { issue: KeptIssue; complete: boolean } {
+function issueOf(data: Record<string, unknown>, errors: readonly GqlError[], at: number): IssueRead {
   const own = errors.filter((e) => e.path?.[0] !== "pull");
   const raw = inRepository(data, "ticket", "issue");
   if (raw === undefined) {
@@ -210,6 +221,13 @@ function issueOf(data: Record<string, unknown>, errors: readonly GqlError[], at:
     issue: { at, ...(title.success ? { title: shown(title.data) } : {}), ...(next !== undefined ? { next } : {}) },
     complete: own.length === 0 && title.success && next !== undefined,
   };
+}
+
+/** The issue just read, else the kept one; the kept title still stands in for one this read lost. */
+function withKeptTitle(read: IssueRead | undefined, kept: KeptIssue | undefined): KeptIssue | undefined {
+  if (read === undefined) return kept;
+  const lost = !read.complete && read.issue.title === undefined && kept?.title !== undefined;
+  return lost ? { ...read.issue, title: kept.title } : read.issue;
 }
 
 /** The open issues in `blocking`, and how many GitHub counts beyond those it returned; undefined for an unexpected shape. */
@@ -252,47 +270,14 @@ export class ShippedReader {
     /** The ticket whose issue this read asks for: none while the kept one is current. */
     const due = keptIssue !== undefined && this.current(keptIssue) ? undefined : ticket;
 
-    // What the requests gave, also when the cache read around them fails.
-    let pull: PullParts | undefined = kept;
-    let issue = keptIssue;
-    let issueComplete = false;
-    let limited = false;
-    const takeIssue = (data: Record<string, unknown>, errors: readonly GqlError[]) => {
-      const read = issueOf(data, errors, this.deps.clock.now());
-      issueComplete = read.complete;
-      // The kept title still stands in for one this read lost.
-      issue = !read.complete && read.issue.title === undefined && keptIssue?.title !== undefined ? { ...read.issue, title: keptIssue.title } : read.issue;
-      return read.issue;
-    };
-
-    if (kept === undefined) {
-      const run = async (): Promise<KeptPull> => {
-        const client = await this.deps.client();
-        const { data, errors } = await ask(client, due === undefined ? PULL_QUERY : PULL_AND_ISSUE_QUERY, { ...githubParts(pr), ...(due === undefined ? {} : issueVariables(due)) });
-        if (due !== undefined) takeIssue(data, errors);
-        const { parts, entryAt, complete } = pullOf(data, errors);
-        pull = parts;
-        if (entryAt !== undefined) pull = { ...parts, entry: await readEntry(client, pr, entryAt) };
-        const whole = keptPullSchema.safeParse(pull);
-        if (!complete || !whole.success) throw new IncompleteRead();
-        return whole.data;
-      };
-      const read = await this.search(pullKey, keptPullSchema, run);
-      limited = read.limited;
-      if (read.value !== undefined) pull = read.value;
-      // Kept under its own key, since it changes and the pull request does not.
-      if (issueKey !== undefined && issueComplete && !limited && issue !== undefined) await this.deps.cache.put(issueKey, issue);
-    } else if (due !== undefined && issueKey !== undefined) {
-      const run = async (): Promise<KeptIssue> => {
-        const { data, errors } = await ask(await this.deps.client(), ISSUE_QUERY, issueVariables(due));
-        const taken = takeIssue(data, errors);
-        if (!issueComplete) throw new IncompleteRead();
-        return taken;
-      };
-      const read = await this.search(issueKey, keptIssueSchema, run);
-      limited = read.limited;
-      if (read.value !== undefined) issue = read.value;
-    }
+    const pullRead = kept === undefined ? await this.search(pullKey, keptPullSchema, () => this.readPull(pr, due)) : undefined;
+    const issueRead = kept !== undefined && due !== undefined && issueKey !== undefined ? await this.search(issueKey, keptIssueSchema, () => this.readIssue(due)) : undefined;
+    const limited = pullRead?.limited === true || issueRead?.limited === true;
+    const pull: PullParts | undefined = kept ?? pullRead?.value ?? pullRead?.got?.pull;
+    const taken = pullRead?.got?.issue;
+    // Kept under its own key, since it changes and the pull request does not.
+    if (issueKey !== undefined && taken?.complete === true && !limited) await this.deps.cache.put(issueKey, taken.issue);
+    const issue = issueRead?.value ?? withKeptTitle(taken ?? issueRead?.got?.issue, keptIssue);
 
     const title = issue?.title ?? pull?.title;
     // An entry that is there but could not be read is not told by a title: that would hide it.
@@ -313,13 +298,48 @@ export class ShippedReader {
     return schema.safeParse(await this.deps.cache.peek<unknown>(key)).data;
   }
 
-  /** One read through the cache. Never rejects: `value` is absent when nothing complete was read, and `limited` says GitHub is rate limited. */
-  private async search<T>(key: string, schema: z.ZodType<T>, run: () => Promise<T>): Promise<{ value?: T | undefined; limited: boolean }> {
+  /** The first request, for the pull request and the issue that is `due`, then the second for the changelog entry when there is one. */
+  private async readPull(pr: ChangeRef, due: TicketRef | undefined): Promise<Got<KeptPull> & { readonly pull: PullParts; readonly issue?: IssueRead }> {
+    const client = await this.deps.client();
+    const { data, errors } = await ask(client, due === undefined ? PULL_QUERY : PULL_AND_ISSUE_QUERY, { ...githubParts(pr), ...(due === undefined ? {} : issueVariables(due)) });
+    const issue = due === undefined ? {} : { issue: issueOf(data, errors, this.deps.clock.now()) };
+    const { parts, entryAt, complete } = pullOf(data, errors);
+    let pull = parts;
+    if (entryAt !== undefined) {
+      try {
+        pull = { ...parts, entry: await readEntry(client, pr, entryAt) };
+      } catch (failure) {
+        return { pull: parts, ...issue, failure };
+      }
+    }
+    return { pull, ...issue, whole: complete ? keptPullSchema.safeParse(pull).data : undefined };
+  }
+
+  /** The one request for a ticket's issue, when its pull request is kept. */
+  private async readIssue(ticket: TicketRef): Promise<Got<KeptIssue> & { readonly issue: IssueRead }> {
+    const { data, errors } = await ask(await this.deps.client(), ISSUE_QUERY, issueVariables(ticket));
+    const issue = issueOf(data, errors, this.deps.clock.now());
+    return { issue, whole: issue.complete ? issue.issue : undefined };
+  }
+
+  /**
+   * One read through the cache, which keeps only a `whole` value. Never
+   * rejects: `value` is what the cache holds now, `got` what the requests gave
+   * even when it was not whole, and `limited` says GitHub is rate limited.
+   */
+  private async search<T, G extends Got<T>>(key: string, schema: z.ZodType<T>, read: () => Promise<G>): Promise<{ value?: T | undefined; got?: G; limited: boolean }> {
+    const seen: { got?: G } = {};
     try {
-      const result = await this.deps.cache.search<unknown>(key, run);
-      return { value: schema.safeParse(result.value).data, limited: !result.fresh };
+      const result = await this.deps.cache.search<unknown>(key, async () => {
+        const got = await read();
+        seen.got = got;
+        // The cache keeps whatever is returned here, and pauses when it is thrown a rate limit.
+        if (got.whole === undefined) throw got.failure ?? new IncompleteRead();
+        return got.whole;
+      });
+      return { ...seen, value: schema.safeParse(result.value).data, limited: !result.fresh };
     } catch (error) {
-      return { limited: error instanceof RateLimitedError };
+      return { ...seen, limited: error instanceof RateLimitedError };
     }
   }
 

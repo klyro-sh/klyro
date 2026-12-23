@@ -1,3 +1,4 @@
+import { InvalidRequest } from "../refusal.js";
 import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
@@ -43,7 +44,6 @@ import {
   WEB_CONFIG_KEYS,
   type WebConfigKey,
 } from "./shared.js";
-import { HttpError } from "./api.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
 
@@ -300,13 +300,14 @@ export class WebViews {
   /**
    * The details of one merge. The event logs of the registered tracks decide
    * which PRs it answers for, before anything is read from GitHub, so a
-   * request cannot make the owner's token read any other PR.
+   * request cannot make the owner's token read any other PR. Undefined for a
+   * PR none of them merged.
    */
-  async shippedDetails(prText: string | null): Promise<ShippedDetails> {
+  async shippedDetails(prText: string | null): Promise<ShippedDetails | undefined> {
     const asked = changeOf(prText ?? undefined);
-    if (asked === undefined) throw new HttpError(400, "pr must name a pull request as owner/repo#number");
+    if (asked === undefined) throw new InvalidRequest("pr must name a pull request as owner/repo#number");
     const found = await this.mergeOf(asked);
-    if (found === undefined) throw new HttpError(404, "no registered track merged this pull request");
+    if (found === undefined) return undefined;
     const { track, event, pr, log } = found;
     const ticket = ticketOf(event.ticket);
     const claimed = ticket === undefined ? undefined : firstClaim(log, ticket, event);
