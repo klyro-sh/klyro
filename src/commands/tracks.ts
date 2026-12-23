@@ -14,6 +14,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { closeFixed } from "../tracks/close-fixed.js";
+import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
@@ -56,7 +57,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const ref = parseTicketRef(issue);
       const { view, added } = await (await service()).add(ref);
       print(added ? `Added ${formatTicketRef(ref)} as a track.` : `${formatTicketRef(ref)} was already a track.`);
-      print(formatTrack(view));
+      print(formatTrack(view, waitingCounts([view])));
     });
 
   track
@@ -89,15 +90,16 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const svc = await service();
       if (issue !== undefined) {
         const view = await svc.read(parseTicketRef(issue));
-        return print(options.json ? JSON.stringify(view, refsAsJson, 2) : formatTrack(view));
+        return print(options.json ? JSON.stringify(view, refsAsJson, 2) : formatTrack(view, waitingCounts([view])));
       }
       const all = await svc.readAll();
       if (options.json) {
         return print(JSON.stringify(all.map((r) => ({ ...r, error: r.error?.message })), refsAsJson, 2));
       }
       if (all.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
+      const counts = waitingCounts(all.flatMap((r) => (r.view ? [r.view] : [])));
       const blocks = all.map((r) =>
-        r.view ? formatTrack(r.view) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
+        r.view ? formatTrack(r.view, counts) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
       );
       print(blocks.join("\n\n"));
       if (all.some((r) => r.error)) io.fail();

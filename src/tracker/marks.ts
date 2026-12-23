@@ -40,8 +40,3 @@ export function isUrgent(ticket: Ticket): boolean {
   const { urgent } = marksFor(ticket.ref.provider);
   return ticket.labels.some((label) => label.toLowerCase() === urgent);
 }
-
-/** The tickets with the urgent ones first, each group in the order given. */
-export function urgentFirst(tickets: readonly Ticket[]): Ticket[] {
-  return [...tickets.filter(isUrgent), ...tickets.filter((ticket) => !isUrgent(ticket))];
-}
