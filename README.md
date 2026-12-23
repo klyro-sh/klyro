@@ -6,7 +6,7 @@
 </p>
 
 <p align="center">
-  <strong>An AI software factory on your own machine, run with Claude Code.</strong><br>
+  <strong>An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.</strong><br>
   Only the decisions that need you reach you.
 </p>
 
@@ -50,7 +50,7 @@ Klyro runs Claude Code sessions on your Mac or Linux box and takes tickets from 
 
 ## Why Klyro
 
-- **Your machine, your account.** Klyro runs where your code and your Claude Code sign-in already are. Nothing is hosted, and no other service calls it.
+- **Your machine, your account.** Klyro runs where your code and your AI's sign-in already are. Nothing is hosted, and no other service calls it.
 - **Your tracker is the board.** With GitHub Issues, the only tracker today, a track is a parent issue, its sub-issues are the tickets, and a ticket's status is one `klyro:*` label. There is no other tracker to keep in sync.
 - **Cheap to leave running.** Waiting and checking happen in plain code: the runner exits when nothing is startable, and a manager blocks on an event file instead of polling with model calls.
 - **You stay in charge.** No session ever merges, approves its own work or answers for you. Risky answers, such as a merge, are signed with your passkey (Touch ID on a Mac).
@@ -75,17 +75,25 @@ flowchart LR
 | `klyro` CLI | on demand | One binary for every command: tracks, tickets, sessions, the inbox, settings, install, update, doctor. |
 | Runner | scheduled, every 15 minutes (`runner.intervalMinutes`) | Claims the top startable ticket of each active track and starts its worker. With nothing startable it exits, no model call made. |
 | Clerk | scheduled, every 10 minutes | Follows each PR and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
-| Manager | Claude Code under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
-| Worker | Claude Code under tmux, one per ticket | Delivers the ticket as one PR in its own git worktree, inside a sandbox, and works through review findings. |
+| Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
+| Worker | An AI session under tmux, one per ticket | Delivers the ticket as one PR in its own git worktree, inside a sandbox, and works through review findings. |
 | Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Now, Shipped, Settings and Updates views, on `http://localhost:6767`. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
 | Claude Code plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
 ## Providers
 
-Klyro talks to two providers. The tracker is where tracks and tickets live. The code host is where branches, changes, checks and reviews live.
+Klyro works through three providers. Each has one implementation today, and only that one is supported.
 
-GitHub Issues is the only tracker and GitHub the only code host. They are the only implementations, and the only ones supported. [SPEC.md "Providers"](SPEC.md#providers) describes the boundary. [docs/providers.md](docs/providers.md) says how to add one. [docs/runtimes.md](docs/runtimes.md) says how to add an AI runtime, which runs the sessions.
+| Provider | What it does | Ships today | Add one |
+| --- | --- | --- | --- |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md) | [docs/runtimes.md](docs/runtimes.md) |
+| Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
+| Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
+
+A role can run on its own runtime: set `sessions.<role>.runtime`. Codex, Gemini CLI and local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+
+[SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
 ## Features
 
@@ -94,7 +102,7 @@ GitHub Issues is the only tracker and GitHub the only code host. They are the on
 - **Per-track switches.** Merge on green or ask first, require a passkey signature, require brief review, pause a track, set its ready floor: `klyro track set`, or the Settings page.
 - **Decisions, not chat.** Each decision brings its evidence, two or three concrete options and a recommendation. For important ones, a fresh model that never saw the recommendation picks too, and you see both picks.
 - **Away mode.** While you are away, sessions never ask in chat: everything waits in the inbox.
-- **Per-role tuning.** Set the model, effort, auto-compact threshold and Claude Code Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or `klyro role`.
+- **Per-role tuning.** Set the AI runtime, model, effort, auto-compact threshold and Claude Code Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or, for all but the runtime, `klyro role`.
 - **A janitor.** No more hundreds of gigabytes of abandoned worktrees and `node_modules`. Anything with unpushed work is kept and listed instead.
 - **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself. Type `/klyro:gripe <what went wrong>` in any session to report a problem yourself; the triage then starts within the hour.
 - **Snapshots and a weekly scorecard.** Throughput, time per stage, decisions, and fixes that did not hold.
@@ -105,7 +113,7 @@ GitHub Issues is the only tracker and GitHub the only code host. They are the on
 - macOS (launchd) or Linux (systemd user units)
 - Node 26 or newer
 - `git`, `tmux`, and the GitHub CLI (`gh`) signed in with `gh auth login`
-- Claude Code (`claude`) 2.1.314 or newer
+- [Claude Code](docs/runtimes/claude-code.md) (`claude`) 2.1.314 or newer, the AI runtime
 - `gitleaks`, for the quality gate's secret scan
 - Optional: Tailscale, to reach Klyro from your phone
 

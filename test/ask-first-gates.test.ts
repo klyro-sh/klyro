@@ -175,7 +175,7 @@ describe("klyro decision post under a gate at decide", () => {
     const w = await world();
     expect((await w.post(input({ evidence: [] }))).error).toMatch(/^the decision is not complete:\n- evidence: /);
     expect((await w.post(input({ track: "nope" }))).error).toBe("the decision is not complete:\n- track: must be owner/repo#number");
-    for (const prefix of ["accept-", "finding-", "stall-ready-"]) {
+    for (const prefix of ["accept-", "finding-"]) {
       expect((await w.post(input({ id: `${prefix}1` }))).error, prefix).toContain(`a session cannot post a decision whose id starts with "${prefix}"`);
     }
     expect(await w.files()).toEqual([]);

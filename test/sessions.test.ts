@@ -10,6 +10,8 @@ import { Workspaces } from "../src/sessions/git.js";
 import { writeHandoff } from "../src/sessions/handoff.js";
 import { sessionRuntimesFile } from "../src/session-runtimes.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
+import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
+import { activityFile } from "../src/sessions/activity.js";
 import { SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -170,16 +172,17 @@ async function service(config: Record<string, unknown> = {}, extra: Pick<Session
   const stateDir = await tempDir();
   const tmux = new FakeTmux();
   const workspaces = new FakeWorkspaces();
+  const clock = new FakeClock();
   const svc = new SessionService({
     tmux,
     workspaces,
     registry: new SessionRegistry(join(stateDir, "sessions.json")),
     config: parseConfig(config),
     stateDir,
-    clock: new FakeClock(),
+    clock,
     ...extra,
   });
-  return { svc, tmux, workspaces, stateDir };
+  return { svc, tmux, workspaces, stateDir, clock };
 }
 
 const ticket = parseTicketRef("Octo/App#12");
@@ -518,6 +521,20 @@ describe("SessionService", () => {
     await svc.startWorker(ticket);
     tmux.screens.set(W, "   Yes, I trust this folder and its repository\n");
     await expect(svc.startWorker(parseTicketRef("o/r#2"))).rejects.toThrow(/maxWorkingSessions/);
+  });
+
+  it("leaves a sleeping worker out of maxWorkingSessions", async () => {
+    const { svc, stateDir, clock } = await service({ maxWorkingSessions: 1 });
+    await svc.startWorker(ticket);
+    await mkdir(join(stateDir, "sessions", W), { recursive: true });
+    await writeFile(activityFile(stateDir, W), JSON.stringify({ event: "stop", at: new Date(clock.now()).toISOString() }));
+    const next = parseTicketRef("o/r#2");
+    // Its turn ended just now: an answer that comes at once still finds its slot.
+    await expect(svc.startWorker(next)).rejects.toThrow(/maxWorkingSessions/);
+    clock.advance(ASLEEP_AFTER_MS);
+    expect((await svc.list())[0]?.activity?.state).toBe("idle");
+    await svc.startWorker(next);
+    await expect(svc.startWorker(parseTicketRef("o/r#3"))).rejects.toThrow(/besides 1 asleep/);
   });
 
   it("gives issues whose readable names match their own session names", async () => {

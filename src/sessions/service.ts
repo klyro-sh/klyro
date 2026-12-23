@@ -32,6 +32,7 @@ import { handoffDir } from "./handoff.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { buildSecurityPolicy, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
+import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
 import type { Tmux, TmuxSession } from "./tmux.js";
 
 /** The one triage session's tmux name. */
@@ -56,9 +57,6 @@ const TRUST_POLL_EVERY_MS = 100;
 
 /** How long `list` and `capture` wait for the registry's lock to record `leftTrustAt`; past it they skip. */
 const LEFT_TRUST_WAIT_MS = 5_000;
-
-/** States in which a worker holds a working slot. */
-const LIVE: ReadonlySet<SessionState> = new Set(["running", "needs-trust", "needs-attention"]);
 
 export interface SessionView {
   readonly record: SessionRecord;
@@ -259,11 +257,11 @@ export class SessionService {
   private async startWorkerLocked(ref: TicketRef, options: StartOptions): Promise<SessionView> {
     const name = SessionService.nameFor("worker", ref);
     await this.refuseIfRunning(name);
-    const working = (await this.list()).filter((v) => v.record.role === "worker" && LIVE.has(v.state)).length;
     const limit = this.deps.config.maxWorkingSessions;
-    if (working >= limit) {
+    const { taken, asleep } = workerSlots(liveWorkers(await this.list()), limit, this.deps.clock.now());
+    if (taken >= limit) {
       throw new SessionError(
-        `${working} workers are running, the most maxWorkingSessions allows (${limit}); stop one or raise the limit`,
+        `${taken} workers are running, the most maxWorkingSessions allows (${limit})${asleepClause(asleep)}; stop one or raise the limit`,
       );
     }
     const runtime = this.runtimeOf(roleRuntime(this.deps.config, "worker", options.size));
@@ -382,7 +380,7 @@ export class SessionService {
     // A shell started before this run of the session died with the earlier run, so only this run's count.
     const since = Math.max(Date.parse(v.record.startedAt), now - BACKGROUND_SHELL_MAX_MS);
     const background =
-      activity.state === "idle" && path !== undefined && Number.isFinite(since)
+      (activity.state === "idle" || activity.state === "waiting-manager") && path !== undefined && Number.isFinite(since)
         ? await this.transcriptsFor(v.record.role)?.backgroundShells?.(path, since).catch(() => 0)
         : undefined;
     return { ...v, record: marked, state, activity: background !== undefined && background > 0 ? { ...activity, background } : activity };

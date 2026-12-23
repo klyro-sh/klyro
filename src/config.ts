@@ -1,5 +1,6 @@
 import { readFile } from "node:fs/promises";
 import { dirname } from "node:path";
+import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
@@ -100,7 +101,7 @@ export const configSchema = z.strictObject({
   /**
    * Globs of files, relative to a repo's top folder, whose change the clerk
    * always asks you about before it merges, in every repo. They add to the
-   * built-in list (src/pipeline/sensitive-paths.ts) and never remove from it.
+   * built-in list (src/pipeline/sensitive-paths.ts) and never remove from it; `gates.sensitiveExcept` does.
    */
   sensitivePaths: z
     .array(
@@ -120,7 +121,7 @@ export const configSchema = z.strictObject({
     .strictObject({
       /** Merge green and approved PRs without asking; on is looser. */
       autoMerge: z.boolean().default(false),
-      /** Name the dependencies a PR adds or changes when asking about it; the sensitive-path gate asks about dependency files either way. */
+      /** Name the dependencies a PR adds or changes when asking about it; the sensitive-path gate asks about dependency files either way, but for those `sensitiveExcept` names. */
       holdNewDependencies: z.boolean().default(true),
       /** An "ask me first" answer needs the owner's passkey signature; off is looser. */
       requireSignature: z.boolean().default(true),
@@ -130,6 +131,22 @@ export const configSchema = z.strictObject({
        * looser. It has no track switch.
        */
       acceptResults: z.enum(["ask", "auto"]).default("ask"),
+      /**
+       * Globs of files on the built-in sensitive list whose change needs no
+       * question (src/pipeline/sensitive-paths.ts); any entry is looser. One
+       * that starts with `owner/repo:` holds for that repo only. The owner's
+       * own `sensitivePaths` win over it. It has no track switch.
+       */
+      sensitiveExcept: z
+        .array(
+          z
+            .string()
+            .max(200)
+            // The page checks an entry the same way (web/src/views/settings/validate.ts).
+            .refine((entry) => !/^(?:[A-Za-z0-9-]+\/[A-Za-z0-9._-]+:)?(?:\.{0,2}\/|$)/.test(entry), "must be a glob relative to the repo's top folder, with no leading /, ./ or ../, and may start with owner/repo: to hold for that repo only"),
+        )
+        .max(200)
+        .default([]),
       /**
        * `decide`: a track's manager decides whether to message someone other
        * than the owner and Klyro's sessions without asking the owner; looser.
@@ -410,7 +427,7 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults", "messagePeople", "breakingChanges"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 /** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
@@ -421,7 +438,7 @@ const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.p
 
 /** Whether a gate set to `value` lets more go ahead than its default does. */
 export function gateLooser<N extends GateName | GlobalGateName>(name: N, value: KlyroConfig["gates"][N]): boolean {
-  return value !== DEFAULT_GATES[name];
+  return !isDeepStrictEqual(value, DEFAULT_GATES[name]);
 }
 
 /**

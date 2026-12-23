@@ -27,6 +27,8 @@ import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/se
 import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
+import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
+import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
 import { RunnerWaitsStore, waitsFile } from "../src/pipeline/waits.js";
@@ -204,8 +206,8 @@ async function world(
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),
   });
-  /** The owner's config the clerk reads each run: `sensitivePaths`. */
-  const clerkConfig = { sensitivePaths: [] as string[] };
+  /** The owner's config the clerk reads each run: `sensitivePaths` and `gates.sensitiveExcept`. */
+  const clerkConfig = { sensitivePaths: [] as string[], sensitiveExcept: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
   const clerkFail = { commentTicket: undefined as Error | "missing" | undefined, comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
   /** Each comment the clerk posted on a PR, as [pr, body]. */
@@ -280,8 +282,7 @@ async function world(
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
-      // Only when the test's gates name it, so a clerk without it is the one every other test runs.
-      ...(options.gates?.acceptResults !== undefined ? { gates: { acceptResults: gates.acceptResults } } : {}),
+      gates: { acceptResults: gates.acceptResults, sensitiveExcept: clerkConfig.sensitiveExcept },
       stateDir: dir,
       clock,
       dryRun,
@@ -346,12 +347,14 @@ async function world(
     },
   };
   /** Runs once the runner sets a ticket to working, before it starts the worker: an edit between scan and claim. */
-  const claimHooks = { onClaim: undefined as (() => void) | undefined, failBriefRead: false };
+  const claimHooks = { onClaim: undefined as (() => void) | undefined, onBriefRead: undefined as (() => void) | undefined, failBriefRead: false };
   const runnerTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
     readBrief: async (ref: TicketRef) => {
       if (claimHooks.failBriefRead) throw new Error("GitHub is down");
-      return tracks.readBrief(ref);
+      const brief = await tracks.readBrief(ref);
+      claimHooks.onBriefRead?.();
+      return brief;
     },
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
       const result = await tracks.setStatus(...args);
@@ -482,6 +485,55 @@ describe("runner", () => {
     full.sessions.push({ record: { name: "x", role: "worker", ref: "o/r#7", cwd: "/", startedAt: new Date().toISOString() }, state: "needs-trust" });
     expect(await full.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
     expect(full.labels("o/r#2")).toEqual(["klyro:ready"]);
+  });
+
+  /** A worker of o/r#n whose activity began `ago` before now. */
+  const workerOn = (w: Awaited<ReturnType<typeof world>>, n: number, activity: Omit<NonNullable<SessionView["activity"]>, "since"> = { state: "idle" }, ago = ASLEEP_AFTER_MS): SessionView => ({
+    record: { name: `h-${n}`, role: "worker", ref: `o/r#${n}`, cwd: "/", startedAt: new Date(0).toISOString() },
+    state: "running",
+    activity: { ...activity, since: w.clock.now() - ago },
+  });
+
+  it("gives a sleeping worker's slot to the next ticket, up to twice the limit", async () => {
+    const w = await world({ "o/r#2": ["klyro:held"], "o/r#3": ["klyro:working"], "o/r#4": ["klyro:ready"], "o/r#5": ["klyro:ready"] });
+    // Working, waiting on its own shell or a prompt, stalled, quiet, or only just done with its turn: each takes the slot.
+    for (const activity of [{ state: "working" }, { state: "idle", background: 1 }, { state: "waiting-permission" }, { state: "stalled" }, { state: "quiet" }] as const) {
+      w.sessions[0] = workerOn(w, 2, activity);
+      expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    }
+    w.sessions[0] = workerOn(w, 2, { state: "idle" }, ASLEEP_AFTER_MS - 1);
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    // It asked its manager and still works, ended that turn just now, or left a shell running.
+    const now = w.clock.now();
+    for (const activity of [{ state: "waiting-manager" }, { state: "waiting-manager", turnEndedAt: now - 1 }, { state: "waiting-manager", turnEndedAt: now - ASLEEP_AFTER_MS, background: 1 }] as const) {
+      w.sessions[0] = workerOn(w, 2, activity, 60 * ASLEEP_AFTER_MS);
+      expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1 });
+    }
+    // Asleep: the turn that asked its manager ended, or its turn ended.
+    w.sessions[0] = workerOn(w, 2, { state: "waiting-manager", turnEndedAt: now - ASLEEP_AFTER_MS });
+    expect(await w.runner(1).peek({ overlaps: false })).toMatchObject({ working: 0, asleep: 1 });
+    w.sessions[0] = workerOn(w, 2);
+    w.sessions[1] = workerOn(w, 3);
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [parseTicketRef("o/r#4")] });
+    // The new worker takes the one slot.
+    const full = await w.runner(1).run();
+    expect(full).toEqual({ kind: "full", working: 1, limit: 1, asleep: 2 });
+    expect(outcomeLines(full)).toEqual(["1 workers running, the limit (1), besides 2 asleep; nothing claimed."]);
+    await expect(w.runner(1).claimTicket(parseTicketRef("o/r#5"))).rejects.toThrow(/1 workers are running, the limit \(1\), besides 2 asleep/);
+    // A third sleeper is past the two left out.
+    w.sessions[2] = workerOn(w, 4);
+    expect(await w.runner(1).run()).toEqual({ kind: "full", working: 1, limit: 1, asleep: 2 });
+  });
+
+  it("claims nothing more once a sleeping worker wakes during the run", async () => {
+    const w = await world({ "o/r#2": ["klyro:held"], "o/r#4": ["klyro:ready"] });
+    w.sessions.push(workerOn(w, 2));
+    // The owner answers while the run reads the brief.
+    w.claimHooks.onBriefRead = () => {
+      w.sessions[0] = workerOn(w, 2, { state: "working" });
+    };
+    expect(await w.runner(1).run()).toMatchObject({ kind: "ran", claimed: [], failed: [], notes: [expect.stringContaining("filled up during this run")] });
+    expect(w.labels("o/r#4")).toEqual(["klyro:ready"]);
   });
 
   it("claims nothing from a cached copy while GitHub is rate limited", async () => {
@@ -1936,6 +1988,221 @@ describe("clerk", () => {
     });
   });
 
+  describe("a merge state GitHub has not worked out yet", () => {
+    const WAITING = "o/r#10: ready, but GitHub has not worked out yet whether it can merge; checked again next run";
+    const MERGED = [{ pull: "o/r#10", merge_method: "squash", sha: HEAD }];
+    const dropped = (reason: string) => `o/r#10: no longer ready (${reason}); its settle time starts over`;
+    const setup = async (switches: Record<string, string> = {}, over: Parameters<Awaited<ReturnType<typeof world>>["gh"]["addPull"]>[1] = {}) => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0", ...switches });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"], ...over });
+      return { ...w, pull };
+    };
+    const SCENARIO = "1. Run `klyro x`.\n2. It prints y.";
+    const withScenario = async () => {
+      const w = await setup({ scenarioBeforeMerge: "true" });
+      const brief = { ...BRIEF, sections: { ...BRIEF.sections, Scenario: SCENARIO } };
+      w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+      const outcome = settleScenario({ version: 1, head: HEAD, steps: [{ step: "Run it", result: "passed", observed: "y" }] }, SCENARIO);
+      const status = { repo: "o/r", sha: HEAD, context: "klyro/scenario", state: outcome.state, description: outcome.description, creator: "owner" };
+      w.gh.statuses.push(status);
+      return { ...w, status };
+    };
+
+    it("keeps the settle time that runs, and merges as soon as GitHub has the answer", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      const report = await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(report.notes).toContain(WAITING);
+      expect(report.notes.join("\n")).not.toContain("no longer ready");
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("starts no settle time", async () => {
+      const w = await setup({}, { mergeStateStatus: "UNKNOWN" });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "CLEAN";
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("starts the settle time over on a head pushed meanwhile", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      w.pull.headRefOid = NEW_HEAD;
+      w.pull.reviews = [{ state: "APPROVED", oid: NEW_HEAD }];
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
+    });
+
+    it("starts the settle time over when the branch goes back to a head that had settled", async () => {
+      const w = await setup();
+      const push = (oid: string) => {
+        w.pull.headRefOid = oid;
+        w.pull.reviews = [{ state: "APPROVED", oid }];
+      };
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      push(NEW_HEAD);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      push(HEAD);
+      w.pull.mergeStateStatus = "CLEAN";
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    type Ready = Awaited<ReturnType<typeof setup>>;
+    const removeStatus = (w: Ready, context: string) => {
+      const at = w.gh.statuses.findIndex((s) => s.context === context);
+      expect(at).toBeGreaterThanOrEqual(0);
+      const [status] = w.gh.statuses.splice(at, 1);
+      return () => void w.gh.statuses.push(status!);
+    };
+    /** Each breaks one thing about a ready PR and returns what puts it right. */
+    const cases: [reason: string, make: () => Promise<Ready>, breakIt: (w: Ready) => () => void][] = [
+      ["not approved", setup, (w) => {
+        w.pull.reviews = [];
+        return () => void (w.pull.reviews = [{ state: "APPROVED", oid: HEAD }]);
+      }],
+      ["checks failure", setup, (w) => {
+        w.pull.checks = "FAILURE";
+        return () => void (w.pull.checks = "SUCCESS");
+      }],
+      ["conflicts", setup, (w) => {
+        w.pull.mergeable = "CONFLICTING";
+        return () => void (w.pull.mergeable = "MERGEABLE");
+      }],
+      ["quality gate not passed", async () => {
+        const w = await setup({ qualityGate: "true" }, { gate: "none" });
+        for (const context of ["klyro/security", "klyro/review", "klyro/proof"]) w.gh.statuses.push({ repo: "o/r", sha: HEAD, context, state: "success", creator: "owner", description: "" });
+        return w;
+      }, (w) => removeStatus(w, "klyro/proof")],
+      ["scenario not passed", withScenario, (w) => removeStatus(w, "klyro/scenario")],
+    ];
+    it.each(cases)("still drops the settle time when something else is missing: %s", async (reason, make, breakIt) => {
+      const w = await make();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      const putRight = breakIt(w);
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(dropped(reason));
+      expect(report.notes).not.toContain(WAITING);
+      putRight();
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("keeps the settle time when the brief cannot be read in the same run", async () => {
+      const w = await withScenario();
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      // What an earlier run read of the brief is kept only while the scenario passes: without the status the clerk reads it again.
+      const putBack = removeStatus(w, "klyro/scenario");
+      w.gh.failIssueBrief = true;
+      const report = await w.clerk().run();
+      expect(report.notes.join("\n")).toContain("could not read o/r#2's brief to check its scenario");
+      expect(report.notes).not.toContain(WAITING);
+      expect(report.notes.join("\n")).not.toContain("no longer ready");
+      expect(w.gh.merges).toEqual([]);
+      putBack();
+      w.gh.failIssueBrief = false;
+      w.pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
+    it("posts no merge question until GitHub has the answer", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
+      const pull = w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toEqual([]);
+      pull.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("keeps the time a PR has been blocked", async () => {
+      const w = await setup({}, { mergeStateStatus: "BLOCKED" });
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS / 2);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS / 2);
+      expect((await w.log()).map((e) => e.type)).toEqual([]);
+      w.pull.mergeStateStatus = "BLOCKED";
+      await w.clerk().run();
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).toEqual(["merge-blocked"]);
+    });
+
+    it("notes a dropped settle time only when one was running", async () => {
+      const w = await setup();
+      await w.clerk().run();
+      w.pull.mergeStateStatus = "BLOCKED";
+      expect((await w.clerk().run()).notes).toContain(dropped("merge state blocked"));
+      expect((await w.clerk().run()).notes.join("\n")).not.toContain("no longer ready");
+
+      const never = await setup({}, { mergeStateStatus: "BLOCKED" });
+      expect((await never.clerk().run()).notes.join("\n")).not.toContain("no longer ready");
+    });
+
+    it.each(cases.filter(([reason]) => reason === "quality gate not passed" || reason === "scenario not passed"))("does not report a PR as blocked when it is mergeable and lacks only this: %s", async (_reason, make, breakIt) => {
+      const w = await make();
+      breakIt(w);
+      await w.clerk().run();
+      w.clock.advance(BLOCKED_REPORT_MS);
+      await w.clerk().run();
+      expect((await w.log()).map((e) => e.type)).not.toContain("merge-blocked");
+      expect(w.gh.merges).toEqual([]);
+    });
+
+    it("merges a second ready PR on the run after the one that merged the first", async () => {
+      const w = await world({ "o/r#2": ["klyro:review"], "o/r#3": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      const second = w.gh.addPull("o/r#11", { closes: ["o/r#3"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      second.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      expect(w.gh.merges.map((m) => m.pull)).toEqual(["o/r#10"]);
+      second.mergeStateStatus = "CLEAN";
+      await w.clerk().run();
+      expect(w.gh.merges.map((m) => m.pull)).toEqual(["o/r#10", "o/r#11"]);
+    });
+  });
+
   it("holds a PR that adds a dependency for the owner, reading its files once per head", async () => {
     const reads: string[] = [];
     const files = async (pull: ChangeRef): Promise<PullFile[]> => {
@@ -2202,7 +2469,7 @@ describe("clerk", () => {
   describe("the sensitive-path gate", () => {
     const changed = (...names: string[]): PullFile[] => names.map((filename) => ({ filename, status: "modified", patch: "@@ -1 +1 @@\n+x" }));
     /** A green, approved PR on a track with auto_merge on and hold_new_dependencies off, run until it would merge. */
-    const gated = async (files: PullFile[] | null, options: { pr?: string; switches?: Record<string, string> } = {}) => {
+    const gated = async (files: PullFile[] | null, options: { pr?: string; switches?: Record<string, string>; except?: string[]; extra?: string[] } = {}) => {
       let reads = 0;
       const read = async (): Promise<PullFile[]> => {
         reads += 1;
@@ -2214,6 +2481,8 @@ describe("clerk", () => {
         { inbox: true, files: files === null ? null : read },
       );
       const pr = options.pr ?? "o/r#10";
+      w.clerkConfig.sensitiveExcept = options.except ?? [];
+      w.clerkConfig.sensitivePaths = options.extra ?? [];
       const pull = w.gh.addPull(pr, { closes: ["o/r#2"] });
       await w.clerk().run();
       w.clock.advance(SETTLE_MS);
@@ -2257,6 +2526,73 @@ describe("clerk", () => {
       const other = await gated(changed("src/plugin/hooks.ts"));
       expect(other.gh.merges).toHaveLength(1);
       expect(other.decision).toBeUndefined();
+    });
+
+    it("merges without a question when gates.sensitiveExcept covers every sensitive file, and its record says how many", async () => {
+      const w = await gated(changed("build.ts", ".github/workflows/ci.yml", "src/a.ts"), { except: ["o/r:build.ts", ".github/**"] });
+      expect(w.gh.merges).toHaveLength(1);
+      expect(w.decision).toBeUndefined();
+      await w.clerk().run();
+      const record = (await w.log()).find((e) => e.type === "gate-skipped");
+      expect(record?.detail).toBe("o/r#10: merged without owner approval: the track's `autoMerge` switch is on. It changes 2 sensitive files that `gates.sensitiveExcept` lets merge without asking.");
+    });
+
+    it.each([
+      ["another file is still sensitive", { except: ["build.ts"] }, "it changes 1 sensitive file"],
+      ["the entry names another repo", { except: ["o/other:**", "build.ts"] }, "it changes 1 sensitive file"],
+      ["the owner's own sensitivePaths name the file", { except: ["build.ts", "zuke"], extra: ["zuke"] }, "it changes 1 sensitive file"],
+      ["auto_merge is off", { except: ["build.ts", "zuke"], switches: { autoMerge: "false" } }, "auto_merge is off"],
+    ])("still asks when %s", async (_, options, why) => {
+      const w = await gated(changed("build.ts", "zuke"), options);
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision?.posted.why).toContain(why);
+    });
+
+    it("still asks with the ask-before-merge label, and when the file list reached the cap", async () => {
+      const capped = await gated(Array.from({ length: 3000 }, (_, i) => ({ filename: `src/gen/f${i}.ts`, status: "added" })), { except: ["**"] });
+      expect(capped.gh.merges).toEqual([]);
+      const w = await world({ "o/r#2": ["klyro:review", "klyro:ask-before-merge"] }, { autoMerge: "true", holdNewDependencies: "false", readyFloor: "0" }, { inbox: true, files: async () => changed("build.ts") });
+      w.clerkConfig.sensitiveExcept = ["build.ts"];
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([]);
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+    });
+
+    it("still asks when the file is excepted in the PR's repo but not in its ticket's", async () => {
+      const one = await gated(changed("build.ts"), { pr: "o/other#10", except: ["o/other:build.ts"] });
+      expect(one.gh.merges).toEqual([]);
+      expect(one.decision?.posted.why).toContain("it changes 1 sensitive file");
+      const both = await gated(changed("build.ts"), { pr: "o/other#10", except: ["o/other:build.ts", "o/r:build.ts"] });
+      expect(both.gh.merges).toHaveLength(1);
+    });
+
+    it.each(["open", "answered Hold it"])("does not merge a PR whose question is %s when its files are excepted later", async (how) => {
+      const w = await gated(changed("build.ts"), { switches: { requireSignature: "false" } });
+      const id = w.decision?.posted.id ?? "";
+      if (how !== "open") await w.inbox.answer(id, { chosen: "hold", by: "cli" });
+      w.clerkConfig.sensitiveExcept = ["build.ts"];
+      for (let i = 0; i < 2; i++) {
+        w.clock.advance(SETTLE_MS);
+        await w.clerk().run();
+      }
+      expect(w.gh.merges).toEqual([]);
+      expect(w.labels("o/r#2")).toEqual(["klyro:held"]);
+      expect(await w.inbox.store.list({ pr: "o/r#10" })).toHaveLength(1);
+      if (how !== "open") return;
+      await w.inbox.answer(id, { chosen: "merge", by: "cli" });
+      await w.clerk().run();
+      expect(w.gh.merges).toHaveLength(1);
+    });
+
+    it("still asks about a changed dependency in an excepted file while hold_new_dependencies is on", async () => {
+      const files: PullFile[] = [{ filename: "package.json", status: "modified", patch: '@@ -1,3 +1,4 @@\n {\n   "dependencies": {\n+    "left-pad": "1.0.0",\n     "x": "1.0.0"' }];
+      const w = await gated(files, { except: ["package.json"], switches: { holdNewDependencies: "true" } });
+      expect(w.gh.merges).toEqual([]);
+      expect(w.decision?.posted.why).toContain("hold_new_dependencies is on");
+      expect(w.decision?.posted.why).not.toContain("sensitive");
     });
 
     it("asks about a PR that edits the list itself: the running build's list decides, not the PR's", async () => {
@@ -5917,7 +6253,7 @@ describe("events CLI", () => {
 describe("clerk: carry-on lines and the nudge", () => {
   const W = "w-2";
   const NUDGE = (m: number, ticket = "o/r#2", status = "working") =>
-    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
+    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact|ticket <ref>\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
   const CHECKS = "Klyro: the checks on o/r#10 finished. Carry on with your ticket's next step.";
   const REVIEW = "Klyro: o/r#10 has a review that asks for changes. Carry on with your ticket's next step.";
   const worker = (name: string, ref: string, since: number): SessionView => ({
@@ -5931,7 +6267,7 @@ describe("clerk: carry-on lines and the nudge", () => {
   /** A wait as the hooks leave it after the worker's turn ended: recorded by `klyro worker waiting`, then stopped (and any other fields set) through the same validated, locked update the stop hook uses. */
   const stoppedWait = async (w: Awaited<ReturnType<typeof world>>, name: string, wait: Partial<Wait> & Pick<Wait, "on">) => {
     const at = wait.at ?? w.clock.now();
-    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on !== "compact" ? { head: wait.head ?? HEAD } : {}) });
+    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on === "ci" || wait.on === "review" ? { head: wait.head ?? HEAD } : {}), ...(wait.ticket !== undefined ? { ticket: wait.ticket } : {}) });
     await updateWait(w.dir, name, (recorded) => ({ ...recorded, stoppedAt: at, ...wait }));
   };
 
@@ -5943,6 +6279,59 @@ describe("clerk: carry-on lines and the nudge", () => {
     w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
     return { ...w, pull };
   };
+
+  describe("a wait on another ticket", () => {
+    const DONE = "Klyro: o/r#3, which you waited for, is done or closed. Carry on with your ticket's next step.";
+    const asleep = async (other: string) => {
+      const w = await world({ "o/r#2": ["klyro:working"], "o/r#3": [other] }, { readyFloor: "0" });
+      w.typing.screen = EMPTY_SCREEN;
+      w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+      await stoppedWait(w, W, { on: "ticket", ticket: "o/r#3" });
+      return w;
+    };
+
+    it("lets the worker sleep unreported, reports it after 4 hours, and wakes it once when that ticket is done", async () => {
+      const w = await asleep("klyro:held");
+      await w.clerk().run();
+      w.clock.advance(TICKET_SLEEP_MS - 1);
+      await w.clerk().run();
+      expect(w.typing.sent).toEqual([]);
+      expect(await idleEvents(w)).toEqual([]);
+      expect(Object.keys((await saved(w)).escalated).filter((k) => k.includes(W))).toEqual([]);
+      expect(Object.keys((await saved(w)).watchdog).filter((k) => k.includes(W))).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await idleEvents(w)).toHaveLength(1);
+      expect(w.typing.sent).toEqual([]);
+      const issue = w.gh.issue("o/r#3");
+      issue.state = "CLOSED";
+      issue.labels = ["klyro:done"];
+      await w.clerk().run();
+      await w.clerk().run();
+      expect(w.typing.sent).toEqual([[W, DONE]]);
+    });
+
+    it("sends the line on the next run when a send failed", async () => {
+      const w = await asleep("klyro:done");
+      w.typing.sendError = new Error("tmux is gone");
+      await w.clerk().run();
+      expect((await readWait(w.dir, W))?.sentAt).toBeUndefined();
+      w.typing.sendError = undefined;
+      await w.clerk().run();
+      expect(w.typing.sent.at(-1)).toEqual([W, DONE]);
+    });
+
+    it("reports the worker again when that ticket goes back to the queue or is not known", async () => {
+      const back = await asleep("klyro:ready");
+      await back.clerk().run();
+      expect(await idleEvents(back)).toHaveLength(1);
+      const unknown = await asleep("klyro:working");
+      await stoppedWait(unknown, W, { on: "ticket", ticket: "o/r#99" });
+      await unknown.clerk().run();
+      expect(await idleEvents(unknown)).toHaveLength(1);
+      expect(unknown.typing.sent).toEqual([]);
+    });
+  });
 
   it("tells an idle worker whose ci wait's head is done once, with no worker-idle event that run", async () => {
     const w = await ciWorld();

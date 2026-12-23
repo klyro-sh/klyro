@@ -552,7 +552,8 @@ query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
       state headRefOid reviewDecision
       author { login }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-      reviews(last: 50) { nodes { id state author { login } commit { oid } } }
+      reviews(last: 50) { nodes { id state submittedAt author { login } commit { oid } } }
+      comments(last: 50) { nodes { createdAt author { login } } }
     }
   }
 }`;
@@ -565,18 +566,23 @@ interface GqlWait {
       reviewDecision: string | null;
       author: { login: string } | null;
       commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
-      reviews: { nodes: Array<{ id: string; state: string; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
+      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
+      comments: { nodes: Array<{ createdAt: string; author: { login: string } | null } | null> | null };
     } | null;
   } | null;
 }
 
-/** One read of the PR: its head, decision, head checks and reviews by anyone but its author. */
+/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, and when its author last commented. */
 export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
   const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
   const pull = data.repository?.pullRequest;
   if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
   const author = (pull.author?.login ?? "").toLowerCase();
   const head = pull.commits.nodes?.at(-1)?.commit;
+  // A PR or a comment without an author matches nobody.
+  const authorCommentedAt = newestTime(
+    (pull.comments.nodes ?? []).filter((c) => author !== "" && c?.author?.login.toLowerCase() === author).map((c) => c?.createdAt),
+  );
   return {
     state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
     headSha: pull.headRefOid,
@@ -585,8 +591,22 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
     checks: head?.oid === pull.headRefOid ? headChecks(head.statusCheckRollup?.state) : "pending",
     reviews: (pull.reviews.nodes ?? [])
       .filter((r): r is NonNullable<typeof r> => r !== null && r.author !== null && r.author.login.toLowerCase() !== author)
-      .map((r) => ({ id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "" })),
+      .map((r) => {
+        const submittedAt = newestTime([r.submittedAt]);
+        return { id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "", ...(submittedAt !== undefined ? { submittedAt } : {}) };
+      }),
+    ...(authorCommentedAt !== undefined ? { authorCommentedAt } : {}),
   };
+}
+
+/** The newest of these times; one that is missing or does not parse is ignored. */
+function newestTime(times: ReadonlyArray<string | null | undefined>): string | undefined {
+  let newest: string | undefined;
+  for (const time of times) {
+    if (typeof time !== "string" || Number.isNaN(Date.parse(time))) continue;
+    if (newest === undefined || Date.parse(time) > Date.parse(newest)) newest = time;
+  }
+  return newest;
 }
 
 function headChecks(state: string | undefined): HeadChecks {

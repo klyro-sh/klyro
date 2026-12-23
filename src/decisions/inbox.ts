@@ -291,9 +291,6 @@ function refuseClerkOnly(input: unknown): void {
   if (claimsReservedPrefix(input, "finding-")) {
     throw new DecisionError(`only Klyro's clerk asks the owner about a held review finding; a session cannot post a decision whose id starts with "finding-"`);
   }
-  if (claimsReservedPrefix(input, "stall-ready-")) {
-    throw new DecisionError(`only Klyro's clerk asks whether to brief a short track; a session cannot post a decision whose id starts with "stall-ready-"`);
-  }
 }
 
 /**

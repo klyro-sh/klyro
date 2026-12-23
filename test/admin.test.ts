@@ -482,6 +482,8 @@ describe("All settings", () => {
     expect(looser({ gates: { autoMerge: true, requireSignature: false } }).sort()).toEqual([["gates.autoMerge", true], ["gates.requireSignature", true]]);
     expect(looser({ gates: { acceptResults: "auto" } })).toEqual([["gates.acceptResults", true]]);
     expect(looser({ gates: { acceptResults: "ask" } })).toEqual([]);
+    expect(looser({ gates: { sensitiveExcept: ["build.ts"] } })).toEqual([["gates.sensitiveExcept", true]]);
+    expect(looser({ gates: { sensitiveExcept: [] } })).toEqual([]);
     for (const name of ["messagePeople", "breakingChanges"]) {
       expect(looser({ gates: { [name]: "decide" } })).toEqual([[`gates.${name}`, true]]);
       expect(looser({ gates: { [name]: "ask" } })).toEqual([]);
@@ -643,6 +645,7 @@ describe("All settings", () => {
       "gates.holdNewDependencies",
       "gates.requireSignature",
       "gates.acceptResults",
+      "gates.sensitiveExcept",
       "gates.messagePeople",
       "gates.breakingChanges",
       // A parent holds signed keys: setting it whole would replace them.

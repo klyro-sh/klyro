@@ -16,6 +16,16 @@ export interface RunOptions {
   readonly cwd?: string;
   /** Kills the program when it aborts; the run then resolves with code 1, never the timeout's 124. */
   readonly signal?: AbortSignal;
+  /** Most output the program may print to stdout, and to stderr, counted after decoding as UTF-8; 16 MB when omitted. A whole number of MB, since the error text names it in MB. */
+  readonly maxOutputBytes?: number;
+}
+
+const MB = 1024 * 1024;
+const DEFAULT_MAX_OUTPUT_BYTES = 16 * MB;
+
+/** The `stderr` of a run, with code 1, whose program printed more than its cap; its `stdout` is then cut short. */
+export function tooMuchOutput(program: string, maxOutputBytes: number): string {
+  return `${program}: printed more than ${maxOutputBytes / MB} MB`;
 }
 
 /** Runs a program without a shell. Never throws for a non-zero exit. */
@@ -23,10 +33,11 @@ export type Runner = (program: string, args: readonly string[], options?: RunOpt
 
 export const runProcess: Runner = (program, args, options = {}) =>
   new Promise((resolve) => {
+    const maxBuffer = options.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
     const child = execFile(
       program,
       [...args],
-      { timeout: options.timeoutMs ?? 30_000, env: options.env ?? process.env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}), ...(options.signal !== undefined ? { signal: options.signal } : {}), maxBuffer: 16 * 1024 * 1024 },
+      { timeout: options.timeoutMs ?? 30_000, env: options.env ?? process.env, ...(options.cwd !== undefined ? { cwd: options.cwd } : {}), ...(options.signal !== undefined ? { signal: options.signal } : {}), maxBuffer },
       (error, stdout, stderr) => {
         if (error === null) {
           resolve({ code: 0, stdout, stderr });
@@ -40,6 +51,11 @@ export const runProcess: Runner = (program, args, options = {}) =>
         const errno = (error as NodeJS.ErrnoException).code;
         if (errno === "ENOENT") {
           resolve({ code: 127, stdout: "", stderr: `${program}: not found` });
+          return;
+        }
+        // Before `killed`: Node stops the program at the cap, which is not a timeout.
+        if (errno === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") {
+          resolve({ code: 1, stdout, stderr: tooMuchOutput(program, maxBuffer) });
           return;
         }
         if (error.killed) {

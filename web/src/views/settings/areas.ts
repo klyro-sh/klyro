@@ -5,7 +5,7 @@ import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-set
 export const SAFETY_GROUPS = [
   { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
   { title: "Claude Code", keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
-  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "github.acceptedBypass"] },
+  { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const;
 
 /** The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds. */

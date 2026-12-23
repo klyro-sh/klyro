@@ -6,7 +6,8 @@ import type { CheckRunSummary, CiRun, DefaultBranchCiRun, FindingThreadsRead, Li
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
-import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait, waitLock } from "../sessions/wait.js";
+import { isOver, sleepsOnTicket } from "./ticket-wait.js";
+import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -24,7 +25,7 @@ import { dependencyChanges, dependencyCount, markedFirst, markerTail, moreLine, 
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
-import { fileNames, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
+import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
@@ -206,8 +207,8 @@ export interface ClerkDeps {
   readonly checksApp?: number | null;
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
-  /** The config's gates with no track switch, as this run read them; missing means `ask`. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults">;
+  /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept">;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -218,6 +219,8 @@ interface FileChecks {
   readonly dependencies: readonly string[];
   /** Its files on the sensitive-path list, by the running build's list and the owner's config. */
   readonly sensitive: readonly string[];
+  /** How many of its files would be in `sensitive` but for `gates.sensitiveExcept`. */
+  readonly excepted: number;
   /** GitHub listed MAX_PULL_FILES files or more, so the list may be cut off. */
   readonly capped: boolean;
 }
@@ -384,7 +387,7 @@ export class Clerk {
         closed: view.track.closed,
         startable,
         floor: entry.switches.readyFloor ?? DEFAULT_SWITCHES.readyFloor,
-        briefable: view.track.tickets.filter(isBriefable).map((t) => ({ ref: formatTicketRef(t.ref), title: t.title })),
+        briefable: view.track.tickets.filter(isBriefable).map((t) => formatTicketRef(t.ref)),
       });
       await run.postGateRecords();
       try {
@@ -510,6 +513,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
+      // Asleep until another ticket ends, which this clerk follows: nothing for its manager to clear.
+      if (activity.state === "idle" && (await sleepsOnTicket(this.deps.stateDir, state.tickets, worker.record.name, now))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
@@ -596,8 +601,9 @@ export class Clerk {
   }
 
   /**
-   * A stopped ci or review wait whose thing happened (the checks on its head
-   * finished, or a review newer than the wait asks for changes) gets its one
+   * A stopped ci, review or ticket wait whose thing happened (the checks on its
+   * head finished, a review newer than the wait asks for changes, or the other
+   * ticket is done or closed) gets its one
    * fixed line; `sentAt` is claimed before the send and cleared if it fails.
    */
   private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
@@ -659,8 +665,12 @@ export class Clerk {
     return true;
   }
 
-  /** The line a stopped ci or review wait is due, from the ticket as last read; undefined while it is not due. */
+  /** The line a stopped ci, review or ticket wait is due, from the ticket as last read; undefined while it is not due. */
   private carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
+    if (wait.on === "ticket") {
+      const other = wait.ticket === undefined ? undefined : state.tickets[wait.ticket.toLowerCase()];
+      return wait.ticket !== undefined && other !== undefined && isOver(other) ? ticketDoneLine(wait.ticket) : undefined;
+    }
     const pull = info.pull;
     if (pull === undefined) return undefined;
     const key = pull.pr.toLowerCase();
@@ -1186,16 +1196,36 @@ export class TrackRun {
     const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
     this.watchReview(t, pr, pull, waitsOnReview, scenario, workerBusy);
 
-    if (!(approved && green && mergeable)) {
+    // Every condition but the merge state itself, in one list: a new one added here is part of each check below.
+    const unmet = [
+      ...(approved ? [] : ["not approved"]),
+      ...(green ? [] : [`checks ${pull.checks}`]),
+      ...(!mergeable && (pull.conflicting || pull.mergeState === "dirty") ? ["conflicts"] : []),
+      ...(gateGaps.length > 0 ? ["quality gate not passed"] : []),
+      ...(scenario.state === "missing" ? ["scenario not passed"] : []),
+    ];
+    // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
+    // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    // A settle time of another head goes, or a branch set back to that head would merge with no new one.
+    if (unmet.length === 0 && pull.mergeState === "unknown") {
+      if (this.state.readySince[key]?.head !== pull.headSha) delete this.state.readySince[key];
+      if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+      return;
+    }
+    if (unmet.length > 0 || !mergeable) {
       // Blocked while green, or blocked with checks pending: a required check
-      // that never reports shows as expected, which reads as pending.
+      // that never reports shows as expected, which reads as pending. A PR that lacks
+      // only the gate or the scenario is never stuck: it is green (so its checks are not
+      // "none") and mergeable (so not "blocked").
       const stuck =
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
+      if (this.state.readySince[key]?.head === pull.headSha) {
+        this.report.notes.push(`${pr}: no longer ready (${unmet[0] ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
+      }
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
-    if (gateGaps.length > 0 || scenario.state === "missing") return this.notReady(key);
     // Not read this run, so nothing is known: wait for the next one.
     if (scenario.state === "unread") return;
 
@@ -1239,7 +1269,7 @@ export class TrackRun {
     if (!letsMerge(beforeQuestion)) return;
     // The gate this merge skips, for its record: nobody is asked with autoMerge on, unless something else holds the PR.
     let skipped: SkippedGate | undefined = "autoMerge";
-    if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files)) {
+    if (!this.switches.autoMerge || ticket.askBeforeMerge || filesHold(files) || (await this.waitsForAnswer(ticket, pull))) {
       // `klyro ticket approve-merge` is an unsigned go-ahead: it counts only where the track does not require signatures.
       const cliApproved =
         this.state.approvals[approvalKey(pr, pull.headSha)] !== undefined && (this.deps.inbox === undefined || !this.switches.requireSignature);
@@ -1254,7 +1284,14 @@ export class TrackRun {
       }
     }
     if (asked && !letsMerge(await this.recheckScenario(ticket, pull, workerBusy))) return;
-    await this.merge(ticket, pull, skipped);
+    await this.merge(ticket, pull, skipped, files.excepted);
+  }
+
+  /** Whether the owner was asked about this head and the ticket is still held for it: a gate loosened since must not merge over an open question or a "Hold it". */
+  private async waitsForAnswer(ticket: Ticket, pull: LinkedPull): Promise<boolean> {
+    if (ticket.status !== "held" || this.deps.inbox === undefined) return false;
+    const question = await this.deps.inbox.store.latest(mergeQuestionId(pull));
+    return question !== undefined && question.status !== "withdrawn";
   }
 
   /**
@@ -1294,10 +1331,14 @@ export class TrackRun {
     // The extras of Klyro's own repo apply when either the PR's or the ticket's repo is it.
     const extra = this.deps.sensitivePaths ?? [];
     const repos = new Set([changeRepo(pull.ref).toLowerCase(), ticketRepo(ticket.ref).toLowerCase()]);
-    const sensitive = new Set([...repos].flatMap((repo) => sensitiveFiles(repo, kept.names, extra)));
+    const except = this.deps.gates?.sensitiveExcept ?? [];
+    const listed = [...repos].flatMap((repo) => sensitiveFiles(repo, kept.names, extra).map((name) => ({ name, excepted: isExcepted(repo, name, extra, except) })));
+    // Sensitive for one of the two repos with no exception there is enough to ask.
+    const sensitive = new Set(listed.filter((f) => !f.excepted).map((f) => f.name));
     return {
       dependencies: holdDependencies && changes !== undefined ? changes.changes : [],
       sensitive: kept.names.filter((name) => sensitive.has(name)),
+      excepted: new Set(listed.map((f) => f.name)).size - sensitive.size,
       capped: kept.capped,
     };
   }
@@ -1505,7 +1546,7 @@ export class TrackRun {
         ? undefined
         : `adds or changes ${dependencyCount(files.dependencies) === 1 ? "a dependency" : `${dependencyCount(files.dependencies)} dependencies`} (hold_new_dependencies is on)`;
     const n = files.sensitive.length;
-    // The sensitive-path gate always asks, so it comes before the switches; dependencies it holds too are named with it.
+    // The sensitive-path gate asks whatever the switches say, so it comes before them; dependencies it holds too are named with it.
     if (n > 0 || files.capped) {
       const paths =
         n > 0
@@ -1514,7 +1555,7 @@ export class TrackRun {
       return dependencies === undefined ? paths : `${paths}, and it ${dependencies}`;
     }
     if (!this.switches.autoMerge) return `auto_merge is off on the track ${formatTicketRef(this.track)}`;
-    return `it ${dependencies ?? "adds or changes a dependency (hold_new_dependencies is on)"}`;
+    return dependencies === undefined ? "Klyro already asked you about this head" : `it ${dependencies}`;
   }
 
   private mergeQuestion(ticket: Ticket, pull: LinkedPull, id: string, files: FileChecks, scenarioPassed: boolean, risk: RiskOutcome): Record<string, unknown> {
@@ -1807,14 +1848,14 @@ export class TrackRun {
     });
   }
 
-  /** `skipped`: the loosened gate that lets this merge go ahead, which leaves a record. */
-  private async merge(ticket: Ticket, pull: LinkedPull, skipped: SkippedGate | undefined): Promise<void> {
+  /** `skipped`: the loosened gate that lets this merge go ahead, which leaves a record; `excepted`: its files that `gates.sensitiveExcept` took off the sensitive list. */
+  private async merge(ticket: Ticket, pull: LinkedPull, skipped: SkippedGate | undefined, excepted: number): Promise<void> {
     const t = formatTicketRef(ticket.ref);
     const pr = formatChangeRef(pull.ref);
     if (skipped !== undefined && !this.dry) {
       // Saved before the merge: a stop or a lost reply right after it must still leave the record.
       const records = (this.state.gateRecords ??= {});
-      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped, this.gateSources[skipped]), confirmed: false };
+      records[pr.toLowerCase()] = { at: this.now, track: formatTicketRef(this.track), ticket: t, pr, head: pull.headSha, gate: skipped, line: mergeRecordLine(skipped, this.gateSources[skipped], excepted), confirmed: false };
       try {
         await this.save();
       } catch (error) {

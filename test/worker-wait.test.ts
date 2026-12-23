@@ -8,6 +8,9 @@ import { readActivity, recordActivity } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { COMPACT_DONE_LINE, deleteWait, readWait, recordWait, WAIT_LOCK_MS, waitFile, waitLock } from "../src/sessions/wait.js";
+import { emptyState } from "../src/pipeline/state.js";
+import { parseTicketRef } from "../src/refs.js";
+import { SessionService } from "../src/sessions/service.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { EMPTY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
@@ -161,9 +164,9 @@ describe("klyro worker waiting", () => {
     }
   });
 
-  it("refuses a wait that is not ci, review or compact", async () => {
+  it("refuses a wait that is not ci, review, compact or ticket", async () => {
     const k = await cli();
-    await expect(k.exec(["worker", "waiting", "soon"])).rejects.toThrow(/ci, review or compact/);
+    await expect(k.exec(["worker", "waiting", "soon"])).rejects.toThrow(/ci, review, compact or ticket/);
     expect(await k.wait()).toBeUndefined();
   });
 
@@ -173,10 +176,60 @@ describe("klyro worker waiting", () => {
     await expect(readFile(waitFile(k.dir, S), "utf8")).rejects.toThrow(/ENOENT/);
   });
 
+  describe("on another ticket", () => {
+    const tracked = async (tickets: Record<string, string>) => {
+      const k = await cli();
+      await mkdir(k.dir, { recursive: true });
+      const entries = Object.entries(tickets).map(([ref, status]) => [ref, { track: "o/r#1", status, closed: status === "done", ciPending: false }]);
+      await writeFile(join(k.dir, "clerk.json"), JSON.stringify({ ...emptyState(), tickets: Object.fromEntries(entries) }));
+      return k;
+    };
+    const OTHER = SessionService.nameFor("worker", parseTicketRef("o/r#3"));
+
+    it("records the ticket, reading no git", async () => {
+      const k = await tracked({ "o/r#2": "working", "o/r#3": "review" });
+      expect(await k.exec(["worker", "waiting", "ticket", "O/R#3"])).toContain("Recorded: you wait on O/R#3.");
+      expect(await k.wait()).toEqual({ version: 1, on: "ticket", at: T0, ticket: "O/R#3" });
+      expect(k.gitCalls).toEqual([]);
+    });
+
+    it("refuses a ticket whose end would never wake the worker", async () => {
+      const k = await tracked({ "o/r#2": "working", "o/r#3": "working", "o/r#4": "done", "o/r#5": "ready", "o/r#6": "working" });
+      const refuses = (args: string[], why: RegExp) => expect(k.exec(["worker", "waiting", ...args])).rejects.toThrow(why);
+      await refuses(["ticket"], /name the ticket/);
+      await refuses(["ci", "o/r#3"], /only .* takes a ticket/);
+      await refuses(["ticket", "o/r#2"], /your own ticket/);
+      await refuses(["ticket", "o/r#9"], /not a ticket of any track/);
+      await refuses(["ticket", "o/r#4"], /already done or closed/);
+      await refuses(["ticket", "o/r#5"], /is ready: no one works on it yet/);
+      // o/r#6 waits on o/r#3, which waits on this worker's o/r#2.
+      for (const [session, ticket] of [[OTHER, "o/r#2"], [SessionService.nameFor("worker", parseTicketRef("o/r#6")), "o/r#3"]] as const) {
+        await mkdir(join(k.dir, "sessions", session), { recursive: true });
+        await recordWait(k.dir, session, { on: "ticket", at: T0, ticket });
+      }
+      await refuses(["ticket", "o/r#6"], /waits on your ticket/);
+      expect(await k.wait()).toBeUndefined();
+    });
+
+    it("sees the wait another worker is recording at the same moment", async () => {
+      const k = await tracked({ "o/r#2": "working", "o/r#3": "working" });
+      const lock = join(k.dir, "ticket-waits.lock");
+      await writeFile(lock, `${process.pid}\n`);
+      await mkdir(join(k.dir, "sessions", OTHER), { recursive: true });
+      // The other worker holds the lock: it writes its wait and lets go while this one waits.
+      k.clock.sleep = async () => {
+        await recordWait(k.dir, OTHER, { on: "ticket", at: T0, ticket: "o/r#2" });
+        await rm(lock);
+      };
+      await expect(k.exec(["worker", "waiting", "ticket", "o/r#3"])).rejects.toThrow(/waits on your ticket/);
+      expect(await k.wait()).toBeUndefined();
+    });
+  });
+
   it("reads a broken wait.json as no wait", async () => {
     const k = await cli();
     await mkdir(join(k.dir, "sessions", S), { recursive: true });
-    for (const text of ["{not json", JSON.stringify({ version: 1, on: "soon", at: 1 }), JSON.stringify({ version: 1, on: "ci", at: 1, head: "HEAD" })]) {
+    for (const text of ["{not json", JSON.stringify({ version: 1, on: "soon", at: 1 }), JSON.stringify({ version: 1, on: "ci", at: 1, head: "HEAD" }), JSON.stringify({ version: 1, on: "ticket", at: 1 })]) {
       await writeFile(waitFile(k.dir, S), text);
       expect(await k.wait()).toBeUndefined();
     }
