@@ -346,6 +346,18 @@ describe("Now view", () => {
     expect(now.health.at(-1)).toEqual({ name: "manager o/r#1", status: "ok", detail: "listening; no events waiting" });
   });
 
+  it("reads a dropped board again at once, and keeps its last good copy when that read fails", async () => {
+    const w = await world();
+    await w.views.now();
+    w.views.dropBoard(parseTicketRef("O/R#1"));
+    w.setNext(() => {
+      throw new Error("bad gateway");
+    });
+    const [board] = (await w.views.now()).tracks;
+    expect(board).toMatchObject({ fresh: false, error: "bad gateway" });
+    expect(board?.columns.ready.map((t) => t.ref)).toEqual(["o/r#2"]);
+  });
+
   it("marks a prioritized open ticket, and names the open blockers of an open ticket of any status", async () => {
     const w = await world();
     const urgent = ["klyro:new", "Klyro:Urgent"];

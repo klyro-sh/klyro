@@ -424,9 +424,14 @@ export class WebViews {
     return board;
   }
 
-  /** Forgets a track's kept board, so the next view reads it again: a write just changed one of its tickets. */
+  /**
+   * Expires a track's kept board, so the next view reads it again: a write just
+   * changed one of its tickets. The copy stays, for when that read fails.
+   */
   dropBoard(track: TicketRef): void {
-    this.boards.delete(formatTicketRef(track).toLowerCase());
+    const key = formatTicketRef(track).toLowerCase();
+    const kept = this.boards.get(key);
+    if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
   }
 
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
