@@ -197,6 +197,23 @@ describe("ListDetail", () => {
   });
 });
 
+describe("the item's column", () => {
+  it("starts at its top for another item, and keeps its place while the same one renders again", () => {
+    for (const shape of ["detail", "panel"] as const) {
+      render(<Page shape={shape} />);
+      press("two");
+      const column = document.querySelector(".k-list-detail-item") as HTMLElement;
+      column.scrollTop = 80;
+      act(() => setRows(["one", "two", "three", "four"]));
+      expect(column.scrollTop, shape).toBe(80);
+      press("three");
+      expect(document.querySelector(".k-list-detail-item")).toBe(column);
+      expect(column.scrollTop, shape).toBe(0);
+      cleanup();
+    }
+  });
+});
+
 describe("Escape", () => {
   it("closes the panel once from a row, from inside the panel and from the body", () => {
     for (const from of [() => button("three"), () => button("Act"), () => document.body]) {
@@ -207,6 +224,26 @@ describe("Escape", () => {
       expect(screen.queryByRole("complementary")).toBeNull();
       cleanup();
     }
+  });
+
+  it("listens once however often the panel renders, and calls the newest onClose", () => {
+    const listen = vi.spyOn(document, "addEventListener");
+    const first = vi.fn();
+    const second = vi.fn();
+    const panel = (onClose: () => void) => (
+      <SidePanel title="T" onClose={onClose}>
+        text
+      </SidePanel>
+    );
+    const { rerender } = render(panel(first));
+    const count = () => listen.mock.calls.filter(([type]) => type === "keydown").length;
+    const before = count();
+    rerender(panel(second));
+    expect(count()).toBe(before);
+    escape(document.body);
+    expect(first).not.toHaveBeenCalled();
+    expect(second).toHaveBeenCalledTimes(1);
+    listen.mockRestore();
   });
 
   it("is left to a field, a popover and an open dialog, and to whoever handled it", () => {

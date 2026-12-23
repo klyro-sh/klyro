@@ -44,6 +44,11 @@ export function SidePanel({ title, level = 2, onClose, children }: SidePanelProp
   const ref = useRef<HTMLElement>(null);
   const Heading = level === 3 ? "h3" : "h2";
 
+  const close = useRef(onClose);
+  useEffect(() => {
+    close.current = onClose;
+  });
+
   // On the document: after a click on plain text the focus is on the body, not in the panel.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -54,11 +59,11 @@ export function SidePanel({ title, level = 2, onClose, children }: SidePanelProp
       // Their Escape is their own.
       if (target.matches("input, textarea, select") || target.closest("[popover]") !== null) return;
       const holder = panel.closest(".k-list-detail") ?? panel;
-      if (target === document.body || holder.contains(target)) onClose();
+      if (target === document.body || holder.contains(target)) close.current();
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  }, []);
 
   return (
     <aside ref={ref} className="k-side-panel" aria-labelledby={headingId}>
@@ -142,7 +147,12 @@ export function ListDetail(props: ListDetailProps) {
   }, []);
 
   useLayoutEffect(() => {
-    if (open) row.current = listRef.current?.querySelector('[aria-pressed="true"]') ?? null;
+    if (!open) return;
+    const chosen = listRef.current?.querySelector('[aria-pressed="true"]') ?? null;
+    // The item's column stays mounted while another item takes its place, so it would keep the last one's scroll.
+    const column = root.current?.querySelector(":scope > .k-list-detail-item");
+    if (column && chosen !== row.current) column.scrollTop = 0;
+    row.current = chosen;
   });
 
   useLayoutEffect(() => {
