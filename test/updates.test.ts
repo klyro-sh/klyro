@@ -37,11 +37,11 @@ describe("changelog entries", () => {
   });
 
   it("refuses a crafted header line at once, however many spaces it holds", () => {
-    // A lone \r is no line break, so a pattern that skips spaces around the value tries every split of them: seconds at this length.
-    const crafted = `---\na:${" ".repeat(4000)}x\rx\n---\ntext\n`;
+    // A lone \r is no line break, so a pattern that skips spaces around the value tries every split of them: about half a minute at this length, against under a millisecond. The limit is far from both, so a busy machine does not trip it.
+    const crafted = `---\na:${" ".repeat(6000)}x\rx\n---\ntext\n`;
     const start = performance.now();
     expect(() => parseChange(crafted)).toThrow(ChangeEntryError);
-    expect(performance.now() - start).toBeLessThan(1000);
+    expect(performance.now() - start).toBeLessThan(5000);
   });
 
   it("reads the PR number from a merge or a squash commit", () => {
