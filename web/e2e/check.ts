@@ -406,7 +406,7 @@ function listDetailDemo(page: Page, caption: string, out: Problem[]) {
   const selector = `ListDetail "${caption}"`;
   const demo = page
     .locator(".design-component", { has: page.locator("h3", { hasText: /^ListDetail$/ }) })
-    .locator(".design-demo", { has: page.locator("figcaption", { hasText: new RegExp(`^${caption}$`) }) });
+    .locator(".design-demo", { has: page.getByText(caption, { exact: true }) });
   const read = () => page.evaluate(listDetailState, caption);
   return {
     read,
