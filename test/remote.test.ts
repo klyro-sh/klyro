@@ -68,6 +68,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     inbox,
     views: {
       now: async () => ({ at: "2026-12-10T12:00:00.000Z", needsYou: [], tracks: [], sessions: [], health: [] }),
+      waiting: async () => ({ at: "2026-12-10T12:00:00.000Z", waiting: 3 }),
       shipped: async () => ({ days: [], timeZone: "UTC", total: 0 }),
       trackNames: async () => ({ names: [{ ref: "o/r#1", name: "portal", set: false }] }),
       shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),
@@ -212,9 +213,10 @@ describe("remote server: what each route does", () => {
   it("serves Now, Shipped, Settings, Updates, Decisions and Sessions read-only, under /api/v1 and /api", async () => {
     const r = await remote();
     await r.inbox.post(sampleDecision({ id: "cache" }));
-    for (const path of ["now", "shipped", "tracks/names", "settings", "updates", "decisions", "sessions", "openapi.json"]) {
+    for (const path of ["now", "now/waiting", "shipped", "tracks/names", "settings", "updates", "decisions", "sessions", "openapi.json"]) {
       expect((await r.call(`/api/v1/${path}`)).status, path).toBe(200);
     }
+    expect((await r.call("/api/v1/now/waiting")).json()).toEqual({ at: "2026-12-10T12:00:00.000Z", waiting: 3 });
     expect((await r.call("/api/v1/shipped/details?pr=o/r%2310")).json()).toMatchObject({ pr: "o/r#10", track: "o/r#1" });
     expect((await r.call("/api/decisions")).json()).toMatchObject({ remote: true, passkey: false, decisions: [{ decision: { posted: { id: "cache" } } }] });
     expect((await r.call("/api/v1/sessions")).json().sessions[0].name).toBe("klyro-worker-x");

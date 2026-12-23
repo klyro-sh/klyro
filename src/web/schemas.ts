@@ -21,6 +21,7 @@ import {
   SWITCHES,
   TICKET_STATUSES,
   type UpdatesView,
+  type WaitingView,
   WEB_CONFIG_KEYS,
 } from "./shared.js";
 import { awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
@@ -77,6 +78,13 @@ const need = z
     actions: z.array(ownerActionSchema).optional(),
     parts: needParts.optional(),
     related: z.array(related).optional(),
+    id: z.string().optional().describe("Unique within one answer, and the same in the next while the thing stands; always sent"),
+    label: z.string().optional().describe("The kind in words; always sent"),
+    title: z.string().optional().describe("One plain sentence; always sent"),
+    track: z.string().optional().describe("The registered track it is about, as owner/repo#n"),
+    ticket: z.string().optional().describe("The ticket it is about"),
+    since: iso.optional().describe("When it began, as an ISO 8601 time, only where Klyro knows it"),
+    decision: z.string().optional().describe("The id of the decision that asks the owner the same thing, only while it waits for them"),
   })
   .meta({ id: "NeedItem" });
 const card = z
@@ -151,6 +159,10 @@ export const shippedDetailsSchema = z
     limited: z.literal(true).optional().describe("GitHub is rate limited, and fields are missing for that reason"),
   })
   .meta({ id: "ShippedDetails" });
+
+export const waitingSchema = z
+  .strictObject({ at: iso, waiting: z.number().int().describe("The needsYou items of GET /now that name no decision") })
+  .meta({ id: "WaitingView" });
 
 export const trackNamesSchema = z
   .strictObject({ names: z.array(z.strictObject({ ref: z.string(), name: z.string(), set: z.boolean().describe("Whether the owner set the name") })) })
@@ -513,6 +525,7 @@ export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({
 
 export type SchemaChecks = [
   Assert<Matches<z.infer<typeof nowSchema>, NowView>>,
+  Assert<Matches<z.infer<typeof waitingSchema>, WaitingView>>,
   Assert<Matches<z.infer<typeof shippedSchema>, ShippedView>>,
   Assert<Matches<z.infer<typeof trackNamesSchema>, TrackNamesView>>,
   Assert<Matches<z.infer<typeof shippedDetailsSchema>, ShippedDetails>>,

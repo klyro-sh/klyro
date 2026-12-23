@@ -1,0 +1,190 @@
+import type { Decision } from "../decisions/model.js";
+import { shown } from "../github/review-panel.js";
+import { isClerkMergeQuestion } from "../pipeline/merge-hold.js";
+import type { Escalation } from "../pipeline/state.js";
+import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { safeText } from "../text.js";
+import type { NamedTrack } from "../tracks/names.js";
+import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
+
+/**
+ * What each "Needs you" item is called: its id, label and title, and the track,
+ * ticket and start it is about (SPEC "Web UI", Now). A title is a decision's
+ * question or the fixed words here with a ticket's title, a track's name or a
+ * check's name in them; it never holds an error, a path or a screen's text,
+ * which stay in the item's `text`. No model is called.
+ */
+export type NeedAbout = Required<Pick<NeedItem, "id" | "label" | "title">> & Pick<NeedItem, "track" | "ticket" | "since">;
+
+/** An item as the Now view makes it: `NeedItem` with what it always sets. */
+export type NeedDraft = NeedItem & NeedAbout;
+
+/** Something named in a title, with the item's own field for it. */
+interface Named {
+  readonly name: string;
+  readonly field: Pick<NeedItem, "track" | "ticket">;
+}
+
+const STALLED_LABELS: Readonly<Record<string, string>> = { worker: "Stalled worker", manager: "Stalled manager", triage: "Stalled triage" };
+
+/** Names the items of one answer from the tracks' names and the boards' ticket titles. */
+export class NeedNames {
+  private readonly tracks = new Map<string, NamedTrack>();
+  private readonly titles = new Map<string, string>();
+
+  constructor(tracks: readonly NamedTrack[], boards: readonly TrackBoard[]) {
+    for (const track of tracks) this.tracks.set(formatTicketRef(track.entry.ref).toLowerCase(), track);
+    for (const board of boards) {
+      for (const status of TICKET_STATUSES) for (const t of board.columns[status]) this.titles.set(t.ref.toLowerCase(), t.title);
+    }
+  }
+
+  /** The ticket's title as a board has it, unescaped; undefined when none has one. */
+  titleOf(ref: string): string | undefined {
+    const title = this.titles.get(ref.toLowerCase());
+    return title !== "" ? title : undefined;
+  }
+
+  /** A decision, by what it asks for. Its question is not cut: it holds 300 characters at most. */
+  decision(d: Decision): NeedAbout {
+    const { id, question, track, ticket, trust, repoTrust } = d.posted;
+    const label = isClerkMergeQuestion(d) ? "Merge" : trust !== undefined || repoTrust !== undefined ? "Folder trust" : "Decision";
+    return { id, label, title: safeText(question), ...this.track(track).field, ...(ticket !== undefined ? this.ticket(ticket).field : {}), since: d.postedAt };
+  }
+
+  /** The one item for every session that stopped on a login problem; it began with the first of them. */
+  signIn(rows: readonly SessionRow[]): NeedAbout {
+    const times = rows.flatMap((row) => (row.activity?.since !== undefined ? [Date.parse(row.activity.since)] : []));
+    return { id: "sign-in:sessions", label: "Sign-in", title: "Sign in again?", ...(times.length > 0 ? sinceField(Math.min(...times)) : {}) };
+  }
+
+  /** An accept of a held finding the clerk could not finish. */
+  finding(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
+    const { subject, ticket, fields } = this.raised(e, pull);
+    return { id: `finding:${subject}`, label: "Finding", title: `Klyro could not accept a finding on ${ticket}`, ...fields, ...sinceField(e.since) };
+  }
+
+  /** A merge question the inbox refused. It has no start: the clerk writes the entry again on each run. */
+  failedQuestion(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
+    const { subject, ticket, fields } = this.raised(e, pull);
+    return { id: `merge-question:${subject}`, label: "Merge", title: `Klyro could not ask you to merge ${ticket}`, ...fields };
+  }
+
+  /** A PR that waits in review with no approval. */
+  stuckReview(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
+    const { subject, ticket, fields } = this.raised(e, pull);
+    return { id: `review:${subject}`, label: "Stuck review", title: `Get the review of ${ticket} going again?`, ...fields, ...sinceField(e.since) };
+  }
+
+  /** A stuck or stalled session. `track` is the one the clerk recorded, for a worker whose own record names none. */
+  stalled(row: SessionRow, since: number | string | undefined, track?: string): NeedAbout {
+    const { whose, fields } = this.session(row, track);
+    return { id: `session:${row.name}`, label: STALLED_LABELS[row.role] ?? "Stalled session", title: `Get ${whose} going again?`, ...fields, ...sinceField(since) };
+  }
+
+  /** A session at its folder-trust prompt. */
+  trust(row: SessionRow): NeedAbout {
+    const { whose, fields } = this.session(row);
+    return { id: `trust:${row.name}`, label: "Folder trust", title: `Trust the folder of ${whose}?`, ...fields, ...sinceField(row.activity?.since) };
+  }
+
+  /** clerk.json that cannot be read. */
+  clerkRecord(): NeedAbout {
+    return { id: "clerk:record", label: "Klyro", title: "Klyro cannot read the clerk's record" };
+  }
+
+  /** A track that could not be read. */
+  unreadTrack(ref: string): NeedAbout {
+    const track = this.track(ref);
+    return { id: `track:${ref.toLowerCase()}`, label: "Track", title: `Klyro cannot read ${track.name}`, ...track.field };
+  }
+
+  /** A held ticket that waits for the owner's merge approval. */
+  held(ref: string, track: string): NeedAbout {
+    const ticket = this.ticket(ref);
+    return { id: `held:${ref.toLowerCase()}`, label: "Merge", title: `Merge ${ticket.name}?`, ...this.track(track).field, ...ticket.field };
+  }
+
+  /** A ticket whose status labels do not say one status. */
+  brokenTicket(ref: string, track: string): NeedAbout {
+    const ticket = this.ticket(ref);
+    return { id: `ticket:${ref.toLowerCase()}`, label: "Ticket", title: `Fix the status of ${ticket.name}?`, ...this.track(track).field, ...ticket.field };
+  }
+
+  /** A setup check. */
+  check(name: string): NeedAbout {
+    return { id: `check:${name}`, label: "Setup check", title: `Fix the setup check "${shown(name)}"?` };
+  }
+
+  /** A manager's check; `since` is given when the manager's activity is why it warns. */
+  manager(ref: TicketRef, since: string | undefined): NeedAbout {
+    const text = formatTicketRef(ref);
+    const track = this.track(text);
+    return { id: `manager:${text.toLowerCase()}`, label: "Manager", title: `Look at the manager of ${track.name}?`, ...track.field, ...sinceField(since) };
+  }
+
+  /** What a clerk's entry is about: its PR for the id, else its track, and its ticket for the title, else "a ticket on" its track. */
+  private raised(e: Escalation, pull: ChangeRef | undefined): { subject: string; ticket: string; fields: Pick<NeedItem, "track" | "ticket"> } {
+    const track = this.track(e.track);
+    const ticket = e.ticket !== undefined ? this.ticket(e.ticket) : undefined;
+    const known = ticket?.field.ticket !== undefined;
+    return {
+      subject: (pull !== undefined ? formatChangeRef(pull) : (canonical(e.track) ?? e.track)).toLowerCase(),
+      ticket: known ? ticket.name : `a ticket on ${track.name}`,
+      fields: { ...track.field, ...(known ? ticket.field : {}) },
+    };
+  }
+
+  /** A session by its role: "the worker on <ticket>", "the manager of <track>" or "the daily triage". */
+  private session(row: SessionRow, track?: string): { whose: string; fields: Pick<NeedItem, "track" | "ticket"> } {
+    if (row.role === "triage") return { whose: "the daily triage", fields: {} };
+    if (row.role === "manager") {
+      const own = this.track(row.ref);
+      return { whose: `the manager of ${own.name}`, fields: own.field };
+    }
+    const ticket = this.ticket(row.ref);
+    const on = track ?? row.track;
+    return { whose: `the worker on ${ticket.name}`, fields: { ...(on !== undefined ? this.track(on).field : {}), ...ticket.field } };
+  }
+
+  /** A track by its short name, with its ref as the field; one that is not registered by its ref, with no field. */
+  private track(text: string): Named {
+    const ref = canonical(text);
+    const known = ref === undefined ? undefined : this.tracks.get(ref.toLowerCase());
+    return known !== undefined ? { name: shown(known.name), field: { track: formatTicketRef(known.entry.ref) } } : { name: shown(ref ?? text), field: {} };
+  }
+
+  /** A ticket by its title on the board, else its ref; one whose ref does not parse has no field. */
+  private ticket(text: string): Named {
+    const ref = canonical(text);
+    if (ref === undefined) return { name: shown(text), field: {} };
+    return { name: shown(this.titleOf(ref) ?? ref), field: { ticket: ref } };
+  }
+}
+
+/** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. */
+export function uniqueIds(items: readonly NeedDraft[]): NeedDraft[] {
+  const used = new Set<string>();
+  return items.map((item) => {
+    let id = item.id;
+    for (let n = 2; used.has(id); n += 1) id = `${item.id}~${n}`;
+    used.add(id);
+    return id === item.id ? item : { ...item, id };
+  });
+}
+
+/** The ref as Klyro writes it, or undefined when the text is none. */
+function canonical(text: string): string | undefined {
+  try {
+    return formatTicketRef(parseTicketRef(text));
+  } catch {
+    return undefined;
+  }
+}
+
+/** `since` as an ISO time, left out when it is not known or no time a date can hold. */
+function sinceField(since: number | string | undefined): Pick<NeedItem, "since"> {
+  if (since === undefined) return {};
+  const at = new Date(since);
+  return Number.isNaN(at.getTime()) ? {} : { since: at.toISOString() };
+}

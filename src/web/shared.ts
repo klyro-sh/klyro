@@ -46,6 +46,26 @@ export interface NeedItem {
   readonly parts?: NeedParts;
   /** What this item links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
+  /** `<type>:<subject>`, unique within one answer and the same in the next while the thing stands; a decision's own id on an item of kind `decision`. The Now view always sets it. */
+  readonly id?: string;
+  /** The kind in words, such as "Merge". The Now view always sets it. */
+  readonly label?: string;
+  /** One plain sentence: the decision's question, or fixed words with the ticket's title or the track's name. The Now view always sets it. */
+  readonly title?: string;
+  /** The registered track it is about, as `owner/repo#n`. */
+  readonly track?: string;
+  /** The ticket it is about. */
+  readonly ticket?: string;
+  /** When it began (ISO time), only where Klyro knows it. */
+  readonly since?: string;
+  /** The decision that asks the owner the same thing, only while it waits for them; never on an item of kind `decision`. */
+  readonly decision?: string;
+}
+
+/** How many things wait for the owner: the Now view's items that name no `decision`. */
+export interface WaitingView {
+  readonly at: string;
+  readonly waiting: number;
 }
 
 /** One thing a ticket, session, decision, finding, Needs-you item, shipped item or changelog entry links to, such as a failed CI run, or why that link is missing. */

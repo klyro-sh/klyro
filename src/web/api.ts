@@ -35,6 +35,7 @@ import {
   shippedDetailsSchema,
   shippedSchema,
   trackNamesSchema,
+  waitingSchema,
   signChallengeBody,
   signedInSchema,
   signedOutSchema,
@@ -143,6 +144,7 @@ const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscal
 
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
+  { id: "getWaiting", method: "GET", path: "/now/waiting", summary: "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old", response: waitingSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
   { id: "getTrackNames", method: "GET", path: "/tracks/names", summary: "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub", response: trackNamesSchema, remote: "read" },
   { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number" }, requiredQuery: ["pr"], response: shippedDetailsSchema, remote: "read" },
