@@ -1196,7 +1196,9 @@ export class TrackRun {
     ];
     // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
     // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    // A settle time of another head goes, or a branch set back to that head would merge with no new one.
     if (unmet.length === 0 && pull.mergeState === "unknown") {
+      if (this.state.readySince[key]?.head !== pull.headSha) delete this.state.readySince[key];
       if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
       return;
     }

@@ -2000,6 +2000,27 @@ describe("clerk", () => {
       expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: NEW_HEAD }]);
     });
 
+    it("starts the settle time over when the branch goes back to a head that had settled", async () => {
+      const w = await setup();
+      const push = (oid: string) => {
+        w.pull.headRefOid = oid;
+        w.pull.reviews = [{ state: "APPROVED", oid }];
+      };
+      await w.clerk().run();
+      w.clock.advance(SETTLE_MS);
+      push(NEW_HEAD);
+      w.pull.mergeStateStatus = "UNKNOWN";
+      await w.clerk().run();
+      push(HEAD);
+      w.pull.mergeStateStatus = "CLEAN";
+      const report = await w.clerk().run();
+      expect(report.notes).toContain(`o/r#10: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+      expect(w.gh.merges).toEqual([]);
+      w.clock.advance(SETTLE_MS);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual(MERGED);
+    });
+
     type Ready = Awaited<ReturnType<typeof setup>>;
     const removeStatus = (w: Ready, context: string) => {
       const at = w.gh.statuses.findIndex((s) => s.context === context);
