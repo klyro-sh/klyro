@@ -378,7 +378,7 @@ export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, bra
  * the request, else a ChangeWriteUnconfirmedError. Only a 4xx says it refused; the
  * client gives a lost connection the status 500.
  */
-function writeFailure(error: unknown): unknown {
+export function writeFailure(error: unknown): unknown {
   const { status, message } = error as { status?: number; message?: string };
   if (status !== undefined && status >= 400 && status < 500) return error;
   return new ChangeWriteUnconfirmedError(message ?? "no answer", { cause: error });
@@ -541,6 +541,20 @@ export async function markPullReady(client: GitHubClient, pull: ChangeRef): Prom
 export async function postPullComment(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
   const { owner, repo, number } = githubParts(pull);
   await client.rest.issues.createComment({ owner, repo, issue_number: number, body });
+}
+
+/** Posts the same comment without the client's retries. Any 2xx is done; gives the comment's link when the answer holds one. */
+export async function postPullCommentOnce(client: GitHubClient, pull: ChangeRef, body: string): Promise<string | undefined> {
+  const { owner, repo, number } = githubParts(pull);
+  let answer: unknown;
+  try {
+    ({ data: answer } = await client.rest.issues.createComment({ owner, repo, issue_number: number, body, request: { retries: 0 } }));
+  } catch (error) {
+    throw writeFailure(error);
+  }
+  // An answer that was cut short is text, whatever the client's types say.
+  const url = (answer as { html_url?: unknown } | null | undefined)?.html_url;
+  return typeof url === "string" && url.startsWith("https://") ? url : undefined;
 }
 
 /** How many review threads, and comments per thread, one held-finding read takes. */

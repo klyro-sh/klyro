@@ -13,7 +13,8 @@ export const MACOS_JOB = "Full check (macos-latest)";
  * How many times the clerk re-runs a macOS job that got no runner, per head.
  * Klyro's rules allow re-running a CI failure unrelated to the change up to
  * three times; after the third re-run also loses its runner, the clerk stops
- * and tells the manager.
+ * and tells the manager. `klyro change rerun` (src/sessions/own-change.ts) has
+ * the same limit for each run, counted by the attempt GitHub gives.
  */
 export const MACOS_RERUNS = 3;
 

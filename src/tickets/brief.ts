@@ -84,10 +84,16 @@ export interface Brief {
 }
 
 /**
+ * The text of RESULT_MARKER without its comment brackets. The guard and
+ * `klyro change comment` refuse a worker's comment that holds it anywhere.
+ */
+export const RESULT_TEXT = "klyro:result";
+
+/**
  * The first line of a result comment: an issue comment, by the owner's login,
  * that holds the result of a `ships: none` ticket.
  */
-export const RESULT_MARKER = "<!-- klyro:result -->";
+export const RESULT_MARKER = `<!-- ${RESULT_TEXT} -->`;
 
 /**
  * A brief line: `size:`, `risk:` or `ships:`, before the first `##` heading
@@ -135,8 +141,12 @@ function briefLineProblem(key: BriefLineKey, value: string): string | undefined 
 }
 
 export class BriefError extends Error {
-  constructor(readonly problems: readonly string[]) {
+  // A plain field, not a parameter property: the hooks load this file, and Node runs it from source by stripping types only.
+  readonly problems: readonly string[];
+
+  constructor(problems: readonly string[]) {
     super(`the brief is not complete:\n${problems.map((p) => `- ${p}`).join("\n")}`);
+    this.problems = problems;
     this.name = "BriefError";
   }
 }

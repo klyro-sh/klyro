@@ -1,11 +1,11 @@
-import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { downloadArtifact, latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runArtifacts, runJobs, runSource } from "./actions.js";
+import { downloadArtifact, latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
@@ -20,6 +20,7 @@ import {
   markPullReady,
   openDraftPull,
   postPullComment,
+  postPullCommentOnce,
   readChangeChecks,
   readPull,
   readReviewSnapshot,
@@ -27,6 +28,7 @@ import {
   setPullBody,
   squashMerge,
   type TicketLinks,
+  writeFailure,
 } from "./pulls.js";
 import { resolveToken, type TokenSource } from "./token.js";
 
@@ -140,6 +142,10 @@ export class GitHubCodeHost implements CodeHost {
     return postPullComment(this.client, change, body);
   }
 
+  commentOnChangeOnce(change: ChangeRef, body: string): Promise<string | undefined> {
+    return postPullCommentOnce(this.client, change, body);
+  }
+
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void> {
     return setCommitStatus(this.client, change, sha, status);
   }
@@ -170,6 +176,18 @@ export class GitHubCodeHost implements CodeHost {
 
   rerunFailedJobs(at: ChangeRef | TicketRef, runId: number): Promise<void> {
     return rerunFailedJobs(this.client, at, runId);
+  }
+
+  headRuns(change: ChangeRef, headSha: string): Promise<HeadRun[]> {
+    return runsOnHead(this.client, change, headSha);
+  }
+
+  async rerunFailedJobsOnce(at: ChangeRef | TicketRef, runId: number): Promise<void> {
+    try {
+      await rerunFailedJobs(this.client, at, runId, { once: true });
+    } catch (error) {
+      throw writeFailure(error);
+    }
   }
 
   ciRunSource(at: TicketRef, runId: number): Promise<CiRunSource | undefined> {
