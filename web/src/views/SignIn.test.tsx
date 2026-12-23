@@ -8,6 +8,7 @@ import { storedToken } from "../session";
 import { at, type Call, fail, stubFetch } from "../test-fetch";
 import { dismissed, flush, removePasskey, stubPasskey, stubStorage } from "../test-passkey";
 import { SETTINGS_VIEW } from "./settings/test-defaults";
+import { wording } from "./SignIn";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -349,5 +350,27 @@ describe.each([
     expect(codesIn(screen.getByRole("alert"))).toEqual([markup]);
     expect(codesIn(screen.getByText(server.recovery))).toEqual([]);
     expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+});
+
+describe("wording", () => {
+  it.each([
+    ["sign-in", "held", "Use your passkey", "Not signed in"],
+    ["first", "register", "Register a passkey", "Not registered"],
+    ["enroll", undefined, "Register this device", "Not registered"],
+    ["enroll", "prompt", "Register this device", "Not registered"],
+    ["enroll", "held", "Register this device", "Already registered"],
+    ["enroll", "register", "Register this device", "The registration did not finish"],
+  ] as const)("titles %s after %s", (purpose, stopped, card, errorTitle) => {
+    expect(wording(purpose, purpose !== "first", true, stopped)).toMatchObject({ card, errorTitle });
+  });
+
+  it("names a new enrollment code only where one helps, and never on the localhost page", () => {
+    const names = (remote: boolean, passkey: boolean, stopped: "prompt" | "held" | "register" | "registered") => wording(remote ? "enroll" : "first", remote, passkey, stopped).status?.includes("klyro remote enroll");
+    for (const passkey of [true, false]) {
+      expect((["prompt", "held", "register", "registered"] as const).map((stopped) => names(true, passkey, stopped))).toEqual([true, false, true, false]);
+      expect((["prompt", "held", "register", "registered"] as const).map((stopped) => names(false, passkey, stopped))).toEqual([false, false, false, false]);
+    }
+    expect(wording("sign-in", true, true, undefined).status).toBeUndefined();
   });
 });

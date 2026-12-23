@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 import { NEEDS_CODE } from "../../../src/web/shared-admin";
 import { ApiError, api, apiOrNoAnswer } from "../api";
 import { CommandText } from "../command-text";
@@ -19,17 +19,11 @@ function reason(e: unknown, remote: boolean): string {
   return remote ? NO_ANSWER : "Klyro's server cannot be reached. Check that klyro inbox serve runs, then try again.";
 }
 
-/** The two commands that make a code. A code of one is never sent as the other's: "identity" signs in, and on localhost registers the first passkey; "enroll" registers a device on the Tailscale page. */
-type CodeKind = "identity" | "enroll";
-
 /**
  * How far a registration that did not sign in came after the server took its code: the prompt gave nothing, the device
  * already holds a passkey for this page, the server's answer to the new passkey was a failure, or it is registered.
  */
 type Stopped = "prompt" | "held" | "register" | "registered";
-
-/** The error's title on the Tailscale page where "Not registered" would be wrong. */
-const NOT_REGISTERED: Partial<Record<Stopped, string>> = { held: "Already registered", register: "The registration did not finish" };
 
 /** What a browser throws when the device holds one of the passkeys the options exclude: those registered for this page. */
 const alreadyHeld = (e: unknown) => e instanceof PromptError && e.cause instanceof Error && e.cause.name === "InvalidStateError";
@@ -38,112 +32,237 @@ const hasChallenge = (data: { challenge?: unknown }) => typeof data.challenge ==
 const hasToken = (data: { token?: unknown }) => typeof data.token === "string";
 const isRegistered = (data: Partial<Registered>) => data.registered === true;
 
+/** On the Tailscale page an answer that is not Klyro's, such as a proxy's, counts as none. */
+const post = <T,>(remote: boolean, path: string, body: unknown, expected: (data: Partial<T>) => boolean): Promise<T> =>
+  remote ? apiOrNoAnswer<T>(path, body, expected) : api<T>(path, body);
+
+/** Registers this device's passkey. `reach` hears how far it came, first once the server has taken the code. */
+async function register(remote: boolean, code: string, reach: (now: Stopped) => void): Promise<string | undefined> {
+  const options = await post<{ challenge: string }>(remote, "/api/passkey/options", code !== "" ? { code } : {}, hasChallenge);
+  reach("prompt");
+  const response = await createPasskey(options).catch((e: unknown) => {
+    if (alreadyHeld(e)) reach("held");
+    throw e;
+  });
+  reach("register");
+  const { token } = await post<Registered>(remote, "/api/passkey/register", { response }, isRegistered);
+  reach("registered");
+  return token;
+}
+
+/** What the screen is for now: signing in, the localhost page's first registration, or registering a device on the Tailscale page. */
+export type Purpose = "sign-in" | "first" | "enroll";
+
+/** The one place that picks the screen's words. `passkey` says that some device has one for this page, never that it is this one. */
+export function wording(purpose: Purpose, remote: boolean, passkey: boolean, stopped: Stopped | undefined): { card: string; errorTitle: string; status: string | undefined } {
+  const status = stopped === undefined ? undefined : remote ? nextStep(stopped, passkey) : passkey ? "Your passkey is registered. Sign in with it." : "That code is used up. Get a new one before you try again.";
+  if (purpose === "sign-in") return { card: "Use your passkey", errorTitle: "Not signed in", status };
+  if (purpose === "first") return { card: "Register a passkey", errorTitle: "Not registered", status };
+  const errorTitle = stopped === "held" ? "Already registered" : stopped === "register" ? "The registration did not finish" : "Not registered";
+  return { card: "Register this device", errorTitle, status };
+}
+
+/** One attempt at a time, and what came of the last one. */
+function useAttempt() {
+  const { begin, finish } = useIdentity();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string>();
+  const [stopped, setStopped] = useState<Stopped>();
+
+  /** `run` answers a session token; `ended` hears how far a registration came, before the page is read again. */
+  const attempt = async (run: (reach: (now: Stopped) => void) => Promise<string | undefined>, why: (e: unknown) => string, ended: (came: Stopped | undefined) => void) => {
+    if (!begin()) return;
+    setBusy(true);
+    setError(undefined);
+    setStopped(undefined);
+    let came: Stopped | undefined;
+    let stored = false;
+    try {
+      if (!passkeysSupported()) setError(`Cannot sign in here: ${UNSUPPORTED}.`);
+      else if (!storageWorks()) setError(NO_STORAGE);
+      else {
+        const token = await run((now) => {
+          came = now;
+        });
+        stored = token !== undefined && storeToken(token);
+        if (token !== undefined && !stored) setError(NO_STORAGE);
+      }
+    } catch (e) {
+      setError(why(e));
+    }
+    if (!stored) setStopped(came);
+    ended(came);
+    const read = finish(stored);
+    // A stored token opens the page with this read; after a failure the owner may try again at once.
+    if (stored) await read;
+    setBusy(false);
+  };
+  const clear = () => {
+    setError(undefined);
+    setStopped(undefined);
+  };
+  return { busy, error, stopped, attempt, clear };
+}
+type Attempt = ReturnType<typeof useAttempt>;
+
+/** The field for a one-time code, and below it where to get one. */
+function CodeField({ label, code, onType, autoFocus, children }: { label: string; code: string; onType: (text: string) => void; autoFocus: boolean; children: ReactNode }) {
+  return (
+    <>
+      <TextField label={label} value={code} onChange={(e) => onType(e.target.value)} maxLength={40} autoComplete="off" autoCapitalize="characters" spellCheck={false} autoFocus={autoFocus} />
+      <p className="muted small">{children}</p>
+    </>
+  );
+}
+
+/** What is typed in one form. Each form gets only its own, so a code never goes to the other's route. */
+type Code = readonly [string, (text: string) => void];
+type CodeOpen = "owner" | "server" | undefined;
+
+/** Signs in, or on the localhost page registers the first passkey. Its code is one of `klyro identity code`. */
+function PasskeyForm({ own, remote, first, tries, codeOpen, openCode, onEnroll }: { own: Code; remote: boolean; first: boolean; tries: Attempt; codeOpen: CodeOpen; openCode: (by: "owner" | "server") => void; onEnroll: () => void }) {
+  const [code, setCode] = own;
+  const typed = code.trim();
+
+  const signIn = async () => {
+    const assertion = await signWithPasskey(await post<{ challenge: string }>(remote, "/api/signin/options", {}, hasChallenge));
+    try {
+      const { token } = await post<{ token: string }>(remote, "/api/signin", { assertion, ...(typed !== "" ? { code: typed } : {}) }, hasToken);
+      setCode("");
+      return token;
+    } catch (e) {
+      // Only this text says that a code is what is missing; a device that is not let in gets a 403 too.
+      if (e instanceof ApiError && e.status === 403 && e.message === NEEDS_CODE) openCode("server");
+      throw e;
+    }
+  };
+  const why = (e: unknown) => reason(e, remote) + (remote && e instanceof PromptError ? " If this device has no passkey for this page yet, register this device." : "");
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    void tries.attempt(first ? (reach) => register(remote, typed, reach) : signIn, why, (came) => {
+      if (came === undefined) return;
+      setCode("");
+      // The next sign-in may need a code.
+      openCode("server");
+    });
+  };
+
+  const showCode = first || codeOpen !== undefined;
+  return (
+    <form onSubmit={submit}>
+      {first && <p>Enter a one-time code to register a passkey for this page. It signs you in too.</p>}
+      {showCode && (
+        <CodeField
+          label="One-time code"
+          code={code}
+          onType={(text) => {
+            setCode(text);
+            // What is typed stays in sight, also when a passkey is registered meanwhile.
+            openCode("server");
+          }}
+          autoFocus={codeOpen === "owner"}
+        >
+          Get a code with <code>klyro identity code</code>, in a terminal on {remote ? "Klyro's machine" : "this Mac"} outside Klyro sessions.
+        </CodeField>
+      )}
+      <p className="inline">
+        <Button type="submit" busy={tries.busy}>
+          {first ? "Register a passkey" : "Sign in with your passkey"}
+        </Button>
+        {!showCode && (
+          <Button variant="secondary" onClick={() => openCode("owner")}>
+            Enter a code
+          </Button>
+        )}
+        {remote && (
+          <Button variant="secondary" disabled={tries.busy} onClick={onEnroll}>
+            Register this device
+          </Button>
+        )}
+      </p>
+    </form>
+  );
+}
+
+/** Registers this device on the Tailscale page. Its code is one of `klyro remote enroll`, and goes nowhere else. */
+function EnrollForm({ own, tries, chosen, onUse, onEnd, onBack }: { own: Code; tries: Attempt; chosen: boolean; onUse: () => void; onEnd: (came: Stopped | undefined) => void; onBack: (() => void) | undefined }) {
+  const [code, setCode] = own;
+  const submit = (event: FormEvent) => {
+    event.preventDefault();
+    onUse();
+    void tries.attempt(
+      (reach) => register(true, code.trim(), reach),
+      (e) => (alreadyHeld(e) ? "This device already has a passkey for this page." : reason(e, true)),
+      (came) => {
+        if (came !== undefined) setCode("");
+        onEnd(came);
+      },
+    );
+  };
+  return (
+    <form onSubmit={submit}>
+      <p>Enter a one-time code to register a passkey for this page on this device. It signs you in too.</p>
+      <CodeField
+        label="Enrollment code"
+        code={code}
+        onType={(text) => {
+          setCode(text);
+          onUse();
+        }}
+        autoFocus={chosen}
+      >
+        Get a code with <code>klyro remote enroll</code>, in a terminal on Klyro's machine outside Klyro sessions, or in Settings, Access on the localhost page there.
+      </CodeField>
+      <p className="inline">
+        <Button type="submit" busy={tries.busy}>
+          Register a passkey
+        </Button>
+        {onBack !== undefined && (
+          <Button variant="secondary" disabled={tries.busy} onClick={onBack}>
+            Back to sign in
+          </Button>
+        )}
+      </p>
+    </form>
+  );
+}
+
 /**
  * The sign-in screen (SPEC.md "Identity"). The localhost page has one passkey: the screen signs in with it, or registers
  * the first one. On the Tailscale page `passkey` says only that some device has one, so registering this device is
  * always offered beside signing in.
  */
 export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: boolean }) {
-  const { view, unopened, ask, begin, finish } = useIdentity();
-  const [codes, setCodes] = useState<Readonly<Record<CodeKind, string>>>({ identity: "", enroll: "" });
-  const [codeOpen, setCodeOpen] = useState<"owner" | "server">();
-  /** The owner chose to register this device, on the Tailscale page. */
+  const { view, unopened, ask } = useIdentity();
+  const tries = useAttempt();
+  const { error, stopped } = tries;
+  const identityCode = useState("");
+  const enrollCode = useState("");
+  const [codeOpen, setCodeOpen] = useState<CodeOpen>();
+  const openCode = (by: "owner" | "server") => setCodeOpen((open) => open ?? by);
+  /** The owner uses the enrollment form: it stays, also when another device registers meanwhile. */
   const [enrolling, setEnrolling] = useState(false);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
-  const [stopped, setStopped] = useState<Stopped>();
-  /** How far the registration that runs has come. */
-  const reached = useRef<Stopped>(undefined);
   const heading = useRef<HTMLHeadingElement>(null);
   // As the screen appears, and only then.
   useEffect(() => {
     if (takeFocus) heading.current?.focus();
   }, []);
   const passkey = view?.passkey === true;
-  const registers = !passkey || (remote && enrolling);
-  const kind: CodeKind = remote && registers ? "enroll" : "identity";
-  const code = codes[kind];
-  const setCode = (text: string) => setCodes((all) => ({ ...all, [kind]: text }));
+  const purpose: Purpose = remote ? (!passkey || enrolling ? "enroll" : "sign-in") : passkey ? "sign-in" : "first";
+  const words = wording(purpose, remote, passkey, stopped);
 
-  const attempt = async (run: () => Promise<string | undefined>) => {
-    if (!begin()) return;
-    setBusy(true);
-    setError(undefined);
-    setStopped(undefined);
-    reached.current = undefined;
-    let stored = false;
-    try {
-      if (!passkeysSupported()) setError(`Cannot sign in here: ${UNSUPPORTED}.`);
-      else if (!storageWorks()) setError(NO_STORAGE);
-      else {
-        const token = await run();
-        stored = token !== undefined && storeToken(token);
-        if (token !== undefined && !stored) setError(NO_STORAGE);
-      }
-    } catch (e) {
-      const pointer = remote && !registers && e instanceof PromptError ? " If this device has no passkey for this page yet, register this device." : "";
-      setError(remote && registers && alreadyHeld(e) ? "This device already has a passkey for this page." : reason(e, remote) + pointer);
-    }
-    const came = reached.current;
-    if (stored || came !== undefined) setCode("");
-    if (stored || came === "registered") setEnrolling(false);
-    if (!stored && came !== undefined) {
-      setStopped(came);
-      // The next sign-in may need a code. After a prompt that gave nothing there is none to sign in with on this device.
-      if (!remote || came !== "prompt") setCodeOpen("server");
-    }
-    const read = finish(stored);
-    // A stored token opens the page with this read; after a failure the owner may try again at once.
-    if (stored) await read;
-    setBusy(false);
-  };
-
-  /** On the Tailscale page an answer that is not Klyro's, such as a proxy's, counts as none. */
-  const post = <T,>(path: string, body: unknown, expected: (data: Partial<T>) => boolean): Promise<T> => (remote ? apiOrNoAnswer<T>(path, body, expected) : api<T>(path, body));
-  const typed = code.trim();
-  const signIn = async () => {
-    const assertion = await signWithPasskey(await post<{ challenge: string }>("/api/signin/options", {}, hasChallenge));
-    try {
-      return (await post<{ token: string }>("/api/signin", { assertion, ...(typed !== "" ? { code: typed } : {}) }, hasToken)).token;
-    } catch (e) {
-      // Only this text says that a code is what is missing; a device that is not let in gets a 403 too.
-      if (e instanceof ApiError && e.status === 403 && e.message === NEEDS_CODE) setCodeOpen((open) => open ?? "server");
-      throw e;
-    }
-  };
-  const register = async () => {
-    // The form stays while the attempt runs and after it fails, also when another device registers meanwhile.
-    if (remote) setEnrolling(true);
-    const options = await post<{ challenge: string }>("/api/passkey/options", typed !== "" ? { code: typed } : {}, hasChallenge);
-    reached.current = "prompt";
-    const response = await createPasskey(options).catch((e: unknown) => {
-      if (alreadyHeld(e)) reached.current = "held";
-      throw e;
-    });
-    reached.current = "register";
-    const { token } = await post<Registered>("/api/passkey/register", { response }, isRegistered);
-    reached.current = "registered";
-    return token;
-  };
-  const type = (text: string) => {
-    setCode(text);
-    // What is typed stays in sight, also when the form changes under it.
-    if (kind === "enroll") setEnrolling(true);
-    else setCodeOpen((open) => open ?? "server");
-  };
-  const submit = (event: FormEvent) => {
-    event.preventDefault();
-    void attempt(registers ? register : signIn);
-  };
-  const show = (form: "enroll" | "sign-in") => {
-    setEnrolling(form === "enroll");
-    setError(undefined);
-    setStopped(undefined);
+  const back = () => {
+    setEnrolling(false);
+    tries.clear();
     // The button that was pressed is gone; the enrollment form's field takes the focus itself.
-    if (form === "sign-in") heading.current?.focus();
+    heading.current?.focus();
+  };
+  const enrolled = (came: Stopped | undefined) => {
+    if (came === "registered") setEnrolling(false);
+    // The next sign-in may need a code. After a prompt that gave nothing there is none to sign in with on this device.
+    if (came !== undefined && came !== "prompt") openCode("server");
   };
 
-  const showCode = registers || codeOpen !== undefined;
   return (
     <section className="view">
       <h1 ref={heading} tabIndex={-1}>
@@ -154,57 +273,29 @@ export function SignIn({ remote, takeFocus }: { remote: boolean; takeFocus: bool
       ) : (
         <>
           {unopened?.kind === "refused" && error === undefined && <ErrorState title="Not signed in" message="The sign-in did not hold. Try again." />}
-          {error !== undefined && <ErrorState title={!registers ? "Not signed in" : (remote && stopped !== undefined && NOT_REGISTERED[stopped]) || "Not registered"} message={<CommandText text={error} />} />}
-          {stopped !== undefined && (
+          {error !== undefined && <ErrorState title={words.errorTitle} message={<CommandText text={error} />} />}
+          {words.status !== undefined && (
             <p role="status">
-              <CommandText text={remote ? nextStep(stopped, passkey) : passkey ? "Your passkey is registered. Sign in with it." : "That code is used up. Get a new one before you try again."} />
+              <CommandText text={words.status} />
             </p>
           )}
-          <Card title={!registers ? "Use your passkey" : remote ? "Register this device" : "Register a passkey"}>
-            <form onSubmit={submit}>
-              {registers && <p>Enter a one-time code to register a passkey for this page{remote ? " on this device" : ""}. It signs you in too.</p>}
-              {showCode && (
-                <>
-                  <TextField
-                    key={kind}
-                    label={kind === "enroll" ? "Enrollment code" : "One-time code"}
-                    value={code}
-                    onChange={(e) => type(e.target.value)}
-                    maxLength={40}
-                    autoComplete="off"
-                    autoCapitalize="characters"
-                    spellCheck={false}
-                    autoFocus={kind === "enroll" ? enrolling : codeOpen === "owner"}
-                  />
-                  <p className="muted small">
-                    {kind === "enroll" ? (
-                      <>
-                        Get a code with <code>klyro remote enroll</code>, in a terminal on Klyro's machine outside Klyro sessions, or in Settings, Access on the localhost page there.
-                      </>
-                    ) : (
-                      <>
-                        Get a code with <code>klyro identity code</code>, in a terminal on {remote ? "Klyro's machine" : "this Mac"} outside Klyro sessions.
-                      </>
-                    )}
-                  </p>
-                </>
-              )}
-              <p className="inline">
-                <Button type="submit" busy={busy}>
-                  {registers ? "Register a passkey" : "Sign in with your passkey"}
-                </Button>
-                {!showCode && (
-                  <Button variant="secondary" onClick={() => setCodeOpen("owner")}>
-                    Enter a code
-                  </Button>
-                )}
-                {remote && passkey && (
-                  <Button variant="secondary" disabled={busy} onClick={() => show(registers ? "sign-in" : "enroll")}>
-                    {registers ? "Back to sign in" : "Register this device"}
-                  </Button>
-                )}
-              </p>
-            </form>
+          <Card title={words.card}>
+            {purpose === "enroll" ? (
+              <EnrollForm own={enrollCode} tries={tries} chosen={enrolling} onUse={() => setEnrolling(true)} onEnd={enrolled} onBack={passkey ? back : undefined} />
+            ) : (
+              <PasskeyForm
+                own={identityCode}
+                remote={remote}
+                first={purpose === "first"}
+                tries={tries}
+                codeOpen={codeOpen}
+                openCode={openCode}
+                onEnroll={() => {
+                  setEnrolling(true);
+                  tries.clear();
+                }}
+              />
+            )}
           </Card>
         </>
       )}
