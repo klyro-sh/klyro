@@ -572,7 +572,7 @@ describe("klyro helper refuses, with nothing started", () => {
     const args = [HELPER, "--file", ".klyro-helper/p.md"];
     const asks = /write a \.gitignore that holds only \* in \.klyro-helper\/ first/;
     await refused(args, asks, { from: "w1" });
-    for (const text of ["", "*.md\n", "*\n!p.md\n"]) {
+    for (const text of ["", "*.md\n", "*\n!p.md\n", " *\n", "*\t\n"]) {
       await writeFile(join(dir, ".gitignore"), text);
       await refused(args, asks, { from: "w1" });
     }
@@ -580,6 +580,11 @@ describe("klyro helper refuses, with nothing started", () => {
       await writeFile(join(dir, ".gitignore"), text);
       expect((await helper(args, { from: "w1" })).codes).toEqual([0]);
     }
+    // Git does not follow a linked .gitignore, whatever its target holds.
+    await writeFile(join(records.w1.cwd, "star"), "*\n");
+    await rm(join(dir, ".gitignore"));
+    await symlink(join(records.w1.cwd, "star"), join(dir, ".gitignore"));
+    await refused(args, asks, { from: "w1" });
   });
 
   it("a --file that is a protected path, a FIFO or missing", async () => {

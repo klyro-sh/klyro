@@ -1,4 +1,4 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
@@ -140,9 +140,15 @@ async function promptFile(deps: HelperCommandDeps, session: CallingSession, file
   return read(path);
 }
 
-/** Refuses while the folder of the helpers' files has no `.gitignore` of `*`: git would add the prompts and briefs in it to the session's PR. */
+/**
+ * Refuses while the folder of the helpers' files has no `.gitignore` of `*`:
+ * git would add the prompts and briefs in it to the session's PR. Git follows
+ * no linked `.gitignore`, and a space or tab before the `*` is part of the
+ * pattern, so neither counts.
+ */
 async function requireIgnored(ignore: string, read: (path: string) => Promise<string>): Promise<void> {
-  const why = await read(ignore).then((text) => (text.trim() === "*" ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
+  const linked = await lstat(ignore).then((s) => s.isSymbolicLink(), () => false);
+  const why = linked ? `${ignore} is a link` : await read(ignore).then((text) => (/^\*(\r?\n)*$/.test(text) ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
   if (why !== undefined) throw new Refusal(`write a .gitignore that holds only * in ${HELPER_FILES_DIR}/ first, so git never adds the files there (${why})`);
 }
 
