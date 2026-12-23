@@ -1,0 +1,12 @@
+/* The System page's Updates tab: its state, and the changelog entries as lists. Classes start updates-. */
+.updates-line { margin: 0 0 var(--space-4); overflow-wrap: anywhere; }
+.updates-day { margin: var(--space-6) 0 var(--space-4); font-size: var(--text-sm); font-weight: var(--weight-strong); color: var(--muted); }
+.updates-list { list-style: none; padding: 0; margin: 0 0 var(--space-4); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.updates-list > li { display: grid; grid-template-columns: 4rem minmax(0, 1fr); gap: var(--space-5); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); }
+.updates-list > li:last-child { border-bottom: none; }
+.updates-entry { overflow-wrap: anywhere; }
+.updates-entry > p { margin: 0 0 var(--space-1); }
+
+@media (max-width: 720px) {
+  .updates-tools { flex-direction: column; align-items: stretch; width: 100%; }
+}

@@ -494,13 +494,14 @@ describe("addresses", () => {
     ["Sessions", "/sessions", "Sessions"],
     ["Shipped", "/shipped", "Shipped"],
     ["Memory", "/memory", "Memory"],
-    ["System", "/system?tab=health", "Health"],
+    ["System", "/system?tab=health", "System"],
     ["Settings", "/settings", "Settings"],
     ["More", "/more", "More"],
   ] as const;
   const nav = () => within(screen.getByRole("navigation", { name: "Views" }));
   const current = () => nav().getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
   const heading = () => document.querySelector("main h1")?.textContent;
+  const tabHeading = () => document.querySelector("main [role=tabpanel] h2")?.textContent;
   const pop = (path: string) =>
     act(async () => {
       history.pushState(null, "", path);
@@ -542,16 +543,16 @@ describe("addresses", () => {
   it("goes back from Updates to Health, two tabs of one path", async () => {
     at("/system?tab=health");
     render(<App />);
-    await waitFor(() => expect(heading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("Health"));
     await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Updates" })));
-    await waitFor(() => expect(heading()).toBe("Updates"));
+    await waitFor(() => expect(tabHeading()).toBe("Klyro is up to date"));
     await pop("/system?tab=health");
-    await waitFor(() => expect(heading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("Health"));
     expect(current()).toEqual(["System"]);
   });
 
   it("shows Health for /system with no tab or an unknown one, and Decisions for an unknown address", async () => {
-    for (const [path, head, label] of [["/system", "Health", "System"], ["/system?tab=x", "Health", "System"], ["/nowhere", "Decisions", "Inbox"]] as const) {
+    for (const [path, head, label] of [["/system", "System", "System"], ["/system?tab=x", "System", "System"], ["/nowhere", "Decisions", "Inbox"]] as const) {
       at(path);
       render(<App />);
       await waitFor(() => expect(heading(), path).toBe(head));
@@ -564,7 +565,7 @@ describe("addresses", () => {
     at("/shipped");
     render(<App />);
     await pop("/health");
-    await waitFor(() => expect(heading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("Health"));
     await pop("/now");
     await waitFor(() => expect(heading()).toBe("Now"));
   });
@@ -1776,10 +1777,11 @@ describe("Updates", () => {
     expect(await screen.findByText("Drafts survive a slow load.")).toBeTruthy();
     expect(screen.getByRole("link", { name: "PR 18" }).getAttribute("href")).toBe("https://github.com/o/r/pull/18");
     expect(screen.getByText("Older work.")).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update (2 changes)" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Update" })));
     expect(confirm).toHaveBeenCalledOnce();
     expect(calls.some((c) => c.path === "/api/updates/run" && c.body !== undefined)).toBe(true);
-    expect(await screen.findByText("Updating… this takes a few minutes.")).toBeTruthy();
+    expect(await screen.findByRole("heading", { level: 2, name: "Klyro is updating" })).toBeTruthy();
+    expect(screen.getByText("This takes a few minutes.")).toBeTruthy();
     expect(screen.getByText("fetching origin/main")).toBeTruthy();
   });
 
@@ -1791,14 +1793,14 @@ describe("Updates", () => {
     expect(screen.queryByRole("button", { name: /^Update/ })).toBeNull();
   });
 
-  /** The text of the paragraph a sentence starts. */
-  const paragraph = (start: string) => (_: string, node: Element | null) => node?.tagName === "P" && (node.textContent ?? "").startsWith(start);
+  /** The part of the version line a sentence starts. */
+  const part = (start: string) => (_: string, node: Element | null) => node?.tagName === "SPAN" && (node.textContent ?? "").startsWith(start);
 
   it("says auto update is off and links to Settings with the defaults", async () => {
     at("/system?tab=updates");
     routes["GET /api/updates"] = updatesView;
     render(<App />);
-    const line = await screen.findByText(paragraph("Auto update:"));
+    const line = await screen.findByText(part("Auto update:"));
     expect(line.textContent).toBe("Auto update: off. Turn it on in Settings.");
     expect(line.querySelector("a")?.getAttribute("href")).toBe("/settings?setting=updates.auto");
   });
@@ -1812,7 +1814,7 @@ describe("Updates", () => {
       update: { state: "succeeded", startedAt: "2026-12-10T12:00:00Z", finishedAt: "2026-12-10T12:05:00Z", by: "auto", pid: 1, message: "updated a to b" },
     };
     render(<App />);
-    expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check at 14:30.");
+    expect((await screen.findByText(part("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check at 14:30.");
     const last = screen.getByText("Last check: up to date with origin/main.");
     expect(last.className).not.toContain("error");
     expect(screen.getByText(/\(automatic\)/)).toBeTruthy();
@@ -1825,7 +1827,7 @@ describe("Updates", () => {
       auto: { enabled: true, intervalMinutes: 30, last: { outcome: "waiting", message: "the update to abc1234 failed; waiting for a newer commit or `klyro update`" }, skips: 0, failed: { commit: "abc1234", at: "2026-12-10T12:00:00Z", message: "the build of abc1234 failed" } },
     };
     render(<App />);
-    expect((await screen.findByText(paragraph("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
+    expect((await screen.findByText(part("Auto update:"))).textContent).toBe("Auto update: on, every 30 minutes; next check within 10 minutes.");
     expect(screen.getByText(/^Last check: the update to abc1234 failed/).closest(".k-error-state")).not.toBeNull();
   });
 
@@ -1867,7 +1869,7 @@ describe("Updates", () => {
     expect([...document.querySelectorAll("[href]")].some((el) => /^\s*(?:javascript|data|vbscript):/i.test(el.getAttribute("href") ?? ""))).toBe(false);
   });
 
-  it("keeps the Source cell as it was when an entry has no related links", async () => {
+  it("shows the pull request's number alone when an entry has no related links", async () => {
     at("/system?tab=updates");
     routes["GET /api/updates"] = {
       ...updatesView,
