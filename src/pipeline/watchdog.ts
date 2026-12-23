@@ -258,6 +258,8 @@ export async function watchStalls(
 
 class Watchdog {
   private readonly thresholdMs: number;
+  /** The tickets open decisions name, read once per run, when the first short track needs them. */
+  private asked: Promise<ReadonlySet<string | undefined>> | undefined;
   private readonly settings: KlyroConfig["watchdog"];
 
   constructor(
@@ -841,7 +843,10 @@ class Watchdog {
       return;
     }
     // An entry from before Klyro told the manager covers no ticket, so the question it asked the owner is withdrawn here.
-    if (entry !== undefined && !coversAll(entry.head, briefable) && !(await this.drop(key, entry, "Klyro tells the track's manager instead"))) return;
+    if (entry !== undefined && !coversAll(entry.head, briefable)) {
+      const reason = entry.decision === undefined ? `${track.name} has a new ticket to brief` : "Klyro tells the track's manager instead";
+      if (!(await this.drop(key, entry, reason))) return;
+    }
     let current = this.state.watchdog[key];
     if (current === undefined) {
       current = { cause: "ready-short", ownerOnly: false, track: track.name, since: this.now, head: readyShortHead(briefable), fixes: 0 };
@@ -880,7 +885,8 @@ class Watchdog {
     const inbox = this.deps.inbox;
     if (inbox === undefined || briefable.length === 0) return briefable;
     try {
-      const asked = new Set((await inbox.store.list({ status: "open" })).map((d) => d.posted.ticket?.toLowerCase()));
+      this.asked ??= inbox.store.list({ status: "open" }).then((open) => new Set(open.map((d) => d.posted.ticket?.toLowerCase())));
+      const asked = await this.asked;
       return briefable.filter((t) => !asked.has(t.toLowerCase()));
     } catch (error) {
       this.report.notes.push(`${track}: its open decisions could not be read (${errorReason(error)}); its new tickets are checked again next run`);
@@ -890,9 +896,10 @@ class Watchdog {
 
   /**
    * Tells the manager once to brief these tickets, and again only for a new
-   * one, after the track has been short and the manager idle for the threshold. When the manager is
-   * idle for the threshold again after that, the Health page says so. The
-   * owner is never asked: keeping the floor is the manager's work.
+   * one, after the track has been short and the manager idle for the
+   * threshold. When the manager is idle for the threshold again after that,
+   * the Health page says so. The owner is never asked: keeping the floor is
+   * the manager's work.
    */
   private async nudgeManager(track: string, facts: TrackFacts, briefable: readonly string[], entry: StallEntry): Promise<void> {
     const manager = this.idleManager(track, entry);
@@ -918,6 +925,7 @@ class Watchdog {
     entry.lastFixAt = this.now;
     this.log({ ...this.fixFields(entry, name, undefined), cause: "ready-short", action: "report", what: `told the manager of ${track} to brief more tickets`, outcome: "reported" });
   }
+
   /** The track's manager once it has been idle for the threshold since the entry was made or, later, since it was told. */
   private idleManager(track: string, entry: StallEntry): { readonly name: string; readonly activity: SessionActivity } | undefined {
     const manager = this.sessions.find((s) => s.record.role === "manager" && s.record.ref.toLowerCase() === track.toLowerCase() && LIVE.has(s.state));

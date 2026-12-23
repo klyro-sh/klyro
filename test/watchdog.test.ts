@@ -218,6 +218,8 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
   const fail: { withdraw?: Error; post?: Error; cursor?: Error; send?: Error; append?: Error; compact?: Error; listCall?: number } = {};
   /** How many times the store was listed; the call `fail.listCall` names fails. */
   const lists = { count: 0 };
+  /** Tracks registered besides TRACK; they read as the same tickets. */
+  const moreTracks: string[] = [];
   /** When set, what viewOf says of an answered decision's signature, in place of the real passkey check. */
   const views: { signed?: boolean } = {};
   const compacts: string[] = [];
@@ -268,7 +270,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
           throw new Error("not in tests");
         },
       },
-      registry: { list: async () => (registered ? [{ ref: parseTicketRef(TRACK), addedAt: new Date(t0).toISOString(), switches, gateSources: DEFAULT_GATE_SOURCES }] : []) },
+      registry: { list: async () => (registered ? [TRACK, ...moreTracks] : []).map((ref) => ({ ref: parseTicketRef(ref), addedAt: new Date(t0).toISOString(), switches, gateSources: DEFAULT_GATE_SOURCES })) },
       sessions: {
         list: async () => [...sessions],
         stop: async () => ({}) as never,
@@ -352,6 +354,7 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
     fail,
     views,
     lists,
+    moreTracks,
     store,
     inbox,
     events,
@@ -1760,6 +1763,20 @@ describe("ready-short nudge", () => {
     expect(report.notes.some((n) => n.startsWith(`${TRACK}: its open decisions could not be read`))).toBe(true);
     expect((await w.state()).watchdog[KEY]).toEqual(before);
     expect(await nudges(w)).toEqual([]);
+  });
+
+  it("lists the open decisions once per run, however many tracks are short", async () => {
+    const w = await short();
+    await w.run();
+    w.lists.count = 0;
+    await w.run();
+    const one = w.lists.count;
+    w.moreTracks.push("o/r#91", "o/r#92");
+    await w.run();
+    w.lists.count = 0;
+    await w.run();
+    expect((await w.state()).watchdog["track:o/r#92"]).toMatchObject({ cause: "ready-short" });
+    expect(w.lists.count).toBe(one);
   });
 
   it("nudges again for a new ticket, but not when only the startable count changes", async () => {
