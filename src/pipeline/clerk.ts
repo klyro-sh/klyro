@@ -6,7 +6,8 @@ import type { CheckRunSummary, CiRun, DefaultBranchCiRun, FindingThreadsRead, Li
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
-import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, type Wait, waitLock } from "../sessions/wait.js";
+import { isOver, sleepsOnTicket } from "./ticket-wait.js";
+import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -510,6 +511,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
+      // Asleep until another ticket ends, which this clerk follows: nothing for its manager to clear.
+      if (activity.state === "idle" && (await sleepsOnTicket(this.deps.stateDir, state.tickets, worker.record.name, now))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
@@ -596,8 +599,9 @@ export class Clerk {
   }
 
   /**
-   * A stopped ci or review wait whose thing happened (the checks on its head
-   * finished, or a review newer than the wait asks for changes) gets its one
+   * A stopped ci, review or ticket wait whose thing happened (the checks on its
+   * head finished, a review newer than the wait asks for changes, or the other
+   * ticket is done or closed) gets its one
    * fixed line; `sentAt` is claimed before the send and cleared if it fails.
    */
   private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
@@ -659,8 +663,12 @@ export class Clerk {
     return true;
   }
 
-  /** The line a stopped ci or review wait is due, from the ticket as last read; undefined while it is not due. */
+  /** The line a stopped ci, review or ticket wait is due, from the ticket as last read; undefined while it is not due. */
   private carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
+    if (wait.on === "ticket") {
+      const other = wait.ticket === undefined ? undefined : state.tickets[wait.ticket.toLowerCase()];
+      return wait.ticket !== undefined && other !== undefined && isOver(other) ? ticketDoneLine(wait.ticket) : undefined;
+    }
     const pull = info.pull;
     if (pull === undefined) return undefined;
     const key = pull.pr.toLowerCase();

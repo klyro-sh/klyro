@@ -98,7 +98,7 @@ describe("deriveActivity", () => {
 
   it("waits on the manager from the time it asked, even after its turn ended", () => {
     const asked = rec("worker-ask", T0 - 2 * MIN, { askedAt: new Date(T0 - 30 * MIN).toISOString(), message: "Which cache?" });
-    expect(deriveActivity({ ...base, record: asked, transcriptAt: T0 - 2 * MIN, now: T0 })).toEqual({ state: "waiting-manager", since: T0 - 30 * MIN, detail: "Which cache?" });
+    expect(deriveActivity({ ...base, record: asked, transcriptAt: T0 - 2 * MIN, now: T0 })).toEqual({ state: "waiting-manager", since: T0 - 30 * MIN, detail: "Which cache?", turnEndedAt: T0 - 2 * MIN });
   });
 
   it("is idle after a turn ended, until the transcript moves again", () => {
@@ -472,6 +472,7 @@ describe("recordActivity", () => {
     expect(deriveActivity({ tmux: "running", record, transcriptAt: T0 + 2 * MIN, startedAt: T0 - MIN, now: T0 + 3 * MIN })).toEqual({
       state: "waiting-manager",
       since: T0,
+      turnEndedAt: Date.parse(record.at),
       detail: "Which cache?",
     });
   });

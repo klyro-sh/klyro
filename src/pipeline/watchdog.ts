@@ -17,6 +17,7 @@ import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
+import { sleepsOnTicket } from "./ticket-wait.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
@@ -209,6 +210,8 @@ export interface WatchdogDeps {
   readonly events: Pick<EventBus, "read" | "cursor" | "append">;
   readonly inbox?: Pick<Inbox, "post" | "store" | "viewOf">;
   readonly clock: Clock;
+  /** Holds each session's recorded wait. */
+  readonly stateDir: string;
   readonly dryRun?: boolean;
   readonly watchdog?: KlyroConfig["watchdog"];
   /** A role's runtime's screen reader and display name; unset, Claude Code's. */
@@ -360,6 +363,8 @@ class Watchdog {
     }
     const input = { role, activity, ticket, waiting };
     if (!shouldWork(input)) return;
+    // Asleep until another ticket ends, which the clerk's session watch follows. Findings on its own PR still count.
+    if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnTicket(this.deps.stateDir, this.state.tickets, record.name, this.now))) return;
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const { reader, runtimeName } = this.screenFor(role);

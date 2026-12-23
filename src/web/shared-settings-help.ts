@@ -202,7 +202,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   maxWorkingSessions: {
     title: "Most workers at once",
-    what: "The most worker sessions working at the same time, across all tracks. The runner starts no new worker past it.",
+    what: "The most worker sessions running at the same time, across all tracks. The runner starts no new worker past it. A worker that ended its turn and waits, such as for your answer or another ticket, is asleep and does not count, up to twice as many as the limit.",
     when: "Raise it to deliver more tickets in parallel; lower it to spend less of your usage limit or to ease load on the machine.",
     default: "3 workers.",
     units: "sessions",

@@ -1,3 +1,4 @@
+import { asleepClause } from "../sessions/slots.js";
 import { type ContextDeps, createClerk, createJanitor, createRestore, createRunner, createSessionService, createTrackService, eventBus, trackRegistry } from "../context.js";
 import { GitError } from "../sessions/git.js";
 import { SessionError, type SessionView } from "../sessions/service.js";
@@ -65,7 +66,7 @@ export function outcomeLines(outcome: RunnerOutcome): string[] {
     case "busy":
       return ["Another runner is running; nothing to do."];
     case "full":
-      return [`${outcome.working} workers running, the limit (${outcome.limit}); nothing claimed.`, ...(outcome.notes ?? []).map((note) => `  ${safeText(note)}`)];
+      return [`${outcome.working} workers running, the limit (${outcome.limit})${asleepClause(outcome.asleep ?? 0)}; nothing claimed.`, ...(outcome.notes ?? []).map((note) => `  ${safeText(note)}`)];
     case "nothing":
       return ["NOTHING READY", ...outcome.notes.map((note) => `  ${safeText(note)}`)];
     case "ran":
