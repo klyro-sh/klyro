@@ -17,8 +17,9 @@ import { RegistryError } from "../tracks/registry.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView, ShippedDetails } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
+import { AuthorizationServer } from "./oauth.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -29,9 +30,10 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { ServeConfigError } from "../remote/serve.js";
-import type { AwayControl, PortalActions } from "./actions.js";
+import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
   awayBody,
+  ticketPriorityBody,
   clerkBody,
   findingDismissBody,
   findingPromoteBody,
@@ -60,11 +62,11 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
-export { HttpError, type SignInConfig };
+export { HttpError, SECURITY_HEADERS, type SignInConfig };
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -82,17 +84,6 @@ const TYPES: Record<string, string> = {
 
 /** Requests larger than this are refused; an answer with its signature is a few KB. */
 export const MAX_BODY = 256 * 1024;
-
-export const SECURITY_HEADERS: Record<string, string> = {
-  "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "X-Frame-Options": "DENY",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-store",
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
 
 export interface InboxServerDeps {
   readonly inbox: Inbox;
@@ -114,6 +105,8 @@ export interface InboxServerDeps {
   readonly actions?: PortalActions;
   /** Away mode; absent, its routes answer 404. */
   readonly away?: AwayControl;
+  /** Sets a ticket's priority; absent, its route answers 404. */
+  readonly priority?: TicketPriority;
   /** Health, Improve and the admin sections of Settings; absent, their routes answer 404. */
   readonly admin?: AdminService;
   /** Sign-in devices and sessions. */
@@ -148,9 +141,10 @@ export interface RunningInboxServer {
 export async function startInboxServer(deps: InboxServerDeps): Promise<RunningInboxServer> {
   let port = deps.port;
   let signer: Signer | undefined;
+  let authServer: AuthorizationServer | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    if (signer === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer }).catch((error: unknown) => {
+    if (signer === undefined || authServer === undefined) return send(res, 503, { error: "starting" });
+    handle(req, res, { ...deps, port, signer, authServer }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -176,7 +170,9 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
   );
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
+  const authorization = new AuthorizationServer(deps, local, localPage({ ...deps, port }));
   signer = local;
+  authServer = authorization;
   // Passkeys registered before owner rulings used them get their public copies here; a stale or orphan copy is fixed.
   await syncOwnerKeys(deps);
   return {
@@ -236,8 +232,13 @@ export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
 }
 
+interface LocalHandling extends Handling {
+  /** This page's OAuth endpoints and routes. One for the server's life: it holds the codes. */
+  readonly authServer: AuthorizationServer;
+}
+
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
-function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): SignInPage {
+function localPage(deps: Pick<Handling, "port" | "passkeys">): SignInPage {
   const host = `localhost:${deps.port}`;
   return {
     origin: `http://${host}`,
@@ -250,11 +251,10 @@ function localPage(deps: Pick<Handling, "port" | "passkeys" | "signInConfig">): 
       return record?.id === credentialId ? { publicKey: record.publicKey, label: "localhost browser" } : undefined;
     },
     recovery: SIGN_IN_RECOVERY,
-    warning: async () => ((await deps.signInConfig.remoteOn().catch(() => false)) ? SIGN_IN_REMOTE_WARNING : undefined),
   };
 }
 
-async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling): Promise<void> {
+async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHandling): Promise<void> {
   const { port } = deps;
   // A page on another site that resolves its own name to 127.0.0.1 (DNS rebinding) sends its own Host: refused.
   const host = (req.headers.host ?? "").toLowerCase();
@@ -265,6 +265,8 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   const url = new URL(req.url ?? "/", `http://${localhost}`);
   const method = req.method ?? "GET";
 
+  // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
+  if (await deps.authServer.handle(req, res, url.pathname)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
@@ -280,7 +282,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: Handling)
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
   if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
   try {
-    return await dispatch(req, res, url, localHandlers(deps, localMode(deps)));
+    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() });
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
@@ -586,6 +588,11 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (deps.away === undefined) throw new HttpError(404, "not found");
       const { on } = body as z.infer<typeof awayBody>;
       return { command: actionCommand({ kind: "away", on }), away: await deps.away.set(on) };
+    },
+    postTicketPriority: async ({ body }) => {
+      if (deps.priority === undefined) throw new HttpError(404, "not found");
+      const { issue, on } = body as z.infer<typeof ticketPriorityBody>;
+      return deps.priority(parseTicketRef(issue), on);
     },
     ...signInHandlers(deps, page),
     postPasskeyOptions: async ({ req, body }) => {

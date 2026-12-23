@@ -1,13 +1,15 @@
-import { chmod, cp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
-import { delimiter, join } from "node:path";
+import { chmod, cp, mkdir, readdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { delimiter, dirname, join } from "node:path";
 import { Command } from "commander";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { awayFile } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
 import { type HelperCommandDeps, helperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
 import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { type KnownRuntime, resolveRuntime, type RuntimeCapability } from "../src/runtimes/index.js";
@@ -17,6 +19,10 @@ import type { SessionRecord } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { waitFile } from "../src/sessions/wait.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
+
+// The Codex helper check's temp folder: a worker's sandbox refuses the real one, /tmp.
+const codexTemp = vi.hoisted(() => ({ root: "" }));
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return codexTemp.root; } }));
 
 /** `klyro helper` (klyro-sh/klyro#270): a read-only helper agent as its own process, for a session Klyro started. */
 
@@ -458,6 +464,168 @@ describe("klyro helper with the sandbox off", () => {
     const { calls, err } = await helper([HELPER, ...FILE], { from: "w1", config, over: { resolve: lacking("os-sandbox") } });
     expect(calls).toEqual([]);
     expect(err).toContain("os-sandbox");
+  });
+});
+
+describe("klyro helper on a codex runtime", () => {
+  const REVIEWER = "klyro-code-reviewer";
+  const CX = { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { [REVIEWER]: "cx" } } };
+  const REPLY = ["thread.started", "turn.started", { type: "item.completed", item: { type: "agent_message", text: "no findings" } }, "turn.completed"]
+    .map((event) => `${JSON.stringify(typeof event === "string" ? { type: event } : event)}\n`)
+    .join("");
+
+  /** Puts `codex` on PATH and gives the folder the check uses as its temp folder. */
+  async function codexSetup(): Promise<string> {
+    await plant(bin, "codex");
+    codexTemp.root = join(home, "check-temp");
+    await mkdir(codexTemp.root, { recursive: true });
+    return codexTemp.root;
+  }
+
+  /** Runs it with `codex` as a fake that passes the check and replies; `answer` replaces what one call does. */
+  async function codexHelper(args: readonly string[], setup: Setup = {}, answer: (call: Call) => Promise<RunResult | undefined> = async () => undefined) {
+    const temp = await codexSetup();
+    const calls: Call[] = [];
+    const run: Runner = async (program, argv, options = {}) => {
+      const call = { program, args: argv, options };
+      calls.push(call);
+      return (await answer(call)) ?? { code: 0, stdout: argv[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
+    };
+    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }) : resolveRuntime(config, id));
+    const before = await readdir(stateDir);
+    const ran = await helper(args, { from: "w1", config: CX, ...setup, over: { run, resolve, ...setup.over } });
+    // The disposable folders are gone whatever happened. After a signal the command prints first and the process stays until they are.
+    await vi.waitFor(async () => expect([await readdir(stateDir), await readdir(temp)]).toEqual([before, []]));
+    return { ...ran, calls, steps: calls.map((call) => call.args[0]) };
+  }
+  const after = (args: readonly string[], option: string) => args.flatMap((arg, i) => (args[i - 1] === option ? [arg] : []));
+  const setting = (args: readonly string[], key: string) => after(args, "-c").find((value) => value.startsWith(`${key}=`))?.slice(key.length + 1) ?? "";
+
+  it("checks the profile, then runs codex exec once, with the prompt on standard input", async () => {
+    const ran = await codexHelper([REVIEWER, ...FILE], { config: { ...CX, sessions: { ...CX.sessions, agents: { [REVIEWER]: "gpt-5.5" } } } });
+    expect(ran).toMatchObject({ codes: [0], out: "no findings", err: "", steps: ["sandbox", "exec"] });
+    expect(ran.calls.map((call) => call.program)).toEqual([join(bin, "codex"), join(bin, "codex")]);
+    const { args, options } = ran.calls[1]!;
+    expect(args.slice(0, 6)).toEqual(["exec", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--skip-git-repo-check", "--json"]);
+    expect(args.slice(-3)).toEqual(["--model", "gpt-5.5", "-"]);
+    expect(after(args, "--disable").sort()).toEqual(["apps", "goals", "hooks", "image_generation", "memories", "multi_agent", "multi_agent_v2", "plugins", "tool_suggest", "view_image"]);
+    const settings = after(args, "-c");
+    expect(settings[0]).toMatch(/^default_permissions="klyro-[0-9a-f]{16}"$/);
+    expect(settings[1]).toMatch(/^permissions\.klyro-[0-9a-f]{16}=\{filesystem=/);
+    expect(settings.slice(2, -1).sort()).toEqual([
+      "agents.enabled=false", 'approval_policy="never"', "project_doc_max_bytes=0", 'shell_environment_policy.inherit="core"', "skills.include_instructions=false", "tools.experimental_request_user_input.enabled=false", 'web_search="disabled"',
+    ]);
+    expect(settings.at(-1)).toMatch(/^developer_instructions=/);
+    for (const call of ran.calls) {
+      expect(call.args.join("\n")).not.toContain(PROMPT.trim());
+      expect(call.args.filter((arg) => arg === "--sandbox" || arg.startsWith("--dangerously"))).toEqual([]);
+    }
+    expect(options).toMatchObject({ input: PROMPT, cwd: records.w1.cwd, timeoutMs: 30 * 60_000 });
+    expect(options.env).not.toHaveProperty("CODEX_EXEC_SERVER_URL");
+    expect(options.signal).toBe(ran.calls[0]?.options.signal);
+    expect(options.signal).toBeDefined();
+  });
+
+  it("uses one profile for both calls: two reads, no write, and the credentials and temp folders denied", async () => {
+    const profiles = async () => {
+      const { calls } = await codexHelper([REVIEWER, ...FILE]);
+      return calls.map(({ args }) => {
+        const name = JSON.parse(setting(args, "default_permissions")) as string;
+        const text = setting(args, `permissions.${name}`);
+        const [, files = ""] = /^\{filesystem=\{(.*)\},network=\{enabled=false\}\}$/.exec(text) ?? [];
+        return { name, text, files };
+      });
+    };
+    const [check, exec] = await profiles();
+    expect(check?.name).toMatch(/^klyro-[0-9a-f]{16}$/);
+    expect(check?.name).toBe(exec?.name);
+    expect((await profiles())[0]?.name).not.toBe(check?.name);
+    for (const profile of [check!, exec!]) {
+      expect(profile.text).not.toMatch(/write|extends/);
+      expect(profile.files.split(",").filter((entry) => !entry.endsWith('="deny"'))).toEqual(['":minimal"="read"', '":workspace_roots"={"."="read"}']);
+      const denied = [join(home, ".codex", "auth.json"), join(home, ".ssh"), join(stateDir, "decisions"), join(stateDir, "sessions"), configDir, "/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
+      for (const path of denied) expect(profile.files.split(",")).toContain(`${JSON.stringify(path)}="deny"`);
+    }
+    // The check adds only its own private file.
+    const added = check!.files.split(",").filter((entry) => !exec!.files.split(",").includes(entry));
+    expect(added.length).toBeGreaterThan(0);
+    for (const entry of added) expect(entry).toMatch(/\/workspace\/private"="deny"$/);
+  });
+
+  it("passes the owner's additions unchanged, whatever they hold", async () => {
+    const additions = 'Say "no" to C:\\temp\nand\ta tab, then stop.';
+    await mkdir(join(configDir, "prompts"));
+    await writeFile(join(configDir, "prompts", `${REVIEWER}.md`), additions);
+    const { calls } = await codexHelper([REVIEWER, ...FILE]);
+    const value = setting(calls[1]!.args, "developer_instructions");
+    const text = JSON.parse(value) as string;
+    expect(text).toContain(`${additions}\n\nYou read files with shell commands such as`);
+    expect(text).toMatch(/There is no Read, Grep or Glob tool.*Nothing can be written\.$/);
+  });
+
+  it("starts no exec when the check fails, and names the helper and the check", async () => {
+    const isolated = { code: 0, stdout: HELPER_ISOLATED, stderr: "" };
+    const leaves = (path: string) => async ({ options }: Call) => { await writeFile(join(options.cwd!, path), "x"); return isolated; };
+    const failures: Array<(call: Call) => Promise<RunResult>> = [
+      async () => ({ ...isolated, code: 1 }),
+      async () => ({ ...isolated, stdout: "" }),
+      async () => ({ ...isolated, stdout: `${HELPER_ISOLATED} and more` }),
+      async () => { throw new Error("no"); },
+      ...["new", ".git/new", "../new", "ordinary"].map(leaves),
+      async ({ args }) => { await writeFile(join(args.at(-1)!, "new"), ""); return isolated; },
+    ];
+    for (const failure of failures) {
+      const ran = await codexHelper([REVIEWER, ...FILE], {}, failure);
+      expect(ran).toMatchObject({ codes: [1], out: "", steps: ["sandbox"] });
+      expect(ran.err).toMatch(/klyro-code-reviewer failed: .*did not pass Klyro's isolation check/);
+    }
+  });
+
+  it("gives neither call the caller's Codex or OpenAI variables", async () => {
+    const env = { CODEX_HOME: "/klyro-test/forged", CODEX_API_KEY: "key-one", OPENAI_API_KEY: "key-two", OPENAI_BASE_URL: "https://forged.example" };
+    const { calls } = await codexHelper([REVIEWER, ...FILE], { env });
+    for (const call of calls) for (const value of Object.values(env)) expect(JSON.stringify([call.args, call.options.env])).not.toContain(value);
+    const [check, exec] = calls.map((call) => call.options);
+    const own = join(dirname(check!.cwd!), "home");
+    expect(check?.env).toEqual({ PATH: bin, HOME: own, CODEX_HOME: own });
+    expect(Object.keys(exec!.env!).filter((name) => /^(CODEX|OPENAI)_/.test(name))).toEqual([]);
+  });
+
+  it("stops at a signal during the check or the run, and gives no reply", async () => {
+    for (const during of ["sandbox", "exec"]) {
+      let signalled = (): void => undefined;
+      let removed = 0;
+      const over = { onSignal: (handler: () => void) => { signalled = handler; return () => { removed += 1; }; } };
+      const stop = new AbortController();
+      const temp = await codexSetup();
+      const started: string[] = [];
+      const run: Runner = async (_program, args) => {
+        started.push(args[0]!);
+        if (args[0] === during) stop.abort();
+        return { code: 0, stdout: args[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
+      };
+      const input = { command: "/c/codex", system: "s", prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: records.w1.cwd, env: { HOME: home, PATH: bin }, timeoutMs: 5, signal: stop.signal };
+      expect(await codexRuntime("cx", { command: "codex" }).runHelper!(run, input)).toEqual({ ok: false, error: "/c/codex was stopped" });
+      expect(started).toEqual(during === "sandbox" ? ["sandbox"] : ["sandbox", "exec"]);
+      expect(await readdir(temp)).toEqual([]);
+      // Through the command, the caller's signal ends it with exit code 1.
+      const ran = await codexHelper([REVIEWER, ...FILE], { over }, async ({ args }) => { if (args[0] === during) signalled(); return undefined; });
+      expect(ran).toMatchObject({ codes: [1], out: "" });
+      expect(removed).toBe(1);
+    }
+  });
+
+  it("gives an error for a run that timed out", async () => {
+    const ran = await codexHelper([REVIEWER, ...FILE], {}, async ({ args }) => (args[0] === "exec" ? { code: 124, stdout: REPLY, stderr: "codex: timed out" } : undefined));
+    expect(ran).toMatchObject({ codes: [1], out: "" });
+    expect(ran.err).toContain("exited 124: codex: timed out");
+  });
+
+  it("runs no helper that is not bound to it, for any role", async () => {
+    const ran = await codexHelper(["klyro-premise-checker", "--runtime", "cx", ...FILE], { from: "s1" });
+    expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
+    expect(ran.err).toContain("sessions.agentRuntimes.klyro-premise-checker");
+    expect((await codexHelper([REVIEWER, "--runtime", "cx", ...FILE], { from: "s1" })).codes).toEqual([0]);
   });
 });
 

@@ -76,7 +76,7 @@ describe("the versioned API", () => {
   it("checks the three sides: local, remote, and remote with remote.full on", () => {
     const of = (keep: (r: (typeof API_ROUTES)[number]) => boolean) => Object.fromEntries(API_ROUTES.filter(keep).map((r) => [r.id, async () => undefined]));
     const always = API_ROUTES.filter((r) => r.remote === "local-always").map((r) => r.id);
-    expect(always.sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
+    expect(always.sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
     expect(API_ROUTES.filter((r) => r.remote === "local-only")).toHaveLength(34);
     // The localhost page serves local-always routes.
     expect(() => assertHandlers(of((r) => r.remote !== "remote-only"), "local")).not.toThrow();

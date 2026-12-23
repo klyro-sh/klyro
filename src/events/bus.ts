@@ -24,6 +24,10 @@ export const EVENT_TYPES = [
   "ready-low",
   /** A ticket marked urgent is new and has no brief yet; once until it is briefed or loses the mark. */
   "urgent-ticket",
+  /** A ticket that is new, with no brief, blocks an open ticket of a running track; once until it is briefed or nothing waits on it. */
+  "blocker-unbriefed",
+  /** The last open blocker of a held ticket closed; once each time it waited. */
+  "held-unblocked",
   "decision-answered",
   /** The runner skipped a ready ticket whose brief is not reviewed as it stands; once per ticket and brief text. */
   "brief-not-reviewed",

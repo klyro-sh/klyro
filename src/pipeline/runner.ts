@@ -10,14 +10,14 @@ import { BriefError, parseBrief } from "../tickets/brief.js";
 import { isStartable, type Ticket, whyNotStartable } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { Refusal } from "../refusal.js";
+import { claimOrder, type CountedTrack, waitingCounts } from "../tracks/claim-order.js";
 import type { TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import { briefFiles, type Hold, heldBy, type InFlight, type InFlightTicket, errorMessage, listFiles, type OverlapChecker, overlapMark, statusLabel } from "./overlaps.js";
-import { compareTickets, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity } from "../refs.js";
+import { compareTickets, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepoKey } from "../refs.js";
 import type { StallEntry } from "./state.js";
 import { type RunnerWait, RunnerWaitsStore, sameStall } from "./waits.js";
 import { safeText } from "../text.js";
-import { isUrgent, urgentFirst } from "../tracker/marks.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce } from "../github/budget-guard.js";
 
@@ -149,7 +149,7 @@ function asHeld(track: TicketRef, ticket: TicketRef, hold: Hold, kind: HoldKind)
   return { track, ticket, other: parseTicketRef(hold.other.ref), otherLabel, kind, files: hold.files, ...(hold.other.pull !== undefined ? { pull: hold.other.pull } : {}) };
 }
 
-/** A track's startable tickets, in sub-issue order, and how far a run has looked. */
+/** A track's startable tickets, in the order they are claimed, and how far a run has looked. */
 interface TrackScan {
   readonly entry: TrackEntry;
   /** The track's own notes, so its lines stay together although the tracks are walked twice. */
@@ -204,9 +204,10 @@ export type RunnerOutcome =
   | { readonly kind: "budget"; readonly resource: string; readonly reset: number; readonly percent: number };
 
 /**
- * The runner: claims the top startable ticket of each active track and starts
- * a worker for it, while working slots are free. It calls no model; with
- * nothing to claim it exits after one GitHub read per track.
+ * The runner: claims the top startable ticket of each active track (urgent,
+ * then the one more tickets wait on, then sub-issue order) and starts a worker
+ * for it, while working slots are free. It calls no model; with nothing to
+ * claim it exits after one GitHub read per track.
  */
 export class PipelineRunner {
   constructor(private readonly deps: RunnerDeps) {}
@@ -234,12 +235,15 @@ export class PipelineRunner {
    * With `overlaps`, a ticket that passed its brief check is held while it
    * changes the same files as a ticket in flight, one picked earlier in this
    * call, or a ready ticket already held in this call, for any of these
-   * reasons, that goes first: one earlier on the same track, or one with a
-   * lower issue number on another track. An urgent ticket goes before every
-   * ticket that is not, in the pick and in these holds. So newer tickets on the same files do not keep passing a held
-   * one. Every track's first ticket not held for one in flight is
-   * found before any is picked, so the order of the tracks does not decide
-   * which waits. A held ticket further down another track is not looked for:
+   * reasons, that goes first. One order (`claimOrder`) decides on a track,
+   * between tracks, in these holds and for the free slots: urgent tickets
+   * first, then the one more open tickets wait on, counted over the tracks
+   * this call read fresh. On a tie, sub-issue order decides on one track, the
+   * registry's order between tracks, and in a hold for a ticket on another
+   * track the lower issue number. So newer tickets on the same files do not
+   * keep passing a held one. Every track's first ticket not held for one in
+   * flight is found before any is picked, and the tracks pick in the order of
+   * those tickets. A held ticket further down another track is not looked for:
    * that would read every ready ticket's brief on every run. The tickets in
    * flight are read at most once per call.
    */
@@ -255,8 +259,7 @@ export class PipelineRunner {
     let flight: Promise<InFlight | null> | undefined;
     const readFlight = (notes: string[]): Promise<InFlight | null> => (flight ??= this.readInFlight(notes));
     const busy = live.map((v) => parseTicketRef(v.record.ref));
-    const candidates: Candidate[] = [];
-    const scans: TrackScan[] = [];
+    const open: Array<CountedTrack & { readonly entry: TrackEntry; readonly notes: string[] }> = [];
     for (const entry of await this.deps.registry.list()) {
       const name = formatTicketRef(entry.ref);
       const notes: string[] = [];
@@ -281,11 +284,15 @@ export class PipelineRunner {
         notes.push(`${name}: the track issue is closed`);
         continue;
       }
-      scans.push({ entry, notes, tickets: urgentFirst(view.track.tickets.filter((t) => isStartable(t) && !busy.some((b) => sameTicket(b, t.ref)))), next: 0 });
+      open.push({ entry, notes, track: view.track });
     }
-    // A track with an urgent ticket picks first, so its files win over another track's; its notes stay in the registry's order.
-    const urgentScan = (scan: TrackScan): boolean => scan.tickets.some(isUrgent);
-    scans.sort((a, b) => Number(urgentScan(b)) - Number(urgentScan(a)));
+    const order = claimOrder(waitingCounts(open));
+    const scans = open.map(({ entry, notes, track }): TrackScan => ({
+      entry,
+      notes,
+      tickets: track.tickets.filter((t) => isStartable(t) && !busy.some((b) => sameTicket(b, t.ref))).sort(order),
+      next: 0,
+    }));
     /** The track's next ticket whose brief passes and that no ticket in flight holds; each one held is noted and waits. */
     const step = async (scan: TrackScan): Promise<Examined | undefined> => {
       const { entry, notes } = scan;
@@ -312,23 +319,32 @@ export class PipelineRunner {
       }
       return undefined;
     };
-    const firsts: Array<Examined | undefined> = [];
-    for (const scan of scans) firsts.push(await step(scan));
-    for (const [i, scan] of scans.entries()) {
+    const firsts: Array<{ readonly scan: TrackScan; readonly first: Examined | undefined }> = [];
+    for (const scan of scans) firsts.push({ scan, first: await step(scan) });
+    // The track whose offered ticket goes first picks first, so its files win over another track's; one that offers none goes last.
+    const ranked = [...firsts].sort((a, b) =>
+      a.first === undefined || b.first === undefined ? Number(a.first === undefined) - Number(b.first === undefined) : order(a.first.ticket, b.first.ticket),
+    );
+    const offers = new Map<TrackScan, Candidate>();
+    for (const { scan, first } of ranked) {
       const { entry, notes } = scan;
       let ticket: Candidate["ticket"] | undefined;
       let size: Candidate["size"];
-      for (let found = firsts[i]; found !== undefined; found = await step(scan)) {
+      for (let found = first; found !== undefined; found = await step(scan)) {
         const t = found.ticket;
         if (found.overlap.checked) {
           const { accepted } = found.overlap;
-          // A held ticket goes first when only it is urgent. When both or neither are, the earlier one on this track does, or the lower number on another.
-          const first = waiting.filter((w) =>
-            isUrgent(w.ticket) === isUrgent(t) ? sameTicket(w.track, entry.ref) || compareTickets(w.ticket.ref, t.ref) < 0 : isUrgent(w.ticket),
-          );
+          // On a tie the held one goes first when it is earlier on this track, or has the lower number on another. Only tickets of
+          // one repo can hold each other, and two trackers share no numbering, so no other pair is compared by number.
+          const ahead = waiting.filter((w) => {
+            if (ticketRepoKey(w.ticket.ref) !== ticketRepoKey(t.ref)) return false;
+            const rank = order(w.ticket, t);
+            if (rank !== 0) return rank < 0;
+            return sameTicket(w.track, entry.ref) || (w.ticket.ref.provider === t.ref.provider && compareTickets(w.ticket.ref, t.ref) < 0);
+          });
           const holds = [
             ...heldBy(t.ref, found.files, { tickets: picked, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "picked")),
-            ...heldBy(t.ref, found.files, { tickets: first, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
+            ...heldBy(t.ref, found.files, { tickets: ahead, accepted }).map((h) => asHeld(entry.ref, t.ref, h, "waiting")),
           ];
           if (holds.length > 0) {
             for (const h of holds) notes.push(`${formatTicketRef(t.ref)}: not claimed: ${clause(h)}`);
@@ -343,10 +359,10 @@ export class PipelineRunner {
         break;
       }
       if (ticket === undefined) notes.push(`${formatTicketRef(entry.ref)}: nothing startable`);
-      else candidates.push({ track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
+      else offers.set(scan, { track: entry.ref, ticket, ...(size !== undefined ? { size } : {}) });
     }
-    // Working slots go to urgent tickets first, also when a track's own urgent ticket is held and it offers another.
-    candidates.sort((a, b) => Number(isUrgent(b.ticket)) - Number(isUrgent(a.ticket)));
+    // The free slots go by the tickets picked, which can differ from those the tracks were ranked by; a tie keeps the registry's order.
+    const candidates = scans.flatMap((scan) => offers.get(scan) ?? []).sort((a, b) => order(a.ticket, b.ticket));
     const slots = this.slots(live);
     return { candidates, notes: allNotes.flat(), working: slots.taken, ...(slots.asleep > 0 ? { asleep: slots.asleep } : {}), unreviewed, held, tickets: read };
   }

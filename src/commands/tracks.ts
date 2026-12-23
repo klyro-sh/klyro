@@ -9,14 +9,16 @@ import { parseRepo } from "../github/refs.js";
 import { systemClock } from "../clock.js";
 import { createReadCache } from "../tracker/registry.js";
 import { STATUSES } from "../tickets/status.js";
-import { marksFor } from "../tracker/marks.js";
+import { isUrgent, marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { closeFixed } from "../tracks/close-fixed.js";
+import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
-import { refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { priorityText } from "../tickets/priority-text.js";
+import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -56,7 +58,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const ref = parseTicketRef(issue);
       const { view, added } = await (await service()).add(ref);
       print(added ? `Added ${formatTicketRef(ref)} as a track.` : `${formatTicketRef(ref)} was already a track.`);
-      print(formatTrack(view));
+      print(formatTrack(view, waitingCounts([view])));
     });
 
   track
@@ -89,15 +91,16 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const svc = await service();
       if (issue !== undefined) {
         const view = await svc.read(parseTicketRef(issue));
-        return print(options.json ? JSON.stringify(view, refsAsJson, 2) : formatTrack(view));
+        return print(options.json ? JSON.stringify(view, refsAsJson, 2) : formatTrack(view, waitingCounts([view])));
       }
       const all = await svc.readAll();
       if (options.json) {
         return print(JSON.stringify(all.map((r) => ({ ...r, error: r.error?.message })), refsAsJson, 2));
       }
       if (all.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
+      const counts = waitingCounts(all.flatMap((r) => (r.view ? [r.view] : [])));
       const blocks = all.map((r) =>
-        r.view ? formatTrack(r.view) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
+        r.view ? formatTrack(r.view, counts) : `${formatTicketRef(r.entry.ref)}  could not be read: ${safeText(r.error?.message ?? "")}`,
       );
       print(blocks.join("\n\n"));
       if (all.some((r) => r.error)) io.fail();
@@ -136,6 +139,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       print(`${formatTicketRef(t.ref)}  ${safeText(t.title)}`);
       print(`  ${safeText(t.url)}`);
       print(`  status: ${t.status}${t.statusProblem ? ` (! ${safeText(t.statusProblem)})` : ""}`);
+      if (!t.closed && isUrgent(t)) print("  priority: on");
       print(`  track: ${result.parent ? formatTicketRef(result.parent) : "none (not a sub-issue)"}`);
       if (t.blockedBy.length > 0) {
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
@@ -177,6 +181,17 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const note = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       await closeFixed(ref, note, await closeFixedDeps(deps, ref));
       print(`${formatTicketRef(ref)} is closed as already fixed.`);
+    });
+
+  ticket
+    .command("priority <issue> <on|off>")
+    .description("Put a ticket ahead of the others: the runner claims it first, and its manager briefs it first; off takes that back")
+    .action(async (issue: string, value: string) => {
+      refuseInSession(deps.env, PRIORITY_OWNER_ONLY);
+      const ref = parseTicketRef(issue);
+      if (value !== "on" && value !== "off") throw new InvalidRequest(`"${value}" is not a priority; use on or off`);
+      const result = await (await service()).setPriority(ref, value === "on");
+      print(priorityText(ref, value === "on", result));
     });
 
   ticket

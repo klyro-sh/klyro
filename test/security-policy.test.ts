@@ -44,6 +44,11 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["klyro change list *", "klyro change open *"],
   ["klyro change open *", "klyro change edit *"],
   ["klyro change edit *", "klyro change ready *"],
+  ["klyro change ready *", "klyro change rerun *"],
+  ["klyro change rerun *", "klyro change comment *"],
+  ["klyro change comment *", "klyro change threads *"],
+  ["klyro change threads *", "klyro change reply *"],
+  ["klyro change reply *", "klyro change resolve *"],
 ];
 
 /**

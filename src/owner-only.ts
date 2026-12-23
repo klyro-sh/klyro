@@ -8,6 +8,7 @@ export const TRACK_REMOVE_OWNER_ONLY = "Only the owner removes a track, in a ter
 export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in a terminal or on the inbox page; a Klyro session never does.";
 export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
+export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */

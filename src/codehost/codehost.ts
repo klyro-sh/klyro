@@ -8,6 +8,13 @@ import { type ChangeRef, formatChangeRef, type ProviderId, type TicketRef } from
  * provider.
  */
 
+/**
+ * The only host ids that reach Klyro's state keys, its event text or a
+ * request that names a review thread: no space, colon or other character that
+ * could change a key's or a detail's meaning.
+ */
+export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
+
 /** What guards a repo's default branch: classic branch protection and rulesets together. */
 export interface BranchProtection {
   readonly repo: string;
@@ -134,7 +141,11 @@ export interface LinkedPull {
   readonly changedAt?: number;
 }
 
-/** A review thread, by id only. Only `findingThreads` reads review thread text, for held findings (src/pipeline/held-findings.ts). */
+/**
+ * A review thread, by id only. Two reads give review thread text:
+ * `findingThreads`, for held findings (src/pipeline/held-findings.ts), and
+ * `reviewThreads`, for `klyro change threads`, `reply` and `resolve`.
+ */
 export interface ReviewThread {
   readonly id: string;
   readonly resolved: boolean;
@@ -181,6 +192,44 @@ export interface FindingThreadsRead {
   readonly threads: readonly FindingThread[];
   /** The PR's conversation comments (its last 100), oldest first. */
   readonly comments: readonly FindingComment[];
+}
+
+/** How many comments of one thread `reviewThreads` gives: its first ones. */
+export const THREAD_COMMENTS = 100;
+
+/** One comment of a review thread, as `reviewThreads` reads it. The text and the login are other people's: data only. */
+export interface ThreadComment {
+  /** The host's number for it, a string of digits, as it can be past what a number holds exactly; "" when the host gives no usable one. */
+  readonly id: string;
+  /** The author's login; "" when the host gives none. */
+  readonly author: string;
+  /** The author is an app (a bot). */
+  readonly bot: boolean;
+  /** When it was posted, as the host gives it (ISO 8601). */
+  readonly at: string;
+  /** An https link to it; "" when the host gives none. */
+  readonly url: string;
+  readonly body: string;
+}
+
+/** A review thread with its first THREAD_COMMENTS comments, oldest first. */
+export interface ChangeThread {
+  /** Passes `SAFE_ID`. */
+  readonly id: string;
+  readonly resolved: boolean;
+  readonly outdated: boolean;
+  readonly path: string;
+  /** Unset on a thread about a whole file, or one whose line is gone. */
+  readonly line?: number;
+  readonly comments: readonly ThreadComment[];
+  /** The host holds more comments than `comments` does. */
+  readonly moreComments: boolean;
+}
+
+/** A change's state and every review thread it has. */
+export interface ChangeThreadsRead {
+  readonly state: LinkedPull["state"];
+  readonly threads: readonly ChangeThread[];
 }
 
 export type HeadChecks = "success" | "failure" | "pending" | "none";
@@ -271,6 +320,59 @@ export interface DefaultBranchCiRun extends CiRun {
   readonly headSha: string;
 }
 
+/** One run of any CI workflow on a commit of the repo itself, as the host's list of runs gives it. */
+export interface HeadRun {
+  readonly id: number;
+  /** Tells workflows apart: two of them may have the same name. */
+  readonly workflowId: number;
+  readonly workflow: string;
+  /** What started it, such as `push` or `pull_request`. */
+  readonly event: string;
+  /** Counts up within a workflow; a re-run keeps it. */
+  readonly runNumber: number;
+  /** The branch it ran on; "" when the host gives none. */
+  readonly headBranch: string;
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** `success`, `failure`, `cancelled`, `skipped` and the like; null when the host gives none. */
+  readonly conclusion: string | null;
+  /** 1 for the first attempt, 2 after one re-run, and so on; null when the host gives none. */
+  readonly attempt: number | null;
+  readonly url: string;
+}
+
+/** One run of any CI workflow, and what it ran on. */
+export interface CiRunSource {
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** The run's head is in the repo itself, not in a fork; false when the host names no head repo. */
+  readonly fromOwnRepo: boolean;
+  /** The branch it ran on; "" when the host gives none. */
+  readonly headBranch: string;
+  readonly headSha: string;
+}
+
+/** A file a CI run uploaded, as the code host lists it. */
+export interface CiArtifact {
+  readonly id: number;
+  readonly name: string;
+  /** The size the host lists, in bytes. */
+  readonly bytes: number;
+  readonly expired: boolean;
+}
+
+/**
+ * An artifact's bytes were not read. Its message says why in words Klyro
+ * wrote: never the host's answer, nor the download's address, which carries a
+ * signature.
+ */
+export class ArtifactDownloadError extends Error {
+  constructor(detail: string) {
+    super(detail);
+    this.name = "ArtifactDownloadError";
+  }
+}
+
 /** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
 export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | "headSha" | "headRef" | "mergedAt" | "author" | "baseRef" | "defaultBranch">;
 
@@ -323,7 +425,7 @@ export class BranchNotFoundError extends Error {
   }
 }
 
-/** The host did not say how a write to a change ended (opening it, editing it, marking it ready): it may have worked. */
+/** The host did not say how a write to a change ended (opening it, editing it, marking it ready, commenting on it, replying in or resolving one of its review threads, re-running its CI): it may have worked. */
 export class ChangeWriteUnconfirmedError extends Error {
   constructor(detail: string, options?: ErrorOptions) {
     super(`the code host did not confirm the write: ${detail}`, options);
@@ -368,8 +470,26 @@ export interface CodeHost {
   markChangeReady(change: ChangeRef): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
+  /** The change's state and all its review threads, resolved ones too, read fresh. Fails as a whole when a part of the read does. */
+  reviewThreads(change: ChangeRef): Promise<ChangeThreadsRead>;
+  /**
+   * Replies in the review thread whose first comment is `commentId`, with one
+   * request that is never repeated after a failure, and gives the reply's
+   * link, or undefined when the host's answer holds none. Throws a
+   * ChangeWriteUnconfirmedError when the host does not say whether it worked.
+   */
+  replyToThreadOnce(change: ChangeRef, commentId: string, body: string): Promise<string | undefined>;
+  /** Resolves a review thread of the change, sent once like `editChange`; throws a ChangeWriteUnconfirmedError when the host does not confirm it. */
+  resolveThreadOnce(change: ChangeRef, threadId: string): Promise<void>;
   /** Posts a top-level comment on the change from the owner's login. */
   commentOnChange(change: ChangeRef, body: string): Promise<void>;
+  /**
+   * Posts the same comment with one request that is never repeated after a
+   * failure, and gives its link, or undefined when the host's answer holds
+   * none. Throws a ChangeWriteUnconfirmedError when the host does not say
+   * whether it worked.
+   */
+  commentOnChangeOnce(change: ChangeRef, body: string): Promise<string | undefined>;
   setStatus(change: ChangeRef, sha: string, status: StatusWrite): Promise<void>;
   /** Merges only while the head is still headSha. */
   merge(change: ChangeRef, headSha: string): Promise<void>;
@@ -385,4 +505,18 @@ export interface CodeHost {
   defaultBranchCi?(at: TicketRef): Promise<DefaultBranchCiRun | undefined>;
   /** Re-runs the failed and cancelled jobs of a CI run in `at`'s repo. */
   rerunFailedJobs?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
+  /** Every CI run, of any workflow, on exactly headSha whose head is in the change's repo itself, not in a fork. */
+  headRuns?(change: ChangeRef, headSha: string): Promise<HeadRun[]>;
+  /** `rerunFailedJobs` with one request that is never repeated after a failure; throws a ChangeWriteUnconfirmedError when the host does not say whether it worked. */
+  rerunFailedJobsOnce?(at: ChangeRef | TicketRef, runId: number): Promise<void>;
+  /** A CI run of `at`'s repo by its id; undefined when the repo has no such run. */
+  ciRunSource?(at: TicketRef, runId: number): Promise<CiRunSource | undefined>;
+  /** Every artifact of that run whose name is exactly `name`, expired ones included. */
+  ciArtifacts?(at: TicketRef, runId: number, name: string): Promise<CiArtifact[]>;
+  /**
+   * An artifact's archive as the host serves it, in the pieces it came in: joining
+   * them would hold it in memory twice. Reading stops, with an
+   * ArtifactDownloadError, once it is over `maxBytes` or `signal` aborts.
+   */
+  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]>;
 }

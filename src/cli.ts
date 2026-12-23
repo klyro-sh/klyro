@@ -120,6 +120,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
         platform: process.platform,
         nodeVersion: process.version,
         root,
+        ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
       });
       deps.out(`${options.json ? JSON.stringify(results, null, 2) : formatReport(results)}\n`);
       if (results.some((r) => r.status === "fail")) deps.fail();

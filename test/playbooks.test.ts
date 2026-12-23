@@ -1322,9 +1322,27 @@ describe("guardBash", () => {
       expect(guardBash('klyro change edit --title "$(id)" --body-file pr-body.md', "worker")).toBe(REASON);
     });
 
-    it("names the six commands among what a worker may run", () => {
+    it("holds klyro change rerun and klyro change comment to the same rule", () => {
+      for (const command of ["klyro change rerun", "klyro change comment --body-file reply.md"]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+        expect(guardBash(`${command}; id`, "worker"), command).toBe(REASON);
+      }
+      expect(guardBash('klyro change comment --body-file "$(id)"', "worker")).toBe(REASON);
+    });
+
+    it("holds klyro change threads, klyro change reply and klyro change resolve to the same rule", () => {
+      for (const command of ["klyro change threads o/r#10 --all", "klyro change reply PRRT_kwDO-a_b= --body-file reply.md", "klyro change resolve PRRT_kwDO-a_b="]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+        expect(guardBash(`${command}; id`, "worker"), command).toBe(REASON);
+      }
+      for (const command of ['klyro change threads "$(id)"', 'klyro change reply "$(id)" --body-file reply.md', 'klyro change resolve "$(id)"']) {
+        expect(guardBash(command, "worker"), command).toBe(REASON);
+      }
+    });
+
+    it("names the eleven commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 
@@ -1517,6 +1535,40 @@ describe("guardBash", () => {
     expect(guardBash("cat /data/klyro-state/events/o__r__1.jsonl", "worker", state)).toBeUndefined();
     expect(guardBash("cat ~/.npmrc", "worker", context)).toMatch(/credentials/);
     expect(guardBash("cat ~/.yarnrc.yml", "worker", context)).toMatch(/credentials/);
+  });
+
+  it("refuses the folder of Linear review receipts in every role, wherever the state folder is", () => {
+    const RECEIPTS = /^Only `klyro brief write` writes the receipts/;
+    const moved = { ...context, stateDir: "/custom/state" };
+    for (const role of ["manager", "triage", "worker"] as const) {
+      for (const command of [
+        "echo x > ~/.local/state/klyro/cache/linear-reviews/abc",
+        'cp a "$HOME/.local/state/klyro/cache/linear-reviews/abc"',
+        "cd ~/.local/state/klyro/cache && printf x > linear-reviews/abc",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/.",
+        "cd ~/.local/state/klyro/cache && cp a linear-reviews/x/..",
+        "cd ~/.local/state/klyro/cache/linear-reviews && printf x > abc",
+        "cp a ~/.local/state/klyro/cache/linear-reviews",
+        "echo x > ~/.local/state/klyro/cache/Linear-Reviews/abc",
+        "cp a ~/.local/state/klyro/cache/./linear-reviews",
+        "cp a ~/.local/state/klyro/cache//linear-reviews",
+        "(cd ~/.local/state/klyro/cache/linear-reviews)",
+      ]) {
+        expect(guardBash(command, role, context), `${role}: ${command}`).toMatch(RECEIPTS);
+      }
+      expect(guardBash("tee /custom/state/cache/linear-reviews/abc", role, moved)).toMatch(RECEIPTS);
+    }
+    expect(guardFile("/custom/state/cache/linear-reviews/abc", moved)).toMatch(RECEIPTS);
+    for (const command of ["klyro brief write APP-1 --file brief.md", "rg linear-reviews src", "cat docs/linear-reviews.md"]) {
+      expect(guardBash(command, "manager", context), command).toBeUndefined();
+    }
+  });
+
+  it("also refuses a repo's own linear-reviews folder, the accepted cost of a rule that needs no state folder", () => {
+    for (const command of ["cat docs/linear-reviews/notes.md", "rg linear-reviews/ src"]) {
+      expect(guardBash(command, "worker", context), command).toMatch(/^Only `klyro brief write` writes the receipts/);
+    }
   });
 
   it("refuses Klyro's GitHub App key in the default and in a configured config folder, and allows its config.json", async () => {
@@ -2522,6 +2574,21 @@ describe("quality gate reviewer agents", () => {
     expect(rows[notReviewed + 1]).toContain("| `overlap` | The runner holds this ready ticket");
     expect(rows[notReviewed + 1]).toContain("klyro overlaps accept <ticket> <other>");
     expect(worker).toContain("klyro check report --kind scenario");
+  });
+
+  it("tell the manager what to do about a wait, with two commands the guard lets it run", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("| `blocker-unbriefed` |");
+    expect(manager).toContain("| `held-unblocked` |");
+    const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
+    expect(holds).toContain('gets a "blocked by" dependency on that work');
+    const commands = holds.split("\n").filter((line) => line.startsWith("gh api "));
+    expect(commands).toEqual([
+      "gh api repos/<owner>/<repo>/issues/<n> --jq .id",
+      "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>",
+    ]);
+    const filled = commands.map((c) => c.replace("<owner>/<repo>", "o/r").replace(/<(?:n|m|id)>/g, "12"));
+    for (const command of filled) expect(guardBash(command, "manager"), command).toBeUndefined();
   });
 });
 

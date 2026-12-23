@@ -4,11 +4,14 @@ import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
+import { tabTitle } from "../places";
 import { RelatedBar } from "../related";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AddTrack } from "./now/AddTrack";
 import { Jobs } from "./now/Jobs";
 import { Manager } from "./now/Manager";
+import { prioritizedFirst, PriorityFlag } from "./now/priority";
 import { TicketMenu } from "./now/TicketMenu";
 import "./now/now.css";
 import { SessionTable } from "./Sessions";
@@ -33,10 +36,11 @@ function needsLook(card: TicketCard): number {
   return 4;
 }
 
+/** The cards a column shows. Where it shows only some, the prioritized ones come first. */
 function shownCards(status: string, cards: readonly TicketCard[]): readonly TicketCard[] {
-  if (status === "done") return cards.slice(-DONE_SHOWN).reverse();
+  if (status === "done") return prioritizedFirst([...cards].reverse()).slice(0, DONE_SHOWN);
   if (!CAPPED.has(status)) return cards;
-  return [...cards].sort((a, b) => needsLook(a) - needsLook(b)).slice(0, ACTIVE_SHOWN);
+  return prioritizedFirst([...cards].sort((a, b) => needsLook(a) - needsLook(b))).slice(0, ACTIVE_SHOWN);
 }
 
 export function Now() {
@@ -47,7 +51,7 @@ export function Now() {
   const waiting = data?.needsYou.length ?? 0;
   // The tab's title counts what needs the owner, so it shows from another tab.
   useEffect(() => {
-    document.title = waiting > 0 ? `(${waiting}) Now · Klyro` : "Now · Klyro";
+    document.title = tabTitle("/board", waiting);
   }, [waiting]);
   return (
     <section className="view">
@@ -211,11 +215,12 @@ function Health({ item }: { item: HealthItem }) {
 }
 
 function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly SessionRow[]; now: number }) {
+  const { nameOf } = useTrackNames();
   return (
     <article className="now-board" aria-label={`Track ${board.ref}`}>
       <header className="now-board-head">
-        <a href={board.url} target="_blank" rel="noreferrer">
-          <strong>{board.ref}</strong> {board.title}
+        <a href={board.url} title={`${board.ref} ${board.title}`} target="_blank" rel="noreferrer">
+          <strong>{nameOf(board.ref)}</strong>
         </a>
         {board.paused && <Badge>paused</Badge>}
         {!board.fresh && board.error === undefined && <Badge tone="bad">rate limited; last good copy</Badge>}
@@ -235,8 +240,9 @@ function Board({ board, sessions, now }: { board: TrackBoard; sessions: readonly
                 <div key={c.ref} className="now-ticket">
                   <a className="now-ticket-link" href={c.url} target="_blank" rel="noreferrer">
                     <span className="now-ticket-ref">{c.ref.replace(/^.*#/, "#")}</span> {c.title}
-                    {(c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
+                    {(c.urgent || c.blocked || c.askBeforeMerge || c.problem !== undefined || c.activity !== undefined || c.heldReason !== undefined) && (
                       <span className="now-ticket-flags">
+                        <PriorityFlag card={c} />
                         {c.activity !== undefined && <Flag tone={stuck(c) ? "warn" : "accent"}>{activityText(c.activity, now)}</Flag>}
                         {c.blocked && <Flag tone="accent">blocked</Flag>}
                         {c.askBeforeMerge && <Flag tone="accent">asks before merge</Flag>}

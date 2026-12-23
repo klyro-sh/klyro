@@ -142,7 +142,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     identity: new IdentityStore(stateDir, clock),
     identityCodes: new EnrollmentStore(join(stateDir, "identity", "enroll.json"), clock),
     // Off whatever the config holds: some tests here break the file on purpose, which turns the real reader on.
-    signInConfig: { signInOn: async () => false, remoteOn: async () => false },
+    signInConfig: { signInOn: async () => false },
   };
   const server = await startInboxServer(serverDeps);
   servers.push(server);

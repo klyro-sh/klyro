@@ -14,6 +14,7 @@
 .setting-prompt { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
 .setting-track, .setting-role { margin-bottom: var(--space-4); }
 .setting-track summary, .setting-role summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.setting-track summary > * { min-width: 0; overflow-wrap: anywhere; }
 .setting-role details details { margin: var(--space-4) 0; }
 .setting-command { padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--bg); overflow-wrap: anywhere; }
 .setting-note { overflow-wrap: anywhere; }

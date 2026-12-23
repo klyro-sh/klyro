@@ -21,6 +21,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
 import type { ReadCache } from "../tracker/tracker.js";
+import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
@@ -116,6 +117,8 @@ function githubFields({ change, review, checks, size, next, limited }: ShippedGi
 export class WebViews {
   private readonly boards = new Map<string, Kept<TrackBoard>>();
   private health: Kept<readonly HealthCheck[]> | undefined;
+  /** The newest run of the setup checks that has not ended. */
+  private running: Promise<readonly HealthCheck[]> | undefined;
   /** One read per PR, in flight or done; a success is kept for TRACK_TTL_MS, a rejection is dropped at once. */
   private readonly reviews: ReviewCache;
 
@@ -429,6 +432,16 @@ export class WebViews {
     return board;
   }
 
+  /**
+   * Expires a track's kept board, so the next view reads it again: a write just
+   * changed one of its tickets. The copy stays, for when that read fails.
+   */
+  dropBoard(track: TicketRef): void {
+    const key = formatTicketRef(track).toLowerCase();
+    const kept = this.boards.get(key);
+    if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
+  }
+
   async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
     const [listed, pulls] = await Promise.all([
       this.listSessions(),
@@ -618,10 +631,24 @@ export class WebViews {
     return (this.deps.ciRuns?.() ?? Promise.resolve(new Map<string, string>())).catch(() => new Map<string, string>());
   }
 
-  /** The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views share them. */
+  /**
+   * The setup checks, kept for HEALTH_TTL_MS unless `refresh`; the Now and Health views and the navigation share them.
+   * A read that comes while they run waits for that run, so two reads at once run them once.
+   */
   async checks(refresh: boolean): Promise<readonly HealthCheck[]> {
     const now = this.deps.clock.now();
     if (!refresh && this.health !== undefined && now - this.health.at < HEALTH_TTL_MS) return this.health.value;
+    if (!refresh && this.running !== undefined) return this.running;
+    const run = this.runChecks(now);
+    this.running = run;
+    try {
+      return await run;
+    } finally {
+      if (this.running === run) this.running = undefined;
+    }
+  }
+
+  private async runChecks(now: number): Promise<readonly HealthCheck[]> {
     try {
       const value = await this.deps.doctor();
       this.health = { at: now, value };
@@ -1133,12 +1160,16 @@ function toBoard(entry: TrackEntry, view: TrackView): TrackBoard {
 
 function toCard(ticket: Ticket): TicketCard {
   const why = ticket.status === "ready" ? whyNotStartable(ticket) : undefined;
+  const open = ticket.blockedBy.filter((b) => !b.closed).map((b) => formatTicketRef(b.ref));
   return {
     ref: formatTicketRef(ticket.ref),
     title: ticket.title,
     url: ticket.url,
     askBeforeMerge: ticket.askBeforeMerge,
     blocked: why !== undefined,
+    urgent: !ticket.closed && isUrgent(ticket),
+    ...(ticket.closed ? { closed: true as const } : {}),
+    ...(!ticket.closed && (open.length > 0 || ticket.blockersUnread > 0) ? { blockers: { open, unread: ticket.blockersUnread } } : {}),
     ...(ticket.statusProblem !== undefined ? { problem: ticket.statusProblem } : {}),
   };
 }

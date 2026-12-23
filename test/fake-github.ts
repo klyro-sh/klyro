@@ -59,10 +59,14 @@ export interface FakePull {
   checks: string | null;
   /** The rollup's contexts as GraphQL nodes; unset sends none, which reads as more than were read. */
   rollupContexts?: Array<Record<string, unknown>>;
+  /** The head's checks as the checks read (`KlyroChangeChecks`) lists them; none when missing. */
+  headChecks?: Array<Record<string, unknown>>;
+  /** GitHub's count of them; the fixtures' length when missing. */
+  headChecksTotal?: number;
   /** Each reviewer's newest verdict, with the commit it was given on. */
   reviews: Array<{ state: string; oid: string; by?: string; type?: "User" | "Bot"; writer?: boolean; id?: string; at?: string }>;
-  /** Review threads, by id: who started each, and whether it is resolved. */
-  threads?: Array<{ id: string; resolved: boolean; by?: string; type?: "User" | "Bot" }>;
+  /** Review threads, by id: who started each, and whether it is resolved. Resolving one and replying in it change it here. */
+  threads?: FakeThread[];
   closes: string[];
   title: string;
   body: string;
@@ -90,6 +94,32 @@ export interface FakePull {
   moreReviews?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
+}
+
+/** A review thread. `by` and `type` say who started it when it has no `comments`. */
+export interface FakeThread {
+  id: string;
+  resolved: boolean;
+  by?: string;
+  type?: "User" | "Bot";
+  outdated?: boolean;
+  /** `src/a.ts` when missing. */
+  path?: string;
+  /** Null when missing, as on a thread about a whole file. */
+  line?: number;
+  /** Oldest first; a reply is added at the end. */
+  comments?: FakeThreadComment[];
+}
+
+/** A review thread's comment. */
+export interface FakeThreadComment {
+  /** The full database id, a string of digits; null when GitHub gives none. */
+  id: string | null;
+  /** Null for a deleted account. */
+  author: string | null;
+  type?: "User" | "Bot";
+  body: string;
+  at?: string;
 }
 
 /** A check suite as GraphQL returns it, with its latest runs. */
@@ -123,19 +153,38 @@ export interface FakeRequest {
   readonly query?: string;
 }
 
-/** A workflow run of a repo's ci.yml, with its jobs as the jobs list gives them. */
+/** A workflow run of a repo, of its ci.yml unless `workflow` names another, with its jobs as the jobs list gives them. */
 export interface FakeCiRun {
   repo: string;
   id: number;
   runNumber: number;
   headSha: string;
   status: string;
-  attempt: number;
+  /** Null leaves `run_attempt` out of the answer. */
+  attempt: number | null;
+  /** The workflow; ci.yml, named CI, when missing. */
+  workflow?: { id: number; name: string };
+  /** What started the run; `pull_request` when missing. */
+  event?: string;
+  conclusion?: string | null;
   /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
   headRepo?: string;
+  /** The branch the run's head is on, as a read of the one run gives it. */
+  headBranch?: string;
   /** The branch whose push started the run; missing for a pull request's run. */
   pushedTo?: string;
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
+}
+
+/** An artifact of a run. Its archive request redirects to `location`, or answers `archive` when that is set. */
+export interface FakeArtifact {
+  runId: number;
+  id: number;
+  name: string;
+  size: number;
+  expired?: boolean;
+  location?: string;
+  archive?: () => Response;
 }
 
 /** A check run as the App posted it, with the requests that made it. */
@@ -202,8 +251,10 @@ export class FakeGitHub {
   readonly checkRuns: FakeCheckRun[] = [];
   readonly checkRunCalls: Array<{ method: string; body: Record<string, unknown> }> = [];
   private nextCheckRunId = 900;
-  /** ci.yml runs the Actions routes answer with. */
+  /** Workflow runs the Actions routes answer with. */
   readonly ciRuns: FakeCiRun[] = [];
+  /** Artifacts the Actions routes answer with, listed in this order. */
+  readonly artifacts: FakeArtifact[] = [];
   /** The run ids `POST .../rerun-failed-jobs` was called with. */
   readonly reruns: number[] = [];
 
@@ -431,6 +482,33 @@ export class FakeGitHub {
       });
       return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
     }
+    if (operation === "KlyroChangeChecks") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, { data: { repository: { pullRequest: null } } });
+      const nodes = pull.headChecks ?? [];
+      const contexts = { totalCount: pull.headChecksTotal ?? nodes.length, nodes };
+      const commit = { oid: pull.lastCommitOid ?? pull.headRefOid, statusCheckRollup: { contexts } };
+      return json(200, { data: { repository: { pullRequest: { headRefOid: pull.headRefOid, commits: { nodes: [{ commit }] } } } } });
+    }
+    if (operation === "KlyroReviewThreads") {
+      const unknown = graphqlNames(body.query).filter((name) => !REVIEW_THREADS_NAMES.has(name));
+      if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, {
+        data: { repository: { pullRequest: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
+      });
+      return json(200, { data: { repository: { pullRequest: { state: pull.state, reviewThreads: this.threadsPage(pull, v.after) } } } });
+    }
+    if (operation === "KlyroResolveThread") {
+      const thread = this.pulls.flatMap((p) => p.threads ?? []).find((t) => t.id === v.id);
+      if (thread === undefined) return json(200, {
+        data: { resolveReviewThread: null },
+        errors: [{ type: "NOT_FOUND", path: ["resolveReviewThread"], message: `Could not resolve to a node with the global id of '${v.id}'` }],
+      });
+      thread.resolved = true;
+      return json(200, { data: { resolveReviewThread: { thread: { isResolved: true } } } });
+    }
     if (operation === "KlyroMarkReady") {
       const pull = this.pulls.find((p) => FakeGitHub.nodeIdOf(p) === v.id);
       if (pull === undefined) return json(200, {
@@ -441,6 +519,36 @@ export class FakeGitHub {
       return json(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
+  }
+
+  /** One page of 100 threads after a cursor, each with its first 100 comments. */
+  private threadsPage(pull: FakePull, after: unknown): Record<string, unknown> {
+    const all = pull.threads ?? [];
+    const start = after === null || after === undefined ? 0 : Number(String(after).replace("cursor-", ""));
+    const end = Math.min(start + 100, all.length);
+    return {
+      pageInfo: { hasNextPage: end < all.length, endCursor: end === start ? null : `cursor-${end}` },
+      nodes: all.slice(start, end).map((t) => {
+        const comments = threadComments(t);
+        return {
+          id: t.id,
+          isResolved: t.resolved,
+          isOutdated: t.outdated === true,
+          path: t.path ?? "src/a.ts",
+          line: t.line ?? null,
+          comments: {
+            pageInfo: { hasNextPage: comments.length > 100 },
+            nodes: comments.slice(0, 100).map((c) => ({
+              fullDatabaseId: c.id,
+              author: c.author === null ? null : { __typename: c.type ?? "User", login: c.author },
+              createdAt: c.at ?? "2026-12-10T10:00:00Z",
+              url: discussionUrl(pull, c.id),
+              body: c.body,
+            })),
+          },
+        };
+      }),
+    };
   }
 
   /**
@@ -543,7 +651,7 @@ export class FakeGitHub {
         nodes: (p.threads ?? []).map((t) => ({
           id: t.id,
           isResolved: t.resolved,
-          comments: { nodes: t.by === undefined ? [] : [{ author: { __typename: t.type ?? "User", login: t.by } }] },
+          comments: { nodes: threadComments(t).slice(0, 1).map((c) => ({ author: c.author === null ? null : { __typename: c.type ?? "User", login: c.author } })) },
         })),
       },
       ...(p.timeline !== undefined ? { timelineItems: { nodes: p.timeline.filter((e) => new RegExp(`itemTypes: \\[[^\\]]*\\b${e.type}\\b`).test(query)).slice(-1).map((e) => ({ createdAt: e.at })) } } : {}),
@@ -613,7 +721,14 @@ export class FakeGitHub {
   }
 
   private rest(method: string, path: string, body: Record<string, unknown> | undefined, search = ""): Response {
-    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
+    let m = /^\/repos\/([^/]+)\/([^/]+)\/labels\/(.+)$/.exec(path);
+    if (m && method === "GET") {
+      // As GitHub does, one label is looked up ignoring case and answered as it is written.
+      const wanted = decodeURIComponent(m[3] ?? "").toLowerCase();
+      const name = [...this.labelsOf(`${m[1]}/${m[2]}`)].find((label) => label.toLowerCase() === wanted);
+      return name === undefined ? json(404, { message: "Not Found" }) : json(200, { name });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/labels$/.exec(path);
     if (m) {
       const labels = this.labelsOf(`${m[1]}/${m[2]}`);
       if (method === "GET") return json(200, [...labels].map((name) => ({ name })));
@@ -694,7 +809,7 @@ export class FakeGitHub {
       const sha = query.get("head_sha");
       const branch = query.get("branch");
       const runs = this.ciRuns.filter(
-        (r) => r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
+        (r) => r.workflow === undefined && r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
       );
       return json(200, {
         total_count: runs.length,
@@ -708,6 +823,81 @@ export class FakeGitHub {
           head_repository: { full_name: r.headRepo ?? r.repo },
         })),
       });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs$/.exec(path);
+    if (m && method === "GET") {
+      // Pages are honoured, the `head_sha` filter is not: a caller must not rely on it.
+      const repo = `${m[1]}/${m[2]}`.toLowerCase();
+      const query = new URLSearchParams(search);
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const all = this.ciRuns.filter((r) => r.repo.toLowerCase() === repo);
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query.toString()}>; rel="next"`;
+      const answer = json(
+        200,
+        {
+          total_count: all.length,
+          workflow_runs: all.slice((page - 1) * size, page * size).map((r) => ({
+            id: r.id,
+            name: r.workflow?.name ?? "CI",
+            workflow_id: r.workflow?.id ?? 1,
+            run_number: r.runNumber,
+            event: r.event ?? "pull_request",
+            status: r.status,
+            conclusion: r.conclusion ?? null,
+            head_sha: r.headSha,
+            head_branch: r.headBranch ?? null,
+            ...(r.attempt !== null ? { run_attempt: r.attempt } : {}),
+            html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
+            head_repository: { full_name: r.headRepo ?? r.repo },
+          })),
+        },
+        page * size < all.length ? { link: next } : {},
+      );
+      // The client's paging reads the answer's own address, which a made-up Response lacks.
+      Object.defineProperty(answer, "url", { value: `https://api.github.com${path}${search}` });
+      return answer;
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)$/.exec(path);
+    if (m && method === "GET") {
+      const repo = `${m[1]}/${m[2]}`;
+      const run = this.ciRuns.find((r) => r.id === Number(m?.[3]) && r.repo.toLowerCase() === repo.toLowerCase());
+      if (run === undefined) return json(404, { message: "Not Found" });
+      const from = run.headRepo ?? run.repo;
+      return json(200, {
+        id: run.id,
+        status: run.status,
+        head_branch: run.headBranch ?? null,
+        head_sha: run.headSha,
+        repository: { id: FakeGitHub.repoIdOf(repo), full_name: repo },
+        head_repository: { id: FakeGitHub.repoIdOf(from), full_name: from },
+      });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/artifacts$/.exec(path);
+    if (m && method === "GET") {
+      const query = new URLSearchParams(search);
+      const name = query.get("name");
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const all = this.artifacts.filter((a) => a.runId === Number(m?.[3]) && (name === null || a.name === name));
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query.toString()}>; rel="next"`;
+      const answer = json(
+        200,
+        { total_count: all.length, artifacts: all.slice((page - 1) * size, page * size).map((a) => ({ id: a.id, name: a.name, size_in_bytes: a.size, expired: a.expired === true })) },
+        page * size < all.length ? { link: next } : {},
+      );
+      // The client's paging reads the answer's own address, which a made-up Response lacks.
+      Object.defineProperty(answer, "url", { value: `https://api.github.com${path}${search}` });
+      return answer;
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/artifacts\/(\d+)\/zip$/.exec(path);
+    if (m && method === "GET") {
+      const artifact = this.artifacts.find((a) => a.id === Number(m?.[3]));
+      if (artifact === undefined) return json(404, { message: "Not Found" });
+      if (artifact.archive !== undefined) return artifact.archive();
+      return new Response(null, { status: 302, headers: { location: artifact.location ?? `https://artifacts.example/${artifact.id}?sig=SIGNATURE` } });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
     if (m && method === "GET") {
@@ -780,6 +970,17 @@ export class FakeGitHub {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
       if (pull === undefined) return json(404, { message: "Not Found" });
       return json(200, pull.files);
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)\/comments\/(\d+)\/replies$/.exec(path);
+    if (m && method === "POST") {
+      const [, owner, repo, number, comment] = m;
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${owner}/${repo}#${number}`.toLowerCase());
+      // Only a thread's first comment takes a reply, and only under its own pull request's number.
+      const thread = pull?.threads?.find((t) => t.comments?.[0]?.id === comment);
+      if (pull === undefined || thread?.comments === undefined) return json(404, { message: "Not Found" });
+      const id = String(this.nextCommentId++);
+      thread.comments.push({ id, author: this.viewer, body: String(body?.body), at: this.now });
+      return json(201, { id: Number(id), html_url: discussionUrl(pull, id) });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/pulls\/(\d+)$/.exec(path);
     if (m && (method === "GET" || method === "PATCH")) {
@@ -869,7 +1070,10 @@ export class FakeGitHub {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
       // GitHub takes a PR's top-level comments on the same route; the fake keeps only the request.
       const [owner, repo, number] = [m[1], m[2], Number(m[3])];
-      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) return json(201, { id: this.nextCommentId++ });
+      if (issue === undefined && this.pulls.some((p) => p.owner === owner && p.repo === repo && p.number === number)) {
+        const id = this.nextCommentId++;
+        return json(201, { id, html_url: `https://github.com/${owner}/${repo}/pull/${number}#issuecomment-${id}` });
+      }
       if (issue === undefined) return json(404, { message: "Not Found" });
       const comment = this.addComment(`${m[1]}/${m[2]}#${m[3]}`, String(body?.body), this.viewer);
       return json(201, { id: comment.id, html_url: comment.url });
@@ -928,6 +1132,17 @@ function htmlUrl(issue: FakeIssue): string {
   return `https://github.com/${issue.owner}/${issue.repo}/issues/${issue.number}`;
 }
 
+/** The link of a review thread's comment. */
+function discussionUrl(pull: Pick<FakePull, "owner" | "repo" | "number">, id: string | null): string {
+  return `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}#discussion_r${id ?? "0"}`;
+}
+
+/** A thread's comments; one made with `by` alone has a first comment by that login. */
+function threadComments(thread: FakeThread): FakeThreadComment[] {
+  if (thread.comments !== undefined) return thread.comments;
+  return thread.by === undefined ? [] : [{ id: null, author: thread.by, ...(thread.type !== undefined ? { type: thread.type } : {}), body: "" }];
+}
+
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
@@ -948,6 +1163,13 @@ const LINKED_CHANGES_NAMES = new Set([
   "query", "owner", "repo", "number", "String", "Int", "name", "viewer", "login", "repository", "issue",
   "closedByPullRequestsReferences", "first", "includeClosedPrs", "true", "nodes", "state", "isDraft", "author", "nameWithOwner",
   "url", "mergedAt", "headRefName", "headRefOid", "baseRefName", "defaultBranchRef",
+]);
+
+/** The names a KlyroReviewThreads query may use, as GitHub's PullRequest, PullRequestReviewThread and PullRequestReviewComment types have them. */
+const REVIEW_THREADS_NAMES = new Set([
+  "query", "KlyroReviewThreads", "owner", "repo", "number", "after", "String", "Int", "name",
+  "repository", "pullRequest", "state", "reviewThreads", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
+  "id", "isResolved", "isOutdated", "path", "line", "comments", "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body",
 ]);
 
 /** The names a KlyroResultComment query may use, as GitHub's Issue, IssueCommentConnection and IssueComment types have them. */

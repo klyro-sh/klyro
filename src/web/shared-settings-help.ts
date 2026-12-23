@@ -164,7 +164,7 @@ function helperRuntimeEntry(name: string, who: string): Record<string, SettingHe
     [`sessions.agentRuntimes.${name}`]: {
       title: `${who} runtime`,
       what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
-      when: "Set it for a second opinion from another configured runtime, such as a second Claude Code install.",
+      when: "Set it for a second opinion from another configured runtime, such as Codex or a second Claude Code install. On Codex it reads with shell commands that Codex's sandbox keeps to the session's folder, without writes or network, and what it reads goes to your Codex provider.",
       default: "null: the helper runs in the session that calls it.",
       risk: "high",
       confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
@@ -378,8 +378,8 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, and answers only the blind pick. The id claude-code exists without an entry, with Claude Code's defaults.",
-    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick, or to add a local model.",
+    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. The id claude-code exists without an entry, with Claude Code's defaults.",
+    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick or a reviewer, or to add a local model.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -741,14 +741,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sign-in ----
   "identity.signIn": {
     title: "Passkey sign-in",
-    what: "Asks for your passkey on the localhost page: without a signed-in session, every API call and the web terminal are refused. A change counts within 5 seconds.",
+    what: "Asks for your passkey on the localhost page and the Tailscale page: without a signed-in session, every API call and the web terminal are refused. On the Tailscale page a device needs a code for its first sign-in: from klyro identity code for a passkey it has, or from klyro remote enroll to register one. A change counts within 5 seconds.",
     when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
-    default: "false: the localhost page asks for no sign-in.",
-    options: onOff("The localhost page needs a passkey sign-in.", "Any local program that can reach the port is trusted."),
+    default: "false: neither page asks for a sign-in.",
+    options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
       value: true,
-      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. klyro config set identity.signIn false turns it off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
+      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. On the Tailscale page a device needs a code for its first sign-in too. klyro config set identity.signIn false turns sign-in off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
     },
     takesEffect: "now",
     source: "src/context.ts",

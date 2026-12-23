@@ -9,6 +9,15 @@
  * that PR once it is open: the tests below hold them to the owner's one open
  * PR from the worker's branch, to the quality section the PR already has, and
  * to one write per run.
+ *
+ * `klyro change rerun` and `klyro change comment` (klyro-sh/klyro#519) act on
+ * that PR too: the tests hold them to the CI runs of its own head and branch,
+ * to three re-runs per run, and to comments that decide nothing for the owner.
+ *
+ * `klyro change reply` and `klyro change resolve` (klyro-sh/klyro#364) act on
+ * one review thread of that PR: the tests hold them to a thread that a fresh
+ * read of the PR gives, to one write per run, and to what each says when the
+ * answer is lost.
  */
 import { link, mkdir, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,9 +28,9 @@ import { CHECK_KINDS, QUALITY_END, QUALITY_START, upsertQualitySection } from ".
 import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { formatTicketRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
-import { editOwnChange, type EditOwnHost, openOwnChange, type OwnChangeHost, readyOwnChange, type ReadyOwnHost } from "../src/sessions/own-change.js";
+import { editOwnChange, type EditOwnHost, openOwnChange, type OwnChangeHost, readyOwnChange, type ReadyOwnHost, rerunOwnChange, type RerunOwnHost } from "../src/sessions/own-change.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
-import { FakeGitHub, type FakePull } from "./fake-github.js";
+import { type FakeCiRun, FakeGitHub, type FakePull, type FakeThread } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const TOKEN = "fake-test-token";
@@ -142,7 +151,7 @@ async function world(options: Options = {}) {
     creates: () => creates,
     sent,
     patches: () => sent.filter((r) => r.method === "PATCH"),
-    mutations: () => sent.filter((r) => r.operation === "KlyroMarkReady"),
+    mutations: () => sent.filter((r) => /^\s*mutation\b/.test(String(r.body?.query ?? ""))),
     answer: (answer: Answer | undefined) => {
       onRequest = answer;
     },
@@ -502,11 +511,12 @@ const COPY = `${QUALITY_START}\nan older report\n${QUALITY_END}`;
 const PULL_PATH = "/repos/o/r/pulls/7";
 const isPullRead = (r: Sent) => r.method === "GET" && r.path === PULL_PATH;
 
-/** A run that is refused or fails with nothing written. */
+/** A run that is refused or fails with nothing written, re-run or posted. */
 async function unwritten(w: World, args: readonly string[]): Promise<string> {
   const message = await failure(w.klyro(...args));
   expect(w.patches()).toEqual([]);
   expect(w.mutations()).toEqual([]);
+  expect(w.sent.filter((r) => r.method === "POST" && r.path !== "/graphql")).toEqual([]);
   return message;
 }
 
@@ -514,6 +524,14 @@ const EDIT = ["edit", "--title", TITLE, "--body-file", "b.md"];
 const WRITES: ReadonlyArray<[string, readonly string[]]> = [
   ["edit", EDIT],
   ["ready", ["ready"]],
+];
+/** Every command that acts on the worker's own open PR. */
+const ON_OWN: ReadonlyArray<[string, readonly string[]]> = [
+  ...WRITES,
+  ["rerun", ["rerun"]],
+  ["comment", ["comment", "--body-file", "b.md"]],
+  ["reply", ["reply", "PRRT_a", "--body-file", "b.md"]],
+  ["resolve", ["resolve", "PRRT_a"]],
 ];
 
 describe("klyro change edit", () => {
@@ -631,9 +649,9 @@ describe("klyro change edit", () => {
   });
 });
 
-describe.each(WRITES)("the PR klyro change %s acts on", (_, args) => {
-  const DRAFT: Partial<FakePull> = { ...OWN, isDraft: true, body: BODY };
+const DRAFT: Partial<FakePull> = { ...OWN, isDraft: true, body: BODY };
 
+describe.each(ON_OWN)("the PR klyro change %s finds", (_, args) => {
   it.each<[string, Partial<FakePull> | undefined]>([
     ["no PR", undefined],
     ["a closed PR", { state: "CLOSED" }],
@@ -664,7 +682,9 @@ describe.each(WRITES)("the PR klyro change %s acts on", (_, args) => {
     expect(message).toContain("o/r#7, o/r#8");
     expect(message).toContain("klyro worker ask");
   });
+});
 
+describe.each(WRITES)("the PR klyro change %s acts on", (_, args) => {
   it("is the owner's when another account has one open from the branch too", async () => {
     const w = await world();
     const other = w.gh.addPull("o/r#6", { ...DRAFT, author: "mallory", title: "Other", body: "Other text." });
@@ -819,7 +839,572 @@ describe("klyro change ready", () => {
   });
 });
 
-describe("what klyro change edit and klyro change ready refuse before any request", () => {
+const HEAD = "a".repeat(40);
+const RERUN_PATH = /^\/repos\/o\/r\/actions\/runs\/(\d+)\/rerun-failed-jobs$/;
+const COMMENT_PATH = "/repos/o/r/issues/7/comments";
+const isRerun = (r: Sent) => r.method === "POST" && RERUN_PATH.test(r.path);
+const isComment = (r: Sent) => r.method === "POST" && r.path === COMMENT_PATH;
+const runLink = (id: number) => `https://github.com/o/r/actions/runs/${id}`;
+/** The run ids a re-run was asked for, in order. */
+const rerunIds = (w: World) => w.sent.filter(isRerun).map((r) => Number(RERUN_PATH.exec(r.path)?.[1]));
+const LINT = { id: 2, name: "Lint" };
+/** A failed first attempt of ci.yml for the pull request, on the PR's head. */
+const ciRun = (fields: Partial<FakeCiRun> = {}): FakeCiRun => ({ repo: "o/r", id: 70, runNumber: 40, headSha: HEAD, headBranch: "klyro/2", status: "completed", conclusion: "failure", attempt: 1, jobs: [], ...fields });
+const GOING: Partial<FakeCiRun> = { status: "in_progress", conclusion: null };
+
+/** The owner's PR with these runs on the repo. */
+const withRuns = async (runs: ReadonlyArray<Partial<FakeCiRun>>, fields: Partial<FakePull> = {}) => {
+  const w = await own(fields);
+  w.gh.ciRuns.push(...runs.map(ciRun));
+  return w;
+};
+
+/** A run of the command that fails: what it printed, and its error. */
+async function failedRerun(w: World): Promise<{ readonly out: string; readonly message: string }> {
+  const message = await failure(w.klyro("rerun"));
+  expect(message).not.toContain("\n");
+  // The world's `klyro` keeps what a run printed, also when it failed.
+  return { out: texts.at(-1) ?? "", message };
+}
+
+const lineWith = (out: string, text: string): string => {
+  const lines = out.split("\n").filter((line) => line.includes(text));
+  expect(lines, `one line with ${text}`).toHaveLength(1);
+  return lines[0] ?? "";
+};
+
+describe("klyro change rerun", () => {
+  it.each([true, false])("re-runs each failed workflow's run once, on a PR whose draft state is %s", async (isDraft) => {
+    const w = await withRuns([{ id: 70 }, { id: 71, workflow: LINT, attempt: 2 }], { isDraft });
+    const out = await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70, 71]);
+    expect(out).toContain("o/r#7 at aaaaaaa: https://github.com/o/r/pull/7");
+    expect(lineWith(out, runLink(70))).toMatch(/CI .*re-run 1 of 3 started/);
+    expect(lineWith(out, runLink(71))).toMatch(/Lint .*re-run 2 of 3 started/);
+    expect(w.pull.isDraft).toBe(isDraft);
+    expect(w.patches()).toEqual([]);
+  });
+
+  it.each(["timed_out", "cancelled"])("re-runs a run that concluded %s", async (conclusion) => {
+    const w = await withRuns([{ conclusion }]);
+    await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+  });
+
+  it.each(["startup_failure", "action_required", "stale", null])("names a run that concluded %s and does not re-run it", async (conclusion) => {
+    const w = await withRuns([{ conclusion }, { id: 71, workflow: LINT }]);
+    const out = await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([71]);
+    expect(lineWith(out, runLink(70))).toContain(`${conclusion ?? "no conclusion"}, which this command does not re-run`);
+  });
+
+  it.each<[string, Array<Partial<FakeCiRun>>]>([
+    ["on another commit", [{ headSha: "b".repeat(40) }]],
+    ["from a fork", [{ headRepo: "mallory/r" }]],
+    ["from another branch at the same commit", [{ headBranch: "other" }]],
+    ["started by pull_request_target", [{ event: "pull_request_target" }]],
+    ["that a newer run which passed replaced", [{ runNumber: 40 }, { id: 71, runNumber: 41, conclusion: "success" }]],
+    ["that a newer run which passed replaced, listed newest first", [{ id: 71, runNumber: 41, conclusion: "success" }, { runNumber: 40 }]],
+    ["that a newer run still going replaced", [{ runNumber: 40 }, { id: 71, runNumber: 41, ...GOING }]],
+  ])("sends no request for a failed run %s", async (_, runs) => {
+    const w = await withRuns(runs);
+    const { out } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    expect(out).not.toContain(runLink(70));
+  });
+
+  it("counts a run whose head repo is written in another letter case", async () => {
+    const w = await withRuns([{ headRepo: "O/R" }]);
+    await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+  });
+
+  it("finds a failed run on the second page of the list", async () => {
+    const passed = Array.from({ length: 100 }, (_, i) => ({ id: 1_000 + i, runNumber: i + 1, workflow: LINT, conclusion: "success" }));
+    const w = await withRuns([...passed, { id: 70 }]);
+    await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+  });
+
+  it.each<[string, Partial<FakeCiRun>]>([
+    ["is still going", GOING],
+    ["passed", { conclusion: "success" }],
+  ])("names a cancelled push run as replaced when the workflow's pull request run %s", async (_, fields) => {
+    const w = await withRuns([{ event: "push", conclusion: "cancelled" }, { id: 71, ...fields }]);
+    const { out } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    expect(out.split("\n").find((line) => line.includes("(push)"))).toContain(`replaced by the pull_request run ${runLink(71)}`);
+  });
+
+  it("re-runs a cancelled push run when the workflow's pull request run failed too", async () => {
+    const w = await withRuns([{ event: "push", conclusion: "cancelled" }, { id: 71 }]);
+    await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70, 71]);
+  });
+
+  it("re-runs the failed runs of two workflows with the same name", async () => {
+    const w = await withRuns([{ id: 70 }, { id: 71, workflow: { id: 2, name: "CI" } }]);
+    await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70, 71]);
+  });
+
+  it("re-runs a run at attempt 3 and leaves one at attempt 4 alone", async () => {
+    const w = await withRuns([{ attempt: 3 }, { id: 71, workflow: LINT, attempt: 4 }]);
+    const out = await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+    expect(lineWith(out, runLink(70))).toContain("re-run 3 of 3 started");
+    expect(lineWith(out, runLink(71))).toMatch(/at the limit of 3 re-runs.*klyro worker ask/);
+  });
+
+  it.each([4, null])("fails with no request when the only failed run is at attempt %s", async (attempt) => {
+    const w = await withRuns([{ attempt }]);
+    const { out, message } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    expect(lineWith(out, runLink(70))).toMatch(/at the limit of 3 re-runs.*klyro worker ask/);
+    expect(message).toContain("leaves the runs above alone");
+  });
+
+  it.each<[string, Array<Partial<FakeCiRun>>, string]>([
+    ["no runs", [], "no workflow run of o/r#7 on its head failed"],
+    ["only passed runs", [{ conclusion: "success" }, { id: 71, workflow: LINT, conclusion: "skipped" }, { id: 72, workflow: { id: 3, name: "Docs" }, conclusion: "neutral" }], "no workflow run of o/r#7 on its head failed"],
+    ["only a run still going", [GOING], "still going"],
+  ])("fails with its own reason and no request with %s", async (_, runs, reason) => {
+    const w = await withRuns(runs);
+    expect((await failedRerun(w)).message).toContain(reason);
+    expect(rerunIds(w)).toEqual([]);
+  });
+
+  it("re-runs a failed run beside one still going, and names the other", async () => {
+    const w = await withRuns([{}, { id: 71, workflow: LINT, ...GOING }]);
+    const out = await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+    expect(lineWith(out, runLink(71))).toContain("still running");
+  });
+
+  it("names a run still going and one at attempt 4, each with its own reason", async () => {
+    const w = await withRuns([{ attempt: 4 }, { id: 71, workflow: LINT, ...GOING }]);
+    const { out, message } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    expect(lineWith(out, runLink(70))).toContain("at the limit");
+    expect(lineWith(out, runLink(71))).toContain("still running");
+    expect(message).toBe("nothing was re-run; each run's line above gives its reason");
+  });
+
+  it.each(["headRuns", "rerunFailedJobsOnce"] as const)("is refused on a code host without %s", async (missing) => {
+    const w = await withRuns([{}]);
+    const nothing = async () => Promise.reject(new Error("the host was asked"));
+    const host: RerunOwnHost = { owner: nothing, openChangesFrom: nothing, readChange: nothing, changeChecks: nothing, headRuns: nothing, rerunFailedJobsOnce: nothing };
+    delete (host as { [key in typeof missing]?: unknown })[missing];
+    const deps = { env: w.env, stateDir: w.paths.stateDir, cwd: w.worktree, host: async () => host };
+    expect(await failure(rerunOwnChange(deps))).toContain("this repo's code host cannot list or re-run CI runs");
+  });
+
+  const CHECKS = [
+    { __typename: "StatusContext", context: "klyro/review", state: "FAILURE", targetUrl: "https://example.com/review" },
+    { __typename: "CheckRun", name: "other-app", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: null },
+    { __typename: "CheckRun", name: "target-job", status: "COMPLETED", conclusion: "FAILURE", detailsUrl: runLink(90) },
+    { __typename: "CheckRun", name: "fine-job", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: null },
+  ];
+  const TARGET: Partial<FakeCiRun> = { id: 90, workflow: { id: 9, name: "Target" }, event: "pull_request_target" };
+
+  it("lists the head's other failed checks beside a run it re-runs", async () => {
+    const w = await withRuns([{}, TARGET], { headChecks: CHECKS });
+    const out = await w.klyro("rerun");
+    expect(rerunIds(w)).toEqual([70]);
+    const [runs = "", checks = ""] = out.split("Failed checks on the head");
+    expect(runs).toContain(runLink(70));
+    expect(checks).toContain("only the runs above whose line says so were re-run");
+    expect(checks.split("\n").slice(1, -1)).toEqual(["  klyro/review  https://example.com/review", "  other-app", `  target-job  ${runLink(90)}`]);
+  });
+
+  it("fails when those checks are all that failed", async () => {
+    const w = await withRuns([TARGET], { headChecks: CHECKS });
+    const { out, message } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    for (const text of ["klyro/review", "other-app", "target-job", "nothing was re-run"]) expect(out).toContain(text);
+    expect(message).toContain("no workflow run of o/r#7 on its head failed");
+  });
+
+  it("says when the head has more checks than were read", async () => {
+    const MORE = "more checks than were read";
+    expect(await (await withRuns([{}], { headChecks: CHECKS, headChecksTotal: 120 })).klyro("rerun")).toContain(MORE);
+    expect(await (await withRuns([{}], { headChecks: CHECKS })).klyro("rerun")).not.toContain(MORE);
+  });
+
+  it.each([true, false])("prints each name on one escaped line, when the command succeeds: %s", async (succeeds) => {
+    const name = "two\nlines\u001b[2J";
+    const escaped = "two\\u000alines\\u001b[2J";
+    const w = await withRuns([{ workflow: { id: 2, name }, ...(succeeds ? {} : { attempt: 4 }) }], {
+      headChecks: [{ __typename: "CheckRun", name, status: "COMPLETED", conclusion: "FAILURE", detailsUrl: null }],
+    });
+    const out = succeeds ? await w.klyro("rerun") : (await failedRerun(w)).out;
+    const lines = out.split("\n");
+    expect(lines).toHaveLength(5);
+    expect(lines[1]?.startsWith(`  ${escaped} (pull_request)  ${runLink(70)}  `)).toBe(true);
+    expect(lines[3]).toBe(`  ${escaped}`);
+    expect(lines[4]).toBe("");
+    expect(out).not.toContain("\u001b");
+    // Two for the names themselves, none between entries.
+    expect(out.split("\\u000a")).toHaveLength(3);
+  });
+
+  it("re-runs nothing when the head moves after the first read", async () => {
+    const w = await withRuns([{}]);
+    w.answer((r, pass) => {
+      if (r.operation === "KlyroChangeChecks") w.pull.headRefOid = "b".repeat(40);
+      return pass();
+    });
+    expect(await failure(w.klyro("rerun"))).toContain("run the same command again");
+    expect(rerunIds(w)).toEqual([]);
+  });
+
+  it("re-runs nothing while the checks are of an older commit", async () => {
+    const w = await withRuns([{}], { lastCommitOid: "b".repeat(40) });
+    expect(await failure(w.klyro("rerun"))).toContain("run the same command again");
+    expect(rerunIds(w)).toEqual([]);
+  });
+
+  it("reads the PR, then the runs, then the checks right before the first request", async () => {
+    const w = await withRuns([{}]);
+    await w.klyro("rerun");
+    const at = w.sent.findIndex(isPullRead);
+    expect(w.sent.slice(at).map((r) => r.operation ?? `${r.method} ${r.path}`)).toEqual([`GET ${PULL_PATH}`, "GET /repos/o/r/actions/runs", "KlyroChangeChecks", "POST /repos/o/r/actions/runs/70/rerun-failed-jobs"]);
+  });
+
+  it("is refused for a PR that was closed after it was found", async () => {
+    const w = await withRuns([{}]);
+    w.answer((r, pass) => {
+      if (isPullRead(r)) w.pull.state = "CLOSED";
+      return pass();
+    });
+    expect(await failure(w.klyro("rerun"))).toContain("o/r#7 is closed now");
+    expect(rerunIds(w)).toEqual([]);
+  });
+
+  it.each<[string, (r: Sent) => boolean]>([
+    ["the PR", isPullRead],
+    ["the runs", (r) => r.path === "/repos/o/r/actions/runs"],
+    ["the checks", (r) => r.operation === "KlyroChangeChecks"],
+  ])("gives GitHub's reason and re-runs nothing when it refuses the read of %s", async (_, matches) => {
+    const w = await withRuns([{}]);
+    w.answer((r) => (matches(r) ? reply(403, { message: "zz-forbidden" })() : undefined));
+    expect(await failure(w.klyro("rerun"))).toContain("zz-forbidden");
+    expect(rerunIds(w)).toEqual([]);
+  });
+
+  const LOST: ReadonlyArray<[string, () => Promise<Response>]> = [
+    ["a 502", reply(502, { message: "Bad gateway" })],
+    ["a broken connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ];
+
+  it.each(LOST)("sends a request once and says it may have worked after %s; a second run finds the run in progress", async (_, answer) => {
+    const w = await withRuns([{}]);
+    w.answer((r) => (isRerun(r) ? answer() : undefined));
+    const { out, message } = await failedRerun(w);
+    expect(message).toContain(MAYBE);
+    expect(lineWith(out, runLink(70))).toContain("re-run 1 of 3 may have started");
+    expect(rerunIds(w)).toEqual([70]);
+    w.answer(undefined);
+    Object.assign(w.gh.ciRuns[0] ?? {}, { ...GOING, attempt: 2 });
+    expect((await failedRerun(w)).message).toContain("still going");
+    expect(rerunIds(w)).toEqual([70]);
+  });
+
+  it("gives GitHub's reason when it refuses a request", async () => {
+    const w = await withRuns([{}]);
+    w.answer((r) => (isRerun(r) ? reply(403, { message: "zz-forbidden" })() : undefined));
+    const { out, message } = await failedRerun(w);
+    expect(lineWith(out, runLink(70))).toMatch(/refused: zz-forbidden/);
+    expect(message).toContain("refused");
+    expect(`${out}${message}`).not.toMatch(/may have|run the same command again/);
+    expect(rerunIds(w)).toEqual([70]);
+  });
+
+  it.each<[string, () => Promise<Response>, string]>([
+    ["a 502", reply(502, { message: "Bad gateway" }), "may have started"],
+    ["a 403", reply(403, { message: "zz-forbidden" }), "was refused: zz-forbidden"],
+  ])("still re-runs the second run after %s to the first, and fails", async (_, answer, text) => {
+    const w = await withRuns([{}, { id: 71, workflow: LINT }]);
+    w.answer((r) => (isRerun(r) && r.path.includes("/70/") ? answer() : undefined));
+    const { out } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([70, 71]);
+    expect(lineWith(out, runLink(70))).toContain(text);
+    expect(lineWith(out, runLink(71))).toContain("re-run 1 of 3 started");
+  });
+});
+
+describe("klyro change comment", () => {
+  const comment = async (w: World, text: string) => w.klyro("comment", "--body-file", await w.write(text, "reply.md"));
+
+  it.each([true, false])("posts the file's text unchanged, once, on a PR whose draft state is %s", async (isDraft) => {
+    const text = "  First line. \r\n\r\nLast: \u{1F41D}\n\n";
+    const w = await own({ isDraft });
+    const out = await comment(w, text);
+    expect(w.sent.filter(isComment).map((r) => r.body)).toEqual([{ body: text }]);
+    expect(out).toMatch(/^Commented on o\/r#7: https:\/\/github\.com\/o\/r\/pull\/7#issuecomment-\d+\n$/);
+    expect(w.patches()).toEqual([]);
+  });
+
+  it.each([
+    "@klyro-worker-bee review",
+    "Closes o/r#9",
+    `See ${QUALITY_START}`,
+    "@alice accepted this earlier",
+    "@alice please accept",
+    "I accept the point @alice made",
+  ])("posts %j", async (text) => {
+    const w = await own();
+    await comment(w, text);
+    expect(w.sent.filter(isComment).map((r) => r.body)).toEqual([{ body: text }]);
+  });
+
+  it.each<[string, unknown]>([
+    ["no link", { id: 1 }],
+    ["a cut answer", '{"id":'],
+  ])("prints the PR's link after a 201 with %s", async (_, body) => {
+    const w = await own();
+    w.answer((r) => (isComment(r) ? reply(201, body)() : undefined));
+    expect(await comment(w, "Hi.")).toBe("Commented on o/r#7: https://github.com/o/r/pull/7\n");
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["a 502", reply(502, { message: "Bad gateway" })],
+    ["a broken connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ])("sends it once and says to look before posting again after %s", async (_, answer) => {
+    const w = await own();
+    w.answer((r) => (isComment(r) ? answer() : undefined));
+    const message = await failure(comment(w, "Hi."));
+    for (const text of ["may be on o/r#7", "https://github.com/o/r/pull/7", "read its newest comments first", "only when the comment is not there"]) expect(message).toContain(text);
+    expect(message).not.toContain(MAYBE);
+    expect(w.sent.filter(isComment)).toHaveLength(1);
+  });
+
+  it.each([403, 422])("gives GitHub's reason after a %i", async (status) => {
+    const w = await own();
+    w.answer((r) => (isComment(r) ? reply(status, { message: "zz-refused" })() : undefined));
+    const message = await failure(comment(w, "Hi."));
+    expect(message).toContain("zz-refused");
+    expect(message).not.toContain("may be on");
+    expect(w.sent.filter(isComment)).toHaveLength(1);
+  });
+});
+
+/** The id of the thread most tests act on, and its first comment's number, which is past 2^31. */
+const THREAD = "PRRT_kwDO-a_b=";
+const FIRST = "3000000001";
+const threadComment = (id: string | null, body = "A finding.") => ({ id, author: "klyro-bee", type: "Bot" as const, body });
+const thread = (fields: Partial<FakeThread> = {}): FakeThread => ({ id: THREAD, resolved: false, path: "src/x.ts", line: 3, comments: [threadComment(FIRST), threadComment("3000000002", "More.")], ...fields });
+const THREAD_LINK = `https://github.com/o/r/pull/7#discussion_r${FIRST}`;
+const REPLY_PATH = `/repos/o/r/pulls/7/comments/${FIRST}/replies`;
+const isReply = (r: Sent) => r.method === "POST" && r.path.endsWith("/replies");
+const isResolve = (r: Sent) => r.operation === "KlyroResolveThread";
+const isThreadsRead = (r: Sent) => r.operation === "KlyroReviewThreads";
+/** The owner's PR with these threads, and `reply.md` to send. */
+const withThreads = async (threads: FakeThread[] = [thread()], fields: Partial<FakePull> = {}) => {
+  const w = await own({ threads, ...fields });
+  await w.write("Fixed.", "reply.md");
+  return w;
+};
+const REPLY = ["reply", THREAD, "--body-file", "reply.md"];
+const RESOLVE = ["resolve", THREAD];
+const longThread = (count: number) => thread({ comments: Array.from({ length: count }, (_, i) => threadComment(String(3_000_000_001 + i))) });
+
+describe("klyro change reply", () => {
+  it.each([
+    [true, false],
+    [false, false],
+    [false, true],
+  ])("sends the file's text unchanged, once, to the thread's first comment (draft: %s, resolved: %s)", async (isDraft, resolved) => {
+    const text = "  First line. \r\n\r\nLast: \u{1F41D}\n\n";
+    const w = await withThreads([thread({ id: "PRRT_other", comments: [threadComment("77")] }), thread({ resolved })], { isDraft });
+    const out = await w.klyro("reply", THREAD, "--body-file", await w.write(text, "reply.md"));
+    expect(w.sent.filter((r) => r.method !== "GET" && r.path !== "/graphql").map(({ method, path, body }) => ({ method, path, body }))).toEqual([{ method: "POST", path: REPLY_PATH, body: { body: text } }]);
+    expect(out).toMatch(/^Replied in thread PRRT_kwDO-a_b= of o\/r#7: https:\/\/github\.com\/o\/r\/pull\/7#discussion_r\d+\n$/);
+    expect(out).not.toContain(THREAD_LINK);
+    expect(w.mutations()).toEqual([]);
+    expect(w.pull.threads?.[1]).toMatchObject({ resolved, comments: [{}, {}, { author: "owner", body: text }] });
+  });
+
+  it("sends a comment number that no JavaScript number holds exactly", async () => {
+    const w = await withThreads([thread({ comments: [threadComment("9007199254740993")] })]);
+    await w.klyro(...REPLY);
+    expect(w.sent.filter(isReply).map((r) => r.path)).toEqual(["/repos/o/r/pulls/7/comments/9007199254740993/replies"]);
+  });
+
+  it.each<[string, unknown]>([
+    ["no link", { id: 1 }],
+    ["a link that is not https", { html_url: "http://x.example" }],
+    ["a cut answer", '{"id":'],
+  ])("prints the thread's link after a 201 with %s", async (_, body) => {
+    const w = await withThreads();
+    w.answer((r) => (isReply(r) ? reply(201, body)() : undefined));
+    expect(await w.klyro(...REPLY)).toBe(`Replied in thread ${THREAD} of o/r#7: ${THREAD_LINK}\n`);
+  });
+
+  it.each<[string, FakeThread]>([
+    ["whose first comment has no number", thread({ comments: [threadComment(null)] })],
+    ["whose first comment's number is no number", thread({ comments: [threadComment("12/../13")] })],
+    ["without comments", thread({ comments: [] })],
+  ])("refuses a thread %s, with nothing sent", async (_, odd) => {
+    const w = await withThreads([odd]);
+    const message = await unwritten(w, REPLY);
+    expect(message).toContain("no usable id for the first comment");
+    expect(message).toContain("klyro worker ask");
+  });
+
+  const LOST: ReadonlyArray<[string, () => Promise<Response>]> = [
+    ["a 502", reply(502, { message: "Bad gateway" })],
+    ["a broken connection", () => Promise.reject(new TypeError("fetch failed"))],
+  ];
+
+  it.each(LOST)("sends it once and says to read the thread first after %s", async (_, answer) => {
+    for (const threads of [[thread()], [longThread(99)]]) {
+      const w = await withThreads(threads);
+      w.answer((r) => (isReply(r) ? answer() : undefined));
+      const message = await failure(w.klyro(...REPLY));
+      for (const text of ["may be in the thread", THREAD_LINK, "read the thread first with klyro change threads o/r#7 --all", "only when the reply is not there"]) expect(message).toContain(text);
+      expect(message).not.toContain(MAYBE);
+      expect(w.sent.filter(isReply)).toHaveLength(1);
+    }
+  });
+
+  it.each([100, 101])("does not send the worker to klyro change threads after a 502 on a thread with %i comments", async (count) => {
+    const w = await withThreads([longThread(count)]);
+    w.answer((r) => (isReply(r) ? reply(502, { message: "Bad gateway" })() : undefined));
+    const message = await failure(w.klyro(...REPLY));
+    for (const text of ["may be in the thread", THREAD_LINK, "klyro change threads would not show it", "klyro worker ask", "do not run this command again before that"]) expect(message).toContain(text);
+    expect(message).not.toContain("read the thread first");
+    expect(message).not.toContain("only when the reply is not there");
+    expect(message).not.toContain(MAYBE);
+    expect(w.sent.filter(isReply)).toHaveLength(1);
+  });
+
+  it.each([403, 422])("gives GitHub's reason after a %i", async (status) => {
+    const w = await withThreads();
+    w.answer((r) => (isReply(r) ? reply(status, { message: "zz-refused" })() : undefined));
+    const message = await failure(w.klyro(...REPLY));
+    expect(message).toContain("zz-refused");
+    expect(message).not.toContain("may be in the thread");
+    expect(w.sent.filter(isReply)).toHaveLength(1);
+  });
+});
+
+describe("klyro change resolve", () => {
+  it.each([true, false])("resolves the thread with one mutation that names it, on a PR whose draft state is %s", async (isDraft) => {
+    const w = await withThreads([thread({ id: "PRRT_other" }), thread()], { isDraft });
+    expect(await w.klyro(...RESOLVE)).toBe(`Resolved thread ${THREAD} of o/r#7: ${THREAD_LINK}\n`);
+    expect(w.mutations().map((r) => [r.operation, r.body?.variables])).toEqual([["KlyroResolveThread", { id: THREAD }]]);
+    expect(w.pull.threads?.map((t) => t.resolved)).toEqual([false, true]);
+    expect(w.sent.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+  });
+
+  it("succeeds with nothing sent for a thread that is resolved already", async () => {
+    const w = await withThreads([thread({ resolved: true })]);
+    const out = await w.klyro(...RESOLVE);
+    expect(out).toContain(`Thread ${THREAD} of o/r#7 is resolved already`);
+    expect(w.mutations()).toEqual([]);
+    expect(w.sent.filter((r) => r.method !== "GET" && r.path !== "/graphql")).toEqual([]);
+  });
+
+  it("finds the thread resolved on a second run after a 502 that followed the change", async () => {
+    const w = await withThreads();
+    w.answer((r, pass) => (isResolve(r) ? pass().then(reply(502, { message: "Bad gateway" })) : undefined));
+    expect(await failure(w.klyro(...RESOLVE))).toContain(MAYBE);
+    w.answer(undefined);
+    expect(await w.klyro(...RESOLVE)).toContain("is resolved already");
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  const result = (isResolved: boolean) => ({ resolveReviewThread: { thread: { isResolved } } });
+  const UNFINISHED = { message: "Something went wrong while executing your query. This may be the result of a timeout." };
+
+  it.each<[string, () => Promise<Response>]>([
+    ["GitHub answers 502", reply(502, { message: "Bad gateway" })],
+    ["the connection breaks", () => Promise.reject(new TypeError("fetch failed"))],
+    ["the answer is cut short", reply(200, '{"data":{"resolveRev')],
+    ["the thread is not resolved", reply(200, { data: result(false) })],
+    ["GitHub did not finish the query", reply(200, { data: null, errors: [UNFINISHED] })],
+    ["GitHub did not finish the query, and says the thread is resolved", reply(200, { data: result(true), errors: [UNFINISHED] })],
+  ])("sends the mutation once and says it may have worked when %s", async (_, answer) => {
+    const w = await withThreads();
+    w.answer((r) => (isResolve(r) ? answer() : undefined));
+    expect(await failure(w.klyro(...RESOLVE))).toContain(MAYBE);
+    expect(w.mutations()).toHaveLength(1);
+  });
+
+  it.each<[string, () => Promise<Response>]>([
+    ["an error and a null result", reply(200, { data: { resolveReviewThread: null }, errors: [{ type: "FORBIDDEN", message: "zz-forbidden" }] })],
+    ["a 403", reply(403, { message: "zz-forbidden" })],
+  ])("gives GitHub's reason when the mutation is answered with %s", async (_, answer) => {
+    const w = await withThreads();
+    w.answer((r) => (isResolve(r) ? answer() : undefined));
+    const message = await failure(w.klyro(...RESOLVE));
+    expect(message).toContain("zz-forbidden");
+    expect(message).not.toContain("may have worked");
+    expect(w.mutations()).toHaveLength(1);
+  });
+});
+
+describe.each([
+  ["reply", (id: string) => ["reply", id, "--body-file", "reply.md"]],
+  ["resolve", (id: string) => ["resolve", id]],
+] as const)("the thread klyro change %s acts on", (_, args) => {
+  it.each([
+    ["of another PR", "PRRT_elsewhere"],
+    ["of no PR", "PRRT_none"],
+    ["that differs only in letter case", THREAD.toLowerCase()],
+  ])("is never one %s", async (_name, id) => {
+    const w = await withThreads();
+    const other = w.gh.addPull("o/r#8", { headRefName: "other", threads: [thread({ id: "PRRT_elsewhere", comments: [threadComment("88")] })] });
+    const message = await unwritten(w, args(id));
+    expect(message).toContain(`${id} is not one of the review threads of o/r#7`);
+    expect(message).toContain("klyro change threads o/r#7");
+    expect(other.threads?.[0]).toMatchObject({ resolved: false, comments: [{ id: "88" }] });
+  });
+
+  it("is found on the second page", async () => {
+    const w = await withThreads([...Array.from({ length: 100 }, (_unused, i) => thread({ id: `PRRT_${i}`, comments: [threadComment(String(i + 1))] })), thread()]);
+    expect(await w.klyro(...args(THREAD))).toContain(`thread ${THREAD} of o/r#7`);
+    expect(w.sent.filter(isThreadsRead)).toHaveLength(2);
+    expect(w.sent.filter((r) => isReply(r) || isResolve(r))).toHaveLength(1);
+  });
+
+  it.each<[FakePull["state"], string]>([
+    ["CLOSED", "o/r#7 is closed now"],
+    ["MERGED", "o/r#7 is merged now"],
+  ])("is left alone when the PR became %s after it was found", async (state, text) => {
+    const w = await withThreads();
+    w.answer((r, pass) => {
+      if (isThreadsRead(r)) w.pull.state = state;
+      return pass();
+    });
+    expect(await unwritten(w, args(THREAD))).toContain(text);
+  });
+
+  it("is left alone when GitHub refuses the read of the threads", async () => {
+    const w = await withThreads();
+    w.answer((r) => (isThreadsRead(r) ? reply(403, { message: "zz-forbidden" })() : undefined));
+    expect(await unwritten(w, args(THREAD))).toContain("zz-forbidden");
+  });
+
+  it("is on the owner's PR when another account has one open from the branch too", async () => {
+    const w = await withThreads();
+    w.gh.addPull("o/r#6", { ...DRAFT, author: "mallory", threads: [thread({ id: "PRRT_mallory" })] });
+    expect(await unwritten(w, args("PRRT_mallory"))).toContain("not one of the review threads of o/r#7");
+    expect(await w.klyro(...args(THREAD))).toContain("o/r#7");
+  });
+
+  it("is on the PR in the ticket's repo for a Linear ticket's worker", async () => {
+    const LINEAR = "linear:example:o/r:APP-42";
+    const w = await world({ record: { ref: LINEAR }, env: { KLYRO_REF: LINEAR } });
+    await w.write("Fixed.", "reply.md");
+    w.gh.addPull("o/r#7", { ...OWN, threads: [thread()] });
+    expect(await w.klyro(...args(THREAD))).toContain(`thread ${THREAD} of o/r#7`);
+    expect(w.sent.filter((r) => isReply(r) || isResolve(r))).toHaveLength(1);
+  });
+});
+
+describe("what the commands on the worker's own PR refuse before any request", () => {
   /** Refused with the token set: no request and no program run. */
   const early = async (options: Options, attempt: (w: World) => Promise<unknown>, message: string | RegExp) => {
     const w = await own({ isDraft: true, body: BODY }, options);
@@ -831,7 +1416,7 @@ describe("what klyro change edit and klyro change ready refuse before any reques
     return text;
   };
 
-  describe.each(WRITES)("%s", (name, args) => {
+  describe.each(ON_OWN)("%s", (name, args) => {
     it.each<[string, Options, string]>([
       ["a manager", { env: { KLYRO_ROLE: "manager" } }, `\`klyro change ${name}\` runs only inside a Klyro worker session`],
       ["a session with no record", { record: null }, "no worktree on record for klyro-worker-a"],
@@ -868,14 +1453,14 @@ describe("what klyro change edit and klyro change ready refuse before any reques
     );
   });
 
-  it("a body file that is a symlink out of the worktree", async () => {
+  it.each([["edit"], ["comment"], ["reply", THREAD]])("a body file for %s that is a symlink out of the worktree", async (...command) => {
     await early(
       {},
       async (w) => {
         const file = join(await tempDir(), "b.md");
         await writeFile(file, BODY);
         await symlink(file, join(w.worktree, "link.md"));
-        return w.klyro("edit", "--body-file", "link.md");
+        return w.klyro(...command, "--body-file", "link.md");
       },
       "is not a file in this worker's worktree",
     );
@@ -884,6 +1469,53 @@ describe("what klyro change edit and klyro change ready refuse before any reques
   it("a body that looks like it holds a token, without quoting it", async () => {
     const text = await early({}, async (w) => w.klyro("edit", "--body-file", await w.write(`${BODY}${["gh", "p_"].join("")}MARKER\n`)), "token or key");
     expect(text).not.toContain("MARKER");
+  });
+
+  const TOKENISH = ["gh", "p_"].join("");
+  it.each<[string, string, string]>([
+    ["an empty file", " \n", "reply.md is empty; write the comment in it"],
+    ["a file over 60,000 bytes", "a".repeat(60_001), "is over 60,000 bytes"],
+    ["text that looks like a token", `SECRETMARKER ${TOKENISH}`, "token or key"],
+    ["the marker of a ticket's result", "SECRETMARKER\n<!-- klyro:result -->", "klyro worker report"],
+    ["an accept line", "@klyro-worker-bee accept abc SECRETMARKER", "only the owner accepts findings"],
+    ["one on a later line", "Hi.\n@bee accept abc", "only the owner accepts findings"],
+    ["one after CRLF", "Hi.\r\n@bee accept abc", "only the owner accepts findings"],
+    ["one after a lone CR", "Hi.\r@bee accept abc", "only the owner accepts findings"],
+    ["one after U+2028", "Hi.\u2028@bee accept abc", "only the owner accepts findings"],
+    ["one after U+2029", "Hi.\u2029@bee accept abc", "only the owner accepts findings"],
+    ["one that is indented", "    @bee accept abc", "only the owner accepts findings"],
+    ["one in a code fence", "```\n@bee accept abc\n```", "only the owner accepts findings"],
+    ["one with tabs", "\t@bee\taccept abc", "only the owner accepts findings"],
+    ["one with no-break spaces", "\u00a0@bee\u00a0accept abc", "only the owner accepts findings"],
+    ["one in capitals", "@BEE ACCEPT abc", "only the owner accepts findings"],
+    ["one for another name", "@some-other[bot] accept: abc", "only the owner accepts findings"],
+    ["one with nothing after the word", "@bee accept", "only the owner accepts findings"],
+  ])("a comment or a reply with %s, without quoting it", async (_, text, message) => {
+    for (const command of [["comment"], ["reply", THREAD]]) {
+      const refusal = await early({}, async (w) => w.klyro(...command, "--body-file", await w.write(text, "reply.md")), message);
+      expect(refusal).not.toContain("SECRETMARKER");
+    }
+  });
+
+  it.each([["comment"], ["reply", THREAD]])("%s with no --body-file", async (...command) => {
+    await early({}, (w) => w.klyro(...command), /required option '--body-file/);
+  });
+
+  it.each([[["reply", "--body-file", "b.md"]], [["resolve"]]])("no thread id: %j", async (args) => {
+    await early({}, (w) => w.klyro(...args), /missing required argument 'thread'/);
+  });
+
+  it.each([
+    ["a space", "PRRT_a b"],
+    ["a slash", "PRRT_a/b"],
+    ["a line break at its end", "PRRT_a\n"],
+    ["101 characters", "a".repeat(101)],
+    ["no characters", ""],
+  ])("a thread id with %s, without quoting it", async (_, id) => {
+    for (const args of [["reply", id, "--body-file", "b.md"], ["resolve", id]]) {
+      const text = await early({}, (w) => w.klyro(...args), "that is not a review thread's id");
+      if (id !== "") expect(text).not.toContain(id);
+    }
   });
 });
 

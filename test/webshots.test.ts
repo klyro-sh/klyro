@@ -257,14 +257,15 @@ describe("shot names and where shots run", () => {
     expect(shots.shotName("/board", "dark", 768)).toBe("board-dark-768");
     expect(shots.shotName("/system?tab=health", "dark", 360)).toBe("system-health-dark-360");
     expect(shots.expectedShots(["/board"])).toEqual(["board-dark-1280", "board-dark-360", "board-dark-768", "board-light-1280", "board-light-360", "board-light-768"]);
-    expect(shots.SHOT_PATHS).toEqual(["/board", "/inbox", "/sessions", "/shipped", "/settings", "/system?tab=updates", "/system?tab=health", "/system?tab=improve", "/memory", "/design", "/more", "/signin"]);
+    expect(shots.SHOT_PATHS).toEqual(["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"]);
     const all = shots.expectedShots(shots.SHOT_PATHS);
     // A name is a file name: a view with a query that shotName does not turn into dashes fails here.
     for (const name of all) expect(name).toMatch(/^[a-z0-9-]+$/);
-    expect(all).toHaveLength(72);
+    expect(all).toHaveLength(78);
     expect(all).toContain("design-dark-1280");
     expect(all).toContain("settings-light-360");
     expect(all).toContain("signin-light-360");
+    expect(all).toContain("signin-tailscale-light-360");
   });
 
   it("shoots /board full page and every other view as its first screen", () => {
@@ -496,6 +497,7 @@ const SHA = "0123456789abcdef0123456789abcdef01234567";
 
 interface FakeOptions {
   ghVersion?: string;
+  ghCode?: number;
   branch?: string;
   runList?: string;
   headRepo?: string;
@@ -513,6 +515,7 @@ function fakeExec(options: FakeOptions = {}) {
     const key = `${command} ${args.slice(0, 2).join(" ")}`;
     if (key === "git rev-parse HEAD") return { code: 0, stdout: `${SHA}\n` };
     if (key === "git rev-parse --abbrev-ref") return { code: 0, stdout: `${options.branch ?? "klyro/205"}\n` };
+    if (key === "gh --version" && options.ghCode !== undefined) return { code: options.ghCode, stdout: "" };
     if (key === "gh --version") return { code: 0, stdout: `${options.ghVersion ?? "gh version 2.63.1 (2024-12-11)"}\nhttps://github.com/cli/cli/releases/tag/v2.63.1\n` };
     if (key === "gh run list") return { code: 0, stdout: runs };
     if (key === "gh repo view") return { code: 0, stdout: "klyro-sh/klyro\n" };
@@ -564,6 +567,21 @@ describe("./zuke webshots", () => {
         l,
       ).toBe(true);
     }
+  });
+
+  it("names the worker's route when gh does not start", async () => {
+    const root = await tempDir();
+    const fake = fakeExec({ ghCode: 127 });
+    const error = await fetch.fetchShots({ root, exec: fake.exec, log: () => {} }).then(
+      () => undefined,
+      (e: unknown) => e as Error,
+    );
+    const text = error?.message ?? "";
+    expect(text).toContain("gh does not start; install gh 2.63.1 or later");
+    const steps = ["klyro worker artifact <run> webshots", "unzip", "./zuke webshots --from <folder>"].map((step) => text.indexOf(step));
+    expect(steps.every((at) => at > 0)).toBe(true);
+    expect(steps).toEqual([...steps].sort((a, b) => a - b));
+    expect(fake.calls).toEqual([["git", ["rev-parse", "HEAD"]], ["gh", ["--version"]]]);
   });
 
   it("with --from, picks from the folder and runs no gh command", async () => {

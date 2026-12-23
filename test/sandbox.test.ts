@@ -320,7 +320,7 @@ describe("buildSessionSettings", () => {
   it("runs the klyro commands of the worker playbook outside the sandbox, which closes Klyro's config and state", () => {
     // Listed here, not read from the skill's text: its wording must never decide
     // what leaves the sandbox. Adding a command needs a security review.
-    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro worker report", "klyro finding add", "klyro remember", "klyro forget", "klyro check scan", "klyro check report"];
+    const commands = ["klyro track list", "klyro brief show", "klyro worker push", "klyro worker fetch", "klyro worker ask", "klyro worker report", "klyro worker artifact", "klyro finding add", "klyro remember", "klyro forget", "klyro check scan", "klyro check report"];
     const skill = readFileSync(join(import.meta.dirname, "..", "plugin", "skills", "worker", "SKILL.md"), "utf8");
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     for (const command of commands) {
@@ -332,16 +332,16 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
-  it("runs only the three reads and three writes of klyro change outside the sandbox, each by name", () => {
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *"]);
+  it("runs only the four reads and seven writes of klyro change outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *", "klyro change threads *", "klyro change reply *", "klyro change resolve *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     const denied = (command: string) =>
       WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
-    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10"]) {
+    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10", "klyro change rerun", "klyro change rerun o/r#10", "klyro change comment", "klyro change comment --body-file b.md", "klyro change threads o/r#10 --all", "klyro change reply PRRT_a --body-file b.md", "klyro change resolve PRRT_a"]) {
       expect(outside(listed), listed).toBe(true);
       expect(denied(listed), listed).toBe(false);
     }
-    for (const other of ["klyro change rerun", "klyro change comment"].flatMap((c) => [c, `${c} o/r#10`]).concat("klyro change")) expect(outside(other), other).toBe(false);
+    expect(outside("klyro change")).toBe(false);
     // The matcher does match what is denied.
     expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
     expect(denied("klyro track name o/r#1 x")).toBe(true);

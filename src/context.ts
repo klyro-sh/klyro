@@ -85,6 +85,8 @@ export interface ContextDeps {
   readonly pluginDir?: string;
   /** Lets tests reach a fake GitHub. */
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
+  /** Lets tests reach a fake local model server. */
+  readonly localFetch?: typeof fetch;
   /** Starts a process that outlives this one; tests pass a fake. Defaults to the platform's. */
   readonly detach?: Platform["detach"];
   /** The folder a command runs in; tests pass their own. Defaults to the process's. */
@@ -262,7 +264,15 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
     store: inbox.store,
     settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),
-    doctor: () => runDoctor({ env: deps.env, paths: deps.paths, run: deps.run, platform: process.platform, nodeVersion: process.version }),
+    doctor: () =>
+      runDoctor({
+        env: deps.env,
+        paths: deps.paths,
+        run: deps.run,
+        platform: process.platform,
+        nodeVersion: process.version,
+        ...(deps.localFetch !== undefined ? { localFetch: deps.localFetch } : {}),
+      }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
     clock,
@@ -327,7 +337,7 @@ async function signIn(deps: ContextDeps): Promise<GitHubClient> {
 
 /** The code hosts, signed in with the owner's token. */
 export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
-  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)));
+  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)), deps.github?.fetch);
 }
 
 /** The provider settings where a broken config stops nothing else: its error is kept for the first Linear ticket. */
@@ -439,7 +449,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock }), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock, request: deps.localFetch }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -463,24 +473,24 @@ export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): Ident
 const SIGN_IN_REREAD_MS = 5_000;
 
 /**
- * Whether the localhost page needs sign-in and remote access is on, read from
- * config.json at most every 5 seconds, so a change needs no restart. It fails
- * closed: a read that fails keeps the last values, and with none yet sign-in
- * counts as on. A missing file means the defaults only at the first read or
- * while sign-in was off; otherwise deleting it would turn sign-in off.
+ * Whether both pages need sign-in, read from config.json at most every 5
+ * seconds, so a change needs no restart. It fails closed: a read that fails
+ * keeps the last value, and with none yet sign-in counts as on. A missing file
+ * means the defaults only at the first read or while sign-in was off;
+ * otherwise deleting it would turn sign-in off.
  */
 export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFile">; readonly clock?: Clock }, load: typeof loadConfig = loadConfig): SignInConfig {
   const clock = deps.clock ?? systemClock;
-  let last: { readonly signIn: boolean; readonly remote: boolean } | undefined;
+  let last: boolean | undefined;
   let readAt: number | undefined;
   let reading: Promise<void> | undefined;
   const read = async (): Promise<void> => {
     const at = clock.now();
     try {
       const { config, exists } = await load(deps.paths.configFile);
-      if (exists || readAt === undefined || last?.signIn === false) last = { signIn: config.identity.signIn, remote: config.remote.enabled };
+      if (exists || readAt === undefined || last === false) last = config.identity.signIn;
     } catch {
-      // The last values stand; `klyro doctor` reports the config.
+      // The last value stands; `klyro doctor` reports the config.
     }
     readAt = at;
   };
@@ -495,10 +505,7 @@ export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFil
     }
     return last;
   };
-  return {
-    signInOn: async () => (await fresh())?.signIn ?? true,
-    remoteOn: async () => (await fresh())?.remote ?? false,
-  };
+  return { signInOn: async () => (await fresh()) ?? true };
 }
 
 /** One-time codes from `klyro identity code`, in `<state>/identity/enroll.json`. */

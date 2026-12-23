@@ -1,11 +1,14 @@
-import { BranchNotFoundError, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type CodeHost, type OpenChange } from "../codehost/codehost.js";
+import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type ChangeThread, type CodeHost, type HeadRun, type OpenChange, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
+import { CI_RUN_RERUNS } from "../pipeline/ci-reruns.js";
+import { errorReason } from "../pipeline/errors.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
-import { hasUnsafeChar } from "../text.js";
+import { hasUnsafeChar, LINE_END } from "../text.js";
+import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { trackerClosings } from "../tracker/closings.js";
 import { readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
 
@@ -27,6 +30,14 @@ export type FindOwnHost = Pick<CodeHost, "owner" | "openChangesFrom">;
 export type EditOwnHost = FindOwnHost & Pick<CodeHost, "readChange" | "editChange">;
 /** The code host calls marking a change ready makes. */
 export type ReadyOwnHost = FindOwnHost & Pick<CodeHost, "readChange" | "markChangeReady">;
+/** The code host calls re-running a change's failed CI makes; the runs and the re-run are optional on a host. */
+export type RerunOwnHost = FindOwnHost & Pick<CodeHost, "readChange" | "changeChecks" | "headRuns" | "rerunFailedJobsOnce">;
+/** The code host calls commenting on a change makes. */
+export type CommentOwnHost = FindOwnHost & Pick<CodeHost, "commentOnChangeOnce">;
+/** The code host calls replying in a review thread makes. */
+export type ReplyOwnHost = FindOwnHost & Pick<CodeHost, "reviewThreads" | "replyToThreadOnce">;
+/** The code host calls resolving a review thread makes. */
+export type ResolveOwnHost = FindOwnHost & Pick<CodeHost, "reviewThreads" | "resolveThreadOnce">;
 
 export interface OwnChangeDeps<Host = OwnChangeHost> extends WorkerSelfDeps {
   /** Signs in and gives the ticket's code host; called only once the local checks passed. */
@@ -64,10 +75,15 @@ function closingProblem(body: string, ticket: TicketRef): { readonly problem: st
   };
 }
 
+/** Refuses a file with no text or one that looks like it holds a token. `noun` is what the file holds. Never quotes its text. */
+function checkFileText(text: string, file: string, noun: string): void {
+  if (text.trim() === "") throw new Refusal(`${file} is empty; write ${noun} in it`);
+  if (holdsSecret(text)) throw new Refusal(`${file} looks like it holds a token or key; take it out`);
+}
+
 /** Refuses a body GitHub would not link to the ticket alone, or that holds what only Klyro may write. Never quotes its text. */
 export function checkBody(body: string, file: string, ticket: TicketRef): void {
-  if (body.trim() === "") throw new Refusal(`${file} is empty; write the PR body in it`);
-  if (holdsSecret(body)) throw new Refusal(`${file} looks like it holds a token or key; take it out`);
+  checkFileText(body, file, "the PR body");
   const marker = qualityMarkerIn(body);
   if (marker !== undefined) throw new Refusal(`${file} holds ${marker}, which only klyro check report writes; take it out`);
   const closing = closingProblem(body, ticket);
@@ -77,10 +93,11 @@ export function checkBody(body: string, file: string, ticket: TicketRef): void {
 const isBy = (login: string) => (change: Pick<OpenChange, "author">) => change.author.toLowerCase() === login.toLowerCase();
 /** A change and who opened it, for a refusal. */
 const byAuthor = (change: OpenChange) => `${formatChangeRef(change.ref)} by ${change.author === "" ? "an unknown account" : change.author}`;
-const ASK = "ask your manager with klyro worker ask";
+/** What a refusal tells a worker that cannot go on by itself. */
+export const ASK = "ask your manager with klyro worker ask";
 
 /** The worker session `command` runs in, with a branch on its record. */
-async function selfWithBranch(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
+export async function selfWithBranch(deps: WorkerSelfDeps, command: string): Promise<WorkerSelf> {
   const self = await workerSelf(deps, command);
   if (self.worktree.branch === "") throw new Refusal(`Klyro has no branch on record for ${self.session}; ${ASK}`);
   return self;
@@ -157,10 +174,15 @@ export async function findOwnChange(host: FindOwnHost, ticket: TicketRef, branch
   throw new Refusal(`the repo has no open PR from ${branch}, the branch on this session's record, and a PR from another branch is not found; open one with klyro change open`);
 }
 
+/** Refuses a change that is no longer open. */
+function checkOpen(ref: ChangeRef, state: ChangeRead["state"]): void {
+  if (state !== "open") throw new Refusal(`${formatChangeRef(ref)} is ${state} now, so nothing was changed; ${ASK}`);
+}
+
 /** Reads the change's body, state and base; refuses one that was closed or merged since it was found. */
-async function readOpen(host: Pick<CodeHost, "readChange">, ref: ChangeRef): Promise<ChangeRead> {
+export async function readOpen(host: Pick<CodeHost, "readChange">, ref: ChangeRef): Promise<ChangeRead> {
   const read = await host.readChange(ref);
-  if (read.state !== "open") throw new Refusal(`${formatChangeRef(ref)} is ${read.state} now, so nothing was changed; ${ASK}`);
+  checkOpen(ref, read.state);
   return read;
 }
 
@@ -267,4 +289,253 @@ export async function readyOwnChange(deps: OwnChangeDeps<ReadyOwnHost>): Promise
   }
   await writeOnce(host.markChangeReady(ref));
   return `Marked ${name} ready for review: ${changeUrl(ref)}. The clerk follows it from its next run.`;
+}
+
+/** The events whose runs are the change's own CI: a run any other event started may hold more rights than the change. */
+const OWN_EVENTS: ReadonlySet<string> = new Set(["pull_request", "push"]);
+/** The conclusions with nothing to re-run. */
+const PASSED: ReadonlySet<string | null> = new Set(["success", "neutral", "skipped"]);
+/** The conclusions whose failed jobs are re-run. */
+const RERUNNABLE: ReadonlySet<string | null> = new Set(["failure", "timed_out", "cancelled"]);
+
+/** The newest run of each workflow and event from `branch`: re-running an older one could cancel the run that replaced it. */
+function countedRuns(runs: readonly HeadRun[], branch: string): HeadRun[] {
+  const newest = new Map<string, HeadRun>();
+  for (const run of runs) {
+    if (run.headBranch !== branch || !OWN_EVENTS.has(run.event)) continue;
+    const key = `${run.workflowId} ${run.event}`;
+    const known = newest.get(key);
+    if (known === undefined || run.runNumber > known.runNumber) newest.set(key, run);
+  }
+  return [...newest.values()];
+}
+
+/** What to do with a counted run: re-run it as re-run `rerun`, or leave it alone and say why; undefined when it passed and is not named. */
+type RunPlan = { readonly rerun: number } | { readonly left: string; readonly running?: true };
+
+function planRun(run: HeadRun, counted: readonly HeadRun[]): RunPlan | undefined {
+  if (run.status !== "completed") return { left: "still running, left alone", running: true };
+  if (PASSED.has(run.conclusion)) return undefined;
+  if (run.conclusion === "cancelled") {
+    const other = counted.find((r) => r.workflowId === run.workflowId && r.event !== run.event);
+    if (other !== undefined && (other.status !== "completed" || other.conclusion === "success")) {
+      return { left: `cancelled and replaced by the ${other.event} run ${other.url}, left alone` };
+    }
+  }
+  if (!RERUNNABLE.has(run.conclusion)) return { left: `ended with ${run.conclusion ?? "no conclusion"}, which this command does not re-run` };
+  if (run.attempt === null) return { left: `counted as at the limit of ${CI_RUN_RERUNS} re-runs, as the code host gave no attempt number; ${ASK}` };
+  if (run.attempt > CI_RUN_RERUNS) return { left: `at the limit of ${CI_RUN_RERUNS} re-runs (attempt ${run.attempt}); ${ASK}` };
+  return { rerun: run.attempt };
+}
+
+/** Why a run of the command that re-ran nothing, and had no request refused or lost, did so. */
+function nothingRerun(name: string, left: readonly RunPlan[]): string {
+  if (left.length === 0) return `nothing was re-run: no workflow run of ${name} on its head failed`;
+  const running = left.filter((plan) => "left" in plan && plan.running === true).length;
+  if (running === left.length) return "nothing was re-run: the runs above are still going; run the same command again once they end, if one fails";
+  if (running === 0) return "nothing was re-run: this command leaves the runs above alone, each for the reason on its line";
+  return "nothing was re-run; each run's line above gives its reason";
+}
+
+/** How the re-run requests of one run of the command ended. */
+type Outcome = "done" | "refused" | "lost";
+
+/** Waits for the one request for re-run number `count` of a run, and says how it ended. Never rejects. */
+async function askRerun(request: Promise<void>, count: number): Promise<{ readonly outcome: Outcome; readonly what: string }> {
+  const which = `re-run ${count} of ${CI_RUN_RERUNS}`;
+  try {
+    await request;
+    return { outcome: "done", what: `${which} started` };
+  } catch (error) {
+    if (error instanceof ChangeWriteUnconfirmedError) return { outcome: "lost", what: `${which} may have started: ${errorReason(error)}` };
+    return { outcome: "refused", what: `${which} was refused: ${errorReason(error)}` };
+  }
+}
+
+/** The head's failed checks under their own heading, whatever reported them. `sent`: a re-run started, or may have. */
+function failedCheckLines({ checks, truncated }: ChangeChecks, sent: boolean): string[] {
+  const failed = checks.filter((check) => check.state === "failure");
+  if (failed.length === 0 && !truncated) return [];
+  return [
+    `Failed checks on the head, as read before any re-run (${sent ? "only the runs above whose line says so were re-run" : "nothing was re-run"}):`,
+    ...failed.map((check) => `  ${check.name}${check.url === "" ? "" : `  ${check.url}`}`),
+    ...(truncated ? ["  the head has more checks than were read, so a failed one may be missing here"] : []),
+  ];
+}
+
+/** The error after a request was refused or its answer lost. */
+function requestProblems({ refused, lost }: Readonly<Record<Outcome, number>>): string {
+  const requests = (count: number) => (count === 1 ? "a re-run request" : `${count} re-run requests`);
+  return [
+    ...(refused > 0 ? [`the code host refused ${requests(refused)}, with the reason on the run's line above`] : []),
+    ...(lost > 0 ? [`${requests(lost)} may have worked: run the same command again, which is safe, as a run that started again is still running or counts one attempt more`] : []),
+  ].join("; ");
+}
+
+/** What a run of `klyro change rerun` says: one entry a line, each to be escaped on its own, and the error it then ends with, if any. */
+export interface RerunReport {
+  readonly lines: readonly string[];
+  readonly failure?: string;
+}
+
+/**
+ * `klyro change rerun`: re-runs the failed jobs of the failed CI runs on the
+ * head of this worker's own open PR, each run at most CI_RUN_RERUNS times by
+ * the attempt the host gives. One refused or lost request does not stop the
+ * others.
+ */
+export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise<RerunReport> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change rerun");
+  const { branch } = worktree;
+  const host = await deps.host(ticket);
+  const headRuns = host.headRuns?.bind(host);
+  const rerun = host.rerunFailedJobsOnce?.bind(host);
+  if (headRuns === undefined || rerun === undefined) throw new Refusal(`this repo's code host cannot list or re-run CI runs, so nothing was re-run; ${ASK}`);
+
+  const { ref } = await findOwnChange(host, ticket, branch);
+  const name = formatChangeRef(ref);
+  const { headSha } = await readOpen(host, ref);
+  const counted = countedRuns(await headRuns(ref, headSha), branch);
+  const head = await host.changeChecks(ref);
+  if (head.stale || head.headSha !== headSha) {
+    throw new Refusal(`the head of ${name} moved, or its checks are not reported yet, so nothing was re-run; run the same command again`);
+  }
+
+  const lines = [`${name} at ${headSha.slice(0, 7)}: ${changeUrl(ref)}`];
+  const left: RunPlan[] = [];
+  const sent = { done: 0, refused: 0, lost: 0 };
+  for (const run of counted) {
+    const plan = planRun(run, counted);
+    if (plan === undefined) continue;
+    let what: string;
+    if ("left" in plan) {
+      left.push(plan);
+      what = plan.left;
+    } else {
+      const answer = await askRerun(rerun(ref, run.id), plan.rerun);
+      sent[answer.outcome] += 1;
+      what = answer.what;
+    }
+    lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
+  }
+  if (lines.length === 1) lines.push(`  no failed or unfinished workflow run from ${branch} on this head`);
+  lines.push(...failedCheckLines(head, sent.done + sent.lost > 0));
+
+  if (sent.refused + sent.lost > 0) return { lines, failure: requestProblems(sent) };
+  return sent.done > 0 ? { lines } : { lines, failure: nothingRerun(name, left) };
+}
+
+/** A line that accepts a review finding, for any reviewer's name. */
+const ACCEPT_LINE = /^\s*@\S+\s+accept(?![\p{L}\p{N}_])/iu;
+
+/** Refuses a comment that would read as a ticket's result or as the owner's decision, or that holds a token. Never quotes its text. */
+export function checkComment(text: string, file: string): void {
+  checkFileText(text, file, "the comment");
+  if (text.includes(RESULT_TEXT)) {
+    throw new Refusal(`${file} holds the marker of a ticket's result, which only klyro worker report posts; write "klyro result" to mention it`);
+  }
+  if (text.split(LINE_END).some((line) => ACCEPT_LINE.test(line))) {
+    throw new Refusal(`${file} has a line that accepts a review finding (@name accept), and only the owner accepts findings; reword that line, or ${ASK}`);
+  }
+}
+
+/**
+ * `klyro change comment --body-file <file>`: posts the file's text, unchanged,
+ * on this worker's own open PR. Returns the text to print.
+ */
+export async function commentOwnChange(deps: OwnChangeDeps<CommentOwnHost>, input: { readonly bodyFile: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change comment");
+  const text = await readWorkerFile(worktree.path, input.bodyFile, "the comment", deps.fs);
+  checkComment(text, input.bodyFile);
+
+  const host = await deps.host(ticket);
+  const { ref } = await findOwnChange(host, ticket, worktree.branch);
+  const name = formatChangeRef(ref);
+  let url: string | undefined;
+  try {
+    url = await host.commentOnChangeOnce(ref, text);
+  } catch (error) {
+    if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
+    // Never a plain "run it again": that could post the comment twice.
+    throw new Error(
+      `${error.message}. The comment may be on ${name} (${changeUrl(ref)}): read its newest comments first, and run this command again only when the comment is not there`,
+      { cause: error },
+    );
+  }
+  return `Commented on ${name}: ${url ?? changeUrl(ref)}`;
+}
+
+/** Refuses a thread id that cannot be one, without quoting it. */
+function checkThreadId(id: string): void {
+  if (!SAFE_ID.test(id)) throw new Refusal("that is not a review thread's id; pass one as klyro change threads <change> prints it");
+}
+
+/** The thread `id` of this worker's own open change, both read fresh. An id is only ever looked for among that change's threads. */
+async function findOwnThread(
+  host: FindOwnHost & Pick<CodeHost, "reviewThreads">,
+  ticket: TicketRef,
+  branch: string,
+  id: string,
+): Promise<{ readonly ref: ChangeRef; readonly thread: ChangeThread; readonly link: string }> {
+  const { ref } = await findOwnChange(host, ticket, branch);
+  const { state, threads } = await host.reviewThreads(ref);
+  checkOpen(ref, state);
+  const name = formatChangeRef(ref);
+  const thread = threads.find((t) => t.id === id);
+  if (thread === undefined) throw new Refusal(`${id} is not one of the review threads of ${name}, so nothing was sent; klyro change threads ${name} --all lists them`);
+  return { ref, thread, link: threadLink(ref, thread) };
+}
+
+/** Where to read a thread: its first comment, or the change when the host gave no link. */
+export function threadLink(ref: ChangeRef, thread: ChangeThread): string {
+  const url = thread.comments[0]?.url ?? "";
+  return url === "" ? changeUrl(ref) : url;
+}
+
+/**
+ * `klyro change reply <thread> --body-file <file>`: posts the file's text,
+ * unchanged, in a review thread of this worker's own open PR, and leaves the
+ * thread resolved or not as it was. Returns the text to print.
+ */
+export async function replyOwnThread(deps: OwnChangeDeps<ReplyOwnHost>, input: { readonly thread: string; readonly bodyFile: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change reply");
+  checkThreadId(input.thread);
+  const text = await readWorkerFile(worktree.path, input.bodyFile, "the comment", deps.fs);
+  checkComment(text, input.bodyFile);
+
+  const host = await deps.host(ticket);
+  const { ref, thread, link } = await findOwnThread(host, ticket, worktree.branch, input.thread);
+  const name = formatChangeRef(ref);
+  const first = thread.comments[0]?.id ?? "";
+  if (first === "") throw new Refusal(`the code host gave no usable id for the first comment of thread ${thread.id} of ${name} (${link}), so nothing was sent; ${ASK}`);
+  let url: string | undefined;
+  try {
+    url = await host.replyToThreadOnce(ref, first, text);
+  } catch (error) {
+    if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
+    // Never a plain "run it again": that could post the reply twice.
+    const shown = !thread.moreComments && thread.comments.length < THREAD_COMMENTS;
+    const next = shown
+      ? `read the thread first with klyro change threads ${name} --all, and run this command again only when the reply is not there`
+      : `klyro change threads would not show it, as it gives only a thread's first ${THREAD_COMMENTS} comments. Look at the thread's link, or ${ASK}, and do not run this command again before that`;
+    throw new Error(`${error.message}. The reply may be in the thread (${link}): ${next}`, { cause: error });
+  }
+  return `Replied in thread ${thread.id} of ${name}: ${url ?? link}`;
+}
+
+/**
+ * `klyro change resolve <thread>`: resolves a review thread of this worker's
+ * own open PR; one that is resolved already is left alone. Returns the text to
+ * print.
+ */
+export async function resolveOwnThread(deps: OwnChangeDeps<ResolveOwnHost>, input: { readonly thread: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change resolve");
+  checkThreadId(input.thread);
+
+  const host = await deps.host(ticket);
+  const { ref, thread, link } = await findOwnThread(host, ticket, worktree.branch, input.thread);
+  const name = formatChangeRef(ref);
+  if (thread.resolved) return `Thread ${thread.id} of ${name} is resolved already: ${link}. Nothing was changed.`;
+  await writeOnce(host.resolveThreadOnce(ref, thread.id));
+  return `Resolved thread ${thread.id} of ${name}: ${link}`;
 }

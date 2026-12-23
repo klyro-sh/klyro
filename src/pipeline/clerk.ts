@@ -29,6 +29,7 @@ import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensiti
 import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
+import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { HeldFindings } from "./held-findings.js";
@@ -339,6 +340,9 @@ export class Clerk {
     // The review waits this run kept; only a run that read every track and ticket drops the rest.
     const reviewWaits = new Set<string>();
     let readAll = viewer !== undefined;
+    /** The tracks read fresh this run, and the tickets the clerk held for a merge answer when it started, lowercased: for the blocker events. */
+    const fresh: FreshTrack[] = [];
+    const heldAtStart = new Set(Object.keys(state.heldForMerge));
     /** What the stall watchdog needs of each track read this run, keyed by the lowercased track. */
     const facts = new Map<string, TrackFacts>();
     /** The CI runs each track's run found, written to ci-runs.json once at the end. */
@@ -367,6 +371,7 @@ export class Clerk {
         readAll = false;
         continue;
       }
+      fresh.push({ entry, track: view.track });
       // Under the budget guard, the tickets this run still reads: those whose last read had an open PR, with that PR.
       const withPull = new Map<string, NonNullable<ClerkState["tickets"][string]["pull"]>>();
       if (low !== undefined) {
@@ -462,6 +467,13 @@ export class Clerk {
     if (readAll) {
       for (const key of Object.keys(state.gateMissingSince)) if (key.endsWith("#review") && !reviewWaits.has(key)) delete state.gateMissingSince[key];
     }
+    const clerkHolds = (ref: TicketRef): boolean => {
+      const key = formatTicketRef(ref).toLowerCase();
+      return heldAtStart.has(key) || state.heldForMerge[key] !== undefined;
+    };
+    // Not `readAll`: that is also false when only a ticket's PRs were not read.
+    const everyTrack = fresh.length === entries.length;
+    await this.sendByTrack(state, report, blockerEvents(state.sent, { tracks: fresh, everyTrack, clerkHolds, now: this.deps.clock.now() }), "blocker");
     const left = sessions.filter((s) => !stopped.has(s.record.name));
     const kept = entries.filter((e) => !closedTracks.has(formatTicketRef(e.ref).toLowerCase()));
     const trackNames = kept.map((e) => formatTicketRef(e.ref));
@@ -617,17 +629,22 @@ export class Clerk {
         : `no manager is listening on ${track}${manager === undefined ? "" : ` (${manager.record.name} is ${manager.activity !== undefined ? activityText(activityJson(manager.activity), now) : manager.state})`}`);
       raise(managerKey(key), why);
     }
-    for (const [track, items] of pending) {
-      for (const { key } of items) state.sent[key] = now;
+    for (const items of pending.values()) for (const { key } of items) state.sent[key] = now;
+    await this.sendByTrack(state, report, new Map([...pending].map(([track, items]) => [track, items.map((i) => i.event)])), "session");
+    return lined;
+  }
+
+  /** Writes events the caller already marked in `state.sent`. A track whose log cannot be written gets them from the outbox next run. */
+  private async sendByTrack(state: ClerkState, report: ClerkReport, due: ReadonlyMap<string, readonly NewEvent[]>, what: string): Promise<void> {
+    for (const [track, events] of due) {
       try {
-        if (this.deps.dryRun !== true) await this.deps.events.append(parseTicketRef(track), items.map((i) => i.event));
-        (report as { events: number }).events += items.length;
+        if (this.deps.dryRun !== true) await this.deps.events.append(parseTicketRef(track), events);
+        (report as { events: number }).events += events.length;
       } catch (error) {
-        for (const { event } of items) state.outbox.push({ track, event: { ...event } });
-        report.notes.push(`${track}: session events could not be written (${(error as Error).message}); retried next run`);
+        for (const event of events) state.outbox.push({ track, event: { ...event } });
+        report.notes.push(`${track}: ${what} events could not be written (${(error as Error).message}); retried next run`);
       }
     }
-    return lined;
   }
 
   /**

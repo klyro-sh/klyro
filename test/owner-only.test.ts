@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { API_ROUTES } from "../src/web/api.js";
@@ -22,6 +22,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["track remove o/r#1", TRACK_REMOVE_OWNER_ONLY],
   ["decision answer d1 merge", DECISION_ANSWER_OWNER_ONLY],
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
+  ["ticket priority o/r#1 on", PRIORITY_OWNER_ONLY],
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
   ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
@@ -119,6 +120,21 @@ describe("the owner's commands", () => {
     expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
+  it("refuse a ticket's priority in every session, by its name too, with no tracker call", async () => {
+    const { gh, klyro } = await world();
+    const requests = gh.requests.length;
+    for (const role of ["manager", "worker", "triage"]) {
+      for (const env of [{ KLYRO_SESSION: `klyro-${role}-a` }, { KLYRO_ROLE: role, KLYRO_SESSION: `klyro-${role}-a` }] as Env[]) {
+        for (const value of ["on", "off"]) await expect(klyro(env, "ticket", "priority", "o/r#2", value), role).rejects.toThrow(PRIORITY_OWNER_ONLY);
+      }
+    }
+    expect(gh.requests.length).toBe(requests);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      for (const call of ["klyro ticket priority o/r#2 on", "KLYRO_SESSION= klyro ticket priority o/r#2 on"]) expect(guardBash(call, role), `${role} ${call}`).toBeDefined();
+    }
+    expect(guardBash("KLYRO_SESSION= klyro ticket priority o/r#2 on", "manager")).toBe(PRIORITY_OWNER_ONLY);
+  });
+
   it("refuse before an argument is parsed", async () => {
     const { klyro } = await world();
     await expect(klyro({ KLYRO_ROLE: "manager" }, "track", "set", "not-a-ref", "autoMerge", "true")).rejects.toThrow(TRACK_SET_OWNER_ONLY);
@@ -178,6 +194,7 @@ describe("guard", () => {
       ["klyro", "track", "remove"],
       ["klyro", "decision", "answer"],
       ["klyro", "ticket", "approve-merge"],
+      ["klyro", "ticket", "priority"],
       ["klyro", "identity", "code"],
       ["klyro", "config", "set", "gates.autoMerge"],
     ];
@@ -213,8 +230,34 @@ describe("guard", () => {
     expect(guardBash("curl -X POST http://localhost:6767/api/v1/updates/check", "manager")).toBeUndefined();
   });
 
+  it("refuses the OAuth endpoints of this machine and of a ts.net name, for every role, and leaves other hosts alone", () => {
+    const refused = [
+      "curl http://localhost:6767/oauth/token", "curl -d a=b 'http://127.0.0.1:6767/oauth/token'", 'curl --url="http://[::1]:6767/oauth/register"', "curl HTTP://LOCALHOST/oauth/revoke", "curl http://localhost:$PORT/oauth/token",
+      "http POST :6767/oauth/token", "xh post mac.tail1234.ts.net/oauth/token", "wget -qO- https://mac.tail1234.ts.net:8443/oauth/authorize", "bash -c 'curl localhost:6767/oauth/token'", "curl http://localhost:6767/api/oauth/answer", "curl https://example.com/api/v1/oauth/request",
+      "curl http://0.0.0.0:6767/oauth/token", "curl http://0:6767/oauth/token", "curl http://2130706433:6767/oauth/token", "curl http://0x7f000001:6767/oauth/token", "curl http://017700000001:6767/oauth/token", "curl http://0x7f.0.0.1:6767/oauth/token", "curl http://0177.0.0.1:6767/oauth/token", "curl http://127.1:6767/oauth/token", "curl http://0x0:6767/oauth/token", "curl http://0x0.0.0.0:6767/oauth/token", "curl http://127.65537:6767/oauth/token", "curl http://127.0x000001:6767/oauth/token",
+      "curl 'http://[::]:6767/oauth/token'", "curl 'http://[0:0:0:0:0:0:0:1]:6767/oauth/token'", "curl 'http://[::ffff:127.0.0.1]:6767/oauth/token'", "curl 'http://[::ffff:7f00:1]:6767/oauth/token'",
+      "curl --resolve example.com:6767:127.0.0.1 http://example.com:6767/oauth/token", "curl http://example.com/oauth/token --connect-to example.com:80:localhost:6767", "curl --connect-to=::0.0.0.0:6767 http://example.com/oauth/token", "curl http://page.localhost:6767/oauth/token",
+      "curl -H 'Host: localhost:6767' http://example.com:6767/oauth/token", "curl http://example.com:6767/oauth/token -H'host:localhost:6767'", "curl -sH'Host: localhost:6767' http://example.com:6767/oauth/token", "curl -sSfH 'Host: localhost:6767' http://example.com:6767/oauth/token", 'curl --header "Host: mac.tail1234.ts.net" https://example.com/oauth/token', "http POST example.com:6767/oauth/token Host:localhost:6767", "curl --connect-to example.com:80:localhost:$PORT http://example.com/oauth/token",
+    ];
+    for (const call of refused) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toMatch(/^Only the owner answers decisions, changes settings.*passkey\.$/);
+    const allowed = [
+      "curl https://example.com/oauth/token", "curl 'https://example.com/oauth/authorize?redirect_uri=http://localhost:3000/oauth/callback'", "curl https://notlocalhost/oauth/token", "curl https://ts.net.example.com/oauth/token", "curl http://localhost:3000/app/oauth/token",
+      "curl http://10.0.0.1/oauth/token", "curl https://127.example.com/oauth/token", "curl https://0x7f.example.com/oauth/token", "curl 'https://[2001:db8::1]/oauth/token'", "curl --resolve example.com:443:192.0.2.1 https://example.com/oauth/token", "curl --resolve example.com:80:127.0.0.1 http://example.com/health", "curl -H 'Host: api.example.com' https://example.com/oauth/token", "curl -H 'Host: localhost.example.com' https://example.com/oauth/token", "curl -H 'Host: 127.0.0.1.example.com' https://example.com/oauth/token", "curl -H 'Host: mac.ts.net.example.com' https://example.com/oauth/token", "curl -H 'X-Forwarded-Host: localhost' https://example.com/oauth/token", "curl --connect-to example.com:443:other.example:443 https://example.com/oauth/token",
+    ];
+    for (const call of allowed) for (const role of roles) expect(guardBash(call, role), `${role} ${call}`).toBeUndefined();
+  });
+
+  it("reads a long command for an OAuth address in linear time", () => {
+    for (const piece of ["localhost:", "Host: ", "0.", "0x0", "0x0.", "1", "0:", "--resolve a:", "-a=\"http://", "x@ ", "a.ts.net."]) {
+      const call = `curl ${piece.repeat(Math.floor(8000 / piece.length))} /oauth/`;
+      const start = performance.now();
+      guardBash(call, "worker");
+      expect(performance.now() - start, piece).toBeLessThan(1000);
+    }
+  });
+
   it("refuses the page's owner routes through every HTTP client and wrapper, for every role", () => {
-    const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/v1/settings", "/api/settings"];
+    const routes = ["/api/v1/decisions/d1/answer", "/api/tickets/approve-merge", "/api/tickets/priority", "/api/v1/tickets/priority", "/api/v1/settings", "/api/settings"];
     for (const client of ["curl", "wget", "http", "xh"]) {
       for (const route of routes) {
         const call = `${client} localhost:6767${route}`;

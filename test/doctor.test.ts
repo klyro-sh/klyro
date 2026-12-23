@@ -279,21 +279,19 @@ describe("runDoctor", () => {
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
   });
 
-  it("warns that remote access is a way around sign-in only while both are on", async () => {
+  it("says whether sign-in is on, and is ok with remote access on too", async () => {
     const d = await deps();
     await mkdir(d.paths.configDir, { recursive: true });
     const check = async (config: string) => {
       await writeFile(d.paths.configFile, config);
       return (await runDoctor(d)).find((r) => r.name === "identity");
     };
-    const both = (signIn: boolean, enabled: boolean) => check(JSON.stringify({ identity: { signIn }, remote: { enabled } }));
-    expect(await both(true, true)).toEqual({
-      name: "identity",
-      status: "warn",
-      detail:
-        "remote access is on: until #206, the Tailscale listener asks for no sign-in, and a process on this machine can reach it on loopback; sign-in does not hold against local processes while remote access is on.",
-    });
-    for (const [signIn, enabled] of [[true, false], [false, true], [false, false]] as const) expect((await both(signIn, enabled))?.status, `${signIn} ${enabled}`).toBe("ok");
+    for (const signIn of [true, false]) {
+      for (const enabled of [true, false]) {
+        const found = await check(JSON.stringify({ identity: { signIn }, remote: { enabled } }));
+        expect(found, `${signIn} ${enabled}`).toEqual({ name: "identity", status: "ok", detail: signIn ? "sign-in on" : "sign-in off" });
+      }
+    }
     expect(await check("{")).toEqual({ name: "identity", status: "ok", detail: "see the config check" });
   });
 
@@ -707,10 +705,12 @@ describe("doctor: the AI runtime check", () => {
     });
 
     it("reports Pi's version and the versions known to work, and does not fail another one", async () => {
-      vi.stubGlobal("fetch", async () => Response.json({ data: [{ id: "tiny" }] }));
+      vi.stubGlobal("fetch", () => {
+        throw new Error("the global fetch was used");
+      });
       try {
         const { run } = fakeRunner((program, args) => (program === "pi" ? { stdout: "9.9.9\n" } : allToolsWork(program, args)));
-        const d = await deps({ run });
+        const d = await deps({ run, localFetch: async () => Response.json({ data: [{ id: "tiny" }] }) });
         await withConfig(d, { runtimes: { desk: { kind: "local-pi", local: { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:11434/v1" } } }, inbox: { blindPickRuntime: "desk" } });
         expect((await runDoctor(d)).find((r) => r.name === "runtime desk")).toEqual({
           name: "runtime desk",

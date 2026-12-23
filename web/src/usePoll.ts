@@ -18,11 +18,43 @@ function visible(): boolean {
   return document.visibilityState === "visible";
 }
 
-const releases = new Set<() => void>();
+/** What each poll does as the tab shows, and as a hold ends. */
+interface Waiting {
+  readonly shown: () => void;
+  readonly resume: () => void;
+}
+const waiting = new Set<Waiting>();
 
 /** Tells the views that a hold ended (the action dialog closed), so a reload they put off runs now. */
 export function released(): void {
-  for (const fn of [...releases]) fn();
+  for (const poll of [...waiting]) poll.resume();
+}
+
+function tabShown(): void {
+  for (const poll of [...waiting]) poll.shown();
+}
+// Focus has moved by the time a microtask runs, so the check sees where it went.
+const holdMayEnd = () => queueMicrotask(released);
+
+/**
+ * Adds a poll to the page's one set of listeners; returns what takes it out. A browser runs microtasks between two
+ * listeners of an event, so with a listener each the polls would not ask in the same turn, and `read` could not share.
+ */
+function wait(poll: Waiting): () => void {
+  if (waiting.size === 0) {
+    document.addEventListener("visibilitychange", tabShown);
+    document.addEventListener("focusout", holdMayEnd);
+    // Any dialog that closes ends its hold; `close` does not bubble, so it is caught on the way down.
+    document.addEventListener("close", holdMayEnd, true);
+  }
+  waiting.add(poll);
+  return () => {
+    waiting.delete(poll);
+    if (waiting.size > 0) return;
+    document.removeEventListener("visibilitychange", tabShown);
+    document.removeEventListener("focusout", holdMayEnd);
+    document.removeEventListener("close", holdMayEnd, true);
+  };
 }
 
 export interface Polled<T> {
@@ -39,6 +71,8 @@ export interface PollOptions {
   readonly always?: boolean;
   /** Starts again when it changes, such as another session's name. */
   readonly key?: string;
+  /** Reads nothing while true, such as a route this page's server does not serve. */
+  readonly off?: boolean;
 }
 
 /**
@@ -60,7 +94,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
   loader.current = load;
   // Only the newest request may set state: an older poll that lands after a save must not undo it.
   const latest = useRef(0);
-  const { always = false, key = "" } = options;
+  const { always = false, key = "", off = false } = options;
   const topics = options.on?.join(" ");
 
   const reload = useCallback(async () => {
@@ -80,6 +114,7 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
   }, []);
 
   useEffect(() => {
+    if (off) return;
     // An empty list wants no topic: dropping the "" that splitting "" gives leaves an empty set.
     const wanted = topics === undefined ? undefined : new Set(topics.split(" ").filter((t) => t !== ""));
     // A reload put off while the tab was hidden or the owner was busy.
@@ -106,22 +141,13 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
     const shown = () => {
       if (visible() && (always || pending || !streaming())) soon();
     };
-    // Focus has moved by the time a microtask runs, so the check sees where it went.
-    const blurred = () => queueMicrotask(resume);
-    document.addEventListener("visibilitychange", shown);
-    document.addEventListener("focusout", blurred);
-    // Any dialog that closes ends its hold; `close` does not bubble, so it is caught on the way down.
-    document.addEventListener("close", blurred, true);
-    releases.add(resume);
+    const stopWaiting = wait({ shown, resume });
     return () => {
       clearInterval(timer);
       unsubscribe();
-      document.removeEventListener("visibilitychange", shown);
-      document.removeEventListener("focusout", blurred);
-      document.removeEventListener("close", blurred, true);
-      releases.delete(resume);
+      stopWaiting();
     };
-  }, [reload, everyMs, always, key, topics]);
+  }, [reload, everyMs, always, key, topics, off]);
 
   return { data, error, loading, reload };
 }

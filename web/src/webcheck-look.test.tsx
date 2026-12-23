@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState } from "../e2e/page-checks";
+import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState, navigationProblems } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -115,6 +115,59 @@ describe("healthLinkUnderline", () => {
     expect(healthLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
     layOut("");
     expect(healthLinkUnderline()).toHaveLength(1);
+  });
+});
+
+describe("navigationProblems", () => {
+  /** A header with one text box per link, on the lines given; the last element of the view ends at `end`. */
+  const page = (header: string, links: ReadonlyArray<{ box: string; href?: string; lines?: number }>, end: number) => {
+    layOut(
+      `<header data-box="${header}"><nav aria-label="Views">${links.map((l, i) => `<a href="${l.href ?? "/x"}" data-box="${l.box}" data-lines="${l.lines ?? 1}">p${i}</a>`).join("")}</nav></header>
+      <main data-box="0,0,360,${end}"><p id="last" data-box="0,0,360,${end}">x</p></main>`,
+    );
+    vi.spyOn(Range.prototype, "getClientRects").mockImplementation(function (this: Range) {
+      const lines = Number(this.startContainer.parentElement?.getAttribute("data-lines") ?? 1);
+      return Array.from({ length: lines }, (_, i) => new DOMRect(0, i * 20, 40, 18)) as unknown as DOMRectList;
+    });
+  };
+  const at = (width: number) => {
+    vi.stubGlobal("innerWidth", width);
+    vi.stubGlobal("innerHeight", 900);
+  };
+  const broken = () => navigationProblems().map((p) => p.detail.split(":")[0]);
+  const HIDDEN = "0,0,0,0";
+  const ROW = ["0,846,80,46", "90,846,80,46", "180,846,80,46", "270,846,80,46"].map((box) => ({ box }));
+
+  afterEach(() => void vi.unstubAllGlobals());
+
+  it("passes a sidebar 208px wide and as high as the window, and names each rule one breaks", () => {
+    at(1280);
+    document.documentElement.style.setProperty("--side-width", "208px");
+    page("0,0,208,900", [{ box: "12,70,184,38" }, { box: HIDDEN, href: "/more" }], 2000);
+    expect(broken()).toEqual([]);
+    page("20,0,64,60", [{ box: "20,0,64,40", lines: 2 }, { box: "20,40,64,20", href: "/more" }], 2000);
+    expect(broken()).toEqual(["link-lines", "header-width", "header-left", "header-height", "more-hidden"]);
+    document.documentElement.style.removeProperty("--side-width");
+    page("0,0,208,900", [{ box: "12,70,184,38" }], 2000);
+    expect(broken()).toEqual(["header-width"]);
+  });
+
+  it("passes a bar at the window's bottom below the view, and names each rule one breaks", () => {
+    at(360);
+    document.documentElement.style.scrollPaddingBottom = "62px";
+    page("0,838,360,62", [...ROW, { box: HIDDEN }], 800);
+    expect(broken()).toEqual([]);
+    document.documentElement.style.scrollPaddingBottom = "61px";
+    expect(broken()).toEqual(["focus-room"]);
+    document.documentElement.style.scrollPaddingBottom = "";
+    page("0,0,64,60", [{ box: "0,0,64,40", lines: 2 }, { box: "0,40,64,20" }], 800);
+    expect(broken()).toEqual(["link-lines", "header-bottom", "focus-room", "link-count", "link-row", "view-above"]);
+  });
+
+  it("fails a page with no header", () => {
+    at(1280);
+    layOut("<main></main>");
+    expect(navigationProblems()).toHaveLength(1);
   });
 });
 

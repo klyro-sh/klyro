@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
+import { CLIENT_SCOPES } from "../identity/oauth.js";
 import {
   AUTO_OUTCOMES,
   CHANGE_TYPES,
@@ -22,7 +23,7 @@ import {
   type UpdatesView,
   WEB_CONFIG_KEYS,
 } from "./shared.js";
-import { awayAction, ownerActionSchema } from "./schemas-actions.js";
+import { awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
 import type { IdentityView } from "./shared-admin.js";
 import type { SettingHelp } from "./shared-settings-help.js";
@@ -86,6 +87,9 @@ const card = z
     problem: z.string().optional(),
     askBeforeMerge: z.boolean(),
     blocked: z.boolean(),
+    urgent: z.boolean(),
+    closed: z.literal(true).optional(),
+    blockers: z.strictObject({ open: z.array(z.string()), unread: z.number().int() }).optional(),
     activity: activity.optional(),
     heldReason: z.string().optional(),
     related: z.array(related).optional(),
@@ -406,7 +410,8 @@ const signableChange = z
   .meta({ id: "SignableChange" });
 /**
  * What a remote device asks to sign before a signed change. With `remote.full`
- * off the server takes only a SettingsChange, an update or away mode.
+ * off the server takes only a SettingsChange, an update, away mode or a
+ * ticket's priority.
  */
 export const signChallengeBody = z
   .strictObject({
@@ -414,6 +419,7 @@ export const signChallengeBody = z
       z.strictObject({ kind: z.literal("settings"), change: signableChange }),
       z.strictObject({ kind: z.literal("update") }),
       awayAction,
+      ticketPriorityAction,
       z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction]) }),
       z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
     ]),
@@ -437,23 +443,22 @@ export const promptBody = z
 export const promptResult = z
   .strictObject({ command: z.string(), added: z.number().int(), removed: z.number().int(), roles: rolesSchema })
   .meta({ id: "PromptResult" });
-/** While sign-in is on, a first passkey on the localhost page is signed in at once: `token` and `expiresAt`. */
+/** While sign-in is on, a passkey registered with a code is signed in at once, on either page: `token` and `expiresAt`. */
 export const registeredSchema = z
   .strictObject({ registered: z.literal(true), token: z.string().optional(), expiresAt: iso.optional() })
   .meta({ id: "PasskeyRegistered" });
 
-// ---- sign-in on the localhost page (SPEC "Identity") ----
+// ---- sign-in, on the localhost page and the Tailscale page (SPEC "Identity") ----
 
 export const identitySchema = z
   .strictObject({
-    /** Whether the localhost page needs sign-in (`identity.signIn`). */
+    /** Whether both pages need sign-in (`identity.signIn`). */
     signIn: z.boolean(),
-    /** Whether a local passkey is registered; false too when its file cannot be read. */
+    /** Whether this page has a passkey registered, the Mac's or a device's own; false too when its file cannot be read. */
     passkey: z.boolean(),
     /** Whether this request's bearer token is a live session. */
     signedIn: z.boolean(),
     recovery: z.string().describe("How to get back in without a passkey this page knows"),
-    warning: z.string().optional().describe("Set while remote access leaves a way around sign-in"),
   })
   .meta({ id: "Identity" });
 /** `code` is the one-time code from `klyro identity code`, for a passkey with no device record. */
@@ -462,6 +467,27 @@ export const signedInSchema = z
   .strictObject({ token: z.string().describe("Sent as `Authorization: Bearer <token>`; shown once"), expiresAt: iso })
   .meta({ id: "SignedIn" });
 export const signedOutSchema = z.strictObject({ signedOut: z.literal(true) }).meta({ id: "SignedOut" });
+
+/** The query of the authorization URL a client opened, as the browser has it; the server checks it anew each time. */
+const authorizationQuery = z.string().max(8000).describe("The query of the authorization URL, exactly as the browser has it");
+export const oauthQueryBody = z.strictObject({ query: authorizationQuery }).meta({ id: "OAuthQueryRequest" });
+export const oauthRequestSchema = z
+  .strictObject({
+    client: z.strictObject({
+      id: z.string(),
+      name: z.string().optional().describe("The name the client gave itself, control characters escaped; it proves nothing. Absent when it gave none"),
+      registeredAt: iso,
+      redirectUris: z.array(z.string()),
+    }),
+    redirectUri: z.string().describe("Where this request's answer goes"),
+    redirectHost: z.string().describe("Its host, and its port where it names one"),
+    loopback: z.boolean().describe("Whether that host is this machine"),
+    scopes: z.array(z.enum(CLIENT_SCOPES)),
+    needsSignature: z.boolean().describe("Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"),
+  })
+  .meta({ id: "OAuthRequest" });
+export const oauthAnswerBody = z.strictObject({ query: authorizationQuery, approve: z.boolean(), assertion: webauthnResponse.optional() }).meta({ id: "OAuthAnswerRequest" });
+export const oauthRedirectSchema = z.strictObject({ redirect: z.string().describe("Where the browser goes next: the client's redirect URI with a code, or with an error after Deny") }).meta({ id: "OAuthRedirect" });
 
 /** One setting's help (src/web/shared-settings-help.ts). */
 const settingHelpSchema = z

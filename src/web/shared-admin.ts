@@ -317,29 +317,35 @@ export interface ConfigView {
   readonly passkey: boolean;
 }
 
-/** What `GET /identity` answers: whether the localhost page needs a sign-in, and has one. */
+/** What `GET /identity` answers: whether the page that asks needs a sign-in, and has one. */
 export interface IdentityView {
   readonly signIn: boolean;
-  /** Whether a local passkey is registered; false too when its file cannot be read. */
+  /** Whether this page has a passkey registered; false too when its file cannot be read. */
   readonly passkey: boolean;
   /** Whether the request's token is a live session. */
   readonly signedIn: boolean;
   /** How to get back in without a passkey this page knows. */
   readonly recovery: string;
-  /** Set while remote access leaves a way around sign-in. */
-  readonly warning?: string;
 }
 
-/** How the owner gets back in, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
+/** How the owner gets back in on the localhost page, for the sign-in page and its API (SPEC "Enrolling and recovery"). */
 export const SIGN_IN_RECOVERY =
   "No passkey, or a lost one: run `klyro passkey remove` if needed, then `klyro identity code`, and register here with the code. " +
   "A passkey this page does not know: run `klyro identity code` and sign in with the code. " +
   "Locked out: `klyro identity reset`, or `klyro config set identity.signIn false`.";
 
-/** What `GET /identity` and `klyro doctor` say while `identity.signIn` and `remote.enabled` are both on. */
-export const SIGN_IN_REMOTE_WARNING =
-  "remote access is on: until #206, the Tailscale listener asks for no sign-in, and a process on this machine can reach it on loopback; " +
-  "sign-in does not hold against local processes while remote access is on.";
+/** The same for the Tailscale page, whose passkeys are the devices' own. */
+export const REMOTE_SIGN_IN_RECOVERY =
+  "Each command runs in a terminal on Klyro's machine. " +
+  "No passkey on this device: run `klyro remote enroll` and register here with the code. " +
+  "A passkey this page does not know: run `klyro identity code` and sign in with the code. " +
+  "Locked out: `klyro identity reset`, or `klyro config set identity.signIn false`.";
+
+/**
+ * What `POST /signin` answers with a 403 when the passkey has no device record and no code came with it. The sign-in
+ * screen opens its code field for this text and for no other refusal.
+ */
+export const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
 
 /** Config keys a change of which weakens a security check: signed with the passkey once one is registered (SPEC "Web UI"). */
 export const SIGNED_CONFIG_PREFIXES = [
@@ -392,7 +398,7 @@ export function configChangeSigned(key: string): boolean {
 
 /**
  * Config keys a phone never changes once the Mac has a passkey (SPEC "Remote
- * signing"): what opens remote access, sign-in on the localhost page, what
+ * signing"): what opens remote access, sign-in on both pages, what
  * confines a session, and what chooses a runtime, since a runtime brings its
  * own guard, permission mode and command.
  */

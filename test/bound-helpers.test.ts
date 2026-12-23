@@ -6,7 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { runProcess } from "../src/exec.js";
 import { guardBash, pluginDir } from "../src/plugin/hooks.js";
 import { readAgents, rolesView, routedHelpersBlock, sessionSystemText } from "../src/roles.js";
-import { HELPER_CAPABILITIES, helperAgentChoices, helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "../src/runtimes/catalog.js";
+import { helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "../src/runtimes/catalog.js";
 import type { RuntimeCapability, RuntimeCatalog } from "../src/runtimes/types.js";
 import { SettingsService } from "../src/settings.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
@@ -15,16 +15,11 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 /** Helper agents bound to a runtime of their own (klyro-sh/klyro#408). A second kind, `fake`, stands for another vendor's runtime. */
 
 vi.mock("../src/runtimes/types.js", async (original) => ({ ...(await original<typeof import("../src/runtimes/types.js")>()), RUNTIME_KINDS: ["claude-code", "fake"] }));
-// The real choices, which a test can replace for one call.
-vi.mock("../src/runtimes/catalog.js", async (original) => {
-  const real = await original<typeof import("../src/runtimes/catalog.js")>();
-  return { ...real, helperAgentChoices: vi.fn(real.helperAgentChoices) };
-});
 const catalogs = RUNTIME_CATALOGS as Record<string, RuntimeCatalog>;
 const capabilities = RUNTIME_CAPABILITY_SETS as Record<string, ReadonlySet<RuntimeCapability>>;
 beforeAll(() => {
   catalogs.fake = { models: ["m1"], acceptsOtherModels: false, effortLevels: [] };
-  capabilities.fake = new Set(HELPER_CAPABILITIES);
+  capabilities.fake = new Set(["tool-limits", "file-deny-rules", "pre-tool-hook"]);
 });
 afterAll(() => {
   delete catalogs.fake;
@@ -73,24 +68,23 @@ describe("a bound helper's model", () => {
     expect(choices("klyro-security-reviewer")).toMatchObject({ runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"] });
   });
 
-  it("may be one its runtime does not list only when its choices accept other models", async () => {
+  it("may be one its runtime does not list only when that runtime accepts other models", async () => {
     const root = await tempDir();
     const configDir = join(root, "config");
     const configFile = join(configDir, "config.json");
     await mkdir(configDir);
-    await writeFile(configFile, "{}");
+    await writeFile(configFile, JSON.stringify({ runtimes: CC2, sessions: { agentRuntimes: { [HELPER]: "cc2" } } }));
     const svc = new SettingsService({ configFile, registry: new TrackRegistry(join(configDir, "tracks.json")), logFile: join(root, "settings.log"), clock: new FakeClock(), configDir, pluginDir: pluginDir() });
-    // The config check, which saving still runs, knows opus; only these stand-in choices do not list it.
-    const choices = { runtime: "claude-code", models: ["m1"], effortLevels: [], autoCompact: false, remoteControl: false };
-    vi.mocked(helperAgentChoices).mockReturnValueOnce({ ...choices, acceptsOtherModels: false });
-    await expect(svc.setRole(HELPER, "model", "opus", "page")).rejects.toThrow("a helper agent's model is one of m1 or default");
-    expect(JSON.parse(await readFile(configFile, "utf8"))).toEqual({});
-    vi.mocked(helperAgentChoices).mockReturnValueOnce({ ...choices, acceptsOtherModels: true });
-    await svc.setRole(HELPER, "model", "opus", "page");
-    expect(JSON.parse(await readFile(configFile, "utf8")).sessions.agents).toEqual({ [HELPER]: "opus" });
-    // The config check still has the last word.
-    vi.mocked(helperAgentChoices).mockReturnValueOnce({ ...choices, acceptsOtherModels: true });
-    await expect(svc.setRole(HELPER, "model", "gpt", "page")).rejects.toThrow(`sessions.agents.${HELPER}: "gpt" is not a model of runtime claude-code`);
+    await svc.setRole(HELPER, "model", "claude-made-up-9", "page");
+    // The config check runs on every save and every load: it takes the model too.
+    const saved = parseConfig(JSON.parse(await readFile(configFile, "utf8")));
+    expect(saved.sessions.agents).toEqual({ [HELPER]: "claude-made-up-9" });
+    const view = await rolesView({ pluginDir: pluginDir(), configDir, config: saved, passkey: false });
+    expect(view.roles.find((r) => r.name === HELPER)).toMatchObject({ runtime: "cc2", model: "claude-made-up-9", choices: { acceptsOtherModels: true } });
+    // A helper that is not bound takes only a listed one.
+    await expect(svc.setRole("klyro-security-reviewer", "model", "claude-made-up-9", "page")).rejects.toThrow("a helper agent's model is one of haiku, sonnet, opus, fable or default");
+    await svc.setRole(HELPER, "model", "default", "page");
+    expect(JSON.parse(await readFile(configFile, "utf8")).sessions.agents).toEqual({});
   });
 });
 

@@ -29,13 +29,14 @@ describe("ErrorState", () => {
     expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
   });
 
-  it("shows a custom title, and Try again as a secondary button that calls onRetry", () => {
+  it("shows a custom title, and Try again as a secondary button of the normal size that calls onRetry", () => {
     const onRetry = vi.fn();
     render(<ErrorState title="Could not load" message="Timed out." onRetry={onRetry} />);
     expect(screen.getByRole("alert").textContent).toContain("Could not load");
     expect(screen.getByRole("alert").textContent).not.toContain("Something went wrong");
     const retry = screen.getByRole("button", { name: "Try again" });
     expect(retry.classList.contains("k-button-secondary")).toBe(true);
+    expect(retry.classList.contains("k-button-sm")).toBe(false);
     fireEvent.click(retry);
     expect(onRetry).toHaveBeenCalledTimes(1);
   });

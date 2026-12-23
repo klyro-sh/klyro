@@ -208,6 +208,45 @@ function everyKey(registered: boolean): ConfigView {
   return { ...view, fields: [...view.fields, ...rest] };
 }
 
+describe("a ticket's priority", () => {
+  const ticket = { ref: "o/r#2", title: "Two", url: "https://github.com/o/r/issues/2", askBeforeMerge: false, blocked: false, urgent: false };
+  const now = {
+    at: "2026-12-14T10:00:00Z",
+    needsYou: [],
+    tracks: [{ ref: "o/r#1", title: "Track", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { new: [ticket], ready: [], working: [], review: [], held: [], done: [] } }],
+    sessions: [],
+    health: [],
+  };
+  const prioritize = async () => {
+    routes["GET /api/now"] = now;
+    at("/board");
+    render(<App remote />);
+    await click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
+    // The page offers its actions once it has read that `remote.full` is on.
+    await click(await screen.findByRole("menuitem", { name: "Prioritize" }));
+    const dialog = screen.getByRole("dialog");
+    await click(within(dialog).getByRole("button", { name: "Prioritize" }));
+    return dialog;
+  };
+
+  it("is signed over the same ref and value it sends", async () => {
+    routes["POST /api/tickets/priority"] = { command: "klyro ticket priority o/r#2 on", text: "o/r#2 is prioritized." };
+    const dialog = await prioritize();
+    expect(await within(dialog).findByText("o/r#2 is prioritized.")).toBeTruthy();
+    expect(sent()).toEqual([
+      { path: "/api/sign/challenge", body: { action: { kind: "ticket-priority", issue: "o/r#2", on: true } } },
+      { path: "/api/tickets/priority", body: { issue: "o/r#2", on: true, assertion: ASSERTION } },
+    ]);
+  });
+
+  it("says how to enroll a passkey when this page has none, and sends nothing", async () => {
+    routes["POST /api/sign/challenge"] = fail(403, REFUSAL);
+    const dialog = await prioritize();
+    expect(await within(dialog).findByText(`Result: ${REFUSAL}`)).toBeTruthy();
+    expect(sent().map((c) => c.path)).toEqual(["/api/sign/challenge"]);
+  });
+});
+
 describe("what stays on the Mac", () => {
   it.each([true, false])("shows its value and the sentence in place of its control, for exactly the server's keys (a passkey on the Mac: %s)", async (registered) => {
     const view = everyKey(registered);

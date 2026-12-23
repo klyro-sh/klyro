@@ -5,7 +5,7 @@
  * The browser checks themselves are proven by the run's own self-test.
  */
 import { describe, expect, it } from "vitest";
-import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../src/web/shared-admin.js";
+import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
   readonly path: string;
@@ -37,6 +37,7 @@ interface CheckModule {
   checkedPaths(nav: readonly string[]): string[];
   readonly UNLISTED_VIEWS: readonly string[];
   viewAddress(view: string): string;
+  viewOrigin(view: string): string;
   apiAnswer(view: string, method: string, path: string): { status: number; body?: unknown; error?: string };
   listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[];
   sizeProblems(controls: ReadonlyArray<{ kind: string; selector: string; height: number }>, token: string): Array<{ selector: string; detail: string }>;
@@ -96,18 +97,26 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks /design, /more and /signin, which the header does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/design", "/more", "/signin"]);
+  it("checks the System page's other tabs, /design and the sign-in screens, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"]);
   });
 
-  it("adds each unlisted view after the header's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/design", "/more", "/signin"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/more", "/signin"]);
+  it("adds each unlisted view after the navigation's views, once", () => {
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale"]);
   });
 
-  it("opens /board for /signin, and every other view at its own name", () => {
+  it("opens /board for /signin, /inbox for /signin-tailscale, and every other view at its own name", () => {
     expect(check.viewAddress("/signin")).toBe("/board");
+    expect(check.viewAddress("/signin-tailscale")).toBe("/inbox");
     for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
+  });
+});
+
+describe("webcheck's origins", () => {
+  it("opens the Tailscale page's views on the ts.net origin, and every other view on localhost", () => {
+    for (const view of ["/signin-tailscale", "/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"]) expect(check.viewOrigin(view), view).toBe("https://klyro.tail0000.ts.net");
+    for (const view of ["/board", "/inbox", "/design", "/signin", "/__webcheck/broken"]) expect(check.viewOrigin(view), view).toBe("http://localhost");
   });
 });
 
@@ -122,12 +131,22 @@ describe("webcheck's API answers", () => {
   it("answers only /api/identity on /signin: signed out, no passkey, with the server's own texts", () => {
     expect(check.apiAnswer("/signin", "GET", "/api/identity")).toEqual({
       status: 200,
-      body: { signIn: true, signedIn: false, passkey: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING },
+      body: { signIn: true, signedIn: false, passkey: false, recovery: SIGN_IN_RECOVERY },
     });
     for (const path of Object.keys(FIXTURES).filter((p) => p !== "/api/identity")) {
       const { status, error } = check.apiAnswer("/signin", "GET", path);
       expect(status, path).toBe(404);
       expect(error, path).toContain(`no fixture for GET ${path}`);
+    }
+  });
+
+  it("answers only /api/identity on /signin-tailscale: signed out, some passkey registered, with the server's own texts", () => {
+    expect(check.apiAnswer("/signin-tailscale", "GET", "/api/identity")).toEqual({
+      status: 200,
+      body: { signIn: true, signedIn: false, passkey: true, recovery: REMOTE_SIGN_IN_RECOVERY },
+    });
+    for (const path of [...Object.keys(FIXTURES).filter((p) => p !== "/api/identity"), "/api/events"]) {
+      expect(check.apiAnswer("/signin-tailscale", "GET", path), path).toMatchObject({ status: 404, error: expect.stringContaining(`no fixture for GET ${path}`) });
     }
   });
 

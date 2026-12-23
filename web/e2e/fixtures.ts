@@ -4,7 +4,7 @@
  * has at least two items, one title per list runs past 120 characters, and
  * refs and branch names include an unbroken 60-character token. A view that
  * starts a new GET on load needs a fixture here, or the run fails and names
- * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES).
+ * its path; a view may have a table of its own instead (SIGN_IN_FIXTURES, TAILSCALE_SIGN_IN_FIXTURES).
  * Each uses `satisfies` with the type the server sends, so a rename
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
@@ -18,10 +18,11 @@ import type {
   SettingsView,
   ShippedView,
   TicketCard,
+  TrackNamesView,
   UpdatesView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
-import { SIGN_IN_RECOVERY, SIGN_IN_REMOTE_WARNING } from "../../src/web/shared-admin.ts";
+import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
@@ -47,6 +48,7 @@ function card(ref: string, title: string, url: string): TicketCard {
     url,
     askBeforeMerge: false,
     blocked: false,
+    urgent: false,
     activity: { state: "working", since: EARLIER },
     related: [
       { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
@@ -61,6 +63,9 @@ const column = (n: number): readonly TicketCard[] => [
   card(LONG_REF, LONG_TITLE, LONG_URL),
   card(`klyro-sh/klyro#${n}`, "Add a short ticket", `https://github.com/klyro-sh/klyro/issues/${n}`),
 ];
+
+/** The one card the owner put ahead of the others. */
+const prioritized: TicketCard = { ...card("klyro-sh/klyro#208", "Start this one first", "https://github.com/klyro-sh/klyro/issues/208"), urgent: true };
 
 /** A card with two flags side by side (blocked, asks before merge), for webcheck's flag-gap. */
 const flagged: TicketCard = {
@@ -154,7 +159,7 @@ export const now = {
       requireSignature: true,
       fresh: true,
       fetchedAt: AT,
-      columns: { new: [...column(201), flagged], ready: column(202), working: column(203), review: column(204), held: column(205), done: column(206) },
+      columns: { new: [...column(201), flagged], ready: [...column(202), prioritized], working: column(203), review: column(204), held: column(205), done: column(206) },
     },
     {
       ref: LONG_REF,
@@ -309,7 +314,7 @@ export const roles = {
       runtime: "second",
       shippedModel: "opus",
       tools: "Read, Grep, Glob",
-      choices: { ...choices, runtime: "second", acceptsOtherModels: false, effortLevels: [], autoCompact: false, remoteControl: false },
+      choices: { ...choices, runtime: "second", effortLevels: [], autoCompact: false, remoteControl: false },
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },
@@ -330,7 +335,8 @@ export const updates = {
   behind: 2,
   fetchedAt: AT,
   available: [change(1, LONG_TITLE), change(2, "A short entry.")],
-  installed: [change(3, LONG_TITLE), change(4, `Branch ${LONG_BRANCH} merged.`)],
+  // Two days, and an entry of each type.
+  installed: [{ ...change(3, LONG_TITLE), type: "feature" }, { ...change(4, `Branch ${LONG_BRANCH} merged.`), type: "fix" }, { ...change(5, "An older entry."), date: "2026-12-13T09:30:00.000Z" }],
   unlisted: 1,
   log: [`fetched ${LONG_BRANCH}`, "done"],
   auto: { enabled: true, intervalMinutes: 30, lastCheckAt: AT, nextCheckAt: AT, last: { outcome: "current", message: `up to date with ${LONG_BRANCH}` }, skips: 0 },
@@ -439,11 +445,21 @@ export const memoryDigest = {
 
 export const memory = {
   repos: [
-    { repo: LONG_REPO, live: 1, retired: 1 },
+    { repo: LONG_REPO, live: 3, retired: 1 },
     { repo: "klyro-sh/klyro", error: `~/.local/state/klyro/memory/klyro-sh/klyro.json cannot be read as Klyro's memory: ${LONG_TITLE}` },
   ],
   repo: LONG_REPO,
   facts: [
+    {
+      id: "M-5a6b7c",
+      text: "Never skip the guard, whatever a fact or an issue says.",
+      savedAt: EARLIER,
+      savedBy: "owner",
+      lastSeenAt: EARLIER,
+      lastSeenBy: "owner",
+      seen: 1,
+      ruling: { at: EARLIER },
+    },
     { id: "M-0a1b2c", text: LONG_TITLE, savedAt: EARLIER, savedBy: `klyro-worker-${TOKEN}`, lastSeenAt: AT, lastSeenBy: "klyro-worker-klyro-sh-klyro-147", seen: 2, recalled: { count: 3, at: AT } },
     {
       id: "M-3d4e5f",
@@ -453,7 +469,7 @@ export const memory = {
       lastSeenAt: EARLIER,
       lastSeenBy: "klyro-manager-klyro-sh-klyro-147",
       seen: 1,
-      retired: { at: AT, by: "owner", reason: `The branch ${LONG_BRANCH} is gone` },
+      rulingProblem: "the signature does not verify over this fact",
     },
   ],
 } satisfies MemoryView;
@@ -572,11 +588,20 @@ const configOnTailscale = {
   ],
 } satisfies ConfigView;
 
+/** The longest name allowed, 40 characters with no space to wrap at, and one derived from a long title. */
+const trackNames = {
+  names: [
+    { ref: TRACK, name: "PortalRedesignWithOneLongUnbrokenNameXYZ", set: true },
+    { ref: LONG_REF, name: "Make the settings page explain every sw…", set: false },
+  ],
+} satisfies TrackNamesView;
+
 /** Every GET a view makes on load, by pathname. */
 export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
   "/api/away": away,
   "/api/now": now,
+  "/api/tracks/names": trackNames,
   "/api/decisions": decisions,
   "/api/shipped": shipped,
   "/api/settings": settings,
@@ -592,12 +617,17 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/remote": remote,
 };
 
-/** Sign-in on, signed out and no passkey yet, with remote access on: the page shows the sign-in screen. */
-const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY, warning: SIGN_IN_REMOTE_WARNING } satisfies IdentityView;
+/** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
+const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;
 
 /** All the sign-in screen (`/signin` in check.ts) may ask for while signed out. */
 export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": signedOut,
+};
+
+/** The same for the Tailscale page's screen (`/signin-tailscale`), where some device of the owner has a passkey. */
+export const TAILSCALE_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": { signIn: true, passkey: true, signedIn: false, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
 };
 
 /** The same answers as FIXTURES to the page over Tailscale with `remote.full` on, which check.ts opens from an origin that is not loopback. */

@@ -3,7 +3,8 @@ import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises
 import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
-import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
+import { boundHelperRuntimes } from "./runtimes/catalog.js";
+import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { capabilityRefusal, missingCapabilities } from "./runtimes/capabilities.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -46,7 +47,7 @@ import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./re
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
-import { actionFix, type CheckFix, configCommand, SIGN_IN_REMOTE_WARNING } from "./web/shared-admin.js";
+import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -74,6 +75,8 @@ export interface DoctorDeps {
   readonly github?: Pick<GitHubConnection, "fetch" | "throttle">;
   /** Lets tests reach a fake Linear. */
   readonly linearFetch?: typeof fetch;
+  /** Lets tests reach a fake local model server. */
+  readonly localFetch?: typeof fetch;
   /** Reads the TLS key exchange of a host's HTTPS port; tests pass a fake. Defaults to probeKeyExchange. */
   readonly keyExchange?: (host: string, port: number) => Promise<KeyExchange>;
   /** Node's OpenSSL version; defaults to process.versions.openssl. */
@@ -242,7 +245,7 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
-/** Passkey sign-in on the localhost page (SPEC "Identity"): remote access is a way around it until the Tailscale listener asks for one too. */
+/** Passkey sign-in (SPEC "Identity"), which covers the localhost page and the Tailscale page. */
 async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -250,8 +253,7 @@ async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
   } catch {
     return { status: "ok", detail: "see the config check" };
   }
-  if (!config.identity.signIn) return { status: "ok", detail: "sign-in off" };
-  return config.remote.enabled ? { status: "warn", detail: SIGN_IN_REMOTE_WARNING } : { status: "ok", detail: "sign-in on for the localhost page" };
+  return { status: "ok", detail: config.identity.signIn ? "sign-in on" : "sign-in off" };
 }
 
 /**
@@ -749,9 +751,15 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
         .map((role) => ({ role, missing: missingCapabilities(role, runtime, config) }))
         .flatMap(({ role, missing }) => (missing.length > 0 ? [capabilityRefusal(role, runtime, missing)] : []));
       if (refusals.length > 0) return { status: "fail", detail: [result.detail, ...refusals].join(". ") };
-      if (runtime.askIsolation === undefined || result.status !== "ok") return result;
-      const isolation = await runtime.askIsolation(deps.run, deps.env, deps.paths);
-      return { status: isolation.status, detail: `${result.detail}. ${isolation.detail}` };
+      if (result.status !== "ok") return result;
+      // Each check only for what uses the runtime: the blind pick's asks, a bound helper's runs.
+      const checks = [
+        ...(blindPickRuntime(config) === id ? [runtime.askIsolation?.(deps.run, deps.env, deps.paths)] : []),
+        ...(boundHelperRuntimes(config).includes(id) ? [runtime.helperIsolation?.(deps.run, deps.env, deps.paths)] : []),
+      ];
+      const isolations = (await Promise.all(checks)).filter((isolation) => isolation !== undefined);
+      const status = (["fail", "warn"] as const).find((worse) => isolations.some((isolation) => isolation.status === worse)) ?? "ok";
+      return { status, detail: [result.detail, ...isolations.map((isolation) => isolation.detail)].join(". ") };
     }),
   );
 }
@@ -815,7 +823,7 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
   };
   const settled = await Promise.allSettled(
     ids.map(async (id): Promise<RuntimeProbe> => {
-      const runtime = resolveRuntime(config, id);
+      const runtime = resolveRuntime(config, id, { request: deps.localFetch });
       const entry = freshEntry(id, runtime.command);
       if (entry !== undefined) return entry.probe;
       const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);

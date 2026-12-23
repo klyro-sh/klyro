@@ -253,8 +253,7 @@ describe("the action dialog", () => {
     routes["GET /api/now"] = ok(now);
     routes["POST /api/settings"] = refused("tracks.json is locked");
     render(<App />);
-    await screen.findByText("Cache work");
-    fireEvent.click(screen.getByRole("button", { name: "Pause" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
     const dialog = screen.getByRole("dialog", { name: "Pause o/r#1?" });
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Pause" })));
     const error = await within(dialog).findByText("Result: tracks.json is locked");

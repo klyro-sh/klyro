@@ -14,6 +14,10 @@ import {
   feedEventSchema,
   identitySchema,
   nowSchema,
+  oauthAnswerBody,
+  oauthQueryBody,
+  oauthRedirectSchema,
+  oauthRequestSchema,
   passkeyOptionsBody,
   promptBody,
   promptChallengeBody,
@@ -43,6 +47,7 @@ import { screenSchema, terminalSocketText } from "./schemas-terminal.js";
 import {
   actionResultSchema,
   awayBody,
+  ticketPriorityBody,
   awayResultSchema,
   awaySchema,
   clerkBody,
@@ -107,7 +112,7 @@ export const API_PREFIX = `/api/v${API_VERSION}`;
  * - signed: refused unless the body carries a remote passkey's assertion for exactly this action;
  * - local-only: refused over Tailscale unless `remote.full` is on; then what the local passkey guards on
  *   the Mac needs the device's own passkey, and what stays on the Mac is refused (remoteMode in server.ts);
- * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey, enrollment codes and localhost sign-in);
+ * - local-always: refused over Tailscale, even with `remote.full` on (the local passkey and enrollment codes);
  * - remote-only: refused on the localhost page.
  */
 export type RemotePolicy = "read" | "allowed" | "signed" | "local-only" | "local-always" | "remote-only";
@@ -133,6 +138,9 @@ export interface ApiRoute {
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
 const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.";
 
+/** What Tailscale serves on the three routes of an OAuth client's authorization request. */
+const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
+
 export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
   { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
@@ -156,14 +164,18 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postPrompt", method: "POST", path: "/roles/prompt", summary: "Set a role's prompt additions; once a passkey is registered it must be signed", body: promptBody, response: promptResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postUpdatesCheck", method: "POST", path: "/updates/check", summary: "Fetch the tracked branch now", body: emptyBody, response: updatesSchema, remote: "local-only" },
   { id: "postUpdatesRun", method: "POST", path: "/updates/run", summary: "Start `klyro update`; over Tailscale it must be signed", body: updateRunBody, response: updatesSchema, status: 202, remote: "signed" },
-  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
-  { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
-  { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for", body: registerBody, response: registeredSchema, remote: "allowed" },
-  // Sign-in on the localhost page (SPEC "Identity"); the Tailscale page's comes with klyro-sh/klyro#206.
-  { id: "getIdentity", method: "GET", path: "/identity", summary: "Whether sign-in is on, a passkey is registered and this browser is signed in, and how to get back in", response: identitySchema, remote: "local-always" },
-  { id: "postSignInOptions", method: "POST", path: "/signin/options", summary: "Passkey options to sign in on the localhost page; 409 while sign-in is off", body: emptyBody, response: webauthnOptionsSchema, remote: "local-always" },
-  { id: "postSignIn", method: "POST", path: "/signin", summary: "Sign in with the passkey, and with a code from `klyro identity code` for a passkey this page does not know; answers the session's token", body: signInBody, response: signedInSchema, remote: "local-always" },
-  { id: "postSignOut", method: "POST", path: "/signout", summary: "End the session of the request's bearer token", body: emptyBody, response: signedOutSchema, remote: "local-always" },
+  { id: "postSignChallenge", method: "POST", path: "/sign/challenge", summary: "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign", body: signChallengeBody, response: webauthnOptionsSchema, remote: "remote-only" },
+  { id: "postPasskeyOptions", method: "POST", path: "/passkey/options", summary: "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`", body: passkeyOptionsBody, response: webauthnOptionsSchema, remote: "allowed" },
+  { id: "postPasskeyRegister", method: "POST", path: "/passkey/register", summary: "Register the passkey the options were made for; while sign-in is on, one registered with a code is signed in at once", body: registerBody, response: registeredSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, only for options issued for a code. It records the device for sign-in, and while `identity.signIn` is on answers a session token too." },
+  // Sign-in on both pages, each with its own passkeys and sessions (SPEC "Identity").
+  { id: "getIdentity", method: "GET", path: "/identity", summary: "Whether sign-in is on, this page has a passkey registered and this browser is signed in, and how to get back in", response: identitySchema, remote: "allowed", remoteNote: "Served over Tailscale without a token: `passkey` and `signedIn` are about the Tailscale page, and `recovery` is its own." },
+  { id: "postSignInOptions", method: "POST", path: "/signin/options", summary: "Passkey options to sign in on this page; 409 while sign-in is off", body: emptyBody, response: webauthnOptionsSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, for the passkeys registered on the Tailscale page." },
+  { id: "postSignIn", method: "POST", path: "/signin", summary: "Sign in with the passkey, and with a code from `klyro identity code` for a passkey this page does not know; answers the session's token", body: signInBody, response: signedInSchema, remote: "allowed", remoteNote: "Served over Tailscale without a token, for a passkey registered on the Tailscale page. The token it answers counts only on that page and from the tailnet address that signed in. A code from `klyro remote enroll` does not count here." },
+  { id: "postSignOut", method: "POST", path: "/signout", summary: "End the session of the request's bearer token", body: emptyBody, response: signedOutSchema, remote: "allowed", remoteNote: "Served over Tailscale; while `identity.signIn` is on it needs the token it ends." },
+  // The owner's side of an OAuth client's authorization request (src/web/oauth.ts); the client's own endpoints are not under this prefix.
+  { id: "postOAuthRequest", method: "POST", path: "/oauth/request", summary: "What an OAuth client asks for: the client, where the answer goes, the scopes, and whether approving needs a passkey signature; 409 while sign-in is off", body: oauthQueryBody, response: oauthRequestSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
+  { id: "postOAuthChallenge", method: "POST", path: "/oauth/challenge", summary: "Passkey options to approve an OAuth client for exactly this request; 409 for a client approved for these scopes already, and while sign-in is off", body: oauthQueryBody, response: webauthnOptionsSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
+  { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
   { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read" },
   { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
@@ -179,6 +191,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postTicketStatus", method: "POST", path: "/tickets/status", summary: "Set a ticket's status (`klyro ticket status`)", body: ticketStatusBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketClaim", method: "POST", path: "/tickets/claim", summary: "Claim one ready ticket through the runner's checks and start its worker (`klyro runner --ticket`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
   { id: "postTicketApproveMerge", method: "POST", path: "/tickets/approve-merge", summary: "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`)", body: ticketIssueBody, response: actionResultSchema, remote: "local-only" },
+  { id: "postTicketPriority", method: "POST", path: "/tickets/priority", summary: "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed", body: ticketPriorityBody, response: actionResultSchema, remote: "signed" },
   { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
   { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", remoteNote: "Served over Tailscale for a decision whose answer needs no signature; one that needs a signed answer is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
@@ -246,7 +259,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
 ];
 
-/** The routes the localhost page answers without a session while sign-in is on: signing in, and registering a passkey. */
+/** The routes each page answers without a session while sign-in is on: signing in, and registering a passkey. */
 export const OPEN_ROUTE_IDS: readonly string[] = ["getIdentity", "postSignInOptions", "postSignIn", "postPasskeyOptions", "postPasskeyRegister"];
 
 export type RouteParams = Readonly<Record<string, string>>;
@@ -297,6 +310,17 @@ export interface RouteContext {
   /** The parsed body, for a POST. */
   readonly body: unknown;
 }
+
+export const SECURITY_HEADERS: Record<string, string> = {
+  "Content-Security-Policy":
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
+  "X-Frame-Options": "DENY",
+  "X-Content-Type-Options": "nosniff",
+  "Referrer-Policy": "no-referrer",
+  "Cache-Control": "no-store",
+  "Cross-Origin-Opener-Policy": "same-origin",
+  "Cross-Origin-Resource-Policy": "same-origin",
+};
 
 /** What a handler throws to answer with this status and message. */
 export class HttpError extends Error {
@@ -388,8 +412,10 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       description:
         "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. " +
         "Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. " +
-        "On localhost, while `identity.signIn` is on, every call but " +
-        `${OPEN_ROUTE_IDS.join(", ")} also needs \`Authorization: Bearer <token>\` with the token postSignIn or postPasskeyRegister answered, and Host \`localhost:<inbox.port>\`. ` +
+        "On both pages, while `identity.signIn` is on, every call but " +
+        `${OPEN_ROUTE_IDS.join(", ")} also needs \`Authorization: Bearer <token>\` with the token postSignIn or postPasskeyRegister answered. ` +
+        "A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. " +
+        "It never stands in for a passkey's signature, nor a signature for it. " +
         "`x-klyro-remote` on each operation says what it does over Tailscale.",
     },
     servers: [{ url: API_PREFIX }],

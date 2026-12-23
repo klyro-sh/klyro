@@ -3,7 +3,7 @@ import type { ActionResult, CheckFix, ConfigView, HealthAction, HealthCheck, Hea
 import { movedPage } from "../../../src/web/pages";
 import { configChangeSigned, HEALTH_COMMANDS, HEALTH_LABELS, STALL_FIX_OUTCOME_LABELS } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { ago, api } from "../api";
+import { ago, api, read } from "../api";
 import { Badge, type BadgeTone, Button, Card, ErrorState, LoadingState, Table } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
@@ -23,7 +23,7 @@ const MAINTENANCE: readonly HealthAction[] = ["install", "janitor-dry-run", "jan
 
 export function Health() {
   // No event says a check changed, so the page reads them every minute while it shows; the server runs them at most every five minutes.
-  const polled = usePoll(() => api<HealthView>("/api/health"), 60_000, { on: [], always: true });
+  const polled = usePoll(() => read<HealthView>("/api/health"), 60_000, { on: [], always: true });
   const [view, setView] = useState<HealthView>();
   const [result, setResult] = useState<ActionResult>();
   const [busy, setBusy] = useState<HealthAction | "refresh" | "setting">();
@@ -95,7 +95,7 @@ export function Health() {
   return (
     <section className="view">
       <div className="view-head">
-        <h1>Health</h1>
+        <h2>Health</h2>
         <div className="head-tools">
           {view !== undefined && <span className="muted">Checked {ago(view.at)}</span>}
           <Button variant="secondary" disabled={busy !== undefined} onClick={() => void recheck()}>

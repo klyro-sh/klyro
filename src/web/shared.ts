@@ -65,6 +65,12 @@ export interface TicketCard {
   readonly problem?: string;
   readonly askBeforeMerge: boolean;
   readonly blocked: boolean;
+  /** An open ticket the owner put ahead of the others. */
+  readonly urgent: boolean;
+  /** Set on a closed ticket: an open one can sit in the done column too. */
+  readonly closed?: true;
+  /** For an open ticket of any status with open blockers: their refs, and how many Klyro cannot read. */
+  readonly blockers?: { readonly open: readonly string[]; readonly unread: number };
   /** For a working or review ticket: what its worker session is doing ("no-worker" when none runs). */
   readonly activity?: ActivityJson;
   /** For a held ticket: why it is held, when Klyro knows. */

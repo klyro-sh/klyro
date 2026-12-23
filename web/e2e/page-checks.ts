@@ -164,46 +164,76 @@ export async function axeCheck(): Promise<Problem[]> {
 }
 
 /**
- * `header-wrap`: a page header (one not inside `main` or `article`) that takes
- * a second line. It reports the `nav` when its links sit on more than one
- * line, the element holding any text that wraps, and any direct child of the
- * header that does not overlap its first child vertically.
+ * `navigation`: the header is a sidebar above 720px wide, and up to it a bar at the window's bottom edge, which a
+ * page scrolled to its end must show below the view. Each detail starts with the name of the rule it breaks.
  */
-export function headerWraps(): Problem[] {
-  const name = (el: Element): string => {
-    if (el.id !== "") return `#${el.id}`;
-    const classes = [...el.classList].map((c) => `.${c}`).join("");
-    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
-    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
-  };
+export function navigationProblems(): Problem[] {
   const out: Problem[] = [];
-  for (const header of document.querySelectorAll("header:not(main header):not(article header)")) {
-    for (const nav of header.querySelectorAll("nav")) {
-      const tops = new Set([...nav.querySelectorAll("a")].map((a) => a.getBoundingClientRect()).filter((r) => r.height > 0).map((r) => Math.round(r.top)));
-      if (tops.size > 1) out.push({ selector: name(nav), detail: `links on ${tops.size} lines` });
-    }
-    const walker = document.createTreeWalker(header, NodeFilter.SHOW_TEXT);
-    const range = document.createRange();
-    const wrapped = new Map<Element, number>();
+  const add = (selector: string, rule: string, detail: string) => void out.push({ selector, detail: `${rule}: ${detail}` });
+  const off = (a: number, b: number) => Math.abs(a - b) > 1;
+  const header = document.querySelector("header:not(main header):not(article header)");
+  if (header === null) return [{ selector: "header", detail: "missing: the page has no header" }];
+  const box = header.getBoundingClientRect();
+  const label = (a: Element) => `a "${(a.textContent ?? "").replace(/\s+/g, " ").trim()}"`;
+  const links = [...header.querySelectorAll('nav[aria-label="Views"] a')]
+    .map((el) => ({ el, r: el.getBoundingClientRect() }))
+    .filter(({ r }) => r.width > 0 && r.height > 0);
+
+  // A line is a run of text boxes that overlap vertically, so a label and its smaller count are one line.
+  for (const { el } of links) {
+    const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+    const boxes: DOMRect[] = [];
     for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
       const parent = node.parentElement;
-      if (parent === null || (node.textContent ?? "").trim() === "") continue;
+      // A box of 1x1px holds words for a screen reader only.
+      if (parent === null || (parent !== el && parent.getBoundingClientRect().width <= 1)) continue;
+      const range = document.createRange();
       range.selectNodeContents(node);
-      const tops = new Set([...range.getClientRects()].filter((r) => r.height > 0).map((r) => Math.round(r.top)));
-      if (tops.size > 1) wrapped.set(parent, Math.max(tops.size, wrapped.get(parent) ?? 0));
+      boxes.push(...[...range.getClientRects()].filter((r) => r.width > 0 && r.height > 0));
     }
-    for (const [parent, lines] of wrapped) out.push({ selector: name(parent), detail: `text wraps onto ${lines} lines` });
-    const children = [...header.children].filter((c) => {
-      const r = c.getBoundingClientRect();
-      return r.width > 0 && r.height > 0;
-    });
-    const first = children[0]?.getBoundingClientRect();
-    if (first === undefined) continue;
-    for (const child of children.slice(1)) {
-      const r = child.getBoundingClientRect();
-      if (r.bottom <= first.top || r.top >= first.bottom) out.push({ selector: name(child), detail: "on a second row" });
+    boxes.sort((a, b) => a.top - b.top);
+    let lines = 0;
+    let bottom = Number.NEGATIVE_INFINITY;
+    for (const r of boxes) {
+      if (r.top >= bottom - 1) lines++;
+      bottom = Math.max(bottom, r.bottom);
     }
+    if (lines !== 1) add(label(el), "link-lines", `text on ${lines} lines`);
   }
+
+  if (innerWidth > 720) {
+    // No token counts as 0, which no header that shows is.
+    const side = Number.parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--side-width")) || 0;
+    if (off(box.width, side)) add("header", "header-width", `${box.width}px, not --side-width (${side}px)`);
+    if (off(box.left, 0)) add("header", "header-left", `left edge at ${box.left}px`);
+    if (off(box.top, 0) || off(box.height, innerHeight)) add("header", "header-height", `${box.height}px from ${box.top}px, in a window of ${innerHeight}px`);
+    if (links.length === 0) add("nav", "link-lines", "no link shows");
+    for (const { el } of links) if (el.getAttribute("href") === "/more") add(label(el), "more-hidden", "More shows beside the places it leads to");
+    return out;
+  }
+
+  if (off(box.bottom, innerHeight)) add("header", "header-bottom", `bottom edge at ${box.bottom}px, in a window of ${innerHeight}px`);
+  // What the page keeps free at its bottom for a control that takes the focus; "auto" keeps nothing.
+  const room = Number.parseFloat(getComputedStyle(document.documentElement).scrollPaddingBottom) || 0;
+  if (room < box.height) add("html", "focus-room", `scroll-padding-bottom is ${room}px, less than the header's ${box.height}px`);
+  if (links.length !== 4) add("nav", "link-count", `${links.length} links show, not 4`);
+  const tops = new Set(links.map(({ r }) => Math.round(r.top)));
+  if (tops.size > 1) add("nav", "link-row", `links in ${tops.size} rows`);
+  // Below a box that clips or scrolls, what goes past its bottom does not show.
+  let last: { el: Element; bottom: number } | undefined;
+  const walk = (el: Element): void => {
+    for (const child of el.children) {
+      const style = getComputedStyle(child);
+      if (style.display === "none") continue;
+      const r = child.getBoundingClientRect();
+      if (style.visibility !== "hidden" && r.width > 1 && r.height > 1 && (last === undefined || r.bottom > last.bottom)) last = { el: child, bottom: r.bottom };
+      if (style.overflowY === "visible") walk(child);
+    }
+  };
+  const main = document.querySelector("main");
+  if (main !== null) walk(main);
+  if (last === undefined) add("main", "view-above", "the view shows nothing");
+  else if (last.bottom > box.top + 1) add(last.el.id !== "" ? `#${last.el.id}` : last.el.tagName.toLowerCase(), "view-above", `ends at ${last.bottom}px, under the header at ${box.top}px`);
   return out;
 }
 

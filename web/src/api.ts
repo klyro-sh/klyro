@@ -35,6 +35,22 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   return data as T;
 }
 
+const asked = new Map<string, Promise<unknown>>();
+
+/**
+ * Reads `path` for a poll. Polls that ask in the same turn share one request: a view and the navigation's count both
+ * load as the page opens, on an event and as the tab shows. A later read never joins one already sent, which may be
+ * older than the change it asks about.
+ */
+export function read<T>(path: string): Promise<T> {
+  const sent = asked.get(path);
+  if (sent !== undefined) return sent as Promise<T>;
+  const request = api<T>(path);
+  asked.set(path, request);
+  queueMicrotask(() => asked.delete(path));
+  return request;
+}
+
 /**
  * The same call for a change that may take away the route its answer comes back on: only an error with Klyro's own
  * text is thrown as it is. NoAnswerError stands for a `fetch` that failed, an error without that text, and a

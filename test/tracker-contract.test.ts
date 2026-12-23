@@ -93,9 +93,9 @@ class IgnoresResultEditor extends FakeTracker {
 }
 
 describe("the tracker contract", () => {
-  it("has 14 cases with distinct names", () => {
-    expect(TRACKER_CASES).toHaveLength(14);
-    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(14);
+  it("has 15 cases with distinct names", () => {
+    expect(TRACKER_CASES).toHaveLength(15);
+    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(15);
   });
 });
 

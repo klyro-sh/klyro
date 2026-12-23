@@ -6,16 +6,10 @@ import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./ro
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
-
-/**
- * The only GitHub ids that reach Klyro's state keys or event text: no space,
- * colon or other character that could change a key's or a detail's meaning.
- */
-export const SAFE_ID = /^[A-Za-z0-9_=-]{1,100}$/;
 
 const PULLS_PER_TICKET = 10;
 
@@ -378,7 +372,7 @@ export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, bra
  * the request, else a ChangeWriteUnconfirmedError. Only a 4xx says it refused; the
  * client gives a lost connection the status 500.
  */
-function writeFailure(error: unknown): unknown {
+export function writeFailure(error: unknown): unknown {
   const { status, message } = error as { status?: number; message?: string };
   if (status !== undefined && status >= 400 && status < 500) return error;
   return new ChangeWriteUnconfirmedError(message ?? "no answer", { cause: error });
@@ -489,10 +483,24 @@ mutation KlyroMarkReady($id: ID!) {
 /** GitHub's error for a query it did not finish: what the query did until then may stand. */
 const UNFINISHED = /Something went wrong while executing your query/i;
 
-/** The answer to MARK_READY_MUTATION, as far as GitHub gave one. */
-interface MarkReadyAnswer {
-  readonly data?: { readonly markPullRequestReadyForReview?: { readonly pullRequest?: { readonly isDraft?: unknown } | null } | null } | null | undefined;
+/** The answer to a mutation that is sent once, as far as GitHub gave one. */
+interface MutationAnswer {
+  readonly data?: Readonly<Record<string, unknown>> | null | undefined;
   readonly errors?: unknown;
+}
+
+/** A mutation that takes one node id, and how its answer is read. */
+interface OnceMutation {
+  readonly query: string;
+  readonly id: string;
+  /** The field of the answer that holds the mutation's result. */
+  readonly field: string;
+  /** Whether that result says that the change was made. */
+  readonly done: (result: unknown) => boolean;
+  /** What GitHub did not do when it refused, such as "mark o/r#7 ready". */
+  readonly action: string;
+  /** What to say when the answer holds neither an error nor the wanted state. */
+  readonly unsaid: string;
 }
 
 /**
@@ -507,40 +515,205 @@ function answerInError(error: unknown): unknown {
 }
 
 /**
+ * Sends a mutation without the client's retries. Only its own answer says
+ * whether it worked: done when the result says so, GitHub's reason when it
+ * refused, else a ChangeWriteUnconfirmedError.
+ */
+async function mutateOnce(client: GitHubClient, { query, id, field, done, action, unsaid }: OnceMutation): Promise<void> {
+  let answer: MutationAnswer | undefined;
+  let failure: unknown;
+  try {
+    answer = { data: await client.graphql<MutationAnswer["data"]>(query, { id, request: { retries: 0 } }) };
+  } catch (error) {
+    failure = error;
+    const { status, message } = error as { status?: number; message?: string };
+    if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeWriteUnconfirmedError(message ?? "", { cause: error }) : writeFailure(error);
+    answer = answerInError(error) as MutationAnswer | undefined;
+  }
+  const errors = (Array.isArray(answer?.errors) ? answer.errors : []).map((e: unknown) => String((e as { message?: unknown } | null)?.message ?? "no reason given"));
+  const reason = errors.join("; ");
+  const options = failure === undefined ? undefined : { cause: failure };
+  if (UNFINISHED.test(reason)) throw new ChangeWriteUnconfirmedError(reason, options);
+  const result = answer?.data?.[field];
+  if (done(result)) return;
+  if (errors.length > 0 && (result === undefined || result === null)) throw new Error(`GitHub did not ${action}: ${reason}`, options);
+  throw new ChangeWriteUnconfirmedError(reason === "" ? unsaid : reason, options);
+}
+
+/**
  * Marks a draft pull request ready for review. Only this mutation does it, and
- * it takes the pull request's node id, read first. It is sent without the
- * client's retries, and only its own answer says whether it worked.
+ * it takes the pull request's node id, read first.
  */
 export async function markPullReady(client: GitHubClient, pull: ChangeRef): Promise<void> {
   const { data: read } = await client.rest.pulls.get(pullParams(pull));
   // An answer that was cut short is text, whatever the client's types say.
   const id = (read as { node_id?: unknown } | null)?.node_id;
   if (typeof id !== "string" || id === "") throw new Error(`GitHub gave no id for ${formatChangeRef(pull)}, so it was not marked ready; run the same command again`);
-
-  let answer: MarkReadyAnswer | undefined;
-  let failure: unknown;
-  try {
-    answer = { data: await client.graphql<MarkReadyAnswer["data"]>(MARK_READY_MUTATION, { id, request: { retries: 0 } }) };
-  } catch (error) {
-    failure = error;
-    const { status, message } = error as { status?: number; message?: string };
-    if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeWriteUnconfirmedError(message ?? "", { cause: error }) : writeFailure(error);
-    answer = answerInError(error) as MarkReadyAnswer | undefined;
-  }
-  const errors = (Array.isArray(answer?.errors) ? answer.errors : []).map((e: unknown) => String((e as { message?: unknown } | null)?.message ?? "no reason given"));
-  const reason = errors.join("; ");
-  const options = failure === undefined ? undefined : { cause: failure };
-  if (UNFINISHED.test(reason)) throw new ChangeWriteUnconfirmedError(reason, options);
-  const result = answer?.data?.markPullRequestReadyForReview;
-  if (result?.pullRequest?.isDraft === false) return;
-  if (errors.length > 0 && (result === undefined || result === null)) throw new Error(`GitHub did not mark ${formatChangeRef(pull)} ready: ${reason}`, options);
-  throw new ChangeWriteUnconfirmedError(reason === "" ? "the answer does not say that the pull request is ready" : reason, options);
+  await mutateOnce(client, {
+    query: MARK_READY_MUTATION,
+    id,
+    field: "markPullRequestReadyForReview",
+    done: (result) => (result as { pullRequest?: { isDraft?: unknown } | null } | null | undefined)?.pullRequest?.isDraft === false,
+    action: `mark ${formatChangeRef(pull)} ready`,
+    unsaid: "the answer does not say that the pull request is ready",
+  });
 }
 
 /** Posts a top-level comment on a pull request (GitHub keeps them as issue comments). */
 export async function postPullComment(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
   const { owner, repo, number } = githubParts(pull);
   await client.rest.issues.createComment({ owner, repo, issue_number: number, body });
+}
+
+/** Posts the same comment without the client's retries. Any 2xx is done; gives the comment's link when the answer holds one. */
+export async function postPullCommentOnce(client: GitHubClient, pull: ChangeRef, body: string): Promise<string | undefined> {
+  const { owner, repo, number } = githubParts(pull);
+  let answer: unknown;
+  try {
+    ({ data: answer } = await client.rest.issues.createComment({ owner, repo, issue_number: number, body, request: { retries: 0 } }));
+  } catch (error) {
+    throw writeFailure(error);
+  }
+  return linkIn(answer);
+}
+
+/** The https link in the answer to a comment that was posted, if it holds one. An answer that was cut short is text, whatever the client's types say. */
+function linkIn(answer: unknown): string | undefined {
+  const url = (answer as { html_url?: unknown } | null | undefined)?.html_url;
+  return typeof url === "string" && url.startsWith("https://") ? url : undefined;
+}
+
+/** How many review threads one page of the read takes. */
+const THREADS_PER_PAGE = 100;
+
+const REVIEW_THREADS_QUERY = `
+query KlyroReviewThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state
+      reviewThreads(first: ${THREADS_PER_PAGE}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes {
+          id isResolved isOutdated path line
+          comments(first: ${THREAD_COMMENTS}) {
+            pageInfo { hasNextPage }
+            nodes { fullDatabaseId author { __typename login } createdAt url body }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+const threadCommentSchema = z.object({
+  fullDatabaseId: z.string().nullable(),
+  author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
+  createdAt: z.string(),
+  url: z.string(),
+  body: z.string(),
+});
+
+const reviewThreadSchema = z.object({
+  id: z.string().regex(SAFE_ID),
+  isResolved: z.boolean(),
+  isOutdated: z.boolean(),
+  path: z.string(),
+  line: z.number().nullable(),
+  comments: z.object({ pageInfo: z.object({ hasNextPage: z.boolean() }), nodes: z.array(threadCommentSchema) }),
+});
+
+const reviewThreadsSchema = z.object({
+  repository: z
+    .object({
+      pullRequest: z
+        .object({
+          state: z.enum(["OPEN", "CLOSED", "MERGED"]),
+          reviewThreads: z.object({ pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(reviewThreadSchema) }),
+        })
+        .nullable(),
+    })
+    .nullable(),
+});
+
+const PULL_STATE = { OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const;
+/** A comment's number as REST takes it. */
+const COMMENT_ID = /^[1-9][0-9]{0,18}$/;
+
+function toThread(node: z.infer<typeof reviewThreadSchema>): ChangeThread {
+  return {
+    id: node.id,
+    resolved: node.isResolved,
+    outdated: node.isOutdated,
+    path: node.path,
+    ...(node.line !== null ? { line: node.line } : {}),
+    comments: node.comments.nodes.map((c) => ({
+      id: c.fullDatabaseId !== null && COMMENT_ID.test(c.fullDatabaseId) ? c.fullDatabaseId : "",
+      author: c.author?.login ?? "",
+      bot: c.author?.__typename === "Bot",
+      at: c.createdAt,
+      url: httpsUrl(c.url),
+      body: c.body,
+    })),
+    moreComments: node.comments.pageInfo.hasNextPage,
+  };
+}
+
+/**
+ * A pull request's state, as the last page gives it, and all its review
+ * threads, page by page. A page that fails or has another shape, a missing
+ * thread or comment included, fails the read: a part must not look like the whole.
+ */
+export async function readReviewThreads(client: GitHubClient, pr: ChangeRef): Promise<ChangeThreadsRead> {
+  const threads: ChangeThread[] = [];
+  let after: string | null = null;
+  for (;;) {
+    const parsed = reviewThreadsSchema.safeParse(await client.graphql<unknown>(REVIEW_THREADS_QUERY, { ...githubParts(pr), after }));
+    if (!parsed.success) throw unexpectedThreads(pr);
+    const pull = parsed.data.repository?.pullRequest;
+    if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
+    threads.push(...pull.reviewThreads.nodes.map(toThread));
+    const { hasNextPage, endCursor } = pull.reviewThreads.pageInfo;
+    if (!hasNextPage) return { state: PULL_STATE[pull.state], threads };
+    // Without a new cursor the next read would give the same page for ever.
+    if (endCursor === null || endCursor === after) throw unexpectedThreads(pr);
+    after = endCursor;
+  }
+}
+
+const unexpectedThreads = (pr: ChangeRef) => new Error(`GitHub answered the review threads read of ${formatChangeRef(pr)} in an unexpected shape; run the same command again`);
+
+/** Replies to a review thread's first comment without the client's retries. Any 2xx is done; gives the reply's link when the answer holds one. */
+export async function replyToThreadOnce(client: GitHubClient, pull: ChangeRef, commentId: string, body: string): Promise<string | undefined> {
+  let answer: unknown;
+  try {
+    ({ data: answer } = await client.rest.pulls.createReplyForReviewComment({
+      ...pullParams(pull),
+      // It only fills the path. As text it stays exact, where a number past 2^53 would not.
+      comment_id: commentId as unknown as number,
+      body,
+      request: { retries: 0 },
+    }));
+  } catch (error) {
+    throw writeFailure(error);
+  }
+  return linkIn(answer);
+}
+
+const RESOLVE_THREAD_MUTATION = `
+mutation KlyroResolveThread($id: ID!) {
+  resolveReviewThread(input: { threadId: $id }) { thread { isResolved } }
+}`;
+
+/** Resolves a review thread by its node id. */
+export async function resolveThreadOnce(client: GitHubClient, pull: ChangeRef, threadId: string): Promise<void> {
+  await mutateOnce(client, {
+    query: RESOLVE_THREAD_MUTATION,
+    id: threadId,
+    field: "resolveReviewThread",
+    done: (result) => (result as { thread?: { isResolved?: unknown } | null } | null | undefined)?.thread?.isResolved === true,
+    action: `resolve the thread of ${formatChangeRef(pull)}`,
+    unsaid: "the answer does not say that the thread is resolved",
+  });
 }
 
 /** How many review threads, and comments per thread, one held-finding read takes. */

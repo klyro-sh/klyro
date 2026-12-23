@@ -45,12 +45,16 @@
   width: 3000px;
 }
 
-/* header-wrap: a header too narrow for its links, and one whose second item drops to a new row. */
-#header-wrap {
-  width: 5rem;
+/*
+ * navigation: neither a sidebar nor a bar. Off the left edge, too narrow, as high as its links and above the view,
+ * with More showing, three links and not four, each on its own row and two of them on two lines.
+ */
+#broken-header {
+  width: 4rem;
+  margin-left: 20px;
 }
 
-#header-row-b {
+#broken-header a {
   display: block;
 }
 

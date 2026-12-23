@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { isStartable, nextStartable, type Ticket, type Track, whyNotStartable } from "../src/tickets/model.js";
 import { formatTicketRef, parseTicketRef, sameTicket } from "../src/refs.js";
 import { KLYRO_LABELS, readStatus } from "../src/github/labels.js";
-import { isUrgent } from "../src/tracker/marks.js";
+import { claimOrder } from "../src/tracks/claim-order.js";
 
 describe("parseTicketRef", () => {
   it("reads the short form and a github.com link", () => {
@@ -72,6 +72,7 @@ describe("startable tickets", () => {
   });
 
   it("picks the first startable ticket in sub-issue order, none on a closed track", () => {
+    const order = claimOrder(new Map());
     const track: Track = {
       ref: parseTicketRef("o/r#100"),
       title: "T",
@@ -82,10 +83,16 @@ describe("startable tickets", () => {
       ticketsTruncated: false,
       fetchedAt: "",
     };
-    expect(nextStartable(track, isUrgent)?.ref).toEqual(parseTicketRef("o/r#3"));
-    expect(nextStartable({ ...track, closed: true }, isUrgent)).toBeUndefined();
+    expect(nextStartable(track, order)?.ref).toEqual(parseTicketRef("o/r#3"));
+    expect(nextStartable({ ...track, closed: true }, order)).toBeUndefined();
     // An urgent ticket comes first, but only when it can start.
     const urgent = { ...track, tickets: [...track.tickets, ticket(5, { labels: ["klyro:urgent"], status: "new" }), ticket(6, { labels: ["Klyro:Urgent"] })] };
-    expect(nextStartable(urgent, isUrgent)?.ref).toEqual(parseTicketRef("o/r#6"));
+    expect(nextStartable(urgent, order)?.ref).toEqual(parseTicketRef("o/r#6"));
+    // So does one others wait on, after an urgent one, and again only when it can start.
+    const counted = claimOrder(new Map([["o/r#2", 9], ["o/r#4", 1]]));
+    expect(nextStartable(track, counted)?.ref).toEqual(parseTicketRef("o/r#4"));
+    expect(nextStartable(urgent, counted)?.ref).toEqual(parseTicketRef("o/r#6"));
+    // The track keeps its own order.
+    expect(track.tickets.map((t) => t.title)).toEqual(["t1", "t2", "t3", "t4"]);
   });
 });
