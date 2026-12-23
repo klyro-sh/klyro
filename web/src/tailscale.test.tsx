@@ -33,7 +33,10 @@ const remoteView = (passkey: boolean): RemoteView => ({
   full: true,
 });
 const rolesView = (passkey: boolean): RolesView => ({
-  roles: [{ name: "manager", kind: "session", model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES, shipped: "The manager.", additions: "" }],
+  roles: [
+    { name: "manager", kind: "session", model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES, shipped: "The manager.", additions: "" },
+    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read", choices: CHOICES, shipped: "Looks up.", additions: "" },
+  ],
   maxAdditions: 4000,
   passkey,
 });
@@ -212,6 +215,8 @@ describe("what stays on the Mac", () => {
 
     const areas = AREAS.filter((area) => ["safety", "housekeeping", "feedback", "roles"].includes(area.id));
     const rows = areas.flatMap((area) => [...area.keys].flatMap((key) => rowsOf(key).map((row) => ({ key, row }))));
+    // A row that is not there would otherwise be passed over below.
+    expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
     expect(rows.filter(({ key }) => configStaysOnMac(key)).map(({ key }) => key)).toEqual([
       "sessions.manager.runtime",
       "sessions.worker.runtime",
