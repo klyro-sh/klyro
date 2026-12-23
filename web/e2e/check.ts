@@ -775,7 +775,7 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, and the sign-in screen, which has no address of its own (`viewAddress`). */
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens and the page that approves an OAuth client. `viewAddress` has the address the last three open. */
 export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */

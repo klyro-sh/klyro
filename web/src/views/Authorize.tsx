@@ -240,7 +240,9 @@ function Request({ remote, takeFocus }: { remote: boolean; takeFocus: boolean })
     const title = approve ? "Not approved" : "Not denied";
     const sent = e instanceof ApiError || e instanceof NoAnswerError || e instanceof SignInChanged;
     if (!sent) {
-      const why = e instanceof PromptError && e.dismissed ? "The passkey prompt was cancelled or timed out." : `The passkey could not be used: ${(e as Error).message}.`;
+      // What a browser extension throws may be no Error, or have no message.
+      const detail = e instanceof Error ? e.message : String(e);
+      const why = e instanceof PromptError && e.dismissed ? "The passkey prompt was cancelled or timed out." : `The passkey could not be used${detail === "" ? "" : `: ${detail}`}.`;
       setNotice({ title, message: `${why} Nothing was approved.` });
       return setPrompts((n) => n + 1);
     }

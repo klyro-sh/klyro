@@ -521,6 +521,18 @@ describe("when it cannot go on", () => {
     expect(opened).toHaveBeenCalledTimes(1);
   });
 
+  it.each([
+    ["an error with a message", new Error("no authenticator"), "The passkey could not be used: no authenticator. Nothing was approved."],
+    ["a value that is no error", "odd", "The passkey could not be used. Nothing was approved."],
+  ])("says that nothing was approved when the prompt fails with %s", async (_what, thrown, message) => {
+    await ready();
+    passkey.get.mockRejectedValueOnce(thrown);
+    await click(approve());
+    expect(alerts()).toContain(message);
+    expect(sent("answer")).toHaveLength(0);
+    expect(hasButtons()).toBe(true);
+  });
+
   it("asks for nothing while sign-in is off, and reads the request once it is on", async () => {
     server.signIn = false;
     await open();
