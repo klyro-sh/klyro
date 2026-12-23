@@ -1,5 +1,6 @@
 import type { CodeHost } from "../codehost/codehost.js";
 import type { DecisionStore } from "../decisions/store.js";
+import type { EventBus } from "../events/bus.js";
 import { githubParts } from "../github/refs.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -14,10 +15,16 @@ export interface CloseFixedDeps {
   readonly tracks: Pick<TrackRegistry, "list">;
   readonly decisions: Pick<DecisionStore, "list">;
   readonly sessions: Pick<SessionRegistry, "list">;
+  readonly events: Pick<EventBus, "append">;
+  /** The session that closes it; undefined for the owner. */
+  readonly session?: string;
 }
 
 /** A ticket nobody works on yet: any later status has a worker, a PR or a result to settle first. */
 const UNSTARTED: readonly TicketStatus[] = ["new", "ready"];
+
+/** The most of the note the event keeps; the comment on the ticket has all of it. */
+const MAX_REASON = 300;
 
 /**
  * Closes a ticket whose problem is already gone, with `note` as its comment
@@ -27,7 +34,8 @@ const UNSTARTED: readonly TicketStatus[] = ["new", "ready"];
  * no session, open change or open decision. That the problem is gone is the
  * caller's own check. The status moves first, only from `new` or `ready`, so
  * the runner cannot claim the ticket meanwhile; it goes back when the comment
- * or the close fails.
+ * or the close fails. Each close is a `ticket-closed` event with its reason,
+ * which the Shipped view shows the owner, so a wrong one is noticed.
  */
 export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedDeps): Promise<void> {
   if (note.trim() === "") throw new InvalidRequest("the note is empty; write what fixed it and how you checked");
@@ -39,9 +47,13 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
   const home = `${owner}/${repo}`.toLowerCase();
   const tracks = await deps.tracks.list();
   if (tracks.some((t) => sameTicket(t.ref, ref))) refuse("is a track");
-  if (!tracks.map((t) => githubParts(t.ref)).some((at) => `${at.owner}/${at.repo}`.toLowerCase() === home)) refuse("is in a repo with no track here");
+  const inRepo = tracks.filter((t) => {
+    const at = githubParts(t.ref);
+    return `${at.owner}/${at.repo}`.toLowerCase() === home;
+  });
+  if (inRepo.length === 0) refuse("is in a repo with no track here");
 
-  const { ticket } = await deps.tracker.readTicket(ref);
+  const { ticket, parent } = await deps.tracker.readTicket(ref);
   if (ticket.closed) refuse("is closed already");
   if (ticket.statusProblem !== undefined) refuse(`has no clear status (${ticket.statusProblem})`);
   if (!UNSTARTED.includes(ticket.status)) refuse(`is ${ticket.status}, not new or ready`);
@@ -60,6 +72,17 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
   } catch (error) {
     await deps.tracker.setStatus(ref, ticket.status).catch(() => {});
     throw error;
+  }
+  // Its own track's log, or for a ticket on no track here, that of a track in its repo.
+  const track = tracks.find((t) => parent !== undefined && sameTicket(t.ref, parent)) ?? inRepo[0];
+  const reason = note.trim().replace(/\s+/g, " ");
+  try {
+    if (track !== undefined) {
+      const detail = `closed as already fixed by ${deps.session ?? "the owner"}: ${reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}…` : reason}`;
+      await deps.events.append(track.ref, [{ type: "ticket-closed", ticket: name, ...(deps.session !== undefined ? { session: deps.session } : {}), detail }]);
+    }
+  } catch (error) {
+    throw new Error(`${name} is closed, but the event that shows it to the owner was not written: ${(error as Error).message}. Tell the owner in a decision.`, { cause: error });
   }
 }
 

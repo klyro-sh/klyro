@@ -115,7 +115,7 @@ export const nowSchema = z
   .meta({ id: "NowView" });
 
 const shippedItem = z
-  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string(), related: z.array(related).optional() })
+  .strictObject({ track: z.string(), ticket: z.string().optional(), title: z.string().optional(), pr: z.string().optional(), at: iso, detail: z.string(), closed: z.literal(true).optional(), related: z.array(related).optional() })
   .meta({ id: "ShippedItem" });
 export const shippedSchema = z
   .strictObject({

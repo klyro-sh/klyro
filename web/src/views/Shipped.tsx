@@ -6,7 +6,8 @@ import { usePoll } from "../usePoll";
 import "./shipped.css";
 
 export function Shipped() {
-  const polled = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged"] });
+  // A ticket closed as already fixed sends no stream event: keep polling.
+  const polled = usePoll(() => api<ShippedView>("/api/shipped"), 60_000, { on: ["merged"], always: true });
   const data = polled.data;
   return (
     <section className="view">
@@ -31,6 +32,7 @@ export function Shipped() {
                 <span className="shipped-time">{new Date(item.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone: data.timeZone })}</span>
                 <span className="shipped-item">
                   {item.ticket !== undefined && <strong>{item.ticket}</strong>} {item.title ?? item.detail}
+                  {item.closed === true && item.title !== undefined && <span className="muted"> · {item.detail}</span>}
                   {item.pr !== undefined && <span className="muted"> · PR {item.pr}</span>}
                 </span>
                 <span className="shipped-track">{item.track}</span>

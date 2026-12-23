@@ -169,6 +169,8 @@ export interface ShippedItem {
   readonly pr?: string;
   readonly at: string;
   readonly detail: string;
+  /** Closed as already fixed, without a merge; `detail` says by whom and why. */
+  readonly closed?: true;
   /** What this merge links to; the Shipped view always sets it. */
   readonly related?: readonly RelatedLink[];
 }

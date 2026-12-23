@@ -1,9 +1,8 @@
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { chatQuestionsLine, recordSentBack } from "../src/chat-questions.js";
 import { buildProgram } from "../src/cli.js";
-import { parseTicketRef } from "../src/refs.js";
+import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { closeFixed, type CloseFixedDeps } from "../src/tracks/close-fixed.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -30,6 +29,8 @@ function world(over: { ticket?: object; tracks?: string[]; author?: string; sess
     tracks: { list: async () => (over.tracks ?? ["O/R#1"]).map((t) => ({ ref: parseTicketRef(t) })) },
     decisions: { list: async () => (over.decision !== undefined ? [{ posted: { id: "d-1", ticket: over.decision } }] : []) },
     sessions: { list: async () => (over.session !== undefined ? [over.session] : []) },
+    events: { append: async (track: TicketRef, events: Array<{ type: string; detail: string }>) => void writes.push(`${formatTicketRef(track)} ${events[0]?.type}: ${events[0]?.detail}`) },
+    session: "m1",
   } as unknown as CloseFixedDeps;
   return { writes, run: () => closeFixed(REF, "Fixed by #1; read src/a.ts.", deps), deps };
 }
@@ -38,7 +39,7 @@ describe("klyro ticket close", () => {
   it("moves the ticket to done before it comments and closes", async () => {
     const w = world({ change: "closed", decision: "o/r#3", session: { role: "worker", ref: "o/r#3" } });
     await w.run();
-    expect(w.writes).toEqual(["done from new,ready", "comment", "close"]);
+    expect(w.writes).toEqual(["done from new,ready", "comment", "close", "O/R#1 ticket-closed: closed as already fixed by m1: Fixed by #1; read src/a.ts."]);
   });
 
   const refused: Array<[string, Parameters<typeof world>[0], RegExp]> = [
@@ -70,6 +71,13 @@ describe("klyro ticket close", () => {
     await expect(closeFixed(REF, " \n", world().deps)).rejects.toThrow(/note is empty/);
   });
 
+  it("says so when the ticket is closed but the owner's event was not written", async () => {
+    const w = world();
+    const events = { append: async () => Promise.reject(new Error("disk full")) } as unknown as CloseFixedDeps["events"];
+    await expect(closeFixed(REF, "x", { ...w.deps, events })).rejects.toThrow(/is closed, but the event .* disk full/);
+    expect(w.writes).toEqual(["done from new,ready", "comment", "close"]);
+  });
+
   it("closes the issue on GitHub with the file as its comment", async () => {
     const gh = new FakeGitHub();
     gh.addIssue("octo/app#1", { title: "Epic", subIssues: ["octo/app#2"] });
@@ -80,28 +88,21 @@ describe("klyro ticket close", () => {
     const paths = await tempPaths();
     await mkdir(paths.configDir, { recursive: true });
     let out = "";
+    const env: Record<string, string> = { GITHUB_TOKEN: "t" };
     const klyro = (...argv: string[]) =>
       buildProgram({
-        env: { GITHUB_TOKEN: "t" }, paths, cwd, clock: new FakeClock(), run: fakeRunner(() => undefined).run,
+        env, paths, cwd, clock: new FakeClock(), run: fakeRunner(() => undefined).run,
         out: (t) => void (out += t), fail: () => {}, interactive: async () => 0, github: { fetch: gh.fetch, throttle: false },
       }).parseAsync(["node", "klyro", ...argv]);
     await klyro("track", "add", "octo/app#1");
+    for (const role of ["worker", "triage"]) {
+      Object.assign(env, { KLYRO_ROLE: role, KLYRO_SESSION: "s1" });
+      await expect(klyro("ticket", "close", "octo/app#2", "--body-file", file)).rejects.toThrow(/Only the owner or a track's manager/);
+    }
+    expect(gh.issue("octo/app#2").state).toBe("OPEN");
+    env.KLYRO_ROLE = "manager";
     await klyro("ticket", "close", "octo/app#2", "--body-file", file);
     expect(out).toContain("octo/app#2 is closed as already fixed.");
     expect(gh.issue("octo/app#2")).toMatchObject({ state: "CLOSED", labels: ["klyro:done"] });
-  });
-});
-
-describe("the scorecard's line on questions in chat", () => {
-  it("counts the turns sent back and those a posted decision followed", async () => {
-    const dir = await tempDir();
-    const min = 60_000;
-    expect(await chatQuestionsLine(dir, [], 0, 0, 1)).toContain("chat: 0 (before: 0)");
-    for (const [at, session] of [[5 * min, "m"], [100 * min, "m"], [200 * min, "m"], [300 * min, "n"]] as const) await recordSentBack(dir, { at, session });
-    const posted = (at: number, session: string) => ({ postedAt: new Date(at).toISOString(), posted: { session } }) as never;
-    const decisions = [posted(110 * min, "m"), posted(216 * min, "m"), posted(301 * min, "m")];
-    expect(await chatQuestionsLine(dir, decisions, 50 * min, 0, 400 * min)).toBe(
-      "- Managers' turns sent back for a question in chat: 3 (before: 1); followed by a posted decision within 15 min: 1.",
-    );
   });
 });

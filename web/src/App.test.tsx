@@ -871,6 +871,15 @@ describe("Shipped", () => {
     expect(day.querySelector("ul.shipped-list")).not.toBeNull();
   });
 
+  it("says who closed a ticket as already fixed and why, beside its title", async () => {
+    at("/shipped");
+    const detail = "closed as already fixed by m1: see src/a.ts";
+    routes["GET /api/shipped"] = { days: [{ date: "2026-12-14", items: [{ track: "o/r#1", ticket: "o/r#3", title: "Flaky title", closed: true, at: "2026-12-14T10:00:00Z", detail }] }], timeZone: "UTC", total: 0 };
+    render(<App />);
+    const day = await screen.findByRole("region", { name: "2026-12-14" });
+    expect(day.textContent).toContain(`o/r#3 Flaky title · ${detail}`);
+  });
+
   it("shows a title's markup as text", async () => {
     at("/shipped");
     const xss = '<img src=x onerror="alert(1)">';

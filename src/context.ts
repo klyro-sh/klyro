@@ -340,6 +340,8 @@ export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise
     tracks: trackRegistry(deps.paths),
     decisions: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock: deps.clock ?? systemClock }),
     sessions: sessionRegistry(deps.paths),
+    events: eventBus(deps),
+    ...(deps.env.KLYRO_SESSION ? { session: deps.env.KLYRO_SESSION } : {}),
   };
 }
 

@@ -155,6 +155,8 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .description("Close a ticket whose problem is already gone: one the owner opened, new or ready, with no worker, open PR or open decision")
     .requiredOption("--body-file <file>", "a file with the closing comment: what fixed it and how you checked")
     .action(async (issue: string, options: { bodyFile: string }) => {
+      const { KLYRO_ROLE: role, KLYRO_SESSION: session } = deps.env;
+      if ((role !== undefined || session !== undefined) && role !== "manager") throw new Refusal("Only the owner or a track's manager closes a ticket; no other Klyro session does.");
       const ref = parseTicketRef(issue);
       const note = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       await closeFixed(ref, note, await closeFixedDeps(deps, ref));

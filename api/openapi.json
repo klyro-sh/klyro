@@ -6394,6 +6394,10 @@
           "detail": {
             "type": "string"
           },
+          "closed": {
+            "type": "boolean",
+            "const": true
+          },
           "related": {
             "type": "array",
             "items": {
