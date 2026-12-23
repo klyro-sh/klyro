@@ -301,6 +301,7 @@ describe("guard: a text command that names an owner's command", () => {
     ["klyro worker ask 'Does klyro track set need a restart?'", ["worker"]],
     ["klyro session send o/r#1 'the owner runs klyro identity code'", ["manager"]],
     ["klyro session send klyro-worker-o-r-1-ab12 'klyro track set is the owner'\\''s'", ["manager"]],
+    ["klyro recall o/r 'cat <<EOF\nklyro track set\nEOF\nthen; klyro identity'", roles],
     ["klyro session send o/r#1 'First line\n\tthen klyro track set'", ["manager"]],
   ])("allows %s", (command, allowed) => {
     for (const role of allowed) expect(guardBash(command, role), String(role)).toBeUndefined();

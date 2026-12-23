@@ -236,9 +236,11 @@ function checkReading(command: string, stripped: string, role: string | undefine
     const part = pieces[i] ?? "";
     const separator = pieces[i - 1];
     const afterPipe = separator === "|" || separator === "|&";
+    // ownerText is the whole command, so the owner-call rules read it once, with the first part.
+    let ownerPart: string | undefined = part.trim();
+    if (ownerText !== undefined) ownerPart = i === 0 ? ownerText : undefined;
     const reason =
-      // ownerText is the whole command, so it is read once, with the first part.
-      guardOne(part.trim(), role, i === 0 || ownerText === undefined ? ownerText : "") ??
+      guardOne(part.trim(), role, ownerPart) ??
       ghWatchReason(part, role) ??
       guardPaths(part, context) ??
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
@@ -583,16 +585,6 @@ const IDENTITY_CALL = ownerCall("identity");
 const IDENTITY_CONFIG = new RegExp(String.raw`${KLYRO_NAME}[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)`, "i");
 const IDENTITY_REASON = "Sign-in to Klyro's web app is the owner's: only they run `klyro identity` or change `identity` settings, in their own terminal.";
 
-const APPROVE_MERGE_CALL = ownerCall("ticket", "approve-merge");
-const DECISION_ANSWER_CALL = ownerCall("decision", "answer");
-const TRACK_SET_CALL = ownerCall("track", "set");
-const TRACK_REMOVE_CALL = ownerCall("track", "remove");
-const GATE_CONFIG_CALL = ownerCall("config", "set", `["']?gates`);
-/** The owner-call rules' patterns: the ones that match anywhere in a part, quoted text included. */
-const OWNER_CALLS: readonly RegExp[] = [APPROVE_MERGE_CALL, DECISION_ANSWER_CALL, TRACK_SET_CALL, TRACK_REMOVE_CALL, GATE_CONFIG_CALL, IDENTITY_CALL, IDENTITY_CONFIG];
-/** Every match of any of them. */
-const ANY_OWNER_CALL = new RegExp(OWNER_CALLS.map((call) => `(?:${call.source})`).join("|"), "gi");
-
 /**
  * The klyro subcommands whose quoted text may name an owner-only call, by the
  * owner's decision: none of them runs its text.
@@ -671,23 +663,27 @@ function callsOwnerRoute(part: string): boolean {
   });
 }
 
-/** What a rule looks for in a part: a pattern, or a function where one pattern could not stay linear. */
-type RuleTest = RegExp | ((part: string) => boolean);
+/** An owner-call rule: it reads the owner part guardOne is given, and its refusal may get a hint. */
+interface OwnerCallTest {
+  readonly ownerCall: RegExp;
+}
+/** What a rule looks for in a part: a pattern, a function where one pattern could not stay linear, or an owner-only call. */
+type RuleTest = RegExp | ((part: string) => boolean) | OwnerCallTest;
 
 const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}gh\\s+pr\\s+merge\\b`), "The clerk merges PRs; no session runs `gh pr merge`."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/pulls\\/\\d+\\/merge\\b`), "The clerk merges PRs; no session calls the merge API."],
   [new RegExp(`${START}gh\\s+api\\b.*\\benablePullRequestAutoMerge\\b`), "Klyro does not use GitHub auto-merge; the clerk merges."],
   [new RegExp(`${START}gh\\s+pr\\s+review\\b.*\\s(?:--approve|-a)(?=\\s|$)`), "A Klyro session never approves a PR; approval comes from a reviewer."],
-  [APPROVE_MERGE_CALL, APPROVE_MERGE_OWNER_ONLY],
+  [{ ownerCall: ownerCall("ticket", "approve-merge") }, APPROVE_MERGE_OWNER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
-  [DECISION_ANSWER_CALL, DECISION_ANSWER_OWNER_ONLY],
-  [TRACK_SET_CALL, TRACK_SET_OWNER_ONLY],
-  [TRACK_REMOVE_CALL, TRACK_REMOVE_OWNER_ONLY],
-  [GATE_CONFIG_CALL, GATE_OWNER_ONLY],
+  [{ ownerCall: ownerCall("decision", "answer") }, DECISION_ANSWER_OWNER_ONLY],
+  [{ ownerCall: ownerCall("track", "set") }, TRACK_SET_OWNER_ONLY],
+  [{ ownerCall: ownerCall("track", "remove") }, TRACK_REMOVE_OWNER_ONLY],
+  [{ ownerCall: ownerCall("config", "set", `["']?gates`) }, GATE_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
-  [IDENTITY_CALL, IDENTITY_REASON],
-  [IDENTITY_CONFIG, IDENTITY_REASON],
+  [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],
+  [{ ownerCall: IDENTITY_CONFIG }, IDENTITY_REASON],
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
   [
     new RegExp(
@@ -740,6 +736,9 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
     "Never push to the default branch; push your own branch and open a PR.",
   ],
 ];
+
+/** Every match of any owner-call rule in RULES, so the text ownerCallText masks is exactly what those rules refuse. */
+const ANY_OWNER_CALL = new RegExp(RULES.flatMap(([rule]) => ("ownerCall" in rule ? [`(?:${rule.ownerCall.source})`] : [])).join("|"), "gi");
 
 /**
  * Where a gh option reads a local file (a PR or issue body, an API body, or an
@@ -903,14 +902,15 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
 /**
  * The rules on one part. The owner-call rules read quoted text too, since a
  * wrapper such as `sh -c` runs it, except that for a text command that stands
- * alone they read `ownerText` in place of the part (see ownerCallText).
+ * alone they read its ownerCallText. `ownerPart` is what they read here,
+ * undefined when they have nothing to read with this part.
  */
-function guardOne(part: string, role: string | undefined, ownerText: string | undefined): string | undefined {
+function guardOne(part: string, role: string | undefined, ownerPart: string | undefined): string | undefined {
   for (const [rule, reason] of RULES) {
     if (typeof rule === "function") {
       if (rule(part)) return reason;
-    } else if (OWNER_CALLS.includes(rule)) {
-      const found = rule.exec(ownerText ?? part);
+    } else if ("ownerCall" in rule) {
+      const found = ownerPart === undefined ? null : rule.ownerCall.exec(ownerPart);
       if (found !== null) return reason + mentionHint(part, found[0]);
     } else if (rule.test(part)) return reason;
   }
