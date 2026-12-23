@@ -46,6 +46,17 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["klyro change edit *", "klyro change ready *"],
 ];
 
+/**
+ * Every credential file added since that commit, each after the one it
+ * follows. A file adds four deny rules: `Read` and `Edit`, each for the path
+ * and for what is inside it.
+ */
+const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["~/.claude/.credentials.json", "~/.codex/auth.json"],
+  ["~/.codex/auth.json", "~/.pi/agent/auth.json"],
+  ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"],
+];
+
 const stateDir = "/klyro-test/state";
 const configDir = "/klyro-test/config";
 const host = (ok: boolean) => ({ configDir, support: async () => ({ ok, detail: ok ? "ok" : "no sandbox here" }) });
@@ -54,9 +65,6 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
-
-/** Every credential file added to the deny rules since that commit, with the one it follows. */
-const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> = [["~/.claude/.credentials.json", "~/.pi/agent/auth.json"], ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]];
 
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
@@ -149,7 +157,7 @@ describe("Claude Code's rendered settings", () => {
 
 describe("credential paths", () => {
   it("end with each runtime kind's own credential files, Claude Code's first", () => {
-    expect(CREDENTIAL_PATHS.slice(-3)).toEqual(["~/.claude/.credentials.json", "~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]);
+    expect(CREDENTIAL_PATHS.slice(-4)).toEqual(["~/.claude/.credentials.json", "~/.codex/auth.json", "~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]);
   });
 
   it("are each ~/ and a path with no * and no trailing /", () => {
@@ -167,7 +175,7 @@ describe("credential paths", () => {
   });
 
   it("hold every runtime kind's own credential files", () => {
-    const config = parseConfig({ runtimes: { "local-pi": { kind: "local-pi", local: { server: "rec", model: "flint" } } } });
+    const config = parseConfig({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local: { server: "rec", model: "flint" } } } });
     for (const kind of RUNTIME_KINDS) {
       const runtime = resolveRuntime(config, kind);
       expect(runtime.kind).toBe(kind);

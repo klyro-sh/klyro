@@ -83,15 +83,15 @@ flowchart LR
 
 ## Providers
 
-Klyro works through three providers. GitHub is the only tracker and code host today. Claude Code runs every session; a local model can answer one-shot prompts.
+Klyro works through three providers. GitHub is the only tracker and code host today. Claude Code runs every session; Codex CLI can answer the decision inbox's blind pick, and a local model one-shot prompts.
 
 | Provider | What it does | Ships today | Add one |
 | --- | --- | --- | --- |
-| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
+| AI runtime | Runs the sessions, their helper agents and one-shot model calls. | [Claude Code](docs/runtimes/claude-code.md), [Codex CLI](docs/runtimes/codex.md) for the blind pick, and [Local Pi](docs/runtimes/local-pi.md) for one-shot prompts | [docs/runtimes.md](docs/runtimes.md) |
 | Tracker | Holds the tracks and their tickets. | GitHub Issues | [docs/providers.md](docs/providers.md) |
 | Code host | Holds the branches, changes, checks and reviews. | GitHub | [docs/providers.md](docs/providers.md) |
 
-A role can run on its own runtime: set `sessions.<role>.runtime`. Codex, Gemini CLI and sessions on local models are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
+A role can run on its own runtime: set `sessions.<role>.runtime`. Today every role needs Claude Code. Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.
 
 [SPEC.md "Providers"](SPEC.md#providers) describes what each provider does and where it is chosen.
 
@@ -101,7 +101,7 @@ A role can run on its own runtime: set `sessions.<role>.runtime`. Codex, Gemini 
 - **A quality gate before merge.** Each PR gets a secret scan and an independent security and code review, recorded as commit statuses the clerk requires.
 - **Per-track switches.** Merge on green or ask first, require a passkey signature, require brief review, pause a track, set its ready floor: `klyro track set`, or the Settings page.
 - **Decisions, not chat.** Each decision brings its evidence, two or three concrete options and a recommendation. For important ones, a fresh model that never saw the recommendation picks too, and you see both picks.
-- **Away mode.** While you are away, sessions never ask in chat: everything waits in the inbox.
+- **Away mode.** Sessions never ask in chat: every question waits in the inbox. While you are away, they are also told so and keep working on what does not need you.
 - **Per-role tuning.** Set the AI runtime, model, effort, auto-compact threshold and Claude Code Remote Control of the manager, the worker and the triage session, and the model of each helper agent, and add your own prompt text, from the Settings page or, for all but the runtime, `klyro role`.
 - **A janitor.** No more hundreds of gigabytes of abandoned worktrees and `node_modules`. Anything with unpushed work is kept and listed instead.
 - **Self-improvement.** Sessions log what slowed them down. Once a day, a triage session groups the entries by cause and opens fixes against Klyro itself. Type `/klyro:gripe <what went wrong>` in any session to report a problem yourself; the triage then starts within the hour.
@@ -333,6 +333,7 @@ Before you open a pull request:
 | [AGENTS.md](AGENTS.md) | The architecture, the code map, and the conventions for people and agents working on Klyro. |
 | [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
+| [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, what it can see, and how to go back. |
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |

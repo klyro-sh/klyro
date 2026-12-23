@@ -5,7 +5,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
@@ -85,7 +85,7 @@ export class Inbox {
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
-   * result acceptance) or `finding-` (a held review finding), are posted only by Klyro's clerk (`clerk: true`),
+   * result acceptance), `finding-` (a held review finding) or `close-track-` (a finished track), are posted only by Klyro's clerk (`clerk: true`),
    * never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
@@ -207,7 +207,7 @@ export class Inbox {
             ? trustAnsweredDetail(id, answered, request.chosen)
             : isRepoTrustDecision(answered)
               ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
-              : isClerkFindingQuestion(answered)
+              : isClerkFindingQuestion(answered) || isClerkCloseQuestion(answered)
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
                 : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
@@ -290,6 +290,9 @@ function refuseClerkOnly(input: unknown): void {
   }
   if (claimsReservedPrefix(input, "finding-")) {
     throw new DecisionError(`only Klyro's clerk asks the owner about a held review finding; a session cannot post a decision whose id starts with "finding-"`);
+  }
+  if (claimsReservedPrefix(input, "close-track-")) {
+    throw new DecisionError(`only Klyro's clerk asks the owner to close a finished track; a session cannot post a decision whose id starts with "close-track-"`);
   }
 }
 

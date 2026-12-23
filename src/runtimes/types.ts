@@ -8,13 +8,13 @@ import type { ApiErrorWord } from "../sessions/api-errors.js";
  */
 
 import type { Runner } from "../exec.js";
-import type { Env } from "../paths.js";
+import type { Env, KlyroPaths } from "../paths.js";
 import type { Role } from "../sessions/registry.js";
 import type { SandboxSupport } from "../sessions/os-sandbox.js";
 import type { RemoteControl } from "../web/shared.js";
 
 /** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code", "local-pi"] as const;
+export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
 export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
@@ -185,7 +185,14 @@ export type HookEvent =
   | { kind: "start"; source?: "startup" | "resume" | "clear" | "compact"; transcriptPath?: string }
   | { kind: "prompt"; text: string; transcriptPath?: string }
   | { kind: "notification"; need: NotificationNeed; message?: string; transcriptPath?: string }
-  | { kind: "stop"; transcriptPath?: string }
+  | {
+      kind: "stop";
+      /** The message the turn ended on. */
+      lastMessage?: string;
+      /** The turn already went on once because a stop hook asked for it. */
+      continued?: boolean;
+      transcriptPath?: string;
+    }
   | { kind: "stop-failure"; error: ApiErrorWord; fromHelper: boolean; transcriptPath?: string }
   | { kind: "session-end"; byOwner: boolean; reason?: string; transcriptPath?: string }
   | ToolCall;
@@ -208,8 +215,8 @@ export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: strin
   | { tool: "ask-user"; question: string }
 );
 
-/** What a hook answers: nothing, a refusal of the tool call, or context for the model. */
-export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string };
+/** What a hook answers: nothing, a refusal of the tool call, context for the model, or, at a turn's end, why the turn goes on. */
+export type HookReply = { kind: "none" } | { kind: "deny"; reason: string } | { kind: "context"; text: string } | { kind: "go-on"; reason: string };
 
 /** Turns a runtime's hook input into a HookEvent and a HookReply into its hook output. */
 export interface HookAdapter {
@@ -434,6 +441,12 @@ export interface RuntimeProbe {
   readonly note?: string;
 }
 
+/** What `klyro doctor` shows for a runtime's one-shot isolation: `warn` when it holds but the setup leaves something open. */
+export interface AskIsolation {
+  readonly status: "ok" | "warn" | "fail";
+  readonly detail: string;
+}
+
 /** The probe members every runtime has (klyro-sh/klyro#263). */
 export interface RuntimeReadiness {
   /** Where to get it, for a runtime that is not installed. */
@@ -442,6 +455,12 @@ export interface RuntimeReadiness {
   readonly signInArgs: readonly string[] | null;
   /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
   probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /**
+   * Only on a runtime whose one-shot asks rely on an isolation of its own:
+   * whether it holds here, for `klyro doctor` while the runtime is in use.
+   * `env` is the environment doctor runs in. Never throws.
+   */
+  askIsolation?(run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation>;
   /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
   mcpAddArgv?(server: readonly string[]): readonly string[];
 }

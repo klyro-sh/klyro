@@ -9,6 +9,7 @@ import { resolve } from "node:path";
 import type { Clock } from "../src/clock.js";
 import { hookActivity } from "../src/plugin/activity-hook.js";
 import { expandHome, type GuardContext, guardBash, guardFile } from "../src/plugin/hooks.js";
+import { credentialFiles } from "../src/sessions/credential-files.js";
 import type { HookEvent, KnownRuntime } from "../src/runtimes/index.js";
 import { type ActivityInput, recordActivity } from "../src/sessions/activity.js";
 import type { TmuxHost } from "../src/sessions/service.js";
@@ -215,6 +216,7 @@ export class FakeAgents implements TmuxHost {
       home: this.options.home,
       stateDir: this.options.stateDir,
       configDir: this.options.configDir,
+      credentialFiles: credentialFiles(this.options.stateDir),
       root,
       cwd: event.cwd,
     };

@@ -88,7 +88,7 @@ function spawnDetached(argv: readonly string[], log?: string): Promise<void> {
  * Klyro's own directories. Never a token: systemd-run's arguments are visible
  * to every process on the machine, and gh finds its own sign-in.
  */
-const PASSED_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|KLYRO_[A-Z_]+|XDG_[A-Z_]+|CLAUDE_CONFIG_DIR)$/;
+const PASSED_ENV = /^(PATH|HOME|LANG|LC_[A-Z]+|KLYRO_[A-Z_]+|XDG_[A-Z_]+|CLAUDE_CONFIG_DIR|CODEX_HOME)$/;
 
 export function systemdRunArgs(argv: readonly string[], env: Env, now: number, log?: string): string[] {
   const passed = Object.entries(env)

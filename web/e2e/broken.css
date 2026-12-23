@@ -53,3 +53,8 @@
 #header-row-b {
   display: block;
 }
+
+/* list-detail: below #overlap-a and #overlap-b, which would otherwise take the clicks meant for its rows. */
+.design-component {
+  margin-top: 400px;
+}

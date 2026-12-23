@@ -22,7 +22,7 @@ Everything else: when the evidence decides it, decide and report the choice in o
 
 ## How the owner is asked
 
-A question for the owner goes to the decision inbox, never into chat, so no session blocks on it. The manager asks. A worker never asks in chat (its runtime refuses that tool): it asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
+A question for the owner goes to the decision inbox, never into chat (the runtime refuses its question tool), so no session blocks on it. A question with no decision id was not asked. The manager asks. A worker asks its manager with `klyro worker ask '<question>'`, and the answer comes back as a message.
 
 - Load the `klyro:decision-brief` skill, write the decision as JSON and post it with `klyro decision post --file <file>`.
 - Wait for the answer in the background (`klyro decision wait <id>`) and keep working on what does not depend on it; the track's manager also gets a `decision-answered` event.
@@ -32,7 +32,7 @@ A question for the owner goes to the decision inbox, never into chat, so no sess
 ## When the owner is away
 
 The owner is away when they said so (`klyro away on`), or in their away hours after 30 minutes with no prompt from them (`klyro away status` says which). While away:
-- Never ask in chat: the runtime refuses its question tool. Decide what the evidence decides, and post everything else to the decision inbox.
+- Decide what the evidence decides, and post everything else to the decision inbox.
 - Keep working on everything that does not wait for an answer. Away hours are work hours.
 - When the owner types again, away mode ends: tell them first what you decided and what waits for them.
 

@@ -75,11 +75,13 @@ const REGISTRATION: Readonly<Record<string, string>> = {
   RUNTIME_CATALOGS: "src/runtimes/catalog.ts",
   RUNTIME_CAPABILITY_SETS: "src/runtimes/catalog.ts",
   CREDENTIALS_BY_KIND: "src/runtimes/credentials.ts",
+  ENV_CREDENTIALS_BY_KIND: "src/runtimes/credentials.ts",
   runtimeEntry: "src/config.ts",
   RuntimeEntry: "src/config.ts",
   runtimeEntries: "src/config.ts",
   CREDENTIAL_SEGMENT: "src/plugin/hooks.ts",
   PASSED_ENV: "src/platform/index.ts",
+  PASSED_ON: "src/install.ts",
   "src/web/shared-settings-help.ts": "src/web/shared-settings-help.ts",
   KLYRO_EXTRAS: "src/pipeline/sensitive-paths.ts",
 };

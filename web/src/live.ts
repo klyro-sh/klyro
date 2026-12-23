@@ -9,9 +9,9 @@ import { authorization, refusedToken, storedToken } from "./session";
  * before and the stream is tried again later.
  */
 
-/** What an event is about: its type (decision, session, merged), or what a `changed` event names. */
-export type Topic = "decision" | "session" | "merged" | FeedChange;
-const TOPICS: ReadonlySet<string> = new Set<Topic>(["decision", "session", "merged", ...FEED_CHANGES]);
+/** What an event is about: its type (decision, session, merged, ticket-closed), or what a `changed` event names. */
+export type Topic = "decision" | "session" | "merged" | "ticket-closed" | FeedChange;
+const TOPICS: ReadonlySet<string> = new Set<Topic>(["decision", "session", "merged", "ticket-closed", ...FEED_CHANGES]);
 
 /**
  * `local` is true for a change the page itself made (an action it ran), false

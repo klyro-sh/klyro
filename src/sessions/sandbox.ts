@@ -227,6 +227,8 @@ export interface SessionSettingsInput extends BaseSettingsInput {
   readonly writable: readonly string[];
   /** `stateDir` and `configDir` mapped to their real paths, where a symlink makes them differ. */
   readonly realPaths?: Readonly<Record<string, string>>;
+  /** The credential files a variable named (src/sessions/credential-files.ts), each by its given and its real path. */
+  readonly credentialFiles?: readonly string[];
 }
 
 /** The security policy of one session with its deny rules on. The order of `rules` is the order of the rendered rules. */
@@ -236,7 +238,7 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
   const states = both(input.stateDir);
   // One list with `klyro check report`'s read refusal (protected-paths.ts), so the two cannot drift.
   const klyroSecrets = klyroSecretPaths(input.stateDir, input.configDir, input.realPaths).map((s) => `${absolute(s.path)}${s.folder ? "/**" : ""}`);
-  const credentials = CREDENTIAL_PATHS.flatMap((p) => [p, `${p}/**`]);
+  const credentials = [...CREDENTIAL_PATHS.flatMap((p) => [p, `${p}/**`]), ...(input.credentialFiles ?? []).map(absolute)];
   const read = (path: string): DenyRule => ({ kind: "read", path });
   const edit = (path: string): DenyRule => ({ kind: "edit", path });
   const command = (pattern: string): DenyRule => ({ kind: "command", pattern });

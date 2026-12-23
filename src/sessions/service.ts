@@ -30,6 +30,7 @@ import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
+import { credentialFiles, recordCredentialFiles } from "./credential-files.js";
 import { buildSecurityPolicy, type SandboxSupport, settingsFile } from "./sandbox.js";
 import { plainScreen } from "./screen-redact.js";
 import { asleepClause, liveWorkers, workerSlots } from "./slots.js";
@@ -109,7 +110,7 @@ export interface SessionServiceDeps {
    * owner's (src/roles.ts).
    */
   readonly roles?: RolesHost;
-  /** The owner's environment, from which a runtime finds its transcripts (read, never written); default none. */
+  /** The owner's environment, from which a runtime finds its transcripts and its credential files (read, never written); default none. */
   readonly env?: Env;
   /** The owner's home folder, for a `~/` path on a session's screen. */
   readonly home?: string;
@@ -1010,6 +1011,7 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
     stateDir,
     configDir: host.configDir,
     realPaths: { ...(await real(stateDir)), ...(await real(host.configDir)) },
+    credentialFiles: credentialFiles(stateDir, deps.env),
     sandbox,
     failIfUnavailable,
     allowDomains: config.sessions.network.allow,
@@ -1051,6 +1053,8 @@ interface WrittenSettings {
 }
 
 async function writeSessionSettings(deps: SessionServiceDeps, name: string, role: Role, runtime: KnownRuntime): Promise<WrittenSettings> {
+  // Before the policy, and with the deny rules off too: the guard and `klyro check report` read the record.
+  await recordCredentialFiles(deps.stateDir, deps.env ?? {}, deps.clock);
   const policy = await sessionSecurityPolicy(deps, role, runtime);
   const bytes = settingsBytes(runtime.security.render(policy));
   const file = settingsFile(deps.stateDir, name);

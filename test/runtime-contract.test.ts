@@ -312,6 +312,11 @@ const BROKEN: readonly Broken[] = [
     make: (r) => ({ ...r, probe: async (run) => ({ ...(await r.probe(run)), version: (await run(r.command, ["--version"])).stdout || null }) }),
   },
   {
+    fails: "ask isolation",
+    broken: "askIsolation passes without a check",
+    make: (r) => ({ ...r, askIsolation: async () => ({ status: "ok", detail: "isolated" }) }),
+  },
+  {
     fails: "delivery",
     broken: "plan writes into the state folder",
     make: (r) => ({

@@ -110,6 +110,8 @@ describe("Claude Code's hook adapter: replies", () => {
     expect(reply("prompt", { kind: "context", text: "t" })).toBe('{"hookSpecificOutput":{"hookEventName":"UserPromptSubmit","additionalContext":"t"}}');
     expect(reply("guard-bash", { kind: "context", text: "t" })).toBe("");
     expect(reply("constructor", { kind: "context", text: "t" })).toBe("");
+    expect(reply("stop", { kind: "go-on", reason: "r" })).toBe('{"decision":"block","reason":"r"}');
+    expect(reply("prompt", { kind: "go-on", reason: "r" })).toBe("");
     for (const hook of HOOKS) expect(reply(hook, { kind: "none" })).toBe("");
   });
 

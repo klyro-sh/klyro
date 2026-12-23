@@ -2,7 +2,7 @@ import { constants } from "node:fs";
 import { access, readlink, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
-import { isInside } from "./plugin/helper-guard.js";
+import { isInside } from "./paths-inside.js";
 import { DEFAULT_WRITABLE } from "./sessions/sandbox.js";
 
 /**
