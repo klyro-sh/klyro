@@ -69,6 +69,9 @@ export async function safeCommand(command: string, path: string, roots: readonly
   if (file === undefined) return notFound;
   // Before the look at the file itself, so a planted path is named as one whatever is there now.
   const planted = await placeInRoots(file, roots);
+  if (planted !== undefined && isAbsolute(command) && planted === resolve(command)) {
+    return { reason: `${command} is in a folder a session can write; set runtimes.${id}.command to a path outside them` };
+  }
   if (planted !== undefined) return { reason: `${command} is ${planted}, which a session can write` };
   if (!(await isExecutable(file))) return { reason: `${command} is not an executable file; set runtimes.${id}.command to the full path of one` };
   return { file };

@@ -320,7 +320,7 @@ describe("the program klyro helper starts", () => {
     await symlink(inside, link);
     const real = await realpath(inside);
     for (const [command, reason] of [
-      [inside, `${inside} is ${inside}, which a session can write`],
+      [inside, `${inside} is in a folder a session can write; set runtimes.claude-code.command to a path outside them`],
       [link, `${link} is ${real}, which a session can write`],
       ["./claude", NOT_ON_PATH.replace("claude", "./claude")],
     ] as const) {

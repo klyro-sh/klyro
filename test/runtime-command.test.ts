@@ -74,7 +74,7 @@ describe("safePath", () => {
     expect(await safePath([join(home, "tmp", "out"), safe].join(delimiter), roots)).toBe(safe);
     await program(safe);
     const command = join(home, "tmp", "out", "claude");
-    expect(await safeCommand(command, "", roots, "x")).toEqual({ reason: `${command} is ${command}, which a session can write` });
+    expect(await safeCommand(command, "", roots, "x")).toEqual({ reason: `${command} is in a folder a session can write; set runtimes.x.command to a path outside them` });
   });
 
   it("keeps a folder whose name only starts like the worktree's", async () => {
@@ -102,6 +102,14 @@ describe("safeCommand", () => {
     await symlink(planted, join(first, "claude"));
     await program(second);
     expect(await safeCommand("claude", [first, second].join(delimiter), roots, "x")).toEqual({ reason: `claude is ${planted}, which a session can write` });
+  });
+
+  it("names the setting when the configured command is itself in such a folder, and the real path when only its link is outside", async () => {
+    const planted = await program(cwd);
+    expect(await safeCommand(planted, "", roots, "x")).toEqual({ reason: `${planted} is in a folder a session can write; set runtimes.x.command to a path outside them` });
+    const link = join(await folder("safe"), "claude");
+    await symlink(planted, link);
+    expect(await safeCommand(link, "", roots, "x")).toEqual({ reason: `${link} is ${planted}, which a session can write` });
   });
 
   it("takes an absolute command as it is, and refuses a relative or a missing one", async () => {

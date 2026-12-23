@@ -209,6 +209,11 @@ function substitutionTexts(command: string): string[] | undefined {
 /** The separators between the parts of a chain, pipe or background `&`, captured so they stay at odd indexes (see checkReading). */
 const PART_SEPARATORS = /(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/;
 
+/** The parts of one reading, without the separators, which PART_SEPARATORS keeps at the odd indexes. */
+function commandParts(stripped: string): string[] {
+  return stripped.split(PART_SEPARATORS).filter((_, i) => i % 2 === 0);
+}
+
 /** The checks guardBash runs on one reading (`stripped`) of the command. */
 function checkReading(command: string, stripped: string, role: string | undefined, context: GuardContext): string | undefined {
   // A download piped or substituted into a shell runs code nobody read. Checked
@@ -237,7 +242,7 @@ function checkReading(command: string, stripped: string, role: string | undefine
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
     if (reason !== undefined) return reason;
   }
-  return helperEnvironmentReason(pieces);
+  return helperEnvironmentReason(stripped);
 }
 
 export const HELPER_ENVIRONMENT_REASON =
@@ -245,11 +250,10 @@ export const HELPER_ENVIRONMENT_REASON =
 
 /**
  * Why a call that runs `klyro helper` and changes the environment is refused,
- * in every role. `pieces` is a command split by PART_SEPARATORS, whose capture
- * group keeps the separators: the parts are at the even indexes.
+ * in every role. It splits the reading itself, as ghInLoopReason does.
  */
-function helperEnvironmentReason(pieces: readonly string[]): string | undefined {
-  const parts = pieces.filter((_, i) => i % 2 === 0);
+function helperEnvironmentReason(stripped: string): string | undefined {
+  const parts = commandParts(stripped);
   return parts.some(runsHelper) && parts.some(changesEnvironment) ? HELPER_ENVIRONMENT_REASON : undefined;
 }
 
