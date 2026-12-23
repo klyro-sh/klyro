@@ -16,7 +16,7 @@ import { safeText } from "../text.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
-import { priorityText } from "../web/shared-actions.js";
+import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {

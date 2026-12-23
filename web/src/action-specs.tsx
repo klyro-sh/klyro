@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { TICKET_STATUSES } from "../../src/web/shared";
-import { actionCommand, blockersText, terminalLink } from "../../src/web/shared-actions";
+import { blockersText } from "../../src/tickets/priority-text";
+import { actionCommand, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
 
 /** Says how to answer a first start's trust prompt, with the way there. */

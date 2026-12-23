@@ -9,7 +9,8 @@ import { GitError } from "../sessions/git.js";
 import { SessionError } from "../sessions/service.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { BriefError } from "../tickets/brief.js";
-import { type ActionRequest, type ActionResult, type AwayView, actionCommand, priorityText } from "./shared-actions.js";
+import { priorityText } from "../tickets/priority-text.js";
+import { type ActionRequest, type ActionResult, type AwayView, actionCommand } from "./shared-actions.js";
 
 /**
  * What the web page's action routes run. Each one calls the same service, or

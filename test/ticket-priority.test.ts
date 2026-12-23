@@ -3,7 +3,7 @@ import { buildProgram } from "../src/cli.js";
 import { trackRegistry } from "../src/context.js";
 import { parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
-import { blockersText, priorityText } from "../src/web/shared-actions.js";
+import { blockersText, priorityText } from "../src/tickets/priority-text.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
