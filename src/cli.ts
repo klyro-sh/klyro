@@ -27,6 +27,7 @@ import { registerRemoteCommands } from "./commands/remote.js";
 import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
+import { SIGN_IN_REMOTE_WARNING } from "./web/shared-admin.js";
 import { runProcess } from "./exec.js";
 import { resolvePaths } from "./paths.js";
 import { detectPlatform } from "./platform/index.js";
@@ -173,6 +174,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       deps.out("Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.\n");
       deps.out("If it is not yours, or there is none, turn sign-in off again: klyro config set identity.signIn false. Then remove a passkey that is not yours: klyro passkey remove.\n");
       deps.out(`${OPEN_STREAMS_STAY}\n`);
+      if ((await loadConfig(paths.configFile)).config.remote.enabled) deps.out(`${SIGN_IN_REMOTE_WARNING}\n`);
     });
 
   registerTrackCommands(program, deps, { out: deps.out, fail: deps.fail });

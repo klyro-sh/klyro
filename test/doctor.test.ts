@@ -279,7 +279,7 @@ describe("runDoctor", () => {
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
   });
 
-  it("warns that remote access is a way around sign-in only while both are on", async () => {
+  it("warns that the Tailscale page stays locked only while sign-in and remote access are both on", async () => {
     const d = await deps();
     await mkdir(d.paths.configDir, { recursive: true });
     const check = async (config: string) => {
@@ -291,7 +291,7 @@ describe("runDoctor", () => {
       name: "identity",
       status: "warn",
       detail:
-        "remote access is on: until #206, the Tailscale listener asks for no sign-in, and a process on this machine can reach it on loopback; sign-in does not hold against local processes while remote access is on.",
+        "remote access is on, and the Tailscale page has no sign-in screen yet: it stays locked while sign-in is on. To use it, turn sign-in off in a terminal on Klyro's machine: `klyro config set identity.signIn false`.",
     });
     for (const [signIn, enabled] of [[true, false], [false, true], [false, false]] as const) expect((await both(signIn, enabled))?.status, `${signIn} ${enabled}`).toBe("ok");
     expect(await check("{")).toEqual({ name: "identity", status: "ok", detail: "see the config check" });

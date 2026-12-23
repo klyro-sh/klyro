@@ -9,6 +9,7 @@ import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.j
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { SIGN_IN_REMOTE_WARNING } from "../src/web/shared-admin.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -319,6 +320,17 @@ describe("klyro identity", () => {
     ]);
     expect(on).not.toContain("Before turning sign-in on");
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
+  });
+
+  it("says that the Tailscale page stays locked when sign-in is turned on while remote access is on", async () => {
+    const k = await cli();
+    const without = await k.run("config", "set", "identity.signIn", "true");
+    expect(without).not.toContain("Tailscale");
+    await writeFile(k.paths.configFile, JSON.stringify({ timeZone: "UTC", remote: { enabled: true } }));
+    expect(await k.run("config", "set", "identity.signIn", "true")).toBe(`${without}${SIGN_IN_REMOTE_WARNING}\n`);
+    expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
+    expect(SIGN_IN_REMOTE_WARNING).toContain("klyro config set identity.signIn false");
+    expect(await k.run("config", "explain", "identity.signIn")).toContain("Tailscale page");
   });
 
   it("prints a code and the local page, and says when it works", async () => {

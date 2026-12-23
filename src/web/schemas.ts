@@ -436,23 +436,23 @@ export const promptBody = z
 export const promptResult = z
   .strictObject({ command: z.string(), added: z.number().int(), removed: z.number().int(), roles: rolesSchema })
   .meta({ id: "PromptResult" });
-/** While sign-in is on, a first passkey on the localhost page is signed in at once: `token` and `expiresAt`. */
+/** While sign-in is on, a passkey registered with a code is signed in at once, on either page: `token` and `expiresAt`. */
 export const registeredSchema = z
   .strictObject({ registered: z.literal(true), token: z.string().optional(), expiresAt: iso.optional() })
   .meta({ id: "PasskeyRegistered" });
 
-// ---- sign-in on the localhost page (SPEC "Identity") ----
+// ---- sign-in, on the localhost page and the Tailscale page (SPEC "Identity") ----
 
 export const identitySchema = z
   .strictObject({
-    /** Whether the localhost page needs sign-in (`identity.signIn`). */
+    /** Whether both pages need sign-in (`identity.signIn`). */
     signIn: z.boolean(),
-    /** Whether a local passkey is registered; false too when its file cannot be read. */
+    /** Whether this page has a passkey registered, the Mac's or a device's own; false too when its file cannot be read. */
     passkey: z.boolean(),
     /** Whether this request's bearer token is a live session. */
     signedIn: z.boolean(),
     recovery: z.string().describe("How to get back in without a passkey this page knows"),
-    warning: z.string().optional().describe("Set while remote access leaves a way around sign-in"),
+    warning: z.string().optional().describe("On the localhost page, set while remote access is on too: the Tailscale page has no sign-in screen yet"),
   })
   .meta({ id: "Identity" });
 /** `code` is the one-time code from `klyro identity code`, for a passkey with no device record. */

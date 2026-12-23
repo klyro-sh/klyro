@@ -11,13 +11,13 @@ import type { InboxServerDeps } from "./server.js";
 export interface SignInConfig {
   /** `identity.signIn`; a failure counts as true. */
   signInOn(): Promise<boolean>;
-  /** `remote.enabled`, for the warning that remote access is a way around sign-in. */
+  /** `remote.enabled`, for the localhost page's warning that the Tailscale page is locked while sign-in is on. */
   remoteOn(): Promise<boolean>;
 }
 
 /**
- * What differs between the pages that sign in. The localhost page's is built in
- * server.ts, the only one so far: klyro-sh/klyro#206 builds the Tailscale page's.
+ * What differs between the pages that sign in: the localhost page's is built in
+ * server.ts, the Tailscale page's in remote.ts.
  */
 export interface SignInPage {
   /** The page's origin, which its passkeys and sessions are bound to. */
@@ -67,7 +67,12 @@ function bearerToken(req: IncomingMessage): string | undefined {
 /** Whether the request carries a live session's token for this page. */
 export async function signedIn(req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
   const token = bearerToken(req);
-  return token !== undefined && page.onHost(req) && (await deps.identity.check(token, page.origin, page.peer(req))) !== undefined;
+  return token !== undefined && (await liveToken(token, req, deps, page));
+}
+
+/** Whether `token` is a live session of this page, used from the address it was issued to. Never log the token. */
+export async function liveToken(token: string, req: IncomingMessage, deps: Pick<SignInDeps, "identity">, page: SignInPage): Promise<boolean> {
+  return page.onHost(req) && (await deps.identity.check(token, page.origin, page.peer(req))) !== undefined;
 }
 
 export const NEEDS_CODE = "run `klyro identity code` in a terminal and enter the code";
@@ -88,7 +93,7 @@ export async function addBrowser(deps: Pick<SignInDeps, "identity">, page: SignI
   }
   return device;
 }
-const PASSKEY_GONE = "that passkey is no longer registered; start again";
+export const PASSKEY_GONE = "that passkey is no longer registered; start again";
 
 /** Starts a session on this page for the device, bound to the address the request came from where the page has one. */
 export async function startBrowserSession(deps: Pick<SignInDeps, "identity">, page: SignInPage, req: IncomingMessage, device: Device): Promise<{ token: string; expiresAt: string }> {

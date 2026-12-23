@@ -1,10 +1,10 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { createServer, request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { Signer } from "../src/decisions/passkey.js";
-import { signInConfig } from "../src/context.js";
+import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
@@ -15,6 +15,9 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
 
+const HOST = "mac.tail1234.ts.net";
+/** What `tailscale whois --json` answers for the owner's own device. */
+const WHOIS = JSON.stringify({ Node: { Tags: [] }, UserProfile: { LoginName: "owner@example.com" } });
 const SIGN_IN_ON = JSON.stringify({ timeZone: "UTC", identity: { signIn: true } });
 
 /** The server with sign-in on; `passkey` registers one as if it was there before, with no device record. */
@@ -385,19 +388,21 @@ describe("sign-in on the localhost page: reading identity.signIn", () => {
 
 describe("klyro inbox serve with identity.signIn on", () => {
   /** Runs the real command in this process while `during` runs against its port. */
-  async function serving(during: (at: { port: number; configFile: string }) => Promise<void>) {
+  async function serving(during: (at: { port: number; configFile: string; paths: Awaited<ReturnType<typeof tempPaths>>; clock: FakeClock; output: () => string }) => Promise<void>, prepare?: (paths: Awaited<ReturnType<typeof tempPaths>>) => Promise<void>) {
     const paths = await tempPaths();
+    const clock = new FakeClock();
     await mkdir(paths.configDir, { recursive: true });
     await mkdir(paths.stateDir, { recursive: true });
     await writeFile(paths.configFile, SIGN_IN_ON);
     await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({ name: "klyro-worker-x", role: "worker", ref: "o/r#2", cwd: paths.stateDir, startedAt: "2026-12-10T10:00:00.000Z" });
+    await prepare?.(paths);
     let out = "";
     let ran = false;
     const program = buildProgram({
       env: {},
       paths,
-      clock: new FakeClock(),
-      run: async () => ({ code: 1, stdout: "", stderr: "" }),
+      clock,
+      run: async (program, args) => (/tailscale$/i.test(program) && args[0] === "whois" ? { code: 0, stdout: WHOIS, stderr: "" } : { code: 1, stdout: "", stderr: "" }),
       out: (t) => {
         out += t;
       },
@@ -405,7 +410,7 @@ describe("klyro inbox serve with identity.signIn on", () => {
       interactive: async () => 0,
       stdin: async () => "",
       untilStopped: async () => {
-        await during({ port: Number(/localhost:(\d+)/.exec(out)?.[1]), configFile: paths.configFile });
+        await during({ port: Number(/localhost:(\d+)/.exec(out)?.[1]), configFile: paths.configFile, paths, clock, output: () => out });
         ran = true;
       },
     });
@@ -434,5 +439,48 @@ describe("klyro inbox serve with identity.signIn on", () => {
       await rm(configFile);
       expect(await nowStatus(port)).toBe(401);
     });
+  });
+
+  it("gates the Tailscale listener beside it, whose passkeys sign in only with a klyro identity code", async () => {
+    // A free loopback port for the recorded route: `remote.port` takes no 0.
+    const probe = createServer();
+    await new Promise<void>((resolve) => probe.listen(0, "127.0.0.1", resolve));
+    const { port } = probe.address() as { port: number };
+    await new Promise((resolve) => probe.close(resolve));
+    const page = `https://${HOST}:8443`;
+    const route = { host: HOST, port: 8443, backend: `http://127.0.0.1:${port}`, adopted: false, addedAt: "2026-12-10T10:00:00.000Z" };
+    const call = (path: string, init: { body?: unknown; token?: string } = {}) =>
+      new Promise<{ status: number; body: Record<string, unknown> }>((resolve, reject) => {
+        const data = init.body === undefined ? undefined : JSON.stringify(init.body);
+        const headers = {
+          Host: `${HOST}:8443`, "X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "owner@example.com", "X-Klyro": "1", Origin: page, "Content-Type": "application/json",
+          ...(init.token !== undefined ? { Authorization: `Bearer ${init.token}` } : {}),
+        };
+        const req = request({ host: "127.0.0.1", port, path, method: data === undefined ? "GET" : "POST", headers }, (res) => {
+          let text = "";
+          res.on("data", (c) => (text += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: JSON.parse(text) as Record<string, unknown> }));
+        });
+        req.on("error", reject);
+        req.end(data);
+      });
+    await serving(
+      async ({ paths, clock, output }) => {
+        await vi.waitFor(async () => expect((await call("/api/v1/now")).status, output()).toBe(401), { timeout: 10_000, interval: 20 });
+        const signer = new Signer({ remoteKeys: remoteKeyStore({ paths, clock }), clock, origin: page });
+        const phone = new SoftAuthenticator(page, HOST);
+        await signer.register(phone.register(await signer.registrationOptions()) as never, { label: "phone" });
+        const signIn = async (code: string) => call("/api/v1/signin", { body: { assertion: phone.sign((await call("/api/v1/signin/options", { body: {} })).body as { challenge: string }), code } });
+        const enroll = (await enrollmentStore({ paths, clock }).issue()).code;
+        expect((await signIn(enroll)).status).toBe(403);
+        const signedIn = await signIn((await identityCodes({ paths, clock }).issue()).code);
+        expect(signedIn.status).toBe(200);
+        expect((await call("/api/v1/now", { token: signedIn.body.token as string })).status).toBe(200);
+      },
+      async (paths) => {
+        await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: true }, remote: { enabled: true, login: "owner@example.com", port } }));
+        await writeFile(join(paths.stateDir, "remote-serve.json"), JSON.stringify(route));
+      },
+    );
   });
 });

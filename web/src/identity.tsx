@@ -5,8 +5,8 @@ import { clearToken, dropToken, onAskIdentity, storedToken } from "./session";
 
 /**
  * Whether the localhost page needs a sign-in, read from `/api/identity`. App
- * decides from it what to show. The Tailscale page never asks: the route is
- * not served there.
+ * decides from it what to show. The Tailscale page never asks: it has no
+ * sign-in screen yet, and while sign-in is on it shows the server's refusal.
  */
 export interface IdentityState {
   /** The first read has ended, with an answer or without one; until then only the header shows. */
