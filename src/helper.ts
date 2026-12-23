@@ -4,7 +4,7 @@ import { withoutFrontmatter } from "./agent-frontmatter.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { type Env, resolvePaths } from "./paths.js";
-import { isInside, isReallyInside } from "./plugin/helper-guard.js";
+import { isInside, isReallyInside } from "./paths-inside.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";

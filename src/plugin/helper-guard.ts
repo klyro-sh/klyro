@@ -1,5 +1,6 @@
 import { realpath as nodeRealpath } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve, sep } from "node:path";
+import { isInside } from "../paths-inside.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { expandHome, type GuardContext, guardFile } from "./hooks.js";
 
@@ -68,18 +69,6 @@ async function realOf(path: string, realpath: Realpath): Promise<string> {
     if ((error as NodeJS.ErrnoException | null)?.code !== "ENOENT" || parent === path) throw error;
     return join(await realOf(parent, realpath), basename(path));
   }
-}
-
-/** Whether a real path is the real folder `root` or inside it. */
-export function isInside(root: string, path: string): boolean {
-  const rel = relative(root, path);
-  return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
-}
-
-/** `isInside` with both paths' links resolved first; false when either does not exist. */
-export async function isReallyInside(root: string, path: string): Promise<boolean> {
-  const [realRoot, real] = await Promise.all([root, path].map((p) => nodeRealpath(p).catch(() => undefined)));
-  return realRoot !== undefined && real !== undefined && isInside(realRoot, real);
 }
 
 /**

@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import type { Command } from "commander";
 import type { KlyroConfig } from "../config.js";
 import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
-import { isInside } from "../plugin/helper-guard.js";
+import { isInside } from "../paths-inside.js";
 import { Refusal } from "../refusal.js";
 import { roleRuntime } from "../runtimes/index.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";

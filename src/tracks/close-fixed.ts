@@ -1,7 +1,7 @@
 import type { CodeHost } from "../codehost/codehost.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus } from "../events/bus.js";
-import { isReallyInside } from "../plugin/helper-guard.js";
+import { isReallyInside } from "../paths-inside.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { SessionRegistry } from "../sessions/registry.js";
