@@ -2523,6 +2523,21 @@ describe("quality gate reviewer agents", () => {
     expect(rows[notReviewed + 1]).toContain("klyro overlaps accept <ticket> <other>");
     expect(worker).toContain("klyro check report --kind scenario");
   });
+
+  it("tell the manager what to do about a wait, with two commands the guard lets it run", async () => {
+    const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager).toContain("| `blocker-unbriefed` |");
+    expect(manager).toContain("| `held-unblocked` |");
+    const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
+    expect(holds).toContain('gets a "blocked by" dependency on that work');
+    const commands = holds.split("\n").filter((line) => line.startsWith("gh api "));
+    expect(commands).toEqual([
+      "gh api repos/<owner>/<repo>/issues/<n> --jq .id",
+      "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>",
+    ]);
+    const filled = commands.map((c) => c.replace("<owner>/<repo>", "o/r").replace(/<(?:n|m|id)>/g, "12"));
+    for (const command of filled) expect(guardBash(command, "manager"), command).toBeUndefined();
+  });
 });
 
 describe("the playbook text on findings", () => {
