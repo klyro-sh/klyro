@@ -422,7 +422,8 @@ function createdIssueNumber(repo: string, stdout: string): string | undefined {
  * Adds the issue just filed to the track. GitHub can refuse (a parent takes at
  * most 100 sub-issues), and the issue matters more than its track, so any
  * failure only warns. The warning is a command to the Actions runner, so it
- * holds nothing from gh's error or output but the issue's number.
+ * holds nothing from gh's error or output but the issue's number, and a fixed
+ * text for the step that failed.
  */
 async function addToFailureTrack(repo: string, created: string): Promise<void> {
   const number = createdIssueNumber(repo, created);
@@ -431,12 +432,14 @@ async function addToFailureTrack(repo: string, created: string): Promise<void> {
     console.log(`::warning::The issue was filed but not added to ${track}: its number could not be read. Add it to a track by hand.`);
     return;
   }
+  let failed = "its id could not be read";
   try {
     const read = await GhTasks.api(`repos/${repo}/issues/${number}`);
     const { id } = issueIdSchema.parse(JSON.parse(read.stdout));
+    failed = "the call that adds it failed, which happens when the track is full";
     await GhTasks.api(`repos/${repo}/issues/${MAIN_FAILURE_TRACK}/sub_issues`, (s) => s.method("POST").field("sub_issue_id", String(id)));
   } catch {
-    console.log(`::warning::Issue #${number} was filed but could not be added to ${track}. Add it to a track by hand.`);
+    console.log(`::warning::Issue #${number} was filed but could not be added to ${track}: ${failed}. Add it to a track by hand.`);
   }
 }
 

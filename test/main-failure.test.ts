@@ -135,10 +135,10 @@ describe("reportMainFailure", () => {
     expect(gh.added).toEqual([]);
   });
 
-  /** One issue filed and one warning that names it and the track, on one line. */
-  const expectWarnedOnce = (): void => {
+  /** One issue filed and one warning that names it, the track and the step that failed, on one line. */
+  const expectWarnedOnce = (failed: string): void => {
     expect(gh.writes.map((argv) => argv.slice(0, 2))).toEqual([["issue", "create"]]);
-    expect(printed()).toEqual(["::warning::Issue #601 was filed but could not be added to klyro-sh/klyro#576. Add it to a track by hand."]);
+    expect(printed()).toEqual([`::warning::Issue #601 was filed but could not be added to klyro-sh/klyro#576: ${failed}. Add it to a track by hand.`]);
     expect(console.log).toHaveBeenCalledTimes(1);
   };
 
@@ -147,7 +147,7 @@ describe("reportMainFailure", () => {
     gh.refused = new Error("gh: Parent has 100 sub-issues\n::error::injected");
     await report();
     expect(gh.added).toEqual([ADD]);
-    expectWarnedOnce();
+    expectWarnedOnce("the call that adds it failed, which happens when the track is full");
     expect(printed().join("")).not.toMatch(/\n|::error::/);
   });
 
@@ -163,7 +163,7 @@ describe("reportMainFailure", () => {
     gh.issue = answer;
     await report();
     expect(gh.added).toEqual([]);
-    expectWarnedOnce();
+    expectWarnedOnce("its id could not be read");
   });
 
   it.each([
