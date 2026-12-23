@@ -8,7 +8,7 @@
  * The suite covers every write of the interface and the reads that belong to
  * them: the owner, the changes that close a ticket or come from a branch, one
  * change read fresh, its files, checks, review threads and CI runs. It does not
- * cover `readReview`, `findingThreads`, `branchProtection`,
+ * cover `readReview`, `changeVerdicts`, `findingThreads`, `branchProtection`,
  * `changesClosingEach`, `defaultBranchCi`, `ciRunSource`, `ciArtifacts` and
  * `downloadCiArtifact` yet.
  *

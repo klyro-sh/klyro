@@ -41,7 +41,7 @@ Call each from the provider's own test file with a world that seeds tickets and 
 ./zuke test
 ```
 
-The code host suite covers every write of `CodeHost` and the reads that belong to them: the owner, the changes that close a ticket or come from a branch, one change, its files, checks, review threads and CI runs. It does not cover `readReview`, `findingThreads`, `branchProtection`, `changesClosingEach`, `defaultBranchCi`, `ciRunSource`, `ciArtifacts` and `downloadCiArtifact` yet. The cases of an optional method pass on a host that lacks it.
+The code host suite covers every write of `CodeHost` and the reads that belong to them: the owner, the changes that close a ticket or come from a branch, one change, its files, checks, review threads and CI runs. It does not cover `readReview`, `changeVerdicts`, `findingThreads`, `branchProtection`, `changesClosingEach`, `defaultBranchCi`, `ciRunSource`, `ciArtifacts` and `downloadCiArtifact` yet. The cases of an optional method pass on a host that lacks it.
 
 A code host's world must be able to lose the answer to the next write, which still takes effect, and to refuse the next write with a reason. A write that `CodeHost` says is sent once must then stand exactly once and fail with a `ChangeWriteUnconfirmedError`, or change nothing and fail with another error.
 
