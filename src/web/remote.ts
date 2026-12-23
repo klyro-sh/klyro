@@ -13,7 +13,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import type { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, passkeyOptionsBody, registerBody, settingsBody, signChallengeBody, updateRunBody } from "./schemas.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, withdraw } from "./server.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, LOCAL_PAGE_CSP, listen, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, surviveReset, withdraw } from "./server.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl } from "./actions.js";
@@ -141,6 +141,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   const terminals = new Set<Duplex>();
   let closed = false;
   const upgrade = async (req: IncomingMessage, socket: Duplex, head: Buffer): Promise<void> => {
+    surviveReset(socket);
     // Kept from the start, so an upgrade still waiting on whois when the listener closes is ended too.
     terminals.add(socket);
     socket.once("close", () => terminals.delete(socket));

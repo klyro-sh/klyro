@@ -832,8 +832,16 @@ export function redirect(res: ServerResponse, location: string): void {
 
 const STATUS_TEXT: Readonly<Record<number, string>> = { 403: "Forbidden", 404: "Not Found", 421: "Misdirected Request", 503: "Service Unavailable" };
 
+function ignoreError(): void {}
+
+/** Keeps a connection reset from ending the process while an upgrade waits, until the WebSocket takes the socket over. Called again, it still leaves one listener. */
+export function surviveReset(socket: Duplex): void {
+  socket.off("error", ignoreError).on("error", ignoreError);
+}
+
 /** Answers an upgrade request with a plain HTTP error and closes the connection. */
 export function refuseUpgrade(socket: Duplex, status: 403 | 404 | 421 | 503, error: string): void {
+  surviveReset(socket);
   const body = JSON.stringify({ error });
   socket.end(
     `HTTP/1.1 ${status} ${STATUS_TEXT[status] ?? ""}\r\nConnection: close\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`,

@@ -1,5 +1,7 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
 import { mkdir, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request } from "node:http";
+import type { Socket } from "node:net";
 import { PassThrough } from "node:stream";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -20,7 +22,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { screenSchema } from "../src/web/schemas-terminal.js";
-import { LOCAL_PAGE_CSP, type RunningInboxServer, SECURITY_HEADERS, startInboxServer } from "../src/web/server.js";
+import { LOCAL_PAGE_CSP, refuseUpgrade, type RunningInboxServer, SECURITY_HEADERS, startInboxServer } from "../src/web/server.js";
 import { HELLO_TIMEOUT_MS, MAX_INPUT_BYTES, MAX_TERMINALS, SessionTerminals, type SessionTerminalsDeps } from "../src/web/terminal.js";
 import { WebViews } from "../src/web/views.js";
 import type { Peer } from "../src/remote/tailscale.js";
@@ -574,6 +576,63 @@ function upgradeRequest(): IncomingMessage {
   } as unknown as IncomingMessage;
 }
 
+const RESET = Object.assign(new Error("read ECONNRESET"), { code: "ECONNRESET" });
+
+/** The server's own socket of the next connection to `port`. */
+function nextServerSocket(port: number): Promise<Socket> {
+  return new Promise((resolve) => {
+    const onSocket = (message: unknown) => {
+      const { socket } = message as { socket: Socket };
+      if (socket.localPort !== port) return;
+      unsubscribe("net.server.socket", onSocket);
+      resolve(socket);
+    };
+    subscribe("net.server.socket", onSocket);
+  });
+}
+
+/** Ends a server's socket with an error, and waits until it is closed. */
+async function failSocket(socket: Socket): Promise<void> {
+  const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+  socket.destroy(RESET);
+  await closed;
+}
+
+describe("a refused upgrade", () => {
+  const upgradeWith = (change: { address?: string; headers?: Record<string, string> }) => async (socket: PassThrough) => {
+    const { terminal } = await setup();
+    const req = upgradeRequest();
+    const changed = { ...req, socket: { remoteAddress: change.address ?? "127.0.0.1" }, headers: { ...req.headers, ...change.headers } } as unknown as IncomingMessage;
+    return () => void terminal.upgrade(changed, socket, Buffer.alloc(0), 6767);
+  };
+
+  it.each<[string, (socket: PassThrough) => Promise<() => void>]>([
+    ["another address", upgradeWith({ address: "192.168.1.5" })],
+    ["another Host", upgradeWith({ headers: { host: "evil.example:6767" } })],
+    ["another Origin", upgradeWith({ headers: { origin: "http://evil.example" } })],
+    ["refuseUpgrade itself", async (socket) => () => refuseUpgrade(socket, 404, "not found")],
+  ])("handles a connection error right after the refusal: %s", async (_what, prepare) => {
+    const socket = new PassThrough();
+    const refuse = await prepare(socket);
+    refuse();
+    expect(socket.writableEnded).toBe(true);
+    expect(socket.listenerCount("error")).toBe(1);
+    expect(() => socket.emit("error", RESET)).not.toThrow();
+  });
+
+  it("does nothing to a socket that is already destroyed", async () => {
+    const socket = new PassThrough();
+    const errors: unknown[] = [];
+    socket.on("error", (error) => errors.push(error));
+    const closed = new Promise<void>((resolve) => socket.once("close", () => resolve()));
+    socket.destroy();
+    await closed;
+    expect(() => refuseUpgrade(socket, 403, "refused")).not.toThrow();
+    await settle();
+    expect(errors).toEqual([]);
+  });
+});
+
 describe("gated web terminal", () => {
   /** A localhost page with sign-in on, where only TOKEN is signed in unless `authorize` says otherwise. */
   async function gated(options: SetupOptions = {}) {
@@ -901,7 +960,7 @@ describe("session screen route", () => {
 
 describe("web terminal over Tailscale", () => {
   const HOST = "mac.tail1234.ts.net";
-  async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer>; terminal?: SetupOptions } = {}) {
+  async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer>; log?: (line: string) => void; terminal?: SetupOptions } = {}) {
     const s = await setup(options.terminal);
     // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
     let localServer: RunningInboxServer | undefined;
@@ -930,6 +989,7 @@ describe("web terminal over Tailscale", () => {
       whois: async () => (options.whois !== undefined ? options.whois() : (options.peer ?? { login: "owner@example.com", tagged: false })),
       isTailnet: () => true,
       uiDir: s.uiDir,
+      ...(options.log !== undefined ? { log: options.log } : {}),
       ...(localServer !== undefined ? { full: localServer.fullRemote } : {}),
     });
     remoteServers.push(server);
@@ -1045,6 +1105,67 @@ describe("web terminal over Tailscale", () => {
     release();
     expect(await opening).toBe("refused");
     expect(tmux.spawned).toHaveLength(0);
+  });
+
+  it.each([
+    ["the owner's login", "owner@example.com"],
+    ["another login", "someone@else.com"],
+  ])("with remote.full, keeps serving when a connection fails during the identity check, which then answers with %s", async (_what, login) => {
+    let checks = 0;
+    let asked: () => void = () => {};
+    let answer: (peer: Peer) => void = () => {};
+    const wasAsked = new Promise<void>((resolve) => (asked = resolve));
+    const answered = new Promise<Peer>((resolve) => (answer = resolve));
+    const lines: string[] = [];
+    const log = (line: string) => lines.push(line);
+    const { server, headers, get } = await remote({
+      full: true,
+      log,
+      terminal: { log },
+      whois: async () => {
+        if (checks++ > 0) return { login: "owner@example.com", tagged: false };
+        asked();
+        return answered;
+      },
+    });
+    const dial = () => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, Origin: `https://${HOST}:8443` });
+    const accepted = nextServerSocket(server.port);
+    const ended = dial().then(
+      () => "opened",
+      () => "ended",
+    );
+    const socket = await accepted;
+    await wasAsked;
+    await failSocket(socket);
+    expect(await ended).toBe("ended");
+    answer({ login, tagged: false });
+    expect((await get("/api/v1/now")).status).toBe(200);
+    // The connection that ended holds no place.
+    const opened: Opened[] = [];
+    for (let i = 0; i < MAX_TERMINALS; i++) opened.push(await dial());
+    expect(opened).toHaveLength(MAX_TERMINALS);
+    expect(lines).toEqual([]);
+    for (const t of opened) t.ws.close();
+  });
+
+  it("with remote.full, an error on an open terminal's connection closes it and its tmux client, and a new one opens", async () => {
+    const { server, headers, tmux } = await remote({ full: true });
+    const dial = () => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...headers, Origin: `https://${HOST}:8443` });
+    const accepted = nextServerSocket(server.port);
+    const t = await dial();
+    t.ws.send(JSON.stringify({ cols: 80, rows: 24 }));
+    await t.next(1);
+    await failSocket(await accepted);
+    expect(await t.closed).toBe(1006);
+    while (tmux.ended === 0) await tick();
+    // The first client's exit comes one turn after its end.
+    await tick();
+    const again = await dial();
+    again.ws.send(JSON.stringify({ cols: 80, rows: 24 }));
+    await again.next(1);
+    expect(again.messages[0]?.text).toContain("old 2");
+    expect(tmux.spawned).toHaveLength(2);
+    again.ws.close();
   });
 
   it("with remote.full, serves the whole app, and the Sessions page with the terminal's policy", async () => {
