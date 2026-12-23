@@ -34,6 +34,8 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
+import { eventBus } from "./context.js";
+import { DECIDED_WITHOUT_ASKING } from "./gates.js";
 import { ClerkStateStore, escalationsOf, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
 import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
@@ -620,17 +622,30 @@ async function checkRestore(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
   return { status: "warn", detail: `the last restore (${at}) left ${n} failure${n === 1 ? "" : "s"}: ${items.join("; ")}${more}` };
 }
 
+/** How far back the gates check counts the decisions managers made without asking. */
+const DECIDED_WINDOW_MS = 7 * 24 * 60 * 60 * 1000;
+
 /**
- * Every gate looser than its default, and each skipped-gate record whose
- * comment still waits (SPEC "Gates"). Always ok: the owner chose it, so it is
- * named without a warning. `config` is undefined when it cannot be read.
+ * Every gate looser than its default, how many decisions managers made without
+ * asking lately, and each skipped-gate record whose comment still waits
+ * (SPEC "Gates"). Always ok: the owner chose it, so it is named without a
+ * warning. `config` is undefined when it cannot be read.
  */
 async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
   const onOff = (name: GateName, value: boolean) => `${name} is ${value ? "on" : "off"}`;
   const gates = config?.gates;
   const looser = gates === undefined ? [] : GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${onOff(name, gates[name])}`);
   if (gates !== undefined) looser.push(...GLOBAL_GATE_NAMES.filter((name) => gateLooser(name, gates[name])).map((name) => `gates.${name} is ${gates[name]}`));
+  const bus = eventBus(deps);
+  const since = (deps.now ?? Date.now()) - DECIDED_WINDOW_MS;
+  let decided = 0;
+  const unread: string[] = [];
   for (const entry of await trackRegistry(deps.paths).list()) {
+    try {
+      decided += (await bus.read(entry.ref)).filter((e) => e.type === "gate-skipped" && e.detail.includes(DECIDED_WITHOUT_ASKING) && Date.parse(e.at) >= since).length;
+    } catch {
+      unread.push(`${formatTicketRef(entry.ref)}: event log not readable, uses not counted`);
+    }
     // A gate the track only inherits is already named as gates.<name>.
     const own = looserGates(entry).filter((gate) => gate.from === "track");
     looser.push(...own.map(({ name }) => `${formatTicketRef(entry.ref)}: ${onOff(name, entry.switches[name])}`));
@@ -640,9 +655,10 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
     .filter(([, record]) => record.confirmed)
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([, record]) => `${safeText(record.pr)}: gate record comment not posted yet`);
-  if (gates === undefined) return { status: "ok", detail: ["global gates not checked: the config cannot be read", ...looser, ...records].join("; ") };
-  if (looser.length === 0) return { status: "ok", detail: ["every gate at its default", ...records].join("; ") };
-  return { status: "ok", detail: `looser than the default: ${[...looser, ...records].join("; ")}` };
+  const uses = [...(decided > 0 ? [`${decided} ${DECIDED_WITHOUT_ASKING} in the last 7 days (klyro events)`] : []), ...unread];
+  if (gates === undefined) return { status: "ok", detail: ["global gates not checked: the config cannot be read", ...looser, ...uses, ...records].join("; ") };
+  if (looser.length === 0) return { status: "ok", detail: ["every gate at its default", ...uses, ...records].join("; ") };
+  return { status: "ok", detail: `looser than the default: ${[...looser, ...uses, ...records].join("; ")}` };
 }
 
 /** The most stalled sessions the `stalls` check names. */

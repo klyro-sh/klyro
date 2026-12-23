@@ -103,7 +103,7 @@ async function world(options: { home?: string } = {}) {
     store,
     passkeys,
     registry: tracks,
-    events: { append: async () => [] as never },
+    events: { append: async () => [] as never, read: async () => [] },
     blindPick: async () => ({ state: "failed", error: "not in tests" }),
     url: "http://localhost:6767/inbox",
     now: () => clock.now(),

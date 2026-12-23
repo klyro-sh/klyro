@@ -288,6 +288,40 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/pipeline/acceptance.ts",
     related: ["gates.autoMerge", "gates.requireSignature"],
   },
+  "gates.messagePeople": {
+    title: "Message people without asking",
+    what: "What happens when a track's manager wants to message someone other than you and Klyro's sessions. With decide, the manager decides it and goes ahead without asking you. Each use is recorded as a gate-skipped event, and klyro doctor counts them. Workers and the triage still ask. It holds for every track; no track switch overrides it.",
+    when: "Set it to decide when you trust your managers to write to other people in your name.",
+    default: "ask: you answer each one in the inbox.",
+    options: [
+      { value: "ask", text: "Each message to other people waits for your answer in the inbox." },
+      { value: "decide", text: "A manager goes ahead with the option it recommends, and Klyro records it." },
+    ],
+    risk: "high",
+    confirm: {
+      text: "With decide, a manager goes ahead and messages people other than you without asking you and without your passkey. Klyro records the decision, but does not check what the manager then does. Change it?",
+    },
+    takesEffect: "now",
+    source: "src/decisions/inbox.ts",
+    related: ["gates.breakingChanges", "gates.requireSignature"],
+  },
+  "gates.breakingChanges": {
+    title: "Break existing users without asking",
+    what: "What happens when a track's manager wants to change a public contract in a way that breaks existing users. With decide, the manager decides it and goes ahead without asking you. Each use is recorded as a gate-skipped event, and klyro doctor counts them. Workers and the triage still ask. It holds for every track; no track switch overrides it.",
+    when: "Set it to decide when nobody depends on your public contracts yet.",
+    default: "ask: you answer each one in the inbox.",
+    options: [
+      { value: "ask", text: "Each breaking change waits for your answer in the inbox." },
+      { value: "decide", text: "A manager goes ahead with the option it recommends, and Klyro records it." },
+    ],
+    risk: "high",
+    confirm: {
+      text: "With decide, a manager goes ahead with changes that break existing users without asking you and without your passkey. Klyro records the decision, but does not check what the manager then does. Change it?",
+    },
+    takesEffect: "now",
+    source: "src/decisions/inbox.ts",
+    related: ["gates.messagePeople", "gates.requireSignature"],
+  },
 
   // ---- Sessions ----
   defaultRuntime: {

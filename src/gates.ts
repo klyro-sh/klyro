@@ -1,3 +1,5 @@
+import { ASK_FIRST_GATES, type DecidableAskFirst } from "./config.js";
+import { cut, safeText } from "./text.js";
 import type { GateSource } from "./tracks/registry.js";
 
 /**
@@ -55,3 +57,21 @@ export function resultRecordLine(resultId: number): string {
 export function resultRecordDetail(t: string, resultId: number): string {
   return `${t}: result ${resultId} accepted ${ACCEPT_RESULTS}`;
 }
+
+/** What the detail of every decision a manager made without asking says; `klyro doctor` counts the events that hold it. */
+export const DECIDED_WITHOUT_ASKING = "decided without asking";
+
+/** The `gate-skipped` event's detail for an "ask me first" item a manager decided itself. `key` ends it, so the same decision is recorded once. */
+export function decidedDetail(input: { session: string; askFirst: DecidableAskFirst; question: string; recommended: string; key: string }): string {
+  const { session, askFirst, question, recommended, key } = input;
+  const quoted = (text: string) => safeText(JSON.stringify(text));
+  return `${quoted(session)} ${DECIDED_WITHOUT_ASKING} before "${askFirst}": \`gates.${ASK_FIRST_GATES[askFirst]}\` is decide. Question: ${quoted(cut(question, 300))}. Going ahead with "${recommended}". [${key}]`;
+}
+
+/** What `klyro decision post` answers a manager that decides an item itself. */
+export function notAskedLine(askFirst: DecidableAskFirst, recommended: string): string {
+  return `Not asked: \`gates.${ASK_FIRST_GATES[askFirst]}\` is decide, so you decide this. Go ahead with your recommended option "${recommended}". Klyro recorded it as a gate-skipped event for the track's manager. There is no decision id: do not run \`klyro decision wait\` or \`klyro decision verify\` for it; this output is your go-ahead.`;
+}
+
+/** What `klyro decision post` says on stderr when that record could not be written. */
+export const RECORD_FAILED_LINE = "Klyro could not record a decision made without asking, so it asks the owner instead.";

@@ -24,6 +24,8 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["ticket approve-merge o/r#1", APPROVE_MERGE_OWNER_ONLY],
   ["config set gates.autoMerge true", GATE_OWNER_ONLY],
   ["config set gates.acceptResults auto", GATE_OWNER_ONLY],
+  ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
+  ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
 ];
 
 /**
@@ -124,6 +126,8 @@ describe("the owner's commands", () => {
 
     await klyro({}, "config", "set", "gates.autoMerge", "true");
     expect((await json(files.config)).gates).toEqual({ autoMerge: true });
+    await klyro({}, "config", "set", "gates.messagePeople", "decide");
+    expect((await json(files.config)).gates).toEqual({ autoMerge: true, messagePeople: "decide" });
     await klyro({}, "config", "set", "gates", '{"requireSignature":false}');
     expect((await json(files.config)).gates).toEqual({ requireSignature: false });
 

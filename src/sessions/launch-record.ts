@@ -66,6 +66,8 @@ export interface LaunchCurrent {
   /** The `--append-system-prompt` value `launch` would pass now, or null. */
   readonly appendSystemPrompt: string | null;
   readonly stateDir: string;
+  /** The config folder `launch` would pass a manager now, or null when it would pass neither folder. */
+  readonly configDir: string | null;
 }
 
 export type LaunchCheck = { readonly ok: true } | { readonly ok: false; readonly reason: string };
@@ -129,7 +131,8 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   if (registryRecord.plugin !== (generated ? plugin : undefined)) return mismatch;
   // 9. Its settings file.
   if (parsed.settingsFile !== settingsFile(current.stateDir, name)) return mismatch;
-  // 10. Exactly the variables launch sets.
+  // 10. Exactly the variables launch sets. A manager's two folder variables come together; a record written before Klyro set them has neither.
+  const folders = role === "manager" && (Object.hasOwn(record.env, "KLYRO_CONFIG_DIR") || Object.hasOwn(record.env, "KLYRO_STATE_DIR"));
   const env: Record<string, string> = {
     KLYRO_SESSION: registryRecord.name,
     KLYRO_ROLE: role,
@@ -138,6 +141,7 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
     ...(registryRecord.track !== undefined ? { KLYRO_TRACK: registryRecord.track } : {}),
     ...(role === "worker" ? { COMPOSE_PROJECT_NAME: registryRecord.name } : {}),
     ...(current.node !== null ? { KLYRO_NODE: current.node } : {}),
+    ...(folders && current.configDir !== null ? { KLYRO_CONFIG_DIR: current.configDir, KLYRO_STATE_DIR: current.stateDir } : {}),
   };
   const keys = Object.keys(record.env);
   if (keys.length !== Object.keys(env).length || keys.some((key) => !Object.hasOwn(env, key) || env[key] !== record.env[key])) return mismatch;

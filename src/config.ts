@@ -130,6 +130,18 @@ export const configSchema = z.strictObject({
        * looser. It has no track switch.
        */
       acceptResults: z.enum(["ask", "auto"]).default("ask"),
+      /**
+       * `decide`: a track's manager decides whether to message someone other
+       * than the owner and Klyro's sessions without asking the owner; looser.
+       * Each use is recorded, and workers and triage still ask. It has no track switch.
+       */
+      messagePeople: z.enum(["ask", "decide"]).default("ask"),
+      /**
+       * `decide`: a track's manager decides whether to change a public contract
+       * in a way that breaks existing users without asking the owner; looser.
+       * Each use is recorded, and workers and triage still ask. It has no track switch.
+       */
+      breakingChanges: z.enum(["ask", "decide"]).default("ask"),
     })
     .prefault({}),
   sessions: z
@@ -398,8 +410,12 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "messagePeople", "breakingChanges"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
+
+/** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
+export const ASK_FIRST_GATES = { "message-people": "messagePeople", "breaking-changes": "breakingChanges" } as const;
+export type DecidableAskFirst = keyof typeof ASK_FIRST_GATES;
 
 const DEFAULT_GATES: Readonly<KlyroConfig["gates"]> = configSchema.shape.gates.parse(undefined);
 

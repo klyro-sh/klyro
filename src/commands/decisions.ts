@@ -7,7 +7,13 @@ import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
-import type { DecisionView } from "../decisions/inbox.js";
+import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
+import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
+import { notAskedLine, RECORD_FAILED_LINE } from "../gates.js";
+import { parseTicketRef, sameTicket } from "../refs.js";
+import { SAFE_NAME } from "../sessions/activity.js";
+import { launchRecordSchema } from "../sessions/launch-record.js";
+import { launchRecordFile } from "../sessions/service.js";
 import { isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions } from "../web/actions.js";
@@ -20,6 +26,39 @@ import { DECISION_ANSWER_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
+  /** Writes to standard error. */
+  readonly err: (text: string) => void;
+}
+
+/**
+ * Whether this process may decide `input` itself, once a gate covers it:
+ * it is the manager Klyro started for the decision's own registered track, on
+ * the config and state folders Klyro started it with, and nothing was ever
+ * posted under the decision's id. Any doubt means no, and the owner is asked;
+ * it never throws.
+ */
+export async function decidePathAllowed(deps: Pick<ContextDeps, "env" | "paths">, store: Pick<DecisionStore, "get">, input: unknown): Promise<boolean> {
+  try {
+    const { KLYRO_ROLE: role, KLYRO_SESSION: session, KLYRO_REF: ref } = deps.env;
+    const { id, track, session: poster } = input as Record<string, unknown>;
+    if (role !== "manager" || session === undefined || !SAFE_NAME.test(session) || poster !== session) return false;
+    if (typeof id !== "string" || typeof track !== "string" || ref === undefined) return false;
+
+    const { configDir, stateDir } = deps.paths;
+    const launched = launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, session), "utf8"))).env;
+    const own = { KLYRO_SESSION: session, KLYRO_ROLE: role, KLYRO_CONFIG_DIR: configDir, KLYRO_STATE_DIR: stateDir };
+    if (Object.entries(own).some(([name, value]) => launched[name] !== value)) return false;
+
+    const posted = parseTicketRef(track);
+    if (!sameTicket(posted, parseTicketRef(ref))) return false;
+    if (!(await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, posted))) return false;
+    return await store.get(id).then(
+      () => false,
+      (error: unknown) => error instanceof DecisionNotFoundError,
+    );
+  } catch {
+    return false;
+  }
 }
 
 /** `klyro decision …`, `klyro inbox …` and `klyro passkey …`. */
@@ -31,7 +70,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
 
   decision
     .command("post")
-    .description("Post a decision from a JSON file (see the klyro:decision-brief skill); prints its id")
+    .description("Post a decision from a JSON file (see the klyro:decision-brief skill); prints its id, or `Not asked:` when a gate the owner set lets the track's manager decide it")
     .requiredOption("--file <path>", "the decision as JSON; - reads standard input")
     .action(async (options: { file: string }) => {
       const text = options.file === "-" ? await io.stdin() : await readFile(options.file, "utf8");
@@ -42,6 +81,16 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
         throw new Error(`the decision is not JSON: ${(error as Error).message}`);
       }
       const { inbox: box, config } = await createInbox(deps);
+      const askFirst = decidesWithoutAsking(input, config.gates);
+      if (askFirst !== undefined && (await decidePathAllowed(deps, box.store, input))) {
+        try {
+          const { recommended } = await box.recordDecided(input, askFirst, deps.env.KLYRO_SESSION ?? "");
+          return print(notAskedLine(askFirst, recommended));
+        } catch (error) {
+          if (!(error instanceof RecordFailedError)) throw error;
+          io.err(`${RECORD_FAILED_LINE}\n`);
+        }
+      }
       const { decision: posted, created } = await box.post(input);
       print(posted.posted.id);
       print(created ? `Posted. The owner answers at http://localhost:${config.inbox.port}/inbox` : "Already posted with this content; nothing changed.");

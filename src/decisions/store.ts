@@ -1,5 +1,6 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
+import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { type ChangeWaiter, watchForChange } from "../events/bus.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
@@ -69,18 +70,13 @@ export class DecisionStore {
    * was withdrawn is continued as `<id>-2`, `<id>-3`, and so on.
    */
   async post(input: unknown, options: { fresh?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
-    const parsed = postSchema.safeParse(input);
-    if (!parsed.success) {
-      throw new DecisionError(
-        `the decision is not complete:\n${parsed.error.issues.map((i) => `- ${i.path.length > 0 ? `${i.path.join(".")}: ` : ""}${i.message}`).join("\n")}`,
-      );
-    }
+    const checked = checkedPost(input);
     const now = new Date(this.deps.clock.now());
-    const base = parsed.data.id ?? defaultId(parsed.data.question, now);
+    const base = checked.id ?? defaultId(checked.question, now);
     return this.locked(async () => {
       for (let n = 1; n < 1000; n++) {
         const id = n === 1 ? base : `${base}-${n}`;
-        const posted: PostedDecision = { ...normalise(parsed.data), id };
+        const posted: PostedDecision = { ...normalise(checked), id };
         const existing = await this.read(id);
         if (existing === undefined) {
           const decision: Decision = {
@@ -99,7 +95,7 @@ export class DecisionStore {
         if (existing.status === "withdrawn" || options.fresh === true) continue;
         if (existing.digest === digestOf(posted)) return { decision: existing, created: false };
         // Without an id of its own, a decision posted in the same minute with the same start just takes the next number.
-        if (parsed.data.id === undefined) continue;
+        if (checked.id === undefined) continue;
         throw new DecisionError(`${id} is already posted with other content; withdraw it first or use another id`);
       }
       throw new DecisionError(`too many decisions under ${base}`);
@@ -295,8 +291,17 @@ function answerProblem(decision: Decision, input: { chosen: string; digest?: str
   if (!decision.posted.options.some((o) => o.id === input.chosen)) throw new DecisionError(`${id} has no option "${input.chosen}"`);
 }
 
+/** `input` as a decision to post; throws a `DecisionError` that names every problem. */
+export function checkedPost(input: unknown): z.infer<typeof postSchema> {
+  const parsed = postSchema.safeParse(input);
+  if (parsed.success) return parsed.data;
+  throw new DecisionError(
+    `the decision is not complete:\n${parsed.error.issues.map((i) => `- ${i.path.length > 0 ? `${i.path.join(".")}: ` : ""}${i.message}`).join("\n")}`,
+  );
+}
+
 /** Issue refs as `owner/repo#n` in lower case, so the same issue always hashes the same. */
-function normalise(input: ReturnType<typeof postSchema.parse>): Omit<PostedDecision, "id"> {
+export function normalise(input: ReturnType<typeof postSchema.parse>): Omit<PostedDecision, "id"> {
   const ticket = (text: string) => ticketIdentity(parseTicketRef(text));
   const { id: _id, ...rest } = input;
   return {

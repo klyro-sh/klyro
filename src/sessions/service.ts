@@ -691,6 +691,7 @@ export class SessionService {
       ...(small !== undefined ? { small } : {}),
       appendSystemPrompt: additions !== "" ? additionsBlock(role, additions) : null,
       stateDir,
+      configDir: deps.roles?.configDir ?? null,
     };
   }
 
@@ -901,6 +902,8 @@ export class SessionService {
       // A worker's `docker compose` runs as a project named for it, so the janitor can find what it made.
       ...(input.role === "worker" ? { COMPOSE_PROJECT_NAME: input.name } : {}),
       ...(this.deps.node !== undefined ? { KLYRO_NODE: this.deps.node } : {}),
+      // A manager may decide without asking only on the folders it was started with (src/commands/decisions.ts).
+      ...(input.role === "manager" && this.deps.roles !== undefined ? { KLYRO_CONFIG_DIR: this.deps.roles.configDir, KLYRO_STATE_DIR: this.deps.stateDir } : {}),
     };
     const record: SessionRecord = {
       name: input.name,

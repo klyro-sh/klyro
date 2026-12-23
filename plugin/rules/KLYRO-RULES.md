@@ -26,7 +26,7 @@ A question for the owner goes to the decision inbox, never into chat, so no sess
 
 - Load the `klyro:decision-brief` skill, write the decision as JSON and post it with `klyro decision post --file <file>`.
 - Wait for the answer in the background (`klyro decision wait <id>`) and keep working on what does not depend on it; the track's manager also gets a `decision-answered` event.
-- Act only on an answer `klyro decision verify <id>` accepts, then record it with `klyro decision acted <id> <option>`. An answer to an "ask first" question counts only when the owner signed it with their passkey.
+- Act only on `Not asked:` from `klyro decision post` or an answer `klyro decision verify <id>` accepts; record it with `klyro decision acted <id> <option>`. "Ask first" answers need the owner's passkey signature.
 - Never answer a decision yourself, and never touch the owner's passkey.
 
 ## When the owner is away

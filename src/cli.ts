@@ -52,6 +52,8 @@ function packageVersion(): string {
 
 export interface ProgramDeps extends ContextDeps {
   readonly out: (text: string) => void;
+  /** Writes to standard error; defaults to the process's. */
+  readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -290,6 +292,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerDecisionCommands(program, deps, {
     out: deps.out,
+    err: deps.err ?? ((text) => process.stderr.write(text)),
     fail: deps.fail,
     stdin: deps.stdin ?? readStdin,
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),

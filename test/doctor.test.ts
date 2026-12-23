@@ -17,6 +17,8 @@ import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempPaths } from "./helpers.js";
 import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { appendBudget } from "../src/github/budget.js";
+import { EventBus } from "../src/events/bus.js";
+import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -84,6 +86,49 @@ describe("runDoctor", () => {
       expect(await gates({ records: { "o/r#5": record({ confirmed: false }) } })).toEqual(ok("every gate at its default"));
       expect(await gates({ config: '{"gates":{"autoMerge":true,"requireSignature":false}}' })).toEqual(ok("looser than the default: gates.autoMerge is on; gates.requireSignature is off"));
       expect(await gates({ config: '{"gates":{"acceptResults":"auto"}}' })).toEqual(ok("looser than the default: gates.acceptResults is auto"));
+    });
+
+    describe("decisions made without asking", () => {
+      const NOW = Date.UTC(2026, 11, 20, 12);
+      const DAY = 24 * 60 * 60 * 1000;
+      const TRACKS = JSON.stringify({ version: 1, tracks: ["o/r#1", "o/r#3"].map((ref) => ({ ref, addedAt: "2026-12-01T00:00:00.000Z", switches: {} })) });
+      const TWO_GATES = '{"gates":{"acceptResults":"auto","messagePeople":"decide","breakingChanges":"decide"}}';
+      const LOOSER = "looser than the default: gates.acceptResults is auto; gates.messagePeople is decide; gates.breakingChanges is decide";
+
+      /** The check at NOW, with a decided event on each track of `ages` that many days before it. */
+      async function decided(files: { config?: string; ages?: ReadonlyArray<readonly [string, number]>; unreadable?: string; records?: Record<string, unknown> }) {
+        const d = { ...(await deps()), now: NOW };
+        await mkdir(d.paths.configDir, { recursive: true });
+        await mkdir(join(d.paths.stateDir, "events"), { recursive: true });
+        if (files.config !== undefined) await writeFile(d.paths.configFile, files.config);
+        await writeFile(join(d.paths.configDir, "tracks.json"), TRACKS);
+        for (const [track, days] of files.ages ?? []) {
+          const detail = decidedDetail({ session: "m1", askFirst: "message-people", question: "Tell them?", recommended: "yes", key: "k" });
+          // An answer taken unsigned is a skipped gate too, but nobody decided it without asking.
+          const other = unsignedAnswerDetail("d1", "gates");
+          await new EventBus({ dir: join(d.paths.stateDir, "events"), clock: new FakeClock(NOW - days * DAY) }).append(parseTicketRef(track), [{ type: "gate-skipped", detail }, { type: "gate-skipped", detail: other }]);
+        }
+        if (files.unreadable !== undefined) await mkdir(join(d.paths.stateDir, "events", files.unreadable));
+        if (files.records !== undefined) await new ClerkStateStore(join(d.paths.stateDir, "clerk.json")).write({ ...emptyState(), gateRecords: files.records as NonNullable<ClerkState["gateRecords"]> }, 0);
+        return (await runDoctor(d)).find((r) => r.name === "gates");
+      }
+      const uses = (n: number) => `${n} decided without asking in the last 7 days (klyro events)`;
+
+      it("names the gates alone while there are none", async () => {
+        expect(await decided({ config: TWO_GATES })).toEqual(ok(LOOSER));
+      });
+
+      it("counts the last 7 days over the registered tracks, after the gates and before the records that wait", async () => {
+        expect(await decided({ config: TWO_GATES, ages: [["o/r#1", 8], ["o/r#1", 6], ["o/r#3", 1], ["o/r#9", 1]] })).toEqual(ok(`${LOOSER}; ${uses(2)}`));
+        expect(await decided({ ages: [["o/r#1", 1]] })).toEqual(ok(`every gate at its default; ${uses(1)}`));
+        expect(await decided({ ages: [["o/r#1", 1]], records: { "o/r#5": record() } })).toEqual(ok(`every gate at its default; ${uses(1)}; ${PENDING}`));
+        expect(await decided({ config: "not json", ages: [["o/r#1", 1]] })).toEqual(ok(`global gates not checked: the config cannot be read; ${uses(1)}`));
+      });
+
+      it("names a track whose event log cannot be read", async () => {
+        const unread = "o/r#3: event log not readable, uses not counted";
+        expect(await decided({ unreadable: "o__r__3.jsonl", ages: [["o/r#1", 1]], records: { "o/r#5": record() } })).toEqual(ok(`every gate at its default; ${uses(1)}; ${unread}; ${PENDING}`));
+      });
     });
 
     it("still names a track's own gate when the config cannot be read", async () => {

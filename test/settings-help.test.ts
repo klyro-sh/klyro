@@ -246,4 +246,13 @@ describe("settings help catalogue", () => {
       text: "With auto, Klyro closes a ships: none ticket when its result marks every acceptance item PASS, without asking you. The result is posted under your login (a worker's report posts there too), and Klyro does not read it against the brief. Change it?",
     });
   });
+
+  it.each([
+    ["gates.messagePeople", "gates.breakingChanges"],
+    ["gates.breakingChanges", "gates.messagePeople"],
+  ])("says what %s gives up before it is changed", (key, other) => {
+    expect(SETTINGS_HELP[key]).toMatchObject({ risk: "high", takesEffect: "now", related: [other, "gates.requireSignature"] });
+    const text = SETTINGS_HELP[key]?.confirm?.text ?? "";
+    for (const part of ["a manager goes ahead", "without asking you and without your passkey", "Klyro records the decision, but does not check what the manager then does"]) expect(text).toContain(part);
+  });
 });

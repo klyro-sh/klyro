@@ -385,6 +385,7 @@ describe("brief lines", () => {
       expect(text).toContain("klyro worker report");
     }
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
+    expect(manager.split("\n").find((line) => line.startsWith("| `gate-skipped` |"))).toContain("`message-people` or `breaking-changes`");
     for (const type of ["result-needs-acceptance", "result-accepted", "result-blocked"]) {
       expect(manager.split("\n").some((line) => line.startsWith("|") && line.includes(`\`${type}\``))).toBe(true);
     }
@@ -403,6 +404,17 @@ describe("brief lines", () => {
     expect(await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8")).toContain("RESULT REPORTED:");
     const commands = await readFile(join(pluginDir(), "skills", "klyro", "SKILL.md"), "utf8");
     expect(commands.split("\n").some((line) => line.startsWith("|") && line.includes("klyro worker report"))).toBe(true);
+  });
+
+  it("says that a manager's decision may be recorded instead of asked, and which items always ask", async () => {
+    const skill = await readFile(join(pluginDir(), "skills", "decision-brief", "SKILL.md"), "utf8");
+    const line = skill.split("\n").find((l) => l.startsWith("- `askFirst`")) ?? "";
+    for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "`Not asked:`", "`production`, `delete-data` and `loosen-access` always ask"]) expect(line).toContain(text);
+    const rules = await readFile(join(pluginDir(), "rules", "KLYRO-RULES.md"), "utf8");
+    expect(rules.split("\n").find((l) => l.startsWith("- Act only on"))).toContain("`Not asked:` from `klyro decision post`");
+    const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
+    const gates = spec.slice(spec.indexOf("### Gates"), spec.indexOf("## Components"));
+    for (const text of ["`gates.messagePeople`", "`gates.breakingChanges`", "a worker and a triage session still ask"]) expect(gates).toContain(text);
   });
 
   it("has the manager send a recorded unsigned-commit answer to each new worker when it is claimed", async () => {

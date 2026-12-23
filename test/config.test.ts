@@ -2,6 +2,7 @@ import { chmod, mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import { describe, expect, it } from "vitest";
 import {
+  ASK_FIRST_GATES,
   ConfigError,
   GATE_NAMES,
   gateLooser,
@@ -350,7 +351,7 @@ describe("config", () => {
 describe("gates", () => {
   it("default to what the track switches default to", () => {
     const { gates } = parseConfig({});
-    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask" });
+    expect(gates).toEqual({ autoMerge: false, holdNewDependencies: true, requireSignature: true, acceptResults: "ask", messagePeople: "ask", breakingChanges: "ask" });
     expect(Object.keys(gates).sort()).toEqual([...GATE_NAMES, ...GLOBAL_GATE_NAMES].sort());
     for (const name of GATE_NAMES) {
       expect(gates[name], name).toBe(DEFAULT_SWITCHES[name]);
@@ -370,6 +371,19 @@ describe("gates", () => {
     expect(() => setConfigValue({}, "gates.acceptResults", "yes")).toThrow(ConfigError);
     expect(gateLooser("acceptResults", "auto")).toBe(true);
     expect(gateLooser("acceptResults", "ask")).toBe(false);
+  });
+
+  it("let a manager decide only messaging people and breaking changes, each as ask or decide", () => {
+    expect(ASK_FIRST_GATES).toEqual({ "message-people": "messagePeople", "breaking-changes": "breakingChanges" });
+    for (const name of ["messagePeople", "breakingChanges"] as const) {
+      expect(setConfigValue({}, `gates.${name}`, "decide")).toEqual({ gates: { [name]: "decide" } });
+      expect(() => setConfigValue({}, `gates.${name}`, "yes"), name).toThrow(ConfigError);
+      expect(gateLooser(name, "decide"), name).toBe(true);
+      expect(gateLooser(name, "ask"), name).toBe(false);
+    }
+    for (const name of ["production", "deleteData", "loosenAccess", "merge", "trustFolder"]) {
+      expect(() => setConfigValue({}, `gates.${name}`, "decide"), name).toThrow(ConfigError);
+    }
   });
 });
 
