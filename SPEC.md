@@ -77,6 +77,7 @@ A Linear ticket's worktree is at `<owner>/<repo>/<workspace>/<ID>` and its branc
 | Read and write a ticket's body | Reads and writes the whole body. Klyro writes only its brief block, between `<!-- klyro:brief -->` and `<!-- /klyro:brief -->`; text outside the markers is left alone. |
 | Read the body's last editor | Returned in the same read as the body. An editor the tracker cannot name counts as not the owner. |
 | Read and set a ticket's state | Exactly one Klyro state per ticket: new, ready, working, review, held or done. Klyro sets and reads it. |
+| Set and remove the urgent mark | Changes only that mark, for the owner's `klyro ticket priority` and the page. A mark the tracker already has is found ignoring case; a missing one is created. |
 | Comment on a ticket | Adds a comment, such as a brief revision note or a `ships: none` result. |
 | Create a ticket under a track | Creates a ticket that belongs to the track, in the track's tracker. |
 | Read and add "blocked by" dependencies | A ticket may be blocked by other tickets or items, possibly in other repos and outside any track. A ticket is startable only when every item that blocks it is closed in the tracker, whatever its Klyro state. |

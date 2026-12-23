@@ -112,7 +112,8 @@ export interface Tracker {
    * Adds or removes the urgent mark (`marksFor(…).urgent`), and touches no
    * other label and no status. A label the tracker already has is found
    * ignoring case, as `isUrgent` reads it; a missing one is created. Takes the
-   * ticket as the caller just read it, so its labels are not read again.
+   * ticket as the caller just read it, so a tracker that needs only its labels
+   * does not read it again; one that needs more may (Linear needs the ids).
    */
   setUrgent(ticket: Pick<Ticket, "ref" | "labels">, on: boolean): Promise<void>;
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }>;
