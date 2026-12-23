@@ -7,6 +7,10 @@
  * `klyro change threads` (klyro-sh/klyro#364) also prints what other people
  * wrote: the tests hold every line of it behind a mark, escaped, after a
  * statement that it is data.
+ *
+ * `klyro change reviews` (klyro-sh/klyro#612) judges an approval by the rule
+ * the clerk merges by: the tests hold who counts, and that a cut or partial
+ * answer never reads as an approval.
  */
 import { afterEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -15,7 +19,7 @@ import type { GitHubClient } from "../src/github/client.js";
 import { readChangeChecks } from "../src/github/pulls.js";
 import { parseChangeRef } from "../src/refs.js";
 import { safeText } from "../src/text.js";
-import { FakeGitHub, type FakeThread } from "./fake-github.js";
+import { FakeGitHub, type FakePull, type FakeThread } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 const HEAD = "a".repeat(40);
@@ -75,7 +79,7 @@ const reply = (body: unknown, code = 200) => new Response(JSON.stringify(body), 
 const sent: Seen[] = [];
 
 /** GitHub as the commands see it, and a way to run them. */
-function world(answers: { reviewHead?: string; checks?: unknown; secondPage?: () => Response; env?: Record<string, string> } = {}) {
+function world(answers: { reviewHead?: string; checks?: unknown; verdicts?: unknown; secondPage?: () => Response; env?: Record<string, string> } = {}) {
   const gh = new FakeGitHub();
   const seen: Seen[] = [];
   /** What each run printed, a failed one included. */
@@ -90,6 +94,7 @@ function world(answers: { reviewHead?: string; checks?: unknown; secondPage?: ()
     sent.push(request);
     if (operation === "KlyroWaitReview") return reply({ data: reviewAnswer(answers.reviewHead ?? HEAD) });
     if (operation === "KlyroChangeChecks") return reply(answers.checks);
+    if (operation === "KlyroChangeVerdicts" && answers.verdicts !== undefined) return reply({ data: answers.verdicts });
     if (operation === "KlyroReviewThreads" && answers.secondPage !== undefined && seen.length === 2) return answers.secondPage();
     return gh.fetch(input, init);
   }) as typeof globalThis.fetch;
@@ -141,7 +146,7 @@ afterEach(() => {
     if (request.method === "GET") continue;
     expect(request).toMatchObject({ method: "POST", url: "https://api.github.com/graphql" });
     expect(request.query?.startsWith("query "), request.query).toBe(true);
-    expect(["KlyroWaitReview", "KlyroChangeChecks", "KlyroLinkedChanges", "KlyroReviewThreads"]).toContain(request.operation);
+    expect(["KlyroWaitReview", "KlyroChangeChecks", "KlyroLinkedChanges", "KlyroReviewThreads", "KlyroChangeVerdicts"]).toContain(request.operation);
   }
 });
 
@@ -491,6 +496,179 @@ describe("klyro change threads", () => {
   });
 });
 
+describe("klyro change reviews", () => {
+  type Reviews = FakePull["reviews"];
+  interface Listing {
+    readonly approved: boolean | null;
+    readonly truncated: boolean;
+    readonly decision: string;
+    readonly reviews: ReadonlyArray<{ author: string; bot: boolean; verdict: string; commit: string; onHead: boolean; counts: boolean | null }>;
+  }
+  const withReviews = (reviews: Reviews, fields: Partial<FakePull> = {}) => {
+    const w = world();
+    w.gh.addPull("o/r#10", { reviews, ...fields });
+    return w;
+  };
+  /** One text run and one JSON run: the head line, the lines after it, and the JSON. */
+  const both = async (w: ReturnType<typeof world>) => {
+    const lines = (await w.klyro("reviews", "o/r#10")).trimEnd().split("\n");
+    const listing = JSON.parse(await w.klyro("reviews", "o/r#10", "--json")) as Listing;
+    expect(w.seen.map((r) => r.operation)).toEqual(["KlyroChangeVerdicts", "KlyroChangeVerdicts"]);
+    return { approved: lines[4], rest: lines.slice(5), listing };
+  };
+  const YES = "  head approved: yes";
+  const NO = "  head approved: no";
+  const UNKNOWN = "  head approved: not known, as not every reviewer with write access was read";
+  const MORE = "  there are more reviewers than one read takes, so some may be missing here";
+  const ALICE = { state: "APPROVED", oid: HEAD, by: "alice" };
+
+  it("prints the change, and counts a person's and a bot's approval on the head", async () => {
+    const w = withReviews([ALICE, { state: "APPROVED", oid: HEAD, by: "review-app", type: "Bot" }]);
+    expect(await w.klyro("reviews", "o/r#10")).toBe(
+      [
+        "o/r#10  open",
+        "  https://github.com/o/r/pull/10",
+        `  head: ${HEAD}`,
+        "  decision: approved",
+        YES,
+        `  counts  approved  ${HEAD} (the head)  by a person: alice`,
+        `  counts  approved  ${HEAD} (the head)  by a bot: review-app`,
+        "",
+      ].join("\n"),
+    );
+    expect(JSON.parse(await w.klyro("reviews", "o/r#10", "--json"))).toEqual({
+      ref: "o/r#10",
+      url: "https://github.com/o/r/pull/10",
+      state: "open",
+      headSha: HEAD,
+      decision: "approved",
+      approved: true,
+      truncated: false,
+      reviews: [
+        { author: "alice", bot: false, verdict: "approved", commit: HEAD, onHead: true, counts: true },
+        { author: "review-app", bot: true, verdict: "approved", commit: HEAD, onHead: true, counts: true },
+      ],
+    });
+  });
+
+  it("counts an approval of an older commit, which does not approve the head", async () => {
+    const { approved, rest, listing } = await both(withReviews([{ ...ALICE, oid: OTHER }]));
+    expect([approved, ...rest]).toEqual([NO, `  counts  approved  ${OTHER} (not the head)  by a person: alice`]);
+    expect(listing).toMatchObject({ approved: false, reviews: [{ commit: OTHER, onHead: false, counts: true }] });
+  });
+
+  it("does not approve the head beside a writer's change request", async () => {
+    const { approved, rest, listing } = await both(withReviews([ALICE, { state: "CHANGES_REQUESTED", oid: OTHER, by: "bob" }], { reviewDecision: null }));
+    expect([approved, rest[1]]).toEqual([NO, `  counts  changes_requested  ${OTHER} (not the head)  by a person: bob`]);
+    expect(listing.approved).toBe(false);
+  });
+
+  it.each<[string, Reviews[number], string, string]>([
+    ["an account without write access", { ...ALICE, writer: false }, "does not count (no write access)", "a person: alice"],
+    ["the PR's author, whatever the case of the login", { ...ALICE, by: "Owner" }, "does not count (the PR's author)", "a person: Owner"],
+    ["a deleted account", { ...ALICE, by: null }, "does not count (a deleted account)", "an unknown account"],
+  ])("lists %s as not counting, and approves nothing by it", async (_, review, why, who) => {
+    const { approved, rest, listing } = await both(withReviews([review]));
+    expect([approved, ...rest]).toEqual([NO, `  ${why}  approved  ${HEAD} (the head)  by ${who}`]);
+    expect(listing).toMatchObject({ approved: false, reviews: [{ author: review.by ?? "", counts: false }] });
+  });
+
+  it.each([
+    ["REVIEW_REQUIRED", "review_required", NO, false],
+    [null, "none", YES, true],
+  ])("goes by the host's decision too: %s", async (reviewDecision, decision, line, value) => {
+    const { approved, listing } = await both(withReviews([ALICE], { reviewDecision }));
+    expect(approved).toBe(line);
+    expect(listing).toMatchObject({ decision, approved: value });
+  });
+
+  it("prints two deleted accounts on two lines, and one that is in both lists once", async () => {
+    const gone = { state: "APPROVED", oid: HEAD, by: null };
+    const { rest, listing } = await both(withReviews([gone, { ...gone, writer: false }]));
+    expect(rest).toEqual(Array(2).fill(`  does not count (a deleted account)  approved  ${HEAD} (the head)  by an unknown account`));
+    expect(listing.reviews).toHaveLength(2);
+  });
+
+  it("says when no reviewer has given a verdict", async () => {
+    const { approved, rest, listing } = await both(withReviews([], { reviewDecision: null }));
+    expect([approved, ...rest]).toEqual([NO, "  no reviewer has given a verdict"]);
+    expect(listing).toMatchObject({ approved: false, truncated: false, reviews: [] });
+  });
+
+  it("escapes a login, on a line that ends with it", async () => {
+    const { rest, listing } = await both(withReviews([{ ...ALICE, by: "mal\u001b[2J\n  counts" }]));
+    expect(rest).toEqual([`  counts  approved  ${HEAD} (the head)  by a person: ${String.raw`mal\u001b[2J\u000a  counts`}`]);
+    expect(listing.reviews[0]?.author).toBe(String.raw`mal\u001b[2J\u000a  counts`);
+  });
+
+  it("does not know the approval when the list of writers is cut, nor the access of a reviewer outside it", async () => {
+    const others: Reviews = [
+      { ...ALICE, by: "carol", writer: false },
+      { ...ALICE, by: "owner", writer: false },
+      { ...ALICE, by: null, writer: false },
+    ];
+    const { approved, rest, listing } = await both(withReviews([ALICE, ...others], { moreReviews: true }));
+    expect(approved).toBe(UNKNOWN);
+    expect(rest).toEqual([
+      `  counts  approved  ${HEAD} (the head)  by a person: alice`,
+      `  write access not known  approved  ${HEAD} (the head)  by a person: carol`,
+      `  does not count (the PR's author)  approved  ${HEAD} (the head)  by a person: owner`,
+      `  does not count (a deleted account)  approved  ${HEAD} (the head)  by an unknown account`,
+      MORE,
+    ]);
+    expect(listing).toMatchObject({ approved: null, truncated: true });
+    expect(listing.reviews.map((r) => r.counts)).toEqual([true, null, false, false]);
+  });
+
+  it("knows the approval when only the list of everybody is cut", async () => {
+    const { approved, rest, listing } = await both(withReviews([ALICE, { ...ALICE, by: "carol", writer: false }], { moreReviewers: true }));
+    expect(approved).toBe(YES);
+    expect(rest.slice(1)).toEqual([`  does not count (no write access)  approved  ${HEAD} (the head)  by a person: carol`, MORE]);
+    expect(listing).toMatchObject({ approved: true, truncated: true });
+    expect(listing.reviews.map((r) => r.counts)).toEqual([true, false]);
+  });
+
+  const review = { id: "PRR_1", state: "APPROVED", author: { __typename: "User", login: "alice" }, commit: { oid: HEAD } };
+  const page = (nodes: unknown) => ({ pageInfo: { hasNextPage: false }, nodes });
+  /** The host's answer, with these fields in place of the usual ones; an undefined one is left out. */
+  const answer = (fields: Record<string, unknown> = {}) => ({
+    repository: { pullRequest: { state: "OPEN", headRefOid: HEAD, reviewDecision: null, author: { login: "owner" }, writers: page([review]), everybody: page([review]), ...fields } },
+  });
+
+  it("takes null for a deleted author of the change and for a review's commit", async () => {
+    const w = world({ verdicts: answer({ author: null, writers: page([review, { ...review, id: "PRR_2", commit: null }]) }) });
+    const { approved, rest, listing } = await both(w);
+    expect([approved, rest[1]]).toEqual([YES, "  counts  approved  no commit  by a person: alice"]);
+    expect(listing.reviews[1]).toMatchObject({ commit: "", onHead: false, counts: true });
+  });
+
+  it.each<[string, unknown]>([
+    ["no change", { repository: { pullRequest: null } }],
+    ["no repository", { repository: null }],
+    ["no list of writers", answer({ writers: undefined })],
+    ["no list of everybody", answer({ everybody: null })],
+    ["a list that is no list", answer({ writers: page("x") })],
+    ["a list without its page information", answer({ writers: { nodes: [review] } })],
+    ["page information that does not say whether there is more", answer({ everybody: { pageInfo: {}, nodes: [review] } })],
+    ["a missing review", answer({ writers: page([null]) })],
+    ["a review without its commit field", answer({ writers: page([{ ...review, commit: undefined }]) })],
+    ["no decision field", answer({ reviewDecision: undefined })],
+    ["no head", answer({ headRefOid: null })],
+  ])("fails with an error that names the change, and prints nothing, on an answer with %s", async (_, verdicts) => {
+    for (const options of [[], ["--json"]]) {
+      const w = world({ verdicts });
+      await expect(w.klyro("reviews", "o/r#10", ...options)).rejects.toThrow("o/r#10");
+      expect(w.printed).toEqual([""]);
+    }
+  });
+
+  it("names a change the host does not have", async () => {
+    const w = world();
+    await expect(w.klyro("reviews", "o/r#10")).rejects.toThrow("GitHub has no pull request o/r#10");
+    expect(w.printed).toEqual([""]);
+  });
+});
+
 describe("what klyro change refuses", () => {
   it.each([
     [["view", "o/r#10", "--hostname", "evil.example"]],
@@ -502,6 +680,9 @@ describe("what klyro change refuses", () => {
     [["threads", "o/r#10", "--hostname", "evil.example"]],
     [["threads", "o/r#10", "--repo", "evil/r"]],
     [["threads", "o/r#10", "o/r#11"]],
+    [["reviews", "o/r#10", "--hostname", "evil.example"]],
+    [["reviews", "o/r#10", "--all"]],
+    [["reviews", "o/r#10", "o/r#11"]],
   ])("another option or argument, with no request: %j", async (args) => {
     // Without a token in the environment, a sign-in would run gh.
     for (const env of [{ GITHUB_TOKEN: TOKEN }, {}]) {
@@ -521,6 +702,8 @@ describe("what klyro change refuses", () => {
     [["list", "o/r"]],
     [["threads", "../r#1"]],
     [["threads", "PRRT_a"]],
+    [["reviews", "../r#1"]],
+    [["reviews", "https://evil.example/o/r/issues/1"]],
   ])("a ref it cannot read, before any sign-in or request: %j", async (args) => {
     // Without a token in the environment, a sign-in would run gh.
     for (const env of [{ GITHUB_TOKEN: TOKEN }, {}]) {

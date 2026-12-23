@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import { ChangeRefusedError, type CheckRunSummary, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
+import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -1274,8 +1275,7 @@ export class TrackRun {
       this.report.notes.push(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
 
-    const approved =
-      pull.approvedAtHead && (pull.reviewDecision === "approved" || pull.reviewDecision === "none");
+    const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
     const green = pull.checks === "success";
     // GitHub calls a head "unstable" while a check it counts failed. That is fine only when the one such check is a cancelled run another run took over.
     const mergeable = pull.mergeState === "clean" || pull.mergeState === "has_hooks" || (pull.mergeState === "unstable" && green && pull.cancelledRunSetAside === true);

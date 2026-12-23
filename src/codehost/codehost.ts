@@ -262,6 +262,40 @@ export interface ReviewSnapshot {
   readonly authorCommentedAt?: string;
 }
 
+/** One reviewer's newest verdict on a change. The login is other people's text: data only. */
+export interface ReviewerVerdict {
+  /** The reviewer's login; "" for a deleted account. */
+  readonly author: string;
+  /** The reviewer is an app (a bot). */
+  readonly bot: boolean;
+  /** The host's word for it, lowercased, such as `approved` or `changes_requested`. */
+  readonly verdict: string;
+  /** The commit it was given on; "" when the host names none. */
+  readonly commit: string;
+  /**
+   * Whether it counts by the rule in ./verdicts.ts, or why not.
+   * `access-not-known`: the host lists more reviewers with write access than
+   * were read, and this one is not among those read.
+   */
+  readonly standing: "counts" | "no-write-access" | "change-author" | "deleted-account" | "access-not-known";
+}
+
+/** A change's state and head, and its reviewers' newest verdicts. */
+export interface ChangeVerdicts {
+  readonly state: LinkedPull["state"];
+  readonly headSha: string;
+  readonly decision: ReviewDecision;
+  /**
+   * The reviews let the clerk merge this head (./verdicts.ts). Unset when not
+   * known: the host has more reviewers with write access than were read.
+   */
+  readonly approved?: boolean;
+  /** The host has more reviewers, with write access or in all, than one read takes. */
+  readonly truncated: boolean;
+  /** Each reviewer once, those with write access first. */
+  readonly reviews: readonly ReviewerVerdict[];
+}
+
 /** One check on a change's head: a check run or a commit status. url is an https link to its details, or empty. */
 export interface ChangeCheck {
   readonly name: string;
@@ -459,6 +493,8 @@ export interface CodeHost {
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
   /** Every check on the change's head, read fresh. */
   changeChecks(change: ChangeRef): Promise<ChangeChecks>;
+  /** Each reviewer's newest verdict, and whether the head is approved by the rule the clerk merges by, read fresh. Fails as a whole when a part of the read is missing. */
+  changeVerdicts(change: ChangeRef): Promise<ChangeVerdicts>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
   /**
    * Edits a change's title, body or both with one request that is never

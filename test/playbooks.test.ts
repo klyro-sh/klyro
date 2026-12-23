@@ -1340,9 +1340,15 @@ describe("guardBash", () => {
       }
     });
 
-    it("names the eleven commands among what a worker may run", () => {
+    it("holds klyro change reviews to the same rule", () => {
+      expect(guardBash("klyro change reviews o/r#10", "worker")).toBeUndefined();
+      expect(guardBash("klyro change reviews o/r#10; id", "worker")).toBe(REASON);
+      expect(guardBash('klyro change reviews "$(id)"', "worker")).toBe(REASON);
+    });
+
+    it("names the twelve commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve", "change reviews"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 
