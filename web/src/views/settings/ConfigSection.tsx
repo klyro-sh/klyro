@@ -91,9 +91,18 @@ function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSourc
   );
 }
 
-/** A value given as JSON, as `klyro config set` takes it: a text without its quotes, the rest as JSON. */
+/** The value a JSON text holds; undefined when it is not JSON, so that one bad value cannot take the section down. */
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A value given as JSON, as `klyro config set` takes it: a text without its quotes, the rest as it is. */
 function asText(json: string): string {
-  const value: unknown = JSON.parse(json);
+  const value = parsed(json);
   return typeof value === "string" ? value : json;
 }
 
@@ -101,7 +110,8 @@ function asText(json: string): string {
 function valueText({ type, value }: ConfigField): string | readonly string[] {
   if (type === "boolean") return value === "true" ? "On" : "Off";
   if (type === "list") {
-    const items = JSON.parse(value) as string[];
+    const items = parsed(value);
+    if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) return asText(value);
     return items.length > 0 ? items : "None";
   }
   return value === "null" ? "Not set" : asText(value);

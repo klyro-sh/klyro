@@ -316,6 +316,13 @@ describe("what stays on the Mac", () => {
     expect(document.querySelector("img[src='x']")).toBeNull();
   });
 
+  it.each(["not JSON", '{"a":1}', "[1]"])("shows a list value that is %s as it came, and keeps the section", async (value) => {
+    serve(true, configView({ "sessions.sandbox.writable": value }));
+    await open("/settings?section=safety");
+    expect(rowOf("sessions.sandbox.writable").querySelector(".setting-value")?.textContent).toBe(value);
+    expect(rowOf("sensitivePaths")).toBeTruthy();
+  });
+
   it.each([
     ["sessions.sandbox.enabled", "Safety"],
     ["sessions.worker.runtime", "Sessions & roles"],
@@ -394,15 +401,15 @@ describe("turning remote access off", () => {
   });
 
   it.each([
-    ["the network fails", undefined],
-    ["a 502 comes without JSON", () => new Response("<h1>Bad gateway</h1>", { status: 502 })],
-    ["a 200 is not JSON", () => new Response("<h1>Tailscale</h1>", { status: 200 })],
-    ["a 200 is not the answer", () => new Response("{}", { status: 200 })],
-  ] as ReadonlyArray<[string, (() => Response) | undefined]>)("says it is probably off when %s", async (_, respond) => {
+    ["the network fails", undefined, "Load failed"],
+    ["a 502 comes without JSON", () => new Response("<h1>Bad gateway</h1>", { status: 502 }), "request failed (502)"],
+    ["a 200 is not JSON", () => new Response("<h1>Tailscale</h1>", { status: 200 }), "the answer was not Klyro's"],
+    ["a 200 is not the answer", () => new Response("{}", { status: 200 }), "the answer was not Klyro's"],
+  ] as ReadonlyArray<[string, (() => Response) | undefined, string]>)("says it is probably off, and why, when %s", async (_, respond, why) => {
     answerWith(ACTION, respond);
     await open("/settings?section=access");
     await turnOff();
-    expect(screen.getByText(PROBABLY_OFF)).toBeTruthy();
+    expect(screen.getByText(PROBABLY_OFF).textContent).toContain(`(${why})`);
     expect(screen.queryByText(/Not done/)).toBeNull();
   });
 

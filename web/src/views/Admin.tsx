@@ -388,7 +388,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
     } catch (e) {
       // Over Tailscale the answer comes back on the route this very change removes, so it may never arrive.
       if (onTailscale && action.id === "remote-off" && e instanceof NoAnswerError) {
-        setResult({ text: "No answer came back, so remote access is probably off now. Only Klyro's Mac can turn it on again.", error: false });
+        setResult({ text: `Klyro's answer did not arrive (${e.message}), so remote access is probably off now, and only Klyro's Mac can turn it on again. If this page still loads, it is still on.`, error: false });
         return;
       }
       setResult({ text: `Not done: ${(e as Error).message}`, error: true });
