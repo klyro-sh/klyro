@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { writeFileSync } from "node:fs";
 import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -259,7 +260,7 @@ describe("sign-in codes", () => {
 });
 
 describe("klyro identity", () => {
-  async function cli(options: { env?: Record<string, string>; terminal?: boolean } = {}) {
+  async function cli(options: { env?: Record<string, string>; terminal?: boolean; onOut?: (configFile: string) => void } = {}) {
     const paths = await tempPaths();
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
@@ -274,6 +275,7 @@ describe("klyro identity", () => {
         run: async () => ({ code: 0, stdout: "", stderr: "" }),
         out: (t) => {
           out += t;
+          options.onOut?.(paths.configFile);
         },
         fail: () => {},
         interactive: async () => 0,
@@ -331,6 +333,13 @@ describe("klyro identity", () => {
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
     expect(SIGN_IN_REMOTE_WARNING).toContain("klyro config set identity.signIn false");
     expect(await k.run("config", "explain", "identity.signIn")).toContain("Tailscale page");
+  });
+
+  it("reports sign-in as turned on when the config cannot be read again after the save", async () => {
+    const whole = await (await cli()).run("config", "set", "identity.signIn", "true");
+    // The first line is printed once the setting is saved; the file is torn from then on.
+    const k = await cli({ onOut: (configFile) => writeFileSync(configFile, "{") });
+    expect(await k.run("config", "set", "identity.signIn", "true")).toBe(whole);
   });
 
   it("prints a code and the local page, and says when it works", async () => {

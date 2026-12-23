@@ -15,15 +15,15 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
 
-/** The port of each Tailscale listener `klyro inbox serve` started here: a recorded route on port 0 lets it pick a free one. */
-const remotePorts: number[] = vi.hoisted(() => []);
+/** Told of each Tailscale listener `klyro inbox serve` starts here, with the port it picked: a recorded route on port 0 lets it take a free one. */
+const listener = vi.hoisted(() => ({ starting: (_port: Promise<number>): void => {} }));
 vi.mock("../src/web/remote.js", async (original) => {
   const actual = await original<typeof import("../src/web/remote.js")>();
   return {
     ...actual,
-    startRemoteServer: async (deps: Parameters<typeof actual.startRemoteServer>[0]) => {
-      const server = await actual.startRemoteServer(deps);
-      remotePorts.push(server.port);
+    startRemoteServer: (deps: Parameters<typeof actual.startRemoteServer>[0]) => {
+      const server = actual.startRemoteServer(deps);
+      listener.starting(server.then(({ port }) => port));
       return server;
     },
   };
@@ -412,12 +412,9 @@ describe("klyro inbox serve with identity.signIn on", () => {
     await prepare?.(paths);
     let out = "";
     let ran = false;
-    // Settled by the line the command prints once its Tailscale listener serves, or could not start.
-    let served: (port: number) => void = () => {};
-    let failed: (error: Error) => void = () => {};
-    const remote = new Promise<number>((resolve, reject) => {
-      served = resolve;
-      failed = reject;
+    // The port once the Tailscale listener serves; it rejects when the listener cannot start.
+    const remote = new Promise<number>((resolve) => {
+      listener.starting = resolve;
     });
     // Only the test that starts a Tailscale listener waits for it.
     remote.catch(() => {});
@@ -428,8 +425,6 @@ describe("klyro inbox serve with identity.signIn on", () => {
       run: async (program, args) => (/tailscale$/i.test(program) && args[0] === "whois" ? { code: 0, stdout: WHOIS, stderr: "" } : { code: 1, stdout: "", stderr: "" }),
       out: (t) => {
         out += t;
-        if (t.includes("Serving Klyro over Tailscale")) served(remotePorts.at(-1) ?? 0);
-        else if (t.includes("remote access")) failed(new Error(t));
       },
       fail: () => {},
       interactive: async () => 0,
