@@ -382,11 +382,11 @@ async function readPage<T>(browser: Browser, path: string, theme: Theme, width: 
   }
 }
 
-/** What `list-detail` wants of a demo at one step; a key left out may be anything. */
-type Wanted = Partial<ListDetailState>;
+/** What `list-detail` wants of a demo at one step; a key left out may be anything, but each step opens or closes an item. */
+type Wanted = Partial<ListDetailState> & Pick<ListDetailState, "open">;
 
 /** The words `list-detail` uses for each part of a demo that is not as wanted. */
-export function listDetailMismatch(state: ListDetailState, wanted: Wanted): string[] {
+export function listDetailMismatch(state: ListDetailState, wanted: Partial<ListDetailState>): string[] {
   const out: string[] = [];
   if (wanted.open !== undefined && state.open !== wanted.open) out.push(wanted.open ? "no item is open" : "the item is still open");
   if (wanted.listShown !== undefined && state.listShown !== wanted.listShown) out.push(wanted.listShown ? "the list is hidden" : "the list still shows");
@@ -399,7 +399,7 @@ export function listDetailMismatch(state: ListDetailState, wanted: Wanted): stri
 }
 
 /** How long one step of `list-detail` may take: going back in the history ends some time after the click. */
-const STEP_MS = 2_000;
+const STEP_MS = 5_000;
 
 /** One demo of ListDetail on the page, driven as the owner would; every problem goes to `out`. */
 function listDetailDemo(page: Page, caption: string, out: Problem[]) {
@@ -410,19 +410,20 @@ function listDetailDemo(page: Page, caption: string, out: Problem[]) {
   const read = () => page.evaluate(listDetailState, caption);
   return {
     read,
-    /** Waits until the demo is as wanted; answers false, with a problem per difference, when it does not get there. */
+    /**
+     * Waits until the item is open or closed, as wanted, then compares the rest; answers false, with a problem per
+     * difference. Back is on the page exactly while an item is open, and React moves the focus in the same step.
+     */
     async expect(step: string, wanted: Wanted): Promise<boolean> {
-      const until = Date.now() + STEP_MS;
-      for (;;) {
-        const state = await read();
-        const wrong = state === null ? ["the demo is missing"] : listDetailMismatch(state, wanted);
-        if (wrong.length === 0) return true;
-        if (Date.now() >= until) {
-          out.push(...wrong.map((detail) => ({ selector, detail: `${step}: ${detail}` })));
-          return false;
-        }
-        await page.waitForTimeout(50);
+      try {
+        await demo.locator(".k-list-detail-back").waitFor({ state: wanted.open ? "attached" : "detached", timeout: STEP_MS });
+      } catch {
+        // Too late: the comparison below says so in the demo's own words.
       }
+      const state = await read();
+      const wrong = state === null ? ["the demo is missing"] : listDetailMismatch(state, wanted);
+      out.push(...wrong.map((detail) => ({ selector, detail: `${step}: ${detail}` })));
+      return wrong.length === 0;
     },
     /** Clicks a row, by its number from 1, or a button of the component. */
     async click(target: number | "Back" | "Close"): Promise<boolean> {
