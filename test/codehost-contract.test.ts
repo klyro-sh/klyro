@@ -396,6 +396,23 @@ describe("with the network off", () => {
     }
   });
 
+  it("docs/providers.md and the suite's top comment list exactly the methods no case uses", () => {
+    const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+    const body = /^export interface CodeHost \{\n(.*?)^\}/ms.exec(read("src/codehost/codehost.ts"))?.[1] ?? "";
+    const methods = [...body.matchAll(/^ {2}(\w+)\??\(/gm)].map((m) => m[1] ?? "");
+    expect(methods).toEqual(expect.arrayContaining(["owner", "merge", "ciJobs", "resolveThreadOnce"]));
+
+    const suite = read("test/codehost-contract.ts");
+    const code = suite.replace(/\/\*.*?\*\//gs, "").replace(/^\s*\/\/.*$/gm, "");
+    const unused = methods.filter((name) => !new RegExp(`\\b${name}\\b`).test(code)).sort();
+    const listed = (text: string) => {
+      const sentence = /It does not cover (.*?) yet\./.exec(text.replace(/\n \* ?|\n/g, " "))?.[1] ?? "";
+      return [...sentence.matchAll(/`(\w+)`/g)].map((m) => m[1] ?? "").sort();
+    };
+    expect(listed(read("docs/providers.md"))).toEqual(unused);
+    expect(listed(suite)).toEqual(unused);
+  });
+
   it("docs/providers.md names only files that exist", () => {
     const doc = readFileSync(join(ROOT, "docs/providers.md"), "utf8");
     const paths = [...doc.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "").filter((t) => /^(src|test)\/[A-Za-z0-9_./-]+\.ts$/.test(t));
