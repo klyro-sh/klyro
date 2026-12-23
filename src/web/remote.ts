@@ -14,7 +14,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
-import { addBrowser, liveToken, openRoute, PASSKEY_GONE, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
@@ -438,13 +438,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const { id } = await signer.register(input.response as never, { only: ["code"], ...(input.label !== undefined ? { label: input.label } : {}) });
       // The code came from the Mac, so the device is recorded with sign-in on or off.
       if (gated) return { registered: true, ...(await startBrowserSession(deps, page, req, await addBrowser(deps, page, id))) };
-      try {
-        await addBrowser(deps, page, id);
-      } catch (error) {
-        // Only the store's failure is passed over, never a passkey that is gone.
-        if (error instanceof SignatureError || (await page.passkey(id)) === undefined) throw new SignatureError(PASSKEY_GONE);
-        deps.log?.(`The passkey was registered, but its sign-in device was not recorded, so its first sign-in needs a code from \`klyro identity code\`: ${(error as Error).message}`);
-      }
+      await recordRegisteredBrowser(deps, page, id);
       return { registered: true };
     },
     ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, signer }, page),

@@ -1492,6 +1492,17 @@ describe("sign-in over Tailscale: signing in and registering", () => {
     expect((await r.register(key)).answer.status).toBe(403);
   });
 
+  it("keeps a registration whose device and passkey cannot be read back, and logs it", async () => {
+    const r = await signInRig({ signIn: false });
+    r.beforeDevice(async () => {
+      await writeFile(join(r.dir, "remote-keys.json"), "{");
+      throw new Error("disk full");
+    });
+    const { answer } = await r.register();
+    expect([answer.status, answer.json()]).toEqual([200, { registered: true }]);
+    expect(r.remoteLog).toEqual([expect.stringContaining("its sign-in device was not recorded")]);
+  });
+
   it("leaves no device and no live session for a passkey removed while it signs in", async () => {
     const r = await signInRig();
     const phone = await r.registerPhone();

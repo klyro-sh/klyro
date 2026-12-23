@@ -93,7 +93,24 @@ export async function addBrowser(deps: Pick<SignInDeps, "identity">, page: SignI
   }
   return device;
 }
-export const PASSKEY_GONE = "that passkey is no longer registered; start again";
+const PASSKEY_GONE = "that passkey is no longer registered; start again";
+
+/**
+ * Records this browser for a passkey just registered while sign-in is off.
+ * The passkey is registered already, so a store that fails is only logged: the
+ * first sign-in then needs a code. A passkey that is gone is still refused.
+ */
+export async function recordRegisteredBrowser(deps: Pick<SignInDeps, "identity"> & { readonly log?: ((line: string) => void) | undefined }, page: SignInPage, credentialId: string): Promise<void> {
+  try {
+    await addBrowser(deps, page, credentialId);
+  } catch (error) {
+    if (error instanceof SignatureError) throw error;
+    // Passkeys that cannot be read now do not say that this one is gone: that is the store failing too.
+    const gone = await page.passkey(credentialId).then((record) => record === undefined, () => false);
+    if (gone) throw new SignatureError(PASSKEY_GONE);
+    deps.log?.(`The passkey was registered, but its sign-in device was not recorded, so its first sign-in needs a code from \`klyro identity code\`: ${(error as Error).message}`);
+  }
+}
 
 /** Starts a session on this page for the device, bound to the address the request came from where the page has one. */
 export async function startBrowserSession(deps: Pick<SignInDeps, "identity">, page: SignInPage, req: IncomingMessage, device: Device): Promise<{ token: string; expiresAt: string }> {
