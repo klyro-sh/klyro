@@ -76,6 +76,12 @@ export function isInside(root: string, path: string): boolean {
   return rel === "" || (rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
 }
 
+/** `isInside` with both paths' links resolved first; false when either does not exist. */
+export async function isReallyInside(root: string, path: string): Promise<boolean> {
+  const [realRoot, real] = await Promise.all([root, path].map((p) => nodeRealpath(p).catch(() => undefined)));
+  return realRoot !== undefined && real !== undefined && isInside(realRoot, real);
+}
+
 /**
  * The part of a Glob pattern that names one place: the folder before its
  * first wildcard, or all of a pattern without one. Stricter than Glob needs:

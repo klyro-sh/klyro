@@ -344,6 +344,7 @@ export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise
     events: eventBus(deps),
     // A session with no name is still a session: it matches no record and is refused, never taken for the owner.
     ...(inSession(deps.env) ? { session: deps.env.KLYRO_SESSION ?? "" } : {}),
+    cwd: deps.cwd ?? process.cwd(),
   };
 }
 

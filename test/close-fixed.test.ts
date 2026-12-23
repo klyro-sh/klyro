@@ -27,9 +27,10 @@ function world(over: { ticket?: object; tracks?: string[]; author?: string; sess
     host: { changesClosing: async () => (over.change !== undefined ? [{ ref: parseTicketRef("o/r#7"), state: over.change }] : []) },
     tracks: { list: async () => (over.tracks ?? ["O/R#1"]).map((t) => ({ ref: parseTicketRef(t) })) },
     decisions: { list: async () => (over.decision !== undefined ? [{ posted: { id: "d-1", ticket: over.decision } }] : []) },
-    sessions: { list: async () => [...(over.manager === null ? [] : [{ name: "m1", role: "manager", ref: "o/r#1", ...over.manager }]), ...(over.session !== undefined ? [over.session] : [])] },
+    sessions: { list: async () => [...(over.manager === null ? [] : [{ name: "m1", role: "manager", ref: "o/r#1", cwd: process.cwd(), ...over.manager }]), ...(over.session !== undefined ? [over.session] : [])] },
     events: { append: async (track: TicketRef, events: Array<{ type: string; detail: string }>) => void writes.push(`${formatTicketRef(track)} ${events[0]?.type}: ${events[0]?.detail}`) },
     session: "m1",
+    cwd: join(process.cwd(), "test"),
   } as unknown as CloseFixedDeps;
   return { writes, run: () => closeFixed(REF, "Fixed by #1; read src/a.ts.", deps), deps };
 }
@@ -52,6 +53,8 @@ describe("klyro ticket close", () => {
     ["another track's ticket", { tracks: ["o/r#1", "o/r#8"], parent: "o/r#8" }, /is not on your track/],
     ["a ticket in a repo its track is not in", { manager: { ref: "o/other#1" } }, /is not on your track/],
     ["a session Klyro does not know", { manager: null }, /only by the owner or a manager in Klyro's session list/],
+    ["a caller outside that manager's folder", { manager: { cwd: join(process.cwd(), "src") } }, /does not run in the folder of the session m1/],
+    ["a manager whose folder is gone", { manager: { cwd: "/no/such/folder" } }, /does not run in the folder of the session m1/],
     ["a session that is no manager", { manager: { role: "worker", ref: "o/r#9" } }, /only by the owner or a manager in Klyro's session list/],
     ["a worker", { session: { role: "worker", ref: "O/R#2" } }, /has a worker session/],
     ["an open PR", { change: "open" }, /has the open change o\/r#7/],

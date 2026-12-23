@@ -4,7 +4,7 @@ import { withoutFrontmatter } from "./agent-frontmatter.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { type Env, resolvePaths } from "./paths.js";
-import { isInside } from "./plugin/helper-guard.js";
+import { isInside, isReallyInside } from "./plugin/helper-guard.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
@@ -103,9 +103,7 @@ export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" |
   if (settings === undefined || !(await isFile(settings))) throw refuse(`the session ${session} has no settings file`);
   const sessionsDir = await realOrUndefined(join(deps.stateDir, "sessions"));
   if (sessionsDir === undefined || !isInside(sessionsDir, settings)) throw refuse(`the settings file of the session ${session} is outside Klyro's sessions folder`);
-  const folder = await realOrUndefined(record.cwd);
-  const here = await realOrUndefined(deps.cwd());
-  if (folder === undefined || here === undefined || !isInside(folder, here)) throw refuse(`this command does not run in the folder of the session ${session} (${record.cwd})`);
+  if (!(await isReallyInside(record.cwd, deps.cwd()))) throw refuse(`this command does not run in the folder of the session ${session} (${record.cwd})`);
   return { record, settingsFile: settings };
 }
 
