@@ -1018,7 +1018,7 @@ describe("remote access", () => {
     await writeFile(devices, "{");
     const removed = await d.remove("phonekey123456");
     expect(removed.status).toBe(200);
-    expect(removed.body.lines).toEqual(["Removed phonek (phonekey1234).", expect.stringMatching(/sign-in may remain.*`klyro identity reset`/)]);
+    expect(removed.body.lines).toEqual(["Removed phonek (phonekey1234).", expect.stringMatching(/a sign-in file does not parse.*sign-in may remain.*`klyro identity reset`/)]);
     expect(String(removed.body.lines)).not.toContain(s.stateDir);
     expect((await s.remoteKeys.list()).map((k) => k.id)).toEqual(["tabletkey12345"]);
     expect(await readFile(devices, "utf8")).toBe("{");

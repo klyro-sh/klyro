@@ -2,12 +2,12 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, enrollmentStore, identityStore, remoteKeyStore, serveRecordStore, settingsService } from "../context.js";
+import { removeRemotePasskey } from "../identity/store.js";
 import { refuseInSession } from "../owner-only.js";
 import { Refusal } from "../refusal.js";
 import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState, remoteStatusLines } from "../remote/admin.js";
 import { serveOrigin } from "../remote/serve.js";
 import { Tailscale } from "../remote/tailscale.js";
-import { removeRemotePasskey } from "../web/admin.js";
 import type { CommandIo } from "./tracks.js";
 
 const ENROLL_OWNER_ONLY = "run `klyro remote enroll` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";

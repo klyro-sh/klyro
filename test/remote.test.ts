@@ -1,4 +1,4 @@
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
@@ -691,11 +691,24 @@ describe("klyro remote", () => {
     const w = await keysWorld();
     await writeFile(w.devicesFile, "{");
     const out = await w.run("remote", "keys", "remove", "phone-key-123456");
-    expect(out).toMatch(/^Removed phone \(phone-key-12\)\.\n.*sign-in may remain.*`klyro identity reset`/);
+    expect(out).toMatch(/^Removed phone \(phone-key-12\)\.\n.*a sign-in file does not parse.*sign-in may remain.*`klyro identity reset`/);
     expect(out).not.toContain(w.paths.stateDir);
     expect(w.failed()).toBe(true);
     expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
     expect(await readFile(w.devicesFile, "utf8")).toBe("{");
+  });
+
+  it("names the cause, without a path, when a sign-in file cannot be read at all", async () => {
+    const w = await keysWorld();
+    // A folder where the sessions file should be: reading it fails with EISDIR.
+    const sessions = join(w.paths.stateDir, "identity", "sessions.json");
+    await rm(sessions);
+    await mkdir(sessions);
+    const out = await w.run("remote", "keys", "remove", "phone-key-123456");
+    expect(out).toMatch(/\(EISDIR\).*sign-in may remain.*`klyro identity reset`/);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(w.failed()).toBe(true);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
   });
 
   it("makes no identity folder where none was", async () => {

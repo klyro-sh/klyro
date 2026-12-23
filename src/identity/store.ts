@@ -4,8 +4,9 @@ import { join } from "node:path";
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import type { RemoteKeyStore } from "../decisions/remote-keys.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
-import { withLock } from "../lock.js";
+import { LockTimeoutError, withLock } from "../lock.js";
 
 /**
  * Sign-in state for the web app (SPEC "Identity"): the devices that signed in
@@ -271,6 +272,37 @@ export class IdentityStore {
   private async writeSessions(sessions: readonly IdentitySessionRecord[]): Promise<void> {
     await writeFileAtomic(this.sessionsFile, `${JSON.stringify({ version: 1, sessions }, null, 2)}\n`);
   }
+}
+
+/**
+ * Removes a remote passkey, then the devices it signed in and their sessions,
+ * for the page and `klyro remote keys remove`. The key goes first and stays
+ * removed when the second step fails; `complete` is false then, and the lines
+ * say why. Undefined when no key matches.
+ */
+export async function removeRemotePasskey(
+  deps: { readonly remoteKeys: Pick<RemoteKeyStore, "remove">; readonly identity: Pick<IdentityStore, "removeForCredential"> },
+  id: string,
+): Promise<{ readonly lines: string[]; readonly complete: boolean } | undefined> {
+  const removed = await deps.remoteKeys.remove(id);
+  if (removed === undefined) return undefined;
+  const lines = [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
+  try {
+    // By the key's full id: `id` may be only its start.
+    await deps.identity.removeForCredential(removed.id);
+    return { lines, complete: true };
+  } catch (error) {
+    lines.push(`The passkey is removed, but forgetting its device failed (${causeWithoutPath(error)}), so that device's sign-in may remain. Run \`klyro identity reset\` in a terminal to end it.`);
+    return { lines, complete: false };
+  }
+}
+
+/** Why a change to the store failed, never in the error's own words: they can hold a path, and the page may be read on another device. */
+function causeWithoutPath(error: unknown): string {
+  if (error instanceof IdentityStoreError) return "a sign-in file does not parse";
+  if (error instanceof LockTimeoutError) return "another process holds the sign-in files";
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return typeof code === "string" ? code : "unexpected error";
 }
 
 /** The file's contents, undefined when it is missing; IdentityStoreError when it does not parse. */

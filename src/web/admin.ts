@@ -8,7 +8,7 @@ import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRunt
 import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
-import type { IdentityStore } from "../identity/store.js";
+import { type IdentityStore, removeRemotePasskey } from "../identity/store.js";
 import type { FindingStore, LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
@@ -504,29 +504,6 @@ export class AdminService {
     const removed = await removeRemotePasskey(this.deps, id);
     if (removed === undefined) throw new Refusal(`no remote passkey matches ${id}`);
     return removed.lines;
-  }
-}
-
-/** Said when a remote passkey was removed but its devices were not. It names no cause: that text can hold a path, and the page may be read on another device. */
-const DEVICES_KEPT = "The passkey is removed, but forgetting its device failed, so that device's sign-in may remain. Run `klyro identity reset` in a terminal to end it.";
-
-/**
- * Removes a remote passkey, then the devices it signed in and their sessions,
- * for the page and `klyro remote keys remove`. The key goes first and stays
- * removed when the second step fails; `complete` is false then. Undefined when
- * no key matches.
- */
-export async function removeRemotePasskey(deps: Pick<AdminDeps, "remoteKeys" | "identity">, id: string): Promise<{ readonly lines: string[]; readonly complete: boolean } | undefined> {
-  const removed = await deps.remoteKeys.remove(id);
-  if (removed === undefined) return undefined;
-  const lines = [`Removed ${removed.label} (${removed.id.slice(0, 12)}).`];
-  try {
-    // By the key's full id: `id` may be only its start.
-    await deps.identity.removeForCredential(removed.id);
-    return { lines, complete: true };
-  } catch {
-    // A store that does not parse, a held lock or a failed write alike.
-    return { lines: [...lines, DEVICES_KEPT], complete: false };
   }
 }
 
