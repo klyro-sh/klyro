@@ -1,3 +1,5 @@
+import { readdirSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { configSchema, parseConfig } from "../src/config.js";
 import { dependencyChanges, isDependencyFile } from "../src/pipeline/dependencies.js";
@@ -69,12 +71,12 @@ describe("sensitiveFiles", () => {
       "src/update.ts": "src/update.ts",
       "src/plugin/**": "src/plugin/hooks.ts",
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",
+      "src/sessions/protected-paths.ts": "src/sessions/protected-paths.ts",
       "src/sessions/os-sandbox.ts": "src/sessions/os-sandbox.ts",
-      "src/runtimes/credentials.ts": "src/runtimes/credentials.ts",
-      "src/runtimes/claude-code/index.ts": "src/runtimes/claude-code/index.ts",
-      "src/runtimes/claude-code/settings.ts": "src/runtimes/claude-code/settings.ts",
-      "src/runtimes/claude-code/sandbox.ts": "src/runtimes/claude-code/sandbox.ts",
-      "src/runtimes/claude-code/credentials.ts": "src/runtimes/claude-code/credentials.ts",
+      "src/runtimes/**": "src/runtimes/claude-code/hooks.ts",
+      "src/helper.ts": "src/helper.ts",
+      "src/commands/helper.ts": "src/commands/helper.ts",
+      "src/runtime-command.ts": "src/runtime-command.ts",
       "src/sessions/safe-git.ts": "src/sessions/safe-git.ts",
       "plugin/hooks/**": "plugin/hooks/hooks.json",
       "plugin/bin/**": "plugin/bin/klyro",
@@ -89,6 +91,32 @@ describe("sensitiveFiles", () => {
     }
     expect(sensitive("src/plugin/.x/y.ts", "klyro-sh/klyro")).toBe(true);
     expect(sensitive("plugin/hooks/nested/deep.sh", "klyro-sh/klyro")).toBe(true);
+  });
+
+  it("covers every AI runtime file on Klyro's own repo only, a new kind's included", () => {
+    const root = join(import.meta.dirname, "..");
+    const onDisk = readdirSync(join(root, "src/runtimes"), { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .map((entry) => relative(root, join(entry.parentPath, entry.name)).split(sep).join("/"));
+    // Guards the listing itself: it reaches into the folders, so the loop below checks more than the top files.
+    expect(onDisk).toContain("src/runtimes/claude-code/hooks.ts");
+    const named = [
+      "src/runtimes/claude-code/plugin.ts",
+      "src/runtimes/claude-code/argv.ts",
+      "src/runtimes/claude-code/index.ts",
+      "src/runtimes/claude-code/settings.ts",
+      "src/runtimes/claude-code/sandbox.ts",
+      "src/runtimes/claude-code/credentials.ts",
+      "src/runtimes/capabilities.ts",
+      "src/runtimes/credentials.ts",
+      "src/runtimes/index.ts",
+      "src/runtimes/other-kind/hooks.ts",
+    ];
+    for (const path of [...onDisk, ...named]) {
+      expect(sensitive(path, "klyro-sh/klyro"), path).toBe(true);
+      expect(sensitive(path, OTHER), path).toBe(false);
+    }
+    for (const path of ["src/clock.ts", "src/runtimes.ts", "docs/runtimes.md"]) expect(sensitive(path, "klyro-sh/klyro"), path).toBe(false);
   });
 
   it("leaves out files not on the list", () => {
