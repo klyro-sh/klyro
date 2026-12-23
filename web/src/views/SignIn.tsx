@@ -107,6 +107,8 @@ function useAttempt() {
 }
 type Attempt = ReturnType<typeof useAttempt>;
 
+const RegisterIntro = ({ where = "" }: { where?: string }) => <p>Enter a one-time code to register a passkey for this page{where}. It signs you in too.</p>;
+
 /** The field for a one-time code, and below it where to get one. */
 function CodeField({ label, code, onType, autoFocus, children }: { label: string; code: string; onType: (text: string) => void; autoFocus: boolean; children: ReactNode }) {
   return (
@@ -152,7 +154,7 @@ function PasskeyForm({ own, remote, first, tries, codeOpen, openCode, onEnroll }
   const showCode = first || codeOpen !== undefined;
   return (
     <form onSubmit={submit}>
-      {first && <p>Enter a one-time code to register a passkey for this page. It signs you in too.</p>}
+      {first && <RegisterIntro />}
       {showCode && (
         <CodeField
           label="One-time code"
@@ -203,7 +205,7 @@ function EnrollForm({ own, tries, chosen, onUse, onEnd, onBack }: { own: Code; t
   };
   return (
     <form onSubmit={submit}>
-      <p>Enter a one-time code to register a passkey for this page on this device. It signs you in too.</p>
+      <RegisterIntro where=" on this device" />
       <CodeField
         label="Enrollment code"
         code={code}
