@@ -378,7 +378,7 @@ describe("a ticket's priority on the Now page", () => {
   });
 });
 
-describe("away mode in the header", () => {
+describe("away mode at the foot of the navigation", () => {
   it("shows away mode and the away hours, and turns it on", async () => {
     at("/board");
     routes["GET /api/now"] = nowView();
@@ -389,14 +389,14 @@ describe("away mode in the header", () => {
       return { command: `klyro away ${on ? "on" : "off"}`, away: { away: on, hours: null, timeZone: "UTC" } };
     };
     render(<App />);
-    expect(await screen.findByText("Away off")).toBeTruthy();
+    expect(await screen.findByText("Away is off")).toBeTruthy();
     expect(screen.getByText("away hours 23:00–07:00 Europe/Sofia")).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Turn on" }));
     const dialog = screen.getByRole("dialog");
     expect(within(dialog).getByText("klyro away on")).toBeTruthy();
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Turn on" })));
     expect(posted("/api/away")).toEqual({ on: true });
-    expect(await screen.findByText("Away on")).toBeTruthy();
+    expect(await screen.findByText("Away is on")).toBeTruthy();
   });
 
   it("offers to keep away mode on after the hours while the away hours hold it on", async () => {
@@ -405,7 +405,7 @@ describe("away mode in the header", () => {
     routes["GET /api/away"] = { away: true, why: "hours", hours: { start: "23:00", end: "07:00" }, timeZone: "Europe/Sofia" };
     routes["POST /api/away"] = { command: "klyro away on", away: { away: true, why: "flag", hours: null, timeZone: "UTC" } };
     render(<App />);
-    expect(await screen.findByText("Away (away hours)")).toBeTruthy();
+    expect(await screen.findByText("Away is on (away hours)")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
     fireEvent.click(screen.getByRole("button", { name: "Keep on" }));
     const dialog = screen.getByRole("dialog");
@@ -453,7 +453,7 @@ describe("sessions", () => {
     routes["GET /api/sessions"] = { sessions: [worker] };
     const { unmount } = render(<App />);
     expect(await screen.findByRole("button", { name: "Stop klyro-worker-o-r-3" })).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Sessions" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: /^Sessions/ }).getAttribute("aria-current")).toBe("page");
     unmount();
     render(<App remote />);
     expect(await screen.findByText("klyro-worker-o-r-3")).toBeTruthy();

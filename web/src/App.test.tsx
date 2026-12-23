@@ -77,7 +77,7 @@ describe("app", () => {
     expect(viewFor("/system?finding=N-1&tab=improve")).toBe("/system?tab=improve");
   });
 
-  it("lists Memory after Improve on the localhost page, and only there", async () => {
+  it("lists Memory after Shipped on the localhost page, and only there", async () => {
     expect(viewFor("/memory")).toBe("/memory");
     expect(viewFor("/memory", true, false)).toBe("/inbox");
     at("/memory");
@@ -85,7 +85,7 @@ describe("app", () => {
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Memory" })).toBeTruthy();
     const links = within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
-    expect(links.slice(-2)).toEqual(["Improve", "Memory"]);
+    expect(links.slice(3, 5)).toEqual(["Shipped", "Memory"]);
     expect(document.title).toBe("Memory · Klyro");
   });
 
@@ -95,7 +95,7 @@ describe("app", () => {
     routes["GET /api/shipped"] = { days: [], timeZone: "UTC", total: 0 };
     render(<App />);
     expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
-    expect(screen.getByRole("link", { name: "Decisions" }).getAttribute("aria-current")).toBe("page");
+    expect(screen.getByRole("link", { name: "Inbox" }).getAttribute("aria-current")).toBe("page");
 
     fireEvent.click(screen.getByRole("link", { name: "Shipped" }));
     expect(await screen.findByText("Nothing merged in the last 7 days.")).toBeTruthy();
@@ -106,7 +106,7 @@ describe("app", () => {
 });
 
 describe("over Tailscale", () => {
-  it("offers only Decisions and Sessions, and sends a passkey answer to the localhost page", async () => {
+  it("offers only Inbox, Sessions and More, and sends a passkey answer to the localhost page", async () => {
     expect(isRemote("localhost")).toBe(false);
     expect(isRemote("mac.tail1234.ts.net")).toBe(true);
     expect(viewFor("/settings", true)).toBe("/inbox");
@@ -119,7 +119,7 @@ describe("over Tailscale", () => {
     at("/inbox");
     render(<App remote />);
     const nav = screen.getByRole("navigation", { name: "Views" });
-    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Decisions", "Sessions"]);
+    expect(within(nav).getAllByRole("link").map((a) => a.textContent)).toEqual(["Inbox", "Sessions", "More"]);
     const deploy = await screen.findByRole("article", { name: "Question deploy?" });
     expect(within(deploy).getByText("This answer needs your passkey. Register one for this page (above), or give it on the localhost page of the machine Klyro runs on.")).toBeTruthy();
     // Over Tailscale neither the signed answer nor withdrawing it is offered: both are refused there.
@@ -127,7 +127,7 @@ describe("over Tailscale", () => {
     expect(within(deploy).getByText("A decision that needs your passkey is withdrawn only on the localhost page of the machine Klyro runs on.")).toBeTruthy();
     expect(within(screen.getByRole("article", { name: "Question plain?" })).getAllByRole("button").length).toBe(3);
     expect(screen.queryByText(/No passkey yet/)).toBeNull();
-    fireEvent.click(within(nav).getByRole("link", { name: "Sessions" }));
+    fireEvent.click(within(nav).getByRole("link", { name: /^Sessions/ }));
     expect(await screen.findByText("klyro-worker-x")).toBeTruthy();
   });
 });
@@ -151,8 +151,8 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
 });
 
 describe("over Tailscale with remote.full", () => {
-  const FULL_NAV = ["Now", "Decisions", "Sessions", "Shipped", "Settings", "Updates", "Health", "Improve", "Memory"];
-  const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.textContent);
+  const FULL_NAV = ["Inbox", "Board", "Sessions", "Shipped", "Memory", "System", "Settings", "More"];
+  const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.querySelector("span")?.textContent);
   const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [] };
   const sessions = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
   /** Clicks a link and says whether the page took the click over (preventDefault), stopping the browser's own navigation either way. */
@@ -195,7 +195,7 @@ describe("over Tailscale with remote.full", () => {
     const main = screen.getByRole("main");
     await waitFor(() => expect(calls.some((c) => c.path === "/api/decisions")).toBe(true));
     expect(main.children).toHaveLength(0);
-    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     await act(async () => answer({ decisions: [], passkey: false, remote: true, full: true }));
     expect(await within(main).findByRole("heading", { name: "Health" })).toBeTruthy();
   });
@@ -287,22 +287,23 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
     render(<App remote />);
     expect(await screen.findByText("Nothing waits for you.")).toBeTruthy();
-    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     cleanup();
     at("/inbox");
     routes["GET /api/decisions"] = fail(500, "broken");
     render(<App remote />);
     await waitFor(() => expect(calls.filter((c) => c.path === "/api/decisions").length).toBeGreaterThan(1));
-    expect(navLinks()).toEqual(["Decisions", "Sessions"]);
+    expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     expect(screen.getByRole("heading", { name: "Decisions" })).toBeTruthy();
   });
 
-  it("never reads the full signal on the localhost page", async () => {
+  it("reads no full signal of its own on the localhost page", async () => {
     at("/board");
     routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
-    expect(calls.some((c) => c.path === "/api/decisions")).toBe(false);
+    // The one read is the Inbox count's.
+    expect(calls.filter((c) => c.path === "/api/decisions")).toHaveLength(1);
   });
 
   it("shows session actions and the live terminal with full on, and the read-only screen without it", async () => {
@@ -340,7 +341,7 @@ describe("over Tailscale with remote.full", () => {
     render(<App remote />);
     await screen.findByText("klyro-worker-x");
     await waitFor(() => expect(navLinks()).toEqual(FULL_NAV));
-    expect(clickTakenOver(screen.getByRole("link", { name: "Health" }))).toBe(false);
+    expect(clickTakenOver(screen.getByRole("link", { name: "System" }))).toBe(false);
     // Between two other views the page still moves without loading.
     cleanup();
     at("/system?tab=health");
@@ -477,7 +478,7 @@ describe("over Tailscale with remote.full", () => {
 });
 
 describe("Header", () => {
-  it("shows the logo as the link to Decisions", async () => {
+  it("shows the logo as the link to Inbox", async () => {
     at("/inbox");
     routes["GET /api/decisions"] = { decisions: [], passkey: true };
     render(<App />);
@@ -488,15 +489,14 @@ describe("Header", () => {
 
 describe("addresses", () => {
   const PAGES = [
-    ["Now", "/board"],
-    ["Decisions", "/inbox"],
-    ["Sessions", "/sessions"],
-    ["Shipped", "/shipped"],
-    ["Settings", "/settings"],
-    ["Updates", "/system?tab=updates"],
-    ["Health", "/system?tab=health"],
-    ["Improve", "/system?tab=improve"],
-    ["Memory", "/memory"],
+    ["Inbox", "/inbox", "Decisions"],
+    ["Board", "/board", "Now"],
+    ["Sessions", "/sessions", "Sessions"],
+    ["Shipped", "/shipped", "Shipped"],
+    ["Memory", "/memory", "Memory"],
+    ["System", "/system?tab=health", "Health"],
+    ["Settings", "/settings", "Settings"],
+    ["More", "/more", "More"],
   ] as const;
   const nav = () => within(screen.getByRole("navigation", { name: "Views" }));
   const current = () => nav().getAllByRole("link").filter((a) => a.getAttribute("aria-current") === "page").map((a) => a.textContent);
@@ -523,13 +523,13 @@ describe("addresses", () => {
     at("/shipped");
     render(<App />);
     await screen.findByRole("navigation", { name: "Views" });
-    expect(nav().getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(PAGES.map((p) => [...p]));
-    for (const [label, path] of PAGES.filter(([l]) => l !== "Sessions")) {
+    expect(nav().getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual(PAGES.map((p) => p.slice(0, 2)));
+    for (const [label, path, head] of PAGES.filter(([l]) => l !== "Sessions")) {
       await act(async () => fireEvent.click(nav().getByRole("link", { name: label })));
       expect(location.pathname + location.search).toBe(path);
       expect(current()).toEqual([label]);
-      expect(document.title).toBe(`${label} · Klyro`);
-      await waitFor(() => expect(heading()).toBe(label));
+      expect(document.title).toBe(`${label === "System" ? "Health" : label} · Klyro`);
+      await waitFor(() => expect(heading()).toBe(head));
     }
     // Sessions loads as a page, so it is opened by its address.
     cleanup();
@@ -543,18 +543,18 @@ describe("addresses", () => {
     at("/system?tab=health");
     render(<App />);
     await waitFor(() => expect(heading()).toBe("Health"));
-    await act(async () => fireEvent.click(nav().getByRole("link", { name: "Updates" })));
+    await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Updates" })));
     await waitFor(() => expect(heading()).toBe("Updates"));
     await pop("/system?tab=health");
     await waitFor(() => expect(heading()).toBe("Health"));
-    expect(current()).toEqual(["Health"]);
+    expect(current()).toEqual(["System"]);
   });
 
   it("shows Health for /system with no tab or an unknown one, and Decisions for an unknown address", async () => {
-    for (const [path, label] of [["/system", "Health"], ["/system?tab=x", "Health"], ["/nowhere", "Decisions"]] as const) {
+    for (const [path, head, label] of [["/system", "Health", "System"], ["/system?tab=x", "Health", "System"], ["/nowhere", "Decisions", "Inbox"]] as const) {
       at(path);
       render(<App />);
-      await waitFor(() => expect(heading(), path).toBe(label));
+      await waitFor(() => expect(heading(), path).toBe(head));
       expect(current()).toEqual([label]);
       cleanup();
     }
@@ -1601,7 +1601,7 @@ describe("Now", () => {
     expect(cards).toEqual(["#3 T3waiting for permission 12 min", "#4 T4waiting on manager 5 min: Which cache?", "#2 T2working"]);
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
     // Set in an effect, which can run after the column is on the page.
-    await waitFor(() => expect(document.title).toBe("(1) Now · Klyro"));
+    await waitFor(() => expect(document.title).toBe("(1) Board · Klyro"));
   });
 
   it("puts the sessions in a named table, the card menu beside its link, states in toned badges and problems in the health list", async () => {

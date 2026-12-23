@@ -113,26 +113,26 @@ describe("a click on the place that is open", () => {
     expect(scrolled.mock.calls).toEqual([[0, 0]]);
   });
 
-  it("does the same for the logo on Decisions", async () => {
+  it("does the same for the logo on Inbox", async () => {
     await show("/inbox?id=x");
     const before = history.length;
     await click(screen.getByRole("link", { name: "Klyro" }));
     expect([address(), history.length]).toEqual(["/inbox", before + 1]);
   });
 
-  it.each(["/system", "/system?tab=x", "/system?tab=health"])("adds no entry for Health at %s", async (path) => {
+  it.each(["/system", "/system?tab=x", "/system?tab=health"])("adds no entry for System at %s", async (path) => {
     await show(path);
     const before = history.length;
-    await click(link("Health"));
+    await click(link("System"));
     expect([address(), history.length]).toEqual([path, before]);
     expect(scrolled).toHaveBeenCalledTimes(1);
   });
 
   it("drops what else the System page's address holds", async () => {
-    await show("/system?tab=improve&finding=N-1");
+    await show("/system?tab=health&finding=N-1");
     const before = history.length;
-    await click(link("Improve"));
-    expect([address(), history.length]).toEqual(["/system?tab=improve", before + 1]);
+    await click(link("System"));
+    expect([address(), history.length]).toEqual(["/system?tab=health", before + 1]);
   });
 
   it.each([{ metaKey: true }, { ctrlKey: true }, { shiftKey: true }, { button: 1 }])("leaves a click with %o to the browser", async (init) => {

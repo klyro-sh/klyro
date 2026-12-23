@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
 import { activityText } from "../../../../src/web/shared";
-import { api } from "../../api";
+import { read } from "../../api";
 import { Button, EmptyState, ErrorState, LoadingState } from "../../components";
 import { usePoll } from "../../usePoll";
 import { SessionTable } from "../Sessions";
@@ -24,7 +24,7 @@ function stored(): string | null {
  * next visit.
  */
 export function SessionsWorkspace({ remote }: { remote: boolean }) {
-  const polled = usePoll(() => api<SessionsResponse>("/api/sessions"), 15_000, { on: ["session", "sessions"], always: true });
+  const polled = usePoll(() => read<SessionsResponse>("/api/sessions"), 15_000, { on: ["session", "sessions"], always: true });
   const data = polled.data;
   // Chosen once the list is in: a ?session= or remembered name that is not listed is not opened.
   const [selected, setSelected] = useState<string | undefined>();

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
-import { act, cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SettingsView } from "../../src/web/shared";
 import { App } from "./App";
@@ -150,6 +150,18 @@ describe("every view is live without a click", () => {
     });
   }
 
+  it("reads /api/sessions once as the tab shows, though a browser runs microtasks between an event's listeners", async () => {
+    const add = vi.spyOn(document, "addEventListener");
+    await show("/sessions", true);
+    const shown = add.mock.calls.filter(([type]) => type === "visibilitychange").map(([, listener]) => listener as () => void);
+    const before = loads("/api/sessions");
+    for (const listener of shown) {
+      await act(async () => listener());
+      await flush();
+    }
+    expect(loads("/api/sessions")).toBe(before + 1);
+  });
+
   it("does not poll a view the stream keeps current while the stream is open", async () => {
     await show("/system?tab=improve");
     await tick(600_000);
@@ -225,9 +237,9 @@ describe("what the owner is doing is never clobbered", () => {
 });
 
 describe("the live indicator", () => {
-  it("says Live while the stream is open, with no Refresh button anywhere", async () => {
+  it("says nothing while the stream is open, with no Refresh button anywhere", async () => {
     await show("/board");
-    expect(screen.getByText("Live")).toBeTruthy();
+    expect(within(screen.getByRole("banner")).getByRole("status", { name: "Connection" }).textContent).toBe("");
     expect(screen.queryByRole("button", { name: "Refresh" })).toBeNull();
   });
 

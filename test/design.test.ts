@@ -100,6 +100,11 @@ describe("design tokens", async () => {
     "--radius-lg": "14px",
     "--radius-full": "999px",
     "--control-height": "40px",
+    "--side-width": "208px",
+    "--side-link-height": "38px",
+    "--safe-bottom": "env(safe-area-inset-bottom, 0px)",
+    "--safe-left": "env(safe-area-inset-left, 0px)",
+    "--safe-right": "env(safe-area-inset-right, 0px)",
   };
 
   it("holds the exact light and dark value of every colour", () => {
@@ -516,6 +521,84 @@ function missingDemoTwins(css: string): string[] {
   }
   return found;
 }
+
+/** The body of the first @media block for `query` in a stylesheet. */
+function mediaBody(css: string, query: string): string {
+  const start = css.indexOf(`@media (${query}) {`);
+  if (start < 0) throw new Error(`no @media (${query})`);
+  const open = css.indexOf("{", start) + 1;
+  let end = open;
+  for (let depth = 1; depth > 0 && end < css.length; end++) depth += css[end] === "{" ? 1 : css[end] === "}" ? -1 : 0;
+  return css.slice(open, end - 1);
+}
+
+describe("the navigation", async () => {
+  const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+  const wide = styles.slice(0, styles.indexOf("@media"));
+  const phone = mediaBody(styles, "max-width: 720px");
+  /** The value of each side of a padding, the parentheses of calc() kept whole: top, right, bottom, left. */
+  const sides = (padding: string | undefined) => (padding ?? "").match(/calc\((?:[^()]|\([^()]*\))*\)|\S+/g) ?? [];
+
+  it("keeps clear of the phone's edges, which the browser check has none of", async () => {
+    expect(await readFile(join(ROOT, "web", "index.html"), "utf8")).toMatch(/<meta name="viewport" content="[^"]*viewport-fit=cover[^"]*"/);
+    const bar = sides(declsFor(phone, ".side").padding);
+    expect(bar).toHaveLength(4);
+    expect(bar[2]).toContain("var(--safe-bottom)");
+    const sidebar = declsFor(wide, ".side");
+    expect(sides(sidebar.padding)[3]).toContain("var(--safe-left)");
+    expect(sidebar.width).toBe("calc(var(--side-width) + var(--safe-left))");
+    expect(sides(declsFor(wide, ".app > main").padding)[1]).toContain("var(--safe-right)");
+    // On a phone the view keeps its right inset and adds the left one.
+    const view = declsFor(phone, ".app > main");
+    expect(view["padding-left"]).toContain("var(--safe-left)");
+    expect([view.padding, view["padding-right"]]).toEqual([undefined, undefined]);
+    const signIn = sides(declsFor(wide, ".shell").padding);
+    expect([signIn[1], signIn[2], signIn[3]].map((side) => /var\(--safe-(\w+)\)/.exec(side ?? "")?.[1])).toEqual(["right", "bottom", "left"]);
+  });
+
+  it("keeps the bar's height free for a control that takes the focus, from the values the bar itself uses", () => {
+    const bar = sides(declsFor(phone, ".side").padding);
+    const line = { ...declsFor(wide, ".side .live-lost"), ...declsFor(phone, ".side .live-lost") };
+    // The height of what stands in the bar, top to bottom, and 4px for the outline.
+    const height = [
+      declsFor(phone, ".side nav a")["min-height"],
+      bar[0],
+      ...(/^calc\((.*)\)$/.exec(bar[2] ?? "")?.[1]?.split(" + ") ?? []),
+      `${line["font-size"]} * ${line["line-height"]}`,
+      /^0 0 (\S+)$/.exec(line.margin ?? "")?.[1],
+      "var(--space-2)",
+    ];
+    expect(declsFor(phone, ":root")["scroll-padding-bottom"]).toBe(`calc(${height.join(" + ")})`);
+  });
+
+  it("moves the first link of the foot, and the ones after it, to the bottom of the sidebar", () => {
+    expect(declsFor(wide, ".side nav")).toMatchObject({ "flex-grow": "1", "flex-direction": "column" });
+    expect(declsFor(wide, ".side nav a:not(.side-foot) + .side-foot")).toEqual({ "margin-top": "auto" });
+  });
+
+  it("gives the sign-in screen and the view one width, and the phone's view none", () => {
+    expect(styles.match(/max-width: 1200px/g)).toHaveLength(1);
+    expect(declsFor(wide, ".app > main")["max-width"]).toBe(declsFor(wide, ".shell")["max-width"]);
+    expect(declsFor(phone, ".app > main")["max-width"]).toBe("none");
+  });
+
+  it("changes a link under the pointer, but never the current place", () => {
+    const hovers = rules(styles).flatMap((r) => r.selectors).filter((s) => s.startsWith(".side") && s.includes(":hover"));
+    expect(hovers).toEqual([".side nav a:not([aria-current]):hover", ".side .k-button:hover:enabled"]);
+    expect(declsFor(wide, hovers[0] ?? "")).toEqual({ background: "var(--side-hover)" });
+    expect(declsFor(wide, ".side nav a[aria-current]")).toMatchObject({ background: "var(--side-current)", color: "var(--side-current-text)" });
+  });
+
+  it("sets the away line's state in the strong weight, not the browser's bold", () => {
+    expect(declsFor(styles, ".away-line strong")).toEqual({ "font-weight": "var(--weight-strong)" });
+  });
+
+  it("takes every colour from the --side tokens", () => {
+    const used = rules(styles).filter((r) => r.selectors.some((s) => s.startsWith(".side"))).flatMap((r) => ["color", "background", "border-color", "border-top", "outline"].map((p) => r.decls[p])).filter((v) => v !== undefined);
+    expect(used.length).toBeGreaterThan(8);
+    expect(used.filter((v) => v !== "transparent" && !/var\(--side[\w-]*\)$/.test(v))).toEqual([]);
+  });
+});
 
 describe("the components", async () => {
   const COMPONENTS = join(WEB_SRC, "components");

@@ -695,6 +695,16 @@ describe("Now view", () => {
     await w.views.now();
     expect(w.doctorRuns()).toBe(3);
   });
+
+  it("runs the setup checks once for reads that come at the same time, but again for a refresh", async () => {
+    const w = await world();
+    const [first, second] = await Promise.all([w.views.checks(false), w.views.checks(false)]);
+    expect(w.doctorRuns()).toBe(1);
+    expect(second).toBe(first);
+    w.clock.advance(HEALTH_TTL_MS);
+    await Promise.all([w.views.checks(false), w.views.checks(true)]);
+    expect(w.doctorRuns()).toBe(3);
+  });
 });
 
 describe("Shipped view", () => {

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/settings?section=access"}
-import { act, cleanup, configure, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { IdentityView, RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
@@ -27,6 +27,7 @@ beforeEach(() => {
     "GET /api/settings": SETTINGS_VIEW,
     "GET /api/admin/remote": REMOTE,
     "GET /api/events": () => new Promise(() => {}),
+    "GET /api/away": { away: false, hours: null, timeZone: "UTC" },
     "POST /api/signout": { signedOut: true },
   };
   stubStorage();
@@ -46,16 +47,26 @@ afterEach(() => {
 });
 
 const signOut = () => screen.findByRole("button", { name: "Sign out" });
+/** What the header of a signed-in page holds, by role and name. */
+const parts = () =>
+  [
+    screen.queryByRole("navigation", { name: "Views" }),
+    screen.queryByRole("button", { name: "Turn on" }),
+    within(screen.getByRole("banner")).queryByRole("status", { name: "Connection" }),
+  ].map((part) => part !== null);
 const noView = () => {
+  expect(parts()).toEqual([false, false, false]);
   expect(screen.queryByRole("heading", { name: "Settings" })).toBeNull();
   expect(screen.queryByRole("navigation")).toBeNull();
-  expect(document.querySelector(".away-chip, .live, .settings-body")).toBeNull();
+  expect(document.querySelector(".settings-body")).toBeNull();
 };
 
 describe("Sign out", () => {
   it("shows at the top of Access while signed in, and not with sign-in off", async () => {
     render(<App />);
     const button = await signOut();
+    expect(await screen.findByRole("button", { name: "Turn on" })).toBeTruthy();
+    expect(parts()).toEqual([true, true, true]);
     const access = button.closest(".settings-body > div");
     expect(access?.firstElementChild?.contains(button)).toBe(true);
     expect((access as HTMLElement).hidden).toBe(false);

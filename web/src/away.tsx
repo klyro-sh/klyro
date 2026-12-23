@@ -2,6 +2,7 @@ import { createContext, type ReactNode, useContext } from "react";
 import type { AwayView } from "../../src/web/shared-actions";
 import { useActions } from "./action-dialog";
 import { api } from "./api";
+import { Button } from "./components";
 import { usePoll } from "./usePoll";
 
 /** Away mode as the page shows it, and the button that switches the owner's flag. */
@@ -18,8 +19,8 @@ export interface Away {
 
 const AwayContext = createContext<Away | undefined>(undefined);
 
-/** Away mode for the header's chip and the More page; undefined until the server answers, and for a server without the away routes. */
-export function useAway(): Away | undefined {
+/** Away mode for its line; undefined until the server answers, and for a server without the away routes. */
+function useAway(): Away | undefined {
   return useContext(AwayContext);
 }
 
@@ -54,4 +55,22 @@ function usePolledAway(): Away | undefined {
         runLabel: label,
       }),
   };
+}
+
+const AWAY_LINE: Record<Away["state"], string> = { off: "Away is off", on: "Away is on", hours: "Away is on (away hours)" };
+
+/** Whether away mode is on and why, the away hours, and the button that switches the owner's flag: at the sidebar's foot and on the More page. */
+export function AwayLine() {
+  const away = useAway();
+  if (away === undefined) return null;
+  return (
+    <div className="away-line">
+      <p>
+        <strong>{AWAY_LINE[away.state]}</strong> <span className="muted">{away.hours}</span>
+      </p>
+      <Button variant="secondary" onClick={away.press}>
+        {away.label}
+      </Button>
+    </div>
+  );
 }

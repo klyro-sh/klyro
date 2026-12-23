@@ -15,7 +15,7 @@
 .terminal-find { display: flex; gap: var(--space-3); }
 .terminal-find input { flex: 1; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 
-@media (max-width: 900px) {
+@media (max-width: 1100px) {
   .sessions-workspace { grid-template-columns: 1fr; }
   .session-pane { position: static; }
 }

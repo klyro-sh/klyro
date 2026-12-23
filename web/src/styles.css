@@ -12,13 +12,54 @@ h1 { font-size: var(--text-xl); font-weight: var(--weight-heading); font-stretch
 h2 { font-size: var(--text-lg); font-weight: var(--weight-section); margin: calc(var(--space-6) + var(--space-4)) 0 var(--space-4); }
 h3 { font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--text); margin: var(--space-6) 0 var(--space-2); }
 
-.shell { max-width: 1200px; margin: 0 auto; padding: 0 var(--space-7) calc(var(--space-8) * 1.5); }
+/* The view's width, signed out and signed in. */
+.shell, .app > main { max-width: 1200px; }
+
+/* Signed out: the logo above the sign-in screen. */
+.shell { margin: 0 auto; padding: 0 calc(var(--space-7) + var(--safe-right)) calc(var(--space-8) * 1.5 + var(--safe-bottom)) calc(var(--space-7) + var(--safe-left)); }
 .top { display: flex; align-items: center; gap: var(--space-6); padding: var(--space-6) 0; border-bottom: 1px solid var(--line); margin-bottom: var(--space-7); }
 .brand { flex: none; line-height: 0; border-radius: var(--radius-sm); }
-.top nav { display: flex; gap: var(--space-2); flex-wrap: wrap; }
-.top nav a { color: var(--muted); text-decoration: none; padding: var(--space-3) var(--space-4); border-radius: var(--radius-sm); }
-.top nav a:hover { color: var(--text); background: var(--panel); }
-.top nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); font-weight: var(--weight-strong); }
+
+/* Signed in: the sidebar beside the view. Up to 720px wide, a bar at the bottom of the window (the block after these rules). */
+.app { display: flex; align-items: flex-start; }
+.app > main { flex: 1 1 0; min-width: 0; padding: var(--space-7) calc(var(--space-7) + var(--safe-right)) calc(var(--space-8) * 1.5) var(--space-7); }
+.side { position: sticky; top: 0; flex: none; display: flex; flex-direction: column; width: calc(var(--side-width) + var(--safe-left)); height: 100dvh; overflow-y: auto; padding: var(--space-7) var(--space-5) var(--space-6) calc(var(--space-5) + var(--safe-left)); background: var(--side); color: var(--side-text); }
+.side > * { flex-shrink: 0; }
+.side .brand { align-self: flex-start; margin: 0 0 var(--space-7) var(--space-4); }
+.side nav { flex-grow: 1; display: flex; flex-direction: column; gap: var(--space-1); }
+.side nav a { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); min-height: var(--side-link-height); padding: 0 var(--space-5); border-radius: var(--radius-sm); color: var(--side-text); text-decoration: none; white-space: nowrap; }
+.side nav a:not([aria-current]):hover { background: var(--side-hover); }
+.side nav a[aria-current] { background: var(--side-current); color: var(--side-current-text); font-weight: var(--weight-strong); }
+.side nav a:not(.side-foot) + .side-foot { margin-top: auto; }
+.side nav .side-phone { display: none; }
+.side a:focus-visible, .side .k-button:focus-visible { outline: 2px solid var(--side-text); outline-offset: 2px; }
+.side-count { font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.side .live-lost { margin-top: var(--space-5); padding: 0 var(--space-5); font-size: var(--text-sm); }
+.side .away-line { margin-top: var(--space-5); padding: var(--space-5) 0 0 var(--space-5); border-top: 1px solid var(--side-line); font-size: var(--text-sm); }
+.side .away-line .muted { display: block; color: var(--side-text); }
+.side .k-button { border-color: var(--side-text); background: transparent; color: var(--side-text); }
+.side .k-button:hover:enabled { background: var(--side-hover); }
+
+@media (max-width: 720px) {
+  /*
+   * The bar's height, so a control that takes the focus is not under it: a link, the bar's padding, the connection
+   * line with its margin, and --space-2 for the control's focus outline. test/design.test.ts keeps it in step.
+   */
+  :root { scroll-padding-bottom: calc(var(--control-height) + var(--space-4) + var(--space-4) + var(--safe-bottom) + var(--text-sm) * var(--leading-body) + var(--space-3) + var(--space-2)); }
+  .app { flex-direction: column; align-items: stretch; min-height: 100dvh; }
+  .app > main { flex: 1 0 auto; max-width: none; padding-left: calc(var(--space-7) + var(--safe-left)); }
+  .side { order: 1; top: auto; bottom: 0; z-index: var(--z-sticky); width: auto; height: auto; overflow: visible; padding: var(--space-4) calc(var(--space-5) + var(--safe-right)) calc(var(--space-4) + var(--safe-bottom)) calc(var(--space-5) + var(--safe-left)); }
+  .side nav { flex-direction: row; gap: var(--space-2); }
+  .side nav a { flex: 1 1 0; justify-content: center; min-height: var(--control-height); padding: 0; border-radius: var(--radius-row); }
+  .side nav .side-phone { display: flex; }
+  .side .brand, .side .side-wide, .side .side-count, .side .away-line { display: none; }
+  .side .live { order: -1; }
+  .side .live-lost { margin: 0 0 var(--space-3); padding: 0; line-height: var(--leading-body); text-align: center; }
+}
+
+.away-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
+.away-line p { margin: 0; }
+.away-line strong { font-weight: var(--weight-strong); }
 
 .view-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
 .head-tools { display: flex; align-items: center; gap: var(--space-5); }
@@ -77,8 +118,8 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 .settings-body details.card > summary .badge { margin-left: var(--space-4); }
 .prompt { max-height: 24rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-@media (max-width: 720px) {
-  .top { gap: var(--space-6); flex-wrap: wrap; }
+/* The view beside the sidebar has little room, so these stack well before a phone's width. */
+@media (max-width: 960px) {
   .row { grid-template-columns: 1fr; gap: var(--space-2); }
   .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
   .settings-nav { position: static; display: flex; flex-wrap: wrap; }
@@ -87,14 +128,8 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 .log { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 details.card summary { cursor: pointer; }
 
-/* Owner actions: buttons beside what needs the owner, the action dialog, card menus, the away chip. */
+/* Owner actions: buttons beside what needs the owner, the action dialog, card menus. */
 button.small-button { min-height: 0; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
-.away-chip { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-4); font-size: var(--text-sm); white-space: nowrap; }
-.away-chip.away-on > span:first-child { color: var(--warn); font-weight: var(--weight-strong); }
-.live { margin-left: auto; display: inline-flex; align-items: center; gap: var(--space-3); font-size: var(--text-sm); color: var(--muted); white-space: nowrap; }
-.away-chip + .live { margin-left: 0; }
-.live-dot { width: 0.55rem; height: 0.55rem; border-radius: var(--radius-full); background: var(--warn); }
-.live-live .live-dot { background: var(--good); }
 dialog.dialog::backdrop { background: var(--backdrop); }
 .dialog { color: var(--text); width: min(46rem, calc(100% - 2rem)); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
 .dialog h2 { margin-top: 0; }

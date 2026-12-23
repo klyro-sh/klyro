@@ -9,7 +9,7 @@ import { clearToken, dropToken, onAskIdentity, storedToken } from "./session";
  * sign-in screen yet, and while sign-in is on it shows the server's refusal.
  */
 export interface IdentityState {
-  /** The first read has ended, with an answer or without one; until then only the header shows. */
+  /** The first read has ended, with an answer or without one; until then only the logo shows. */
   readonly settled: boolean;
   /** The last answer; undefined before one came, which reads as sign-in off. */
   readonly view: IdentityView | undefined;
