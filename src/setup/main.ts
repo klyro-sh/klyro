@@ -56,6 +56,11 @@ try {
         return { timeZone: config.timeZone, maxWorkingSessions: config.maxWorkingSessions, inboxPort: config.inbox.port, remoteEnabled: config.remote.enabled };
       },
       passkeyRegistered: async () => (await new PasskeyStore(join(paths.stateDir, "passkey.json")).read()) !== undefined,
+      signInOn: () =>
+        loadConfig(paths.configFile).then(
+          ({ config }) => config.identity.signIn,
+          () => true,
+        ),
       jobsInstalled: async () => (await Promise.all(JOBS.map((job) => scheduler.status(job.name)))).every((status) => status.installed),
       tracks: async () => (await new TrackRegistry(join(paths.configDir, "tracks.json")).list()).map((entry) => formatTicketRef(entry.ref)),
       klyroOnPath: () => findOnPath("klyro", PATH),

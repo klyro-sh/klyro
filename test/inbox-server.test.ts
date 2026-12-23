@@ -371,13 +371,13 @@ describe("web app API", () => {
     ["default", { autoMerge: "false" }, { gates: { autoMerge: true } }, {}],
   ])("takes autoMerge %s unsigned only before a passkey is registered", async (value, switches: Record<string, string>, config: RawConfig, stored) => {
     const change = { kind: "switch", track: "o/r#1", name: "autoMerge", value };
-    const open = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", ...config }) });
+    const open = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", identity: { signIn: false }, ...config }) });
     const set = await open.api("/api/v1/settings", change);
     expect(set.status).toBe(200);
     expect(set.body.settings).toMatchObject({ tracks: [{ ref: "o/r#1", switches: { autoMerge: true } }] });
     expect(JSON.parse(await readFile(join(open.dir, "tracks.json"), "utf8")).tracks[0].switches).toEqual(stored);
 
-    const locked = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", ...config }) });
+    const locked = await serve({ switches, config: JSON.stringify({ timeZone: "UTC", identity: { signIn: false }, ...config }) });
     const key = new SoftAuthenticator(locked.origin);
     const options = await locked.api("/api/passkey/options", {});
     expect((await locked.api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) })).status).toBe(200);
@@ -958,7 +958,7 @@ describe("API v1 on the localhost page", () => {
 
   it("shows sessions.worker.small in the worker's settings", async () => {
     const { api, configFile } = await serve();
-    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
+    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false }, sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
     const body = settingsSchema.parse((await api("/api/v1/settings")).body);
     expect(body.settings.worker).toEqual({
       runtime: null,
@@ -983,7 +983,7 @@ describe("API v1 on the localhost page", () => {
     expect((await set("sessions.worker.small.effort", "bogus")).status).toBe(400);
     expect([await readFile(configFile, "utf8"), await readFile(log, "utf8")]).toEqual(before);
 
-    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
+    await writeFile(configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false }, sessions: { worker: { model: "opus", small: { model: "haiku" } } } }));
     const cleared = await set("sessions.worker.small.model", "null");
     expect(cleared.status).toBe(200);
     const view = settingsSchema.parse(cleared.body.settings);

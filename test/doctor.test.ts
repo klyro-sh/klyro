@@ -43,6 +43,16 @@ async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
   };
 }
 
+/** One sign-in device, as `identity/devices.json` holds it. */
+const DEVICE = { id: "d1", kind: "remote-browser", label: "Fake Phone", credentialId: "fake-credential-id", alg: -7, scopes: ["read"], enrolledAt: "2026-12-10T12:00:00.000Z", lastSeenAt: "2026-12-10T12:00:00.000Z" };
+const DEVICES = JSON.stringify({ version: 1, devices: [DEVICE] });
+
+/** Records a sign-in device, as an owner who has signed in has. */
+async function signedInOnce(d: DoctorDeps): Promise<void> {
+  await mkdir(join(d.paths.stateDir, "identity"), { recursive: true });
+  await writeFile(join(d.paths.stateDir, "identity", "devices.json"), DEVICES);
+}
+
 describe("runDoctor", () => {
   it.each(["ready", "other home", "recorded home", "relative home", "signed-out", "not isolated"])("probes only the active blind-pick Codex alias: %s", async mode => {
     const calls: string[] = [];
@@ -88,6 +98,7 @@ describe("runDoctor", () => {
 
   it("passes every check on a healthy setup", async () => {
     const d = await deps();
+    await signedInOnce(d);
     const home = dirname(d.paths.configDir);
     await mkdir(join(home, "Library", "LaunchAgents"), { recursive: true });
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
@@ -218,6 +229,7 @@ describe("runDoctor", () => {
       return allToolsWork(program, args);
     }).run;
     const d = await deps({ platform: "linux", run });
+    await signedInOnce(d);
     const home = dirname(d.paths.configDir);
     const units = join(home, ".config", "systemd", "user");
     await mkdir(units, { recursive: true });
@@ -279,20 +291,84 @@ describe("runDoctor", () => {
     expect((await runDoctor(d)).find((r) => r.name === "remote")).toMatchObject({ status: "warn", detail: expect.stringContaining("points elsewhere") });
   });
 
-  it("says whether sign-in is on, and is ok with remote access on too", async () => {
-    const d = await deps();
-    await mkdir(d.paths.configDir, { recursive: true });
-    const check = async (config: string) => {
-      await writeFile(d.paths.configFile, config);
-      return (await runDoctor(d)).find((r) => r.name === "identity");
-    };
-    for (const signIn of [true, false]) {
-      for (const enabled of [true, false]) {
-        const found = await check(JSON.stringify({ identity: { signIn }, remote: { enabled } }));
-        expect(found, `${signIn} ${enabled}`).toEqual({ name: "identity", status: "ok", detail: signIn ? "sign-in on" : "sign-in off" });
+  describe("identity", () => {
+    const SECRET = DEVICE.credentialId;
+    const PASSKEY = JSON.stringify({ id: SECRET, publicKey: "fake-public-key", counter: 0, registeredAt: "2026-12-10T12:00:00.000Z" });
+    const CODE = "klyro identity code";
+    const ON = "klyro config set identity.signIn true";
+
+    /** The identity check over these files; `denied` files exist but may not be read. */
+    const check = async (files: { config?: string; devices?: string; passkey?: string; denied?: ReadonlyArray<"devices" | "passkey"> }) => {
+      const d = await deps();
+      await mkdir(d.paths.configDir, { recursive: true });
+      await mkdir(join(d.paths.stateDir, "identity"), { recursive: true });
+      const at = { devices: join(d.paths.stateDir, "identity", "devices.json"), passkey: join(d.paths.stateDir, "passkey.json") };
+      if (files.config !== undefined) await writeFile(d.paths.configFile, files.config);
+      for (const name of ["devices", "passkey"] as const) {
+        const text = files[name];
+        if (text !== undefined) await writeFile(at[name], text);
+        if (files.denied?.includes(name) === true) await chmod(at[name], 0o000);
       }
-    }
-    expect(await check("{")).toEqual({ name: "identity", status: "ok", detail: "see the config check" });
+      const found = (await runDoctor(d)).find((r) => r.name === "identity");
+      if (found === undefined) throw new Error("no identity check");
+      const text = JSON.stringify(found);
+      for (const hidden of [SECRET, DEVICE.label, d.paths.stateDir, d.paths.configDir, ".json"]) expect(text).not.toContain(hidden);
+      expect(found.status).not.toBe("fail");
+      return { status: found.status, detail: found.detail, commands: (found.fixes ?? []).map((f) => f.command) };
+    };
+
+    it("is ok once a sign-in device is recorded", async () => {
+      expect(await check({ devices: DEVICES, passkey: PASSKEY })).toEqual({ status: "ok", detail: "sign-in on, sign-in devices: 1", commands: [] });
+    });
+
+    it("warns with no device, and says what the first sign-in needs", async () => {
+      const none = await check({});
+      expect(none).toMatchObject({ status: "warn", commands: [CODE] });
+      expect(none.detail).toMatch(/asks for a sign-in.*first one needs a one-time code.*registers your passkey/);
+      const kept = await check({ config: JSON.stringify({ timeZone: "UTC" }), passkey: PASSKEY });
+      expect(kept).toMatchObject({ status: "warn", commands: ["klyro passkey status", CODE] });
+      expect(kept.detail).toMatch(/first one needs a one-time code.*registered passkey is yours/);
+    });
+
+    it("warns while sign-in is off, and says who is let in", async () => {
+      const off = (remote: object) => check({ config: JSON.stringify({ identity: { signIn: false }, remote }), devices: DEVICES });
+      const local = await off({});
+      expect(local).toMatchObject({ status: "warn", commands: [ON] });
+      expect(local.detail).toContain("local programs");
+      expect(local.detail).not.toContain("Tailscale");
+      const remote = await off({ enabled: true });
+      expect(remote).toMatchObject({ status: "warn", commands: [ON] });
+      expect(remote.detail).toContain("over Tailscale");
+      expect(remote.detail).not.toContain("full portal");
+      const full = await off({ enabled: true, full: true });
+      expect(full).toMatchObject({ status: "warn", commands: [ON] });
+      expect(full.detail).toContain("the full portal is open to those devices");
+      expect((await off({ full: true })).detail).toBe(local.detail);
+    });
+
+    it("warns about a device store or a passkey record it cannot use", async () => {
+      expect(await check({ devices: "{", passkey: PASSKEY })).toMatchObject({ status: "warn", commands: ["klyro identity reset"] });
+      const torn = await check({ passkey: "{" });
+      expect(torn).toMatchObject({ status: "warn", commands: ["klyro passkey remove", CODE] });
+      expect(torn.detail).toContain("the passkey was not checked");
+    });
+
+    // The superuser reads a file whatever its mode.
+    it.skipIf(process.getuid?.() === 0)("is ok where it may not read them, and says what was not checked", async () => {
+      const devices = await check({ devices: DEVICES, passkey: PASSKEY, denied: ["devices", "passkey"] });
+      expect(devices).toMatchObject({ status: "ok", commands: [] });
+      expect(devices.detail).toContain("the sign-in devices were not checked");
+      const passkey = await check({ passkey: PASSKEY, denied: ["passkey"] });
+      expect(passkey).toMatchObject({ status: "ok", commands: [] });
+      expect(passkey.detail).toContain("the passkey was not checked");
+      // A broken record beside an unreadable one still warns.
+      expect((await check({ devices: DEVICES, passkey: "{", denied: ["devices"] })).status).toBe("warn");
+      expect((await check({ devices: "{", passkey: PASSKEY, denied: ["passkey"] })).status).toBe("warn");
+    });
+
+    it("leaves a config that does not load to the config check", async () => {
+      expect(await check({ config: "{" })).toEqual({ status: "ok", detail: "see the config check", commands: [] });
+    });
   });
 
   it("reads the remote portal's TLS key exchange only while remote access is on", async () => {

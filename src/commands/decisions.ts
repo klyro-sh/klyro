@@ -218,8 +218,6 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
       const identity = identityStore(deps);
       const codes = identityCodes(deps);
-      // Read before the server answers: a config.json deleted after this start cannot turn sign-in off.
-      await signIn.signInOn();
       const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so

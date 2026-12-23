@@ -24,7 +24,7 @@ import { GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAcc
 import { rateLimitedUntil } from "./github/tracker.js";
 import { linearSetup, mappedRepo } from "./linear/config.js";
 import { checkLinear } from "./linear/doctor.js";
-import { type Env, type KlyroPaths, remoteKeysFile } from "./paths.js";
+import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.js";
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
@@ -46,7 +46,9 @@ import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./tr
 import { backendUrl, checkServe, type ServeRecord, ServeRecordStore } from "./remote/serve.js";
 import { Tailscale, type TailscaleSelf } from "./remote/tailscale.js";
 import { judgeKeyExchange, type KeyExchange, probeKeyExchange } from "./remote/key-exchange.js";
+import { PasskeyStore } from "./decisions/passkey.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
+import { IdentityStore } from "./identity/store.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
@@ -245,7 +247,14 @@ async function checkRemote(deps: DoctorDeps, reads: RemoteReads): Promise<Omit<C
     : { status: "warn", detail: `${health.detail}; ${signers}; ${full}`, fixes: [{ kind: "page", page: "/settings", section: "access", label: "Set up remote access again in Settings", command: "klyro remote setup" }] };
 }
 
-/** Passkey sign-in (SPEC "Identity"), which covers the localhost page and the Tailscale page. */
+const SIGN_IN_CODE_FIX: CheckFix = { kind: "command", command: "klyro identity code", why: "prints a one-time sign-in code, which only you may do, in a terminal outside Klyro sessions" };
+
+/**
+ * Passkey sign-in (SPEC "Identity"), which covers the localhost page and the
+ * Tailscale page: whether it is on, and what the owner's first sign-in needs.
+ * `klyro update` prints this after an update. It names no credential id, device
+ * label or path, so it never repeats an error's own text.
+ */
 async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -253,7 +262,52 @@ async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
   } catch {
     return { status: "ok", detail: "see the config check" };
   }
-  return { status: "ok", detail: config.identity.signIn ? "sign-in on" : "sign-in off" };
+  const { identity, remote } = config;
+  if (!identity.signIn) {
+    const who = remote.enabled ? "local programs, and your devices let in over Tailscale, get in without a sign-in" : "local programs get in without a sign-in";
+    const full = remote.enabled && remote.full ? "; the full portal is open to those devices" : "";
+    return {
+      status: "warn",
+      detail: `sign-in off: ${who}${full}`,
+      fixes: [{ kind: "command", command: configCommand("identity.signIn", "true"), why: "turns passkey sign-in on for both pages; only you change it, in a terminal outside Klyro sessions" }],
+    };
+  }
+  const devices = await readKept(() => new IdentityStore(deps.paths.stateDir, systemClock).devices());
+  if (devices === "broken") {
+    return {
+      status: "warn",
+      detail: "sign-in on, but the record of sign-in devices cannot be used, so nobody can sign in",
+      fixes: [{ kind: "command", command: "klyro identity reset", why: "forgets every sign-in device and session and prints a new code; only you may do that, in a terminal outside Klyro sessions" }],
+    };
+  }
+  if (devices !== "denied" && devices.length > 0) return { status: "ok", detail: `sign-in on, sign-in devices: ${devices.length}` };
+  const passkey = await readKept(() => new PasskeyStore(passkeyFile(deps.paths.stateDir)).read());
+  const seen = devices === "denied" ? "sign-in on; the sign-in devices were not checked: this process may not read them" : "sign-in on, with no sign-in device yet: the page asks for a sign-in, and the first one needs a one-time code";
+  if (passkey === "broken") {
+    return {
+      status: "warn",
+      detail: `${seen}; the passkey was not checked: its record cannot be used, so remove it and register again with a code`,
+      fixes: [{ kind: "command", command: "klyro passkey remove", why: "removes the passkey whose record cannot be used; only you may do that" }, SIGN_IN_CODE_FIX],
+    };
+  }
+  if (devices === "denied") return { status: "ok", detail: seen };
+  if (passkey === "denied") return { status: "ok", detail: `${seen} from \`klyro identity code\`; the passkey was not checked: this process may not read it` };
+  if (passkey === undefined) return { status: "warn", detail: `${seen}, which registers your passkey`, fixes: [SIGN_IN_CODE_FIX] };
+  return {
+    status: "warn",
+    detail: `${seen}; check first that the registered passkey is yours`,
+    fixes: [{ kind: "command", command: "klyro passkey status", why: "says since when a passkey is registered, so you can tell whether it is yours" }, SIGN_IN_CODE_FIX],
+  };
+}
+
+/** What `read` answers; "denied" when this process may not read the file (a Klyro session's sandbox), "broken" when it is unusable. */
+async function readKept<T>(read: () => Promise<T>): Promise<T | "denied" | "broken"> {
+  try {
+    return await read();
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException | undefined)?.code;
+    return code === "EPERM" || code === "EACCES" ? "denied" : "broken";
+  }
 }
 
 /**
