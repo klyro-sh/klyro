@@ -257,27 +257,31 @@ export async function setTicketStatus(
   }
 }
 
-/**
- * Adds or removes the urgent label, and no other. The repo's label, or the
- * issue's, is found ignoring case and used as it is written, so no second one
- * is created.
- */
-export async function setUrgentLabel(client: GitHubClient, ref: TicketRef, on: boolean): Promise<void> {
-  const isUrgentName = (name: string): boolean => name.toLowerCase() === URGENT_LABEL;
-  if (!on) {
-    const { data: issue } = await client.rest.issues.get({ ...issueParams(ref) });
-    const names = issue.labels.map((label) => (typeof label === "string" ? label : (label.name ?? "")));
-    for (const name of names.filter(isUrgentName)) await removeLabel(client, ref, name);
-    return;
-  }
+/** Each repo's urgent label as it is written there, so a second change does not list the repo's labels again. */
+const urgentNames = new WeakMap<GitHubClient, Map<string, string>>();
+
+/** The repo's urgent label, found ignoring case so no second one is created; a missing one is created. */
+async function urgentLabelOf(client: GitHubClient, ref: TicketRef): Promise<string> {
   const { owner, repo } = githubParts(ref);
+  const key = `${owner}/${repo}`.toLowerCase();
+  const names = urgentNames.get(client) ?? new Map<string, string>();
+  urgentNames.set(client, names);
+  const known = names.get(key);
+  if (known !== undefined) return known;
   const existing = await client.paginate(client.rest.issues.listLabelsForRepo, { owner, repo, per_page: 100 });
-  let name = existing.map((label) => label.name).find(isUrgentName);
-  if (name === undefined) {
-    await createLabel(client, owner, repo, URGENT_SPEC);
-    name = URGENT_LABEL;
-  }
-  await client.rest.issues.addLabels({ ...issueParams(ref), labels: [name] });
+  const found = existing.map((label) => label.name).find(isUrgentName);
+  if (found === undefined) await createLabel(client, owner, repo, URGENT_SPEC);
+  const name = found ?? URGENT_LABEL;
+  names.set(key, name);
+  return name;
+}
+
+const isUrgentName = (name: string): boolean => name.toLowerCase() === URGENT_LABEL;
+
+/** Adds or removes the urgent label, and no other; `labels` are the issue's, as the caller just read them. */
+export async function setUrgentLabel(client: GitHubClient, { ref, labels }: Pick<Ticket, "ref" | "labels">, on: boolean): Promise<void> {
+  if (on) await client.rest.issues.addLabels({ ...issueParams(ref), labels: [await urgentLabelOf(client, ref)] });
+  else for (const name of labels.filter(isUrgentName)) await removeLabel(client, ref, name);
 }
 
 export async function markTrack(client: GitHubClient, ref: TicketRef): Promise<void> {

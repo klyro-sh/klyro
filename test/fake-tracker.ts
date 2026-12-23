@@ -184,7 +184,7 @@ export class FakeTracker implements Tracker {
     this.touch(ticket);
   }
 
-  async setUrgent(ref: TicketRef, on: boolean): Promise<void> {
+  async setUrgent({ ref }: Pick<Ticket, "ref">, on: boolean): Promise<void> {
     const ticket = this.get(ref);
     const others = ticket.marks.filter((mark) => mark.toLowerCase() !== MARKS.urgent);
     ticket.marks = on ? [...others, MARKS.urgent] : others;

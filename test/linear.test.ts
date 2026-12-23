@@ -162,9 +162,9 @@ it("marks an issue urgent with the team's own label, whatever its case, and chan
   const { tracker, seed, issues, teamLabels, createdLabels, updates } = await world();
   teamLabels.push("Klyro:Urgent");
   const ref = seed("Zed/App#100", { statuses: ["ready"], askBeforeMerge: true });
-  await tracker.setUrgent(ref, true);
+  await tracker.setUrgent({ ref }, true);
   expect(issues.get("APP-100")!.labels.nodes.map(l => l.name)).toEqual([marks.askBeforeMerge, "Klyro:Urgent"]);
-  await tracker.setUrgent(ref, false);
+  await tracker.setUrgent({ ref }, false);
   expect(issues.get("APP-100")!.labels.nodes.map(l => l.name)).toEqual([marks.askBeforeMerge]);
   expect(updates).toEqual([{ addedLabelIds: ["Klyro:Urgent"] }, { removedLabelIds: ["Klyro:Urgent"] }]);
   expect(createdLabels).toEqual([]);
@@ -172,8 +172,8 @@ it("marks an issue urgent with the team's own label, whatever its case, and chan
 
 it("creates the urgent label in a Linear team that has none, once", async () => {
   const { tracker, seed, createdLabels } = await world();
-  await tracker.setUrgent(seed("Zed/App#100"), true);
-  await tracker.setUrgent(seed("Zed/App#101"), true);
+  await tracker.setUrgent({ ref: seed("Zed/App#100") }, true);
+  await tracker.setUrgent({ ref: seed("Zed/App#101") }, true);
   expect(createdLabels).toEqual(["klyro:urgent"]);
 });
 

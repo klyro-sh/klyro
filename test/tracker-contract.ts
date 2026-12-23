@@ -152,11 +152,12 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
         const { ticket } = await tracker.readTicket(ref);
         return { urgent: isUrgent(ticket), status: ticket.status, problem: ticket.statusProblem };
       };
-      await tracker.setUrgent(ref, true);
+      const setUrgent = async (on: boolean) => tracker.setUrgent((await tracker.readTicket(ref)).ticket, on);
+      await setUrgent(true);
       expect(await read()).toEqual({ urgent: true, status: "ready", problem: undefined });
-      await tracker.setUrgent(ref, false);
+      await setUrgent(false);
       expect(await read()).toEqual({ urgent: false, status: "ready", problem: undefined });
-      await expect(tracker.setUrgent(ref, false)).resolves.toBeUndefined();
+      await expect(setUrgent(false)).resolves.toBeUndefined();
     },
   },
   {

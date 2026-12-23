@@ -154,7 +154,7 @@ export class TrackService {
     if (parent === undefined) throw new Refusal(`${name} is on no track: it is not a sub-issue of a track registered here`);
     if ((await this.deps.registry.get(parent)) === undefined) throw new Refusal(`${name} is on ${formatTicketRef(parent)}, which is not a track here`);
     const changed = isUrgent(ticket) !== on;
-    if (changed) await this.tracker(ref).setUrgent(ref, on);
+    if (changed) await this.tracker(ref).setUrgent(ticket, on);
     return { changed, track: parent, openBlockers: ticket.blockedBy.filter((b) => !b.closed).map((b) => b.ref), blockersUnread: ticket.blockersUnread };
   }
 

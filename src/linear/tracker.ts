@@ -194,7 +194,7 @@ export class LinearTracker implements Tracker {
     if (label) await this.update(issue, { removedLabelIds: [label.id] });
   }
 
-  async setUrgent(ref: TicketRef, on: boolean): Promise<void> {
+  async setUrgent({ ref }: Pick<Ticket, "ref">, on: boolean): Promise<void> {
     const matches = (label: string): boolean => label.toLowerCase() === marks.urgent;
     const issue = await this.detail(ref);
     if (on) {

@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { TicketRef } from "../refs.js";
-import type { Track } from "../tickets/model.js";
+import type { Ticket, Track } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { readStatus } from "./labels.js";
 import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
@@ -88,8 +88,8 @@ export class GitHubTracker implements Tracker {
     return setTicketStatus(this.client, ref, status, options);
   }
 
-  setUrgent(ref: TicketRef, on: boolean): Promise<void> {
-    return setUrgentLabel(this.client, ref, on);
+  setUrgent(ticket: Pick<Ticket, "ref" | "labels">, on: boolean): Promise<void> {
+    return setUrgentLabel(this.client, ticket, on);
   }
 
   comment(ref: TicketRef, body: string): Promise<{ id: number; url: string }> {
