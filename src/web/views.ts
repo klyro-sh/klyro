@@ -13,7 +13,7 @@ import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
-import { configRuntimeOf, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { configRuntimeOf, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
@@ -147,7 +147,7 @@ export class WebViews {
 
     const needsYou: NeedItem[] = [];
     for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/decisions", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
@@ -226,10 +226,10 @@ export class WebViews {
     for (const h of health) {
       if (h.name === "stalls") {
         // Each stalled session has its own item above; the check stands in only when they could not be read.
-        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
         continue;
       }
-      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/health", related: [] });
+      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
     }
     for (const { entry, check: h } of managerChecks) {
       if (h.status === "ok") continue;
@@ -299,13 +299,14 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers, the default and the blind pick's.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
     const manager = { ...config.sessions.manager, choices: choices("manager") };
     const worker = { ...config.sessions.worker, choices: choices("worker") };
     const triage = { ...config.sessions.triage, choices: choices("triage") };
-    const runtimes = { ids: Object.keys(runtimeEntries(config)), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
+    const ids = Object.keys(runtimeEntries(config));
+    const runtimes = { ids, sessionIds: ids.filter((id) => runsSessions(runtimeOf(id))), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -796,7 +797,7 @@ function refLink(kind: "track" | "ticket", text: string, fallback: string): Rela
 
 /** A decision's place on the Decisions page, the id encoded so it cannot change the route. */
 function decisionHref(id: string): string {
-  return `/decisions?id=${encodeURIComponent(id)}`;
+  return `/inbox?id=${encodeURIComponent(id)}`;
 }
 
 /** A decision entry: its place on the Decisions page, the id encoded so it cannot change the route. */
@@ -820,7 +821,7 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
 
 /** A finding entry: its row on the Improve page, the id encoded so it cannot change the route. */
 export function findingLink(id: string): RelatedLink {
-  return link("finding", id, `/improve?finding=${encodeURIComponent(id)}`);
+  return link("finding", id, `/system?tab=improve&finding=${encodeURIComponent(id)}`);
 }
 
 /** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */

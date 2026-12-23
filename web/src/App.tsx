@@ -1,6 +1,7 @@
 import { type MouseEvent, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import logoDark from "../../docs/assets/logo-dark.png";
 import logo from "../../docs/assets/logo.png";
+import { movedPage } from "../../src/web/pages";
 import type { DecisionsResponse } from "../../src/web/shared";
 import type { AwayView } from "../../src/web/shared-actions";
 import { ActionHost, useActions } from "./action-dialog";
@@ -23,20 +24,22 @@ import { Updates } from "./views/Updates";
 import { SessionsWorkspace } from "./views/terminal/SessionsWorkspace";
 
 export const VIEWS = [
-  { path: "/now", label: "Now" },
-  { path: "/decisions", label: "Decisions" },
+  { path: "/board", label: "Now" },
+  { path: "/inbox", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
   { path: "/shipped", label: "Shipped" },
   { path: "/settings", label: "Settings" },
-  { path: "/updates", label: "Updates" },
-  { path: "/health", label: "Health" },
-  { path: "/improve", label: "Improve" },
+  { path: "/system?tab=updates", label: "Updates" },
+  { path: "/system?tab=health", label: "Health" },
+  { path: "/system?tab=improve", label: "Improve" },
   { path: "/memory", label: "Memory" },
 ] as const;
+/** The page an address with no view of its own opens, and the logo's link. */
+const HOME = "/inbox";
 
 /** What the Tailscale page shows with `remote.full` off: only the inbox and the session list are served. */
 export const REMOTE_VIEWS = [
-  { path: "/decisions", label: "Decisions" },
+  { path: "/inbox", label: "Decisions" },
   { path: "/sessions", label: "Sessions" },
 ] as const;
 /** A view the address reaches that the header does not link to: the design tokens reference. */
@@ -48,15 +51,32 @@ export function isRemote(hostname: string): boolean {
   return hostname !== "localhost" && hostname !== "127.0.0.1" && hostname !== "[::1]";
 }
 
+/** The page's address as the views are chosen from it: its path and query. */
+const here = () => location.pathname + location.search;
+
 /**
- * The view a path shows. "/inbox" is the address sessions and older messages give for the decisions view.
- * Over Tailscale every view shows only with `remote.full` on; the fallback matches the server's "/" redirect.
+ * The view an address (a path and its query) shows. It goes through `movedPage` first: an old address that an earlier
+ * version of the app left in the browser's history comes back without a request, so no server redirects it.
+ * /system shows the view its `tab` names, or Health. Over Tailscale every view shows only with `remote.full` on.
  */
-export function viewFor(pathname: string, remote = false, full = false): ViewPath {
-  if (pathname === "/inbox") return "/decisions";
-  if (pathname === DESIGN.path && (!remote || full)) return DESIGN.path;
+export function viewFor(address: string, remote = false, full = false): ViewPath {
+  const [typedPath, typedQuery] = splitQuery(address);
+  const [path, query] = splitQuery(movedPage(typedPath, typedQuery) ?? address);
+  const page = path === "/system" ? systemView(query) : path;
+  if (page === DESIGN.path && (!remote || full)) return DESIGN.path;
   const views: ReadonlyArray<{ path: ViewPath }> = remote && !full ? REMOTE_VIEWS : VIEWS;
-  return views.find((v) => v.path === pathname)?.path ?? (remote ? "/decisions" : "/now");
+  return views.find((v) => v.path === page)?.path ?? HOME;
+}
+
+/** An address as its path and its query, the query with its "?" or "". */
+function splitQuery(address: string): [path: string, query: string] {
+  const at = address.indexOf("?");
+  return at === -1 ? [address, ""] : [address.slice(0, at), address.slice(at)];
+}
+
+function systemView(query: string): ViewPath {
+  const wanted = `/system?tab=${new URLSearchParams(query).get("tab") ?? ""}`;
+  return VIEWS.find((v) => v.path === wanted)?.path ?? "/system?tab=health";
 }
 
 export function App({ remote = isRemote(location.hostname) }: { remote?: boolean }) {
@@ -80,10 +100,9 @@ function Page({ remote }: { remote: boolean }) {
   const [full, setFull] = useState(false);
   const [known, setKnown] = useState(!remote);
   const views: ReadonlyArray<{ path: ViewPath; label: string }> = remote && !full ? REMOTE_VIEWS : VIEWS;
-  const home = viewFor("/", remote, full);
   // The address is state and the view is derived from it on each render, so a back or forward press that lands
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
-  const [address, setAddress] = useState(() => location.pathname);
+  const [address, setAddress] = useState(here);
   const path = viewFor(address, remote, full);
 
   useEffect(() => {
@@ -94,7 +113,7 @@ function Page({ remote }: { remote: boolean }) {
       .then((on) => {
         if (!live) return;
         setFull(on);
-        setAddress(location.pathname);
+        setAddress(here());
         setKnown(true);
       });
     return () => {
@@ -103,7 +122,7 @@ function Page({ remote }: { remote: boolean }) {
   }, [remote]);
 
   useEffect(() => {
-    const onPop = () => setAddress(location.pathname);
+    const onPop = () => setAddress(here());
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
@@ -124,7 +143,7 @@ function Page({ remote }: { remote: boolean }) {
   };
 
   const brand = (
-    <a className="brand" href={home} onClick={(e) => go(e, home)}>
+    <a className="brand" href={HOME} onClick={(e) => go(e, HOME)}>
       <Logo />
     </a>
   );
@@ -164,14 +183,14 @@ function Page({ remote }: { remote: boolean }) {
           <LiveIndicator />
         </header>
         <main>
-          {known && path === "/now" && <Now />}
-          {known && path === "/decisions" && <Decisions />}
+          {known && path === "/board" && <Now />}
+          {known && path === "/inbox" && <Decisions />}
           {known && path === "/shipped" && <Shipped />}
           {known && path === "/settings" && <Settings />}
-          {known && path === "/updates" && <Updates />}
+          {known && path === "/system?tab=updates" && <Updates />}
           {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
-          {known && path === "/health" && <Health />}
-          {known && path === "/improve" && <Improve />}
+          {known && path === "/system?tab=health" && <Health />}
+          {known && path === "/system?tab=improve" && <Improve />}
           {known && path === "/memory" && <Memory />}
           {known && path === "/design" && <Design />}
         </main>

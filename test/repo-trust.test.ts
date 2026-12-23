@@ -119,7 +119,7 @@ describe("klyro repo-trust ask", () => {
   it("refuses while one is open, active or answered ask-each-time", async () => {
     const w = await world();
     await w.klyro("repo-trust", "ask", "o/r");
-    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(new RegExp(`^${ID} already asks about o/r; answer it at http://localhost:\\d+/decisions$`));
+    await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(new RegExp(`^${ID} already asks about o/r; answer it at http://localhost:\\d+/inbox$`));
     await w.sign(ID, "standing");
     await expect(w.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(`${ID} already lets the clerk trust new worker folders of o/r until `);
     await w.sign(ID, "ask-each-time");
@@ -377,7 +377,7 @@ describe("the answer's event", () => {
       registry: w.tracks,
       events: { append: async (_ref: unknown, events: readonly { detail?: string }[]) => void appended.push(...events) } as never,
       blindPick: async () => ({ state: "failed", error: "off" }),
-      url: "http://localhost:6767/decisions",
+      url: "http://localhost:6767/inbox",
       now: () => w.clock.now(),
     });
     const decision = await w.store.get(ID);

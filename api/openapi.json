@@ -5652,6 +5652,13 @@
               "type": "string"
             }
           },
+          "sessionIds": {
+            "readOnly": true,
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
           "default": {
             "type": "string"
           },
@@ -5664,6 +5671,7 @@
         },
         "required": [
           "ids",
+          "sessionIds",
           "default",
           "blindPick"
         ],

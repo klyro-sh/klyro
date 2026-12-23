@@ -1,7 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse } from "./config.js";
+import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type ProviderId } from "./refs.js";
 import { type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import type { Runner } from "./exec.js";
@@ -720,12 +720,16 @@ const KeptProbe = z.object({
 });
 
 /**
- * One `runtime <id>` check per runtime in use, in `runtimesInUse` order. The
- * probes run at once and share one read and one write of the cache, so two
- * runtimes never drop each other's entry.
+ * One `runtime <id>` check per runtime in use, in `runtimesInUse` order, then
+ * one per local runtime nothing uses. The probes run at once, each runtime's
+ * once, and share one read and one write of the cache, so two runtimes never
+ * drop each other's entry. A local runtime only `klyro local-ask` may call is
+ * for information: a server the owner stopped needs nothing from them.
  */
 function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<CheckResult>> {
-  const ids = runtimesInUse(config);
+  const used = runtimesInUse(config);
+  const unused = Object.entries(runtimeEntries(config)).flatMap(([id, entry]) => (entry.kind === "local-pi" && !used.includes(id) ? [id] : []));
+  const ids = [...used, ...unused];
   const probes = probeRuntimes(deps, config, ids);
   return ids.map((id) =>
     guard(`runtime ${id}`, async () => {
@@ -733,14 +737,15 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       const probe = (await probes).get(id);
       if (probe === undefined) throw new Error("the probe did not run");
       if (probe.status === "rejected") throw probe.reason;
-      return runtimeResult(runtime, probe.value);
+      const result = runtimeResult(runtime, probe.value);
+      return used.includes(id) ? result : { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
     }),
   );
 }
 
 /**
- * One runtime a role uses: installed, signed in and new enough (SPEC "AI
- * runtime", Probe). The first matching row wins; signed out outranks too old.
+ * One runtime: installed, signed in where it has a sign-in, new enough and
+ * able to answer (SPEC "AI runtime", Probe). The first matching row wins; signed out outranks too old.
  */
 function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckResult, "name"> {
   const command = safeText(runtime.command);
@@ -758,6 +763,8 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
       };
     case "too-old":
       return { status: "warn", detail: `${name} ${version} is too old: Klyro needs ${requirementText(probe)}` };
+    case "not-ready":
+      return { status: "fail", detail: `${name} ${version} is not ready: ${safeText(verdict.problem)}` };
     case "version-unknown":
       return {
         status: "warn",
@@ -766,11 +773,11 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
     case "cannot-say":
       return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
     case "ok":
-      return { status: "ok", detail: `${name} ${version}, signed in` };
+      return { status: "ok", detail: `${name} ${version}${runtime.signInArgs === null ? "" : ", signed in"}${probe.note === undefined ? "" : `; ${safeText(probe.note)}`}` };
   }
 }
 
-/** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. */
+/** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. A runtime with no sign-in is never kept: its local server may stop at any time. */
 const probeOk = (p: RuntimeProbe) => p.installed && p.signedIn === true && p.versionOk === true;
 
 /**
@@ -798,8 +805,8 @@ async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonl
       const runtime = resolveRuntime(config, id);
       const entry = freshEntry(id, runtime.command);
       if (entry !== undefined) return entry.probe;
-      const { installed, version, requirement, versionOk, signedIn } = await runtime.probe(deps.run);
-      return { installed, version, requirement, versionOk, signedIn };
+      const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);
+      return { installed, version, requirement, versionOk, signedIn, ...(problem !== undefined ? { problem } : {}), ...(note !== undefined ? { note } : {}) };
     }),
   );
   const results = new Map(ids.map((id, i) => [id, settled[i] as PromiseSettledResult<RuntimeProbe>]));

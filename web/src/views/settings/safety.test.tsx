@@ -33,13 +33,13 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [],
   log: [],
   defaults: SETTINGS_DEFAULTS,
 };
-const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
+const remoteView = (registered: boolean): RemoteView => ({ enabled: true, login: "o@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered }, full: true });
 
 /** A posted value as the config view holds it: text that is not JSON becomes a JSON string. */
 function asJson(value: string): string {

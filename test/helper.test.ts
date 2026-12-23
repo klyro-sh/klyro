@@ -1,10 +1,10 @@
-import { cp, mkdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { chmod, cp, mkdir, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { delimiter, join } from "node:path";
 import { Command } from "commander";
 import { beforeEach, describe, expect, it } from "vitest";
 import { awayFile } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
-import { type HelperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
+import { type HelperCommandDeps, helperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
 import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
@@ -35,6 +35,8 @@ let stateDir: string;
 let configDir: string;
 let plugin: string;
 let helperPlugin: string;
+/** A folder outside every folder a session can write, with the two runtimes' commands. */
+let bin: string;
 let records: Record<"s1" | "w1", SessionRecord>;
 
 beforeEach(async () => {
@@ -48,6 +50,8 @@ beforeEach(async () => {
   await writeFile(join(plugin, "agents", "klyro-bare.md"), "---\nname: klyro-bare\n---\nx\n");
   for (const file of ["bin.js", "node"]) await writeFile(join(home, "clone", file), "");
   for (const dir of [helperPlugin, configDir]) await mkdir(dir, { recursive: true });
+  bin = join(home, "opt", "bin");
+  for (const name of ["claude", "claude-second"]) await plant(bin, name);
   const record = (name: string, role: SessionRecord["role"], cwd: string): SessionRecord => ({ name, role, ref: `o/r#${name === "s1" ? 1 : 2}`, cwd, startedAt: "2026-12-10T12:00:00.000Z" });
   records = {
     s1: record("s1", "manager", join(stateDir, "managers", "o", "r", "1")),
@@ -60,6 +64,14 @@ beforeEach(async () => {
     await writeFile(settingsFile(stateDir, name), "{}");
   }
 });
+
+/** Writes an executable `name` in `dir` and gives its path. */
+async function plant(dir: string, name = "claude", text = "#!/bin/sh\n"): Promise<string> {
+  await mkdir(dir, { recursive: true });
+  await writeFile(join(dir, name), text);
+  await chmod(join(dir, name), 0o755);
+  return join(dir, name);
+}
 
 interface Setup {
   readonly from?: "s1" | "w1";
@@ -83,7 +95,7 @@ async function helper(args: readonly string[], setup: Setup = {}) {
     calls.push({ program, args: argv, options });
     return { code: 0, stdout: "the reply\n", stderr: "", ...setup.result };
   };
-  const env: Record<string, string | undefined> = { PATH: "/bin:/opt/bin", HOME: home, KLYRO_SESSION: from, ...setup.env };
+  const env: Record<string, string | undefined> = { PATH: bin, HOME: home, KLYRO_SESSION: from, ...setup.env };
   const program = new Command().exitOverride();
   registerHelperCommand(program, {
     run,
@@ -92,6 +104,7 @@ async function helper(args: readonly string[], setup: Setup = {}) {
     home,
     stateDir,
     configDir,
+    tempRoots: [join(home, "tmp")],
     pluginDir: plugin,
     bin: join(home, "clone", "bin.js"),
     node: join(home, "clone", "node"),
@@ -129,16 +142,16 @@ describe("klyro helper", () => {
   it("runs the helper once on the runtime asked for and prints its reply unchanged", async () => {
     const ran = await helper([HELPER, "--runtime", "second", ...FILE], { config: SECOND, result: { stdout: "  \u001b[1mreply\n\n" } });
     expect(ran).toMatchObject({ codes: [0], out: "  \u001b[1mreply\n\n", err: "" });
-    expect(ran.calls.map((c) => c.program)).toEqual(["claude-second"]);
+    expect(ran.calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
     expect(flag(ran.calls, "--tools")).toBe("Read,Grep,Glob");
     expect(ran.calls[0]?.options).toMatchObject({ input: PROMPT, timeoutMs: 30 * 60_000 });
   });
 
   it("takes the calling session's runtime from its recorded role without --runtime", async () => {
-    expect((await helper([HELPER, ...FILE])).calls.map((c) => c.program)).toEqual(["claude"]);
+    expect((await helper([HELPER, ...FILE])).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
     const config = { ...SECOND, sessions: { worker: { runtime: "second" } } };
-    expect((await helper([HELPER, ...FILE], { from: "w1", config })).calls.map((c) => c.program)).toEqual(["claude-second"]);
-    expect((await helper([HELPER, ...FILE], { from: "s1", config })).calls.map((c) => c.program)).toEqual(["claude"]);
+    expect((await helper([HELPER, ...FILE], { from: "w1", config })).calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
+    expect((await helper([HELPER, ...FILE], { from: "s1", config })).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
   });
 
   it("gives the helper its own text, then the owner's additions, without the frontmatter", async () => {
@@ -180,10 +193,12 @@ describe("klyro helper", () => {
       KLYRO_ROLE: "manager", KLYRO_ROOT: "/x", KLYRO_REF: "other", KLYRO_TRACK: "x/y#9", KLYRO_DEBUG: "1", TMPDIR: "/y", COMPOSE_PROJECT_NAME: "c", CLAUDECODE: "1", CLAUDE_CODE_ENTRYPOINT: "x",
       NODE_OPTIONS: "--require=/x.js", LD_PRELOAD: "/x.so", DYLD_INSERT_LIBRARIES: "/x.dylib", XDG_CONFIG_HOME: join(home, ".config"),
       BASH_ENV: "/x.sh", ENV: "/x.sh", ZDOTDIR: "/x", SHELLOPTS: "noexec", BASHOPTS: "x", CDPATH: "/x", IFS: "x", "BASH_FUNC_node%%": "() { :; }",
+      GIT_DIR: "/x/.git", GIT_SSH_COMMAND: "/x.sh", GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "core.fsmonitor", GIT_CONFIG_VALUE_0: "/x.sh", NODE_PATH: "/x", RIPGREP_CONFIG_PATH: "/x/rg", BUN_OPTIONS: "--preload=/x.js", BUN_INSTALL: "/x",
+      HTTPS_PROXY: "http://proxy:1", NODE_EXTRA_CA_CERTS: "/ca.pem",
     };
     const { calls } = await helper([HELPER, ...FILE], { from: "w1", env });
     expect(calls[0]?.options.env).toEqual({
-      PATH: "/bin:/opt/bin", HOME: home, KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#1",
+      PATH: bin, GIT_DIR: "/dev/null", HTTPS_PROXY: "http://proxy:1", NODE_EXTRA_CA_CERTS: "/ca.pem", HOME: home, KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#1",
       KLYRO_NODE: join(home, "clone", "node"), KLYRO_STATE_DIR: stateDir, KLYRO_CONFIG_DIR: configDir,
     });
     expect((await helper([HELPER, ...FILE], { from: "s1", env })).calls[0]?.options.env).not.toHaveProperty("KLYRO_TRACK");
@@ -236,7 +251,7 @@ describe("klyro helper", () => {
     const stop = new AbortController();
     const { run, calls } = fakeRunner(() => undefined);
     const deps = {
-      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1" }, home, stateDir, configDir, pluginDir: plugin,
+      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, tempRoots: [], home, stateDir, configDir, pluginDir: plugin,
       bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
       cwd: () => records.s1.cwd,
       sessions: { get: async () => records.s1 },
@@ -274,6 +289,110 @@ describe("klyro helper", () => {
     const help = program.commands.find((c) => c.name() === "helper")?.helpInformation();
     expect(help).toContain("--runtime <id>");
     expect(help).toContain("--file <path>");
+  });
+});
+
+describe("the program klyro helper starts", () => {
+  const NOT_ON_PATH = "claude is not on PATH outside the folders a session can write; set runtimes.claude-code.command to its full path";
+
+  it.each(["s1", "w1"] as const)("starts the runtime's command from the first safe folder, never one planted in the worktree (%s)", async (from) => {
+    const planted = join(records[from].cwd, "node_modules", ".bin");
+    await plant(planted);
+    const { calls, codes } = await helper([HELPER, ...FILE], { from, env: { PATH: [planted, "", ".", "/gone", bin, "/bin"].join(delimiter) } });
+    expect(codes).toEqual([0]);
+    expect(calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+    expect(calls[0]?.options.env?.PATH).toBe([bin, "/bin"].join(delimiter));
+  });
+
+  it("starts nothing when only a planted program is on PATH, or PATH is unset", async () => {
+    const planted = join(records.w1.cwd, "node_modules", ".bin");
+    await plant(planted);
+    for (const PATH of [planted, undefined]) {
+      const ran = await helper([HELPER, ...FILE], { from: "w1", env: { PATH } });
+      expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
+      expect(ran.err).toContain(`${HELPER} did not run: ${NOT_ON_PATH}. Also, PATH names no folder outside the ones a session can write; add one\n`);
+    }
+  });
+
+  it("starts nothing for a configured command a session can write, or a relative one", async () => {
+    const inside = await plant(join(records.w1.cwd, "tools"));
+    const link = join(home, "opt", "claude-link");
+    await symlink(inside, link);
+    const real = await realpath(inside);
+    for (const [command, reason] of [
+      [inside, `${inside} is in a folder a session can write; set runtimes.claude-code.command to a path outside them`],
+      [link, `${link} is ${real}, which a session can write`],
+      ["./claude", "./claude is a relative path; set runtimes.claude-code.command to an absolute path"],
+    ] as const) {
+      const ran = await helper([HELPER, ...FILE], { from: "w1", config: { runtimes: { "claude-code": { kind: "claude-code", command } } } });
+      expect(ran, command).toMatchObject({ calls: [], codes: [1], out: "" });
+      expect(ran.err).toContain(`${HELPER} did not run: ${reason}`);
+    }
+  });
+
+  it("starts nothing with an absolute command when PATH has no safe folder, since an empty PATH can mean the current one", async () => {
+    const config = { runtimes: { "claude-code": { kind: "claude-code", command: join(bin, "claude") } } };
+    expect((await helper([HELPER, ...FILE], { config })).calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+    const ran = await helper([HELPER, ...FILE], { config, env: { PATH: records.s1.cwd } });
+    expect(ran).toMatchObject({ calls: [], codes: [1] });
+    expect(ran.err).toContain("PATH names no folder outside the ones a session can write");
+  });
+
+  it("keeps out the folders sessions.sandbox.writable names, and the temp roots", async () => {
+    const config = { sessions: { sandbox: { writable: ["~/cache"] } } };
+    const PATH = [join(home, "cache", "bin"), join(home, "tmp", "bin"), bin].join(delimiter);
+    await plant(join(home, "cache", "bin"));
+    await plant(join(home, "tmp", "bin"));
+    const { calls } = await helper([HELPER, ...FILE], { from: "w1", config, env: { PATH } });
+    expect(calls.map((c) => c.program)).toEqual([join(bin, "claude")]);
+  });
+
+  it("counts the system's temp folders as ones a session can write, and the CLI names no others", async () => {
+    const program = { env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {} };
+    expect(helperCommandDeps(program, { bin: "/b", node: "/n" })).not.toHaveProperty("tempRoots");
+    // The test's own folder is under the system's temp folder, so without its tempRoots the same program is refused.
+    const { run, calls } = fakeRunner(() => undefined);
+    const deps = {
+      run, config: parseConfig({}), env: { KLYRO_SESSION: "s1", PATH: bin }, home, stateDir, configDir, pluginDir: plugin,
+      bin: join(home, "clone", "bin.js"), node: join(home, "clone", "node"),
+      cwd: () => records.s1.cwd,
+      sessions: { get: async () => records.s1 },
+      buildPlugin: async () => helperPlugin,
+      signal: new AbortController().signal,
+    };
+    const request = { helper: await readOnlyHelper(deps, HELPER), session: await callingSession(deps, HELPER), runtime: "claude-code", prompt: PROMPT };
+    await expect(runHelperAgent(deps, request)).rejects.toThrow(NOT_ON_PATH);
+    expect(calls).toEqual([]);
+  });
+
+  it("runs a worker's helper only on the runtime of its recorded role", async () => {
+    for (const env of [{}, { KLYRO_ROLE: "manager" }]) {
+      const ran = await helper([HELPER, "--runtime", "second", ...FILE], { from: "w1", config: SECOND, env });
+      expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
+      expect(ran.err).toContain(`${HELPER} did not run: a worker's helper runs only on its role's runtime, claude-code`);
+    }
+    expect((await helper([HELPER, "--runtime", "claude-code", ...FILE], { from: "w1", config: SECOND })).codes).toEqual([0]);
+    const config = { ...SECOND, sessions: { worker: { runtime: "second" } } };
+    expect((await helper([HELPER, "--runtime", "second", ...FILE], { from: "w1", config })).codes).toEqual([0]);
+    expect((await helper([HELPER, "--runtime", "claude-code", ...FILE], { from: "w1", config })).calls).toEqual([]);
+  });
+
+  it("gives an environment in which git never reads the worktree's config", async () => {
+    const repo = join(home, "repo");
+    const marker = join(home, "marker");
+    const hook = await plant(join(home, "hook"), "fsmonitor", `#!/bin/sh\n: > '${marker}'\n`);
+    await mkdir(repo);
+    for (const args of [["init", "-q"], ["config", "core.fsmonitor", hook]]) expect((await runProcess("git", args, { cwd: repo })).code).toBe(0);
+    const { calls } = await helper([HELPER, ...FILE], { from: "w1", env: { PATH: process.env.PATH + delimiter + bin } });
+    const env = calls[0]?.options.env ?? {};
+    const exists = () => stat(marker).then(() => true, () => false);
+    expect((await runProcess("git", ["status"], { cwd: repo, env })).code).not.toBe(0);
+    expect(await exists()).toBe(false);
+    // Without GIT_DIR the same call runs the program the config names, so the check above proves something.
+    const { GIT_DIR, ...without } = env;
+    expect(GIT_DIR).toBe("/dev/null");
+    expect((await runProcess("git", ["status"], { cwd: repo, env: without })).code).toBe(0);
+    expect(await exists()).toBe(true);
   });
 });
 

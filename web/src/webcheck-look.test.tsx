@@ -48,7 +48,7 @@ describe("controlHeights", () => {
     const box = 'data-box="0,0,50,20"';
     layOut(
       [
-        `<a class="k-link-row" href="/now" ${box}>Now</a><a href="/now" ${box}>a plain link</a><div class="k-link-unsafe" ${box}>PR</div>`,
+        `<a class="k-link-row" href="/board" ${box}>Now</a><a href="/board" ${box}>a plain link</a><div class="k-link-unsafe" ${box}>PR</div>`,
         `<button class="k-button k-button-text k-button-sm" ${box}>b</button><button class="k-button k-button-text-danger k-button-sm" ${box}>c</button>`,
       ].join(""),
     );
@@ -106,7 +106,7 @@ describe("fontMissing", () => {
 });
 
 describe("healthLinkUnderline", () => {
-  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/health" style="${style}">Every check</a></p></section>`;
+  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/system?tab=health" style="${style}">Every check</a></p></section>`;
 
   it("passes an underlined link and names one without, or a missing one", () => {
     layOut(page("text-decoration-line: underline"));

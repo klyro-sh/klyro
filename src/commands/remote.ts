@@ -64,7 +64,7 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
       if (!r.enabled || record === undefined) throw new Error("remote access is off; run `klyro remote setup` first");
       const { code } = await enrollmentStore(deps).issue();
       print(`Code: ${code}`);
-      print(`Open ${serveOrigin(record.host, record.port)}/decisions on your device within 10 minutes and register a passkey with this code. It works once; a new code replaces it.`);
+      print(`Open ${serveOrigin(record.host, record.port)}/inbox on your device within 10 minutes and register a passkey with this code. It works once; a new code replaces it.`);
     });
 
   const keys = remote.command("keys").description("Passkeys registered from your devices over Tailscale");

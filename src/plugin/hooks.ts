@@ -213,6 +213,11 @@ function substitutionTexts(command: string): string[] | undefined {
 /** The separators between the parts of a chain, pipe or background `&`, captured so they stay at odd indexes (see checkReading). */
 const PART_SEPARATORS = /(&&|\|\||(?<!>)\|&|;|(?<!>)\||\n|(?<![<>])&(?!>))/;
 
+/** The parts of one reading, without the separators, which PART_SEPARATORS keeps at the odd indexes. */
+function commandParts(stripped: string): string[] {
+  return stripped.split(PART_SEPARATORS).filter((_, i) => i % 2 === 0);
+}
+
 /**
  * The checks guardBash runs on one reading (`stripped`) of the command.
  * `ownerText` is what the owner-call rules read in place of it, for a text
@@ -251,7 +256,44 @@ function checkReading(command: string, stripped: string, role: string | undefine
       (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
     if (reason !== undefined) return reason;
   }
-  return undefined;
+  return helperEnvironmentReason(stripped);
+}
+
+export const HELPER_ENVIRONMENT_REASON =
+  "Run klyro helper on its own, without setting, exporting or unsetting a variable in the same call: it runs with the session's own environment.";
+
+/**
+ * Why a call that runs `klyro helper` and changes the environment is refused,
+ * in every role. It splits the reading itself, as ghInLoopReason does.
+ */
+function helperEnvironmentReason(stripped: string): string | undefined {
+  const parts = commandParts(stripped);
+  return parts.some(runsHelper) && parts.some(changesEnvironment) ? HELPER_ENVIRONMENT_REASON : undefined;
+}
+
+/** Command words that change the environment of the commands after them. `env` may carry a path. */
+const ENVIRONMENT_COMMAND = /^(?:export|unset|(?:\S*\/)?env|declare|typeset|readonly|local|source|\.)$/;
+/** `env`'s options that take the next word as their value. */
+const ENV_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-u", "--unset", "-C", "--chdir", "-S", "--split-string", "-P"]);
+
+/** Whether a part starts with a `NAME=value` word or runs a command that changes the environment. */
+function changesEnvironment(part: string): boolean {
+  const command = commandStart(part, "keep-assignments");
+  return /^[A-Za-z_][A-Za-z0-9_]*=/.test(command) || ENVIRONMENT_COMMAND.test(firstWord(command));
+}
+
+/** Whether a part runs `klyro helper`, by name or path, also behind assignments and one `env`; no other wrapper is read. */
+function runsHelper(part: string): boolean {
+  const words = commandStart(part).split(/\s+/);
+  let i = 0;
+  if (/^(?:\S*\/)?env$/.test(words[0] ?? "")) {
+    for (i = 1; i < words.length; i += 1) {
+      const word = words[i] ?? "";
+      if (ENV_VALUE_OPTIONS.has(word)) i += 1;
+      else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) break;
+    }
+  }
+  return /^(?:\S*\/)?klyro$/.test(words[i] ?? "") && firstWord(words[i + 1] ?? "") === "helper";
 }
 
 /** Why a file tool's path is refused, or undefined when it may be used. */
@@ -305,7 +347,7 @@ const DOWNLOAD_REASON =
 
 /** Credential locations, by the path segment that names them anywhere in a path. */
 export const CREDENTIAL_SEGMENT =
-  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json)(?:\/|$)/;
+  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json)(?:\/|$)/;
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
@@ -923,7 +965,7 @@ const WORKER_RULES: ReadonlyArray<readonly [RegExp, string]> = [
   [new RegExp(`${START}klyro\\s+session\\s+(?:choose|send)\\b`), "A worker never answers another session's prompts; its manager does."],
   [
     new RegExp(`${START}klyro\\s+(?:track\\s+(?:add|remove|set)|finding\\s+(?:dismiss|promote)|overlaps|config|away|remote|install|uninstall|update|decision|passkey|identity|ticket|session|runner|clerk|role|janitor|hook|repo-trust)\\b`),
-    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open` and `klyro track list`; track switches are the owner's alone, and away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
+    "A worker runs only `klyro worker`, `klyro brief show`, `klyro events`, `klyro friction`, `klyro finding add`, `klyro remember`, `klyro recall`, `klyro forget`, `klyro helper`, `klyro check`, `klyro change view`, `klyro change checks`, `klyro change list`, `klyro change open` and `klyro track list`; track switches are the owner's alone, and away mode, remote access, the jobs, decisions, standing folder-trust approvals and dismissing or promoting a finding are the owner's and the manager's.",
   ],
 ];
 
@@ -1107,9 +1149,10 @@ const ASSIGNMENT = /[A-Za-z_][A-Za-z0-9_]*=\S*/y;
  * A part's command: without leading `(`, `{`, `!`, the keywords `do`, `then`,
  * `else`, `elif`, `if` and `time`, and `VAR=value` words, as many as there
  * are, and without a trailing `)` or `}`. One pass over the part, by index,
- * so a long run of keywords costs linear time.
+ * so a long run of keywords costs linear time. With "keep-assignments" it
+ * stops at the first `VAR=value` word.
  */
-export function commandStart(part: string): string {
+export function commandStart(part: string, assignments: "drop-assignments" | "keep-assignments" = "drop-assignments"): string {
   let i = 0;
   for (;;) {
     while (i < part.length && /\s/.test(part.charAt(i))) i += 1;
@@ -1124,7 +1167,7 @@ export function commandStart(part: string): string {
       continue;
     }
     ASSIGNMENT.lastIndex = i;
-    if (ASSIGNMENT.test(part)) {
+    if (assignments === "drop-assignments" && ASSIGNMENT.test(part)) {
       i = ASSIGNMENT.lastIndex;
       continue;
     }

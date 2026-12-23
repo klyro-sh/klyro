@@ -126,6 +126,11 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // Write the repo memory in Klyro's state folder; `klyro recall` writes only a best-effort recall count, which the sandbox blocks, so it stays sandboxed.
   "klyro remember *",
   "klyro forget *",
+  // Runs a read-only helper agent on the runtime, whose sign-in the sandbox hides. What it takes from the worker's
+  // side is checked in src/helper.ts before a process starts: the session, the prompt's file and the runtime, and that
+  // no program, PATH folder or git config a worker can write is used (src/runtime-command.ts, and GIT_DIR in the
+  // helper's environment).
+  "klyro helper *",
   // The track's switches are in Klyro's config folder, which the sandbox closes.
   // No `*`: it needs no arguments, and `klyro track add|remove|set` stay denied.
   "klyro track list",
