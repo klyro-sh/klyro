@@ -315,16 +315,16 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
-  it("runs only the three reads of klyro change outside the sandbox, each by name", () => {
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *"]);
+  it("runs only the three reads of klyro change and its open outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     const denied = (command: string) =>
       WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
-    for (const read of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2"]) {
-      expect(outside(read), read).toBe(true);
-      expect(denied(read), read).toBe(false);
+    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md"]) {
+      expect(outside(listed), listed).toBe(true);
+      expect(denied(listed), listed).toBe(false);
     }
-    for (const other of ["klyro change ready o/r#10", "klyro change edit o/r#10", "klyro change"]) expect(outside(other), other).toBe(false);
+    for (const other of ["klyro change edit", "klyro change ready", "klyro change rerun", "klyro change comment"].flatMap((c) => [c, `${c} o/r#10`]).concat("klyro change")) expect(outside(other), other).toBe(false);
     // The matcher does match what is denied.
     expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
   });

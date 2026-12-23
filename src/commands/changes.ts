@@ -2,7 +2,8 @@ import type { Command } from "commander";
 import type { ChangeCheck } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { openOwnChange } from "../sessions/own-change.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -11,17 +12,19 @@ interface JsonOption {
 }
 
 /**
- * `klyro change …`: reads of a change through its code host. They run outside
- * a worker's sandbox with the owner's token, so each takes one ref and
- * `--json`, and a ref is parsed before anything signs in. Text from the host
- * goes through `safeText`, in `--json` too.
+ * `klyro change …`: reads of a change through its code host, and `open`, which
+ * opens a worker's own draft change. They run outside a worker's sandbox with
+ * the owner's token, so each read takes one ref and `--json`, and a ref is
+ * parsed before anything signs in; `open` takes no ref, repo or branch, and
+ * its rules are in src/sessions/own-change.ts. Text from the host goes through
+ * `safeText`, in `--json` too.
  */
 export function registerChangeCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${safeText(text)}\n`);
   const printJson = (value: unknown) =>
     io.out(`${JSON.stringify(value, (_key, item: unknown) => (typeof item === "string" ? safeText(item) : item), 2)}\n`);
 
-  const change = program.command("change").description("Read changes (pull requests) through the code host, with the owner's sign-in");
+  const change = program.command("change").description("Read changes (pull requests) and open a worker's own draft, through the code host with the owner's sign-in");
 
   change
     .command("view <change>")
@@ -85,5 +88,16 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
       }
       if (listed.value.length === 0) return print(`no change closes ${formatTicketRef(ticket)}`);
       for (const p of listed.value) print(`${formatChangeRef(p.ref)}  ${p.state}${p.draft ? " draft" : ""}  ${p.author}  ${changeUrl(p.ref)}`);
+    });
+
+  change
+    .command("open")
+    .description("Open this worker's draft PR from its branch, for its own ticket (worker sessions only)")
+    .requiredOption("--title <text>", "the PR's title, one line")
+    .requiredOption("--body-file <file>", "the file in the worktree's top folder that holds the PR's body")
+    .allowExcessArguments(false)
+    .action(async (options: { title: string; bodyFile: string }) => {
+      const host = async (ticket: TicketRef) => codeHostFor(await signInCodeHosts(deps), ticket);
+      print(await openOwnChange({ env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), host }, options));
     });
 }
