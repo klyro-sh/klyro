@@ -181,10 +181,12 @@ async function commandToStart(deps: HelperDeps, record: SessionRecord, runtime: 
     writable: deps.config.sessions.sandbox.writable,
   });
   const path = await safePath(deps.env.PATH, roots);
+  // An empty PATH means the current folder to some programs, and that is the session's own. Named with the
+  // command's own problem, so the owner fixes both at once.
+  const noPath = path === "" ? ["PATH names no folder outside the ones a session can write; add one"] : [];
   const found = await safeCommand(runtime.command, path, roots, runtime.id);
-  if ("reason" in found) throw refuse(found.reason);
-  // An empty PATH means the current folder to some programs, and that is the session's own.
-  if (path === "") throw refuse("PATH names no folder outside the ones a session can write");
+  if ("reason" in found) throw refuse([found.reason, ...noPath].join(". Also, "));
+  if (noPath[0] !== undefined) throw refuse(noPath[0]);
   return { file: found.file, path };
 }
 

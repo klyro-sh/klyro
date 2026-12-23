@@ -310,7 +310,7 @@ describe("the program klyro helper starts", () => {
     for (const PATH of [planted, undefined]) {
       const ran = await helper([HELPER, ...FILE], { from: "w1", env: { PATH } });
       expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
-      expect(ran.err).toContain(`${HELPER} did not run: ${NOT_ON_PATH}`);
+      expect(ran.err).toContain(`${HELPER} did not run: ${NOT_ON_PATH}. Also, PATH names no folder outside the ones a session can write; add one\n`);
     }
   });
 

@@ -112,6 +112,24 @@ describe("safeCommand", () => {
     expect(await safeCommand(link, "", roots, "x")).toEqual({ reason: `${link} is ${planted}, which a session can write` });
   });
 
+  it("refuses a link chain that leads through a folder a session can write, though both ends are outside", async () => {
+    const [bin, target] = [await folder("bin"), await folder("target")];
+    await program(target);
+    await symlink(target, join(cwd, "hop"));
+    // The program's own link, a folder's, and a relative one.
+    await symlink(join(cwd, "hop", "claude"), join(bin, "claude"));
+    await symlink(join(cwd, "hop"), join(home, "linked"));
+    await symlink("state/worktrees/o/r/2/hop", join(home, "relative"));
+    expect(await safeCommand("claude", bin, roots, "x")).toEqual({ reason: `claude is ${join(cwd, "hop")}, which a session can write` });
+    for (const entry of [join(home, "linked"), join(home, "relative")]) expect(await safePath([entry, target].join(delimiter), roots), entry).toBe(target);
+    // A chain that stays outside is fine, and one that never ends is not started.
+    await symlink(target, join(home, "outside"));
+    await symlink(join(home, "outside"), join(home, "twice"));
+    expect(await safePath(join(home, "twice"), roots)).toBe(join(home, "twice"));
+    await symlink("loop", join(bin, "loop"));
+    expect(await safeCommand(join(bin, "loop"), "", roots, "x")).toHaveProperty("reason");
+  });
+
   it("takes an absolute command as it is, and refuses a relative or a missing one", async () => {
     const file = await program(await folder("safe"));
     expect(await safeCommand(file, "", roots, "x")).toEqual({ file });

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
-import { access, realpath, stat } from "node:fs/promises";
+import { access, readlink, realpath, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, isAbsolute, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { isInside } from "./plugin/helper-guard.js";
 import { DEFAULT_WRITABLE } from "./sessions/sandbox.js";
 
@@ -36,7 +36,7 @@ export async function sessionWritableRoots({ cwd, stateDir, home, tempRoots, wri
   return [...new Set([...named, ...real])];
 }
 
-/** `PATH` without the entries that are empty, relative, not a folder, or in a root by their own path or their real one. */
+/** `PATH` without the entries that are empty, relative, not a folder, or in a root by their own path, their real one or a link on the way. */
 export async function safePath(path: string | undefined, roots: readonly string[]): Promise<string> {
   const kept: string[] = [];
   for (const entry of (path ?? "").split(delimiter)) {
@@ -77,10 +77,49 @@ export async function safeCommand(command: string, path: string, roots: readonly
   return { file };
 }
 
-/** The path, as named or its real one, that is inside a root; undefined when neither is. */
+/**
+ * The path as named, its real one, or a place a link on the way leads through,
+ * that is inside a root; undefined when none is. Of the places on the way it
+ * names the last, which is the link itself and not a folder above it.
+ */
 async function placeInRoots(path: string, roots: readonly string[]): Promise<string | undefined> {
-  const places = [resolve(path), await realpath(path).catch(() => resolve(path))];
+  const places = [resolve(path), await realpath(path).catch(() => resolve(path)), ...(await placesPassed(path)).reverse()];
   return places.find((place) => roots.some((root) => isInside(root, place)));
+}
+
+/** The most links followed in one path, as Linux does; a longer chain does not start anyway. */
+const MAX_LINKS = 40;
+
+/**
+ * Every place the system passes through to reach an absolute path, link by
+ * link: a link that leads through a folder a session can write could be
+ * pointed elsewhere there, even when both of its ends are safe.
+ */
+async function placesPassed(path: string): Promise<string[]> {
+  const passed: string[] = [];
+  const names = (text: string) => text.split("/").filter((name) => name !== "" && name !== ".");
+  let rest = names(path);
+  let at = "/";
+  let links = 0;
+  while (rest.length > 0 && links <= MAX_LINKS) {
+    const [name = "", ...after] = rest;
+    rest = after;
+    if (name === "..") {
+      at = dirname(at);
+      continue;
+    }
+    const next = join(at, name);
+    passed.push(next);
+    const target = await readlink(next).catch(() => undefined);
+    if (target === undefined) {
+      at = next;
+      continue;
+    }
+    links += 1;
+    if (isAbsolute(target)) at = "/";
+    rest = [...names(target), ...rest];
+  }
+  return passed;
 }
 
 async function isExecutable(path: string): Promise<boolean> {
