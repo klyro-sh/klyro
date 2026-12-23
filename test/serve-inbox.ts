@@ -27,7 +27,7 @@ afterEach(async () => {
 });
 
 /** The localhost page's server over a folder of its own, closed after the test. */
-export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig } = {}) {
+export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; log?: (line: string) => void } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -85,11 +85,11 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
     },
   } as unknown as AdminService;
-  const server = await startInboxServer({
+  const start = (port: number) => startInboxServer({
     inbox,
     passkeys,
     clock,
-    port: 0,
+    port,
     views,
     settings,
     roles,
@@ -101,8 +101,15 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     identityCodes: codes,
     signInConfig: options.signInConfig ?? signInConfig({ paths: { configFile }, clock }),
     ...(options.admin === true ? { admin } : {}),
+    ...(options.log !== undefined ? { log: options.log } : {}),
   });
+  const server = await start(0);
   servers.push(server);
+  /** Ends the server and starts another over the same state and port, as a restart of `klyro inbox serve` does. */
+  const restart = async () => {
+    for (const running of servers.splice(0)) await running.close();
+    servers.push(await start(server.port));
+  };
   const origin = `http://localhost:${server.port}`;
   const api = async (path: string, body?: unknown, headers: Record<string, string> = {}) => {
     const response = await fetch(`${origin}${path}`, {
@@ -112,5 +119,5 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown>, headers: response.headers };
   };
-  return { server, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity, clock, codes };
+  return { server, restart, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity, clock, codes };
 }

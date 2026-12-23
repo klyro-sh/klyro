@@ -1,0 +1,25 @@
+/* The Memory page: the ruling form, the filters and the facts in groups. Classes start memory-. */
+.memory-intro { max-width: 66ch; }
+.memory-note, .memory-fact { overflow-wrap: anywhere; }
+
+.memory-form { display: grid; gap: var(--space-5); max-width: 40rem; margin: 0 0 var(--space-6); padding: var(--space-6); background: var(--panel); border-radius: var(--radius); }
+.memory-form > p { margin: 0; }
+.memory-form-actions { display: flex; flex-wrap: wrap; gap: var(--space-4); }
+
+.memory-filters { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: var(--space-5); align-items: end; margin: var(--space-5) 0; }
+.memory-filters .memory-retired { min-height: var(--control-height); align-content: center; }
+
+.memory-list { list-style: none; margin: 0; padding: 0; }
+.memory-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-8); padding: var(--space-5) 0; border-top: 1px solid var(--line); }
+.memory-body { min-width: 0; overflow-wrap: anywhere; }
+.memory-body > p { max-width: 72ch; margin: 0; }
+.memory-body > p + p { margin-top: var(--space-2); }
+.memory-actions { display: flex; flex-wrap: wrap; align-items: start; gap: 0 var(--space-6); }
+.memory-details { margin-top: var(--space-2); font-size: var(--text-sm); }
+.memory-details > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.memory-details > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.memory-details > .k-facts { max-width: 40rem; margin-top: var(--space-4); }
+
+@media (max-width: 720px) {
+  .memory-filters, .memory-item { grid-template-columns: minmax(0, 1fr); }
+}
