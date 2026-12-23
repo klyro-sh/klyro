@@ -1,6 +1,6 @@
 import { realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type KlyroConfig, loadConfig } from "../config.js";
 import { type ContextDeps, sessionRegistry } from "../context.js";
@@ -9,6 +9,7 @@ import type { InstallDeps } from "../install.js";
 import { isInside } from "../plugin/helper-guard.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { Refusal } from "../refusal.js";
+import { HELPER_FILES_DIR } from "../roles.js";
 import { helperRuntime } from "../runtimes/catalog.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
 import { safeText } from "../text.js";
@@ -124,14 +125,25 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
 async function promptFile(deps: HelperCommandDeps, session: CallingSession, file: string): Promise<string> {
   const folder = await realpath(session.record.cwd);
   const path = resolve(deps.cwd(), file);
-  return readNamedFile(path, await protectedReadPathsFor({ stateDir: deps.stateDir, configDir: deps.configDir, home: deps.home }), {
-    command: "klyro helper",
-    owns: "files in the session's folder",
-    maxBytes: MAX_HELPER_PROMPT_BYTES,
-    limit: `${MAX_HELPER_PROMPT_BYTES} bytes`,
-    expects: "a prompt up to that size",
-    refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${path} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
-  });
+  const list = await protectedReadPathsFor({ stateDir: deps.stateDir, configDir: deps.configDir, home: deps.home });
+  const read = (from: string) =>
+    readNamedFile(from, list, {
+      command: "klyro helper",
+      owns: "files in the session's folder",
+      maxBytes: MAX_HELPER_PROMPT_BYTES,
+      limit: `${MAX_HELPER_PROMPT_BYTES} bytes`,
+      expects: "a prompt up to that size",
+      refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${from} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
+    });
+  const files = join(folder, HELPER_FILES_DIR);
+  if (isInside(files, await realpath(path).catch(() => path))) await requireIgnored(join(files, ".gitignore"), read);
+  return read(path);
+}
+
+/** Refuses while the folder of the helpers' files has no `.gitignore` of `*`: git would add the prompts and briefs in it to the session's PR. */
+async function requireIgnored(ignore: string, read: (path: string) => Promise<string>): Promise<void> {
+  const why = await read(ignore).then((text) => (text.trim() === "*" ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
+  if (why !== undefined) throw new Refusal(`write a .gitignore that holds only * in ${HELPER_FILES_DIR}/ first, so git never adds the files there (${why})`);
 }
 
 async function promptInput(deps: HelperCommandDeps): Promise<string> {

@@ -1,6 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { runProcess } from "../src/exec.js";
 import { guardBash, pluginDir } from "../src/plugin/hooks.js";
@@ -14,8 +14,16 @@ import { FakeClock, tempDir } from "./helpers.js";
 /** Helper agents bound to a runtime of their own (klyro-sh/klyro#408). A second kind, `fake`, stands for another vendor's runtime. */
 
 vi.mock("../src/runtimes/types.js", async (original) => ({ ...(await original<typeof import("../src/runtimes/types.js")>()), RUNTIME_KINDS: ["claude-code", "fake"] }));
-(RUNTIME_CATALOGS as Record<string, RuntimeCatalog>).fake = { models: ["m1"], acceptsOtherModels: false, effortLevels: [] };
-(RUNTIME_CAPABILITY_SETS as Record<string, ReadonlySet<RuntimeCapability>>).fake = new Set(HELPER_CAPABILITIES);
+const catalogs = RUNTIME_CATALOGS as Record<string, RuntimeCatalog>;
+const capabilities = RUNTIME_CAPABILITY_SETS as Record<string, ReadonlySet<RuntimeCapability>>;
+beforeAll(() => {
+  catalogs.fake = { models: ["m1"], acceptsOtherModels: false, effortLevels: [] };
+  capabilities.fake = new Set(HELPER_CAPABILITIES);
+});
+afterAll(() => {
+  delete catalogs.fake;
+  delete capabilities.fake;
+});
 
 const HELPER = "klyro-code-reviewer";
 const CC2 = { cc2: { kind: "claude-code" } };

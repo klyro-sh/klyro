@@ -565,6 +565,23 @@ describe("klyro helper refuses, with nothing started", () => {
     await refused([HELPER, "--file", join(home, ".ssh", "id_rsa")], /is a protected Klyro or credential path/);
   });
 
+  it("a --file in .klyro-helper/ until its .gitignore keeps git from adding what is there", async () => {
+    const dir = join(records.w1.cwd, ".klyro-helper");
+    await mkdir(dir);
+    await writeFile(join(dir, "p.md"), PROMPT);
+    const args = [HELPER, "--file", ".klyro-helper/p.md"];
+    const asks = /write a \.gitignore that holds only \* in \.klyro-helper\/ first/;
+    await refused(args, asks, { from: "w1" });
+    for (const text of ["", "*.md\n", "*\n!p.md\n"]) {
+      await writeFile(join(dir, ".gitignore"), text);
+      await refused(args, asks, { from: "w1" });
+    }
+    for (const text of ["*", "*\n"]) {
+      await writeFile(join(dir, ".gitignore"), text);
+      expect((await helper(args, { from: "w1" })).codes).toEqual([0]);
+    }
+  });
+
   it("a --file that is a protected path, a FIFO or missing", async () => {
     const { cwd } = records.s1;
     await symlink(settingsFile(stateDir, "w1"), join(cwd, "settings.md"));

@@ -185,6 +185,9 @@ function checkStored(role: string, additions: string): string {
   }
 }
 
+/** The folder in a session's own folder that `routedHelpersBlock` has it keep a helper's files in. */
+export const HELPER_FILES_DIR = ".klyro-helper";
+
 /**
  * What a session is told of the helper agents its runtime does not have
  * because the owner runs them on another one (`routedHelpers`). It names no
