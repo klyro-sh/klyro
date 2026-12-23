@@ -254,8 +254,10 @@ process.disconnect();
           children.push(child);
           let output = "";
           child.stdout?.on("data", (d: Buffer) => {
+            const told = output.includes(WAITING);
             output += d.toString();
-            if (output.includes(WAITING)) tell("go");
+            // Once only: a later line may come from a child that is already closing its channel.
+            if (!told && output.includes(WAITING)) tell("go");
           });
           child.on("close", (code) => {
             tell("free");
