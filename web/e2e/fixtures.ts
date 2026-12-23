@@ -13,6 +13,7 @@ import type { AwayView } from "../../src/web/shared-actions.ts";
 import type {
   DecisionsResponse,
   NowView,
+  OAuthRequestView,
   RolesView,
   SessionsResponse,
   SettingsView,
@@ -627,6 +628,26 @@ export const SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
 /** The same for the Tailscale page's screen (`/signin-tailscale`), where some device of the owner has a passkey. */
 export const TAILSCALE_SIGN_IN_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": { signIn: true, passkey: true, signedIn: false, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
+};
+
+/** The query of the authorization URL `/authorize` in check.ts opens. */
+export const AUTHORIZE_QUERY = "response_type=code&client_id=c1&state=s1";
+
+const loopbackAddress = "http://127.0.0.1:4567/";
+/** An unbroken address of 500 characters, the longest Klyro takes, on this device. */
+const longAddress = loopbackAddress.padEnd(500, "callback");
+
+/** What the approval page asks for: a new client whose name is 80 characters that the server escapes, and who asks for both scopes. */
+export const AUTHORIZE_FIXTURES: Readonly<Record<string, unknown>> = {
+  "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: SIGN_IN_RECOVERY } satisfies IdentityView,
+  "POST /api/oauth/request": {
+    client: { id: "c1", name: "\\u200b".repeat(80), registeredAt: "2026-12-14T09:58:00.000Z", redirectUris: [longAddress, "https://app.example/callback"], scopes: [] },
+    redirectUri: longAddress,
+    redirectHost: "127.0.0.1:4567",
+    loopback: true,
+    scopes: ["read", "records"],
+    needsSignature: true,
+  } satisfies OAuthRequestView,
 };
 
 /** The same answers as FIXTURES to the page over Tailscale with `remote.full` on, which check.ts opens from an origin that is not loopback. */

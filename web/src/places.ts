@@ -34,6 +34,10 @@ export const TITLES = {
 } as const;
 export type ViewPath = keyof typeof TITLES;
 
+/** Where the owner approves or denies an OAuth client. No view: it has no navigation and no count, and its title holds nothing of the client's. */
+export const AUTHORIZE_PATH = "/oauth/authorize";
+export const AUTHORIZE_TITLE = "Access request · Klyro";
+
 /** The browser tab's title at `path`, with the count of what waits before it; none and zero show no count. */
 export function tabTitle(path: ViewPath, waiting = 0): string {
   return `${waiting > 0 ? `(${waiting}) ` : ""}${TITLES[path]} · Klyro`;
