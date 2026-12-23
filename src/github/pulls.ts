@@ -2,7 +2,7 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
-import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, rollupChecks } from "./rollup.js";
+import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeMaybeMadeError } from "../codehost/codehost.js";
@@ -41,8 +41,12 @@ query KlyroPullDetails($owner: String!, $repo: String!, $number: Int!, $withChec
           nodes { app { databaseId } checkRuns(first: ${CHECK_RUNS_PER_SUITE}, filterBy: {checkType: LATEST}) { totalCount nodes { databaseId name status conclusion } } }
         } } } }
       closingIssuesReferences(first: 1) { totalCount }
-      latestOpinionatedReviews(first: 100, writersOnly: true) { nodes { id submittedAt state author { __typename login } commit { oid } } }
+      latestOpinionatedReviews(first: 100, writersOnly: true) { pageInfo { hasNextPage } nodes { id submittedAt state author { __typename login } commit { oid } } }
       reviewThreads(first: 100) { nodes { id isResolved comments(first: 1) { nodes { author { __typename login } } } } }
+      timelineItems(last: 1, itemTypes: [READY_FOR_REVIEW_EVENT, REVIEW_DISMISSED_EVENT, HEAD_REF_FORCE_PUSHED_EVENT, BASE_REF_CHANGED_EVENT, AUTOMATIC_BASE_CHANGE_SUCCEEDED_EVENT, REOPENED_EVENT]) { nodes {
+        ... on ReadyForReviewEvent { createdAt } ... on ReviewDismissedEvent { createdAt } ... on HeadRefForcePushedEvent { createdAt }
+        ... on BaseRefChangedEvent { createdAt } ... on AutomaticBaseChangeSucceededEvent { createdAt } ... on ReopenedEvent { createdAt }
+      } }
     }
   }
 }`;
@@ -73,6 +77,7 @@ interface GqlPull {
   };
   closingIssuesReferences: { totalCount: number } | null;
   latestOpinionatedReviews: {
+    pageInfo?: { hasNextPage?: boolean | null } | null;
     nodes: Array<{
       id?: string | null;
       submittedAt?: string | null;
@@ -88,6 +93,8 @@ interface GqlPull {
       comments: { nodes: Array<{ author: { __typename?: string; login: string } | null } | null> | null } | null;
     } | null> | null;
   } | null;
+  /** The newest event that can make a pull request ready while its checks and reviews stay as old as they were. */
+  timelineItems?: { nodes: Array<{ createdAt?: string | null } | null> | null } | null;
 }
 
 interface GqlCheckSuite {
@@ -205,6 +212,7 @@ function toPull(node: GqlPull): LinkedPull {
   // Checks on another commit than the head say nothing about the head.
   // A cancelled run another run took over does not fail the head (src/github/rollup.ts).
   const rollup = head?.oid === node.headRefOid ? head.statusCheckRollup : undefined;
+  const changedAt = head?.oid === node.headRefOid ? lastChange(node, rollup, reviews) : undefined;
   const checks = head?.oid === node.headRefOid ? rollupChecks(rollup, botReviewTimesAt(reviews, node.headRefOid)) : "pending";
   return {
     ...toListed(node),
@@ -232,7 +240,20 @@ function toPull(node: GqlPull): LinkedPull {
     checkRunsTruncated: head?.oid === node.headRefOid && truncated(head.checkSuites),
     ...(lastChangesReview !== undefined ? { lastChangesReview } : {}),
     ...(reviewThreads.length > 0 ? { reviewThreads } : {}),
+    ...(changedAt !== undefined ? { changedAt } : {}),
   };
+}
+
+/** `LinkedPull.changedAt`: undefined when any of the times it rests on was not read. */
+function lastChange(node: GqlPull, rollup: GqlRollup | null | undefined, reviews: readonly GqlReview[]): number | undefined {
+  const checked = newestCheckTime(rollup);
+  const reviewed = newestEpoch(reviews.map((r) => r?.submittedAt));
+  if (node.latestOpinionatedReviews?.pageInfo?.hasNextPage !== false) return undefined;
+  const events = node.timelineItems?.nodes;
+  if (checked === undefined || reviewed === undefined || events === undefined || events === null) return undefined;
+  if (events.length === 0) return Math.max(checked, reviewed);
+  const event = newestEpoch(events.map((e) => e?.createdAt));
+  return event === undefined ? undefined : Math.max(checked, reviewed, event);
 }
 
 /** Whether GitHub counts more suites, or more runs in a suite read, than it returned. */

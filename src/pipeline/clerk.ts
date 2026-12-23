@@ -39,8 +39,11 @@ import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-g
 
 export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
-/** A PR must stay ready on the same head this long before it merges, so a quick follow-up push is not raced. */
+/** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
 export const SETTLE_MS = 120_000;
+
+/** In `state.sent` while a PR's settle time must count from the clerk's own clock. `pr`: its ref, lowercased. */
+const settleAfreshKey = (pr: string): string => `settle-afresh:${pr}`;
 /** An approved, green PR that GitHub still blocks this long is reported: a required check that never ran, say. */
 export const BLOCKED_REPORT_MS = 30 * 60_000;
 /** A green PR whose head lacks the quality gate this long, with its worker still busy, is reported. */
@@ -1110,6 +1113,7 @@ export class TrackRun {
     // A blocked PR sends no ci-failed and has no macOS re-run, so a worker's ci wait on it is due once its checks failed.
     const blocked = () => {
       if (pull.checks === "failure") this.state.sent[checksDoneKey(pr, pull.headSha)] ??= this.now;
+      this.settleAfresh(key);
       return this.notReady(key);
     };
     if (pull.closesCount === undefined || pull.closesCount > 1) {
@@ -1208,7 +1212,10 @@ export class TrackRun {
     // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
     // A settle time of another head goes, or a branch set back to that head would merge with no new one.
     if (unmet.length === 0 && pull.mergeState === "unknown") {
-      if (this.state.readySince[key]?.head !== pull.headSha) delete this.state.readySince[key];
+      if (this.state.readySince[key] !== undefined && this.state.readySince[key].head !== pull.headSha) {
+        delete this.state.readySince[key];
+        this.settleAfresh(key);
+      }
       if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
       return;
     }
@@ -1223,6 +1230,10 @@ export class TrackRun {
       if (this.state.readySince[key]?.head === pull.headSha) {
         this.report.notes.push(`${pr}: no longer ready (${unmet[0] ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
       }
+      // An approval, a check and a gate's status each carry the code host's time. Nothing says when anything else here was put right.
+      // A blocked merge state next to one of those is taken as caused by it: the code host does not say why it blocks.
+      const timed = unmet.length > 0 && unmet.every((why) => why !== "conflicts" && why !== "scenario not passed");
+      if (!timed) this.settleAfresh(key);
       return this.notReady(key, stuck);
     }
     delete this.state.blockedSince[key];
@@ -1230,16 +1241,22 @@ export class TrackRun {
     if (scenario.state === "unread") return;
 
     // Settle: ready on this head for SETTLE_MS before anything merges.
-    const since = this.state.readySince[key];
-    if (since === undefined || since.head !== pull.headSha) {
-      this.state.readySince[key] = { head: pull.headSha, since: this.now };
-      this.report.notes.push(`${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s`);
+    // The code host's own times say since when, so a PR ready long before this run does not wait for another one.
+    // The clerk's own clock counts where they cannot: a time is missing or ahead of this machine's, or the settle starts afresh,
+    // and then a newer time of the code host's still counts.
+    const seen = this.state.readySince[key];
+    if (seen !== undefined && seen.head !== pull.headSha) this.settleAfresh(key);
+    const first = seen === undefined || seen.head !== pull.headSha;
+    const seenSince = first ? this.now : seen.since;
+    if (first) this.state.readySince[key] = { head: pull.headSha, since: this.now };
+    const hostTime = pull.changedAt !== undefined && pull.changedAt <= this.now ? pull.changedAt : undefined;
+    const afresh = this.state.sent[settleAfreshKey(key)] !== undefined;
+    const readyAt = hostTime === undefined ? seenSince : afresh ? Math.max(hostTime, seenSince) : hostTime;
+    if (this.now - readyAt < SETTLE_MS) {
+      this.report.notes.push(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
       return;
     }
-    if (this.now - since.since < SETTLE_MS) {
-      this.report.notes.push(`${pr}: ready; settling`);
-      return;
-    }
+    delete this.state.sent[settleAfreshKey(key)];
 
     // A ticket that ships nothing never merges a PR, whatever path it would take.
     let shipsRead;
@@ -1256,6 +1273,7 @@ export class TrackRun {
         pr,
         detail: `${pr} is open for ${t}, whose brief says ships: none; Klyro does not merge it. Close the PR, or remove the line with klyro brief write`,
       });
+      this.settleAfresh(key);
       return this.notReady(key);
     }
 
@@ -1395,6 +1413,7 @@ export class TrackRun {
     if (scenario.state === "missing") {
       const pr = formatChangeRef(pull.ref);
       this.watchScenario(formatTicketRef(ticket.ref), pr, pull, scenario, true, workerBusy);
+      this.settleAfresh(pr.toLowerCase());
       this.notReady(pr.toLowerCase());
     }
     return scenario;
@@ -1776,6 +1795,11 @@ export class TrackRun {
       entry.reviewAt = last.at;
     }
     return result;
+  }
+
+  /** The PR was kept back by something the code host gives no time for: its next settle counts from when the clerk sees it ready again. */
+  private settleAfresh(key: string): void {
+    this.state.sent[settleAfreshKey(key)] = this.now;
   }
 
   private notReady(key: string, keepBlocked = false): void {

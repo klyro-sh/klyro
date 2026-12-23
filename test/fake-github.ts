@@ -82,6 +82,10 @@ export interface FakePull {
   checkSuitesTotal?: number;
   /** The repo (`owner/repo`) the head branch is in; the PR's own when missing, null when GitHub no longer has it. */
   headRepo?: string | null;
+  /** When the PR last left draft, was force-pushed and the like, newest last; unset leaves the timeline out of the answer. */
+  timeline?: Array<{ type: string; at: string | null }>;
+  /** Whether GitHub has more reviews than it returned. */
+  moreReviews?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
 }
@@ -506,6 +510,7 @@ export class FakeGitHub {
       },
       closingIssuesReferences: { totalCount: p.closes.length },
       latestOpinionatedReviews: {
+        pageInfo: { hasNextPage: p.moreReviews === true },
         nodes: p.reviews
           // GitHub drops reviewers without write access when writersOnly is set.
           .filter((r) => r.writer !== false || !query.includes("writersOnly: true"))
@@ -524,6 +529,7 @@ export class FakeGitHub {
           comments: { nodes: t.by === undefined ? [] : [{ author: { __typename: t.type ?? "User", login: t.by } }] },
         })),
       },
+      ...(p.timeline !== undefined ? { timelineItems: { nodes: p.timeline.filter((e) => new RegExp(`itemTypes: \\[[^\\]]*\\b${e.type}\\b`).test(query)).slice(-1).map((e) => ({ createdAt: e.at })) } } : {}),
     };
   }
 
