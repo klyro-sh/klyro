@@ -424,7 +424,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>
-      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config)), model: config.inbox.blindPickModel }),
+      runBlindPick(decision, { run: deps.run, env: deps.env, runtime: resolveRuntime(config, blindPickRuntime(config), { clock }), model: config.inbox.blindPickModel }),
     url: inboxUrl(config),
     now: () => clock.now(),
   });
@@ -502,7 +502,7 @@ export function serveRecordStore(deps: Pick<ContextDeps, "paths">): ServeRecordS
 }
 
 export function inboxUrl(config: KlyroConfig): string {
-  return `http://localhost:${config.inbox.port}/decisions`;
+  return `http://localhost:${config.inbox.port}/inbox`;
 }
 
 export function decisionStore(deps: Pick<ContextDeps, "paths" | "clock">): DecisionStore {

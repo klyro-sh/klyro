@@ -76,7 +76,7 @@ describe("sign-in on the localhost page: the gate", () => {
 
   it("answers 401 whatever the method or path, and before it reads a body", async () => {
     const s = await gated();
-    for (const [method, path] of [["POST", "/api/v1/nope"], ["GET", "/api/v1/nope"], ["POST", "/nope.json"], ["POST", "/now"], ["HEAD", "/api/v1/now"], ["GET", "/api/v1/signin"]] as const) {
+    for (const [method, path] of [["POST", "/api/v1/nope"], ["GET", "/api/v1/nope"], ["POST", "/nope.json"], ["POST", "/board"], ["HEAD", "/api/v1/now"], ["GET", "/api/v1/signin"]] as const) {
       expect((await s.send(method, path)).status, `${method} ${path}`).toBe(401);
     }
     expect((await s.send("GET", "/nope.json")).status).toBe(404);

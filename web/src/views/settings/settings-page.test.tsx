@@ -40,7 +40,7 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: SWITCHES, looser: [] }],
   log: [],
@@ -54,7 +54,7 @@ const rolesView: RolesView = {
 const remoteView = (registered: boolean): RemoteView => ({
   enabled: true,
   login: "owner@example.com",
-  localUrl: "http://localhost:6767/now",
+  localUrl: "http://localhost:6767/inbox",
   httpsPort: 8443,
   keys: [],
   passkey: { registered },

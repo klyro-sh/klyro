@@ -320,12 +320,12 @@ describe("Improve: findings", () => {
         lastSeen: "2026-12-11T12:00:00.000Z",
         tracks: ["o/r#1", "O/R#7"],
         related: [
-          { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+          { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
           { kind: "ticket", label: "Ticket", missing: "not promoted" },
         ],
       },
     ]);
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("writes a hidden or bidi character in a finding as its escape", async () => {
@@ -333,7 +333,7 @@ describe("Improve: findings", () => {
     await store(s.stateDir, [finding("N-aaaaaa", { what: "safe \u202e txt.exe" })]);
     const view = improveSchema.parse((await s.api("/api/improve")).body);
     expect(view.findings[0]?.what).toBe("safe \\u202e txt.exe");
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("offers only its own track to an unfinished promotion that has an issue", async () => {
@@ -346,7 +346,7 @@ describe("Improve: findings", () => {
       // No issue yet: any track of its repo will do.
       ["N-bbbbbb", { track: "o/r#1" }, ["o/r#1", "o/r#3"]],
     ]);
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("still answers with the rest of the page when findings.json cannot be read", async () => {
@@ -381,7 +381,7 @@ describe("Improve: findings", () => {
     const both = improveSchema.parse((await s.api("/api/improve")).body);
     expect(both.findingsError).toContain("findings.json");
     expect(both.findingsError).not.toBe(registryError);
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("links each finding to its row, and an unfinished promotion to its track and issue", async () => {
@@ -393,7 +393,7 @@ describe("Improve: findings", () => {
       [
         "N-aaaaaa",
         [
-          { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+          { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
           { kind: "track", label: "o/r#3", href: "https://github.com/o/r/issues/3" },
           { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
         ],
@@ -401,13 +401,13 @@ describe("Improve: findings", () => {
       [
         "N-bbbbbb",
         [
-          { kind: "finding", label: "N-bbbbbb", href: "/improve?finding=N-bbbbbb" },
+          { kind: "finding", label: "N-bbbbbb", href: "/system?tab=improve&finding=N-bbbbbb" },
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
           { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
         ],
       ],
     ]);
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
   it("never turns a stored promotion that is not a ticket ref into a link", async () => {
@@ -416,12 +416,12 @@ describe("Improve: findings", () => {
     const view = improveSchema.parse((await s.api("/api/improve")).body);
     expect(view.findings.map((f) => f.related)).toEqual([
       [
-        { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+        { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
         { kind: "track", label: "Track", missing: "not a ticket ref" },
         { kind: "ticket", label: "Ticket", missing: "not a ticket ref" },
       ],
     ]);
-    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/improve\?finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
+    for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 });
 
@@ -665,6 +665,8 @@ describe("All settings", () => {
     for (const key of ["maxWorkingSessions", "janitor.enabled", "sessions.manager.model", "sessions.pluginX", "sessions.sandboxX", "remoteX", "github.searchSpacingMs", "sensitivePathsX", "gatesX"]) expect(configChangeSigned(key), key).toBe(false);
     // Every signed key is a key the page lists.
     const keys = new Set(configFields(parseConfig({}), {}).map((f) => f.key));
+    // Another kind's setting is not a field of the built-in runtime.
+    expect([...keys].filter((key) => key.startsWith("runtimes.")).sort()).toEqual(["runtimes.claude-code.command", "runtimes.claude-code.permissionMode", "runtimes.claude-code.plugin"]);
     for (const key of ["janitor.disposableIgnored", "selfImprovement.repo", "selfImprovement.track", "github.acceptedBypass", "github.checksApp.id", "runtimes", "defaultRuntime", "sessions.worker.runtime", "inbox.blindPickRuntime"]) expect(keys.has(key), key).toBe(true);
   });
 
@@ -940,8 +942,8 @@ describe("remote access", () => {
     expect(on.status).toBe(200);
     expect(on.body).toMatchObject({ command: "klyro remote setup --https-port 8443" });
     const view = remoteViewSchema.parse(on.body.remote);
-    expect(view).toMatchObject({ enabled: true, login: "owner@example.com", remoteUrl: `https://${HOST}:8443/decisions`, route: { ok: true } });
-    expect(view.localUrl).toMatch(/^http:\/\/localhost:\d+\/now$/);
+    expect(view).toMatchObject({ enabled: true, login: "owner@example.com", remoteUrl: `https://${HOST}:8443/inbox`, route: { ok: true } });
+    expect(view.localUrl).toMatch(/^http:\/\/localhost:\d+\/inbox$/);
     expect(await readFile(join(s.stateDir, "settings.log"), "utf8")).toContain('"by":"page","command":"klyro config set remote.enabled true"');
     expect((await s.api("/api/admin/action", { action: { id: "remote-off" } })).status).toBe(403);
     const off = await s.api("/api/admin/action", { action: { id: "remote-off" }, assertion: await s.sign(key, { kind: "admin", action: { id: "remote-off" } }) });
@@ -962,7 +964,7 @@ describe("remote access", () => {
     expect((await s.api("/api/admin/remote/enroll", {})).status).toBe(403);
     const code = await s.api("/api/admin/remote/enroll", { assertion: await s.sign(key, { kind: "admin", action: { id: "remote-enroll" } }) });
     expect(code.status).toBe(200);
-    expect(code.body).toMatchObject({ command: "klyro remote enroll", url: `https://${HOST}:8443/decisions` });
+    expect(code.body).toMatchObject({ command: "klyro remote enroll", url: `https://${HOST}:8443/inbox` });
     expect(code.body.code).toMatch(/^[A-Z2-9]{5}-[A-Z2-9]{5}$/);
     // Only its hash is kept.
     expect(await readFile(join(s.stateDir, "remote-enroll.json"), "utf8")).not.toContain(String(code.body.code).replace("-", ""));

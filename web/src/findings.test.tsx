@@ -59,7 +59,7 @@ function improve(findings: readonly FindingRow[], extra: Partial<ImproveView> = 
 }
 
 async function show(view: ImproveView) {
-  history.replaceState(null, "", "/improve");
+  history.replaceState(null, "", "/system?tab=improve");
   routes["GET /api/improve"] = ok(view);
   render(<App />);
   return (await screen.findByRole("heading", { name: "Findings" })).closest("section") as HTMLElement;
@@ -149,7 +149,7 @@ describe("findings on the Improve page", () => {
           promotion: { track: "o/r#1", issue: "o/r#9" },
           tracks: ["o/r#1"],
           related: [
-            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
             { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
             { kind: "ticket", label: "o/r#9", href: "https://github.com/o/r/issues/9" },
           ],
@@ -166,7 +166,7 @@ describe("findings on the Improve page", () => {
       expect(a.getAttribute("target")).toBe("_blank");
       expect(a.getAttribute("rel")).toBe("noopener noreferrer");
     }
-    expect(r.querySelector('a[href^="/improve"]')).toBeNull();
+    expect(r.querySelector('a[href^="/system?tab=improve"]')).toBeNull();
     expect(r.textContent).toContain("o/r#9 on o/r#1");
   });
 
@@ -175,7 +175,7 @@ describe("findings on the Improve page", () => {
       improve([
         row("N-aaaaaa", {
           related: [
-            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
             { kind: "ticket", label: "Ticket", missing: "not promoted" },
           ],
         }),
@@ -196,7 +196,7 @@ describe("findings on the Improve page", () => {
           promotion: { track: "o/r#1" },
           tracks: ["o/r#1"],
           related: [
-            { kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" },
+            { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
             { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
             { kind: "ticket", label: "Ticket", missing: "promoted; no issue made yet" },
           ],
@@ -241,7 +241,7 @@ describe("findings on the Improve page", () => {
 
 describe("the action dialog", () => {
   it("shows the command an action ran above its refusal", async () => {
-    history.replaceState(null, "", "/now");
+    history.replaceState(null, "", "/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
       at: new Date().toISOString(),

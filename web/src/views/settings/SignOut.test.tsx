@@ -14,7 +14,7 @@ configure({ asyncUtilTimeout: 3_000 });
 const TOKEN = "fake-test-token";
 const OUT: IdentityView = { signIn: true, passkey: true, signedIn: false, recovery: "How to get back in." };
 const IN: IdentityView = { ...OUT, signedIn: true };
-const REMOTE: RemoteView = { enabled: false, login: "owner@example.com", localUrl: "http://localhost:6767/now", httpsPort: 8443, keys: [], passkey: { registered: true }, full: false };
+const REMOTE: RemoteView = { enabled: false, login: "owner@example.com", localUrl: "http://localhost:6767/inbox", httpsPort: 8443, keys: [], passkey: { registered: true }, full: false };
 
 let calls: Call[] = [];
 let routes: Record<string, unknown> = {};

@@ -31,7 +31,7 @@ describe("relatedTarget", () => {
   it("opens a Klyro route in the app, an https URL in a new tab, and a missing link nowhere", () => {
     expect(relatedTarget({ kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" })).toEqual({ open: "tab", href: "https://github.com/o/r/issues/1" });
     expect(relatedTarget({ kind: "worker-session", label: "w-2", href: "/sessions?session=w-2" })).toEqual({ open: "app", href: "/sessions?session=w-2" });
-    expect(relatedTarget({ kind: "ticket", label: "Health", href: "/health" })).toEqual({ open: "app", href: "/health" });
+    expect(relatedTarget({ kind: "ticket", label: "Health", href: "/system?tab=health" })).toEqual({ open: "app", href: "/system?tab=health" });
     expect(relatedTarget({ kind: "change", label: "PR", missing: "no PR yet" })).toEqual({ open: "none", reason: "no PR yet" });
     expect(relatedTarget({ kind: "ticket", label: "T" })).toEqual({ open: "none", reason: "no link" });
   });
@@ -50,7 +50,7 @@ describe("relatedTarget", () => {
 
   it("refuses a session entry that is not a session link", () => {
     expect(relatedTarget({ kind: "manager-session", label: "m", href: "https://github.com/o/r" })).toEqual({ open: "none", reason: "link is not safe" });
-    expect(relatedTarget({ kind: "worker-session", label: "w", href: "/now" })).toEqual({ open: "none", reason: "link is not safe" });
+    expect(relatedTarget({ kind: "worker-session", label: "w", href: "/board" })).toEqual({ open: "none", reason: "link is not safe" });
   });
 
   it("decides a CI run and a finding by their href alone", () => {
@@ -58,7 +58,7 @@ describe("relatedTarget", () => {
     expect(relatedTarget({ kind: "ci-run", label: "CI run", missing: "not a GitHub Actions run" })).toEqual({ open: "none", reason: "not a GitHub Actions run" });
     expect(relatedTarget({ kind: "ci-run", label: "CI run", href: "http://github.com/o/r/actions/runs/5" })).toEqual({ open: "none", reason: "link is not safe" });
     expect(relatedTarget({ kind: "ci-run", label: "CI run", href: "javascript:alert(1)" })).toEqual({ open: "none", reason: "link is not safe" });
-    expect(relatedTarget({ kind: "finding", label: "N-aaaaaa", href: "/improve?finding=N-aaaaaa" })).toEqual({ open: "app", href: "/improve?finding=N-aaaaaa" });
+    expect(relatedTarget({ kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" })).toEqual({ open: "app", href: "/system?tab=improve&finding=N-aaaaaa" });
   });
 });
 

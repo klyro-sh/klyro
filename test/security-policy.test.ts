@@ -6,7 +6,7 @@ import { parseConfig } from "../src/config.js";
 import { CREDENTIAL_SEGMENT } from "../src/plugin/hooks.js";
 import { renderClaudeSettings } from "../src/runtimes/claude-code/settings.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
-import { RUNTIMES } from "../src/runtimes/index.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
 import { CREDENTIAL_PATHS } from "../src/sessions/protected-paths.js";
 import { buildSecurityPolicy } from "../src/sessions/sandbox.js";
 import { type SessionServiceDeps, sessionSettingsJson, settingsBytes } from "../src/sessions/service.js";
@@ -55,18 +55,32 @@ const deps = (raw: unknown, sandbox: ReturnType<typeof host> | undefined) =>
 const sha256 = (text: string) => createHash("sha256").update(text).digest("hex");
 const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtures", "claude-settings", `${name}.json`), "utf8");
 
-/** The fixture with ADDED_EXCLUDED put in, each after an entry the fixture must hold once; settings with no sandbox block hold none of them. */
-function withAdded(fixture: string): string {
-  if (!fixture.includes('"excludedCommands"')) return fixture;
-  return ADDED_EXCLUDED.reduce((text, [after, added]) => {
-    const line = `      "${after}",\n`;
-    const parts = text.split(line);
-    expect(parts, `"${after}" in excludedCommands`).toHaveLength(2);
-    return parts.join(`${line}      "${added}",\n`);
-  }, fixture);
+/** Every credential file added to the deny rules since that commit, with the one it follows. */
+const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> = [["~/.claude/.credentials.json", "~/.pi/agent/auth.json"], ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]];
+
+/** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
+function putAfter(text: string, after: string, added: string): string {
+  const line = `      "${after}",\n`;
+  const parts = text.split(line);
+  expect(parts, `"${after}" in the fixture`).toHaveLength(2);
+  return parts.join(`${line}      "${added}",\n`);
 }
 
-/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus ADDED_EXCLUDED. */
+/** The fixture with ADDED_EXCLUDED and ADDED_CREDENTIALS put in; settings with no sandbox block hold none of the first, and settings with no deny rules none of the second. */
+function withAdded(fixture: string): string {
+  let text = fixture;
+  if (fixture.includes('"excludedCommands"')) for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
+  if (!fixture.includes('"deny"')) return text;
+  for (const [after, added] of ADDED_CREDENTIALS) {
+    for (const tool of ["Read", "Edit"]) {
+      text = putAfter(text, `${tool}(${after}/**)`, `${tool}(${added})`);
+      text = putAfter(text, `${tool}(${added})`, `${tool}(${added}/**)`);
+    }
+  }
+  return text;
+}
+
+/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus `withAdded`'s entries. */
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
   // The fixture is the base commit's own output: its hash is the literal.
   expect(sha256(expected(name)), `${name} fixture`).toBe(BASE_COMMIT_SHA256[name]);
@@ -134,8 +148,8 @@ describe("Claude Code's rendered settings", () => {
 });
 
 describe("credential paths", () => {
-  it("end with Claude Code's own credential file, as before", () => {
-    expect(CREDENTIAL_PATHS.at(-1)).toBe("~/.claude/.credentials.json");
+  it("end with each runtime kind's own credential files, Claude Code's first", () => {
+    expect(CREDENTIAL_PATHS.slice(-3)).toEqual(["~/.claude/.credentials.json", "~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"]);
   });
 
   it("are each ~/ and a path with no * and no trailing /", () => {
@@ -153,8 +167,10 @@ describe("credential paths", () => {
   });
 
   it("hold every runtime kind's own credential files", () => {
+    const config = parseConfig({ runtimes: { "local-pi": { kind: "local-pi", local: { server: "rec", model: "flint" } } } });
     for (const kind of RUNTIME_KINDS) {
-      const runtime = RUNTIMES[kind](kind, { command: "x", permissionMode: null, plugin: true });
+      const runtime = resolveRuntime(config, kind);
+      expect(runtime.kind).toBe(kind);
       expect(runtime.security.credentialPaths.length, kind).toBeGreaterThan(0);
       for (const path of runtime.security.credentialPaths) expect(CREDENTIAL_PATHS, `${kind}: ${path}`).toContain(path);
     }

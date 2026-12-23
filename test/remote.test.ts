@@ -55,7 +55,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock });
   const CHOICES = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
   const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
-  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], default: "claude-code", blindPick: null } },
+  const settingsView = async () => ({ settings: { maxWorkingSessions: 2, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null } },
     tracks: [],
     log: await settings.recent(),
     defaults: { config: Object.fromEntries(WEB_CONFIG_KEYS.map((key) => [key, "null"])) as Record<(typeof WEB_CONFIG_KEYS)[number], string>, switches: DEFAULT_SWITCHES },
@@ -129,36 +129,36 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
 describe("remote server: who gets in", () => {
   it("lets in only the owner's login, from a tailnet address, through tailscale serve", async () => {
     const r = await remote();
-    expect((await r.call("/decisions")).body).toBe("<!doctype html>app");
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": undefined } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": "192.168.1.4" } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "Tailscale-User-Login": undefined } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "Tailscale-User-Login": "someone@else.com" } })).status).toBe(403);
+    expect((await r.call("/inbox")).body).toBe("<!doctype html>app");
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": undefined } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": "192.168.1.4" } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "Tailscale-User-Login": undefined } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "Tailscale-User-Login": "someone@else.com" } })).status).toBe(403);
     // tailscale serve sets the last address; anything a device sent in front of it is not believed.
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": `${DEVICE}, 192.168.1.4` } })).status).toBe(403);
-    expect((await r.call("/decisions", { headers: { "X-Forwarded-For": `192.168.1.4, ${DEVICE}` } })).status).toBe(200);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": `${DEVICE}, 192.168.1.4` } })).status).toBe(403);
+    expect((await r.call("/inbox", { headers: { "X-Forwarded-For": `192.168.1.4, ${DEVICE}` } })).status).toBe(200);
     // One whois per address while the answer is fresh.
     expect(r.whois).toEqual([DEVICE]);
   });
 
   it("refuses another login or a tagged node by whois, and never caches a refusal", async () => {
-    const other = await (await remote({ login: "someone@else.com", tagged: false })).call("/decisions");
-    const tagged = await (await remote({ login: "owner@example.com", tagged: true })).call("/decisions");
+    const other = await (await remote({ login: "someone@else.com", tagged: false })).call("/inbox");
+    const tagged = await (await remote({ login: "owner@example.com", tagged: true })).call("/inbox");
     expect([other.status, tagged.status]).toEqual([403, 403]);
     // One answer for every refusal: whois tells an outsider nothing.
     expect(tagged.body).toBe(other.body);
     const failing = await remote(async () => {
       throw new Error("timeout");
     });
-    expect((await failing.call("/decisions")).status).toBe(403);
-    await failing.call("/decisions");
+    expect((await failing.call("/inbox")).status).toBe(403);
+    await failing.call("/inbox");
     expect(failing.whois.length).toBe(2);
   });
 
   it("answers only as this machine's ts.net name, to its own https page, with the X-Klyro header", async () => {
     const r = await remote();
-    expect((await r.call("/decisions", { headers: { Host: `evil.example:8443` } })).status).toBe(421);
-    expect((await r.call("/decisions", { headers: { Host: `127.0.0.1:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(200);
+    expect((await r.call("/inbox", { headers: { Host: `evil.example:8443` } })).status).toBe(421);
+    expect((await r.call("/inbox", { headers: { Host: `127.0.0.1:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(200);
     // A page that rebinds its own name to 127.0.0.1 can set every other header, but not Host.
     expect((await r.call("/api/v1/decisions", { headers: { Host: `evil.example:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(421);
     expect((await r.call("/api/v1/decisions", { headers: { Host: `localhost:${r.server.port}`, "X-Forwarded-Host": `${HOST}:8443` } })).status).toBe(421);
@@ -166,7 +166,7 @@ describe("remote server: who gets in", () => {
     expect((await r.call("/api/v1/decisions", { headers: { Origin: `http://${HOST}:8443` } })).status).toBe(403);
     expect((await r.call("/api/v1/decisions", { headers: { "X-Klyro": undefined } })).status).toBe(403);
     expect((await r.call("/api/v1/settings", { body: { kind: "config", key: "timeZone", value: "UTC" }, headers: { Origin: undefined } })).status).toBe(403);
-    expect(r.server.url).toBe(`${ORIGIN}/decisions`);
+    expect(r.server.url).toBe(`${ORIGIN}/inbox`);
   });
 
   it("shares one whois between requests that arrive together, and never sends error details off Klyro's machine", async () => {
@@ -176,7 +176,7 @@ describe("remote server: who gets in", () => {
       await gate;
       return { login: "owner@example.com", tagged: false };
     });
-    const burst = Promise.all(["/decisions", "/api/sessions", "/api/decisions", "/sessions"].map((p) => r.call(p)));
+    const burst = Promise.all(["/inbox", "/api/sessions", "/api/decisions", "/sessions"].map((p) => r.call(p)));
     await new Promise((resolve) => setImmediate(resolve));
     release?.();
     expect((await burst).map((x) => x.status)).toEqual([200, 200, 200, 200]);
@@ -488,7 +488,7 @@ describe("RemoteAccess", () => {
       start: async (r, login) => {
         const id = `${login}:${r.port}:${r.backend}`;
         started.push(id);
-        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed.push(id) };
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/inbox`, close: async () => void closed.push(id) };
       },
       log: (l) => log.push(l),
     });
@@ -520,7 +520,7 @@ describe("RemoteAccess", () => {
       record: async () => rec(8443),
       start: async (r, _login, full) => {
         started.push(full);
-        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/decisions`, close: async () => void closed++ };
+        return { port: 6780, address: "127.0.0.1", url: `https://${r.host}:${r.port}/inbox`, close: async () => void closed++ };
       },
       log: () => {},
     });
@@ -588,6 +588,8 @@ describe("klyro remote", () => {
     const kk = await cli(() => (reads++ === 0 ? owners : withKlyro(owners as never)));
     const out = await kk.run("remote", "setup");
     expect(out).toContain(`https://${HOST}:8443 → http://127.0.0.1:6780`);
+    expect(out).toContain(`open https://${HOST}:8443/inbox on a device signed in to Tailscale`);
+    expect(await kk.run("remote", "enroll")).toContain(`Open https://${HOST}:8443/inbox on your device within 10 minutes`);
     expect(kk.changes()).toEqual(["serve --bg --https=8443 http://127.0.0.1:6780"]);
     expect(JSON.parse(await readFile(join(kk.paths.stateDir, "remote-serve.json"), "utf8"))).toMatchObject({ host: HOST, port: 8443, adopted: false });
     expect(JSON.parse(await readFile(kk.paths.configFile, "utf8")).remote).toMatchObject({ enabled: true, login: "owner@example.com" });

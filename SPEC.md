@@ -6,7 +6,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Goals
 
-- One person and their repos. Klyro works through three providers (see "Providers"): a tracker, where tracks and tickets live, a code host, where branches, changes, checks and reviews live, and an AI runtime, which runs every session, helper agent and one-shot model call. GitHub Issues is the only tracker implementation, GitHub the only code host implementation and Claude Code the only AI runtime implementation.
+- One person and their repos. Klyro works through three providers (see "Providers"): a tracker, where tracks and tickets live, a code host, where branches, changes, checks and reviews live, and an AI runtime, which runs every session, helper agent and one-shot model call. GitHub Issues is the only tracker implementation, GitHub the only code host implementation and Claude Code the default AI runtime implementation.
 - Written in TypeScript only. No Python, anywhere.
 - Runs on macOS or on a Linux box, through one platform adapter (see "Platform layer").
 - Cheap to leave running: shell-level waiting and checking, not model calls.
@@ -15,7 +15,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 - Deploys, release sessions, QA sessions, staging review, production checks. A ticket is done when its PR merges.
 - A tracker or code host other than GitHub. The provider interfaces are in scope; implementations other than GitHub Issues and GitHub are not.
-- An AI runtime other than Claude Code. Other runtimes are planned in klyro-sh/klyro#272 but not supported in v1; the AI runtime interface is in scope.
+- Sessions and helper agents on an AI runtime other than Claude Code. They are planned in klyro-sh/klyro#272 but not supported in v1; the AI runtime interface is in scope, and so are one-shot prompts to a local model (see "AI runtime", Local Pi).
 - GitHub Projects v2. Status lives in labels.
 - Several Claude organizations, session sync between organizations.
 - A user-programmable flow engine. Klyro has one fixed pipeline with per-track switches.
@@ -38,11 +38,11 @@ This document records what v1 is and why. It is the source of truth for scope. A
 
 ## Providers
 
-Klyro reaches the outside world through three providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of the tracker and the code host, and "AI runtime" describes Claude Code, the only AI runtime implementation.
+Klyro reaches the outside world through three providers. The rest of this document describes what Klyro does in their terms; "GitHub model" describes the only implementation of the tracker and the code host, and "AI runtime" describes Claude Code, the default AI runtime implementation.
 
 - **Tracker:** where tracks and tickets live. GitHub Issues is the only implementation.
 - **Code host:** where branches, changes, checks, reviews and branch protection live. GitHub is the only implementation.
-- **AI runtime** ("runtime" for short): what runs every manager, worker and triage session, every helper agent and every one-shot model call. Claude Code is the only implementation. "Agent" stays the word for the manager and worker roles, and "helper agent" for `plugin/agents/*.md`.
+- **AI runtime** ("runtime" for short): what runs every manager, worker and triage session, every helper agent and every one-shot model call. Claude Code is the default implementation. "Agent" stays the word for the manager and worker roles, and "helper agent" for `plugin/agents/*.md`.
 
 **Where each is chosen.** The tracker is chosen per track: a track lives in exactly one tracker, and all its tickets live there too. The code host is chosen per repo: each repo Klyro works in has exactly one code host. Config names them. `providers.tracker` is the tracker of every track (default `github`). `providers.codeHost` is the code host of every repo (default `github`). `providers.repoCodeHosts` maps a repo, as lowercase owner/repo, to its own code host, so one track may hold repos on different code hosts. An id Klyro has no provider for is refused when the config loads. `klyro doctor` and the Health page show a `providers` check that names each provider in use. Each provider's own check (today `github`) says whether it is reachable and signed in. Unless the API points are low, the `github` check also reads up to 10 track repos with `GET /repos/{owner}/{repo}` and warns, naming the repo, when a classic token (one GitHub answers with an `X-OAuth-Scopes` header) lacks the `repo` scope (`public_repo` is enough for a public repo), when the token cannot push to the repo, or when the read is refused or rate limited; it never prints the token, the header or GitHub's error text. The AI runtime is chosen per role, with an install-wide default for every role that names none (see "AI runtime", Binding).
 
@@ -50,7 +50,7 @@ Klyro reaches the outside world through three providers. The rest of this docume
 
 **Mixed providers.** Any pairing of a tracker and a code host is allowed, such as GitHub Issues with GitHub, or a future Jira tracker with a GitHub code host. Every ticket resolves to exactly one repo: the repo its change is opened in. With GitHub Issues that is the issue's own repo. A tracker whose tickets do not live in a repo must give each ticket a repo; how it does so is that tracker's own design. Linking a change back to its ticket is the code host's job (today `Closes owner/repo#n` in the pull request body). Where the code host cannot close the ticket when the change merges, Klyro sets the ticket's state to done after the merge.
 
-**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, GitHub and Claude Code until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Codex, Gemini, LM Studio and Ollama.
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, GitHub, local Pi and Claude Code until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Codex and Gemini.
 
 ### Tracker
 
@@ -104,12 +104,12 @@ Guarantees Klyro relies on:
 
 ### AI runtime
 
-The AI runtime runs every model step Klyro takes: each manager, worker and triage session, each helper agent and each one-shot model call. Claude Code is the only implementation; "Today: …" below says what it does.
+The AI runtime runs every model step Klyro takes: each manager, worker and triage session, each helper agent and each one-shot model call. Claude Code is the default implementation; "Today: …" below says what it does.
 
 | Operation | Semantics |
 | --- | --- |
-| Obtain credentials | How the runtime signs in. Today: Claude Code's own login, in the macOS Keychain or in `~/.claude/.credentials.json`, a file every session's `Read` and `Edit` deny rules cover (`src/sessions/protected-paths.ts`). |
-| Probe | Says whether the runtime is installed, its version, and whether it is signed in. Today: `<command> --version` (code 127 or any failure is not installed; the parsed `x.y.z` against 2.1.314, see "Session sandbox") and `<command> auth status --json` (only its boolean `loggedIn` is read; other output, such as an older CLI without `auth`, means it cannot say), each with a 15-second timeout, run as argv, never through a shell. Nothing else the CLI prints (its account email, organisation or plan, a parse error) is kept, shown or logged. `klyro doctor` and the Health page show one `runtime <id>` check per runtime a role or the blind pick uses, after `tmux`: not installed and signed out fail (the latter with `<command> auth login` to copy; doctor never runs it), too old, a version it cannot read, and cannot say warn. An `ok` answer is kept 10 minutes in `<cache>/runtime-probe.json` per id and command; any other is probed again next run. The setup wizard runs the same probe and offers the sign-in, on the owner's yes. |
+| Obtain credentials | How the runtime signs in. Today: Claude Code's own login, in the macOS Keychain or in `~/.claude/.credentials.json`, a file every session's `Read` and `Edit` deny rules cover (`src/sessions/protected-paths.ts`), as they do Pi's own `~/.pi/agent/auth.json` and the login of the Pi that Rec runs, `~/.local/share/rec/clients/pi/user/auth.json`. |
+| Probe | Says whether the runtime is installed, its version, and whether it is signed in. Today: `<command> --version` (code 127 or any failure is not installed; the parsed `x.y.z` against 2.1.314, see "Session sandbox") and `<command> auth status --json` (only its boolean `loggedIn` is read; other output, such as an older CLI without `auth`, means it cannot say), each with a 15-second timeout, run as argv, never through a shell. Nothing else the CLI prints (its account email, organisation or plan, a parse error) is kept, shown or logged. `klyro doctor` and the Health page show one `runtime <id>` check per runtime a role or the blind pick uses, after `tmux`: not installed and signed out fail (the latter with `<command> auth login` to copy; doctor never runs it), too old, a version it cannot read, and cannot say warn. An `ok` answer is kept 10 minutes in `<cache>/runtime-probe.json` per id and command; any other is probed again next run. A runtime with no sign-in (`signInArgs` null) is `ok` without one and is never kept. An installed runtime that cannot answer now, such as one whose model server is stopped, fails with the reason. A `local-pi` runtime nothing uses gets the same check, after the others, but always `ok`: it is for information. The setup wizard runs the same probe and offers the sign-in, on the owner's yes. |
 | Launch a session | Starts a session for a role in its folder, under tmux, with the role's model, effort, rules and security policy. Today: `claude` with `--settings`, `--plugin-dir` and `--append-system-prompt` (see "Roles"). |
 | Resume a session | Starts a session again where it left off, such as after a reboot (see "Restoring sessions"). |
 | One-shot ask | Sends one prompt and returns one reply, with no tools, MCP servers, skills or saved session. Today: the decision inbox's blind pick, `claude -p` (see "Decision inbox"). |
@@ -121,14 +121,16 @@ The AI runtime runs every model step Klyro takes: each manager, worker and triag
 | Deliver the role's rules, skills, additions and helper agents | Gives the session Klyro's rules, its role's skills, the owner's additions and the helper agents (see "Roles", Delivery). Today: `AgentRuntime.delivery` (`src/runtimes/claude-code/plugin.ts`): the Klyro plugin, the shared rules followed by the `plugin/rules/claude-code.md` appendix, and `--append-system-prompt`. |
 | List its models and effort levels | Names the models and effort levels a role on it may use. Today: `CLAUDE_CODE_CATALOG` in `src/runtimes/claude-code/index.ts`: the models `haiku`, `sonnet`, `opus` and `fable` (any other model id also passes) and the effort levels `low` to `max`. |
 
-**Hard requirements.** A runtime that cannot probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules, or list its models cannot be configured at all. Every other operation is tied to a capability below.
+**Hard requirements.** Every runtime must support readiness checks, tool-free one-shot asks and a model catalog. A session runtime must also launch sessions, read their state from the screen and deliver the role's rules. Every other operation is tied to a capability below.
 
-**Binding.** Every role is bound to a runtime and a model, as two separate values, `runtime` and `model`, so the per-role `model` settings keep their meaning and an existing install needs no change. The roles are each session role (manager, worker, triage), each helper agent (`plugin/agents/*.md`) and each one-shot model call (today only the decision inbox's blind pick). An install-wide default runtime fills every role that names none, and is `claude-code`. One runtime kind may be configured more than once under different ids, such as two local model servers.
+A one-shot-only runtime (`local-pi`) may serve only an explicit `local-ask` or an explicitly configured inbox blind pick. Configuration rejects it as the default or as a manager, worker or triage runtime. Small workers inherit the worker runtime and helpers inherit their session, so neither can select it. Session launch and rule delivery also refuse direct calls. There is no fallback to another runtime. The Settings page offers a runtime without `pre-tool-hook` for the blind pick only.
+
+**Binding.** Every role is bound to a runtime and a model, as two separate values, `runtime` and `model`, so the per-role `model` settings keep their meaning and an existing install needs no change. The roles are each session role (manager, worker, triage), each helper agent (`plugin/agents/*.md`) and the decision inbox's blind pick. An install-wide default runtime fills every role that names none, and is `claude-code`. The separate `local-ask` command requires an explicit local runtime id and uses its configured model. One runtime kind may be configured more than once under different ids, such as two local model servers.
 
 The configuration (src/config.ts; the registry in src/runtimes/):
 
 - `defaultRuntime`: the install-wide default runtime id, `claude-code` unless set.
-- `runtimes.<id>`: a configured runtime, keyed by an id of a lowercase letter and up to 31 lowercase letters, digits or `-`, holding its `kind` and that kind's settings. The only kind is `claude-code`, whose optional settings are `command` (the CLI to run, default `claude` on PATH), `permissionMode` (passed as `--permission-mode`, default none) and `plugin` (load Klyro's plugin, default on). The id `claude-code` always exists: with no entry it is `{ "kind": "claude-code" }`. A kind Klyro has no runtime for is refused when the config loads.
+- `runtimes.<id>`: a configured runtime, keyed by an id of a lowercase letter and up to 31 lowercase letters, digits or `-`, holding its `kind` and that kind's settings. The kinds are `claude-code` and `local-pi`. `claude-code` has the optional settings `command` (the CLI to run, default `claude` on PATH), `permissionMode` (passed as `--permission-mode`, default none) and `plugin` (load Klyro's plugin, default on). `local-pi` has one required setting, `local` (its server and model, see "Local Pi" below), and takes no other. The id `claude-code` always exists: with no entry it is `{ "kind": "claude-code" }`. A kind Klyro has no runtime for is refused when the config loads.
 - `sessions.manager.runtime`, `sessions.worker.runtime` and `sessions.triage.runtime`: a session role's runtime id, or null for `defaultRuntime`. The triage's null uses the manager's runtime, as its null model and effort use the manager's. A small worker runs on the worker's runtime.
 - `inbox.blindPickRuntime`: the blind pick's runtime id, or null for `defaultRuntime`.
 
@@ -169,12 +171,22 @@ Before it starts a session, Klyro checks the role's needs against its runtime's 
 
 Guarantees Klyro relies on:
 
-- The hard requirements: probe, launch a session, one-shot ask, read a session's state from its screen, deliver the role's rules, and list its models.
+- The hard requirements above apply according to whether the runtime can host sessions or only answer one-shot requests.
 - A declared capability is enforced as "Session sandbox" describes for it. `pre-tool-hook` may fail open, as "Not covered" there says, so the sandbox and the deny rules stay the boundary.
 - A session's state is readable from its screen without a model call.
 - A one-shot ask has no tools.
 - The runtime never sends Klyro's state or config folders anywhere Klyro did not ask.
 - The runtime's credentials are covered by the "Session sandbox" deny rules, and never reach a session's prompt, a log or the web page.
+
+**Local Pi.** The optional `local-pi` kind (`src/runtimes/local-pi/`) sends one tool-free prompt through Pi to a model on this machine. `local` names either an existing Rec server with Flint, or a model at an OpenAI-compatible `/v1` endpoint on the loopback, with its port. It serves an inbox blind pick bound to it, or one explicit `klyro local-ask <id>` that reads the prompt from standard input and prints the reply, its token use and a billed cost of zero as JSON. No timer starts inference.
+
+- **Isolation.** Each request runs a fresh Pi in a temporary folder that is removed afterwards, with tools, extensions, skills, context files, prompt templates and the saved session off, and an environment of `PATH`, a home folder, the temp folder and, for Rec, `XDG_DATA_HOME`. Rec's Pi uses the agent folder Rec keeps for the owner; Klyro passes empty system prompt flags, so that folder's `SYSTEM.md` and `APPEND_SYSTEM.md` stay out.
+- **Trust in the server.** The owner supplies a trusted local server and Pi. Klyro refuses redirects when it reads the model list and passes the same base URL to Pi. Rec manages its own Pi provider. Klyro cannot enforce either client's redirect policy during inference or stop a server from forwarding prompts.
+- **The reply.** Pi trims outer whitespace on standard input, so Klyro does so first and requires the echoed prompt to match exactly. It reads the output only once Pi has exited, and accepts exactly one complete turn: only the events a tool-free run prints, no declared tools or tool results, the configured model and provider throughout, and a final transcript equal to the messages before it. After that transcript Pi may report that it shortens its session because the context is nearly full; a compaction before it, or one because the prompt did not fit, fails the request like anything else.
+- **Length.** Klyro reads at most 64 MB of output from Rec's Pi, which repeats the whole reply for every token, and 16 MB from a compatible server's. With Rec that is a reply of about 3,900 tokens.
+- **Time.** Readiness and inference share one 5-minute limit. When readiness uses it up, Klyro starts no inference.
+- **Errors** name the step that failed: Pi or Rec missing, the server unreachable, the model not listed, a timeout, too much output, an exit code, or a reply that cannot be read. They never hold model output or a program's own text.
+- **Versions.** Pi 1.10.0 is known to work with a compatible server; Rec picks its own version. Doctor reports the version it found with the known ones, and an unknown version is not a failure.
 
 ## GitHub model
 
@@ -474,7 +486,7 @@ The session keeps working on other things and picks up the answer when it arrive
 
 ### Web UI
 
-React and Vite, served by the web server. The app lives in `web/`; `./zuke ui` builds it into `dist/ui`, and the server serves that folder. Its addresses are `/now`, `/decisions` (also `/inbox`), `/sessions`, `/shipped`, `/settings`, `/updates`, `/health`, `/improve` and `/design`.
+React and Vite, served by the web server. The app lives in `web/`; `./zuke ui` builds it into `dist/ui`, and the server serves that folder. Its addresses are `/inbox` (Decisions), `/board` (Now), `/sessions`, `/shipped`, `/memory`, `/system?tab=health`, `/system?tab=updates`, `/system?tab=improve`, `/settings` and `/design`. `/system` with no `tab`, or an unknown one, shows Health. Each address from before the redesign redirects (302) to its new one, from one table (`src/web/pages.ts`): `/` and `/decisions` to `/inbox`, `/now` to `/board`, and `/health`, `/updates` and `/improve` to `/system` with that `tab`. A redirect keeps the query, so an old link still opens its item; one to `/system` sets `tab` and keeps the other parameters. It comes after the server's own checks, the Host on localhost and the device over Tailscale. With `remote.full` off, the Tailscale listener serves only `/inbox` and `/sessions`, redirects only `/` and `/decisions`, and answers 404 to every other page. The logo, and an address the app does not know, open Decisions. No API path or value changes with the addresses: a health check's `page` fix still says `/updates` or `/settings`, since other clients may read them, and the web app turns `/updates` into the new address when it makes the link.
 
 While `identity.signIn` is on (see "Identity"), the localhost page shows a sign-in screen in place of every view, the navigation, the Away chip, the live indicator and any open dialog until this browser has a live session; the address stays, and its view opens after sign-in with no reload. The page asks `GET /identity` first and shows only its header until that answers, then asks again after a refused request, when another tab signs in or out, and, while the screen shows, when the tab or window comes back. A read that fails changes nothing. The screen signs in with the registered passkey, with a field for a one-time code, or registers a first passkey with a code; it checks that the browser supports passkeys and keeps what the page stores before anything is sent, so no code is spent for nothing. The token is only in `localStorage`, under `klyro.signin`, and goes only to the page's own origin. **Sign out**, at the top of Settings, Access while signed in, ends the session, forgets the token and removes the views at once, whether or not the server answers. The Tailscale page never asks `GET /identity`.
 
@@ -505,9 +517,9 @@ The owner never needs a terminal for what the page can do. Every action runs thr
 
 ### Portal redesign (planned, not built)
 
-The plan of klyro-sh/klyro#446. Nothing in this section is built: "Web UI" describes the app that ships. Each part names the ticket that builds it; that ticket moves its text into the section it changes and deletes it here. Every action, confirmation, passkey rule and shown CLI command of today's page stays.
+The plan of klyro-sh/klyro#446. Nothing in this section is built but the addresses and redirects of part 1: "Web UI" describes the app that ships. Each part names the ticket that builds it; that ticket moves its text into the section it changes and deletes it here. Every action, confirmation, passkey rule and shown CLI command of today's page stays.
 
-**1. Seven places (planned, not built).** They replace today's nine tabs:
+**1. Seven places (planned, not built, but for their addresses).** They replace today's nine tabs. The addresses and the redirects are built (see "Web UI"): today's nine tabs open at them. The seven places in the navigation, and the System page with its tabs, are not:
 
 | Place | Address | Answers | Holds | Old addresses that redirect |
 | --- | --- | --- | --- | --- |
@@ -519,7 +531,7 @@ The plan of klyro-sh/klyro#446. Nothing in this section is built: "Web UI" descr
 | System | `/system?tab=health`, `updates` or `improve` | Is Klyro healthy, current and learning? | Health, Updates, Improve | `/health`, `/updates`, `/improve` |
 | Settings | `/settings` | How should it behave? | Settings | none |
 
-A redirect keeps the query, so an old link still opens its item. One to `/system` sets `tab` and keeps the other parameters. `/system` with no `tab`, or an unknown one, shows Health. `/design` keeps its address and stays out of the navigation. klyro-sh/klyro#450 builds the navigation, the addresses and the redirects. The pages are klyro-sh/klyro#452 (Inbox), klyro-sh/klyro#453 (Board), klyro-sh/klyro#454 (Sessions), klyro-sh/klyro#456 (Shipped), klyro-sh/klyro#458 (Memory), klyro-sh/klyro#459 and klyro-sh/klyro#460 (System) and klyro-sh/klyro#461 (Settings).
+`/design` keeps its address and stays out of the navigation. klyro-sh/klyro#450 builds the navigation. The pages are klyro-sh/klyro#452 (Inbox), klyro-sh/klyro#453 (Board), klyro-sh/klyro#454 (Sessions), klyro-sh/klyro#456 (Shipped), klyro-sh/klyro#458 (Memory), klyro-sh/klyro#459 and klyro-sh/klyro#460 (System) and klyro-sh/klyro#461 (Settings).
 
 **2. Navigation (planned, not built; klyro-sh/klyro#450).** On a wide screen, a yellow sidebar lists the seven places, with the away state and its button at its foot; the theme stays in Settings > General there. On a phone, a yellow bar at the bottom has Inbox, Board, Sessions and More. More holds Shipped, Memory, System, Settings, and the Away and dark theme switches.
 
@@ -755,7 +767,7 @@ Every Klyro job and session spends the owner's one GitHub token. Klyro measures 
 - **Writing.** Each line is one small append (`O_APPEND`, `O_NOFOLLOW`, so a symlink at the path is never followed), with no lock. A hook line is not written once the hour file is 2 MiB or more, and a client line once it is 4 MiB or more, nor when the line would take the file past that cap, so session-driven lines cannot crowd out header lines. Recording never throws, never changes a GitHub response and never changes a hook decision. Hour files are pruned once their hour ended more than 2 hours ago: by the client before its first line in a process, and by `klyro doctor`.
 - **Reading.** `readBudget` reads only the current and the previous hour's files (regular files of at most 4 MiB, plus 64 KiB for lines that writers checking the size at once may add; never through a symlink) and keeps the lines of the last 60 minutes that a strict schema accepts. It returns the newest `remaining`, `limit` and `reset` per resource, the top five callers by calls (keyed by `cmd` and `session`; a client line counts 1, a hook line its `calls`; ties by `cmd`, then `session`), and the total. Callers are ranked by calls, not points: concurrent callers share one counter.
 - **`github budget` check.** `klyro doctor` and the Health page show it right after the provider checks. With no lines it is ok: `no GitHub calls recorded in the last hour`. Otherwise its detail names, for `graphql` and `core` when present, `<resource> <remaining>/<limit> left, resets HH:MM UTC` (or `<resource> reset since its last call`), then `last hour: <n> calls` and `top: <cmd>[ @ <session>] <n>, ...`. It warns when `graphql` or `core` has less than 20% of its limit left with its reset still ahead, or when the record cannot be read; it is ok otherwise.
-- **Needs you.** The Now page lists the check with the other setup checks (kept 5 minutes). A `github budget` check that is not ok adds a "Needs you" item, `github budget: <detail>`, linking `/health`; other setup checks' warnings stay on the Health page, and only a failed one adds an item.
+- **Needs you.** The Now page lists the check with the other setup checks (kept 5 minutes). A `github budget` check that is not ok adds a "Needs you" item, `github budget: <detail>`, linking `/system?tab=health`; other setup checks' warnings stay on the Health page, and only a failed one adds an item.
 
 #### Budget guard
 
@@ -910,7 +922,7 @@ The compile step stamps `dist/build.json` with its commit. `klyro doctor` warns 
 
 Every run, from the terminal or the page, writes its status to `<state>/update/status.json` and its output to `<state>/update/update.log`; the next run replaces both. A run the page starts also has its process's own output in `<state>/update/launch.log`, so one that dies before it records itself still shows why on the Updates page.
 
-**Updates page and changelog.** Each pull request to Klyro adds one entry, `changes/<branch-name>.md`, with a `type` (`feature`, `fix` or `change`) and a sentence or two for the owner (format in `changes/README.md`). On a pull request, the build's `changelog` target fails without one, unless GitHub reports Dependabot as the pull request's author: it cannot write one, so its updates are not listed. The web app's Updates view (`/updates`) lists:
+**Updates page and changelog.** Each pull request to Klyro adds one entry, `changes/<branch-name>.md`, with a `type` (`feature`, `fix` or `change`) and a sentence or two for the owner (format in `changes/README.md`). On a pull request, the build's `changelog` target fails without one, unless GitHub reports Dependabot as the pull request's author: it cannot write one, so its updates are not listed. The web app's Updates view (`/system?tab=updates`) lists:
 
 - what an update would bring: the entries added on the tracked branch since the clone's commit, newest first, each credited to its PR's merge commit, plus how many commits came without one;
 - the entries already installed;
@@ -933,7 +945,7 @@ Every run, from the terminal or the page, writes its status to `<state>/update/s
 - Unit files hold no secrets: a variable whose name looks like one is refused, and the token comes from `gh auth token` at run time. Arguments are quoted, with `$` and `%` kept literal.
 - `klyro install` reloads systemd, enables each unit and restarts it, so a changed unit takes effect at once. `klyro uninstall` disables and removes them.
 - User services stop when the owner's last login ends unless lingering is on. `klyro install` and `klyro doctor` warn when it is off; the owner runs `loginctl enable-linger $USER` (the Health page shows it to copy: it may ask for the owner's password).
-- The decision inbox listens on the box's loopback addresses only. To answer and sign from a laptop: `ssh -L <inbox.port>:localhost:<inbox.port> <box>`, then open `http://localhost:<inbox.port>/decisions` on the laptop. The local port must be the same as `inbox.port`, because the page accepts only that Host and the passkey is bound to that origin. Passkey registration works the same way. From a phone, remote access over Tailscale serves the portal, and a passkey registered there signs (see "Remote signing").
+- The decision inbox listens on the box's loopback addresses only. To answer and sign from a laptop: `ssh -L <inbox.port>:localhost:<inbox.port> <box>`, then open `http://localhost:<inbox.port>/inbox` on the laptop. The local port must be the same as `inbox.port`, because the page accepts only that Host and the passkey is bound to that origin. Passkey registration works the same way. From a phone, remote access over Tailscale serves the portal, and a passkey registered there signs (see "Remote signing").
 - Klyro assumes the box is the owner's: other accounts on a shared box can reach its loopback port, as on any machine (see the threat model: the machine is trusted). Answers that need a passkey still need the owner's signature.
 
 ## Data and state
