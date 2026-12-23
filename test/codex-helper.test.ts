@@ -6,20 +6,17 @@ import { type DoctorDeps, runDoctor } from "../src/doctor.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { resolvePaths } from "../src/paths.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
-import { HELPER_CHECK, HELPER_ISOLATED, HELPER_TEMP_ROOT, helperProfile, helperProfileHolds } from "../src/runtimes/codex/sandbox.js";
+import { HELPER_CHECK, HELPER_ISOLATED, helperProfile, helperProfileHolds } from "../src/runtimes/codex/sandbox.js";
 import { fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** A read-only helper on Codex (klyro-sh/klyro#578): its isolation check, its reply and doctor. test/helper.test.ts has `klyro helper` itself. */
 
-// A worker's sandbox refuses /tmp, so doctor's runtimes check another temp folder here; the default is pinned below.
-vi.mock("../src/runtimes/codex/index.js", async (original) => {
-  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
-  return { ...real, codexRuntime: (id: string, settings: { command: string }) => real.codexRuntime(id, settings, { tempRoot: tmpdir() }) };
-});
+// A worker's sandbox refuses /tmp, so the runtimes check another temp folder here; the real one is pinned below.
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
 
 describe("the isolation check", () => {
-  it("tries the temp folder other sessions use, whatever TMPDIR says", () => {
-    expect(HELPER_TEMP_ROOT).toBe("/tmp");
+  it("tries the temp folder other sessions use, whatever TMPDIR says", async () => {
+    expect(await vi.importActual("../src/runtimes/codex/temp-root.js")).toMatchObject({ HELPER_TEMP_ROOT: "/tmp" });
   });
 
   it("fails without a state folder, starts nothing and does not create it", async () => {

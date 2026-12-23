@@ -8,6 +8,7 @@ import { bothNames, credentialFiles, PATTERN_CHARACTERS } from "../../sessions/c
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "../../sessions/protected-paths.js";
 import type { SandboxSupport } from "../../sessions/sandbox.js";
 import { ISOLATED, REFUSED_WRITES } from "./isolation-check.js";
+import { HELPER_TEMP_ROOT } from "./temp-root.js";
 
 /** The home folder of the environment Codex runs in. */
 const homeOf = (env: Env) => env.HOME ?? homedir();
@@ -103,9 +104,6 @@ async function probeProfile(command: string, run: Runner, env: Env): Promise<boo
  * lets a command read and write the two under /private.
  */
 const TEMP_FOLDERS = ["/tmp", "/private/tmp", "/var/tmp", "/private/var/tmp"];
-
-/** The temp folder the helper check tries. Never `tmpdir()`: a session's own TMPDIR may be a folder no profile opens. */
-export const HELPER_TEMP_ROOT = "/tmp";
 
 /** A helper's environment: Codex signs in with what `codex login` saved, and no variable moves it to another account or host. */
 export function helperEnvironment<Value extends string | undefined>(env: Readonly<Record<string, Value>>): Record<string, Value> {

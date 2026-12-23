@@ -5,6 +5,9 @@ import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import type { ProbeRun } from "../src/runtimes/types.js";
 import { isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
 
+// The helper check's temp folder is the one each case watches: a worker's sandbox refuses /tmp.
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
+
 // The contract watches these functions and refuses to run without them (`isolate`).
 vi.mock("node:child_process", async (importOriginal) => {
   const real = await importOriginal<Record<string, unknown>>();
@@ -32,8 +35,7 @@ function world(): RuntimeWorld {
     stderr: "",
   });
   return {
-    // The helper check's own temp folder is the one the case watches: a worker's sandbox refuses /tmp.
-    runtime: codexRuntime("cx", { command: "codex" }, { tempRoot: tmpdir() }),
+    runtime: codexRuntime("cx", { command: "codex" }),
     id: "cx",
     promptOf: () => undefined,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },

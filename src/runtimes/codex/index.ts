@@ -36,17 +36,11 @@ function unsupported(): never {
   throw new Error(NO_SESSIONS);
 }
 
-/** What `codexRuntime` takes beside its settings. */
-export interface CodexDeps {
-  /** The temp folder the helper check tries, `HELPER_TEMP_ROOT` when unset. */
-  readonly tempRoot?: string | undefined;
-}
-
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
  * the probe. Every session member refuses.
  */
-export function codexRuntime(id: string, { command }: CodexSettings, { tempRoot }: CodexDeps = {}): CodexRuntime {
+export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
   return {
     id,
     kind: "codex",
@@ -71,8 +65,8 @@ export function codexRuntime(id: string, { command }: CodexSettings, { tempRoot 
     probe: (run) => codexProbe(command, run),
     askIsolation: (run, env, paths) => codexIsolation(command, run, env, paths),
     ask: (run, input) => codexAsk(command, run, input),
-    helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths, tempRoot),
-    runHelper: (run, input) => codexRunHelper(run, input, tempRoot),
+    helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths),
+    runHelper: (run, input) => codexRunHelper(run, input),
   };
 }
 
@@ -91,11 +85,11 @@ async function codexIsolation(command: string, run: Runner, env: Env, paths: Kly
 const HELPER_CHECK_FAILED = "Codex's permission profile for helpers did not pass Klyro's isolation check. Update Codex CLI, or unbind the helper: clear its Codex model if it has one (klyro role set <name> model default), then set its sessions.agentRuntimes key to null";
 
 /** The check every helper run makes first, for doctor. */
-async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths, tempRoot?: string): Promise<AskIsolation> {
+async function codexHelperIsolation(command: string, run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation> {
   const kept = helperEnvironment(env);
   let holds: boolean;
   try {
-    holds = await helperProfileHolds(command, run, helperProfile(kept, paths), { path: kept.PATH, stateDir: paths.stateDir, tempRoot });
+    holds = await helperProfileHolds(command, run, helperProfile(kept, paths), { path: kept.PATH, stateDir: paths.stateDir });
   } catch {
     // The profile could not be built, so no helper would start either.
     holds = false;
@@ -224,7 +218,7 @@ const tomlString = (text: string) => JSON.stringify(text).replaceAll("\x7f", "\\
  * writes or network, `helperProfileHolds` tries that profile before every
  * run, and `helperReply` drops a run that used anything but commands.
  */
-async function codexRunHelper(run: Runner, input: HelperInput, tempRoot?: string): Promise<AskResult> {
+async function codexRunHelper(run: Runner, input: HelperInput): Promise<AskResult> {
   const { command, signal } = input;
   const env = helperEnvironment(input.env);
   let profile: ReturnType<typeof helperProfile>;
@@ -236,7 +230,7 @@ async function codexRunHelper(run: Runner, input: HelperInput, tempRoot?: string
   } catch (error) {
     return { ok: false, error: notStarted(command, error) };
   }
-  const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal, tempRoot });
+  const holds = await helperProfileHolds(command, run, profile, { path: env.PATH, stateDir, signal });
   if (signal.aborted) return { ok: false, error: `${command} was stopped` };
   if (!holds) return { ok: false, error: `${command} was not started: ${HELPER_CHECK_FAILED}` };
   const args = execArgs({

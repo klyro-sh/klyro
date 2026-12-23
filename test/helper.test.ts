@@ -20,6 +20,10 @@ import { settingsFile } from "../src/sessions/sandbox.js";
 import { waitFile } from "../src/sessions/wait.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
+// The Codex helper check's temp folder: a worker's sandbox refuses the real one, /tmp.
+const codexTemp = vi.hoisted(() => ({ root: "" }));
+vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return codexTemp.root; } }));
+
 /** `klyro helper` (klyro-sh/klyro#270): a read-only helper agent as its own process, for a session Klyro started. */
 
 const HELPER = "klyro-brief-reviewer";
@@ -475,14 +479,14 @@ describe("klyro helper on a codex runtime", () => {
     await plant(bin, "codex");
     const temp = join(home, "check-temp");
     await mkdir(temp, { recursive: true });
+    codexTemp.root = temp;
     const calls: Call[] = [];
     const run: Runner = async (program, argv, options = {}) => {
       const call = { program, args: argv, options };
       calls.push(call);
       return (await answer(call)) ?? { code: 0, stdout: argv[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
     };
-    // The check's temp folder is /tmp otherwise, which a worker's sandbox refuses.
-    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }, { tempRoot: temp }) : resolveRuntime(config, id));
+    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }) : resolveRuntime(config, id));
     const before = await readdir(stateDir);
     const ran = await helper(args, { from: "w1", config: CX, ...setup, over: { run, resolve, ...setup.over } });
     // The disposable folders are gone whatever happened. After a signal the command prints first and the process stays until they are.
@@ -591,6 +595,7 @@ describe("klyro helper on a codex runtime", () => {
       await plant(bin, "codex");
       const temp = join(home, "check-temp");
       await mkdir(temp, { recursive: true });
+    codexTemp.root = temp;
       const started: string[] = [];
       const run: Runner = async (_program, args) => {
         started.push(args[0]!);
@@ -598,7 +603,7 @@ describe("klyro helper on a codex runtime", () => {
         return { code: 0, stdout: args[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
       };
       const input = { command: "/c/codex", system: "s", prompt: "p", model: null, tools: [], settingsFile: "", pluginDir: "", cwd: records.w1.cwd, env: { HOME: home, PATH: bin }, timeoutMs: 5, signal: stop.signal };
-      expect(await codexRuntime("cx", { command: "codex" }, { tempRoot: temp }).runHelper!(run, input)).toEqual({ ok: false, error: "/c/codex was stopped" });
+      expect(await codexRuntime("cx", { command: "codex" }).runHelper!(run, input)).toEqual({ ok: false, error: "/c/codex was stopped" });
       expect(started).toEqual(during === "sandbox" ? ["sandbox"] : ["sandbox", "exec"]);
       expect(await readdir(temp)).toEqual([]);
       // Through the command, the caller's signal ends it with exit code 1.
