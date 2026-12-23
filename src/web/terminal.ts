@@ -26,6 +26,9 @@ const NOT_SIGNED_IN = "not signed in, or no such session";
 
 type TerminalSize = z.infer<typeof terminalSizeMessage>;
 
+/** Whether a gated terminal's token is a live session of the page that opened it. Never log the token. */
+export type TerminalGate = (token: string) => Promise<boolean>;
+
 
 export interface SessionTerminalsDeps {
   /** Klyro's session registry: only a session in it is ever shown or attached. */
@@ -35,7 +38,7 @@ export interface SessionTerminalsDeps {
   readonly clock: Clock;
   /** Whether the localhost page needs sign-in. Read on every upgrade; a failure counts as true. */
   readonly signInOn: () => Promise<boolean>;
-  /** Whether `token` is a live sign-in session of the page at `host` (the request's Host, port included). Never log the token. */
+  /** Whether `token` is a live sign-in session of the localhost page at `host` (the request's Host, port included). Never log the token. */
   readonly authorize: (token: string, host: string) => Promise<boolean>;
   /** Starts the tmux control client; tests pass a fake. */
   readonly spawn?: ControlSpawn;
@@ -88,7 +91,7 @@ export class SessionTerminals {
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     surviveReset(socket);
-    return this.attach(req, socket, head, `http://${host}`, { gated: await this.signInNeeded() });
+    return this.attach(req, socket, head, `http://${host}`, { gate: (await this.signInNeeded()) ? (token) => this.deps.authorize(token, host) : undefined });
   }
 
   /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
@@ -106,9 +109,10 @@ export class SessionTerminals {
    * localhost listener above, or the Tailscale listener with `remote.full`
    * on): only a WebSocket to /api[/v1]/sessions/<name>/terminal, within
    * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
-   * With `gated`, its first message must hold a token `authorize` accepts.
+   * With `gate`, its first message must hold a token `gate` accepts; undefined,
+   * the listener's page needs no sign-in.
    */
-  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gated }: { readonly gated: boolean }): Promise<void> {
+  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate }: { readonly gate: TerminalGate | undefined }): Promise<void> {
     surviveReset(socket);
     // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
     if (socket.destroyed) return;
@@ -133,7 +137,7 @@ export class SessionTerminals {
     try {
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
         ws.on("error", () => {});
-        if (gated) return this.gate(ws, record, (req.headers.host ?? "").toLowerCase());
+        if (gate !== undefined) return this.gate(ws, record, gate);
         if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
         this.serve(ws, record);
       });
@@ -152,10 +156,10 @@ export class SessionTerminals {
 
   /**
    * A gated terminal: the first message must be a size with a token that
-   * `authorize` accepts, all within HELLO_TIMEOUT_MS, and nothing may follow it
+   * `accepts` takes, all within HELLO_TIMEOUT_MS, and nothing may follow it
    * until then. Every refusal reads the same, whether the session is known or not.
    */
-  private gate(ws: WebSocket, record: SessionRecord | undefined, host: string): void {
+  private gate(ws: WebSocket, record: SessionRecord | undefined, accepts: TerminalGate): void {
     let state: "waiting" | "checking" | "settled" = "waiting";
     const settle = () => {
       state = "settled";
@@ -174,7 +178,7 @@ export class SessionTerminals {
       const token = size?.token;
       if (size === undefined || token === undefined) return refuseSignIn();
       state = "checking";
-      const check = async () => this.deps.authorize(token, host);
+      const check = async () => accepts(token);
       check().then((signedIn) => {
         // Refused, closed or closing meanwhile: a late yes starts nothing.
         if (ws.readyState !== ws.OPEN) return;

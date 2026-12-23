@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -24,10 +24,11 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import type { PortalActions } from "../src/web/actions.js";
 import { type AdminDeps, AdminService, configFields, type MemoryQuery } from "../src/web/admin.js";
 import { API_ROUTES } from "../src/web/api.js";
+import { LiveFeed } from "../src/web/feed.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
-import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
+import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
-import { configCommand } from "../src/web/shared-admin.js";
+import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -55,7 +56,7 @@ afterEach(async () => {
  * serve` runs them; with `full`, the listener gets the localhost server's
  * handlers of the local-only routes, as with `remote.full` on.
  */
-async function serve(options: { full?: boolean; peer?: Peer } = {}) {
+async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
@@ -78,7 +79,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     now: () => clock.now(),
   });
   const configFile = join(dir, "config.json");
-  await writeFile(configFile, JSON.stringify({ timeZone: "UTC" }));
+  await writeFile(configFile, JSON.stringify({ timeZone: "UTC", ...(options.signIn === true ? { identity: { signIn: true } } : {}) }));
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock, configDir: dir, pluginDir: pluginDir() });
   const views = new WebViews({
     registry,
@@ -176,7 +177,11 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   } as unknown as AdminService;
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
   const localLog: string[] = [];
-  const startLocal = () => startInboxServer({ log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity: new IdentityStore(dir, clock), identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock), signInConfig: signInConfig({ paths: { configFile }, clock }) });
+  const identity = new IdentityStore(dir, clock);
+  const codes = new EnrollmentStore(join(dir, "identity", "enroll.json"), clock);
+  const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
+  const feed = new LiveFeed({ store: inbox.store, registry, events, clock });
+  const startLocal = () => startInboxServer({ log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const local = await startLocal();
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
@@ -202,6 +207,10 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     },
     remoteKeys,
     enrollment,
+    identity,
+    identityCodes: codes,
+    signInConfig: signIn,
+    feed,
     clock,
     port: 0,
     host: HOST,
@@ -220,9 +229,9 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
     server = await listenRemote();
     servers.push(server);
   };
-  const call = (path: string, init: { body?: unknown; method?: string; headers?: Record<string, string | undefined>; port?: number } = {}) =>
+  const call = (path: string, init: { body?: unknown; raw?: string; method?: string; headers?: Record<string, string | undefined>; port?: number } = {}) =>
     new Promise<{ status: number; body: string; location: string | undefined; json: () => any }>((resolve, reject) => {
-      const data = init.body === undefined ? undefined : JSON.stringify(init.body);
+      const data = init.raw ?? (init.body === undefined ? undefined : JSON.stringify(init.body));
       const toLocal = init.port !== undefined;
       const all: Record<string, string | undefined> = {
         ...(toLocal
@@ -269,7 +278,7 @@ async function serve(options: { full?: boolean; peer?: Peer } = {}) {
   const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -441,7 +450,7 @@ describe("remote.full on", () => {
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
     expect(Object.keys(handlers)).toHaveLength(34);
-    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
+    expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
   it("serves every local-only route to the owner", async () => {
@@ -1008,17 +1017,6 @@ describe("what stays on the Mac", () => {
     expect((await r.call("/api/v1/roles", { body: { kind: "set", role: "worker", key: "runtime", value: "claude-code" } })).status).toBe(400);
     expect(await r.state()).toEqual(before);
   });
-
-  it("does not serve localhost sign-in, with and without a passkey on the Mac", async () => {
-    const r = await serve({ full: true });
-    for (const registered of [false, true]) {
-      if (registered) await r.registerLocal();
-      for (const [method, path] of [["GET", "/identity"], ["POST", "/signin/options"], ["POST", "/signin"], ["POST", "/signout"]] as const) {
-        const refused = await r.call(`/api/v1${path}`, { method, ...(method === "POST" ? { body: {} } : {}) });
-        expect([refused.status, refused.json().error], `${path} ${registered}`).toEqual([403, NOT_SERVED]);
-      }
-    }
-  });
 });
 
 describe("owner rulings over Tailscale", () => {
@@ -1271,5 +1269,316 @@ describe("the settings log", () => {
     expect((await near("/api/v1/admin/action", { action: { id: "remote-key-remove", key: phone.id } })).status).toBe(200);
     expect((await near("/api/v1/admin/action", { action: { id: "remote-off" } })).status).toBe(200);
     expect(await r.logged()).toEqual([{ by: "page", command: "klyro config set remote.enabled false" }]);
+  });
+});
+
+/** The Tailscale page with sign-in on (or off, with `signIn: false`), and what a device does there. */
+async function signInRig(options: Parameters<typeof serve>[0] = {}) {
+  const r = await serve({ signIn: true, ...options });
+  const bearer = (token: string) => ({ Authorization: `Bearer ${token}` });
+  const assertion = async (key: SoftAuthenticator) => {
+    const issued = await r.call("/api/v1/signin/options", { body: {} });
+    expect(issued.status, issued.body).toBe(200);
+    return key.sign(issued.json());
+  };
+  const signIn = async (key: SoftAuthenticator, code?: string) => r.call("/api/v1/signin", { body: { assertion: await assertion(key), ...(code !== undefined ? { code } : {}) } });
+  const identityCode = async () => (await r.codes.issue()).code;
+  /** Signs in a passkey with no device record, and returns its token. */
+  const tokenOf = async (key: SoftAuthenticator) => {
+    const answer = await signIn(key, await identityCode());
+    expect(answer.status, answer.body).toBe(200);
+    return answer.json().token as string;
+  };
+  const now = async (token?: string, headers: Record<string, string> = {}) => (await r.call("/api/v1/now", { headers: { ...(token !== undefined ? bearer(token) : {}), ...headers } })).status;
+  /** Registers a new passkey with a code from `klyro remote enroll`. */
+  const register = async (key = new SoftAuthenticator(ORIGIN, HOST)) => {
+    const issued = await r.call("/api/v1/passkey/options", { body: { code: (await r.enrollment.issue()).code } });
+    expect(issued.status, issued.body).toBe(200);
+    return { key, answer: await r.call("/api/v1/passkey/register", { body: { response: key.register(issued.json()), label: "phone" } }) };
+  };
+  const sessions = async () => (JSON.parse(await readFile(join(r.dir, "identity", "sessions.json"), "utf8").catch(() => '{"sessions":[]}')) as { sessions: unknown[] }).sessions.length;
+  /** What `klyro remote keys remove` does. */
+  const removeKey = async (id: string) => {
+    await r.remoteKeys.remove(id);
+    await r.identity.removeForCredential(id);
+  };
+  /** Runs `before` once, just before the next device is written. */
+  const beforeDevice = (before: () => Promise<void>) => {
+    const add = r.identity.addDevice.bind(r.identity);
+    vi.spyOn(r.identity, "addDevice").mockImplementationOnce(async (input) => {
+      await before();
+      return add(input);
+    });
+  };
+  return { ...r, bearer, assertion, signIn, identityCode, tokenOf, now, register, sessions, removeKey, beforeDevice };
+}
+const OPEN_ROUTES = ["getIdentity", "postPasskeyOptions", "postPasskeyRegister", "postSignIn", "postSignInOptions"];
+
+describe("sign-in over Tailscale: the gate", () => {
+  it.each([false, true])("answers 401 without a token on every route but the five open ones (remote.full %s)", async (full) => {
+    const r = await signInRig({ full });
+    for (const route of API_ROUTES) {
+      const c = callFor(route);
+      const answer = await r.call(c.path, { method: c.method, body: c.body });
+      if (OPEN_ROUTES.includes(route.id)) expect(answer.status, route.id).not.toBe(401);
+      else expect([answer.status, answer.json()], route.id).toEqual([401, { error: "sign in first" }]);
+    }
+    for (const [method, path] of [["POST", "/api/v1/nope"], ["GET", "/api/v1/nope"], ["POST", "/now"], ["POST", "/board"], ["HEAD", "/api/v1/now"], ["GET", "/api/v1/signin"]] as const) {
+      expect((await r.call(path, { method })).status, `${method} ${path}`).toBe(401);
+    }
+    expect((await r.call("/api/v1/away", { body: {}, headers: { "Content-Type": "text/plain" } })).status).toBe(401);
+    expect((await r.call("/api/v1/away", { raw: "{" })).status).toBe(401);
+    expect((await r.call("/inbox")).status).toBe(200);
+    // This listener's own checks come first, whatever the route.
+    for (const path of ["/api/v1/now", "/api/v1/identity", "/inbox"]) {
+      expect((await r.call(path, { headers: { "Tailscale-User-Login": "someone@else.com" } })).status, path).toBe(403);
+      expect((await r.call(path, { headers: { Host: "evil.example:8443" } })).status, path).toBe(421);
+    }
+    expect((await r.call("/api/v1/now", { headers: { "X-Klyro": undefined } })).status).toBe(403);
+    expect((await r.call("/api/v1/now", { headers: { Origin: "https://evil.example" } })).status).toBe(403);
+  });
+
+  it("asks for no token while sign-in is off, and has no sign-in to offer", async () => {
+    const r = await signInRig({ signIn: false });
+    expect(await r.now()).toBe(200);
+    const { decision } = await r.inbox.post(sampleDecision({ id: "plain" }));
+    expect((await r.call("/api/v1/decisions/plain/answer", { body: { chosen: "disk", note: "", digest: decision.digest } })).status).toBe(200);
+    for (const [path, body] of [["/api/v1/signin/options", {}], ["/api/v1/signin", { assertion: {} }]] as const) expect((await r.call(path, { body })).status, path).toBe(409);
+  });
+
+  it("takes a token only on this page, from its own address, until sign-out or its key's removal", async () => {
+    const r = await signInRig();
+    const phone = await r.registerPhone();
+    const first = await r.tokenOf(phone);
+    expect(await r.now(first)).toBe(200);
+    expect((await r.call("/api/v1/identity", { headers: r.bearer(first) })).json()).toMatchObject({ signIn: true, passkey: true, signedIn: true });
+    const stream = await new Promise<{ status: number | undefined; type: string | undefined }>((resolve, reject) => {
+      const headers = { Host: `${HOST}:8443`, "X-Forwarded-For": DEVICE, "Tailscale-User-Login": "owner@example.com", "X-Klyro": "1", ...r.bearer(first) };
+      const req = request({ host: "127.0.0.1", port: r.server.port, path: "/api/v1/events", headers }, (res) => {
+        resolve({ status: res.statusCode, type: res.headers["content-type"] });
+        res.destroy();
+      });
+      req.on("error", reject);
+      req.end();
+    });
+    expect(stream).toEqual({ status: 200, type: expect.stringContaining("text/event-stream") });
+    expect(await r.now(first, { "X-Forwarded-For": "100.64.0.10" })).toBe(401);
+    // Only the last entry, the one tailscaled sets, names the device.
+    expect(await r.now(first, { "X-Forwarded-For": `${DEVICE}, 100.64.0.10` })).toBe(401);
+    expect((await r.call("/api/v1/now", { port: r.local.port, headers: r.bearer(first) })).status).toBe(401);
+    expect((await r.call("/api/v1/signout", { body: {}, headers: r.bearer(first) })).json()).toEqual({ signedOut: true });
+    expect(await r.now(first)).toBe(401);
+    const second = (await r.signIn(phone)).json().token as string;
+    expect(await r.now(second)).toBe(200);
+    await r.removeKey(phone.id);
+    expect(await r.now(second)).toBe(401);
+
+    const mac = await r.registerLocal();
+    const near = (path: string, body: unknown) => r.call(path, { port: r.local.port, body });
+    const options = await near("/api/v1/signin/options", {});
+    const local = (await near("/api/v1/signin", { assertion: mac.sign(options.json()), code: await r.identityCode() })).json().token as string;
+    expect((await r.call("/api/v1/now", { port: r.local.port, headers: r.bearer(local) })).status).toBe(200);
+    expect(await r.now(local)).toBe(401);
+  });
+
+  it("answers GET /identity without a token, about this page", async () => {
+    const r = await signInRig();
+    const ask = async () => r.call("/api/v1/identity");
+    // The Mac's passkey is not this page's.
+    await r.registerLocal();
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: true }, remote: { enabled: true } }));
+    r.clock.advance(5_000);
+    const answer = await ask();
+    expect([answer.status, answer.json()]).toEqual([200, { signIn: true, passkey: false, signedIn: false, recovery: REMOTE_SIGN_IN_RECOVERY }]);
+    for (const command of ["klyro remote enroll", "klyro identity code", "klyro identity reset"]) expect(REMOTE_SIGN_IN_RECOVERY).toContain(command);
+    await r.registerPhone();
+    expect((await ask()).json().passkey).toBe(true);
+    await writeFile(join(r.dir, "remote-keys.json"), "{");
+    const broken = await ask();
+    expect([broken.status, broken.json().passkey]).toEqual([200, false]);
+  });
+
+  it("follows identity.signIn within 5 seconds, and stays on when the config is torn or deleted or cannot be asked", async () => {
+    for (const spoil of [(file: string) => writeFile(file, "{"), (file: string) => rm(file)]) {
+      const r = await signInRig({ signIn: false });
+      expect(await r.now()).toBe(200);
+      await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: true } }));
+      r.clock.advance(5_000);
+      expect(await r.now()).toBe(401);
+      await spoil(r.configFile);
+      r.clock.advance(5_000);
+      expect(await r.now()).toBe(401);
+    }
+    const no = async () => Promise.reject(new Error("no"));
+    expect(await (await signInRig({ signInConfig: { signInOn: no, remoteOn: no } })).now()).toBe(401);
+  });
+});
+
+describe("sign-in over Tailscale: signing in and registering", () => {
+  it("signs in a passkey with no device record only with a code from klyro identity code, once", async () => {
+    const r = await signInRig();
+    const phone = await r.registerPhone();
+    const none = await r.signIn(phone);
+    expect([none.status, none.json().error]).toEqual([403, "run `klyro identity code` in a terminal and enter the code"]);
+    const enroll = (await r.enrollment.issue()).code;
+    expect((await r.signIn(phone, enroll)).status).toBe(403);
+    const code = await r.identityCode();
+    for (const wrong of ["AAAAA-AAAAA", enroll]) expect((await r.signIn(phone, wrong)).status).toBe(403);
+    // More tries than a code survives, none signed by the passkey: the code is not looked at.
+    const forged = async () => ({ ...(await r.assertion(new SoftAuthenticator(ORIGIN, HOST))), id: phone.id, rawId: phone.id });
+    for (let i = 0; i < 6; i++) expect((await r.call("/api/v1/signin", { body: { assertion: await forged(), code } })).status).toBe(403);
+    expect((await r.call("/api/v1/signin", { body: { assertion: {}, code } })).status).toBe(403);
+    expect([await r.identity.devices(), await r.sessions()]).toEqual([[], 0]);
+    const answer = await r.signIn(phone, code);
+    expect([answer.status, answer.json()]).toEqual([200, { token: expect.any(String), expiresAt: expect.any(String) }]);
+    expect(await r.identity.devices()).toMatchObject([{ kind: "remote-browser", label: "phone", credentialId: phone.id }]);
+    await r.identity.reset();
+    expect((await r.signIn(phone, code)).status).toBe(403);
+    // The code to register was not used up by signing in.
+    await expect(r.enrollment.take(enroll)).resolves.toBeUndefined();
+  });
+
+  it("registers a device with a code: signed in at once while sign-in is on, recorded for later while it is off", async () => {
+    const on = await signInRig();
+    const { key, answer } = await on.register();
+    expect([answer.status, answer.json()]).toEqual([200, { registered: true, token: expect.any(String), expiresAt: expect.any(String) }]);
+    expect(await on.now(answer.json().token)).toBe(200);
+    expect(await on.identity.devices()).toMatchObject([{ kind: "remote-browser", label: "phone", credentialId: key.id }]);
+    expect((await on.call("/api/v1/passkey/options", { body: { code: await on.identityCode() } })).status).toBe(403);
+
+    const off = await signInRig({ signIn: false });
+    const later = await off.register();
+    expect([later.answer.status, later.answer.json()]).toEqual([200, { registered: true }]);
+    expect(await off.identity.devices()).toMatchObject([{ kind: "remote-browser", credentialId: later.key.id }]);
+    expect(await off.sessions()).toBe(0);
+    await writeFile(off.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: true } }));
+    off.clock.advance(5_000);
+    const signedIn = await off.signIn(later.key);
+    expect(signedIn.status, signedIn.body).toBe(200);
+    expect(await off.now(signedIn.json().token)).toBe(200);
+  });
+
+  it.each([true, false])("keeps the passkey when the device cannot be recorded, and fails only while sign-in is on (%s)", async (signIn) => {
+    const r = await signInRig({ signIn });
+    await mkdir(join(r.dir, "identity"), { recursive: true });
+    await writeFile(join(r.dir, "identity", "devices.json"), "{");
+    const { key, answer } = await r.register();
+    if (signIn) {
+      expect(answer.status).toBeGreaterThanOrEqual(400);
+      expect(answer.json().token).toBeUndefined();
+      expect(answer.body).not.toContain(r.dir);
+    } else {
+      expect([answer.status, answer.json()]).toEqual([200, { registered: true }]);
+      expect(r.remoteLog).toEqual([expect.stringContaining("its sign-in device was not recorded")]);
+    }
+    expect((await r.remoteKeys.list()).map((k) => k.id)).toEqual([key.id]);
+  });
+
+  it.each([true, false])("leaves no device and no session for a passkey removed while it registers (sign-in %s)", async (signIn) => {
+    const r = await signInRig({ signIn });
+    const key = new SoftAuthenticator(ORIGIN, HOST);
+    r.beforeDevice(() => r.removeKey(key.id));
+    expect((await r.register(key)).answer.status).toBe(403);
+    expect([await r.identity.devices(), await r.sessions()]).toEqual([[], 0]);
+  });
+
+  it("answers 403 for a passkey removed while its device could not be recorded either", async () => {
+    const r = await signInRig({ signIn: false });
+    const key = new SoftAuthenticator(ORIGIN, HOST);
+    r.beforeDevice(async () => {
+      await r.remoteKeys.remove(key.id);
+      throw new Error("disk full");
+    });
+    expect((await r.register(key)).answer.status).toBe(403);
+  });
+
+  it("keeps a registration whose device and passkey cannot be read back, and logs it", async () => {
+    const r = await signInRig({ signIn: false });
+    r.beforeDevice(async () => {
+      await writeFile(join(r.dir, "remote-keys.json"), "{");
+      throw new Error("disk full");
+    });
+    const { answer } = await r.register();
+    expect([answer.status, answer.json()]).toEqual([200, { registered: true }]);
+    expect(r.remoteLog).toEqual([expect.stringContaining("its sign-in device was not recorded")]);
+  });
+
+  it("leaves no device and no live session for a passkey removed while it signs in", async () => {
+    const r = await signInRig();
+    const phone = await r.registerPhone();
+    r.beforeDevice(() => r.removeKey(phone.id));
+    expect((await r.signIn(phone, await r.identityCode())).status).toBe(403);
+    expect([await r.identity.devices(), await r.sessions()]).toEqual([[], 0]);
+
+    const known = await r.registerPhone("known");
+    await r.tokenOf(known);
+    const start = r.identity.startSession.bind(r.identity);
+    vi.spyOn(r.identity, "startSession").mockImplementationOnce(async (...args) => {
+      await r.removeKey(known.id);
+      return start(...args);
+    });
+    const answer = await r.signIn(known);
+    expect(answer.json().token).toBeUndefined();
+    expect([await r.identity.devices(), await r.sessions()]).toEqual([[], 0]);
+  });
+});
+
+describe("sign-in over Tailscale: the token and a signature", () => {
+  const change = PHONE_CHANGES["a plain key"]!("");
+
+  it("needs both for a change the Mac's passkey guards, and takes neither for the other", async () => {
+    const r = await signInRig({ full: true });
+    const mac = await r.registerLocal();
+    const phone = await r.registerPhone();
+    const tablet = await r.registerPhone("tablet");
+    const auth = r.bearer(await r.tokenOf(phone));
+    const issue = async () => {
+      const options = await r.call("/api/v1/sign/challenge", { body: { action: change.action }, headers: auth });
+      expect(options.status, options.body).toBe(200);
+      return options.json();
+    };
+    const send = (assertion: unknown, headers: Record<string, string> = {}) => r.call(change.path, { body: { ...change.body, ...(assertion !== undefined ? { assertion } : {}) }, headers });
+    expect((await send(undefined, auth)).status).toBe(403);
+    expect((await send(await r.assertion(phone), auth)).status).toBe(403);
+    expect((await send(mac.sign(await issue(), { origin: ORIGIN }), auth)).status).toBe(403);
+    expect((await r.call("/api/v1/signin", { body: { assertion: phone.sign(await issue()) } })).status).toBe(403);
+    expect((await r.config()).inbox).toBeUndefined();
+    expect((await send(phone.sign(await issue()), auth)).status).toBe(200);
+    expect((await send(tablet.sign(await issue()), auth)).status).toBe(200);
+    expect((await r.config()).inbox.port).toBe(6790);
+  });
+
+  it("uses up no challenge when it refuses a signed change for its token", async () => {
+    const r = await signInRig({ full: true });
+    await r.registerLocal();
+    const phone = await r.registerPhone();
+    const auth = r.bearer(await r.tokenOf(phone));
+    const options = await r.call("/api/v1/sign/challenge", { body: { action: change.action }, headers: auth });
+    const body = { ...change.body, assertion: phone.sign(options.json()) };
+    expect((await r.call(change.path, { body })).status).toBe(401);
+    expect((await r.call(change.path, { body, headers: auth })).status).toBe(200);
+  });
+
+  it("keeps identity.signIn on the Mac for a signed-in phone too", async () => {
+    const r = await signInRig({ full: true });
+    await r.registerLocal();
+    const phone = await r.registerPhone();
+    const auth = r.bearer(await r.tokenOf(phone));
+    const before = await readFile(r.configFile, "utf8");
+    const refused = await r.call("/api/v1/admin/config", { body: { key: "identity.signIn", value: "false", assertion: phone.sign({ challenge: "abc" }) }, headers: auth });
+    expect([refused.status, refused.json().error]).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+    expect(await readFile(r.configFile, "utf8")).toBe(before);
+  });
+
+  it("needs only the token while the Mac has no passkey", async () => {
+    const r = await signInRig({ full: true });
+    const auth = r.bearer(await r.tokenOf(await r.registerPhone()));
+    for (const [path, body] of [
+      ["/api/v1/sessions/send", { session: "klyro-worker-x", text: "hi" }],
+      ["/api/v1/admin/config", { key: "timeZone", value: "Europe/Sofia" }],
+    ] as const) {
+      expect((await r.call(path, { body })).status, path).toBe(401);
+      expect((await r.call(path, { body, headers: auth })).status, path).toBe(200);
+    }
   });
 });

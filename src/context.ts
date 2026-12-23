@@ -463,7 +463,7 @@ export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): Ident
 const SIGN_IN_REREAD_MS = 5_000;
 
 /**
- * Whether the localhost page needs sign-in and remote access is on, read from
+ * Whether both pages need sign-in, and whether remote access is on, read from
  * config.json at most every 5 seconds, so a change needs no restart. It fails
  * closed: a read that fails keeps the last values, and with none yet sign-in
  * counts as on. A missing file means the defaults only at the first read or

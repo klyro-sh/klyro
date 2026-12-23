@@ -28,7 +28,7 @@ const TOKEN = /^[A-Za-z0-9_-]{43}$/;
 
 export const DEVICE_SCOPES = ["read", "answer", "act", "admin"] as const;
 
-/** Where a device signed in: the localhost page or the Tailscale page. Only klyro-sh/klyro#206 records a `remote-browser`. */
+/** Where a device signed in: the localhost page or the Tailscale page. */
 const DEVICE_KINDS = ["local-browser", "remote-browser"] as const;
 
 const deviceSchema = z.strictObject({
@@ -49,7 +49,7 @@ const sessionSchema = z.strictObject({
   hash: z.string().regex(/^[0-9a-f]{64}$/),
   device: z.string().min(1),
   origin: z.string().min(1),
-  /** The tailnet address the session was issued to; absent, it is bound to none. Only klyro-sh/klyro#206 sets it. */
+  /** The tailnet address the session was issued to; absent, it is bound to none. Only the Tailscale page sets it. */
   peer: z.string().min(1).optional(),
   createdAt: z.iso.datetime(),
   lastSeenAt: z.iso.datetime(),

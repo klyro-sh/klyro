@@ -741,14 +741,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sign-in ----
   "identity.signIn": {
     title: "Passkey sign-in",
-    what: "Asks for your passkey on the localhost page: without a signed-in session, every API call and the web terminal are refused. A change counts within 5 seconds.",
+    what: "Asks for your passkey on the localhost page and the Tailscale page: without a signed-in session, every API call and the web terminal are refused. The Tailscale page has no sign-in screen yet, so it stays locked while this is on. A change counts within 5 seconds.",
     when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
-    default: "false: the localhost page asks for no sign-in.",
-    options: onOff("The localhost page needs a passkey sign-in.", "Any local program that can reach the port is trusted."),
+    default: "false: neither page asks for a sign-in.",
+    options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
       value: true,
-      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. klyro config set identity.signIn false turns it off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
+      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. The Tailscale page has no sign-in screen yet, so with remote access on it stays locked. klyro config set identity.signIn false turns sign-in off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
     },
     takesEffect: "now",
     source: "src/context.ts",
