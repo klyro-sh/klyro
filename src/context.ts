@@ -341,7 +341,8 @@ export async function closeFixedDeps(deps: ContextDeps, ref: TicketRef): Promise
     decisions: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock: deps.clock ?? systemClock }),
     sessions: sessionRegistry(deps.paths),
     events: eventBus(deps),
-    ...(deps.env.KLYRO_SESSION ? { session: deps.env.KLYRO_SESSION } : {}),
+    // A session with no name is still a session: it matches no record and is refused, never taken for the owner.
+    ...(deps.env.KLYRO_SESSION !== undefined || deps.env.KLYRO_ROLE !== undefined ? { session: deps.env.KLYRO_SESSION ?? "" } : {}),
   };
 }
 

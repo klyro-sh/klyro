@@ -10,7 +10,7 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 const REF = parseTicketRef("o/r#2");
 
 /** A ticket every limit allows, and what was written, in order; each test breaks one thing. */
-function world(over: { ticket?: object; tracks?: string[]; author?: string; session?: object; change?: string; decision?: string; failOn?: "comment" | "close" } = {}) {
+function world(over: { ticket?: object; tracks?: string[]; author?: string; session?: object; parent?: string; manager?: object | null; change?: string; decision?: string; failOn?: "comment" | "close" } = {}) {
   const writes: string[] = [];
   const fail = (step: string) => {
     if (over.failOn === step) throw new Error(`${step} failed`);
@@ -18,9 +18,8 @@ function world(over: { ticket?: object; tracks?: string[]; author?: string; sess
   };
   const deps = {
     tracker: {
-      owner: async () => "me",
-      readTicket: async () => ({ ticket: { ref: REF, closed: false, status: "ready", ...over.ticket } }),
-      listOpenBy: async (_repo: unknown, creator: string) => (creator === (over.author ?? "me") ? [{ ref: REF }] : []),
+      readTicket: async () => ({ ticket: { ref: REF, closed: false, status: "ready", ...over.ticket }, ...(over.parent !== undefined ? { parent: parseTicketRef(over.parent) } : {}) }),
+      readBrief: async () => ({ author: over.author ?? "Me", viewer: "me" }),
       setStatus: async (_ref: unknown, status: string, options?: { from?: string[] }) => void writes.push(`${status}${options?.from ? ` from ${options.from.join(",")}` : ""}`),
       comment: async () => fail("comment"),
       closeTicket: async () => fail("close"),
@@ -28,7 +27,7 @@ function world(over: { ticket?: object; tracks?: string[]; author?: string; sess
     host: { changesClosing: async () => (over.change !== undefined ? [{ ref: parseTicketRef("o/r#7"), state: over.change }] : []) },
     tracks: { list: async () => (over.tracks ?? ["O/R#1"]).map((t) => ({ ref: parseTicketRef(t) })) },
     decisions: { list: async () => (over.decision !== undefined ? [{ posted: { id: "d-1", ticket: over.decision } }] : []) },
-    sessions: { list: async () => (over.session !== undefined ? [over.session] : []) },
+    sessions: { list: async () => [...(over.manager === null ? [] : [{ name: "m1", role: "manager", ref: "o/r#1", ...over.manager }]), ...(over.session !== undefined ? [over.session] : [])] },
     events: { append: async (track: TicketRef, events: Array<{ type: string; detail: string }>) => void writes.push(`${formatTicketRef(track)} ${events[0]?.type}: ${events[0]?.detail}`) },
     session: "m1",
   } as unknown as CloseFixedDeps;
@@ -50,6 +49,10 @@ describe("klyro ticket close", () => {
     ["someone else's issue", { author: "stranger" }, /was not opened by the owner/],
     ["a repo with no track", { tracks: ["o/other#1"] }, /no track here/],
     ["a track", { tracks: ["o/r#2"] }, /is a track/],
+    ["another track's ticket", { tracks: ["o/r#1", "o/r#8"], parent: "o/r#8" }, /is not on your track/],
+    ["a ticket in a repo its track is not in", { manager: { ref: "o/other#1" } }, /is not on your track/],
+    ["a session Klyro does not know", { manager: null }, /only by the owner or a manager in Klyro's session list/],
+    ["a session that is no manager", { manager: { role: "worker", ref: "o/r#9" } }, /only by the owner or a manager in Klyro's session list/],
     ["a worker", { session: { role: "worker", ref: "O/R#2" } }, /has a worker session/],
     ["an open PR", { change: "open" }, /has the open change o\/r#7/],
     ["an open decision", { decision: "O/R#2" }, /has the open decision d-1/],
@@ -61,6 +64,16 @@ describe("klyro ticket close", () => {
       expect(w.writes).toEqual([]);
     });
   }
+
+  it("takes a ticket of the manager's own track in another repo, and any track's from the owner", async () => {
+    const elsewhere = world({ tracks: ["o/r#8", "o/plan#1"], parent: "o/plan#1", manager: { ref: "o/plan#1" } });
+    await elsewhere.run();
+    expect(elsewhere.writes.at(-1)).toContain("o/plan#1 ticket-closed");
+    const { deps, writes } = world({ tracks: ["o/r#1", "o/r#8"], parent: "o/r#8", manager: null });
+    const { session: _none, ...owner } = deps;
+    await closeFixed(REF, "Gone.", owner);
+    expect(writes.at(-1)).toBe("o/r#8 ticket-closed: closed as already fixed by the owner: Gone.");
+  });
 
   it("puts the status back when the comment or the close fails, and refuses an empty note", async () => {
     for (const failOn of ["comment", "close"] as const) {
@@ -101,6 +114,12 @@ describe("klyro ticket close", () => {
     }
     expect(gh.issue("octo/app#2").state).toBe("OPEN");
     env.KLYRO_ROLE = "manager";
+    // A manager Klyro has no record of, and one with no name, are refused too.
+    await expect(klyro("ticket", "close", "octo/app#2", "--body-file", file)).rejects.toThrow(/manager in Klyro's session list/);
+    delete env.KLYRO_SESSION;
+    await expect(klyro("ticket", "close", "octo/app#2", "--body-file", file)).rejects.toThrow(/manager in Klyro's session list/);
+    expect(gh.issue("octo/app#2").state).toBe("OPEN");
+    delete env.KLYRO_ROLE;
     await klyro("ticket", "close", "octo/app#2", "--body-file", file);
     expect(out).toContain("octo/app#2 is closed as already fixed.");
     expect(gh.issue("octo/app#2")).toMatchObject({ state: "CLOSED", labels: ["klyro:done"] });

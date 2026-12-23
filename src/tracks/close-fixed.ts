@@ -10,13 +10,13 @@ import type { Tracker } from "../tracker/tracker.js";
 import type { TrackRegistry } from "./registry.js";
 
 export interface CloseFixedDeps {
-  readonly tracker: Pick<Tracker, "owner" | "readTicket" | "listOpenBy" | "setStatus" | "comment" | "closeTicket">;
+  readonly tracker: Pick<Tracker, "readTicket" | "readBrief" | "setStatus" | "comment" | "closeTicket">;
   readonly host: Pick<CodeHost, "changesClosing">;
   readonly tracks: Pick<TrackRegistry, "list">;
   readonly decisions: Pick<DecisionStore, "list">;
   readonly sessions: Pick<SessionRegistry, "list">;
   readonly events: Pick<EventBus, "append">;
-  /** The session that closes it; undefined for the owner. */
+  /** The session that closes it, a manager in `sessions`; undefined for the owner. */
   readonly session?: string;
 }
 
@@ -31,7 +31,8 @@ const MAX_REASON = 300;
  * (`klyro ticket close`). A manager runs it without asking the owner, and it
  * read GitHub text to get there, so code holds the limits: an open ticket in
  * a repo that has a track here, opened by the owner, `new` or `ready`, with
- * no session, open change or open decision. That the problem is gone is the
+ * no session, open change or open decision. A manager closes only a ticket of
+ * its own track, or one on no track here in its track's repo. That the problem is gone is the
  * caller's own check. The status moves first, only from `new` or `ready`, so
  * the runner cannot claim the ticket meanwhile; it goes back when the comment
  * or the close fails. Each close is a `ticket-closed` event with its reason,
@@ -57,9 +58,20 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
   if (ticket.closed) refuse("is closed already");
   if (ticket.statusProblem !== undefined) refuse(`has no clear status (${ticket.statusProblem})`);
   if (!UNSTARTED.includes(ticket.status)) refuse(`is ${ticket.status}, not new or ready`);
-  const byOwner = await deps.tracker.listOpenBy({ owner, repo }, await deps.tracker.owner(), "1970-01-01T00:00:00Z");
-  if (!byOwner.some((t) => sameTicket(t.ref, ref))) refuse("was not opened by the owner");
-  if ((await deps.sessions.list()).some((s) => s.role === "worker" && names(s.ref, ref))) refuse("has a worker session");
+  const sessions = await deps.sessions.list();
+  // Its own track, or for a ticket on no track here, one in its repo: for a manager, only its own.
+  const parentTrack = tracks.find((t) => parent !== undefined && sameTicket(t.ref, parent));
+  let candidates = parentTrack !== undefined ? [parentTrack] : inRepo;
+  if (deps.session !== undefined) {
+    const manager = sessions.find((s) => s.name === deps.session && s.role === "manager");
+    if (manager === undefined) return refuse("can be closed only by the owner or a manager in Klyro's session list");
+    candidates = candidates.filter((t) => names(manager.ref, t.ref));
+  }
+  const [track] = candidates;
+  if (track === undefined) return refuse("is not on your track");
+  const { author, viewer } = await deps.tracker.readBrief(ref);
+  if (author?.toLowerCase() !== viewer.toLowerCase()) refuse("was not opened by the owner");
+  if (sessions.some((s) => s.role === "worker" && names(s.ref, ref))) refuse("has a worker session");
   const change = (await deps.host.changesClosing(ref)).find((c) => c.state === "open");
   if (change !== undefined) refuse(`has the open change ${formatChangeRef(change.ref)}`);
   const decision = (await deps.decisions.list({ status: "open" })).find((d) => names(d.posted.ticket, ref));
@@ -73,14 +85,10 @@ export async function closeFixed(ref: TicketRef, note: string, deps: CloseFixedD
     await deps.tracker.setStatus(ref, ticket.status).catch(() => {});
     throw error;
   }
-  // Its own track's log, or for a ticket on no track here, that of a track in its repo.
-  const track = tracks.find((t) => parent !== undefined && sameTicket(t.ref, parent)) ?? inRepo[0];
   const reason = note.trim().replace(/\s+/g, " ");
   try {
-    if (track !== undefined) {
-      const detail = `closed as already fixed by ${deps.session ?? "the owner"}: ${reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}…` : reason}`;
-      await deps.events.append(track.ref, [{ type: "ticket-closed", ticket: name, ...(deps.session !== undefined ? { session: deps.session } : {}), detail }]);
-    }
+    const detail = `closed as already fixed by ${deps.session ?? "the owner"}: ${reason.length > MAX_REASON ? `${reason.slice(0, MAX_REASON)}…` : reason}`;
+    await deps.events.append(track.ref, [{ type: "ticket-closed", ticket: name, ...(deps.session !== undefined ? { session: deps.session } : {}), detail }]);
   } catch (error) {
     throw new Error(`${name} is closed, but the event that shows it to the owner was not written: ${(error as Error).message}. Tell the owner in a decision.`, { cause: error });
   }
