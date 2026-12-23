@@ -112,6 +112,25 @@ describe("ShippedReader", () => {
     expect(hub.names()).toEqual(["ShippedPull"]);
   });
 
+  it("keeps no missing entry for a pull request with files it did not read", async () => {
+    const { hub, read } = await reader();
+    const nodes = Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts`, changeType: "ADDED" }));
+    hub.pull = pull({ changedFiles: 101, files: { nodes } });
+    expect(await read()).not.toHaveProperty("change");
+    hub.names();
+    hub.pull = pull({ changedFiles: 101 });
+    expect((await read()).change).toMatchObject({ type: expect.any(String) });
+  });
+
+  it("keeps a missing entry when every file was read", async () => {
+    const { hub, read } = await reader();
+    hub.pull = pull({ changedFiles: 100, files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts`, changeType: "ADDED" })) } });
+    expect((await read()).change).toEqual({ text: "Show more" });
+    hub.names();
+    await read();
+    expect(hub.names()).toEqual([]);
+  });
+
   it.each([
     ["no entry file", pull({ files: { nodes: [{ path: "src/a.ts", changeType: "ADDED" }, null] } }), blob(ENTRY)],
     ["an entry that does not parse", pull(), blob("no front matter")],

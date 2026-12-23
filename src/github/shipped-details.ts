@@ -43,12 +43,15 @@ export interface ShippedReaderDeps {
 /** The largest changelog file read as an entry, in bytes. */
 const MAX_ENTRY_BYTES = 8 * 1024;
 
+/** The files of a pull request looked at for its changelog entry; GitHub returns at most 100 at once. */
+const FILES_READ = 100;
+
 const PULL_FIELDS = `
   pull: repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       title changedFiles additions deletions
       mergeCommit { oid }
-      files(first: 100) { nodes { path changeType } }
+      files(first: ${FILES_READ}) { nodes { path changeType } }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
       reviews(last: 100) { nodes { state submittedAt author { __typename login } } }
     }
@@ -189,9 +192,12 @@ function pullOf(data: Record<string, unknown>, errors: readonly GqlError[]): { p
   const files = part(filesSchema, raw["files"]);
   const file = files?.nodes.find((f) => f?.changeType === "ADDED" && isEntryFile(f.path))?.path;
   if (file !== undefined && !merge) complete = false;
+  // Past the files read there may still be an entry, so having seen none proves nothing and is not kept.
+  const noEntry = files !== undefined && file === undefined && size !== undefined && size.files <= FILES_READ;
+  if (file === undefined && !noEntry) complete = false;
   const parts: PullParts = {
     title: title === undefined ? undefined : shown(title),
-    entry: files !== undefined && file === undefined ? null : undefined,
+    entry: noEntry ? null : undefined,
     review: reviews === undefined ? undefined : reviewOf(reviews.nodes),
     checks: rollup ? CHECKS[rollup.state] : undefined,
     size,

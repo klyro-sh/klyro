@@ -169,6 +169,8 @@ export interface ShippedItem {
   readonly pr?: string;
   readonly at: string;
   readonly detail: string;
+  /** Closed as already fixed, without a merge; `detail` says by whom and why. */
+  readonly closed?: true;
   /** What this merge links to; the Shipped view always sets it. */
   readonly related?: readonly RelatedLink[];
 }
@@ -404,7 +406,7 @@ export interface DecisionJson {
     | { readonly state: "failed"; readonly error: string };
   readonly answer?: { readonly chosen: string; readonly note: string; readonly at: string; readonly by: string };
   readonly acted?: { readonly chosen: string; readonly at: string };
-  readonly withdrawn?: { readonly reason: string; readonly at: string };
+  readonly withdrawn?: { readonly reason: string; readonly at: string; readonly by?: "clerk" | undefined };
 }
 
 export interface DecisionViewJson {

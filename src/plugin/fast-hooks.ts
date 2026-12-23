@@ -16,6 +16,8 @@ export interface FastHookDeps {
   readonly paths?: KlyroPaths;
   /** The hook's one time source. */
   readonly clock: Clock;
+  /** Prints the hook's answer. */
+  readonly print: (output: string) => void;
   /** Starts the carry-on process; tests pass a fake. Defaults to the platform's. */
   readonly detach?: NonNullable<LauncherDeps["detach"]>;
 }
@@ -31,7 +33,8 @@ export async function runFastHook(hook: string, deps: FastHookDeps): Promise<boo
     await runStopFailureHook(deps.env, input, paths.stateDir, deps.clock.now(), launch);
   } else {
     const { runActivityHook } = await import("./activity-hook.js");
-    await runActivityHook(hook, deps.env, input, paths.stateDir, deps.clock);
+    const output = await runActivityHook(hook, deps.env, input, paths.stateDir, deps.clock);
+    if (output !== "") deps.print(output);
   }
   return true;
 }

@@ -308,11 +308,18 @@ describe("web app API", () => {
   it("shows now, shipped and settings, keeping a GitHub failure on the page", async () => {
     const { api, events } = await serve();
     await events.append(parseTicketRef("o/r#1"), [{ type: "merged", ticket: "o/r#2", pr: "o/r#9", detail: "o/r#9 merged; o/r#2 is done" }]);
+    await events.append(parseTicketRef("o/r#1"), [{ type: "ticket-closed", ticket: "o/r#3", session: "m1", detail: "closed as already fixed by m1: see src/a.ts" }]);
     const now = await api("/api/now");
     expect(now.status).toBe(200);
     expect(now.body).toMatchObject({ tracks: [{ ref: "o/r#1", error: "not signed in to GitHub" }], sessions: [] });
     expect(JSON.stringify(now.body.needsYou)).toContain("could not be read: not signed in to GitHub");
-    expect((await api("/api/shipped")).body).toMatchObject({ total: 1, timeZone: "UTC", days: [{ items: [{ ticket: "o/r#2", pr: "o/r#9" }] }] });
+    // A ticket closed as already fixed is listed with its reason, and is no merge.
+    const shipped = shippedSchema.parse((await api("/api/shipped")).body);
+    expect(shipped).toMatchObject({ total: 1, timeZone: "UTC" });
+    const items = shipped.days.flatMap((d) => d.items);
+    expect(items.find((i) => i.ticket === "o/r#2")).toMatchObject({ pr: "o/r#9" });
+    expect(items.find((i) => i.ticket === "o/r#2")).not.toHaveProperty("closed");
+    expect(items.find((i) => i.ticket === "o/r#3")).toMatchObject({ closed: true, detail: "closed as already fixed by m1: see src/a.ts" });
     const details = await api("/api/v1/shipped/details?pr=O/R%239");
     expect(details.status).toBe(200);
     expect(shippedDetailsSchema.parse(details.body)).toMatchObject({ pr: "o/r#9", track: "o/r#1", ticket: "o/r#2" });
@@ -601,6 +608,18 @@ describe("trust-folder decisions from the terminal", () => {
     await expect(klyro("decision", "acted", "finding-x-0123456789", "accept")).rejects.toThrow("only Klyro's clerk acts on it");
     await expect(klyro("decision", "withdraw", "finding-x-0123456789", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
     const after = await store.get("finding-x-0123456789");
+    expect(after.acted).toBeUndefined();
+    expect(after.status).toBe("answered");
+  });
+
+  it("refuses to mark the question to close a finished track acted on or withdraw it", async () => {
+    const { klyro, store } = await cli();
+    await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
+    const chosen = (await store.get("close-track-1-x")).posted.options[0]?.id ?? "";
+    await store.answer("close-track-1-x", { chosen, by: "page" });
+    await expect(klyro("decision", "acted", "close-track-1-x", chosen)).rejects.toThrow("only Klyro's clerk acts on it");
+    await expect(klyro("decision", "withdraw", "close-track-1-x", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    const after = await store.get("close-track-1-x");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
   });
