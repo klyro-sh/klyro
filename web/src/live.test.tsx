@@ -150,6 +150,18 @@ describe("every view is live without a click", () => {
     });
   }
 
+  it("reads /api/sessions once as the tab shows, though a browser runs microtasks between an event's listeners", async () => {
+    const add = vi.spyOn(document, "addEventListener");
+    await show("/sessions", true);
+    const shown = add.mock.calls.filter(([type]) => type === "visibilitychange").map(([, listener]) => listener as () => void);
+    const before = loads("/api/sessions");
+    for (const listener of shown) {
+      await act(async () => listener());
+      await flush();
+    }
+    expect(loads("/api/sessions")).toBe(before + 1);
+  });
+
   it("does not poll a view the stream keeps current while the stream is open", async () => {
     await show("/system?tab=improve");
     await tick(600_000);

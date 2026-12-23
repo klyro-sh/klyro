@@ -18,11 +18,43 @@ function visible(): boolean {
   return document.visibilityState === "visible";
 }
 
-const releases = new Set<() => void>();
+/** What each poll does as the tab shows, and as a hold ends. */
+interface Waiting {
+  readonly shown: () => void;
+  readonly resume: () => void;
+}
+const waiting = new Set<Waiting>();
 
 /** Tells the views that a hold ended (the action dialog closed), so a reload they put off runs now. */
 export function released(): void {
-  for (const fn of [...releases]) fn();
+  for (const poll of [...waiting]) poll.resume();
+}
+
+function tabShown(): void {
+  for (const poll of [...waiting]) poll.shown();
+}
+// Focus has moved by the time a microtask runs, so the check sees where it went.
+const holdMayEnd = () => queueMicrotask(released);
+
+/**
+ * Adds a poll to the page's one set of listeners; returns what takes it out. A browser runs microtasks between two
+ * listeners of an event, so with a listener each the polls would not ask in the same turn, and `read` could not share.
+ */
+function wait(poll: Waiting): () => void {
+  if (waiting.size === 0) {
+    document.addEventListener("visibilitychange", tabShown);
+    document.addEventListener("focusout", holdMayEnd);
+    // Any dialog that closes ends its hold; `close` does not bubble, so it is caught on the way down.
+    document.addEventListener("close", holdMayEnd, true);
+  }
+  waiting.add(poll);
+  return () => {
+    waiting.delete(poll);
+    if (waiting.size > 0) return;
+    document.removeEventListener("visibilitychange", tabShown);
+    document.removeEventListener("focusout", holdMayEnd);
+    document.removeEventListener("close", holdMayEnd, true);
+  };
 }
 
 export interface Polled<T> {
@@ -109,20 +141,11 @@ export function usePoll<T>(load: () => Promise<T>, everyMs: number, options: Pol
     const shown = () => {
       if (visible() && (always || pending || !streaming())) soon();
     };
-    // Focus has moved by the time a microtask runs, so the check sees where it went.
-    const blurred = () => queueMicrotask(resume);
-    document.addEventListener("visibilitychange", shown);
-    document.addEventListener("focusout", blurred);
-    // Any dialog that closes ends its hold; `close` does not bubble, so it is caught on the way down.
-    document.addEventListener("close", blurred, true);
-    releases.add(resume);
+    const stopWaiting = wait({ shown, resume });
     return () => {
       clearInterval(timer);
       unsubscribe();
-      document.removeEventListener("visibilitychange", shown);
-      document.removeEventListener("focusout", blurred);
-      document.removeEventListener("close", blurred, true);
-      releases.delete(resume);
+      stopWaiting();
     };
   }, [reload, everyMs, always, key, topics, off]);
 
