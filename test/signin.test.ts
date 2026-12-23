@@ -3,7 +3,7 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { Signer } from "../src/decisions/passkey.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import type { SignInConfig } from "../src/web/server.js";
@@ -347,6 +347,8 @@ describe("sign-in on the localhost page: on by default", () => {
 
   it.each(defaults)("signs in a passkey registered before only with a code, and records no device until then, with %s", async (_name, config) => {
     const s = await gated({ config });
+    // The passkey is there before this start, as it is when an update restarts the inbox.
+    await s.restart();
     expect((await s.api("/api/v1/identity")).body).toMatchObject({ signIn: true, passkey: true, signedIn: false });
     expect(await s.stored("devices")).toBe(0);
     expect(await s.signIn()).toMatchObject({ status: 403, body: { error: NEEDS_CODE } });
@@ -550,6 +552,22 @@ describe("klyro inbox serve with identity.signIn on", () => {
     } finally {
       delete pages.uiDir;
     }
+  });
+
+  it("records no device at its start for a passkey registered before", async () => {
+    await serving(
+      async ({ port, paths }) => {
+        const view = await fetch(`http://localhost:${port}/api/v1/identity`, { headers: { "X-Klyro": "1" } });
+        expect(await view.json()).toMatchObject({ signIn: true, passkey: true, signedIn: false });
+        await expect(readFile(join(paths.stateDir, "identity", "devices.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      },
+      async (paths) => {
+        await writeFile(paths.configFile, NO_IDENTITY);
+        const origin = "http://localhost:6767";
+        const signer = new Signer({ passkeys: new PasskeyStore(join(paths.stateDir, "passkey.json")), clock: new FakeClock(), origin });
+        await signer.register(new SoftAuthenticator(origin).register(await signer.registrationOptions()) as never);
+      },
+    );
   });
 
   it("stays on when config.json is deleted before the first request", async () => {

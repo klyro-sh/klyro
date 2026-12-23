@@ -37,6 +37,7 @@ async function deps(overrides: Partial<DoctorDeps> = {}): Promise<DoctorDeps> {
     run: fakeRunner(allToolsWork).run,
     platform: "darwin",
     nodeVersion: "v26.13.1",
+    clock: new FakeClock(),
     github: { fetch: fakeGraphQlFetch({ body: viewerBody }).fetch, throttle: false },
     keyExchange: async () => ({ protocol: "TLSv1.3", group: "X25519MLKEM768" }),
     ...overrides,
@@ -318,7 +319,7 @@ describe("runDoctor", () => {
     };
 
     it("is ok once a sign-in device is recorded", async () => {
-      expect(await check({ devices: DEVICES, passkey: PASSKEY })).toEqual({ status: "ok", detail: "sign-in on, sign-in devices: 1", commands: [] });
+      expect(await check({ devices: DEVICES, passkey: PASSKEY })).toEqual({ status: "ok", detail: "sign-in on, with a sign-in device recorded", commands: [] });
     });
 
     it("warns with no device, and says what the first sign-in needs", async () => {

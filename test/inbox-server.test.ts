@@ -341,7 +341,8 @@ describe("web app API", () => {
   });
 
   it("changes settings and switches, shows the command it ran, and logs it", async () => {
-    const { api, configFile, dir } = await serve();
+    // Sign-in is off through the reader, so the file holds only what this test compares.
+    const { api, configFile, dir } = await serve({ config: JSON.stringify({ timeZone: "UTC" }), signInConfig: { signInOn: async () => false } });
     const changed = await api("/api/settings", { kind: "config", key: "awayHours", value: '{"start":"23:00","end":"07:00"}' });
     expect(changed.status).toBe(200);
     expect(changed.body.command).toBe(`klyro config set awayHours '{"start":"23:00","end":"07:00"}'`);
