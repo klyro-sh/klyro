@@ -339,6 +339,9 @@ describe("the font", () => {
       '<!-- <link href="https://ok.example"> --><link rel="icon" href="/icon.png"><script type="module" src="/src/main.tsx"></script>',
     ].join("\n");
     expect(remoteHtmlUrls(sample)).toHaveLength(4);
+    // A comment hides only itself: over lines, and never the link between two of them or one after a comment left open.
+    expect(remoteHtmlUrls('<!-- a\n<img src="//no.example/1.png">\n--><img src="//bad.example/2.png"><!-- b --><img src="//bad.example/3.png">')).toEqual(["//bad.example/2.png", "//bad.example/3.png"]);
+    expect(remoteHtmlUrls('<!-- open <img src="//bad.example/4.png">')).toEqual(["//bad.example/4.png"]);
   });
 });
 
