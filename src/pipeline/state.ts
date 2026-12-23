@@ -273,15 +273,16 @@ export type ReviewSeen = z.infer<typeof reviewSeenSchema>;
 
 export type ClerkState = z.infer<typeof stateSchema>;
 
-/** Each clerk hold by lowercased ticket ref: the open PR last read for the ticket and the merge question recorded on the hold. */
-export type MergeHolds = ReadonlyMap<string, { readonly pr?: string; readonly question?: string }>;
+/** Each clerk hold by lowercased ticket ref: the open PR last read for the ticket, the merge question recorded on the hold, and whether `approve-merge` was given on that PR's current head. */
+export type MergeHolds = ReadonlyMap<string, { readonly pr?: string; readonly question?: string; readonly approved?: true }>;
 
 /** What the Now page reads of the clerk's holds. */
-export function mergeHolds(state: Pick<ClerkState, "heldForMerge" | "tickets">): MergeHolds {
+export function mergeHolds(state: Pick<ClerkState, "heldForMerge" | "tickets" | "approvals">): MergeHolds {
   return new Map(
     Object.entries(state.heldForMerge).map(([key, { question }]) => {
-      const pr = state.tickets[key]?.pull?.pr;
-      return [key.toLowerCase(), { ...(pr !== undefined ? { pr } : {}), ...(question !== undefined ? { question } : {}) }];
+      const pull = state.tickets[key]?.pull;
+      const approved = pull !== undefined && state.approvals[approvalKey(pull.pr, pull.head)] !== undefined;
+      return [key.toLowerCase(), { ...(pull !== undefined ? { pr: pull.pr } : {}), ...(question !== undefined ? { question } : {}), ...(approved ? { approved } : {}) }];
     }),
   );
 }

@@ -907,14 +907,25 @@ describe("Now view: held tickets", () => {
     expect(card?.heldReason).toBe("held after your answer to merge-4: Hold it");
   });
 
-  it("links to the PR when the only merge question was withdrawn", async () => {
+  it("drops a ticket whose recorded merge question was withdrawn", async () => {
     const w = await world();
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-3" }]]);
     await w.store.post(mergeQuestion("merge-3"));
     await w.store.withdraw("merge-3", "a new push");
     const { items, card } = await heldItems(w);
-    expect(items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
-    expect(items[0]?.related).toEqual(card?.related);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
+  });
+
+  it("drops the item once the PR's current head has the unsigned go-ahead, only on a track without signatures", async () => {
+    const w = await world();
+    w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4", approved: true }]]);
+    await w.store.post(mergeQuestion("merge-4"));
+    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["/inbox?id=merge-4"]);
+    await w.registry.setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBeUndefined();
   });
 
   it("links to the recorded merge question, not a newer one", async () => {
@@ -966,7 +977,7 @@ describe("Now view: held tickets", () => {
     expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/issues/4"]);
   });
 
-  it("links to the PR when the recorded question is not in the store, or was acted on as merge", async () => {
+  it("links to the PR when the recorded question is not in the store, and drops the ticket once it was acted on as merge", async () => {
     const w = await world();
     await w.store.post(mergeQuestion("merge-4"));
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-gone" }]]);
@@ -974,7 +985,9 @@ describe("Now view: held tickets", () => {
     w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }]]);
     await w.store.answer("merge-4", { chosen: "merge", by: "page" });
     await w.store.acted("merge-4", "merge");
-    expect((await heldItems(w)).items.map((i) => i.link)).toEqual(["https://github.com/o/r/pull/9"]);
+    const { items, card } = await heldItems(w);
+    expect(items).toEqual([]);
+    expect(card?.heldReason).toBe("held after your answer to merge-4: Merge it");
   });
 
   it("never links to a newer look-alike merge question about another PR", async () => {
