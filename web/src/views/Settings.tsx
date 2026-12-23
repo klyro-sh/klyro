@@ -463,14 +463,14 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
 
 function TrackCard({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
-  const name = useTrackNames().nameOf(track);
+  const names = useTrackNames();
   return (
     <section aria-label={`Track ${track}`}>
       <Card className="setting-track">
         <details open={open}>
           <summary>
-            <strong title={track}>{name}</strong>
-            {name !== track && <span className="muted">{track}</span>}
+            <strong title={track}>{names.nameOf(track)}</strong>
+            {names.withRef(track) !== track && <span className="muted">{track}</span>}
             {switches.paused && <Badge tone="warn">paused</Badge>}
           </summary>
           {TOGGLES.map((group) => (

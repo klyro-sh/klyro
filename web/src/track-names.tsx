@@ -16,8 +16,8 @@ export interface TrackNames {
 }
 
 function trackNames(view: TrackNamesView | undefined): TrackNames {
-  // `api` gives {} for a success that is not Klyro's JSON: the names must not take the page down with it.
-  const list = Array.isArray(view?.names) ? view.names : [];
+  // `api` checks no answer, and gives {} for a success that is not Klyro's JSON: the names must not take the page down with them.
+  const list = Array.isArray(view?.names) ? view.names.filter((n) => typeof n?.ref === "string" && typeof n.name === "string") : [];
   const known = new Map(list.map((n) => [n.ref.toLowerCase(), n]));
   const get = (ref: string) => known.get(ref.toLowerCase());
   const nameOf = (ref: string) => get(ref)?.name ?? ref;

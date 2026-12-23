@@ -172,6 +172,7 @@ describe("a track's short name", () => {
         ["when the read fails", fail(500, "names broke")],
         ["for a track the answer does not hold", { names: [{ ref: "Acme/Web#9", name: "other", set: true }] }],
         ["when the answer is not Klyro's", {}],
+        ["when the answer's entries are not names", { names: [null, { ref: 1, name: "x" }, { ref: REF }] }],
       ])("is the ref %s, with no error", async (_, answer) => {
         routes[`GET ${NAMES}`] = answer;
         await show(p.view);
@@ -195,6 +196,12 @@ describe("a track's short name", () => {
     routes[`GET ${NAMES}`] = fail(500, "names broke");
     await show("/sessions");
     expect(document.querySelector("caption")?.textContent).toBe(`Sessions of ${REF}`);
+  });
+
+  it("has no ref beside it in Settings when the name is the ref in another case", async () => {
+    routes[`GET ${NAMES}`] = named("acme/web#1");
+    await show("/settings?section=tracks");
+    expect(screen.getByRole("region", { name: `Track ${REF}` }).querySelector("summary .muted")).toBeNull();
   });
 
   it("has the ref beside it in Settings only while a name shows", async () => {

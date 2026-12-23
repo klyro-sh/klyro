@@ -573,9 +573,9 @@ The plan of klyro-sh/klyro#446. Nothing in this section is built but the address
 
 The pages are klyro-sh/klyro#452 (Inbox), klyro-sh/klyro#453 (Board), klyro-sh/klyro#454 (Sessions), klyro-sh/klyro#456 (Shipped), klyro-sh/klyro#458 (Memory), klyro-sh/klyro#459 and klyro-sh/klyro#460 (System) and klyro-sh/klyro#461 (Settings).
 
-**3. On a phone (planned, not built).** The redesign changes no route's remote rule. The tickets in point 1 build each page for a phone too, and klyro-sh/klyro#463 checks the whole portal on one. The web app stays the portal in a phone's browser, and the planned Flutter app is a separate client of `/api/v1`.
+**2. On a phone (planned, not built).** The redesign changes no route's remote rule. The tickets in point 1 build each page for a phone too, and klyro-sh/klyro#463 checks the whole portal on one. The web app stays the portal in a phone's browser, and the planned Flutter app is a separate client of `/api/v1`.
 
-**5. Details of a shipped item (page planned, not built; klyro-sh/klyro#456).** The Shipped page shows the details `GET /shipped/details` answers ("API", Shipped details). It asks for them only when the owner opens the item, leaves out a field that is not in the answer, and shows every text as plain text.
+**3. Details of a shipped item (page planned, not built; klyro-sh/klyro#456).** The Shipped page shows the details `GET /shipped/details` answers ("API", Shipped details). It asks for them only when the owner opens the item, leaves out a field that is not in the answer, and shows every text as plain text.
 
 ### Roles
 
