@@ -1,4 +1,4 @@
-import { BranchNotFoundError, type ChangeEdit, ChangeMaybeMadeError, type ChangeRead, type CodeHost, type OpenChange } from "../codehost/codehost.js";
+import { BranchNotFoundError, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type CodeHost, type OpenChange } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
@@ -126,7 +126,7 @@ export async function openOwnChange(deps: OwnChangeDeps, input: { readonly title
     if (error instanceof BranchNotFoundError) {
       throw new Refusal(`the repo has no branch ${branch}, so no PR was opened; with the worktree on ${branch}, run klyro worker push, then run this command again`);
     }
-    if (error instanceof ChangeMaybeMadeError) {
+    if (error instanceof ChangeWriteUnconfirmedError) {
       throw new Error(`${error.message}. The PR may have been made: run the same command again, and it names the PR if there is one`, { cause: error });
     }
     throw error;
@@ -163,7 +163,7 @@ async function writeOnce(write: Promise<void>, notes: readonly string[] = []): P
   try {
     await write;
   } catch (error) {
-    if (!(error instanceof ChangeMaybeMadeError)) throw error;
+    if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
     throw new Error([`${error.message}. It may have worked: run the same command again, which is safe either way.`, ...notes].join(" "), { cause: error });
   }
 }

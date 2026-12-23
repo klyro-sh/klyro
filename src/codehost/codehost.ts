@@ -309,10 +309,10 @@ export class BranchNotFoundError extends Error {
 }
 
 /** The host did not say how a write to a change ended (opening it, editing it, marking it ready): it may have worked. */
-export class ChangeMaybeMadeError extends Error {
+export class ChangeWriteUnconfirmedError extends Error {
   constructor(detail: string, options?: ErrorOptions) {
     super(`the code host did not confirm the write: ${detail}`, options);
-    this.name = "ChangeMaybeMadeError";
+    this.name = "ChangeWriteUnconfirmedError";
   }
 }
 
@@ -334,7 +334,7 @@ export interface CodeHost {
    * Opens a draft change from a branch of `at`'s repo into its default branch,
    * with one request that is never repeated after a failure. Throws a
    * BranchNotFoundError when the host has no such branch, and a
-   * ChangeMaybeMadeError when it does not say whether the change was made.
+   * ChangeWriteUnconfirmedError when it does not say whether the change was made.
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
@@ -346,10 +346,10 @@ export interface CodeHost {
   /**
    * Edits a change's title, body or both with one request that is never
    * repeated after a failure: a late second one could overwrite a newer body.
-   * Throws a ChangeMaybeMadeError when the host does not say whether it worked.
+   * Throws a ChangeWriteUnconfirmedError when the host does not say whether it worked.
    */
   editChange(change: ChangeRef, edit: ChangeEdit): Promise<void>;
-  /** Marks a draft change ready for review, sent once like `editChange`; throws a ChangeMaybeMadeError when the host does not confirm it. */
+  /** Marks a draft change ready for review, sent once like `editChange`; throws a ChangeWriteUnconfirmedError when the host does not confirm it. */
   markChangeReady(change: ChangeRef): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;

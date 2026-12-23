@@ -5,7 +5,7 @@ import type { GitHubClient } from "./client.js";
 import { type GqlRollup, ROLLUP_CONTEXTS_FIELDS, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { changeFromParts, githubParts, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import { BranchNotFoundError, ChangeMaybeMadeError } from "../codehost/codehost.js";
+import { BranchNotFoundError, ChangeWriteUnconfirmedError } from "../codehost/codehost.js";
 import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewDecision, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -388,13 +388,13 @@ export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, bra
 
 /**
  * What to throw for a write that failed: GitHub's own error when it refused
- * the request, else a ChangeMaybeMadeError. Only a 4xx says it refused; the
+ * the request, else a ChangeWriteUnconfirmedError. Only a 4xx says it refused; the
  * client gives a lost connection the status 500.
  */
 function writeFailure(error: unknown): unknown {
   const { status, message } = error as { status?: number; message?: string };
   if (status !== undefined && status >= 400 && status < 500) return error;
-  return new ChangeMaybeMadeError(message ?? "no answer", { cause: error });
+  return new ChangeWriteUnconfirmedError(message ?? "no answer", { cause: error });
 }
 
 /**
@@ -422,7 +422,7 @@ export async function openDraftPull(client: GitHubClient, at: TicketRef, draft: 
   } catch (error) {
     throw writeFailure(error);
   }
-  if (!Number.isSafeInteger(number)) throw new ChangeMaybeMadeError("the answer was cut short");
+  if (!Number.isSafeInteger(number)) throw new ChangeWriteUnconfirmedError("the answer was cut short");
   return changeFromParts({ owner, repo, number: number as number });
 }
 
@@ -537,17 +537,17 @@ export async function markPullReady(client: GitHubClient, pull: ChangeRef): Prom
   } catch (error) {
     failure = error;
     const { status, message } = error as { status?: number; message?: string };
-    if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeMaybeMadeError(message ?? "", { cause: error }) : writeFailure(error);
+    if (status !== undefined) throw UNFINISHED.test(message ?? "") ? new ChangeWriteUnconfirmedError(message ?? "", { cause: error }) : writeFailure(error);
     answer = answerInError(error) as MarkReadyAnswer | undefined;
   }
   const errors = (Array.isArray(answer?.errors) ? answer.errors : []).map((e: unknown) => String((e as { message?: unknown } | null)?.message ?? "no reason given"));
   const reason = errors.join("; ");
   const options = failure === undefined ? undefined : { cause: failure };
-  if (UNFINISHED.test(reason)) throw new ChangeMaybeMadeError(reason, options);
+  if (UNFINISHED.test(reason)) throw new ChangeWriteUnconfirmedError(reason, options);
   const result = answer?.data?.markPullRequestReadyForReview;
   if (result?.pullRequest?.isDraft === false) return;
   if (errors.length > 0 && (result === undefined || result === null)) throw new Error(`GitHub did not mark ${formatChangeRef(pull)} ready: ${reason}`, options);
-  throw new ChangeMaybeMadeError(reason === "" ? "the answer does not say that the pull request is ready" : reason, options);
+  throw new ChangeWriteUnconfirmedError(reason === "" ? "the answer does not say that the pull request is ready" : reason, options);
 }
 
 /** Posts a top-level comment on a pull request (GitHub keeps them as issue comments). */
