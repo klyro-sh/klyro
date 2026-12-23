@@ -7,9 +7,8 @@ import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, type O
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
-import { type Handlers, HttpError, type RouteContext } from "./api.js";
+import { type Handlers, HttpError, type RouteContext, SECURITY_HEADERS } from "./api.js";
 import type { oauthAnswerBody, oauthQueryBody, oauthRequestSchema } from "./schemas.js";
-import { SECURITY_HEADERS } from "./server.js";
 import { type SignInConfig, type SignInPage, signedIn, signInNeeded } from "./signin.js";
 
 /**

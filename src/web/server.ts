@@ -17,7 +17,7 @@ import { RegistryError } from "../tracks/registry.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView, ShippedDetails } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { AuthorizationServer } from "./oauth.js";
 import { movedPage } from "./pages.js";
@@ -65,7 +65,7 @@ import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, ty
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { addBrowser, NEEDS_CODE, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
-export { HttpError, type SignInConfig };
+export { HttpError, SECURITY_HEADERS, type SignInConfig };
 
 /** Where Vite writes the web app: dist/ui beside the compiled dist/web/server.js. */
 export const DEFAULT_UI_DIR = fileURLToPath(new URL("../ui/", import.meta.url));
@@ -83,17 +83,6 @@ const TYPES: Record<string, string> = {
 
 /** Requests larger than this are refused; an answer with its signature is a few KB. */
 export const MAX_BODY = 256 * 1024;
-
-export const SECURITY_HEADERS: Record<string, string> = {
-  "Content-Security-Policy":
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self'; font-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
-  "X-Frame-Options": "DENY",
-  "X-Content-Type-Options": "nosniff",
-  "Referrer-Policy": "no-referrer",
-  "Cache-Control": "no-store",
-  "Cross-Origin-Opener-Policy": "same-origin",
-  "Cross-Origin-Resource-Policy": "same-origin",
-};
 
 export interface InboxServerDeps {
   readonly inbox: Inbox;

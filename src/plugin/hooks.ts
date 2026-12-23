@@ -738,7 +738,7 @@ const OWNER_ROUTE = new RegExp(`\\/api\\/(?:v\\d+\\/)?(?:decisions\\/[^\\s/]+\\/
  * unspecified address in each form an HTTP client reads (dotted, octal, hex,
  * one number, IPv6), or the page's Tailscale name.
  */
-const OWN_HOST = String.raw`(?:localhost\.?|(?:127|0+177|0x0*7f|0x0+|0+)(?:\.(?:0x[\da-f]{1,8}|\d{1,11})){1,3}|0x0*7f[\da-f]{6}|0x0+|0+177\d{8}|21[34]\d{7}|0+|\[[0:]{2,39}1?\]|\[[0:]{2,30}(?:ffff:)?(?:127(?:\.\d{1,3}){3}|7f[\da-f]{2}:[\da-f]{1,4})\]|(?:[\w-]{1,63}\.){1,6}ts\.net\.?)`;
+const OWN_HOST = String.raw`(?:(?:[\w-]{1,63}\.){0,6}localhost\.?|(?:127|0+177|0x0*7f|0x0+|0+)(?:\.(?:0x[\da-f]{1,8}|\d{1,11})){1,3}|0x0*7f[\da-f]{6}|0x0+|0+177\d{8}|21[34]\d{7}|0+|\[[0:]{2,39}1?\]|\[[0:]{2,30}(?:ffff:)?(?:127(?:\.\d{1,3}){3}|7f[\da-f]{2}:[\da-f]{1,4})\]|(?:[\w-]{1,63}\.){1,6}ts\.net\.?)`;
 
 /**
  * An address under `/oauth/` on this machine or a ts.net name: the OAuth
@@ -754,6 +754,12 @@ const OWN_OAUTH = new RegExp(
 );
 /** curl's options that send another name's requests to this machine (`--resolve name:443:127.0.0.1`), shortened as curl allows. */
 const SENT_HERE = new RegExp(String.raw`--(?:res|connect-to)[\w-]{0,20}[=\s\u00b7"']{1,4}[^\s\u00b7]{0,200}[:,]${OWN_HOST}(?::(?:\d{0,5}|\$[^\s\u00b7"\',)]{1,40}))?(?=[\s\u00b7"\',)]|$)`, "i");
+/**
+ * A `Host` header that names this machine or a ts.net name. Klyro's page
+ * answers `/oauth/` on no other Host, so a call that reaches it by any other
+ * name or address carries this.
+ */
+const OWN_HOST_HEADER = new RegExp(String.raw`(?<![\w-])(?:-H)?host:[\s\u00b7]{0,5}["']?${OWN_HOST}(?![\w-])`, "i");
 
 /**
  * True when a part calls one of the page's owner routes with an HTTP client.
@@ -766,7 +772,7 @@ function callsOwnerRoute(part: string): boolean {
     const found = client.exec(part);
     if (found === null) return false;
     const after = part.slice(found.index + found[0].length);
-    return OWNER_ROUTE.test(after) || OWN_OAUTH.test(after) || (/\/oauth\//i.test(after) && SENT_HERE.test(after));
+    return OWNER_ROUTE.test(after) || OWN_OAUTH.test(after) || (/\/oauth\//i.test(after) && (SENT_HERE.test(after) || OWN_HOST_HEADER.test(after)));
   });
 }
 
