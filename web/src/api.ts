@@ -5,10 +5,15 @@ export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    /** Whether the message is Klyro's own: false for an error that came without its JSON, such as a proxy's 502. */
+    readonly fromKlyro = true,
   ) {
     super(message);
   }
 }
+
+/** A request that was sent and got no answer of Klyro's: the network failed, or what came back is not Klyro's JSON. */
+export class NoAnswerError extends Error {}
 
 /**
  * Calls Klyro's JSON API. Every call sends the header the server requires of its own page, and the
@@ -26,7 +31,7 @@ export async function api<T>(path: string, body?: unknown, signal?: AbortSignal)
   });
   if (own && response.status === 401) refusedToken(token, url.pathname !== "/api/identity");
   const data = (await response.json().catch(() => ({}))) as { error?: string };
-  if (!response.ok) throw new ApiError(data.error ?? `request failed (${response.status})`, response.status);
+  if (!response.ok) throw new ApiError(data.error ?? `request failed (${response.status})`, response.status, typeof data.error === "string");
   return data as T;
 }
 
@@ -44,6 +49,23 @@ export function read<T>(path: string): Promise<T> {
   asked.set(path, request);
   queueMicrotask(() => asked.delete(path));
   return request;
+}
+
+/**
+ * The same call for a change that may take away the route its answer comes back on: only an error with Klyro's own
+ * text is thrown as it is. NoAnswerError stands for a `fetch` that failed, an error without that text, and a
+ * success that `expected` does not know.
+ */
+export async function apiOrNoAnswer<T>(path: string, body: unknown, expected: (data: Partial<T>) => boolean): Promise<T> {
+  let data: T;
+  try {
+    data = await api<T>(path, body);
+  } catch (e) {
+    if (e instanceof ApiError && e.fromKlyro) throw e;
+    throw new NoAnswerError((e as Error).message, { cause: e });
+  }
+  if (typeof data !== "object" || data === null || !expected(data)) throw new NoAnswerError("the answer was not Klyro's");
+  return data;
 }
 
 /** "3 minutes ago", for times shown beside live data. */

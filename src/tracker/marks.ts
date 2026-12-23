@@ -1,5 +1,5 @@
 import { GITHUB_MARKS } from "../github/labels.js";
-import type { ProviderId } from "../refs.js";
+import type { TrackerId } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 
@@ -17,10 +17,21 @@ export interface TrackerMarks {
   marked(ticket: Ticket): readonly TicketStatus[];
 }
 
-const MARKS: Readonly<Record<ProviderId, TrackerMarks>> = { github: GITHUB_MARKS };
+// Linear shares the track, approval, urgent and hold labels. Other marks are workflow states.
+const linearStates = { ready: "Todo", new: "Backlog", working: "In Progress", review: "In Review", done: "Done", held: GITHUB_MARKS.status("held") };
+const MARKS: Readonly<Record<TrackerId, TrackerMarks>> = {
+  github: GITHUB_MARKS,
+  linear: {
+    track: GITHUB_MARKS.track,
+    askBeforeMerge: GITHUB_MARKS.askBeforeMerge,
+    urgent: GITHUB_MARKS.urgent,
+    status: (status) => linearStates[status],
+    marked: (ticket) => [ticket.status],
+  },
+};
 
-/** The marks of the tracker that holds `provider`'s tickets. Text that names no ticket passes "github", the only tracker until #161. */
-export function marksFor(provider: ProviderId): TrackerMarks {
+/** The marks of the tracker that holds `provider`'s tickets. */
+export function marksFor(provider: TrackerId): TrackerMarks {
   return MARKS[provider];
 }
 

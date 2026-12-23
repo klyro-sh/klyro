@@ -16,9 +16,11 @@ import { runtimeDisplayNames } from "./runtime-names.js";
  * check names.
  */
 
-const TAGLINE = "An AI coding factory on your own machine, with the AI, the tracker and the code host as pluggable providers.";
-const INTRO = `Klyro is ${TAGLINE.replace(/^An/, "an")} Today it runs Claude Code sessions and takes GitHub issues from a brief to a merged pull request.`;
-const DESCRIPTION = `${TAGLINE} It takes tickets from a brief to a merged change.`;
+const TAGLINE = "The autonomous engineering orchestration layer.";
+const WHAT = "Klyro coordinates AI coding agents, engineering workflows and development infrastructure to take work from an engineering objective to a verified, merged change.";
+const OWNER = "Your repositories. Your AI providers. Your infrastructure. Your decisions.";
+const INTRO = `Klyro is ${TAGLINE.replace(/^The/, "the")} ${WHAT.replace(/^Klyro/, "It")} The AI, the tracker and the code host are pluggable providers. Today it runs Claude Code sessions and takes GitHub or Linear issues from a brief to a merged pull request.`;
+const DESCRIPTION = `${TAGLINE} ${WHAT}`;
 const PLANNED = "Gemini CLI, and sessions on Codex or on local models, are planned in [klyro-sh/klyro#272](https://github.com/klyro-sh/klyro/issues/272) and not supported yet.";
 
 const read = (path: string) => readFileSync(join(import.meta.dirname, "..", path), "utf8");
@@ -44,12 +46,15 @@ const taglineProblems = (text: string) => {
   return strong.length === 1 && strong[0] === TAGLINE ? [] : ["the <strong> line is not the tagline"];
 };
 
-/** The first paragraph under the page's title must start with the two sentences. */
-const introProblems = (text: string) => (/^# .+\n\n(.*)/.exec(text)?.[1]?.startsWith(`${INTRO} `) ? [] : ["the first paragraph does not start with the two sentences"]);
+/** The README's opening: what Klyro does, then what stays the owner's, each a paragraph of its own under the tagline. */
+const openingProblems = (text: string) => [WHAT, OWNER].filter((line) => !text.split("## ")[0]?.includes(`<p align="center">\n  ${line}\n</p>`));
+
+/** The first paragraph under the page's title must start with the intro. */
+const introProblems = (text: string) => (/^# .+\n\n(.*)/.exec(text)?.[1]?.startsWith(`${INTRO} `) ? [] : ["the first paragraph does not start with the intro"]);
 
 const descriptionProblems = (description: unknown) => (description === DESCRIPTION ? [] : ["not the description"]);
 
-const oldNameProblems = (text: string) => (/software\s+factory/i.test(text) ? ["software factory"] : []);
+const oldNameProblems = (text: string) => (/(?:software|coding)\s+factory/i.test(text) ? ["factory"] : []);
 
 /** Each provider's row in the README's table: its first cell and the links it holds. */
 const ROWS: Readonly<Record<string, readonly string[]>> = {
@@ -111,12 +116,18 @@ describe("the tagline", () => {
     expect(taglineProblems(change(readme, "<strong>", "<b>"))).toHaveLength(1);
   });
 
+  it("is followed in the README by what Klyro does and what stays the owner's", () => {
+    expect(openingProblems(readme)).toEqual([]);
+    expect(openingProblems(change(readme, OWNER, "Yours."))).toEqual([OWNER]);
+    expect(openingProblems(change(readme, WHAT, "It works."))).toEqual([WHAT]);
+  });
+
   it.each([
     ["SPEC.md", spec],
     ["AGENTS.md", agents],
   ])("starts %s, with what ships today", (_page, text) => {
     expect(introProblems(text)).toEqual([]);
-    expect(introProblems(change(text, INTRO, INTRO.replace("coding", "software")))).toHaveLength(1);
+    expect(introProblems(change(text, INTRO, INTRO.replace("orchestration", "automation")))).toHaveLength(1);
     expect(introProblems(change(text, INTRO, INTRO.replace("Today it runs", "It runs")))).toHaveLength(1);
     expect(introProblems(change(text, INTRO, `Hello. ${INTRO}`))).toHaveLength(1);
   });
@@ -134,7 +145,7 @@ describe("the tagline", () => {
     ["package.json", packageJson],
   ])("has replaced the old name in %s", (_page, text) => {
     expect(oldNameProblems(text)).toEqual([]);
-    expect(oldNameProblems(change(text, "coding factory", "software factory"))).toEqual(["software factory"]);
+    for (const old of ["software factory", "coding factory"]) expect(oldNameProblems(change(text, "engineering orchestration layer", old))).toEqual(["factory"]);
   });
 });
 
@@ -150,7 +161,7 @@ describe('the README\'s "Providers"', () => {
     ["AI runtime: docs/runtimes/local-pi.md", "[Local Pi](docs/runtimes/local-pi.md) for", "Local Pi for"],
     ["AI runtime: docs/runtimes/codex.md", "[Codex CLI](docs/runtimes/codex.md) for", "Codex CLI for"],
     ["AI runtime: docs/runtimes.md", "| [docs/runtimes.md](docs/runtimes.md) |\n| Tracker", "| docs/runtimes.md |\n| Tracker"],
-    ["Tracker: docs/providers.md", "| GitHub Issues | [docs/providers.md](docs/providers.md) |", "| GitHub Issues | docs/providers.md |"],
+    ["Tracker: docs/providers.md", "(optional) | [docs/providers.md](docs/providers.md) |", "(optional) | docs/providers.md |"],
     ["Code host: docs/providers.md", "| GitHub | [docs/providers.md](docs/providers.md) |", "| GitHub | docs/providers.md |"],
     ["SPEC.md#providers", "(SPEC.md#providers)", "(SPEC.md)"],
     ["planned sentence", "and not supported yet.", "and supported."],

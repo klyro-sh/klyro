@@ -357,6 +357,7 @@ export const SIGNED_CONFIG_PREFIXES = [
   "sessions.manager.runtime",
   "sessions.worker.runtime",
   "sessions.triage.runtime",
+  "sessions.agentRuntimes.",
   "inbox.blindPickRuntime",
   "janitor.disposableIgnored",
   "selfImprovement.repo",
@@ -405,6 +406,7 @@ const MAC_ONLY_CONFIG_PREFIXES = [
   "sessions.manager.runtime",
   "sessions.worker.runtime",
   "sessions.triage.runtime",
+  "sessions.agentRuntimes.",
   "inbox.blindPickRuntime",
 ] as const;
 

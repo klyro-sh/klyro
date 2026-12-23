@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, REPO_TRUST_ASK_EACH_TIME } from "../decisions/model.js";
 
-export { isRepoName } from "../decisions/model.js";
+export { isRepoName } from "../patterns.js";
 
 /**
  * A standing folder-trust approval: the owner's signed permission for the
@@ -77,10 +77,20 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
   };
 }
 
-/** Where a repository's standing approval stands; only `active` lets the clerk trust a folder. */
+/**
+ * The reason the clerk withdraws an approval with once it is past its
+ * `expiresAt`. It is stored in the decision and `onlyRanOut` compares it, so
+ * with another wording an approval withdrawn before counts as revoked.
+ */
+export function expiryReason(expiresAt: string): string {
+  return `expired at ${expiresAt}`;
+}
+
+/** Where a repository's standing approval stands. Only `active` lets the clerk trust a folder under it; `folderTrustApplies` says which states leave that to `gates.folderTrust`. */
 export type StandingApproval =
   | { readonly state: "none" }
-  | { readonly state: "revoked"; readonly id: string; readonly at: string; readonly reason: string }
+  /** `expired`: an approval the owner signed that only ran out, and the clerk withdrew for that. */
+  | { readonly state: "revoked"; readonly id: string; readonly at: string; readonly reason: string; readonly expired: boolean }
   | { readonly state: "open"; readonly id: string }
   | { readonly state: "not-signed"; readonly id: string; readonly why: string }
   | { readonly state: "ask-each-time"; readonly id: string; readonly at: string }
@@ -104,7 +114,10 @@ export async function standingApproval(inbox: InboxReader, repo: string, now: nu
 export async function approvalOf(inbox: Pick<Inbox, "viewOf">, latest: Decision | undefined, repo: string, now: number): Promise<StandingApproval> {
   if (latest === undefined) return { state: "none" };
   const id = latest.posted.id;
-  if (latest.status === "withdrawn") return { state: "revoked", id, at: latest.withdrawn?.at ?? latest.postedAt, reason: latest.withdrawn?.reason ?? "" };
+  if (latest.status === "withdrawn") {
+    const reason = latest.withdrawn?.reason ?? "";
+    return { state: "revoked", id, at: latest.withdrawn?.at ?? latest.postedAt, reason, expired: await onlyRanOut(inbox, latest, reason, repo, now) };
+  }
   const answer = latest.answer;
   if (latest.status !== "answered" || answer === undefined) return { state: "open", id };
   const signature = (await inbox.viewOf(latest)).signature;
@@ -116,4 +129,23 @@ export async function approvalOf(inbox: Pick<Inbox, "viewOf">, latest: Decision 
   // The signature covers expiresAt, but a term longer than the owner's 30 days is never honoured.
   if (!(now < ends) || ends - Date.parse(latest.postedAt) > REPO_TRUST_MS) return { state: "expired", id, expiresAt: trust.expiresAt };
   return { state: "active", id, repo, signedAt: answer.at, expiresAt: trust.expiresAt };
+}
+
+/** Whether a withdrawn decision is an approval of `repo` the owner signed, withdrawn only because its time was up. */
+async function onlyRanOut(inbox: Pick<Inbox, "viewOf">, decision: Decision, reason: string, repo: string, now: number): Promise<boolean> {
+  const trust = decision.posted.repoTrust;
+  if (trust === undefined || trust.repo !== repo || decision.answer?.chosen !== STANDING) return false;
+  if (reason !== expiryReason(trust.expiresAt) || !(now >= Date.parse(trust.expiresAt))) return false;
+  return (await inbox.viewOf(decision)).signature.state === "signed";
+}
+
+/**
+ * Whether `gates.folderTrust` (`listed`) lets the clerk trust new worker
+ * folders of `repo`, given where its standing approval stands: only with no
+ * such decision, or a signed approval that ran out. The owner's own answer
+ * about the repository, and a question still open, win over the list.
+ */
+export function folderTrustApplies(listed: readonly string[], repo: string, approval: StandingApproval): boolean {
+  if (!listed.includes(repo)) return false;
+  return approval.state === "none" || approval.state === "expired" || (approval.state === "revoked" && approval.expired);
 }

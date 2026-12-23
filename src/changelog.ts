@@ -39,9 +39,10 @@ export function parseChange(source: string): ParsedChange {
   const fields = new Map<string, string>();
   for (const line of (match[1] ?? "").split(/\r?\n/)) {
     if (line.trim() === "") continue;
-    const field = /^([a-z]+):\s*(.*?)\s*$/.exec(line);
+    // Trimmed in code: a pattern that also skips the spaces takes cubic time on a crafted line, and entries come from any tracked repo.
+    const field = /^([a-z]+):(.*)$/s.exec(line);
     if (field === null) throw new ChangeEntryError(`cannot read the line "${line}"; write "type: ${CHANGE_TYPES.join(" | ")}"`);
-    fields.set(field[1] ?? "", field[2] ?? "");
+    fields.set(field[1] ?? "", (field[2] ?? "").trim());
   }
   const unknown = [...fields.keys()].filter((key) => key !== "type");
   if (unknown.length > 0) throw new ChangeEntryError(`unknown field ${unknown.join(", ")}; only "type" is read`);

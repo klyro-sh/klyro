@@ -69,6 +69,8 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     views: {
       now: async () => ({ at: "2026-12-10T12:00:00.000Z", needsYou: [], tracks: [], sessions: [], health: [] }),
       shipped: async () => ({ days: [], timeZone: "UTC", total: 0 }),
+      trackNames: async () => ({ names: [{ ref: "o/r#1", name: "portal", set: false }] }),
+      shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),
       settings: settingsView,
       sessionRows: async () => ({ rows: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] }),
     },
@@ -207,9 +209,10 @@ describe("remote server: what each route does", () => {
   it("serves Now, Shipped, Settings, Updates, Decisions and Sessions read-only, under /api/v1 and /api", async () => {
     const r = await remote();
     await r.inbox.post(sampleDecision({ id: "cache" }));
-    for (const path of ["now", "shipped", "settings", "updates", "decisions", "sessions", "openapi.json"]) {
+    for (const path of ["now", "shipped", "tracks/names", "settings", "updates", "decisions", "sessions", "openapi.json"]) {
       expect((await r.call(`/api/v1/${path}`)).status, path).toBe(200);
     }
+    expect((await r.call("/api/v1/shipped/details?pr=o/r%2310")).json()).toMatchObject({ pr: "o/r#10", track: "o/r#1" });
     expect((await r.call("/api/decisions")).json()).toMatchObject({ remote: true, passkey: false, decisions: [{ decision: { posted: { id: "cache" } } }] });
     expect((await r.call("/api/v1/sessions")).json().sessions[0].name).toBe("klyro-worker-x");
     expect((await r.call("/api/v1/updates/check", { body: {} })).status).toBe(403);
@@ -699,6 +702,26 @@ describe("klyro remote", () => {
     expect(await w.identity.check(w.tokens?.tablet ?? "", w.origin)).toBeDefined();
     expect(await w.identity.check(w.tokens?.page ?? "", w.origin)).toBeDefined();
     expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
+  });
+
+  // Ids are random base64url, so one in 64 starts with a dash, as an option does.
+  it.each([
+    ["a dash", "-1h_RLq9oAewyujTtrDwNQ"],
+    ["the letter of --help", "-hLq9oAewyujTtrDwNQ1_R"],
+    ["the letter of --version", "-VLq9oAewyujTtrDwNQ1_R"],
+    ["two dashes", "--h_RLq9oAewyujTtrDwNQ"],
+  ])("removes a key whose id starts with %s", async (_name, id) => {
+    const w = await keysWorld();
+    const [phone] = await w.keys.list();
+    await w.keys.add({ ...phone!, id, label: "laptop" });
+    expect(await w.run("remote", "keys", "remove", id)).toBe(`Removed laptop (${id.slice(0, 12)}).\n`);
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["phone", "tablet"]);
+  });
+
+  it("refuses an option it does not have after the id, and removes nothing", async () => {
+    const w = await keysWorld();
+    await expect(w.run("remote", "keys", "remove", "phone-key-123456", "--forse")).rejects.toThrow();
+    expect((await w.keys.list()).map((k) => k.label)).toEqual(["phone", "tablet"]);
   });
 
   it("removes the key, fails and names the way out when its device cannot be removed", async () => {

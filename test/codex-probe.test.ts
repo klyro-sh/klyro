@@ -15,7 +15,7 @@ async function probe(run: Runner) {
   const status = await probeSandbox("codex", async (command, args, options) => {
     root = dirname(options!.cwd!);
     return run(command, args, options);
-  }, { PATH: "/klyro-test/bin" }, await tempPaths());
+  }, { PATH: "/klyro-test/bin", HOME: await tempDir() }, await tempPaths());
   await expect(lstat(root)).rejects.toMatchObject({ code: "ENOENT" });
   return status.ok;
 }
@@ -49,7 +49,7 @@ it("fails on an exit code, another output or a program that throws", async () =>
 
 it("fails, and runs nothing, when the blind pick's own profile cannot be built", async () => {
   const run = vi.fn<Runner>();
-  expect((await probeSandbox("codex", run, {}, resolvePaths({ KLYRO_STATE_DIR: "/example/[unsupported]" }))).ok).toBe(false);
+  expect((await probeSandbox("codex", run, { HOME: await tempDir() }, resolvePaths({ KLYRO_STATE_DIR: "/example/[unsupported]" }))).ok).toBe(false);
   expect(run).not.toHaveBeenCalled();
 });
 

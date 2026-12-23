@@ -1,6 +1,6 @@
 # The Codex CLI runtime (preview)
 
-Codex CLI can give the second opinion on an important inbox decision, the blind pick. It does nothing else: Klyro refuses to start a manager, a worker, the triage or a helper on it. Claude Code stays the default for everything.
+Codex CLI can give the second opinion on an important inbox decision, the blind pick. It does nothing else: Klyro refuses to start a manager, a worker, the triage or a helper on it, and refuses a setting that binds a helper to it (`sessions.agentRuntimes.<name>`). Claude Code stays the default for everything.
 
 ## What it needs
 

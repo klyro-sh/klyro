@@ -10,13 +10,15 @@ Commands:
                                 klyro:track and registers it
   remove <issue>                Stop running a track here and remove its
                                 klyro:track label; tickets keep their labels
-  list [options]                List the tracks on this machine and their
-                                switches, without calling GitHub
+  list [options]                List the tracks on this machine, their names and
+                                their switches, without calling GitHub
   show [options] [issue]        Read tracks from GitHub and show each ticket's
                                 status; every track here when no issue is named
   set <issue> <switch> <value>  Set a track switch: autoMerge, requireSignature,
                                 scenarioBeforeMerge, requireBriefReview, paused,
                                 readyFloor, qualityGate, holdNewDependencies
+  name <issue> <name>           Set a track's short name, at most 40 characters;
+                                "" goes back to the one from its issue title
   help [command]                display help for command
 
 Usage: klyro track add [options] <issue>

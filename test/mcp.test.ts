@@ -573,6 +573,39 @@ describe("mcpServices", () => {
     await expect(services.tracks()).rejects.toBeInstanceOf(NoTokenError);
     expect(runner.calls.filter((c) => c.program === "gh")).toHaveLength(2);
   });
+
+  it("keeps the track service until the owner changes the Linear mapping or key", async () => {
+    const { mcpServices } = await import("../src/context.js");
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    const key = join(paths.configDir, "linear.key");
+    const clock = new FakeClock();
+    const configure = (prefix: string) =>
+      writeFile(paths.configFile, JSON.stringify({ providers: { tracker: "linear", linear: { workspace: "example", prefix, team: "11111111-1111-4111-8111-111111111111", repo: "owner/app" } } }));
+    const services = mcpServices({ env: { GH_TOKEN: "fixture" }, paths, run: fakeRunner(() => undefined).run, clock });
+    let last = await services.tracks();
+    /** Whether the service differs once the settings are read again, five seconds after the last read; asked twice, so a service that is never kept shows. */
+    const rebuilt = async () => {
+      const before = last;
+      clock.advance(4_999);
+      expect(await services.tracks()).toBe(before);
+      clock.advance(1);
+      last = await services.tracks();
+      expect(await services.tracks()).toBe(last);
+      return last !== before;
+    };
+    expect(await rebuilt()).toBe(false);
+    await configure("APP");
+    expect(await rebuilt()).toBe(true);
+    await writeFile(key, "first", { mode: 0o600 });
+    expect(await rebuilt()).toBe(true);
+    await writeFile(key, "second");
+    expect(await rebuilt()).toBe(true);
+    await configure("WEB");
+    expect(await rebuilt()).toBe(true);
+    await writeFile(paths.configFile, "{");
+    expect(await rebuilt()).toBe(true);
+  });
 });
 
 describe("runMcpServer", () => {

@@ -49,7 +49,7 @@ Replace the path with your second install's. Then run `klyro doctor`: it shows a
 
 **Keep the second install on the same config folder.** Klyro's deny rules cover Claude Code's credentials file only at `~/.claude/.credentials.json`. A `command` that points Claude Code at another config folder, such as a script that sets `CLAUDE_CONFIG_DIR`, leaves a credentials file there readable by sessions.
 
-The config cannot set a helper agent's runtime yet: `sessions.agents` sets only its model.
+A read-only helper agent can run on another runtime than the sessions that call it, for a second opinion: `klyro config set sessions.agentRuntimes.klyro-code-reviewer claude-second` binds the code reviewer to the second install, and the value `null` puts it back in its session. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. The code and briefs the helper reads then go to that runtime. Sessions started after the change run the helper as its own process with `klyro helper`, which never falls back to another runtime. `sessions.agents.<name>` still sets its model, now one of that runtime's.
 
 ## How it is built
 

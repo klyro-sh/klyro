@@ -50,7 +50,8 @@ export interface FakePull {
   headRefName: string;
   headRefOid: string;
   baseRefName: string;
-  defaultBranch: string;
+  /** Null when GitHub names none. */
+  defaultBranch: string | null;
   mergeable: "MERGEABLE" | "CONFLICTING" | "UNKNOWN";
   mergeStateStatus: string;
   reviewDecision: string | null;
@@ -63,6 +64,7 @@ export interface FakePull {
   /** Review threads, by id: who started each, and whether it is resolved. */
   threads?: Array<{ id: string; resolved: boolean; by?: string; type?: "User" | "Bot" }>;
   closes: string[];
+  title: string;
   body: string;
   /**
    * "pass": the head always carries success klyro/security, klyro/review and
@@ -224,6 +226,11 @@ export class FakeGitHub {
     return h;
   }
 
+  /** A pull request's GraphQL node id. */
+  static nodeIdOf(pull: Pick<FakePull, "owner" | "repo" | "number">): string {
+    return `PR_${pull.owner}_${pull.repo}_${pull.number}`.toLowerCase();
+  }
+
   /** When true, reading an issue's brief fails, without the retries an outage gets. */
   failIssueBrief = false;
   /** Issues, `owner/repo#n` in lower case, a batched read cannot give, with the message GitHub gives instead. */
@@ -285,6 +292,7 @@ export class FakeGitHub {
       checks: "SUCCESS",
       reviews: [{ state: "APPROVED", oid: fields.headRefOid ?? "a".repeat(40) }],
       closes: [],
+      title: `Pull ${ref}`,
       body: "",
       gate: "pass",
       files: [],
@@ -324,7 +332,7 @@ export class FakeGitHub {
   }) as typeof fetch;
 
   private graphql(body: { query: string; variables: Record<string, unknown> }): Response {
-    const operation = /query (\w+)/.exec(body.query)?.[1] ?? (body.query.includes("viewer {") ? "viewer" : "unknown");
+    const operation = /(?:query|mutation) (\w+)/.exec(body.query)?.[1] ?? (body.query.includes("viewer {") ? "viewer" : "unknown");
     this.requests.push({ method: "POST", path: "/graphql", operation, variables: body.variables ?? {} });
     if (operation === "viewer") {
       return json(200, { data: { viewer: { login: this.login }, rateLimit: { remaining: 5000, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } } });
@@ -423,6 +431,15 @@ export class FakeGitHub {
       });
       return json(200, { data: { repository: { pullRequest: this.pullFields(pull, body.query, body.variables) } } });
     }
+    if (operation === "KlyroMarkReady") {
+      const pull = this.pulls.find((p) => FakeGitHub.nodeIdOf(p) === v.id);
+      if (pull === undefined) return json(200, {
+        data: { markPullRequestReadyForReview: null },
+        errors: [{ type: "NOT_FOUND", path: ["markPullRequestReadyForReview"], message: `Could not resolve to a node with the global id of '${v.id}'` }],
+      });
+      pull.isDraft = false;
+      return json(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
+    }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
   }
 
@@ -465,7 +482,7 @@ export class FakeGitHub {
                       headRefOid: p.headRefOid,
                       baseRefName: p.baseRefName,
                       author: { login: p.author },
-                      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: { name: p.defaultBranch } },
+                      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: p.defaultBranch === null ? null : { name: p.defaultBranch } },
                     })),
                 },
               },
@@ -488,7 +505,7 @@ export class FakeGitHub {
       mergeStateStatus: p.mergeStateStatus,
       reviewDecision: p.reviewDecision,
       author: { login: p.author },
-      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: { name: p.defaultBranch } },
+      repository: { nameWithOwner: `${p.owner}/${p.repo}`, defaultBranchRef: p.defaultBranch === null ? null : { name: p.defaultBranch } },
       commits: {
         nodes: [
           {
@@ -752,6 +769,7 @@ export class FakeGitHub {
         isDraft: body?.draft === true,
         headRefName: String(body?.head),
         baseRefName: String(body?.base),
+        title: String(body?.title),
         body: text,
         closes: [...text.matchAll(/\bCloses ([\w.-]+\/[\w.-]+#\d+)/gi)].map((c) => c[1] ?? ""),
       });
@@ -768,7 +786,8 @@ export class FakeGitHub {
       const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
       if (pull === undefined) return json(404, { message: "Not Found" });
       if (method === "PATCH" && typeof body?.body === "string") pull.body = body.body;
-      return json(200, { number: pull.number, body: pull.body, state: pull.state === "OPEN" ? "open" : "closed", merged: pull.state === "MERGED", head: { sha: pull.headRefOid }, base: { ref: pull.baseRefName } });
+      if (method === "PATCH" && typeof body?.title === "string") pull.title = body.title;
+      return json(200, { number: pull.number, node_id: FakeGitHub.nodeIdOf(pull), draft: pull.isDraft, title: pull.title, body: pull.body, state: pull.state === "OPEN" ? "open" : "closed", merged: pull.state === "MERGED", head: { sha: pull.headRefOid }, base: { ref: pull.baseRefName } });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues$/.exec(path);
     if (m && method === "POST") {
@@ -891,7 +910,7 @@ export class FakeGitHub {
       draft: p.isDraft,
       user: { login: p.author },
       head: { ref: p.headRefName, sha: p.headRefOid, repo: head === null ? null : { id: FakeGitHub.repoIdOf(head), full_name: head } },
-      base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base } },
+      base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base, ...(p.defaultBranch !== null ? { default_branch: p.defaultBranch } : {}) } },
     };
   }
 

@@ -142,6 +142,20 @@ describe("SearchCache", () => {
     expect(warnings.some((w) => w.includes("still holds"))).toBe(true);
   });
 
+  it("keeps a value put beside a search, and only warns when it cannot be written", async () => {
+    const clock = new FakeClock();
+    const dir = await tempDir();
+    const cache = new SearchCache({ dir, clock, spacingMs: 2000 });
+    await cache.put("a", { n: 1 });
+    expect(await cache.peek("a")).toEqual({ n: 1 });
+    expect(clock.sleeps).toEqual([]);
+    const file = join(dir, "not-a-folder");
+    await writeFile(file, "");
+    const warnings: string[] = [];
+    await new SearchCache({ dir: file, clock, spacingMs: 0, onWarn: (m) => warnings.push(m) }).put("a", 1);
+    expect(warnings).toEqual([expect.stringContaining("could not write the GitHub search cache")]);
+  });
+
   it("says GitHub is unavailable when rate limited with nothing kept", async () => {
     const clock = new FakeClock();
     const cache = new SearchCache({ dir: await tempDir(), clock, spacingMs: 0 });

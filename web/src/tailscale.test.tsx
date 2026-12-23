@@ -1,0 +1,461 @@
+// @vitest-environment happy-dom
+// @vitest-environment-options {"url": "http://localhost:6767/"}
+// The Tailscale page with `remote.full` on: which changes it signs with this device's passkey, and which it leaves to the Mac.
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { RolesView } from "../../src/web/shared";
+import { type ConfigField, type ConfigView, configStaysOnMac, type HealthView, type RemoteView } from "../../src/web/shared-admin";
+import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
+import { App } from "./App";
+import { api, ApiError } from "./api";
+import { at, type Call, fail, stubFetch } from "./test-fetch";
+import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { AREAS, inConfigSection } from "./views/settings/areas";
+import { settingLabel } from "./views/settings/SettingRow";
+import { CHOICES, configView, SETTINGS_VIEW } from "./views/settings/test-defaults";
+
+configure({ asyncUtilTimeout: 3_000 });
+
+const SENTENCE = "Change this on Klyro's Mac.";
+const REFUSAL = "This page has no passkey of yours; make a code on Klyro's Mac first.";
+const ASSERTION = { id: "fake-assertion" };
+const OFF_QUESTION = "Turn remote access off? Your devices stop reaching Klyro over Tailscale; Klyro removes only the route it added.";
+const PROBABLY_OFF = /remote access is probably off now/;
+
+const remoteView = (passkey: boolean): RemoteView => ({
+  enabled: true,
+  login: "o@example.com",
+  localUrl: "http://localhost:6767/inbox",
+  remoteUrl: "https://mac.example.ts.net",
+  httpsPort: 8443,
+  keys: [{ id: "phonekey123456", label: "phone", origin: "https://mac.example.ts.net", registeredAt: "2026-12-14T10:00:00Z" }],
+  passkey: { registered: passkey, ...(passkey ? { registeredAt: "2026-12-14T10:00:00Z" } : {}) },
+  full: true,
+});
+const rolesView = (passkey: boolean): RolesView => ({
+  roles: [
+    { name: "manager", kind: "session", model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES, shipped: "The manager.", additions: "" },
+    { name: "klyro-lookup", kind: "agent", model: null, shippedModel: "haiku", tools: "Read", choices: CHOICES, shipped: "Looks up.", additions: "" },
+  ],
+  maxAdditions: 4000,
+  passkey,
+});
+const healthView = (passkey: boolean): HealthView => ({
+  at: "2026-12-14T10:00:00Z",
+  passkey,
+  fixes: [],
+  checks: [
+    { name: "bypass", status: "warn", detail: "a bypass", fixes: [{ kind: "setting", key: "github.acceptedBypass", value: '["o/r"]', label: "Keep the bypass", command: "klyro config set github.acceptedBypass", why: "You know it." }] },
+    { name: "sandbox", status: "warn", detail: "no sandbox", fixes: [{ kind: "setting", key: "sessions.sandbox.enabled", value: "true", label: "Turn it on", command: "klyro config set sessions.sandbox.enabled true", why: "Workers run unconfined." }] },
+  ],
+});
+
+let calls: Call[] = [];
+let routes: Record<string, unknown> = {};
+let confirm: ReturnType<typeof vi.fn>;
+let passkey: ReturnType<typeof stubPasskey>;
+
+function serve(registered: boolean, config: ConfigView = configView({}, registered)) {
+  routes = {
+    "GET /api/decisions": { decisions: [], passkey: false, remote: true, full: true },
+    "GET /api/settings": SETTINGS_VIEW,
+    "GET /api/roles": rolesView(registered),
+    "GET /api/admin/remote": remoteView(registered),
+    "GET /api/admin/config": config,
+    "GET /api/health": healthView(registered),
+    "GET /api/health?refresh=1": healthView(registered),
+    "GET /api/health/jobs": {},
+    "POST /api/sign/challenge": { challenge: "abc" },
+    "POST /api/admin/config": { command: "klyro config set", config },
+    "POST /api/health/run": { command: "klyro uninstall", ok: true, lines: [] },
+    "POST /api/roles/prompt": { command: "klyro role prompt", added: 9, removed: 0, roles: rolesView(registered) },
+    "POST /api/admin/action": { command: "klyro remote", lines: [], remote: { ...remoteView(registered), enabled: false, keys: [] } },
+  };
+}
+
+beforeEach(() => {
+  calls = [];
+  serve(true);
+  stubFetch(
+    () => routes,
+    () => calls,
+  );
+  confirm = vi.fn(() => true);
+  vi.stubGlobal("confirm", confirm);
+  passkey = stubPasskey();
+  Object.defineProperty(Element.prototype, "scrollIntoView", { value: vi.fn(), configurable: true, writable: true });
+});
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  removePasskey();
+  Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+});
+
+const sent = () => calls.filter((c) => c.body !== undefined).map(({ path, body }) => ({ path, body }));
+const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
+const rowsOf = (key: string) => [...document.querySelectorAll<HTMLElement>(`[data-setting="${key}"]`)];
+function rowOf(key: string): HTMLElement {
+  const [row] = rowsOf(key);
+  if (row === undefined) throw new Error(`no row for ${key}`);
+  return row;
+}
+const card = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
+const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
+const controls = (row: HTMLElement) => row.querySelectorAll("input, select, textarea, button, [role=switch]").length;
+
+/** Opens a page and waits until every read it makes on load is in. */
+async function open(path: string, remote = true) {
+  at(path);
+  render(<App remote={remote} />);
+  if (path.startsWith("/system")) await screen.findByText("a bypass");
+  else {
+    await waitFor(() => expect(rowsOf("sensitivePaths")).toHaveLength(1));
+    await waitFor(() => expect(rowsOf("inbox.blindPickRuntime")).toHaveLength(1));
+    await screen.findByText("https://mac.example.ts.net", { selector: "a", ignore: false });
+  }
+}
+
+const save = async (label: string, value: string, scope: string) => {
+  const input = screen.getByLabelText(label);
+  fireEvent.change(input, { target: { value } });
+  await click(button(input.closest(scope) as HTMLElement, "Save"));
+};
+const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, route: "/api/admin/config", body: { key, value } });
+const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
+
+const removeDevice = () => click(button(card("Remote access"), "Remove"));
+/** Beside its command: on the localhost page the Full portal row has a Turn off of its own. */
+const turnOff = () => click(button(within(card("Remote access")).getByText("klyro remote off").parentElement as HTMLElement, "Turn off"));
+
+/** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */
+const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
+  { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7", "[data-setting]"), ...config("github.checksApp.id", "7") },
+  { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => click(screen.getByLabelText(settingLabel("janitor.docker"))), ...config("janitor.docker", "false") },
+  { name: "a field of All settings", path: "/settings?section=advanced", change: () => save("inbox.port default", "6800", ".row"), ...config("inbox.port", "6800") },
+  { name: "a setting fix in Health", path: "/system?tab=health", change: () => click(screen.getByRole("button", { name: "Keep the bypass" })), ...config("github.acceptedBypass", '["o/r"]') },
+  {
+    name: "a role's prompt",
+    path: "/settings?section=roles",
+    change: async () => {
+      const additions = screen.getByLabelText("manager additions");
+      fireEvent.change(additions, { target: { value: "Be brief." } });
+      await click(button(additions.closest(".k-card") as HTMLElement, "Save additions"));
+    },
+    action: { kind: "prompt", role: "manager", text: "Be brief." },
+    route: "/api/roles/prompt",
+    body: { role: "manager", text: "Be brief." },
+  },
+  {
+    name: "uninstalling the jobs",
+    path: "/system?tab=health",
+    change: () => click(screen.getByRole("button", { name: "Uninstall the scheduled jobs" })),
+    action: { kind: "admin", action: { id: "uninstall" } },
+    route: "/api/health/run",
+    body: { action: "uninstall" },
+  },
+  { name: "turning remote access off", path: "/settings?section=access", change: turnOff, ...admin({ id: "remote-off" }) },
+  { name: "removing a device's passkey", path: "/settings?section=access", change: removeDevice, ...admin({ id: "remote-key-remove", key: "phonekey123456" }) },
+];
+
+describe("a change signed with this device's passkey", () => {
+  it.each(CHANGES)("signs exactly $name, then sends it", async ({ path, change, action, route, body }) => {
+    await open(path);
+    await change();
+    // Every body the page sent: so neither /api/admin/sign nor /api/roles/prompt/challenge was called.
+    expect(sent()).toEqual([
+      { path: "/api/sign/challenge", body: { action } },
+      { path: route, body: { ...body, assertion: ASSERTION } },
+    ]);
+  });
+
+  it.each(CHANGES)("shows the refusal of a challenge for $name, and sends no change", async ({ path, change }) => {
+    routes["POST /api/sign/challenge"] = fail(403, REFUSAL);
+    await open(path);
+    await change();
+    expect(document.body.textContent).toContain(REFUSAL);
+    expect(sent().map((c) => c.path)).toEqual(["/api/sign/challenge"]);
+  });
+
+  it.each(CHANGES.filter((c) => c.route !== "/api/admin/config" || c.name === "a field of All settings"))("sends $name unsigned while the Mac has no passkey", async ({ path, change, route, body }) => {
+    serve(false);
+    await open(path);
+    await change();
+    expect(sent()).toEqual([{ path: route, body }]);
+    expect(passkey.get).not.toHaveBeenCalled();
+  });
+
+  it("names Klyro's Mac, and no step of the localhost page, for a signed key while the Mac has no passkey", async () => {
+    serve(false);
+    await open("/settings?section=safety");
+    await save(settingLabel("github.checksApp.id"), "7", "[data-setting]");
+    const said = rowOf("github.checksApp.id").querySelector('p.status[role="status"]')?.textContent ?? "";
+    expect(said).toContain("register one on Klyro's Mac");
+    expect(said).not.toContain("terminal");
+    expect(sent()).toEqual([]);
+  });
+});
+
+/** A config answer with every key of the catalogue, which a test keeps equal to the schema's. */
+function everyKey(registered: boolean): ConfigView {
+  const view = configView({ "sessions.sandbox.enabled": "false", "sessions.network.allow": '["a.example","b.example"]' }, registered);
+  const known = new Set(view.fields.map((f) => f.key));
+  const rest = Object.keys(SETTINGS_HELP)
+    .filter((key) => !known.has(key) && !key.startsWith("track."))
+    .map((key): ConfigField => ({ key, group: key.split(".")[0] ?? key, type: "string", nullable: false, value: `"value of ${key}"`, default: '"x"', set: true, signed: false }));
+  return { ...view, fields: [...view.fields, ...rest] };
+}
+
+describe("what stays on the Mac", () => {
+  it.each([true, false])("shows its value and the sentence in place of its control, for exactly the server's keys (a passkey on the Mac: %s)", async (registered) => {
+    const view = everyKey(registered);
+    serve(registered, view);
+    await open("/settings?section=safety");
+
+    const areas = AREAS.filter((area) => ["safety", "housekeeping", "feedback", "roles"].includes(area.id));
+    const rows = areas.flatMap((area) => [...area.keys].flatMap((key) => rowsOf(key).map((row) => ({ key, row }))));
+    // A row that is not there would otherwise be passed over below.
+    expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
+    expect(rows.filter(({ key }) => configStaysOnMac(key)).map(({ key }) => key)).toEqual([
+      "sessions.manager.runtime",
+      "sessions.worker.runtime",
+      "sessions.triage.runtime",
+      "inbox.blindPickRuntime",
+      "sessions.sandbox.enabled",
+      "sessions.sandbox.whenUnavailable",
+      "sessions.sandbox.writable",
+      "sessions.network.allow",
+      "runtimes.claude-code.plugin",
+      "runtimes.claude-code.permissionMode",
+      "runtimes.claude-code.command",
+    ]);
+    for (const { key, row } of rows) {
+      const onMac = configStaysOnMac(key);
+      expect(row.textContent?.includes(SENTENCE), key).toBe(onMac);
+      if (!onMac) expect(controls(row), key).toBeGreaterThan(0);
+      else {
+        expect(controls(row), key).toBe(0);
+        expect(row.querySelector("code"), key).toBeNull();
+        expect(within(row).getByText(settingLabel(key)), key).toBeTruthy();
+        expect(within(row).getByRole("link", { name: `Link to ${settingLabel(key)}`, hidden: true }), key).toBeTruthy();
+        expect(row.textContent, key).toContain(SETTINGS_HELP[key]?.what);
+        expect(row.textContent, key).toContain(`Default: ${SETTINGS_HELP[key]?.default}`);
+      }
+    }
+    const value = (key: string) => rowOf(key).querySelector(".setting-value");
+    expect(value("sessions.sandbox.enabled")?.textContent).toBe("Off");
+    expect(within(rowOf("sessions.sandbox.enabled")).getByText("changed")).toBeTruthy();
+    expect(value("runtimes.claude-code.plugin")?.textContent).toBe("On");
+    expect(within(rowOf("runtimes.claude-code.plugin")).queryByText("changed")).toBeNull();
+    expect(value("sessions.sandbox.whenUnavailable")?.textContent).toBe("refuse");
+    expect(value("sessions.sandbox.writable")?.textContent).toBe("None");
+    expect([...(value("sessions.network.allow")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["a.example", "b.example"]);
+    expect(value("runtimes.claude-code.permissionMode")?.textContent).toBe("Not set");
+    expect(value("sessions.worker.runtime")?.textContent).toBe("Default (claude-code)");
+    expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
+
+    const all = card("All settings");
+    const fields = view.fields.filter((f) => !inConfigSection(f.key));
+    const shown = [...all.querySelectorAll<HTMLElement>("details .row")];
+    expect(shown).toHaveLength(fields.length);
+    const kept: string[] = [];
+    for (const f of fields) {
+      const row = shown.find((r) => r.firstElementChild?.firstChild?.textContent === f.key);
+      if (row === undefined) throw new Error(`no field for ${f.key}`);
+      const onMac = configStaysOnMac(f.key);
+      if (onMac) kept.push(f.key);
+      expect(row.textContent?.includes(SENTENCE), f.key).toBe(onMac);
+      expect(controls(row) === 0, f.key).toBe(onMac);
+      if (onMac) expect(row.querySelector("code")?.textContent, f.key).toBe(f.value);
+    }
+    for (const key of ["defaultRuntime", "runtimes", "inbox.blindPickRuntime", "sessions.worker.runtime", "remote.full", "identity.signIn"]) expect(kept).toContain(key);
+  });
+
+  it("keeps every control on the localhost page", async () => {
+    serve(true, everyKey(true));
+    routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
+    await open("/settings?section=safety", false);
+    expect(document.body.textContent).not.toContain(SENTENCE);
+    expect(controls(rowOf("sessions.sandbox.enabled"))).toBeGreaterThan(0);
+  });
+
+  it.each([true, false])("leaves Access only what closes a way in (a passkey on the Mac: %s)", async (registered) => {
+    serve(registered);
+    await open("/settings?section=access");
+    const remote = card("Remote access");
+    expect(within(remote).getAllByRole("button").map((b) => b.textContent)).toEqual(["Turn off", "Remove"]);
+    expect(remote.querySelector("input")).toBeNull();
+    // Set up with its port, Generate a code, and the Full portal switch.
+    expect(within(remote).getAllByText(SENTENCE)).toHaveLength(3);
+    for (const command of ["remote setup", "remote enroll", "config set"]) expect(remote.textContent).not.toContain(command);
+    expect(remote.textContent).toContain("a one-time code from Access on Klyro's Mac");
+
+    const mac = card("Passkey");
+    expect(controls(mac)).toBe(0);
+    expect(within(mac).getByText(SENTENCE)).toBeTruthy();
+    expect(mac.textContent).toContain(registered ? `Klyro's Mac has a passkey, since ${new Date("2026-12-14T10:00:00Z").toLocaleString()}.` : "Klyro's Mac has no passkey.");
+    expect(mac.textContent).not.toContain("klyro passkey remove");
+  });
+
+  it("keeps the reason of a Health fix, without its button and command", async () => {
+    await open("/system?tab=health");
+    const fix = screen.getByText("Workers run unconfined.").closest(".pending") as HTMLElement;
+    expect(within(fix).getByText(SENTENCE)).toBeTruthy();
+    expect(controls(fix)).toBe(0);
+    expect(fix.querySelector("code")).toBeNull();
+    expect(screen.getByRole("button", { name: "Keep the bypass" })).toBeTruthy();
+    expect(screen.getAllByText(SENTENCE)).toHaveLength(1);
+  });
+
+  it("shows markup in a value as text", async () => {
+    const xss = "<img src=x onerror=alert(1)>";
+    serve(true, configView({ "sessions.sandbox.writable": JSON.stringify([xss]) }));
+    await open("/settings?section=safety");
+    expect(within(rowOf("sessions.sandbox.writable")).getByText(xss).tagName).toBe("LI");
+    expect(document.querySelector("img[src='x']")).toBeNull();
+  });
+
+  it.each([true, false])("says that a value with no default is changed only when the config file sets it (%s)", async (set) => {
+    const view = configView();
+    serve(true, { ...view, fields: view.fields.map((f) => {
+      if (f.key !== "sessions.sandbox.writable") return f;
+      const { default: _, ...rest } = f;
+      return { ...rest, set };
+    }) });
+    await open("/settings?section=safety");
+    expect(within(rowOf("sessions.sandbox.writable")).queryByText("changed") !== null).toBe(set);
+  });
+
+  it.each(["not JSON", '{"a":1}', "[1]"])("shows a list value that is %s as it came, and keeps the section", async (value) => {
+    serve(true, configView({ "sessions.sandbox.writable": value }));
+    await open("/settings?section=safety");
+    expect(rowOf("sessions.sandbox.writable").querySelector(".setting-value")?.textContent).toBe(value);
+    expect(rowOf("sensitivePaths")).toBeTruthy();
+  });
+
+  it.each([
+    ["sessions.sandbox.enabled", "Safety"],
+    ["sessions.worker.runtime", "Sessions & roles"],
+  ])("opens the section of %s and focuses its row", async (key, section) => {
+    await open(`/settings?setting=${key}`);
+    expect(document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent).toBe(section);
+    await waitFor(() => expect(document.activeElement).toBe(rowOf(key)));
+    expect(sent()).toEqual([]);
+  });
+
+  it("finds the guard by search, and focuses its row", async () => {
+    await open("/settings");
+    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "guard" } });
+    await click(within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Klyro plugin" }));
+    expect(document.activeElement).toBe(rowOf("runtimes.claude-code.plugin"));
+  });
+});
+
+describe("the passkey notice", () => {
+  const notice = (name: string) => card(name).querySelector("p.notice")?.textContent;
+  const labels = (keys: readonly string[]) => keys.map((key) => settingLabel(key));
+
+  it("names the signed rows this page can change, and Klyro's Mac", async () => {
+    serve(false);
+    await open("/settings?section=safety");
+    const named = (name: string) => notice(name)?.split(": ")[1]?.split(". ")[0]?.split(", ");
+    expect(named("Safety")).toEqual(
+      labels(["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
+    );
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "Auto update"]);
+    expect(named("Feedback")).toEqual(labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"]));
+    for (const name of ["Safety", "Housekeeping", "Feedback"]) {
+      expect(notice(name)).toContain("Register one on Klyro's Mac first.");
+      expect(notice(name)).not.toContain("terminal");
+    }
+  });
+
+  it("is not there when no row it could name is left, or once the Mac has a passkey", async () => {
+    const view = configView({}, false);
+    serve(false, { ...view, fields: view.fields.map((f) => ({ ...f, signed: f.signed && configStaysOnMac(f.key) })) });
+    await open("/settings?section=safety");
+    expect(notice("Safety")).toBeUndefined();
+    cleanup();
+    serve(true);
+    await open("/settings?section=safety");
+    for (const name of ["Safety", "Housekeeping", "Feedback"]) expect(notice(name)).toBeUndefined();
+  });
+});
+
+describe("turning remote access off", () => {
+  /** Makes one route answer with `respond`, or fail as a lost network does. */
+  function answerWith(route: string, respond?: () => Response) {
+    const others = fetch;
+    vi.stubGlobal("fetch", async (path: string, init?: RequestInit) => {
+      if (path !== route) return others(path, init);
+      if (respond === undefined) throw new TypeError("Load failed");
+      return respond();
+    });
+  }
+  const ACTION = "/api/admin/action";
+
+  it("asks more on the Tailscale page, and sends nothing when declined", async () => {
+    confirm.mockReturnValue(false);
+    await open("/settings?section=access");
+    await turnOff();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(`${OFF_QUESTION} This device stops reaching Klyro too, and only Klyro's Mac can turn remote access on again.`);
+    expect(sent()).toEqual([]);
+  });
+
+  it("asks the same question as before on the localhost page", async () => {
+    confirm.mockReturnValue(false);
+    routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
+    await open("/settings?section=access", false);
+    await turnOff();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(OFF_QUESTION);
+  });
+
+  it.each([
+    ["the network fails", undefined, "Load failed"],
+    ["a 502 comes without JSON", () => new Response("<h1>Bad gateway</h1>", { status: 502 }), "request failed (502)"],
+    ["a 200 is not JSON", () => new Response("<h1>Tailscale</h1>", { status: 200 }), "the answer was not Klyro's"],
+    ["a 200 is not the answer", () => new Response("{}", { status: 200 }), "the answer was not Klyro's"],
+  ] as ReadonlyArray<[string, (() => Response) | undefined, string]>)("says it is probably off, and why, when %s", async (_, respond, why) => {
+    answerWith(ACTION, respond);
+    await open("/settings?section=access");
+    await turnOff();
+    expect(screen.getByText(PROBABLY_OFF).textContent).toContain(`(${why})`);
+    expect(screen.queryByText(/Not done/)).toBeNull();
+  });
+
+  it.each([
+    ["the challenge's network fails", () => answerWith("/api/sign/challenge"), "Load failed"],
+    ["the passkey prompt is cancelled", () => passkey.get.mockRejectedValue(dismissed()), dismissed().message],
+    ["Klyro refuses", () => answerWith(ACTION, () => new Response(JSON.stringify({ error: REFUSAL }), { status: 403 })), REFUSAL],
+  ] as ReadonlyArray<[string, () => unknown, string]>)("says it was not done when %s", async (_, arrange, text) => {
+    arrange();
+    await open("/settings?section=access");
+    await turnOff();
+    expect(screen.getByText(`Not done: ${text}`)).toBeTruthy();
+    expect(screen.queryByText(PROBABLY_OFF)).toBeNull();
+  });
+
+  it("never says so of removing a device, or on the localhost page", async () => {
+    answerWith(ACTION);
+    await open("/settings?section=access");
+    await removeDevice();
+    expect(screen.getByText("Not done: Load failed")).toBeTruthy();
+    cleanup();
+    routes["GET /api/identity"] = { signIn: false, passkey: false, signedIn: false, recovery: "" };
+    routes["GET /api/admin/remote"] = remoteView(false);
+    await open("/settings?section=access", false);
+    await turnOff();
+    expect(screen.getByText("Not done: Load failed")).toBeTruthy();
+    expect(screen.queryByText(PROBABLY_OFF)).toBeNull();
+  });
+
+  it("leaves api() as it was for its other callers", async () => {
+    answerWith("/api/x", () => new Response("not JSON", { status: 200 }));
+    await expect(api("/api/x")).resolves.toEqual({});
+    answerWith("/api/x", () => new Response("not JSON", { status: 502 }));
+    const error = await api("/api/x").catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(ApiError);
+    expect(error).toMatchObject({ message: "request failed (502)", status: 502 });
+  });
+});

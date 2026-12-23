@@ -152,7 +152,6 @@ describe("over Tailscale with a passkey for the Tailscale page", () => {
 
 describe("over Tailscale with remote.full", () => {
   const FULL_NAV = ["Inbox", "Board", "Sessions", "Shipped", "Memory", "System", "Settings", "More"];
-  const NOT_SERVED = "not served over Tailscale; use the localhost page on Klyro's machine";
   const navLinks = () => within(screen.getByRole("navigation", { name: "Views" })).getAllByRole("link").map((a) => a.querySelector("span")?.textContent);
   const health: HealthView = { at: new Date().toISOString(), passkey: false, checks: [{ name: "config", status: "ok", detail: "valid" }], fixes: [] };
   const sessions = { sessions: [{ name: "klyro-worker-x", role: "worker", ref: "o/r#2", state: "running", startedAt: "2026-12-10T10:00:00Z", attach: "a" }] };
@@ -352,11 +351,11 @@ describe("over Tailscale with remote.full", () => {
   });
 
   describe("with a local passkey registered", () => {
+    const REFUSED = "this page has no passkey of yours; enroll one first";
     const base = () => {
       routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
       routes["GET /api/settings"] = settingsView;
-      routes["POST /api/admin/sign"] = fail(403, NOT_SERVED);
-      routes["POST /api/roles/prompt/challenge"] = fail(403, NOT_SERVED);
+      routes["POST /api/sign/challenge"] = fail(403, REFUSED);
     };
 
     it("shows the refusal when All settings saves a key, and sends nothing", async () => {
@@ -373,7 +372,7 @@ describe("over Tailscale with remote.full", () => {
       fireEvent.change(input, { target: { value: "6800" } });
       const row = (input as HTMLElement).closest(".row") as HTMLElement;
       await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
-      expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
+      expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
     });
 
@@ -387,7 +386,7 @@ describe("over Tailscale with remote.full", () => {
       // The checks are in, so the page knows a passkey is registered.
       expect(await screen.findByText("valid")).toBeTruthy();
       await act(async () => fireEvent.click(screen.getByRole("button", { name: "Uninstall the scheduled jobs" })));
-      expect(await screen.findByText(NOT_SERVED)).toBeTruthy();
+      expect(await screen.findByText(REFUSED)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/health/run")).toBe(false);
     });
 
@@ -401,7 +400,7 @@ describe("over Tailscale with remote.full", () => {
       fireEvent.change(additions, { target: { value: "Be brief." } });
       const card = (additions as HTMLElement).closest(".k-card") as HTMLElement;
       await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
-      expect(await screen.findByText(`Not changed: ${NOT_SERVED}`)).toBeTruthy();
+      expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
     });
   });
@@ -2173,7 +2172,7 @@ describe("Settings admin", () => {
     it("shows the state with no button on the Tailscale page", async () => {
       const { row } = await open({ ...remote, full: true }, { remote: true });
       expect(row.getByText("On")).toBeTruthy();
-      expect(row.getByText("Change it on the localhost page on Klyro's machine.")).toBeTruthy();
+      expect(row.getByText("Change this on Klyro's Mac.")).toBeTruthy();
       expect(row.queryByRole("button")).toBeNull();
       expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
     });

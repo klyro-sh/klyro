@@ -43,7 +43,7 @@ describe("Claude Code's delivery", () => {
     const agents = await readAgents(FIXTURE);
     const overrides = await agentOverrides(config, configDir, agents);
     const stateDir = join(root, "state");
-    const input = { pluginDir: FIXTURE, stateDir, bin: "/opt/klyro/dist/bin.js", agents, overrides };
+    const input = { pluginDir: FIXTURE, stateDir, bin: "/opt/klyro/dist/bin.js", agents, overrides, leaveOut: [] };
     const { pluginDir: dir } = await CLAUDE_CODE_DELIVERY.prepare(async () => input, { inUse: [], now: 0 });
     if (dir === null) throw new Error("no plugin folder");
     expect(await CLAUDE_CODE_DELIVERY.plan(async () => input)).toEqual({ pluginDir: dir, generated: true });
@@ -61,12 +61,32 @@ describe("Claude Code's delivery", () => {
     });
   });
 
+  it("leaves an agent's file out of a copy of its own, and keeps every other file and guard hook", async () => {
+    const stateDir = await tempDir();
+    const agents = await readAgents(PLUGIN);
+    const input = { pluginDir: PLUGIN, stateDir, bin: "/opt/klyro/dist/bin.js", agents, overrides: new Map([["klyro-code-reviewer", { model: "sonnet" }]]), leaveOut: [] as string[] };
+    const build = async (leaveOut: string[], overrides: typeof input.overrides = input.overrides) => {
+      const { pluginDir: dir } = await CLAUDE_CODE_DELIVERY.prepare(async () => ({ ...input, overrides, leaveOut }), { inUse: [], now: 0 });
+      if (dir === null) throw new Error("no plugin folder");
+      return { dir, files: await listFiles(dir), hooks: await readFile(join(dir, "hooks", "hooks.json"), "utf8") };
+    };
+    const whole = await build([]);
+    const without = await build(["klyro-code-reviewer"]);
+    expect(without.dir).not.toBe(whole.dir);
+    expect(without.files).toEqual(whole.files.filter((file) => file !== join("agents", "klyro-code-reviewer.md")));
+    expect(without.hooks).toBe(whole.hooks);
+    // Leaving an agent out needs a copy also when nothing else is changed.
+    const alone = await build(["klyro-code-reviewer"], new Map());
+    expect(alone.dir.startsWith(rolePluginRoot(stateDir))).toBe(true);
+    expect(alone.hooks).toBe(whole.hooks);
+  });
+
   it("is the claude-code runtime's delivery, with its appendix; with plugin off it loads none", async () => {
     const runtime = resolveRuntime(parseConfig({}), "claude-code");
     expect(runtime.delivery).toBe(CLAUDE_CODE_DELIVERY);
     expect(runtime.delivery.rulesAppendix).toBe("claude-code.md");
     const off = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", plugin: false } } }), "claude-code");
-    const input = { pluginDir: PLUGIN, stateDir: await tempDir(), bin: "/b", agents: [], overrides: new Map() };
+    const input = { pluginDir: PLUGIN, stateDir: await tempDir(), bin: "/b", agents: [], overrides: new Map(), leaveOut: [] };
     // A plugin-off delivery never asks for its input, so no helper agent or additions file is read.
     const never = async (): Promise<typeof input> => {
       throw new Error("a plugin-off delivery read its input");

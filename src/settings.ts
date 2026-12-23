@@ -8,11 +8,12 @@ import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import { configRuntimeOf, helperAgentModels, sessionRoleRuntime } from "./runtimes/catalog.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
+import { actionCommand } from "./web/shared-actions.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
-  readonly registry: Pick<TrackRegistry, "setSwitch">;
+  readonly registry: Pick<TrackRegistry, "setSwitch" | "setName">;
   /** One JSON line per change: when, from where, and the command. */
   readonly logFile: string;
   readonly clock: Clock;
@@ -55,6 +56,15 @@ export class SettingsService {
     return { switches, command };
   }
 
+  /** Sets a track's short name; "" goes back to the derived one. The name and the command are as stored, not as typed. */
+  async setTrackName(track: string, name: string, by: ChangeSource): Promise<{ name: string | undefined; command: string }> {
+    const ref = parseTicketRef(track);
+    const stored = await this.deps.registry.setName(ref, name);
+    const command = actionCommand({ kind: "track-name", issue: formatTicketRef(ref), name: stored ?? "" });
+    await this.log(by, command);
+    return { name: stored, command };
+  }
+
   /**
    * Sets one of a role's settings: `sessions.<role>.<key>` for a session,
    * `sessions.agents.<role>` (model only) for a helper agent. "default"
@@ -78,7 +88,7 @@ export class SettingsService {
         changed = setConfigValue(raw, `sessions.${role}.${key}`, unset ? "null" : value);
       } else {
         if (key !== "model") throw new RoleError("a helper agent's effort is not a setting; only its model is");
-        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) });
+        const models = helperAgentModels({ ...config, runtimeOf: configRuntimeOf(config) }, role);
         if (!unset && !models.includes(value)) throw new RoleError(`a helper agent's model is one of ${models.join(", ")} or default`);
         changed = structuredClone(raw);
         const sessions = (isRecord(changed.sessions) ? changed.sessions : (changed.sessions = {})) as RawConfig;

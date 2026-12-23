@@ -1068,6 +1068,7 @@ describe("guardBash", () => {
     ["klyro track set o/r#1 holdNewDependencies false", "worker"],
     ["klyro track set o/r#1 autoMerge true", "worker"],
     ["klyro track set o/r#1 autoMerge true", "manager"],
+    ["klyro track name o/r#1 x", "worker"],
     ["klyro away on", "worker"],
     ["klyro remote enable", "worker"],
     ["klyro install", "worker"],
@@ -1118,6 +1119,7 @@ describe("guardBash", () => {
     ["gh pr ready 12", "worker"],
     ["klyro brief write o/r#2 --file b.md --ready", "manager"],
     ["klyro ticket status o/r#2 ready", "manager"],
+    ["klyro track name o/r#1 x", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["klyro finding add 'KLYRO_SESSION=x klyro ticket close is refused'", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md && printenv KLYRO_REF", "manager"],
@@ -1311,9 +1313,18 @@ describe("guardBash", () => {
       expect(guardBash(`${open}; id`, "worker")).toBe(REASON);
     });
 
-    it("names the four commands among what a worker may run", () => {
+    it("holds klyro change edit and klyro change ready to the same rule", () => {
+      const edit = "klyro change edit --title 'feat(x): it'\\''s done' --body-file pr-body.md";
+      for (const command of [edit, "klyro change ready"]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+        expect(guardBash(`${command}; id`, "worker"), command).toBe(REASON);
+      }
+      expect(guardBash('klyro change edit --title "$(id)" --body-file pr-body.md', "worker")).toBe(REASON);
+    });
+
+    it("names the six commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 

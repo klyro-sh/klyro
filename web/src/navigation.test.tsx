@@ -149,6 +149,7 @@ describe("the counts", () => {
     ["zero", () => {}],
     ["a 500", () => void Object.assign(routes, { "GET /api/decisions": fail(500, "x"), "GET /api/sessions": fail(500, "x"), "GET /api/health": fail(500, "x") })],
     ["a sessions answer with an error", () => void Object.assign(routes, { "GET /api/sessions": { ...THREE_RUNNING, error: "tmux" } })],
+    ["a success that is not Klyro's", () => void Object.assign(routes, { "GET /api/decisions": {}, "GET /api/sessions": {}, "GET /api/health": {} })],
     ["no answer yet", () => void Object.assign(routes, Object.fromEntries(["decisions", "sessions", "health"].map((r) => [`GET /api/${r}`, () => new Promise(() => {})])))],
   ])("shows the labels only for %s", async (_name, prepare) => {
     prepare();

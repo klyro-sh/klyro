@@ -12,5 +12,5 @@ export { rolePluginRoot } from "../src/runtimes/claude-code/plugin.js";
 export async function buildRolePlugin(input: { pluginDir: string; stateDir: string; configDir: string; config: KlyroConfig; bin: string; inUse?: readonly string[]; now?: number }): Promise<string> {
   const agents = await readAgents(input.pluginDir);
   const overrides = await agentOverrides(input.config, input.configDir, agents);
-  return buildCopy({ pluginDir: input.pluginDir, stateDir: input.stateDir, bin: input.bin, agents, overrides, ...(input.inUse !== undefined ? { inUse: input.inUse } : {}), ...(input.now !== undefined ? { now: input.now } : {}) });
+  return buildCopy({ pluginDir: input.pluginDir, stateDir: input.stateDir, bin: input.bin, agents, overrides, leaveOut: [], ...(input.inUse !== undefined ? { inUse: input.inUse } : {}), ...(input.now !== undefined ? { now: input.now } : {}) });
 }

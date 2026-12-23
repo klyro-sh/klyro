@@ -1,5 +1,7 @@
-import type { BranchProtection, ChangeChecks, ChangeRead, CiRun, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeEdit, ChangeRead, CiRun, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
+import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
@@ -7,11 +9,15 @@ import { latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runJobs } from ".
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
+  editPull,
   fetchFindingThreads,
+  fetchAssociatedChanges,
+  fetchAssociatedPulls,
   fetchLinkedChanges,
   fetchLinkedPulls,
   fetchPullFiles,
   listOpenPullsFrom,
+  markPullReady,
   openDraftPull,
   postPullComment,
   readChangeChecks,
@@ -20,10 +26,12 @@ import {
   setCommitStatus,
   setPullBody,
   squashMerge,
+  type TicketLinks,
 } from "./pulls.js";
 import { resolveToken, type TokenSource } from "./token.js";
 
 export type { GitHubClient, TokenAccess, ViewerInfo } from "./client.js";
+export type { PullLink, TicketLinks } from "./pulls.js";
 export type { TokenSource } from "./token.js";
 
 /** How the client reaches GitHub; tests pass a fake fetch. */
@@ -53,18 +61,34 @@ export async function obtainCredentials(env: Env, run: Runner, connection: GitHu
 export class GitHubCodeHost implements CodeHost {
   readonly provider = "github" as const;
 
-  constructor(private readonly client: GitHubClient) {}
+  constructor(private readonly client: GitHubClient, private readonly links?: TicketLinks) {}
+
+  /** The owner's login for tickets GitHub does not hold, read once: only the owner's changes are followed there. */
+  private readonly login = retryingOnce(() => this.owner());
 
   async owner(): Promise<string> {
     return (await fetchViewer(this.client)).login;
   }
 
   changesClosing(ticket: TicketRef, options?: { checksApp?: number | null }): Promise<LinkedPull[]> {
+    if (ticket.provider !== this.provider) return this.ofLinks((owner, links) => fetchAssociatedPulls(this.client, ticket, owner, links, options));
     return fetchLinkedPulls(this.client, ticket, options);
   }
 
   changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>> {
+    if (tickets.some((ticket) => ticket.provider !== this.provider)) {
+      return readByProvider(tickets, (refs, first) =>
+        first.provider !== this.provider
+          ? Promise.allSettled(refs.map((ref) => this.ofLinks((owner, links) => fetchAssociatedChanges(this.client, ref, owner, links))))
+          : fetchLinkedChanges(this.client, refs),
+      );
+    }
     return fetchLinkedChanges(this.client, tickets);
+  }
+
+  private async ofLinks<T>(read: (owner: string, links: TicketLinks) => Promise<T>): Promise<T> {
+    if (this.links === undefined) throw new Error("This GitHub code host was made for GitHub tickets only");
+    return read(await this.login(), this.links);
   }
 
   openChangesFrom(at: TicketRef, branch: string): Promise<OpenChange[]> {
@@ -93,6 +117,14 @@ export class GitHubCodeHost implements CodeHost {
 
   writeChangeBody(change: ChangeRef, body: string): Promise<void> {
     return setPullBody(this.client, change, body);
+  }
+
+  editChange(change: ChangeRef, edit: ChangeEdit): Promise<void> {
+    return editPull(this.client, change, edit);
+  }
+
+  markChangeReady(change: ChangeRef): Promise<void> {
+    return markPullReady(this.client, change);
   }
 
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead> {

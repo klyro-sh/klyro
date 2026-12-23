@@ -4,9 +4,10 @@ import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
-import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "./patterns.js";
-import { PROVIDER_IDS, type ProviderId } from "./refs.js";
-import { catalogProblem, configRuntimeOf, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
+import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
+import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER } from "./patterns.js";
+import { PROVIDER_IDS, TRACKER_IDS, type TrackerId } from "./refs.js";
+import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
 import { LOCAL_PI_SETTINGS, type LocalPiSettings } from "./runtimes/local-pi/index.js";
@@ -33,7 +34,7 @@ export const AGENT_MODELS = CLAUDE_CODE_CATALOG.models;
  */
 const catalogName = () => z.string().regex(/^[A-Za-z0-9._-]+$/, "must be letters, digits, ., _ or - only");
 
-/** A runtime id a role or the blind pick names; parseConfig checks that it resolves. */
+/** A runtime id a role, a helper agent or the blind pick names; parseConfig checks that it resolves. */
 const runtimeIdSetting = () => z.string().min(1).nullable().default(null);
 const modelSetting = () => z.string().min(1).nullable().default(null);
 const effortSetting = () => catalogName().nullable().default(null);
@@ -65,6 +66,11 @@ const workerSettings = z
   })
   .prefault({});
 
+/** One runtime id per read-only helper agent, each a named key, so another helper's name is not a setting. */
+const agentRuntimes = z
+  .strictObject(Object.fromEntries(READ_ONLY_HELPERS.map((name) => [name, runtimeIdSetting()])) as Record<ReadOnlyHelperName, ReturnType<typeof runtimeIdSetting>>)
+  .prefault({});
+
 /** A runtime id, as `runtimes` keys one. */
 export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
 
@@ -85,7 +91,7 @@ const runtimeEntry = z.strictObject({
 });
 
 /** A provider id: only one Klyro has passes, so an unknown id never reaches a provider lookup. */
-const providerId = () => z.enum(PROVIDER_IDS, { error: () => `must be a provider Klyro has: ${PROVIDER_IDS.join(", ")}` });
+const providerId = <const T extends readonly [string, ...string[]]>(ids: T) => z.enum(ids, { error: () => `must be a provider Klyro has: ${ids.join(", ")}` });
 
 export const configSchema = z.strictObject({
   version: z.literal(1).default(1),
@@ -174,6 +180,17 @@ export const configSchema = z.strictObject({
        * Each use is recorded, and workers and triage still ask. It has no track switch.
        */
       breakingChanges: z.enum(["ask", "decide"]).default("ask"),
+      /**
+       * Repositories, `owner/repo` in lower case, whose new worker folders the
+       * clerk trusts without asking (src/pipeline/trust.ts); any entry is
+       * looser. The owner's own answer about a repository
+       * (`klyro repo-trust ask`) wins over it. It has no track switch.
+       */
+      folderTrust: z
+        .array(z.string().refine((repo) => isRepoName(repo) && repo === repo.toLowerCase(), "must be owner/repo in lower case"))
+        .max(100)
+        .refine((repos) => new Set(repos).size === repos.length, "lists a repository twice")
+        .default([]),
     })
     .prefault({}),
   sessions: z
@@ -193,6 +210,12 @@ export const configSchema = z.strictObject({
        * frontmatter's; an agent left out keeps the shipped one (src/roles.ts).
        */
       agents: z.record(z.string().regex(/^klyro-[a-z0-9-]+$/, "must be a Klyro helper agent such as klyro-lookup"), catalogName()).default({}),
+      /**
+       * The runtime id a read-only helper agent runs on; null runs it in the
+       * session that calls it. Bound to another runtime than its session's, it
+       * runs as its own process, `klyro helper` (src/helper.ts).
+       */
+      agentRuntimes,
       sandbox: z
         .strictObject({
           /**
@@ -361,13 +384,14 @@ export const configSchema = z.strictObject({
     .prefault({}),
   providers: z
     .strictObject({
-      /** The tracker every track lives in. */
-      tracker: providerId().default("github"),
+      /** `linear` turns on Linear tracks beside GitHub ones. A track's own ref says which tracker it is in. */
+      tracker: providerId(TRACKER_IDS).default("github"),
+      linear: mappingSchema.nullable().default(null),
       /** The code host of every repo not in `repoCodeHosts`. */
-      codeHost: providerId().default("github"),
+      codeHost: providerId(PROVIDER_IDS).default("github"),
       /** A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts. */
       repoCodeHosts: z
-        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(), {
+        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(PROVIDER_IDS), {
           error: (issue) => (issue.code === "invalid_key" ? "must be owner/repo in lowercase, such as klyro-sh/klyro" : undefined),
         })
         .default({}),
@@ -444,7 +468,7 @@ export const GATE_NAMES = ["autoMerge", "holdNewDependencies", "requireSignature
 export type GateName = (typeof GATE_NAMES)[number];
 
 /** The gates of the `gates` section with no track switch: they hold for every track. */
-export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges"] as const;
+export const GLOBAL_GATE_NAMES = ["acceptResults", "sensitiveExcept", "messagePeople", "breakingChanges", "folderTrust"] as const;
 export type GlobalGateName = (typeof GLOBAL_GATE_NAMES)[number];
 
 /** The `askFirst` items a manager may decide itself, each with the gate that lets it. Every other item always asks. */
@@ -520,6 +544,7 @@ export function parseConfig(raw: unknown, file = "config"): KlyroConfig {
   const result = configSchema.safeParse(raw);
   if (!result.success) throw new ConfigError(file, `\n${z.prettifyError(result.error)}`);
   const config = result.data;
+  if (config.providers.tracker === "linear" && !config.providers.linear) throw new ConfigError(file, `tracker "linear" needs ${MAPPING_FIELDS}`);
   const problem = localPiProblem(config) ?? legacyConflict(config) ?? unknownRuntime(config) ?? catalogProblem({ ...config, runtimeOf: configRuntimeOf(config) });
   if (problem !== undefined) throw new ConfigError(file, problem);
   return config;
@@ -607,6 +632,7 @@ function unknownRuntime(config: KlyroConfig): string | undefined {
     ["sessions.worker.runtime", config.sessions.worker.runtime],
     ["sessions.triage.runtime", config.sessions.triage.runtime],
     ["inbox.blindPickRuntime", config.inbox.blindPickRuntime],
+    ...READ_ONLY_HELPERS.map((name): [string, string | null] => [`sessions.agentRuntimes.${name}`, config.sessions.agentRuntimes[name]]),
   ];
   for (const [key, id] of named) {
     if (id !== null && !ids.includes(id)) return `${key}: unknown runtime ${JSON.stringify(id)}; configured runtimes: ${ids.join(", ")}`;
@@ -680,7 +706,7 @@ function findProtoKey(value: unknown, path: string): string | undefined {
 }
 
 /** The distinct providers the config names, as tracker or code host, sorted. */
-export function providersInUse(config: KlyroConfig): ProviderId[] {
+export function providersInUse(config: KlyroConfig): TrackerId[] {
   const { tracker, codeHost, repoCodeHosts } = config.providers;
   return [...new Set([tracker, codeHost, ...Object.values(repoCodeHosts)])].sort();
 }

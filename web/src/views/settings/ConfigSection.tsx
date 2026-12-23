@@ -1,27 +1,38 @@
 import { useMemo, useState } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
+import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
 import type { SettingGroup } from "./areas";
-import { confirmed, type DraftField, DraftRow, helpOf, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { useStaysOnMac } from "./on-mac";
+import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
 
 /** A section of config rows, with a notice of the rows that need a passkey while none is registered. */
 export function ConfigSection({ id, title, groups, config }: { id: string; title: string; groups: readonly SettingGroup[]; config: ConfigSource }) {
-  const { view } = config;
-  const keys = groups.flatMap((group) => group.keys);
-  // The server says which fields are signed; the page keeps no list of its own.
-  const signed = view?.passkey === false ? keys.filter((key) => view.fields.some((f) => f.key === key && f.signed)) : [];
   return (
     <section aria-labelledby={id}>
       <h2 id={id}>{title}</h2>
-      {signed.length > 0 && (
-        <p className="notice">
-          A change of these needs your passkey: {signed.map((key) => settingLabel(key)).join(", ")}. Register one under Access on the localhost page, or run the command a row shows in a terminal.
-        </p>
-      )}
+      <SignedNotice groups={groups} config={config} />
       <ConfigGroups groups={groups} config={config} />
     </section>
+  );
+}
+
+/** Names the rows whose change needs a passkey while the Mac has none; on the Tailscale page, only rows it can change. */
+export function SignedNotice({ groups, config: { view } }: { groups: readonly SettingGroup[]; config: ConfigSource }) {
+  const { remote } = useActions();
+  const staysOnMac = useStaysOnMac();
+  if (view?.passkey !== false) return null;
+  // The server says which fields are signed; the page keeps no list of its own.
+  const signed = groups.flatMap((group) => group.keys).filter((key) => !staysOnMac(key) && view.fields.some((f) => f.key === key && f.signed));
+  if (signed.length === 0) return null;
+  const names = signed.map((key) => settingLabel(key)).join(", ");
+  return (
+    <p className="notice">
+      A change of these needs {remote ? "a" : "your"} passkey: {names}.{" "}
+      {remote ? "Register one on Klyro's Mac first." : "Register one under Access on the localhost page, or run the command a row shows in a terminal."}
+    </p>
   );
 }
 
@@ -62,6 +73,11 @@ const NO_RESULT: SettingResult = { text: "", error: false };
 
 function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSource["save"] }) {
   const [result, setResult] = useState(NO_RESULT);
+  const staysOnMac = useStaysOnMac();
+  if (staysOnMac(field.key)) {
+    const changed = field.default === undefined ? field.set : asText(field.value) !== asText(field.default);
+    return <MacSettingRow setting={field.key} value={valueText(field)} changed={changed} />;
+  }
   const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
   return (
     <Row
@@ -78,10 +94,30 @@ function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSourc
   );
 }
 
-/** A value given as JSON, as `klyro config set` takes it: a text without its quotes, the rest as JSON. */
+/** The value a JSON text holds; undefined when it is not JSON, so that one bad value cannot take the section down. */
+function parsed(json: string): unknown {
+  try {
+    return JSON.parse(json);
+  } catch {
+    return undefined;
+  }
+}
+
+/** A value given as JSON, as `klyro config set` takes it: a text without its quotes, the rest as it is. */
 function asText(json: string): string {
-  const value: unknown = JSON.parse(json);
+  const value = parsed(json);
   return typeof value === "string" ? value : json;
+}
+
+/** A value as its control reads it, for a row with no control. */
+function valueText({ type, value }: ConfigField): string | readonly string[] {
+  if (type === "boolean") return value === "true" ? "On" : "Off";
+  if (type === "list") {
+    const items = parsed(value);
+    if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) return asText(value);
+    return items.length > 0 ? items : "None";
+  }
+  return value === "null" ? "Not set" : asText(value);
 }
 
 /** A switch that applies on click: it shows the saved value until the server has accepted another. */

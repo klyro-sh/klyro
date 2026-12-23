@@ -4,10 +4,12 @@ import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
+import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
 import { EnrollmentStore, RemoteKeyStore } from "./decisions/remote-keys.js";
+import { retryingOnce } from "./once.js";
 import { IdentityStore } from "./identity/store.js";
 import type { ProveQueue } from "./quality/prove-queue.js";
 import { ServeRecordStore } from "./remote/serve.js";
@@ -19,6 +21,7 @@ import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
 import { fetchReviewDetail } from "./github/review-panel.js";
+import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
@@ -48,7 +51,7 @@ import { promptsDir, rolesView } from "./roles.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
-import { WebViews } from "./web/views.js";
+import { TRACK_TTL_MS, WebViews } from "./web/views.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
@@ -137,7 +140,7 @@ export function findingPromoteDeps(deps: ContextDeps, by: string): PromoteDeps {
     registry: trackRegistry(deps.paths),
     stateDir: deps.paths.stateDir,
     clock: deps.clock ?? systemClock,
-    trackers: async () => createTrackers(await signIn(deps)),
+    trackers: async () => createTrackers(await signIn(deps), linearSetup(deps.paths, await readProviders(deps))),
     role: deps.env.KLYRO_ROLE,
     by,
   };
@@ -150,16 +153,16 @@ export function overlapStore(deps: Pick<ContextDeps, "paths" | "clock">): Overla
 
 /** The overlap check, signed in to GitHub for reads, and the track service it reads through. */
 export async function createOverlapChecker(deps: ContextDeps): Promise<{ checker: OverlapChecker; tracks: TrackService }> {
-  await loadConfig(deps.paths.configFile);
+  const linear = linearSetup(deps.paths, (await loadConfig(deps.paths.configFile)).config.providers);
   const client = await signIn(deps);
-  const tracks = trackServiceFor(deps, client);
-  return { checker: overlapCheckerFor(deps, client, tracks), tracks };
+  const tracks = trackServiceFor(deps, client, linear);
+  return { checker: overlapCheckerFor(deps, client, tracks, linear), tracks };
 }
 
 /** The overlap check over one signed-in client and track service; `klyro overlaps` and the runner share it. */
-function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: TrackService): OverlapChecker {
+function overlapCheckerFor(deps: ContextDeps, client: GitHubClient, tracks: TrackService, linear: LinearSetup): OverlapChecker {
   let login: string | undefined;
-  const hosts = createCodeHosts(client);
+  const hosts = createCodeHosts(client, linear);
   return new OverlapChecker({
     tracks,
     registry: trackRegistry(deps.paths),
@@ -246,33 +249,23 @@ export function feedWatch(deps: ContextDeps): Array<{ readonly what: FeedChange;
 
 /** What the web app's Now, Shipped and Settings views read. GitHub is signed in to on first use. */
 export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
-  let tracks: Promise<TrackService> | undefined;
-  let sessions: Promise<SessionService> | undefined;
-  let github: Promise<GitHubClient> | undefined;
+  // A failed sign-in is tried again on the next view.
+  const client = retryingOnce(() => signIn(deps));
+  const clock = deps.clock ?? systemClock;
+  const cache = createReadCache(deps.paths.cacheDir, clock);
+  const shipped = new ShippedReader({ client, cache, clock, issueTtlMs: TRACK_TTL_MS });
   return new WebViews({
     registry: trackRegistry(deps.paths),
-    tracks: () => {
-      tracks ??= signIn(deps).then((client) => trackServiceFor(deps, client));
-      // A failed sign-in is tried again on the next view.
-      return tracks.catch((error: unknown) => {
-        tracks = undefined;
-        throw error;
-      });
-    },
-    sessions: () => {
-      sessions ??= createSessionService(deps);
-      return sessions.catch((error: unknown) => {
-        sessions = undefined;
-        throw error;
-      });
-    },
+    cache,
+    tracks: keptTrackService(deps, client),
+    sessions: retryingOnce(() => createSessionService(deps)),
     store: inbox.store,
     settled: async (decision) => (await inbox.viewOf(decision)).settled,
     events: eventBus(deps),
     doctor: () => runDoctor({ env: deps.env, paths: deps.paths, run: deps.run, platform: process.platform, nodeVersion: process.version }),
     config: async () => (await loadConfig(deps.paths.configFile)).config,
     settings: settingsService(deps),
-    clock: deps.clock ?? systemClock,
+    clock,
     escalations: async () => escalationsOf(await clerkStateStore(deps).read()),
     tickets: async () => (await clerkStateStore(deps).read()).tickets,
     stalls: async () => healthStalls((await clerkStateStore(deps).read()).watchdog),
@@ -287,49 +280,28 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
-    reviewDetail: async (pr) => {
-      github ??= signIn(deps);
-      // A failed sign-in is tried again on the next view.
-      const client = await github.catch((error: unknown) => {
-        github = undefined;
-        throw error;
-      });
-      return fetchReviewDetail(client, pr);
-    },
+    reviewDetail: async (pr) => fetchReviewDetail(await client(), pr),
+    shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
 }
 
 /**
  * What `klyro mcp`'s tools read. The track service and the inbox are each built
- * on first use and kept; a failure is dropped, so the next call tries again.
+ * on first use and kept, the service until the Linear settings change; a failure is dropped, so the next call tries again.
  * Starting the server signs in to nothing, and `tracks_list` never does.
  */
 export function mcpServices(deps: ContextDeps): McpReadServices {
-  let tracks: Promise<TrackService> | undefined;
-  let inbox: Promise<Inbox> | undefined;
   return {
     registry: trackRegistry(deps.paths),
-    tracks: () => {
-      tracks ??= createTrackService(deps);
-      return tracks.catch((error: unknown) => {
-        tracks = undefined;
-        throw error;
-      });
-    },
-    inbox: () => {
-      inbox ??= createInbox(deps).then((made) => made.inbox);
-      return inbox.catch((error: unknown) => {
-        inbox = undefined;
-        throw error;
-      });
-    },
+    tracks: keptTrackService(deps, retryingOnce(() => signIn(deps))),
+    inbox: retryingOnce(async () => (await createInbox(deps)).inbox),
   };
 }
 
 /** Builds the services a command needs, signed in to GitHub. */
 export async function createTrackService(deps: ContextDeps): Promise<TrackService> {
-  await loadConfig(deps.paths.configFile); // fail early on a broken config
-  return trackServiceFor(deps, await signIn(deps));
+  const { config } = await loadConfig(deps.paths.configFile); // fail early on a broken config
+  return trackServiceFor(deps, await signIn(deps), linearSetup(deps.paths, config.providers));
 }
 
 /** What `klyro ticket close` checks a ticket with, signed in once. */
@@ -355,13 +327,37 @@ async function signIn(deps: ContextDeps): Promise<GitHubClient> {
 
 /** The code hosts, signed in with the owner's token. */
 export async function signInCodeHosts(deps: ContextDeps): Promise<CodeHosts> {
-  return createCodeHosts(await signIn(deps));
+  return createCodeHosts(await signIn(deps), linearSetup(deps.paths, await readProviders(deps)));
 }
 
-function trackServiceFor(deps: ContextDeps, client: GitHubClient): TrackService {
+/** The provider settings where a broken config stops nothing else: its error is kept for the first Linear ticket. */
+function readProviders(deps: ContextDeps): Promise<KlyroConfig["providers"] | Error> {
+  return loadConfig(deps.paths.configFile).then(({ config }) => config.providers, (error: Error) => error);
+}
+
+/** How long a kept track service goes without a look at the Linear settings on disk. */
+const LINEAR_REREAD_MS = 5_000;
+
+/** The track service of a process that keeps running: built on first use, and again within seconds of the owner changing the Linear mapping or key. */
+function keptTrackService(deps: ContextDeps, client: () => Promise<GitHubClient>): () => Promise<TrackService> {
+  const clock = deps.clock ?? systemClock;
+  let kept: { settings: string; service: TrackService } | undefined;
+  let checkedAt = 0;
+  return async () => {
+    const now = clock.now();
+    if (kept !== undefined && now - checkedAt < LINEAR_REREAD_MS) return kept.service;
+    const [signedIn, providers] = await Promise.all([client(), readProviders(deps)]);
+    const settings = linearSettings(deps.paths.configDir, providers);
+    if (kept?.settings !== settings) kept = { settings, service: trackServiceFor(deps, signedIn, linearSetup(deps.paths, providers)) };
+    checkedAt = now;
+    return kept.service;
+  };
+}
+
+function trackServiceFor(deps: ContextDeps, client: GitHubClient, linear: LinearSetup): TrackService {
   const clock = deps.clock ?? systemClock;
   return new TrackService({
-    trackers: createTrackers(client),
+    trackers: createTrackers(client, linear),
     registry: trackRegistry(deps.paths),
     cache: createReadCache(deps.paths.cacheDir, clock),
     clock,
@@ -537,11 +533,12 @@ export async function createRunner(deps: ContextDeps): Promise<PipelineRunner> {
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
-  const tracks = trackServiceFor(deps, client);
+  const linear = linearSetup(deps.paths, config.providers);
+  const tracks = trackServiceFor(deps, client, linear);
   return new PipelineRunner({
     tracks,
     registry: trackRegistry(deps.paths),
-    overlaps: overlapCheckerFor(deps, client, tracks),
+    overlaps: overlapCheckerFor(deps, client, tracks, linear),
     sessions: await createSessionService(deps),
     events: eventBus(deps),
     stalls: async () => Object.values((await clerkStateStore(deps).read()).watchdog),
@@ -555,13 +552,14 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
   const clock = deps.clock ?? systemClock;
   const { config } = await loadConfig(deps.paths.configFile);
   const client = await signIn(deps);
-  const hosts = createCodeHosts(client);
-  const trackers = createTrackers(client);
+  const linear = linearSetup(deps.paths, config.providers);
+  const hosts = createCodeHosts(client, linear);
+  const trackers = createTrackers(client, linear);
   let login: string | undefined;
   return new Clerk({
-    tracks: trackServiceFor(deps, client),
+    tracks: trackServiceFor(deps, client, linear),
     registry: trackRegistry(deps.paths),
-    removeTrack: (ref) => trackServiceFor(deps, client).remove(ref),
+    removeTrack: (ref) => trackServiceFor(deps, client, linear).remove(ref),
     sessions: await createSessionService(deps),
     restorer: await createRestore(deps),
     events: eventBus(deps),

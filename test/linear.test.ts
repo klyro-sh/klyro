@@ -1,0 +1,161 @@
+import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { expect, it, onTestFinished } from "vitest";
+import { mappingSchema } from "../src/linear/config.js";
+import { linearRef } from "../src/linear/refs.js";
+import { operations } from "../src/linear/operations.js";
+import { commentId, LinearTracker } from "../src/linear/tracker.js";
+import { parseTicketRef, sameTicket, ticketShortId, type TicketRef } from "../src/refs.js";
+import { marksFor } from "../src/tracker/marks.js";
+import { trackerContract, type SeedTicket, type TrackerWorld } from "./tracker-contract.js";
+
+const mapping = mappingSchema.parse({ team: "11111111-1111-4111-8111-111111111111", prefix: "APP", workspace: "example", repo: "Zed/App" });
+const owner = "owner";
+const marks = marksFor("linear");
+const page = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
+const named = (name: string) => ({ id: name, name });
+const issueId = (key: string) => "APP-" + key.split("#")[1];
+
+function issue(identifier: string, seed: SeedTicket, index: number) {
+  const statuses = seed.statuses ?? [];
+  const labels = statuses.slice(0, -1).map(s => marks.status(s));
+  if (seed.track) labels.push(marks.track);
+  if (seed.askBeforeMerge) labels.push(marks.askBeforeMerge);
+  const updatedAt = "2026-02-01T00:00:00.000Z";
+  return {
+    id: identifier, identifier, team: { id: mapping.team }, title: seed.title ?? identifier,
+    description: seed.body ?? "", creator: { id: seed.author ?? owner }, createdAt: updatedAt, updatedAt,
+    history: page(seed.editedBy ? [{ descriptionUpdatedBy: [{ id: seed.editedBy }] }] : []),
+    documentContent: { id: identifier, updatedAt }, subIssueSortOrder: index,
+    state: named(marks.status(seed.closed ? "done" : statuses.at(-1) ?? "new")),
+    labels: page(labels.map(named)), parent: null as { identifier: string } | null,
+    inverseRelations: page([] as Array<{ type: string; issue: { identifier: string; state: { type: string } } }>),
+  };
+}
+
+async function world() {
+  const dir = await mkdtemp(join(tmpdir(), "linear-contract-"));
+  onTestFinished(() => rm(dir, { recursive: true, force: true }));
+  const issues = new Map<string, ReturnType<typeof issue>>();
+  const comments: Array<{ id: string; url: string; body: string; createdAt: string; user: { id: string }; editedAt: string | null; issueId: string }> = [];
+  let tick = 0;
+  const time = () => new Date(Date.UTC(2026, 2, 1, 0, 0, ++tick)).toISOString();
+  function seed(key: string, data: SeedTicket = {}) {
+    const id = issueId(key);
+    const row = issue(id, data, issues.size);
+    const blockers = (data.blockedBy ?? []).map(issueId);
+    for (let i = 0; i < (data.hiddenBlockers ?? 0); i++) blockers.push("OTHER-" + (i + 1));
+    row.inverseRelations.nodes = blockers.map(identifier => ({
+      type: "blocks", issue: { identifier, state: { type: issues.get(identifier)?.state.name === "Done" ? "completed" : "started" } },
+    }));
+    issues.set(id, row);
+    return linearRef(mapping, id);
+  }
+  function addComment(issueId: string, login: string, body: string) {
+    const id = String(comments.length + 1);
+    const row = { issueId, id, url: "https://linear.app/example/comment/" + id, body, user: { id: login }, editedAt: null, createdAt: time() };
+    comments.push(row);
+    return row;
+  }
+  const request: typeof fetch = async (_, options) => {
+    const { query, variables: { id, input, filter } } = JSON.parse(String(options?.body));
+    const ok = (data: unknown) => Response.json({ data });
+    const row = issues.get(id)!;
+    switch (query) {
+      case operations.viewer.query: return ok({ viewer: { id: owner } });
+      case operations.detail.query: return ok({ issue: row ?? null });
+      case operations.children.query: return ok({ issue: { children: page([...issues.values()].filter(i => i.parent?.identifier === id)) } });
+      case operations.labels.query: return ok({ team: { labels: page([named(marks.track)]) } });
+      case operations.states.query: return ok({ team: { states: { nodes: ["Backlog", "Todo", "In Progress", "In Review", "Done"].map(named) } } });
+      case operations.createIssue.query: {
+        const ref = seed("Zed/App#" + (issues.size + 1), { title: input.title, body: input.description });
+        const created = issues.get(ticketShortId(ref))!;
+        if (input.parentId) created.parent = { identifier: input.parentId };
+        return ok({ issueCreate: { success: true, issue: created } });
+      }
+      case operations.updateIssue.query:
+        if (input.stateId) row.state = named(input.stateId);
+        if (input.parentId) row.parent = { identifier: input.parentId };
+        if (input.addedLabelIds) row.labels.nodes.push(...input.addedLabelIds.map(named));
+        if (input.removedLabelIds) row.labels.nodes = row.labels.nodes.filter(l => !input.removedLabelIds.includes(l.id));
+        if (input.description !== undefined) {
+          row.description = input.description;
+          row.documentContent.updatedAt = time();
+          row.history.nodes.unshift({ descriptionUpdatedBy: [{ id: owner }] });
+        }
+        return ok({ issueUpdate: { success: true, issue: row } });
+      case operations.issuesSince.query:
+        return ok({ issues: page([...issues.values()].filter(i => i.creator.id === filter.creator.id.eq && i.createdAt >= filter.createdAt.gte)) });
+      case operations.createComment.query: return ok({ commentCreate: { success: true, comment: addComment(input.issueId, owner, input.body) } });
+      case operations.comments.query: return ok({ issue: { comments: page(comments.filter(c => c.issueId === id)) } });
+      default: throw new Error("Unexpected operation");
+    }
+  };
+  return {
+    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir,
+    commentAs(ref: TicketRef, login: string, body: string) {
+      return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
+    },
+    editCommentAs(ref: TicketRef, id: number, _login: string, body: string) {
+      const row = comments.find(c => c.issueId === ticketShortId(ref) && commentId(c.id) === id)!;
+      row.body = body;
+      row.editedAt = time();
+    },
+  } satisfies TrackerWorld & { issues: typeof issues; dir: string };
+}
+
+trackerContract("linear", world);
+
+it("reports malformed Linear review receipts with recovery instructions", async () => {
+  const { dir, tracker, seed } = await world();
+  const ref = seed("Zed/App#100");
+  await tracker.writeBody(ref, "approved");
+  const folder = join(dir, "linear-reviews");
+  const [file] = await readdir(folder);
+  await writeFile(join(folder, file!), "corrupt");
+  await expect(tracker.readBrief(ref)).rejects.toThrow("Review and save the brief again");
+});
+
+it("binds owner review to the current document revision even when previous text returns", async () => {
+  const { tracker, seed, issues } = await world();
+  const ref = seed("Zed/App#100");
+  expect(sameTicket(ref, parseTicketRef("Zed/App#100"))).toBe(false);
+  expect(parseTicketRef(ref.key)).toEqual(ref);
+  await tracker.writeBody(ref, "approved");
+  await tracker.writeBody(ref, "replacement");
+  const row = issues.get("APP-100")!;
+  row.description = "approved";
+  expect((await tracker.readBrief(ref)).editor).toBeUndefined();
+  row.description = "replacement";
+  row.documentContent.updatedAt = "2026-05-01T00:00:00Z";
+  expect((await tracker.readBrief(ref)).editor).toBeUndefined();
+});
+
+it("says what to fix when a ticket's status cannot be read or a ticket does not fit", async () => {
+  const { tracker, seed, issues } = await world();
+  const ref = seed("Zed/App#100");
+  const row = issues.get("APP-100")!;
+  const problem = async () => (await tracker.readText(ref)).status.problem;
+  expect(await problem()).toBeUndefined();
+  row.labels.nodes = [named("Done")];
+  expect(await problem()).toContain('the label "Done" names another state');
+  row.labels = { nodes: [], pageInfo: { ...row.labels.pageInfo, hasNextPage: true } };
+  expect(await problem()).toContain("more than 50 labels");
+  row.state = named("Triage");
+  expect(await problem()).toContain('does not use the Linear state "Triage"; move the issue to one of Backlog, Todo');
+  await expect(tracker.setStatus(ref, "ready")).rejects.toThrow('"Triage"');
+  row.parent = { identifier: "APP-7" };
+  await expect(tracker.linkTicket(seed("Zed/App#101"), ref)).rejects.toThrow("APP-100 already has the parent APP-7");
+  await expect(tracker.createUnlinked({ owner: "zed", repo: "other" }, "t", "b")).rejects.toThrow("belong to zed/app");
+});
+
+it("asks Linear once who owns the key, and again after a failed read", async () => {
+  let asked = 0;
+  const request: typeof fetch = async () => (++asked === 1 ? new Response("", { status: 500 }) : Response.json({ data: { viewer: { id: owner } } }));
+  const tracker = new LinearTracker({ mapping: () => mapping, key: () => "test-key", cacheDir: "" }, request);
+  await expect(tracker.owner()).rejects.toThrow("Linear HTTP 500");
+  expect(await Promise.all([tracker.owner(), tracker.owner()])).toEqual([owner, owner]);
+  expect(await tracker.owner()).toBe(owner);
+  expect(asked).toBe(2);
+});

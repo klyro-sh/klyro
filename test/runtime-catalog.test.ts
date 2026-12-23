@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, HELPER_CAPABILITIES, helperAgentChoices, helperAgentModels, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
 import { resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
 
@@ -32,22 +32,27 @@ const problem = (
     worker?: Partial<Role> & { small?: Partial<Sessions["worker"]["small"]> };
     triage?: Partial<Role>;
     agents?: Record<string, string>;
+    agentRuntimes?: Partial<Sessions["agentRuntimes"]>;
     inbox?: Partial<CatalogInput["inbox"]>;
   },
   runtimeOf: RuntimeOf = fakeRuntimeOf(),
-) => {
+) => catalogProblem(input(given, runtimeOf));
+
+/** The input `problem` checks. */
+const input = (given: Parameters<typeof problem>[0], runtimeOf: RuntimeOf): CatalogInput => {
   const { small, ...worker } = given.worker ?? {};
-  return catalogProblem({
+  return {
     defaultRuntime: given.defaultRuntime ?? "claude-code",
     sessions: {
       manager: role(given.manager, { autoCompactPercent: 50, remoteControl: "owner" }),
       worker: { ...role(worker), small: { model: null, effort: null, ...small } },
       triage: role(given.triage),
       agents: given.agents ?? {},
+      agentRuntimes: { ...config().sessions.agentRuntimes, ...given.agentRuntimes },
     },
     inbox: { blindPickModel: null, blindPickRuntime: null, ...given.inbox },
     runtimeOf,
-  });
+  };
 };
 
 describe("runtime catalogs", () => {
@@ -117,6 +122,33 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
 
   it("refuses every helper agent's model when no session role's runtime runs helpers", () => {
     expect(problem({ defaultRuntime: "fake", agents: { "klyro-lookup": "m1" } })).toBe("sessions.agents.klyro-lookup: no session role's runtime runs helper agents");
+  });
+
+  it("refuses a helper bound to a runtime that cannot hold it, naming the key, the id and what it lacks", () => {
+    const agentRuntimes = { "klyro-code-reviewer": "fake" };
+    for (const lacks of HELPER_CAPABILITIES) {
+      const runtimeOf = fakeRuntimeOf(HELPER_CAPABILITIES.filter((c) => c !== lacks));
+      expect(problem({ agentRuntimes }, runtimeOf)).toBe(`sessions.agentRuntimes.klyro-code-reviewer: runtime fake cannot run a helper agent: it lacks ${lacks}`);
+    }
+    expect(problem({ agentRuntimes })).toMatch(/it lacks tool-limits, file-deny-rules, pre-tool-hook$/);
+    // A worker's need for os-sandbox is a check of the run.
+    expect(problem({ agentRuntimes }, fakeRuntimeOf(HELPER_CAPABILITIES))).toBeUndefined();
+  });
+
+  it("checks and offers a bound helper's model from its own runtime only, and an unbound one's as before", () => {
+    const runtimeOf = fakeRuntimeOf(HELPER_CAPABILITIES);
+    const agentRuntimes = { "klyro-code-reviewer": "fake" };
+    expect(problem({ agentRuntimes, agents: { "klyro-code-reviewer": "m1" } }, runtimeOf)).toBeUndefined();
+    expect(problem({ agentRuntimes, agents: { "klyro-code-reviewer": "opus" } }, runtimeOf)).toBe('sessions.agents.klyro-code-reviewer: "opus" is not a model of runtime fake (m1)');
+    expect(problem({ agentRuntimes, agents: { "klyro-lookup": "opus" } }, runtimeOf)).toBeUndefined();
+    expect(problem({ agentRuntimes, agents: { "klyro-lookup": "m1" } }, runtimeOf)).toBe('sessions.agents.klyro-lookup: "m1" is not a model of runtime claude-code (haiku, sonnet, opus, fable)');
+    const given = input({ agentRuntimes }, runtimeOf);
+    expect(helperAgentModels(given, "klyro-code-reviewer")).toEqual(["m1"]);
+    expect(helperAgentChoices(given, "klyro-code-reviewer").runtime).toBe("fake");
+    for (const name of ["klyro-security-reviewer", "klyro-lookup"]) {
+      expect(helperAgentChoices(given, name)).toEqual(helperAgentChoices(input({}, runtimeOf), name));
+      expect(helperAgentModels(given, name)).toEqual(CLAUDE_CODE_CATALOG.models);
+    }
   });
 
   it("reports a role's model problem before its effort problem", () => {

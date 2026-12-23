@@ -1,8 +1,10 @@
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
+import type { Inbox } from "../decisions/inbox.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
-import { approvalOf, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval } from "../pipeline/repo-trust.js";
+import { FOLDER_TRUST_GATE } from "../gates.js";
+import { approvalOf, folderTrustApplies, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval, standingApproval } from "../pipeline/repo-trust.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 
 export interface RepoTrustIo {
@@ -17,6 +19,13 @@ export interface RepoTrustIo {
 export function registerRepoTrustCommands(program: Command, deps: ContextDeps, io: RepoTrustIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const now = () => (deps.clock ?? systemClock).now();
+  /** Says of each of `repos` that `gates.folderTrust` still covers it, as its approval stands now. */
+  const printListed = async (inbox: Inbox, listed: readonly string[], repos: readonly string[]) => {
+    for (const repo of repos) {
+      if (!folderTrustApplies(listed, repo, await standingApproval(inbox, repo, now()))) continue;
+      print(`${FOLDER_TRUST_GATE} lists ${repo}: the clerk still trusts its new worker folders; remove it from that list to stop it`);
+    }
+  };
 
   const group = program.command("repo-trust").description("Standing approvals for the clerk to trust a repository's new worker folders");
 
@@ -61,22 +70,24 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
     .action(async (arg: string) => {
       if (!isRepoName(arg)) throw new Error(`"${arg}" is not owner/repo`);
       const repo = arg.toLowerCase();
-      const { inbox } = await createInbox(deps);
+      const { inbox, config } = await createInbox(deps);
       const latest = await inbox.store.latest(repoTrustDecisionId(repo));
       // The owner's own "ask-each-time" answer stays: withdrawing it would let a manager ask again what they declined.
       const state = (await approvalOf(inbox, latest, repo, now())).state;
       if (latest === undefined || state === "none" || state === "revoked" || state === "ask-each-time") {
-        return print(`No standing folder-trust approval for ${repo} to revoke.`);
+        print(`No standing folder-trust approval for ${repo} to revoke.`);
+        return printListed(inbox, config.gates.folderTrust, [repo]);
       }
       await inbox.store.withdraw(latest.posted.id, "revoked by the owner (klyro repo-trust revoke)", { answerAt: latest.answer?.at });
       print(`Revoked ${latest.posted.id}. The clerk asks you for each new worker folder of ${repo} again.`);
+      await printListed(inbox, config.gates.folderTrust, [repo]);
     });
 
   group
     .command("list")
     .description("List each repository's standing approval, from its latest decision")
     .action(async () => {
-      const { inbox } = await createInbox(deps);
+      const { inbox, config } = await createInbox(deps);
       const at = now();
       // One entry per id base: the first decision under it names the repository the id was made for.
       const bases = new Map<string, string>();
@@ -86,13 +97,14 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
         if (base === undefined) continue;
         if (d.posted.id === base || !bases.has(base)) bases.set(base, d.posted.repoTrust.repo);
       }
-      if (bases.size === 0) return print("No standing folder-trust approvals.");
+      if (bases.size === 0) print("No standing folder-trust approvals.");
       const rows: string[] = [];
       for (const [base, repo] of bases) {
         const state = await approvalOf(inbox, await inbox.store.latest(base), repo, at);
         rows.push(listLine(repo, state));
       }
       for (const row of rows.sort()) print(row);
+      await printListed(inbox, config.gates.folderTrust, config.gates.folderTrust);
     });
 }
 

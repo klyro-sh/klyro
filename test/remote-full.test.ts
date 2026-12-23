@@ -297,6 +297,27 @@ describe("remote.full off", () => {
   });
 });
 
+describe("track names over Tailscale", () => {
+  const rename = { issue: "o/r#1", name: "Portal" };
+
+  it("are read, and not set, with remote.full off", async () => {
+    const r = await serve();
+    const refused = await r.call("/api/v1/tracks/name", { body: rename });
+    expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    const names = await r.call("/api/v1/tracks/names");
+    expect([names.status, names.json()]).toEqual([200, { names: [{ ref: "o/r#1", name: "o/r#1", set: false }] }]);
+    expect(await r.logged()).toEqual([]);
+  });
+
+  it("are set with remote.full on, logged as remote", async () => {
+    const r = await serve({ full: true });
+    const set = await r.call("/api/v1/tracks/name", { body: rename });
+    expect([set.status, set.json().command]).toEqual([200, "klyro track name o/r#1 Portal"]);
+    expect((await r.call("/api/v1/tracks/names")).json()).toEqual({ names: [{ ref: "o/r#1", name: "Portal", set: true }] });
+    expect(await r.logged()).toEqual([{ by: "remote", command: "klyro track name o/r#1 Portal" }]);
+  });
+});
+
 describe("an assertion that cannot be read, over Tailscale", () => {
   it.each([false, true])("is refused as a wrong signature is, and changes, starts, answers and registers nothing (remote.full %s)", async (full) => {
     const r = await serve({ full });
@@ -406,11 +427,20 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 33 local-only routes' handlers", async () => {
+  it("answers a shipped item's details as it does with remote.full off", async () => {
+    for (const full of [false, true]) {
+      const r = await serve({ full });
+      // No merge is in the event log, so it is the views' own 404 and not the listener's 403.
+      const answer = await r.call("/api/v1/shipped/details?pr=o/r%2310");
+      expect([answer.status, answer.json().error]).toEqual([404, "no registered track merged this pull request"]);
+    }
+  });
+
+  it("hands over exactly the 34 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(33);
+    expect(Object.keys(handlers)).toHaveLength(34);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
   });
 
@@ -947,7 +977,7 @@ describe("what stays on the Mac", () => {
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {
     const r = await signingRig();
     const before = await r.state();
-    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "runtimes.claude-code", "runtimes.second.plugin"]) {
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code", "runtimes.second.plugin"]) {
       const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
       expect(asked.status, `${key}: ${asked.body}`).toBe(400);
       const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });

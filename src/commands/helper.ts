@@ -1,6 +1,6 @@
-import { realpath } from "node:fs/promises";
+import { lstat, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
-import { resolve } from "node:path";
+import { join, resolve } from "node:path";
 import type { Command } from "commander";
 import { type KlyroConfig, loadConfig } from "../config.js";
 import { type ContextDeps, sessionRegistry } from "../context.js";
@@ -9,7 +9,8 @@ import type { InstallDeps } from "../install.js";
 import { isInside } from "../paths-inside.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { Refusal } from "../refusal.js";
-import { roleRuntime } from "../runtimes/index.js";
+import { HELPER_FILES_DIR } from "../roles.js";
+import { helperRuntime } from "../runtimes/catalog.js";
 import { protectedReadPathsFor, readNamedFile } from "../sessions/protected-paths.js";
 import { safeText } from "../text.js";
 
@@ -83,7 +84,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
   program
     .command("helper <name>")
     .description("Run a read-only helper agent as its own process, from inside a Klyro session, and print its reply")
-    .option("--runtime <id>", "the runtime to run it on; without it, the calling session's")
+    .option("--runtime <id>", "the runtime to run it on; without it, the one sessions.agentRuntimes.<name> binds the helper to, else the calling session's. A worker's helper runs on no other")
     .option("--file <path>", "a file in the session's folder with the prompt; without it, the prompt is read from standard input. A worker always names a file in its worktree, and runs klyro helper <name> --file <path> as its own command, with no pipe or redirect")
     .action(async (name: string, options: { runtime?: string; file?: string }) => {
       const stop = new AbortController();
@@ -117,21 +118,42 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
   const session = await callingSession(deps, name);
   const prompt = options.file !== undefined ? await promptFile(deps, session, options.file) : await promptInput(deps);
   const config = await deps.config();
-  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? roleRuntime(config, session.record.role), prompt });
+  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? helperRuntime(config, name, session.record.role), prompt });
 }
 
 /** `--file`: only inside the session's recorded folder, since its text goes to a model provider. */
 async function promptFile(deps: HelperCommandDeps, session: CallingSession, file: string): Promise<string> {
   const folder = await realpath(session.record.cwd);
   const path = resolve(deps.cwd(), file);
-  return readNamedFile(path, await protectedReadPathsFor({ stateDir: deps.stateDir, configDir: deps.configDir, home: deps.home }), {
-    command: "klyro helper",
-    owns: "files in the session's folder",
-    maxBytes: MAX_HELPER_PROMPT_BYTES,
-    limit: `${MAX_HELPER_PROMPT_BYTES} bytes`,
-    expects: "a prompt up to that size",
-    refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${path} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
-  });
+  const list = await protectedReadPathsFor({ stateDir: deps.stateDir, configDir: deps.configDir, home: deps.home });
+  const read = (from: string) =>
+    readNamedFile(from, list, {
+      command: "klyro helper",
+      owns: "files in the session's folder",
+      maxBytes: MAX_HELPER_PROMPT_BYTES,
+      limit: `${MAX_HELPER_PROMPT_BYTES} bytes`,
+      expects: "a prompt up to that size",
+      refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${from} is outside the session's folder ${session.record.cwd}; klyro helper reads only a file inside it`)),
+    });
+  const files = join(folder, HELPER_FILES_DIR);
+  const real = (of: string) => realpath(of).catch(() => of);
+  if (isInside(await real(files), await real(path))) await requireIgnored(files, read);
+  return read(path);
+}
+
+/**
+ * Refuses while the folder of the helpers' files has no `.gitignore` of `*`:
+ * git would add the prompts and briefs in it to the session's PR. Git follows
+ * no linked `.gitignore`, and a space or tab before the `*` is part of the
+ * pattern, so neither counts. The folder may be no link either: git would add
+ * the link, and the files where it leads.
+ */
+async function requireIgnored(files: string, read: (path: string) => Promise<string>): Promise<void> {
+  const ignore = join(files, ".gitignore");
+  const isLink = (path: string) => lstat(path).then((s) => s.isSymbolicLink(), () => false);
+  const linked = (await isLink(files)) ? files : (await isLink(ignore)) ? ignore : undefined;
+  const why = linked !== undefined ? `${linked} is a link` : await read(ignore).then((text) => (/^\*(\r?\n)*$/.test(text) ? undefined : `${ignore} holds something else`), (error: unknown) => (error as Error).message);
+  if (why !== undefined) throw new Refusal(`write a .gitignore that holds only * in ${HELPER_FILES_DIR}/ first, so git never adds the files there (${why})`);
 }
 
 async function promptInput(deps: HelperCommandDeps): Promise<string> {

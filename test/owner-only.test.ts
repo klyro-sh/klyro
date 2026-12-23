@@ -27,6 +27,7 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.sensitiveExcept build.ts", GATE_OWNER_ONLY],
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
+  ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
 ];
 
 /**
@@ -105,6 +106,17 @@ describe("the owner's commands", () => {
     expect((await readFile(files.config)).equals(before)).toBe(true);
     await klyro({ KLYRO_ROLE: "manager" }, "config", "set", "maxWorkingSessions", "4");
     expect(JSON.parse(await readFile(files.config, "utf8"))).toMatchObject({ maxWorkingSessions: 4 });
+  });
+
+  it("refuse gates.folderTrust in every session role, and in the guard", async () => {
+    const { klyro, files } = await world();
+    const before = await readFile(files.config);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      await expect(klyro({ KLYRO_ROLE: role }, "config", "set", "gates.folderTrust", '["o/r"]'), role).rejects.toThrow(GATE_OWNER_ONLY);
+      expect(guardBash(`klyro config set gates.folderTrust '["o/r"]'`, role), role).toBeDefined();
+    }
+    expect(guardBash(`klyro config set gates.folderTrust '["o/r"]'`, "manager")).toBe(GATE_OWNER_ONLY);
+    expect((await readFile(files.config)).equals(before)).toBe(true);
   });
 
   it("refuse before an argument is parsed", async () => {

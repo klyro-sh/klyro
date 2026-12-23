@@ -3,9 +3,11 @@ import { sep } from "node:path";
 import type { Command } from "commander";
 import { closeFixedDeps, createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
 import { whyNotStartable } from "../tickets/model.js";
-import { formatTicketRef, parseTicketRef, sameTicket } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, ticketRepo } from "../refs.js";
 import { refsAsJson } from "../github/ref-json.js";
-import { githubParts, parseRepo } from "../github/refs.js";
+import { parseRepo } from "../github/refs.js";
+import { systemClock } from "../clock.js";
+import { createReadCache } from "../tracker/registry.js";
 import { STATUSES } from "../tickets/status.js";
 import { marksFor } from "../tracker/marks.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -13,6 +15,7 @@ import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
+import { namedTracks } from "../tracks/names.js";
 import { refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
@@ -41,6 +44,9 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
   const print = (text: string) => io.out(`${text}\n`);
   const service = () => createTrackService(deps);
 
+  /** Every track here with the name it shows, without calling GitHub. */
+  const named = () => namedTracks(trackRegistry(deps.paths), createReadCache(deps.paths.cacheDir, deps.clock ?? systemClock));
+
   const track = program.command("track").description("Run parent issues as tracks; their sub-issues are the tickets");
 
   track
@@ -65,13 +71,14 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
 
   track
     .command("list")
-    .description("List the tracks on this machine and their switches, without calling GitHub")
+    .description("List the tracks on this machine, their names and their switches, without calling GitHub")
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
-      const entries = await trackRegistry(deps.paths).list();
-      if (options.json) return print(JSON.stringify(entries.map((e) => ({ ...e, ref: formatTicketRef(e.ref) })), null, 2));
-      if (entries.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
-      for (const entry of entries) print(`${formatTicketRef(entry.ref)}  ${formatSwitches(entry.switches)}`);
+      const tracks = await named();
+      if (options.json) return print(JSON.stringify(tracks.map(({ entry, name, set }) => ({ ...entry, ref: formatTicketRef(entry.ref), name, nameSet: set })), null, 2));
+      if (tracks.length === 0) return print("No tracks yet. `klyro track add owner/repo#123` adds one.");
+      // As a JSON string, so a title such as `autoMerge=true` cannot pose as a switch.
+      for (const { entry, name } of tracks) print(`${formatTicketRef(entry.ref)}  ${JSON.stringify(name)}  ${formatSwitches(entry.switches)}`);
     });
 
   track
@@ -106,6 +113,16 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       print(`${formatTicketRef(ref)}  ${formatSwitches(switches)}`);
     });
 
+  track
+    .command("name <issue> <name>")
+    .description('Set a track\'s short name, at most 40 characters; "" goes back to the one from its issue title')
+    .action(async (issue: string, name: string) => {
+      const ref = parseTicketRef(issue);
+      const stored = (await settingsService(deps).setTrackName(formatTicketRef(ref), name, "cli")).name;
+      const shown = stored ?? (await named()).find(({ entry }) => sameTicket(entry.ref, ref))?.name ?? formatTicketRef(ref);
+      print(`${formatTicketRef(ref)}  ${JSON.stringify(shown)}`);
+    });
+
   const ticket = program.command("ticket").description("Read and move tickets");
 
   ticket
@@ -134,7 +151,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
     .option("--repo <owner/repo>", "the repo to open it in; the track's own by default")
     .action(async (track: string, options: { title: string; bodyFile: string; repo?: string }) => {
       const parent = parseTicketRef(track);
-      const home = githubParts(parent);
+      const home = parseRepo(ticketRepo(parent));
       const repo = options.repo === undefined ? home : parseRepo(options.repo);
       // Only where a fix belongs: the track's own repo, and on the triage's track (selfImprovement.track) also the
       // repo Klyro's fixes go to. Checked before GitHub is called.

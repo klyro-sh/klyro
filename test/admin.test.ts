@@ -473,7 +473,7 @@ describe("All settings", () => {
     expect(byKey.get("updates.auto")).toMatchObject({ type: "boolean", group: "updates", signed: true });
     expect(byKey.get("updates.intervalMinutes")).toMatchObject({ type: "integer", group: "updates", signed: false });
     const defaults = new Map(configFields(parseConfig({}), {}).map((f) => [f.key, f]));
-    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
+    expect(defaults.get("providers.tracker")).toMatchObject({ type: "enum", choices: ["github", "linear"], signed: true });
     expect(defaults.get("providers.codeHost")).toMatchObject({ type: "enum", choices: ["github"], signed: true });
     expect(defaults.get("providers.repoCodeHosts")).toMatchObject({ type: "object", default: "{}", signed: true });
   });
@@ -485,6 +485,8 @@ describe("All settings", () => {
     expect(looser({ gates: { acceptResults: "ask" } })).toEqual([]);
     expect(looser({ gates: { sensitiveExcept: ["build.ts"] } })).toEqual([["gates.sensitiveExcept", true]]);
     expect(looser({ gates: { sensitiveExcept: [] } })).toEqual([]);
+    expect(looser({ gates: { folderTrust: ["o/r"] } })).toEqual([["gates.folderTrust", true]]);
+    expect(looser({ gates: { folderTrust: [] } })).toEqual([]);
     for (const name of ["messagePeople", "breakingChanges"]) {
       expect(looser({ gates: { [name]: "decide" } })).toEqual([[`gates.${name}`, true]]);
       expect(looser({ gates: { [name]: "ask" } })).toEqual([]);
@@ -638,6 +640,7 @@ describe("All settings", () => {
       "github.checksApp",
       "github.checksApp.id",
       "providers.tracker",
+      "providers.linear",
       "providers.codeHost",
       "providers.repoCodeHosts",
       "sensitivePaths",
@@ -649,6 +652,7 @@ describe("All settings", () => {
       "gates.sensitiveExcept",
       "gates.messagePeople",
       "gates.breakingChanges",
+      "gates.folderTrust",
       // A parent holds signed keys: setting it whole would replace them.
       "sessions",
       "sessions.sandbox",
@@ -829,6 +833,7 @@ describe("All settings", () => {
     ["gates.acceptResults", "auto", { acceptResults: "auto" }],
     ["gates.messagePeople", "decide", { messagePeople: "decide" }],
     ["gates.breakingChanges", "decide", { breakingChanges: "decide" }],
+    ["gates.folderTrust", '["o/r"]', { folderTrust: ["o/r"] }],
   ])("changes %s only with a registered passkey's signature over that exact change", async (name, value, saved) => {
     const s = await serve();
     const change = { key: name, value };

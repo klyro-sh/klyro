@@ -59,6 +59,8 @@ describe("the versioned API", () => {
     // A body field with a default is optional for the client.
     expect((doc.components.schemas.AnswerRequest as { required: string[] }).required).not.toContain("note");
     expect(doc.paths["/events"]?.get.responses["200"].content["text/event-stream"]).toBeDefined();
+    expect(doc.paths["/shipped/details"]?.get).toMatchObject({ operationId: "getShippedDetails", "x-klyro-remote": "read", parameters: [{ name: "pr", in: "query", required: true }] });
+    expect(doc.paths["/now"]?.get.parameters).toMatchObject([{ name: "refresh", in: "query", required: false }]);
     expect(doc.paths["/settings/help"]?.get).toMatchObject({ operationId: "getSettingsHelp", "x-klyro-remote": "read" });
   });
 
@@ -75,7 +77,7 @@ describe("the versioned API", () => {
     const of = (keep: (r: (typeof API_ROUTES)[number]) => boolean) => Object.fromEntries(API_ROUTES.filter(keep).map((r) => [r.id, async () => undefined]));
     const always = API_ROUTES.filter((r) => r.remote === "local-always").map((r) => r.id);
     expect(always.sort()).toEqual(["getIdentity", "postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll", "postSignIn", "postSignInOptions", "postSignOut"]);
-    expect(API_ROUTES.filter((r) => r.remote === "local-only")).toHaveLength(33);
+    expect(API_ROUTES.filter((r) => r.remote === "local-only")).toHaveLength(34);
     // The localhost page serves local-always routes.
     expect(() => assertHandlers(of((r) => r.remote !== "remote-only"), "local")).not.toThrow();
     const full = of((r) => r.remote !== "local-always");

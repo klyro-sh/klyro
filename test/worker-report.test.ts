@@ -187,7 +187,7 @@ describe("klyro worker report", () => {
     await refused(w, await w.write("empty.md", "  \n\n \t\n"), "is empty");
   });
 
-  it.each(["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "PRIVATE KEY-----"])("refuses a result holding %s, without quoting it", async (pattern) => {
+  it.each(["ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_", "lin_api_", "PRIVATE KEY-----"])("refuses a result holding %s, without quoting it", async (pattern) => {
     const w = await world();
     const error = await refused(w, await w.write("r.md", `Found X\n${pattern}SECRETMARKER\n`), "looks like it holds a token or key");
     expect(error.message).not.toContain("SECRETMARKER");

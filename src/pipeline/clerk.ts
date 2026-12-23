@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import type { CheckRunSummary, CiRun, DefaultBranchCiRun, FindingThreadsRead, LinkedPull, ReviewDecision } from "../codehost/codehost.js";
+import { ChangeRefusedError, type CheckRunSummary, type CiRun, type DefaultBranchCiRun, type FindingThreadsRead, type LinkedPull, type ReviewDecision } from "../codehost/codehost.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
@@ -29,6 +29,7 @@ import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensiti
 import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
+import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
 import { HeldFindings } from "./held-findings.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
@@ -228,7 +229,7 @@ export interface ClerkDeps {
   /** The owner's own sensitive-path globs (config `sensitivePaths`), added to the built-in list in src/pipeline/sensitive-paths.ts. */
   readonly sensitivePaths?: readonly string[];
   /** The config's gates with no track switch that the clerk uses, as this run read them; missing means their defaults. */
-  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept">;
+  readonly gates?: Pick<KlyroConfig["gates"], "acceptResults" | "sensitiveExcept" | "folderTrust">;
   /** `github.budgetGuardPercent`: below this share of the owner's GitHub budget, a run reads only tickets with an open PR. */
   readonly budgetGuardPercent: number;
 }
@@ -373,17 +374,25 @@ export class Clerk {
       }
       for (const ref of [entry.ref, ...view.track.tickets.map((t) => t.ref)]) if (!repos.has(ticketRepoKey(ref))) repos.set(ticketRepoKey(ref), ref);
       // What the session watch reads: each ticket as GitHub shows it now.
+      const before = { ...state.tickets };
       for (const [key, info] of Object.entries(state.tickets)) if (info.track.toLowerCase() === name.toLowerCase()) delete state.tickets[key];
+      // Tickets closed since the clerk last read them open (closed-tickets.ts).
+      const unfinished = new Set<string>();
       for (const ticket of view.track.tickets) {
-        state.tickets[formatTicketRef(ticket.ref).toLowerCase()] = { track: name, status: ticket.status, closed: ticket.closed, ciPending: false };
+        const key = formatTicketRef(ticket.ref).toLowerCase();
+        const last = statusBeforeClose(ticket, before[key]);
+        if (last !== undefined) unfinished.add(key);
+        // The last status stays on record until the clerk looked for a merged PR, so a failed read is tried again next run.
+        state.tickets[key] = { track: name, status: last ?? ticket.status, closed: ticket.closed, ciPending: false };
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save);
       /** A ticket this run should have followed and did not, so its status may still change. */
       let unfollowed: string | undefined;
       for (const ticket of view.track.tickets) {
-        if (!needsClerk(ticket)) continue;
-        if (low !== undefined && !withPull.has(formatTicketRef(ticket.ref).toLowerCase())) {
+        const key = formatTicketRef(ticket.ref).toLowerCase();
+        if (!needsClerk(ticket) && !unfinished.has(key)) continue;
+        if (low !== undefined && !withPull.has(key)) {
           // Not read until the budget resets; its review wait is kept, since this run did not read everything.
           readAll = false;
           unfollowed = formatTicketRef(ticket.ref);
@@ -392,6 +401,7 @@ export class Clerk {
         try {
           const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state, worker?.record.name);
+          settleClosed(ticket, state.tickets[key], { finished: run.finished.has(formatTicketRef(ticket.ref)), pullsRead: run.pullsRead.has(key) });
         } catch (error) {
           report.notes.push(`${formatTicketRef(ticket.ref)}: ${(error as Error).message}`);
           readAll = false;
@@ -399,7 +409,7 @@ export class Clerk {
         }
         // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
         // so a later low run still reads it. A ticket read in full keeps only what that read found.
-        if (!run.pullsRead.has(formatTicketRef(ticket.ref).toLowerCase())) keepPull(state, ticket, withPull);
+        if (!run.pullsRead.has(key)) keepPull(state, ticket, withPull);
       }
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
@@ -969,6 +979,23 @@ export class TrackRun {
     }
   }
 
+  /** The ticket's linked PRs. When one of the owner's cannot be taken for the ticket's alone, its manager is told why, once per head and reason. */
+  private async linkedOrTold(ref: TicketRef): Promise<LinkedPull[]> {
+    const t = formatTicketRef(ref);
+    const prefix = `merge-blocked:link:${t.toLowerCase()}:`;
+    let linked: LinkedPull[];
+    try {
+      linked = await this.deps.pulls.linked(ref);
+    } catch (error) {
+      if (error instanceof ChangeRefusedError) {
+        this.emit(`${prefix}${error.headSha}:${error.code}`, { type: "merge-blocked", ticket: t, pr: formatChangeRef(error.change), detail: error.message });
+      }
+      throw error;
+    }
+    for (const key of Object.keys(this.state.sent)) if (key.startsWith(prefix)) delete this.state.sent[key];
+    return linked;
+  }
+
   /** `workerActivity` is the live worker's activity state, when its hooks recorded one; `workerName` its session name. */
   async ticket(ticket: Ticket, workerLive: boolean, workerActivity?: string, workerName?: string): Promise<void> {
     const t = formatTicketRef(ticket.ref);
@@ -980,7 +1007,7 @@ export class TrackRun {
     // A ticket held for any other reason is the owner's or the manager's; leave it.
     if (ticket.status === "held" && !clerkHeld) return;
 
-    const linked = await this.deps.pulls.linked(ticket.ref);
+    const linked = await this.linkedOrTold(ticket.ref);
     // Anyone can write "Closes owner/repo#n" in a PR, even in another repo.
     // Only the owner's own PRs speak for a ticket; the rest are ignored.
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
@@ -1989,7 +2016,9 @@ export class TrackRun {
       delete this.state.scenarioTold[pr.toLowerCase()];
     }
     this.finished.add(t);
-    this.emit(`merged:${pr.toLowerCase()}`, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
+    const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track));
+    if (key === undefined) return;
+    this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
   }
 
   private workerSeen(t: string): void {

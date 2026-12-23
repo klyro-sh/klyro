@@ -32,6 +32,8 @@ export interface OwnerAction {
 export type ActionRequest =
   | { readonly kind: "track-add"; readonly issue: string }
   | { readonly kind: "track-remove"; readonly issue: string }
+  /** An empty name goes back to the one derived from the issue title. */
+  | { readonly kind: "track-name"; readonly issue: string; readonly name: string }
   | { readonly kind: "track-pause"; readonly issue: string; readonly paused: boolean }
   | { readonly kind: "session-start"; readonly role: "manager" | "worker"; readonly issue: string; readonly track?: string }
   | { readonly kind: "ticket-claim"; readonly issue: string }
@@ -83,7 +85,8 @@ export function terminalLink(session: string): string {
 }
 
 function quote(word: string): string {
-  if (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word)) return word;
+  // A leading # starts a comment, and zsh expands a leading =.
+  if (/^[A-Za-z0-9_./:@%+,-][A-Za-z0-9_./:#@%+=,-]*$/.test(word)) return word;
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
@@ -95,6 +98,8 @@ export function actionCommand(request: ActionRequest): string {
         return ["track", "add", request.issue];
       case "track-remove":
         return ["track", "remove", request.issue];
+      case "track-name":
+        return ["track", "name", request.issue, request.name];
       case "track-pause":
         return ["track", "set", request.issue, "paused", String(request.paused)];
       case "session-start":

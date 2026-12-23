@@ -211,7 +211,7 @@ describe("owner actions on the localhost page", () => {
   it("refuses every action without its header, from another page, without an origin, or not in JSON", async () => {
     const s = await local();
     const posts = API_ROUTES.filter((r) => r.method === "POST" && ["/tracks/", "/sessions/", "/tickets/", "/findings/", "/jobs/", "/away"].some((p) => r.path.startsWith(p)));
-    expect(posts.length).toBe(15);
+    expect(posts.length).toBe(16);
     for (const route of posts) {
       const path = `/api/v1${route.path}`;
       expect((await s.api(path, {}, { "X-Klyro": "0" })).status, path).toBe(403);
@@ -657,6 +657,35 @@ describe("findings on the localhost page, on a fake GitHub", () => {
     const doc = buildOpenApi() as { paths: Record<string, Record<string, Record<string, unknown>>> };
     expect(doc.paths["/findings/promote"]?.post?.["x-klyro-remote"]).toBe("local-only");
     expect(doc.paths["/findings/dismiss"]?.post?.["x-klyro-remote"]).toBe("local-only");
+  });
+});
+
+describe("naming a track on the localhost page", () => {
+  it("sets the name, logs it as the page's, and answers with the command as stored", async () => {
+    // Without the action service: naming goes through the settings service.
+    const s = await local({ actions: false });
+    expect(await s.api("/api/v1/tracks/names")).toEqual({ status: 200, body: { names: [{ ref: "o/r#1", name: "o/r#1", set: false }] } });
+    const set = await s.api("/api/v1/tracks/name", { issue: "https://github.com/o/r/issues/1", name: " My  portal " });
+    expect(set).toEqual({ status: 200, body: { command: "klyro track name o/r#1 'My portal'", text: 'o/r#1 is now named "My portal".' } });
+    expect((await s.api("/api/v1/tracks/names")).body).toEqual({ names: [{ ref: "o/r#1", name: "My portal", set: true }] });
+    const cleared = await s.api("/api/v1/tracks/name", { issue: "o/r#1", name: "" });
+    expect(cleared.body).toEqual({ command: "klyro track name o/r#1 ''", text: "o/r#1 takes its name from its issue title again." });
+    expect((await s.settings.recent()).map(({ by, command }) => [by, command])).toEqual([
+      ["page", "klyro track name o/r#1 ''"],
+      ["page", "klyro track name o/r#1 'My portal'"],
+    ]);
+  });
+
+  it("answers 400 with why for a refused name or an unknown track, and changes nothing", async () => {
+    const s = await local();
+    const before = await readFile(join(s.dir, "tracks.json"), "utf8");
+    expect(await s.api("/api/v1/tracks/name", { issue: "o/r#1", name: "a\tb" })).toEqual({
+      status: 400,
+      body: { error: "a track name holds no tab, newline, control character or hidden direction mark" },
+    });
+    expect(await s.api("/api/v1/tracks/name", { issue: "o/r#7", name: "x" })).toEqual({ status: 400, body: { error: "o/r#7 is not a track here; add it first" } });
+    expect(await readFile(join(s.dir, "tracks.json"), "utf8")).toBe(before);
+    expect(await s.settings.recent()).toEqual([]);
   });
 });
 

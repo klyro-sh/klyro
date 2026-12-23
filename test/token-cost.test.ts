@@ -206,6 +206,17 @@ describe("token cost per role and helper", () => {
     }
   });
 
+  it("counts a Linear ticket's worker and manager, and an old transcript of its worker as known", async () => {
+    const w = await world();
+    const ticket = "linear:acme:o/r:APP-42";
+    await w.session(w.worker("o/r/acme/APP-42"), "w", [request(NOW - HOUR)]);
+    await w.session(w.worker("o/r/acme/notes"), "other", [request(NOW - HOUR)]);
+    await w.session(join(w.stateDir, "managers", "o", "r", "acme", "APP-1"), "m", [request(NOW - HOUR)]);
+    const cost = await w.read([event("claimed", ticket, NOW - 2 * HOUR), event("merged", ticket, NOW - HOUR)]);
+    expect(row(cost, "Worker")?.now.requests).toBe(1);
+    expect(row(cost, "Manager")?.now.requests).toBe(1);
+  });
+
   it("counts a request once, for the session that started first", async () => {
     const w = await world();
     const at = NOW - HOUR;

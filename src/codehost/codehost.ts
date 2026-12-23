@@ -1,5 +1,5 @@
 import type { PullFile } from "../pipeline/dependencies.js";
-import type { ChangeRef, ProviderId, TicketRef } from "../refs.js";
+import { type ChangeRef, formatChangeRef, type ProviderId, type TicketRef } from "../refs.js";
 
 /**
  * The code host: where a ticket's changes live, are reviewed, checked and
@@ -282,6 +282,15 @@ export interface OpenChange {
   readonly ref: ChangeRef;
   /** The author's login; "" when the host gives none. */
   readonly author: string;
+  readonly draft: boolean;
+  /** The repo's default branch; "" when the host names none. */
+  readonly defaultBranch: string;
+}
+
+/** What to write to a change: only the fields given are sent. */
+export interface ChangeEdit {
+  readonly title?: string;
+  readonly body?: string;
 }
 
 /** A draft change to open: from which branch, and its texts. */
@@ -289,6 +298,21 @@ export interface DraftChange {
   readonly branch: string;
   readonly title: string;
   readonly body: string;
+}
+
+/** Why a change was refused. State keys hold it, so a reworded message is not told again. */
+export type ChangeRefusal = "other-repo" | "github-issue" | "other-ticket" | "not-alone" | "too-many-reviews";
+
+/**
+ * A change of the owner's closes the ticket, but Klyro cannot take it for the
+ * ticket's alone, so nothing may follow or merge it. The message says why and
+ * what to do; the clerk sends it to the track's manager, once per head and `code`.
+ */
+export class ChangeRefusedError extends Error {
+  constructor(readonly change: ChangeRef, readonly headSha: string, readonly code: ChangeRefusal, reason: string) {
+    super(`${formatChangeRef(change)} ${reason}`);
+    this.name = "ChangeRefusedError";
+  }
 }
 
 /** The host has no such branch, so no change was opened from it. */
@@ -299,11 +323,11 @@ export class BranchNotFoundError extends Error {
   }
 }
 
-/** The host did not say how the request to open a change ended: the change may have been made. */
-export class ChangeMaybeMadeError extends Error {
+/** The host did not say how a write to a change ended (opening it, editing it, marking it ready): it may have worked. */
+export class ChangeWriteUnconfirmedError extends Error {
   constructor(detail: string, options?: ErrorOptions) {
-    super(`the code host did not confirm the change: ${detail}`, options);
-    this.name = "ChangeMaybeMadeError";
+    super(`the code host did not confirm the write: ${detail}`, options);
+    this.name = "ChangeWriteUnconfirmedError";
   }
 }
 
@@ -325,7 +349,7 @@ export interface CodeHost {
    * Opens a draft change from a branch of `at`'s repo into its default branch,
    * with one request that is never repeated after a failure. Throws a
    * BranchNotFoundError when the host has no such branch, and a
-   * ChangeMaybeMadeError when it does not say whether the change was made.
+   * ChangeWriteUnconfirmedError when it does not say whether the change was made.
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
@@ -334,6 +358,14 @@ export interface CodeHost {
   /** Every check on the change's head, read fresh. */
   changeChecks(change: ChangeRef): Promise<ChangeChecks>;
   writeChangeBody(change: ChangeRef, body: string): Promise<void>;
+  /**
+   * Edits a change's title, body or both with one request that is never
+   * repeated after a failure: a late second one could overwrite a newer body.
+   * Throws a ChangeWriteUnconfirmedError when the host does not say whether it worked.
+   */
+  editChange(change: ChangeRef, edit: ChangeEdit): Promise<void>;
+  /** Marks a draft change ready for review, sent once like `editChange`; throws a ChangeWriteUnconfirmedError when the host does not confirm it. */
+  markChangeReady(change: ChangeRef): Promise<void>;
   /** The PR's review threads with their comments, its head and its changes-requested reviews, in one read. */
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
   /** Posts a top-level comment on the change from the owner's login. */

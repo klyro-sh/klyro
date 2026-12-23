@@ -158,6 +158,23 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
   };
 }
 
+/** The runtime of one read-only helper agent; `who` names the helper in the text. */
+function helperRuntimeEntry(name: string, who: string): Record<string, SettingHelp> {
+  return {
+    [`sessions.agentRuntimes.${name}`]: {
+      title: `${who} runtime`,
+      what: `The AI runtime the helper agent ${name} runs on: an id from runtimes, or claude-code, which always exists. On another runtime than the session that calls it, it runs as its own process with klyro helper, and never falls back to another runtime.`,
+      when: "Set it for a second opinion from another configured runtime, such as a second Claude Code install.",
+      default: "null: the helper runs in the session that calls it.",
+      risk: "high",
+      confirm: { text: `${name} will run on this runtime's program and settings, and the code and briefs it reads go to that runtime. Change it?` },
+      takesEffect: "next-session",
+      source: "src/runtimes/catalog.ts",
+      related: ["runtimes", "sessions.agents"],
+    },
+  };
+}
+
 const PERMISSION_OPTIONS: readonly SettingOption[] = [
   { value: "acceptEdits", text: "File edits are accepted without asking; other actions still ask." },
   { value: "auto", text: "Claude Code's automatic mode: an automated check reviews each action." },
@@ -333,6 +350,19 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/decisions/inbox.ts",
     related: ["gates.messagePeople", "gates.requireSignature"],
   },
+  "gates.folderTrust": {
+    title: "Repositories whose worker folders need no question",
+    what: "Repositories, as owner/repo in lower case, whose new worker folders the clerk trusts without asking you. Each folder is still checked: it must be Klyro's own worktree for a working ticket and hold no project settings files, or the clerk asks you. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
+    when: "Add a repository when you always trust its new worker folders. To stop it, remove the repository from this list; klyro repo-trust revoke does not stop the list.",
+    default: "[]: the clerk asks you for each new worker folder, unless you signed a standing approval for its repository.",
+    risk: "high",
+    confirm: {
+      text: "The clerk will trust new worker folders of every repository on this list without asking you and without your passkey, for as long as it is listed. A trusted folder lets Claude Code load the project settings and hooks in it. Klyro still checks each folder and records each use. Only removing a repository from the list stops it. Change the list?",
+    },
+    takesEffect: "now",
+    source: "src/pipeline/trust.ts",
+    related: ["gates.requireSignature"],
+  },
 
   // ---- Sessions ----
   defaultRuntime: {
@@ -435,6 +465,10 @@ const CONFIG_HELP: SettingsHelp = {
     source: "src/roles.ts",
     related: ["sessions.worker.model", "sessions.manager.model"],
   },
+  ...helperRuntimeEntry("klyro-brief-reviewer", "Brief reviewer"),
+  ...helperRuntimeEntry("klyro-code-reviewer", "Code reviewer"),
+  ...helperRuntimeEntry("klyro-premise-checker", "Premise checker"),
+  ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
     what: "Starts every session with Klyro's own Claude Code settings: deny rules for credentials and Klyro's secrets, and for workers the Bash sandbox with a network allowlist.",
@@ -802,15 +836,26 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Providers ----
   "providers.tracker": {
     title: "Tracker",
-    what: "The tracker every track lives in; GitHub Issues is the only tracker today.",
-    when: "Leave it: GitHub is the only tracker today.",
-    default: "github: GitHub Issues.",
-    options: [{ value: "github", text: "GitHub Issues." }],
+    what: "Whether Klyro also runs Linear tracks, whose refs start with linear:. GitHub tracks keep working either way, and pull requests stay on GitHub.",
+    when: "Select Linear after configuring the team mapping and owner-only key.",
+    default: "github: GitHub Issues only.",
+    options: [{ value: "github", text: "GitHub Issues only." }, { value: "linear", text: "GitHub Issues, and the issues of the mapped Linear team." }],
     risk: "high",
-    confirm: { text: "Klyro will read every track and ticket through this tracker. Change it?" },
+    confirm: { text: "This turns Linear tracks on or off. GitHub tracks keep working either way. Change it?" },
     takesEffect: "now",
     source: "src/doctor.ts",
     related: ["providers.codeHost", "providers.repoCodeHosts"],
+  },
+  "providers.linear": {
+    title: "Linear team mapping",
+    what: "Workspace URL key, team prefix, team UUID and GitHub repository for Linear issues.",
+    when: "Set workspace, prefix, team and repo before selecting Linear. Keep the API key only in linear.key.",
+    default: "null: no Linear team configured.",
+    risk: "high",
+    confirm: { text: "Changing the team mapping changes which issues Klyro can manage. Change it?" },
+    takesEffect: "now",
+    source: "src/linear/config.ts",
+    related: ["providers.tracker"],
   },
   "providers.codeHost": {
     title: "Code host",

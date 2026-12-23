@@ -8,6 +8,7 @@ import { withLock } from "../lock.js";
 import type { KlyroPaths } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef } from "../refs.js";
+import { checkTrackName, storedTrackName } from "./name.js";
 
 /**
  * The switches as stored: only those the owner set. Kept free of defaults so
@@ -54,6 +55,8 @@ const entrySchema = z.strictObject({
   addedAt: z.iso.datetime(),
   /** Only the switches the owner set; the rest take their defaults. */
   switches: storedSwitchesSchema.default({}),
+  /** The short name the owner set. One that breaks the rule reads as unset, so a hand edit never stops the runner; the next write drops it. */
+  name: z.unknown().transform(storedTrackName).optional(),
 });
 
 const fileSchema = z.strictObject({
@@ -82,6 +85,8 @@ export interface TrackEntry {
   readonly addedAt: string;
   readonly switches: TrackSwitches;
   readonly gateSources: GateSources;
+  /** The short name the owner set, when there is one. `namedTracks` gives the name to show. */
+  readonly name?: string;
 }
 
 export class RegistryError extends Error {
@@ -151,6 +156,23 @@ export class TrackRegistry {
     return this.locked(() => this.setSwitchLocked(ref, name, value));
   }
 
+  /**
+   * Sets the track's short name and returns it as stored. An empty name
+   * removes it, so the derived one shows, and returns undefined.
+   */
+  async setName(ref: TicketRef, name: string): Promise<string | undefined> {
+    const checked = checkTrackName(name);
+    if (!checked.ok) throw new RegistryError(checked.why);
+    return this.locked(async () => {
+      const data = await this.read();
+      const entry = needTrack(data, ref);
+      if (checked.name === "") delete entry.name;
+      else entry.name = checked.name;
+      await this.write(data);
+      return entry.name;
+    });
+  }
+
   /** Read-change-write runs under one lock: the CLI and the web page may change tracks at once. */
   private locked<T>(fn: () => Promise<T>): Promise<T> {
     return withLock(`${this.file}.lock`, { clock: this.clock, waitMs: 30_000, retryMs: 50 }, fn);
@@ -161,8 +183,7 @@ export class TrackRegistry {
       throw new RegistryError(`"${name}" is not a track switch; use one of ${SWITCH_NAMES.join(", ")}`);
     }
     const data = await this.read();
-    const entry = data.tracks.find((item) => sameTicket(parseTicketRef(item.ref), ref));
-    if (entry === undefined) throw new RegistryError(`${formatTicketRef(ref)} is not a track here; add it first`);
+    const entry = needTrack(data, ref);
     const switches: Record<string, unknown> = { ...entry.switches };
     if (value === "default") delete switches[name];
     else switches[name] = parseSwitch(value);
@@ -217,6 +238,12 @@ export function looserGates(entry: Pick<TrackEntry, "switches" | "gateSources">)
   });
 }
 
+function needTrack(data: RegistryFile, ref: TicketRef): RegistryFile["tracks"][number] {
+  const entry = data.tracks.find((item) => sameTicket(parseTicketRef(item.ref), ref));
+  if (entry === undefined) throw new RegistryError(`${formatTicketRef(ref)} is not a track here; add it first`);
+  return entry;
+}
+
 function refuseOwnGates(data: RegistryFile, ref: TicketRef): void {
   const stored = data.tracks.find((entry) => sameTicket(parseTicketRef(entry.ref), ref))?.switches;
   const own = GATE_NAMES.find((name) => stored?.[name] !== undefined && !gateLooser(name, stored[name]));
@@ -234,7 +261,7 @@ function parseSwitch(value: string): unknown {
 }
 
 function toEntry(entry: RegistryFile["tracks"][number], gates: KlyroConfig["gates"] | undefined): TrackEntry {
-  return { ref: parseTicketRef(entry.ref), addedAt: entry.addedAt, ...withDefaults(entry.switches, gates) };
+  return { ref: parseTicketRef(entry.ref), addedAt: entry.addedAt, ...withDefaults(entry.switches, gates), ...(entry.name !== undefined ? { name: entry.name } : {}) };
 }
 
 /**

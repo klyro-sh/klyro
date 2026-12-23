@@ -14,7 +14,9 @@ import {
   type RolesView,
   type SessionsResponse,
   type SettingsView,
+  type ShippedDetails,
   type ShippedView,
+  type TrackNamesView,
   SWITCHES,
   TICKET_STATUSES,
   type UpdatesView,
@@ -125,6 +127,30 @@ export const shippedSchema = z
     unread: z.array(z.string()).optional(),
   })
   .meta({ id: "ShippedView" });
+export const shippedDetailsSchema = z
+  .strictObject({
+    pr: z.string(),
+    track: z.string(),
+    mergedAt: iso,
+    ticket: z.string().optional(),
+    change: z.strictObject({ type: z.enum(CHANGE_TYPES).optional(), text: z.string() }).optional().describe("The PR's changelog entry; without a type, the ticket's title, else the PR's"),
+    builtMs: z.number().int().optional().describe("Milliseconds from the ticket's first claim to the merge"),
+    review: z.strictObject({ verdict: z.enum(["approved", "changes-requested"]), rounds: z.number().int() }).optional(),
+    checks: z.enum(["success", "failure", "pending"]).optional(),
+    size: z.strictObject({ files: z.number().int(), added: z.number().int(), removed: z.number().int() }).optional(),
+    owner: z.strictObject({ approvedAt: iso }).optional().describe("The owner's answer to the clerk's merge question; absent when Klyro knows of none"),
+    next: z
+      .strictObject({ items: z.array(z.strictObject({ ref: z.string(), title: z.string() })), more: z.number().int() })
+      .optional()
+      .describe("Open tickets this one was blocking"),
+    related: z.array(related).optional(),
+    limited: z.literal(true).optional().describe("GitHub is rate limited, and fields are missing for that reason"),
+  })
+  .meta({ id: "ShippedDetails" });
+
+export const trackNamesSchema = z
+  .strictObject({ names: z.array(z.strictObject({ ref: z.string(), name: z.string(), set: z.boolean().describe("Whether the owner set the name") })) })
+  .meta({ id: "TrackNamesView" });
 
 const switches = z
   .strictObject({
@@ -462,6 +488,8 @@ export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({
 export type SchemaChecks = [
   Assert<Matches<z.infer<typeof nowSchema>, NowView>>,
   Assert<Matches<z.infer<typeof shippedSchema>, ShippedView>>,
+  Assert<Matches<z.infer<typeof trackNamesSchema>, TrackNamesView>>,
+  Assert<Matches<z.infer<typeof shippedDetailsSchema>, ShippedDetails>>,
   Assert<Matches<z.infer<typeof settingsSchema>, SettingsView>>,
   Assert<Matches<z.infer<typeof updatesSchema>, UpdatesView>>,
   Assert<Matches<z.infer<typeof sessionsSchema>, SessionsResponse>>,

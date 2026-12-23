@@ -283,7 +283,7 @@ async function world(
       },
       state,
       sensitivePaths: clerkConfig.sensitivePaths,
-      gates: { acceptResults: gates.acceptResults, sensitiveExcept: clerkConfig.sensitiveExcept },
+      gates: { acceptResults: gates.acceptResults, sensitiveExcept: clerkConfig.sensitiveExcept, folderTrust: gates.folderTrust },
       stateDir: dir,
       clock,
       dryRun,

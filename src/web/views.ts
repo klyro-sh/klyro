@@ -1,3 +1,4 @@
+import { InvalidRequest } from "../refusal.js";
 import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
@@ -6,21 +7,24 @@ import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, errorReason, failedQuestionPull, reviewStuckPull } from "../pipeline/clerk.js";
+import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
-import type { EventBus } from "../events/bus.js";
+import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
+import type { ShippedGitHub } from "../github/shipped-details.js";
 import { configRuntimeOf, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService } from "../sessions/service.js";
 import type { SettingsService } from "../settings.js";
+import type { ReadCache } from "../tracker/tracker.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
-import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
+import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
+import { namedTracks } from "../tracks/names.js";
 import type { TrackService, TrackView } from "../tracks/service.js";
 import {
   activityText,
@@ -32,12 +36,14 @@ import {
   type SessionRow,
   type SettingsView,
   sentValue,
+  type ShippedDetails,
   type ShippedItem,
   type ShippedView,
   TICKET_STATUSES,
   type TicketCard,
   type TicketStatusName,
   type TrackBoard,
+  type TrackNamesView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
 } from "./shared.js";
@@ -55,6 +61,8 @@ export type RaisedItem = Escalation & { readonly forManager?: boolean };
 
 export interface WebViewDeps {
   readonly registry: Pick<TrackRegistry, "list">;
+  /** The kept track reads, whose titles name the tracks the owner did not; absent, no title is known. */
+  readonly cache?: Pick<ReadCache, "peek">;
   /** Signs in to GitHub on first use; a failure shows on the page, not at start. */
   readonly tracks: () => Promise<Pick<TrackService, "read">>;
   readonly sessions: () => Promise<Pick<SessionService, "list">>;
@@ -83,11 +91,25 @@ export interface WebViewDeps {
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
   /** A stuck PR's title, change request and the AI reviewer's open findings, read from GitHub when the page is built. */
   readonly reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
+  /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
+  readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
 
 interface Kept<T> {
   readonly at: number;
   readonly value: T;
+}
+
+/** The answer's fields that come from GitHub, named one by one so the reader's result can change without changing the API. */
+function githubFields({ change, review, checks, size, next, limited }: ShippedGitHub): Pick<ShippedDetails, "change" | "review" | "checks" | "size" | "next" | "limited"> {
+  return {
+    ...(change !== undefined ? { change } : {}),
+    ...(review !== undefined ? { review } : {}),
+    ...(checks !== undefined ? { checks } : {}),
+    ...(size !== undefined ? { size } : {}),
+    ...(next !== undefined ? { next } : {}),
+    ...(limited !== undefined ? { limited } : {}),
+  };
 }
 
 /** Builds what the Now, Shipped and Settings views show. */
@@ -252,6 +274,12 @@ export class WebViews {
     };
   }
 
+  /** Each registered track's name, the one `klyro track list` prints. It calls no GitHub. */
+  async trackNames(): Promise<TrackNamesView> {
+    const tracks = await namedTracks(this.deps.registry, this.deps.cache ?? { peek: async () => undefined });
+    return { names: tracks.map(({ entry, name, set }) => ({ ref: formatTicketRef(entry.ref), name, set })) };
+  }
+
   /** Tickets the clerk merged, and those closed as already fixed, in the last seven days, newest day first, in the owner's time zone. */
   async shipped(): Promise<ShippedView> {
     const { timeZone } = await this.deps.config();
@@ -279,11 +307,7 @@ export class WebViews {
           ...(event.ticket !== undefined ? { ticket: event.ticket } : {}),
           ...(event.pr !== undefined ? { pr: event.pr } : {}),
           ...(title !== undefined ? { title } : {}),
-          related: [
-            link("track", formatTicketRef(entry.ref), ticketUrl(entry.ref)),
-            event.ticket !== undefined ? refLink("ticket", event.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
-            prLink(event.pr, event.type === "ticket-closed" ? "closed without a PR" : "no PR recorded"),
-          ],
+          related: mergeRelated(entry.ref, event),
         });
       }
     }
@@ -297,6 +321,66 @@ export class WebViews {
       else days.push({ date, items: [item] });
     }
     return { days, timeZone, total: items.filter((i) => i.closed !== true).length, ...(unread.length > 0 ? { unread } : {}) };
+  }
+
+  /**
+   * The details of one merge. The event logs of the registered tracks decide
+   * which PRs it answers for, before anything is read from GitHub, so a
+   * request cannot make the owner's token read any other PR. Undefined for a
+   * PR none of them merged.
+   */
+  async shippedDetails(prText: string | null): Promise<ShippedDetails | undefined> {
+    const asked = changeOf(prText ?? undefined);
+    if (asked === undefined) throw new InvalidRequest("pr must name a pull request as owner/repo#number");
+    const found = await this.mergeOf(asked);
+    if (found === undefined) return undefined;
+    const { track, event, pr, log } = found;
+    const ticket = ticketOf(event.ticket);
+    const claimed = ticket === undefined ? undefined : firstClaim(log, ticket, event);
+    const [approvedAt, github] = await Promise.all([
+      this.mergeApproval(pr),
+      // A failed read loses GitHub's fields only, and its error may name a path, so none of it is answered.
+      (this.deps.shippedDetail?.(pr, ticket) ?? Promise.resolve({})).catch((): ShippedGitHub => ({})),
+    ]);
+    return {
+      pr: formatChangeRef(pr),
+      track: formatTicketRef(track),
+      mergedAt: event.at,
+      ...(ticket !== undefined ? { ticket: formatTicketRef(ticket) } : {}),
+      ...(claimed !== undefined ? { builtMs: Date.parse(event.at) - claimed } : {}),
+      ...(approvedAt !== undefined ? { owner: { approvedAt } } : {}),
+      related: mergeRelated(track, event),
+      ...githubFields(github),
+    };
+  }
+
+  /** The newest `merged` event about `asked` over the registered tracks, with its track's log. An unreadable log is skipped. */
+  private async mergeOf(asked: ChangeRef): Promise<{ track: TicketRef; event: KlyroEvent; pr: ChangeRef; log: readonly KlyroEvent[] } | undefined> {
+    let newest: { track: TicketRef; event: KlyroEvent; pr: ChangeRef; log: readonly KlyroEvent[] } | undefined;
+    for (const { ref: track } of await this.deps.registry.list()) {
+      const log = await this.deps.events.read(track).catch((): KlyroEvent[] => []);
+      for (const event of log) {
+        if (event.type !== "merged") continue;
+        const pr = changeOf(event.pr);
+        if (pr === undefined || !sameChange(pr, asked)) continue;
+        if (newest === undefined || Date.parse(event.at) >= Date.parse(newest.event.at)) newest = { track, event, pr, log };
+      }
+    }
+    return newest;
+  }
+
+  /**
+   * When the owner answered `merge` to the clerk's newest question about this
+   * PR that the clerk acted on; it acts only after it checked the answer and
+   * its signature. Undefined says nothing about who merged the PR.
+   */
+  private async mergeApproval(pr: ChangeRef): Promise<string | undefined> {
+    const decisions = await this.deps.store.list().catch((): Decision[] => []);
+    const approved = decisions.filter((d) => {
+      const about = changeOf(d.posted.pr);
+      return isClerkMergeQuestion(d) && d.acted?.chosen === "merge" && about !== undefined && sameChange(about, pr);
+    });
+    return approved.reduce<Decision | undefined>((a, b) => (a === undefined || b.postedAt >= a.postedAt ? b : a), undefined)?.answer?.at;
   }
 
   async settings(): Promise<SettingsView> {
@@ -601,7 +685,17 @@ function waitingOn(waits: readonly RunnerWait[], session: string): string {
   return `; ${held.length === 1 ? "1 ready ticket waits" : `${held.length} ready tickets wait`} on it: ${held.slice(0, WAITING_SHOWN).join(", ")}${rest}`;
 }
 
-/** The ticket the clerk recorded on its escalation, or undefined when it recorded none or it does not parse. */
+/** The PR a request, an event or a decision names, or undefined when it names none or it does not parse. */
+function changeOf(pr: string | undefined): ChangeRef | undefined {
+  if (pr === undefined) return undefined;
+  try {
+    return parseChangeRef(pr);
+  } catch {
+    return undefined;
+  }
+}
+
+/** The ticket the clerk recorded on its escalation or an event, or undefined when it recorded none or it does not parse. */
 function ticketOf(ticket: string | undefined): TicketRef | undefined {
   if (ticket === undefined) return undefined;
   try {
@@ -788,6 +882,25 @@ function prLink(pr: string | undefined, missing: string): RelatedLink {
     }
   }
   return { kind: "change", label: "PR", missing };
+}
+
+/** The links of a `merged` or `ticket-closed` event in `track`'s log: the track, the ticket and the PR. */
+function mergeRelated(track: TicketRef, event: KlyroEvent): RelatedLink[] {
+  return [
+    link("track", formatTicketRef(track), ticketUrl(track)),
+    event.ticket !== undefined ? refLink("ticket", event.ticket, "Ticket") : { kind: "ticket", label: "Ticket", missing: "no ticket recorded" },
+    prLink(event.pr, event.type === "ticket-closed" ? "closed without a PR" : "no PR recorded"),
+  ];
+}
+
+/** When `ticket` was first claimed before `merged`, in the same log; undefined when that event is gone. */
+function firstClaim(log: readonly KlyroEvent[], ticket: TicketRef, merged: KlyroEvent): number | undefined {
+  const times = log.flatMap((e) => {
+    if (e.type !== "claimed" || Date.parse(e.at) > Date.parse(merged.at)) return [];
+    const claimed = ticketOf(e.ticket);
+    return claimed !== undefined && sameTicket(claimed, ticket) ? [Date.parse(e.at)] : [];
+  });
+  return times.length === 0 ? undefined : Math.min(...times);
 }
 
 /** A ticket's PR entry: the recorded PR when its ref parses, or why there is none. */

@@ -574,7 +574,7 @@ describe("klyro track and ticket commands", () => {
     expect(shown).toContain("startable: blocked by 1 open issue");
 
     expect(await klyro("track", "set", "octo/app#1", "paused", "true")).toContain("paused=true");
-    expect(await klyro("track", "list")).toContain("octo/app#1  autoMerge=false requireSignature=true");
+    expect(await klyro("track", "list")).toContain('octo/app#1  "Epic"  autoMerge=false requireSignature=true');
 
     const all = await klyro("track", "show");
     expect(all).toContain("octo/app#1  Epic");
