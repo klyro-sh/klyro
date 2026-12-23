@@ -1,12 +1,10 @@
 #!/usr/bin/env node
 import { systemClock } from "./clock.js";
 import { runFastHook } from "./plugin/fast-hooks.js";
-import { HOOK_FAILED, hookCall, NO_HOOK_KIND, rerunExit } from "./plugin/hook-arguments.js";
+import { GUARD_HOOKS, HOOK_FAILED, hookCall, NO_HOOK_KIND, rerunExit } from "./plugin/hook-arguments.js";
 import { importOrRerun, processReloadDeps } from "./reload.js";
 import { safeText } from "./text.js";
 
-/** The PreToolUse guards (GUARD_HOOKS in plugin/guard-hook.ts): they run before every Bash and file tool call. */
-const GUARD_HOOKS = ["guard-bash", "guard-file", "guard-helper"];
 /** Undefined for every command that is not one of Klyro's hooks. */
 const call = hookCall(process.argv.slice(2));
 
@@ -26,7 +24,7 @@ function endAsRerun(code: number): void {
 async function runHook(hook: string, kind: string): Promise<boolean> {
   // A hook of every turn end and notification.
   if (await runFastHook(hook, { env: process.env, stdin: readStdin, clock: systemClock, kind, print: (output) => process.stdout.write(`${output}\n`) })) return true;
-  if (!GUARD_HOOKS.includes(hook)) return false;
+  if (!GUARD_HOOKS.has(hook)) return false;
   // Nothing reads stdin before the import, so a rerun after `klyro update` swapped the build mid-load gets it whole.
   const loaded = await importOrRerun(() => Promise.all([import("./plugin/guard-hook.js"), import("./paths.js")]), processReloadDeps());
   if ("exitCode" in loaded) {
@@ -35,7 +33,7 @@ async function runHook(hook: string, kind: string): Promise<boolean> {
   }
   const [{ runGuardHook }, { resolvePaths }] = loaded.module;
   const paths = resolvePaths();
-  const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir, Date.now, undefined, undefined, kind);
+  const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir, { kind });
   if (output !== "") process.stdout.write(`${output}\n`);
   return true;
 }

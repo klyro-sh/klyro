@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
-import { type BudgetLoader, GUARD_HOOKS, runGuardHook } from "../src/plugin/guard-hook.js";
+import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
@@ -1615,7 +1615,9 @@ describe("guardBash", () => {
     expect(await runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, JSON.stringify({ tool_input: { command: "npm test" } }), "/s", "/c")).toBe("");
     expect(await runGuardHook("guard-bash", {}, "not json", "/s", "/c")).toBe("");
     const bin = await readFile(join(pluginDir(), "..", "src", "bin.ts"), "utf8");
-    for (const hook of GUARD_HOOKS) expect(bin).toContain(`"${hook}"`);
+    // bin.ts takes the guards' names from the one list and loads their code by itself.
+    expect(bin).toContain("GUARD_HOOKS.has(hook)");
+    expect(bin).toContain('import("./plugin/guard-hook.js")');
   });
 
   it("checks file tool paths the same way", () => {
@@ -3108,7 +3110,7 @@ describe("guardBash's GitHub budget count", () => {
 
   it("appends one hook line for an allowed gh call, with its session", async () => {
     const stateDir = await tempDir();
-    expect(await runGuardHook("guard-bash", { KLYRO_SESSION: "klyro-worker-o-r-7" }, bash("gh pr view 1"), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    expect(await runGuardHook("guard-bash", { KLYRO_SESSION: "klyro-worker-o-r-7" }, bash("gh pr view 1"), stateDir, join(stateDir, "c"), { now: () => NOW })).toBe("");
     const lines = await hookLines(stateDir);
     expect(lines).toHaveLength(1);
     expect(lines[0]).toEqual({ v: 1, at: NOW, src: "hook", cmd: "gh pr", session: "klyro-worker-o-r-7", calls: 1 });
@@ -3116,7 +3118,7 @@ describe("guardBash's GitHub budget count", () => {
 
   it("appends nothing for a refused command", async () => {
     const stateDir = await tempDir();
-    const output = await runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr view 1 && gh pr merge 1"), stateDir, join(stateDir, "c"), () => NOW);
+    const output = await runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr view 1 && gh pr merge 1"), stateDir, join(stateDir, "c"), { now: () => NOW });
     expect(output).toMatch(/"permissionDecision":"deny"/);
     expect(await hookLines(stateDir)).toEqual([]);
   });
@@ -3124,7 +3126,7 @@ describe("guardBash's GitHub budget count", () => {
   it("counts every gh call of one long allowed command through the hook", async () => {
     const command = Array.from({ length: 400 }, (_, i) => `gh pr view ${i}`).join("; ");
     const stateDir = await tempDir();
-    expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+    expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), { now: () => NOW })).toBe("");
     expect(await hookLines(stateDir)).toEqual([{ v: 1, at: NOW, src: "hook", cmd: "gh pr", calls: 400 }]);
   });
 
@@ -3132,7 +3134,7 @@ describe("guardBash's GitHub budget count", () => {
     const command = `gh pr view 1 ${"a".repeat(8_000)}`;
     const larger = { reading: 1_000_000, command: 1_000_000 };
     const stateDir = await tempDir();
-    const output = await runGuardHook("guard-bash", {}, JSON.stringify({ limits: larger, tool_input: { command, limits: larger } }), stateDir, join(stateDir, "c"), () => NOW);
+    const output = await runGuardHook("guard-bash", {}, JSON.stringify({ limits: larger, tool_input: { command, limits: larger } }), stateDir, join(stateDir, "c"), { now: () => NOW });
     expect(JSON.parse(output).hookSpecificOutput).toMatchObject({ permissionDecision: "deny", permissionDecisionReason: expect.stringContaining(LENGTH_REASON) });
     expect(await hookLines(stateDir)).toEqual([]);
   });
@@ -3143,7 +3145,7 @@ describe("guardBash's GitHub budget count", () => {
     const stateDir = await tempDir();
     limits.lifted = true;
     try {
-      expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
+      expect(await runGuardHook("guard-bash", {}, bash(command), stateDir, join(stateDir, "c"), { now: () => NOW })).toBe("");
     } finally {
       limits.lifted = false;
     }
@@ -3155,8 +3157,8 @@ describe("guardBash's GitHub budget count", () => {
     const { chmod } = await import("node:fs/promises");
     await chmod(stateDir, 0o500);
     try {
-      expect(await runGuardHook("guard-bash", {}, bash("gh pr view 1"), stateDir, join(stateDir, "c"), () => NOW)).toBe("");
-      expect(await runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr merge 1"), stateDir, join(stateDir, "c"), () => NOW)).toMatch(/"permissionDecision":"deny"/);
+      expect(await runGuardHook("guard-bash", {}, bash("gh pr view 1"), stateDir, join(stateDir, "c"), { now: () => NOW })).toBe("");
+      expect(await runGuardHook("guard-bash", { KLYRO_ROLE: "worker" }, bash("gh pr merge 1"), stateDir, join(stateDir, "c"), { now: () => NOW })).toMatch(/"permissionDecision":"deny"/);
     } finally {
       await chmod(stateDir, 0o700);
     }
@@ -3177,7 +3179,7 @@ describe("the guard hook's budget step", () => {
     return stateDir;
   };
   const hook = (stateDir: string, command: string, env: Record<string, string> = WORKER, loadBudget?: BudgetLoader) =>
-    runGuardHook("guard-bash", env, bash(command), stateDir, join(stateDir, "config"), () => NOW, ...(loadBudget !== undefined ? [loadBudget] : []));
+    runGuardHook("guard-bash", env, bash(command), stateDir, join(stateDir, "config"), { now: () => NOW, ...(loadBudget !== undefined ? { loadBudget } : {}) });
   const reason = (output: string) => (JSON.parse(output) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
 
   it("refuses session gh reads while the budget is low, naming the reset", async () => {

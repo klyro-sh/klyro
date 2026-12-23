@@ -4,10 +4,16 @@
  * `klyro update` has the rest of the build half swapped.
  */
 
+/**
+ * The PreToolUse guards. They run before every Bash and file tool call, so
+ * `bin.ts` runs them without loading the whole CLI; `klyro hook guard-*`
+ * runs the same code.
+ */
+export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-helper"]);
 /** The hooks that can refuse a tool call of a session. Exit code 2 refuses the call, on Claude Code and on Codex. */
-const TOOL_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "ask"]);
+export const TOOL_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "ask"]);
 /** Every other hook but `guard-helper`. Never exit code 2: after a stop Codex reads it as "go on", and on a prompt as a refusal. */
-const OTHER_HOOKS: ReadonlySet<string> = new Set(["session-start", "prompt", "notification", "stop", "stop-failure", "session-end"]);
+export const OTHER_HOOKS: ReadonlySet<string> = new Set(["session-start", "prompt", "notification", "stop", "stop-failure", "session-end"]);
 
 /** The kinds with an adapter in src/runtimes/hook-adapters.ts; test/hook-arguments.test.ts keeps the two the same. */
 export const HOOK_KINDS: readonly string[] = ["claude-code", "codex"];

@@ -3,15 +3,14 @@ import { closeSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, rerunExit } from "../src/plugin/hook-arguments.js";
+import { GUARD_HOOKS, HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, OTHER_HOOKS, rerunExit, TOOL_HOOKS } from "../src/plugin/hook-arguments.js";
+import { buildProgram } from "../src/cli.js";
 import { failsClosed, hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
 import { tempDir } from "./helpers.js";
 
 /** What src/bin.ts decides from a hook command's arguments, before it loads any hook code (klyro-sh/klyro#628). */
 
-const TOOL_HOOKS = ["guard-bash", "guard-file", "ask"];
-const OTHER_HOOKS = ["session-start", "prompt", "notification", "stop", "stop-failure", "session-end"];
 /** Each list of extra arguments, the kind it names, and the tool hooks' exit code when they cannot answer. */
 const ARGUMENTS: ReadonlyArray<readonly [readonly string[], string | undefined, 1 | 2]> = [
   [[], "claude-code", 1],
@@ -56,11 +55,24 @@ describe("a hook command's arguments", () => {
     expect(RUNTIME_KINDS.map((kind) => [kind, failsClosed(kind)])).toEqual([["claude-code", false], ["codex", true], ["local-pi", true]]);
   });
 
+  it("know every command registered under `klyro hook`, so a new one cannot fail open unseen", () => {
+    const registered = buildProgram().commands.find((command) => command.name() === "hook")?.commands.map((command) => command.name()) ?? [];
+    expect([...TOOL_HOOKS, ...OTHER_HOOKS, "guard-helper"].sort()).toEqual(registered.sort());
+    expect([...TOOL_HOOKS]).toEqual(["guard-bash", "guard-file", "ask"]);
+    // A tool hook that needs no CLI is a guard; a guard is a tool hook or guard-helper.
+    expect([...GUARD_HOOKS]).toEqual(["guard-bash", "guard-file", "guard-helper"]);
+  });
+
   it("are read by a module that imports nothing", async () => {
     expect(await readFile(join(import.meta.dirname, "..", "src", "plugin", "hook-arguments.ts"), "utf8")).not.toMatch(/^import |import\(/m);
   });
 });
 
+/**
+ * A real process on purpose: the exit code and stderr of a hook that fails
+ * outside its own code are what refuse the call, and only src/bin.ts's top
+ * level sets them. A fault there would let every call run with the unit tests green.
+ */
 describe("the hook process", () => {
   const ROOT = join(import.meta.dirname, "..");
   /** Runs `klyro hook …` from src/ with a stdin that cannot be read, so the hook fails before it can reply. */

@@ -27,12 +27,16 @@ const loadBudgetGuard: BudgetLoader = async () => {
   return { readBudget, budgetLow: guard.budgetLow, guardPercent: guard.guardPercent, noteOnce: guard.noteOnce, guardLogLine: guard.guardLogLine, resetTime: guard.resetTime };
 };
 
-/**
- * The PreToolUse guards. They run before every Bash and file tool call, so
- * `bin.ts` runs them without loading the whole CLI; `klyro hook guard-*`
- * runs the same code.
- */
-export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-helper"]);
+/** What a caller of runGuardHook may set; only `kind` is for more than tests. */
+export interface GuardHookOptions {
+  /** The runtime kind that sent the call; Claude Code's when unset. */
+  readonly kind?: string;
+  /** Reads and answers the call in place of the kind's own adapter. */
+  readonly adapter?: HookAdapter;
+  readonly now?: () => number;
+  readonly loadBudget?: BudgetLoader;
+  readonly realpath?: Realpath;
+}
 
 /** Why a call is refused when its check failed, on a kind that fails closed. Never the error's message, which can quote the call. */
 export const CHECK_FAILED_REASON = "this call could not be checked, so it is refused. If it happens again, run `klyro doctor` or tell your manager.";
@@ -55,12 +59,10 @@ export async function runGuardHook(
   stdin: string,
   stateDir: string,
   configDir: string,
-  now: () => number = Date.now,
-  loadBudget: BudgetLoader = loadBudgetGuard,
-  realpath?: Realpath,
-  kind: string = DEFAULT_HOOK_KIND,
-  adapter: HookAdapter | undefined = hookAdapter(kind),
+  options: GuardHookOptions = {},
 ): Promise<string> {
+  const { now = Date.now, loadBudget = loadBudgetGuard, realpath, kind = DEFAULT_HOOK_KIND } = options;
+  const adapter = options.adapter ?? hookAdapter(kind);
   if (adapter === undefined) throw new Error(NO_HOOK_KIND);
   const closed = failsClosed(kind);
   if (hook === "guard-helper") return helperReply(adapter, closed, env, stdin, stateDir, configDir, realpath);

@@ -146,7 +146,7 @@ describe("Claude Code's hook adapter: replies", () => {
 
   it("gives the guard the same output without a runtime kind and with claude-code, and still allows what it cannot read", async () => {
     const env = { KLYRO_ROLE: "worker", KLYRO_ROOT: "/klyro-test/w" };
-    const run = (hook: string, stdin: string, ...kind: string[]) => runGuardHook(hook, env, stdin, "/klyro-test/s", "/klyro-test/c", Date.now, undefined, undefined, ...kind);
+    const run = (hook: string, stdin: string, kind?: string) => runGuardHook(hook, env, stdin, "/klyro-test/s", "/klyro-test/c", kind !== undefined ? { kind } : {});
     const outputs: string[] = [];
     for (const [hook, stdin] of [
       ["guard-bash", '{"tool_name":"Bash","tool_input":{"command":"gh pr merge 1"}}'],

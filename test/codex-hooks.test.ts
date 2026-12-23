@@ -45,7 +45,7 @@ beforeEach(async () => {
 });
 
 const run = (hook: string, input: unknown, { kind = "codex", env = ENV as Record<string, string>, adapter }: { kind?: string; env?: Record<string, string>; adapter?: HookAdapter } = {}) =>
-  runGuardHook(hook, env, typeof input === "string" ? input : JSON.stringify(input), stateDir, "/klyro-test/c", Date.now, undefined, undefined, kind, ...(adapter !== undefined ? [adapter] : []));
+  runGuardHook(hook, env, typeof input === "string" ? input : JSON.stringify(input), stateDir, "/klyro-test/c", { kind, ...(adapter !== undefined ? { adapter } : {}) });
 
 /** The reason of a refusal Codex accepts: it drops an answer with any other key, or with a blank reason, and lets the call run. */
 function refusal(output: string): string {

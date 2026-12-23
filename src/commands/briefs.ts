@@ -13,8 +13,8 @@ import { sessionStartContext } from "../plugin/hooks.js";
 import { prepareShell } from "../runtimes/claude-code/shell.js";
 import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
 import type { HookAdapter, HookEvent } from "../runtimes/types.js";
-import { NO_HOOK_KIND } from "../plugin/hook-arguments.js";
-import { CHECK_FAILED_REASON, GUARD_HOOKS, runGuardHook } from "../plugin/guard-hook.js";
+import { GUARD_HOOKS, NO_HOOK_KIND } from "../plugin/hook-arguments.js";
+import { CHECK_FAILED_REASON, runGuardHook } from "../plugin/guard-hook.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
 import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
@@ -346,7 +346,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .description(guardTexts[name] ?? "")
       .addOption(runtimeOption())
       .action(async (options: { runtime: string }) => {
-        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir, Date.now, undefined, undefined, options.runtime);
+        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir, { kind: options.runtime });
         if (output !== "") print(output);
       });
   }
