@@ -80,8 +80,8 @@ const sizeSchema = z.object({ files: count, added: count, removed: count });
 /** A complete read of a merged pull request, as the read cache keeps it; its texts are display-ready. */
 const keptPullSchema = z.object({
   title: z.string(),
-  /** The changelog entry, or null when the PR has none that reads as one. */
-  entry: z.object({ type: z.enum(CHANGE_TYPES), text: z.string() }).nullable(),
+  /** The changelog entry, null when the PR has none that reads as one, or "unseen" when it may be past the files read. */
+  entry: z.union([z.object({ type: z.enum(CHANGE_TYPES), text: z.string() }), z.literal("unseen")]).nullable(),
   review: reviewSchema.optional(),
   checks: checksSchema.optional(),
   size: sizeSchema,
@@ -192,12 +192,11 @@ function pullOf(data: Record<string, unknown>, errors: readonly GqlError[]): { p
   const files = part(filesSchema, raw["files"]);
   const file = files?.nodes.find((f) => f?.changeType === "ADDED" && isEntryFile(f.path))?.path;
   if (file !== undefined && !merge) complete = false;
-  // Past the files read there may still be an entry, so having seen none proves nothing and is not kept.
-  const noEntry = files !== undefined && file === undefined && size !== undefined && size.files <= FILES_READ;
-  if (file === undefined && !noEntry) complete = false;
+  // With files left unread, having seen no entry does not prove there is none. Another read would see the same files, so the rest is kept.
+  const allRead = files !== undefined && (files.nodes.length < FILES_READ || raw["changedFiles"] === FILES_READ);
   const parts: PullParts = {
     title: title === undefined ? undefined : shown(title),
-    entry: noEntry ? null : undefined,
+    entry: files === undefined || file !== undefined ? undefined : allRead ? null : "unseen",
     review: reviews === undefined ? undefined : reviewOf(reviews.nodes),
     checks: rollup ? CHECKS[rollup.state] : undefined,
     size,
@@ -295,8 +294,9 @@ export class ShippedReader {
     const issue = issueRead?.value ?? withKeptTitle(taken ?? issueRead?.got?.issue, keptIssue);
 
     const title = issue?.title ?? pull?.title;
-    // An entry that is there but could not be read is not told by a title: that would hide it.
-    const change = pull?.entry === null ? (title === undefined ? undefined : { text: title }) : pull?.entry;
+    // An entry that is there but could not be read, or may be there unseen, is not told by a title: that would hide it.
+    const entry = pull?.entry === "unseen" ? undefined : pull?.entry;
+    const change = entry === null ? (title === undefined ? undefined : { text: title }) : entry;
     const next = issue !== undefined && this.current(issue) ? issue.next : undefined;
     return {
       ...(change !== undefined ? { change } : {}),

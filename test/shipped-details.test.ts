@@ -112,14 +112,23 @@ describe("ShippedReader", () => {
     expect(hub.names()).toEqual(["ShippedPull"]);
   });
 
-  it("keeps no missing entry for a pull request with files it did not read", async () => {
+  it("does not take an entry for missing when files were left unread, and reads the pull request once", async () => {
     const { hub, read } = await reader();
-    const nodes = Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts`, changeType: "ADDED" }));
-    hub.pull = pull({ changedFiles: 101, files: { nodes } });
-    expect(await read()).not.toHaveProperty("change");
+    hub.pull = pull({ changedFiles: 101, files: { nodes: Array.from({ length: 100 }, (_, i) => ({ path: `src/${i}.ts`, changeType: "ADDED" })) } });
+    const first = await read();
+    expect(first).not.toHaveProperty("change");
+    expect(first.size).toMatchObject({ files: 101 });
     hub.names();
-    hub.pull = pull({ changedFiles: 101 });
-    expect((await read()).change).toMatchObject({ type: expect.any(String) });
+    expect(await read()).toEqual(first);
+    expect(hub.names()).toEqual([]);
+  });
+
+  it("still tells the change by the title when only the size cannot be read", async () => {
+    const { hub, read } = await reader();
+    hub.pull = pull({ additions: "many", files: { nodes: [{ path: "src/a.ts", changeType: "ADDED" }] } });
+    const details = await read();
+    expect(details.change).toEqual({ text: "Show more" });
+    expect(details).not.toHaveProperty("size");
   });
 
   it("keeps a missing entry when every file was read", async () => {
