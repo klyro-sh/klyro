@@ -3,9 +3,11 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
+import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
+import { downloadOwnArtifact } from "../sessions/own-artifact.js";
 import { reportResult } from "../sessions/report.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
@@ -271,6 +273,19 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
         await reportResult(
           { env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), tracks: () => createTrackService(deps) },
           options.file,
+        ),
+      );
+    });
+
+  worker
+    .command("artifact <run> <name>")
+    .description("Save an artifact of a CI run on your own PR's head as one zip file in the top folder of this worker's worktree (run from there); it is never unpacked")
+    .allowExcessArguments(false)
+    .action(async (run: string, name: string) => {
+      print(
+        await downloadOwnArtifact(
+          { env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), host: async (ticket) => codeHostFor(await signInCodeHosts(deps), ticket) },
+          { run, name },
         ),
       );
     });
