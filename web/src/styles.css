@@ -53,6 +53,7 @@ h3 { font-size: var(--text-md); font-weight: var(--weight-strong); color: var(--
 
 .away-line { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap; }
 .away-line p { margin: 0; }
+.away-line strong { font-weight: var(--weight-strong); }
 
 .view-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
 .head-tools { display: flex; align-items: center; gap: var(--space-5); }

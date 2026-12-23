@@ -561,6 +561,10 @@ describe("the navigation", async () => {
     expect(declsFor(wide, ".side nav a[aria-current]")).toMatchObject({ background: "var(--side-current)", color: "var(--side-current-text)" });
   });
 
+  it("sets the away line's state in the strong weight, not the browser's bold", () => {
+    expect(declsFor(styles, ".away-line strong")).toEqual({ "font-weight": "var(--weight-strong)" });
+  });
+
   it("takes every colour from the --side tokens", () => {
     const used = rules(styles).filter((r) => r.selectors.some((s) => s.startsWith(".side"))).flatMap((r) => ["color", "background", "border-color", "border-top", "outline"].map((p) => r.decls[p])).filter((v) => v !== undefined);
     expect(used.length).toBeGreaterThan(8);
