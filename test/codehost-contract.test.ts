@@ -404,7 +404,8 @@ describe("with the network off", () => {
 
     const suite = read("test/codehost-contract.ts");
     const code = suite.replace(/\/\*.*?\*\//gs, "").replace(/^\s*\/\/.*$/gm, "");
-    const unused = methods.filter((name) => !new RegExp(`\\b${name}\\b`).test(code)).sort();
+    const used = new Set(code.match(/\w+/g));
+    const unused = methods.filter((name) => !used.has(name)).sort();
     const listed = (text: string) => {
       const sentence = /It does not cover (.*?) yet\./.exec(text.replace(/\n \* ?|\n/g, " "))?.[1] ?? "";
       return [...sentence.matchAll(/`(\w+)`/g)].map((m) => m[1] ?? "").sort();
