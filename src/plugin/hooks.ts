@@ -639,13 +639,14 @@ export const PULL_BRANCH_REASON =
 const PULL_CREATE_FIRST = /^[ \t]*gh[ \t]+pr[ \t]+create(?![A-Za-z0-9_-])/;
 /** A branch name with nothing the shell or `gh` reads in another way. */
 const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/;
-/** An argument `gh` may read as naming the branch again: `--head`, or `-H`, also in a group of short options (`-dH`). */
+/** An argument `gh` may read as naming the branch again: `--head`, or `-H`, also in a group of short options (`-dH`). A value such as `-Hx` looks the same and is refused: `--title=-Hx` passes. */
 const HEAD_AGAIN = /^(?:--head(?:=|$)|-(?!-)[^=]*H)/;
 
 /**
  * Why a worker's `gh pr create` is refused: without `--head`, `gh` works out
  * the branch from the state of the worktree. A worker knows its branch, so it
- * names it, first and once, since the last value counts for `gh`.
+ * names it, first and once, since the last value counts for `gh`. Only the form
+ * is checked, not that the branch is the worker's own.
  * It is asked after plainCallReason passed, so the call holds only plain
  * characters and single-quoted pieces.
  */

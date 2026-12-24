@@ -1754,6 +1754,7 @@ describe("a worker's commands that run outside its sandbox", () => {
       "gh pr create --head klyro/12 --draft --title 'x' --body-file b.md 2>&1",
       "gh pr create --head klyro/12 --draft --title 'it'\\''s done' --body-file b.md",
       "gh pr create --head klyro/12 --label High --title 'Add H' --body-file b.md",
+      "gh pr create --head klyro/12 --title=-Hx --body-file b.md",
     ];
     const unnamed = [
       "gh  pr  create --draft --title x --body-file b.md",
