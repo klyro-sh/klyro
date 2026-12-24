@@ -142,11 +142,14 @@ export function Health() {
   );
 }
 
+/** How many checks pass, as the heading and a group say it. */
+const passCount = (count: number) => (count === 1 ? "one passes" : `${count} pass`);
+
 /** The checks' result as the page's heading. A failure is the news, so warnings are counted only without one. */
 function resultOf(checks: readonly HealthCheck[]): string {
   const count = (status: HealthCheck["status"]) => checks.filter((c) => c.status === status).length;
   const [fail, warn, pass] = [count("fail"), count("warn"), count("ok")];
-  if (fail > 0) return `${fail === 1 ? "One check fails" : `${fail} checks fail`}, ${pass} pass`;
+  if (fail > 0) return `${fail === 1 ? "One check fails" : `${fail} checks fail`}, ${passCount(pass)}`;
   if (warn > 0) return `No check fails, ${warn === 1 ? "one needs" : `${warn} need`} a look`;
   if (pass === 0) return "No checks ran";
   return pass === 1 ? "The one check passes" : `All ${pass} checks pass`;
@@ -222,7 +225,7 @@ function Passing({ checks, ...does }: Does & { checks: readonly HealthCheck[] })
             <summary>
               <span className="health-group-name">{group}</span>
               <span className="health-group-labels">{own.map((c) => checkPlace(c.name).label).join(", ")}</span>
-              <span className="health-group-count">{own.length} pass</span>
+              <span className="health-group-count">{passCount(own.length)}</span>
             </summary>
             <ul className="health-list">
               {own.map((check) => (

@@ -71,7 +71,7 @@ describe("Health on the shared components", () => {
     at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
-    await screen.findByRole("heading", { name: "One check fails, 1 pass" });
+    await screen.findByRole("heading", { name: "One check fails, one passes" });
     expect(classesOf(screen.getByRole("button", { name: "Check again" }))).toContain("k-button-secondary");
     expect(classesOf(screen.getByRole("button", { name: "Uninstall the scheduled jobs" }))).toContain("k-button-text-danger");
     expect(classesOf(screen.getByRole("button", { name: "Run: Start the triage now" }))).toContain("k-button-text");
@@ -84,7 +84,7 @@ describe("Health on the shared components", () => {
     render(<App />);
     expect((await screen.findByText("Running the checks…")).getAttribute("role")).toBe("status");
     await act(async () => answer(new Response(JSON.stringify(health), { status: 200 })));
-    expect(await screen.findByRole("heading", { name: "One check fails, 1 pass" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "One check fails, one passes" })).toBeTruthy();
   });
 
   it("shows a failed read as an alert", async () => {

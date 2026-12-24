@@ -68,6 +68,7 @@ describe("the result", () => {
   it.each<[string, HealthCheck[]]>([
     ["One check fails, 18 pass", [...many("ok", 18), ...many("warn", 2), ...many("fail", 1)]],
     ["2 checks fail, 0 pass", many("fail", 2)],
+    ["One check fails, one passes", [...many("ok", 1), ...many("fail", 1)]],
     ["No check fails, 2 need a look", [...many("ok", 3), ...many("warn", 2)]],
     ["No check fails, one needs a look", [...many("ok", 3), ...many("warn", 1)]],
     ["All 21 checks pass", many("ok", 21)],
@@ -142,7 +143,7 @@ describe("the checks", () => {
     const groups = [...document.querySelectorAll<HTMLDetailsElement>("details.health-group")];
     expect(groups.map((g) => [g.open, ...[...(g.querySelector("summary")?.children ?? [])].map((c) => c.textContent)])).toEqual([
       [false, "Tools", "git, tmux", "2 pass"],
-      [false, "Storage", "Disk", "1 pass"],
+      [false, "Storage", "Disk", "one passes"],
       [false, "Other", "new thing, constructor", "2 pass"],
     ]);
     expect(within(groups[1] as HTMLElement).getByText("28 worktrees")).toBeTruthy();
