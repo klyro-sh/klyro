@@ -3746,6 +3746,19 @@ describe("clerk", () => {
       expect((await w.inbox.store.get(w.id)).acted).toMatchObject({ chosen: "merge" });
     });
 
+    it("acts on a merge question that was already stored, and asks no second one", async () => {
+      const w = await heldWithQuestion();
+      const { posted } = await w.inbox.store.get(w.id);
+      await rm(join(w.dir, "decisions", `${w.id}.json`));
+      await w.inbox.store.post(posted);
+      await w.clerk().run();
+      expect((await w.inbox.store.list()).map((d) => [d.posted.id, d.status])).toEqual([[w.id, "open"]]);
+      await signedMerge(w);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+      expect((await w.inbox.store.get(w.id)).acted).toMatchObject({ chosen: "merge" });
+    });
+
     it("does not merge on a signed answer whose decision was edited afterwards", async () => {
       const w = await heldWithQuestion();
       await signedMerge(w);

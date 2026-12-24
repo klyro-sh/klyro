@@ -716,6 +716,27 @@ describe("doctor: the AI runtime check", () => {
     });
   });
 
+  it("links a missing program to its own runtime's command, also beside a role it cannot run, and one with no such setting to none", async () => {
+    const missing = async (id: string, config: unknown) => {
+      const { run } = fakeRunner((program, args) => (program === "gone-cli" || program === "pi" ? { code: 127 } : allToolsWork(program, args)));
+      const d = await deps({ run });
+      await withConfig(d, config);
+      return (await runDoctor(d)).find((r) => r.name === `runtime ${id}`);
+    };
+    const link = (id: string) => ({ kind: "page", page: "/settings", setting: `runtimes.${id}.command`, label: expect.stringContaining(" in Settings"), command: `klyro config explain runtimes.${id}.command` });
+    const cx = { cx: { kind: "codex", command: "gone-cli" } };
+    const blind = await missing("cx", { runtimes: cx, inbox: { blindPickRuntime: "cx" } });
+    expect(blind).toMatchObject({ status: "fail", detail: expect.stringContaining("not found or not working"), fixes: [link("cx")] });
+    const refused = await missing("cx", { runtimes: cx, sessions: { triage: { runtime: "cx" } } });
+    expect(refused).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx"), fixes: [link("cx")] });
+    const second = await missing("cc2", { runtimes: { cc2: { kind: "claude-code", command: "gone-cli" } }, sessions: { worker: { runtime: "cc2" } } });
+    expect(second).toMatchObject({ status: "fail", fixes: [link("cc2")] });
+    const local = { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:11434/v1" };
+    const pi = await missing("desk", { runtimes: { desk: { kind: "local-pi", local } }, inbox: { blindPickRuntime: "desk" } });
+    expect(pi).toMatchObject({ status: "fail", detail: expect.stringContaining("not found or not working") });
+    expect(pi?.fixes).toBeUndefined();
+  });
+
   it("warns on a CLI that is too old or cannot say, and fails one both signed out and too old", async () => {
     const old = await check(await deps({ run: runtimeRun({ stdout: "2.1.200 (Claude Code)" }, { stdout: '{"loggedIn":true}' }).run }));
     expect(old.result?.status).toBe("warn");
