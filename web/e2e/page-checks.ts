@@ -226,7 +226,9 @@ export function navigationProblems(): Problem[] {
       const style = getComputedStyle(child);
       if (style.display === "none") continue;
       const r = child.getBoundingClientRect();
-      if (style.visibility !== "hidden" && r.width > 1 && r.height > 1 && (last === undefined || r.bottom > last.bottom)) last = { el: child, bottom: r.bottom };
+      // As in overlap: what a closed details holds has a box in Chrome, but does not show. Its children are still walked,
+      // since an element with display: contents has no box of its own and theirs count.
+      if (style.visibility !== "hidden" && child.checkVisibility() && r.width > 1 && r.height > 1 && (last === undefined || r.bottom > last.bottom)) last = { el: child, bottom: r.bottom };
       if (style.overflowY === "visible") walk(child);
     }
   };

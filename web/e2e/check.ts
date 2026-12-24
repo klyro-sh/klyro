@@ -1276,7 +1276,7 @@ async function phoneSelfTest(browser: Browser): Promise<string[]> {
     if (steps.join("; ") !== (wanted ?? "")) missed.push(`webcheck self-test: phone-run said "${steps.join("; ")}" of ${BROKEN_PLACES[i]?.path}, not "${wanted ?? ""}"`);
     if (wanted === undefined && (report?.measured ?? 0) === 0) missed.push(`webcheck self-test: phone-run did not check ${BROKEN_PLACES[i]?.path} after the places that failed`);
   });
-  if (!(await strayProblems(tools, STRAY_URL)).some((p) => p.check === "origin" && p.detail.includes(STRAY_URL))) missed.push(`webcheck self-test: origin did not report ${STRAY_URL}`);
+  if (!(await strayProblems(tools, STRAY_URL)).some((p) => p.check === "origin" && p.detail === `asked for ${STRAY_URL}`)) missed.push(`webcheck self-test: origin did not report ${STRAY_URL}`);
   return missed;
 }
 

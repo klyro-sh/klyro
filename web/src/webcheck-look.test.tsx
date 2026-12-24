@@ -221,6 +221,19 @@ describe("navigationProblems", () => {
     expect(broken()).toEqual(["link-lines", "header-bottom", "focus-room", "link-count", "link-row", "view-above"]);
   });
 
+  it("counts what an open details holds, and not what a closed one does", () => {
+    allVisible();
+    at(360);
+    document.documentElement.style.scrollPaddingBottom = "62px";
+    page("0,838,360,62", [...ROW, { box: HIDDEN }], 800);
+    const main = document.querySelector("main");
+    main?.insertAdjacentHTML("beforeend", '<details style="overflow-y: visible" data-box="0,700,360,46"><summary data-box="0,700,360,46">Details</summary><p data-box="0,746,360,300">Text</p></details>');
+    expect(broken()).toEqual([]);
+    main?.querySelector("details")?.setAttribute("open", "");
+    expect(broken()).toEqual(["view-above"]);
+    document.documentElement.style.scrollPaddingBottom = "";
+  });
+
   it("fails a page with no header", () => {
     at(1280);
     layOut("<main></main>");
