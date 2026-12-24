@@ -13,6 +13,8 @@ import { visibleLines } from "./visible-lines.js";
 
 /** A closing word on its own. "part of", "ref" and "related to" are not among them. */
 const KEYWORD = /(?<![\p{L}\p{N}_-])(?:close[sd]?|closing|fix(?:e[sd]|ing)?|resolv(?:e[sd]?|ing)|complet(?:e[sd]?|ing)|implement(?:s|ed|ing)?):?[ \t]+/giu;
+/** The words Linear's documentation says link a pull request to an issue without closing it, and "Linear issue", which it lists as a magic word and Klyro reads as a mention. */
+const LINKING = /(?<![\p{L}\p{N}_-])(?:refs?|references|part[ \t]+of|contributes[ \t]+to|towards?|relates[ \t]+to|related[ \t]+to|linear[ \t]+issue):?[ \t]+/giu;
 /** One issue: its id or its linear.app link, bare or as a Markdown link. The whole number is read, so APP-42 is never APP-4. */
 const ISSUE = /\[?(?:https:\/\/linear\.app\/([a-z0-9-]+)\/issue\/)?([A-Z][A-Z0-9]{0,19}-[1-9]\d{0,15})(?![\p{L}\p{N}_-])(?:\/[\w-]*)?(?:\]\([^\s()]*\))?/iuy;
 /** What stands between two issues of one list. */
@@ -67,11 +69,21 @@ function paragraphs(text: string): string[] {
  * and neither does another prefix: "fix UTF-8" names no issue.
  */
 export function linearClosings(text: string, ticket: TicketRef): string[] {
+  return issuesAfter(KEYWORD, text, ticket);
+}
+
+/** Each issue of the ticket's own team that a linking word in `text` names, read as `linearClosings` reads its words: Linear attaches the pull request to it. */
+export function linearLinks(text: string, ticket: TicketRef): string[] {
+  return issuesAfter(LINKING, text, ticket);
+}
+
+/** The issues of the ticket's own team that stand right after a match of `words`, alone or in a list. */
+function issuesAfter(words: RegExp, text: string, ticket: TicketRef): string[] {
   const { workspace, id } = linearParts(ticket.key);
   const team = id.slice(0, id.lastIndexOf("-") + 1);
   const found = new Set<string>();
   for (const shown of paragraphs(text)) {
-    for (const keyword of shown.matchAll(KEYWORD)) {
+    for (const keyword of shown.matchAll(words)) {
       let at = keyword.index + keyword[0].length;
       for (;;) {
         ISSUE.lastIndex = at;

@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
-import { trackerClosings } from "../tracker/closings.js";
+import { trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -113,7 +113,8 @@ export function parseFindings(text: string): { file?: FindingsFile; problems: st
 /**
  * What is wrong with the Linear ids a file's findings are deferred to, for
  * the ticket the report is for: an id is another issue of the ticket's own
- * team, and nothing the PR body would say about the finding closes it. A
+ * team, and nothing the PR body would say about the finding closes it or links
+ * the PR to it: the clerk does not merge a PR linked to a second issue. A
  * number is not checked.
  */
 export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[] {
@@ -127,8 +128,10 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
     if (!id.startsWith(team)) return [`${f.id}: ${id} is not an issue of the ticket's own Linear team, whose ids start with ${team}`];
     if (id === own) return [`${f.id}: ${id} is the ticket itself; name the follow-up it is deferred to`];
     // The whole line too: a backtick in one field can end a code span that hides a closing word in another.
-    const closes = [inline(f.title, 200), dispositionText(f), findingLine(f)].some((text) => trackerClosings(text, ticket)?.includes(id) === true);
-    return closes ? [`${f.id}: its title or reason would close ${id} when the PR merges; reword it without a closing word such as "fix" before the id`] : [];
+    const texts = [inline(f.title, 200), dispositionText(f), findingLine(f)];
+    const names = (read: typeof trackerClosings) => texts.some((text) => read(text, ticket)?.includes(id) === true);
+    if (names(trackerLinks)) return [`${f.id}: its title or reason would link the PR to ${id}, and the clerk does not merge a PR linked to a second issue; reword it without a linking word such as "part of" or "related to" before the id`];
+    return names(trackerClosings) ? [`${f.id}: its title or reason would close ${id} when the PR merges; reword it without a closing word such as "fix" before the id`] : [];
   });
 }
 

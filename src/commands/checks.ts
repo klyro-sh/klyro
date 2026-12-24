@@ -144,15 +144,15 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (kind === "scenario") return reportScenario(text, options.file, ticket, dir);
       if (kind === "proof") return reportProof(text, options.file, ticket, dir);
       const parsed = parseFindings(text);
-      const invalid = (problems: readonly string[]) => {
-        print(`${options.file} is not a valid findings file; nothing was reported:`);
+      const refuse = (heading: string, problems: readonly string[]) => {
+        print(`${heading}; nothing was reported:`);
         for (const problem of problems) print(safeText(problem));
         io.fail();
       };
-      if (parsed.file === undefined) return invalid(parsed.problems);
+      if (parsed.file === undefined) return refuse(`${options.file} is not a valid findings file`, parsed.problems);
       const ref = ticket();
       const problems = followUpProblems(parsed.file, ref);
-      if (problems.length > 0) return invalid(problems);
+      if (problems.length > 0) return refuse(`${options.file} defers findings to follow-ups that do not fit ${formatTicketRef(ref)}`, problems);
       await reportFindings(kind, parsed.file, ref, dir);
     });
 
