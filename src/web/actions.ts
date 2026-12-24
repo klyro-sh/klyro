@@ -10,7 +10,7 @@ import { SessionError } from "../sessions/service.js";
 import { TmuxError } from "../sessions/tmux.js";
 import { BriefError } from "../tickets/brief.js";
 import { priorityText } from "../tickets/priority-text.js";
-import { type ActionRequest, type ActionResult, type AwayView, actionCommand } from "./shared-actions.js";
+import { type AwayView, actionCommand, type CommandRequest, type CommandResult } from "./shared-actions.js";
 
 /**
  * What the web page's action routes run. Each one calls the same service, or
@@ -18,23 +18,23 @@ import { type ActionRequest, type ActionResult, type AwayView, actionCommand } f
  * command, so the page can show what it ran. Tests pass their own.
  */
 export interface PortalActions {
-  addTrack(issue: string): Promise<ActionResult>;
-  removeTrack(issue: string): Promise<ActionResult>;
-  startSession(role: "manager" | "worker", issue: string, track?: string): Promise<ActionResult>;
+  addTrack(issue: string): Promise<CommandResult>;
+  removeTrack(issue: string): Promise<CommandResult>;
+  startSession(role: "manager" | "worker", issue: string, track?: string): Promise<CommandResult>;
   /** A ready ticket: the runner's claim for that one ticket, with every check a run makes. */
-  claimTicket(issue: string): Promise<ActionResult>;
-  stopSession(session: string, options: { keepWorktree: boolean; force: boolean }): Promise<ActionResult>;
-  sendSession(session: string, text: string): Promise<ActionResult>;
-  chooseSession(session: string, option: number): Promise<ActionResult>;
-  peekSession(session: string, lines: number): Promise<ActionResult>;
-  setTicketStatus(issue: string, status: string): Promise<ActionResult>;
-  approveMerge(issue: string): Promise<ActionResult>;
-  runRunner(peek: boolean): Promise<ActionResult>;
-  runClerk(dryRun: boolean): Promise<ActionResult>;
+  claimTicket(issue: string): Promise<CommandResult>;
+  stopSession(session: string, options: { keepWorktree: boolean; force: boolean }): Promise<CommandResult>;
+  sendSession(session: string, text: string): Promise<CommandResult>;
+  chooseSession(session: string, option: number): Promise<CommandResult>;
+  peekSession(session: string, lines: number): Promise<CommandResult>;
+  setTicketStatus(issue: string, status: string): Promise<CommandResult>;
+  approveMerge(issue: string): Promise<CommandResult>;
+  runRunner(peek: boolean): Promise<CommandResult>;
+  runClerk(dryRun: boolean): Promise<CommandResult>;
   /** `klyro finding promote`, as the owner. */
-  promoteFinding(id: string, track: string): Promise<ActionResult>;
+  promoteFinding(id: string, track: string): Promise<CommandResult>;
   /** `klyro finding dismiss`, as the owner. */
-  dismissFinding(id: string, reason: string): Promise<ActionResult>;
+  dismissFinding(id: string, reason: string): Promise<CommandResult>;
 }
 
 /** Away mode for the page's header: read it, and turn the owner's flag on or off. */
@@ -47,13 +47,13 @@ export interface AwayControl {
  * `klyro ticket priority`, as the owner. Apart from PortalActions, so the
  * Tailscale listener gets this one action and none of the others.
  */
-export type TicketPriority = (ref: TicketRef, on: boolean) => Promise<ActionResult>;
+export type TicketPriority = (ref: TicketRef, on: boolean) => Promise<CommandResult>;
 
 /** The page's actions on this machine, built from the same context the CLI uses. */
 export function portalActions(deps: ContextDeps): PortalActions {
   const tracks = () => createTrackService(deps);
   const sessions = () => createSessionService(deps);
-  const result = (request: ActionRequest, text: string, extra: Omit<ActionResult, "command" | "text"> = {}): ActionResult => ({
+  const result = (request: CommandRequest, text: string, extra: Omit<CommandResult, "command" | "text"> = {}): CommandResult => ({
     command: actionCommand(request),
     text,
     ...extra,
@@ -143,7 +143,7 @@ export function portalActions(deps: ContextDeps): PortalActions {
  * Every error of a finding action is the CLI refusing it, or asking to run it
  * again, so the page answers 409 with the command's own text, made safe to show.
  */
-async function findingRefusal(run: () => Promise<ActionResult>): Promise<ActionResult> {
+async function findingRefusal(run: () => Promise<CommandResult>): Promise<CommandResult> {
   try {
     return await run();
   } catch (error) {

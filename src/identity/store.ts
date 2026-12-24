@@ -6,6 +6,7 @@ import { coseAlgorithm } from "../crypto/passkey-algorithm.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, readStore, sameHash, TOKEN } from "./common.js";
+import { NoticeStore } from "./notices.js";
 import { OAuthClientStore } from "./oauth.js";
 
 export { IdentityStoreError };
@@ -22,6 +23,10 @@ export { IdentityStoreError };
  * `clients` holds the OAuth clients and their tokens in a file and under a
  * lock of its own (oauth.ts). A reset and a removed or replaced passkey reach
  * it too.
+ *
+ * `notices` says which devices and clients the owner knows of, in a third file
+ * with its own lock (notices.ts). Nothing here changes it: ids are random and
+ * never used again.
  */
 export const SESSION_IDLE_MS = 12 * 60 * 60_000;
 export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
@@ -99,6 +104,8 @@ export class IdentityStore {
   readonly sessionsFile: string;
   /** The OAuth clients and their tokens (`oauth.json`). */
   readonly clients: OAuthClientStore;
+  /** The devices and approved clients the owner has not confirmed yet (`notices.json`). */
+  readonly notices: NoticeStore;
 
   constructor(
     stateDir: string,
@@ -108,6 +115,7 @@ export class IdentityStore {
     this.devicesFile = join(stateDir, "identity", "devices.json");
     this.sessionsFile = join(stateDir, "identity", "sessions.json");
     this.clients = new OAuthClientStore(join(stateDir, "identity", "oauth.json"), clock);
+    this.notices = new NoticeStore(join(stateDir, "identity", "notices.json"), clock, { devices: () => this.devices(), clients: () => this.clients.list() });
   }
 
   async devices(): Promise<Device[]> {

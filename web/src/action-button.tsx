@@ -19,7 +19,8 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
   }
   // Over Tailscale these routes are refused unless remote.full is on: they are run on the localhost page.
   if (!canAct) return null;
-  const spec = (): ActionSpec => {
+  /** What its dialog asks; undefined when the action does not name what it is about, so nobody signs for nothing. */
+  const specOf = (): ActionSpec | undefined => {
     switch (id) {
       case "peek":
         return specs.peek(session);
@@ -37,10 +38,14 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
         return specs.approveMerge(issue);
       case "set-status":
         return specs.setStatus(issue, action.status);
+      case "settle-notice":
+        return action.notice !== undefined ? specs.settleNotice(action.notice) : undefined;
     }
   };
+  const spec = specOf();
+  if (spec === undefined) return null;
   return (
-    <Button variant={primary ? "primary" : "secondary"} size={primary ? "md" : "sm"} onClick={() => ask(spec())}>
+    <Button variant={primary ? "primary" : "secondary"} size={primary ? "md" : "sm"} onClick={() => ask(spec)}>
       {action.label}
     </Button>
   );

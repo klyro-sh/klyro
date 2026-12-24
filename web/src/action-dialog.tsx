@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { type ActionRequest, type ActionResult, actionCommand } from "../../src/web/shared-actions";
 import { changed } from "./live";
-import { nothingApproved, runAction } from "./run-action";
+import { type Failed, nothingDone, runAction } from "./run-action";
 import { macPasskey } from "./signed-config";
 import { released } from "./usePoll";
 
@@ -22,8 +22,8 @@ export interface ActionSpec {
   /** The request for the values typed; undefined while they are not complete. */
   readonly build: (values: Values) => ActionRequest | undefined;
   readonly runLabel: string;
-  /** For an action signed once the Mac has a passkey: what the dialog then says. It reads that first, and nothing runs before. */
-  readonly signedNote?: string;
+  /** For an action signed once the Mac has a passkey: what the dialog then says, and what it says when that cannot be read. It reads that first, and nothing runs before. */
+  readonly signed?: { readonly note: string; readonly failed: Failed };
   /** Run at once when the dialog opens, such as a peek before a choice, or a dry run before the real one. */
   readonly preview?: ActionRequest;
   /** Shown after it ran, with the session a start made. */
@@ -33,7 +33,7 @@ export interface ActionSpec {
 }
 
 interface Host {
-  /** The page is the Tailscale origin: `runAction` signs `track-pause`, `ticket-priority`, `away` and, once the Mac has a passkey, `approve-merge` with a remote passkey. */
+  /** The page is the Tailscale origin: `runAction` signs `track-pause`, `ticket-priority`, `away` and, once the Mac has a passkey, `approve-merge` and `settle-notice` with a remote passkey. */
   readonly remote: boolean;
   /** Served over Tailscale with `remote.full` on: the owner's actions show there too. */
   readonly full: boolean;
@@ -89,15 +89,19 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   const [busy, setBusy] = useState(false);
   // Whether the Mac has a passkey, read only for an action it signs; undefined until then.
   const [passkey, setPasskey] = useState<boolean>();
-  const checking = spec.signedNote !== undefined && passkey === undefined;
+  const checking = spec.signed !== undefined && passkey === undefined;
   const request = spec.build(values);
+  // Undefined for an action no command does; "…" while the values are not complete.
+  const command = request !== undefined ? actionCommand(request) : "…";
 
   const run = async (what: ActionRequest, done: (o: Outcome) => void) => {
     setBusy(true);
     try {
       done({ result: await runAction(what, remote, passkey) });
     } catch (e) {
-      done({ error: (e as Error).message, command: actionCommand(what) });
+      // Of what just ran, which may be the preview.
+      const ranCommand = actionCommand(what);
+      done({ error: (e as Error).message, ...(ranCommand !== undefined ? { command: ranCommand } : {}) });
     } finally {
       setBusy(false);
     }
@@ -119,7 +123,8 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   useEffect(() => {
     if (spec.preview !== undefined) void run(spec.preview, setPreview);
     else if (spec.auto === true && request !== undefined) void run(request, setOutcome);
-    if (spec.signedNote !== undefined) macPasskey().then(setPasskey, (e: unknown) => setOutcome({ error: nothingApproved(e) }));
+    const signed = spec.signed;
+    if (signed !== undefined) macPasskey().then(setPasskey, (e: unknown) => setOutcome({ error: nothingDone(signed.failed, e) }));
     // Once, as the dialog opens.
   }, []);
 
@@ -150,16 +155,18 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       <h2 id={`${id}-title`}>{spec.title}</h2>
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
-      {outcome === undefined && passkey === true && <p>{spec.signedNote}</p>}
+      {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}
       {preview !== undefined && <Shown outcome={preview} label="Preview" />}
       {outcome === undefined && (spec.auto !== true || request === undefined) && (
         <>
           {(spec.fields ?? []).map((field) => (
             <FieldInput key={field.name} id={`${id}-${field.name}`} field={field} value={values[field.name]} onChange={(v) => setValues({ ...values, [field.name]: v })} />
           ))}
-          <p className="small">
-            Runs: <code>{request !== undefined ? actionCommand(request) : "…"}</code>
-          </p>
+          {command !== undefined && (
+            <p className="small">
+              Runs: <code>{command}</code>
+            </p>
+          )}
         </>
       )}
       {outcome !== undefined && <Shown outcome={outcome} label="Result" />}
@@ -195,9 +202,11 @@ function Shown({ outcome, label }: { outcome: Outcome; label: string }) {
   if (r === undefined) return null;
   return (
     <div className="result" aria-label={label}>
-      <p className="small">
-        Ran: <code>{r.command}</code>
-      </p>
+      {r.command !== undefined && (
+        <p className="small">
+          Ran: <code>{r.command}</code>
+        </p>
+      )}
       <p>{r.text}</p>
       {r.lines !== undefined && r.lines.length > 0 && <pre className="screen">{r.lines.join("\n")}</pre>}
       {r.screen !== undefined && <pre className="screen">{r.screen}</pre>}

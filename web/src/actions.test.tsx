@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/"}
-import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
@@ -566,5 +566,113 @@ describe("live updates", () => {
     await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/now").length).toBeGreaterThanOrEqual(2));
     const events = calls.find((c) => c.path === "/api/events");
     expect(events?.headers["X-Klyro"]).toBe("1");
+  });
+});
+
+describe.each([
+  ["the localhost page", false, "/api/admin/sign"],
+  ["the Tailscale page", true, "/api/sign/challenge"],
+] as const)("confirming a new device or client on %s", (_name, remote, challenge) => {
+  const ID = "0f0f0f0f-1111-4222-8333-444444444444";
+  const TITLE = "Did you sign in on a new browser?";
+  let prompt: ReturnType<typeof stubPasskey>["get"];
+  let open: boolean;
+  const sent = () => calls.filter((c) => c.method === "POST").map(({ path, body }) => ({ path, body }));
+  const error = (status: number, text: string) => new Response(JSON.stringify({ error: text }), { status });
+
+  beforeEach(() => {
+    prompt = stubPasskey().get;
+    open = true;
+    at("/inbox");
+  });
+  afterEach(removePasskey);
+
+  const ask = async (kind: "device" | "client" = "device") => {
+    const notice = `${kind}:${ID}`;
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full: true } : {}) },
+      "GET /api/admin/config": { passkey: true },
+      [`POST ${challenge}`]: { challenge: "abc" },
+      "POST /api/admin/devices": () => ((open = false), { devices: [], clients: [] }),
+      ...routes,
+      "GET /api/now": () => nowView({ needsYou: open ? [{ kind: "access", id: notice, label: "New device", title: TITLE, text: "It was added.", link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me", notice }] }] : [] }),
+    };
+    render(<App remote={remote} />);
+    const need = (await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement;
+    const press = await within(need).findByRole("button", { name: "It was me" });
+    await act(async () => fireEvent.click(press));
+    return within(screen.getByRole("dialog"));
+  };
+  const yes = async (dialog: Awaited<ReturnType<typeof ask>>) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "It was me" })));
+
+  it.each(["device", "client"] as const)("asks for the challenge, then the passkey, then sends exactly the action for a %s, and the item goes", async (kind) => {
+    routes = {};
+    const dialog = await ask(kind);
+    expect(dialog.getByRole("heading", { name: `Confirm this ${kind}?` })).toBeTruthy();
+    expect(dialog.getByText("The Inbox stops showing it. It gives no access and takes none away.")).toBeTruthy();
+    expect(dialog.getByText("Your passkey signs this.")).toBeTruthy();
+    expect([dialog.queryByText(/Runs:/), sent()]).toEqual([null, []]);
+    await yes(dialog);
+    expect(await dialog.findByText("Confirmed.")).toBeTruthy();
+    expect(dialog.queryByText(/Ran:/)).toBeNull();
+    const action = { id: "settle-notice", notice: `${kind}:${ID}` };
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([
+      { path: challenge, body: { action: { kind: "admin", action } } },
+      { path: "/api/admin/devices", body: { action, assertion: { id: "fake-assertion" } } },
+    ]);
+    fireEvent.click(dialog.getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(screen.queryByRole("button", { name: "It was me" })).toBeNull());
+  });
+
+  it("sends nothing on Cancel", async () => {
+    routes = {};
+    const dialog = await ask();
+    await act(async () => fireEvent.click(dialog.getByRole("button", { name: "Cancel" })));
+    expect(sent()).toEqual([]);
+  });
+
+  it("shows no button for an item that names no device or client", async () => {
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full: true } : {}) },
+      "GET /api/now": nowView({ needsYou: [{ kind: "access", id: `device:${ID}`, label: "New device", title: TITLE, text: "It was added.", link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me" }] }] }),
+    };
+    render(<App remote={remote} />);
+    const need = (await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement;
+    expect(await within(need).findByRole("link", { name: "Open Access" })).toBeTruthy();
+    expect(within(need).queryByRole("button", { name: "It was me" })).toBeNull();
+  });
+
+  it("says that nothing was confirmed after a refusal, a cancelled prompt and a passkey check that failed", async () => {
+    routes = { "POST /api/admin/devices": () => error(409, "this device is new itself") };
+    const refused = await ask();
+    await yes(refused);
+    expect(await refused.findByText("Result: Nothing was confirmed: this device is new itself")).toBeTruthy();
+    expect(refused.queryByText(/Ran:/)).toBeNull();
+    cleanup();
+
+    calls.length = 0;
+    prompt.mockRejectedValueOnce(dismissed());
+    const cancelled = await ask();
+    await yes(cancelled);
+    expect(await cancelled.findByText(/Nothing was confirmed: The operation/)).toBeTruthy();
+    expect(sent().map((c) => c.path)).toEqual([challenge]);
+    cleanup();
+
+    calls.length = 0;
+    routes = { "GET /api/admin/config": () => error(500, "internal error") };
+    const unread = await ask();
+    expect(await unread.findByText(/Nothing was confirmed: /)).toBeTruthy();
+    expect([unread.queryByRole("button", { name: "It was me" }), sent()]).toEqual([null, []]);
+  });
+
+  it("does not claim that nothing was confirmed after a server error or a lost answer", async () => {
+    for (const answer of [() => error(500, "internal error"), () => { throw new Error("internal error"); }]) {
+      routes = { "POST /api/admin/devices": answer };
+      const dialog = await ask();
+      await yes(dialog);
+      expect(await dialog.findByText("Result: It is not clear whether it was confirmed: internal error")).toBeTruthy();
+      cleanup();
+    }
   });
 });

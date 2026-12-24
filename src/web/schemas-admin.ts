@@ -3,7 +3,7 @@ import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
 import { approveMergeAction } from "./schemas-actions.js";
-import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
+import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, settleNoticeAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
   type ActivityView,
@@ -288,6 +288,7 @@ export const adminActionSchema = z
     uninstallAction,
     deviceRevokeAction,
     clientRevokeAction,
+    settleNoticeAction,
     signOutEverywhereAction,
   ])
   .meta({ id: "AdminAction" });
@@ -341,9 +342,9 @@ export const devicesSchema = z
       .describe("The approved OAuth clients; left out when they could not be read"),
   })
   .meta({ id: "Devices" });
-/** Revoke one device or one approved client, or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
+/** Revoke or confirm one device or one approved client, or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
 export const devicesBody = z
-  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, clientRevokeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
+  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, clientRevokeAction, settleNoticeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
   .meta({ id: "DevicesRequest" });
 export const enrollResultSchema = z
   .strictObject({ command: z.string(), code: z.string(), expires: iso, url: z.string(), remote: remoteViewSchema })

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useRef, useState } from "react";
-import type { ActionResult } from "../../../src/web/shared-actions";
+import type { CommandResult } from "../../../src/web/shared-actions";
 import type { MemoryFactRow, MemoryRetireChallenge, MemoryRulingChallenge, MemoryRulingResult, MemoryView } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
@@ -329,7 +329,7 @@ function RulingDialog({ signing, onClose, onDone }: { signing: Signing; onClose:
       }
       if (step.kind === "retire") {
         const assertion = await signWithPasskey(step.challenge.options);
-        const done = await api<ActionResult>("/api/memory/forget", { ...step.challenge.retire, assertion });
+        const done = await api<CommandResult>("/api/memory/forget", { ...step.challenge.retire, assertion });
         onDone(done.text);
       }
     });

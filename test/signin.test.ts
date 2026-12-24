@@ -651,6 +651,31 @@ describe("klyro inbox serve with identity.signIn on", () => {
     );
   });
 
+  it("knows at its first start what was signed in or approved before, and tells of what comes after", async () => {
+    const file = (paths: Awaited<ReturnType<typeof tempPaths>>) => new IdentityStore(paths.stateDir, new FakeClock()).notices;
+    const { publicKey } = new SoftAuthenticator("http://localhost:6767");
+    let known = "";
+    await serving(
+      async ({ paths }) => {
+        expect(JSON.parse(await readFile(file(paths).file, "utf8"))).toEqual({ version: 1, settled: [known] });
+        expect(await file(paths).open()).toEqual([]);
+      },
+      async (paths) => {
+        known = `device:${(await new IdentityStore(paths.stateDir, new FakeClock()).addDevice({ kind: "remote-browser", label: "phone", credentialId: "fake-credential", publicKey })).id}`;
+      },
+    );
+    await serving(
+      async ({ port, paths }) => {
+        expect(await nowStatus(port)).toBe(401);
+        expect(await readFile(file(paths).file, "utf8")).toBe("{");
+      },
+      async (paths) => {
+        await mkdir(join(paths.stateDir, "identity"), { recursive: true });
+        await writeFile(file(paths).file, "{");
+      },
+    );
+  });
+
   it("stays on when config.json is deleted before the first request", async () => {
     await serving(async ({ port, configFile }) => {
       await rm(configFile);
@@ -974,6 +999,129 @@ describe("the approved clients", () => {
     expect([answer.status, Object.keys(answer.body)]).toEqual([200, ["devices"]]);
     expect(answer.body.devices).toHaveLength(2);
     expect(s.logged).toHaveLength(1);
+  });
+});
+
+describe("confirming a new device or client from the Inbox", () => {
+  const NEW_DEVICE = "this device is new itself; confirm it on Klyro's Mac or from a device you confirmed before, or first revoke the devices you no longer use in Settings > Access";
+  const GONE = "there is no such device or client to confirm; it may be revoked already";
+  const settleOf = (notice: string) => ({ id: "settle-notice", notice });
+
+  /** The two browsers of `devicesRig`, neither confirmed, and an approved client. */
+  async function noticeRig() {
+    const logged: string[] = [];
+    const s = await devicesRig({ log: (line) => void logged.push(line) });
+    const client = await s.identity.clients.register({ origin: s.origin, name: "MARKER", redirectUris: ["http://127.0.0.1:4567/callback"] });
+    if ("retryAfter" in client) throw new Error("no place for a client");
+    await s.identity.clients.confirm(client, { credentialId: s.key.id, registered: async () => true, scopes: ["read"] });
+    const file = s.identity.notices.file;
+    const text = () => readFile(file, "utf8").catch(() => undefined);
+    const items = async (auth = s.auth) => ((await s.api("/api/v1/now", undefined, auth)).body.needsYou as Array<{ id: string; kind: string }>).filter((n) => n.kind === "access").map((n) => n.id);
+    const ids = { own: `device:${s.own.id}`, other: `device:${s.other.id}`, client: `client:${client.id}` };
+    return { ...s, logged, file, text, items, ids, client };
+  }
+
+  it("shows a browser that signed in with a code, or registered its passkey with one, once, and counts it", async () => {
+    const seeded = async (s: Awaited<ReturnType<typeof gated>>) => s.identity.notices.seed(() => {});
+    const access = async (s: Awaited<ReturnType<typeof gated>>, token: string) => {
+      const now = (await s.api("/api/v1/now", undefined, s.bearer(token))).body.needsYou as Array<{ id: string; kind: string }>;
+      expect((await s.api("/api/v1/now/waiting", undefined, s.bearer(token))).body.waiting).toBe(now.length);
+      return now.filter((n) => n.kind === "access").map((n) => n.id);
+    };
+    const signedIn = await gated();
+    await seeded(signedIn);
+    const first = await signedIn.token();
+    const id = `device:${(await signedIn.identity.devices())[0]?.id}`;
+    expect(await access(signedIn, first)).toEqual([id]);
+    expect(await access(signedIn, (await signedIn.signIn()).body.token as string)).toEqual([id]);
+
+    const registers = await gated({ passkey: false });
+    await seeded(registers);
+    const options = await registers.api("/api/v1/passkey/options", { code: await registers.code() });
+    const done = await registers.api("/api/v1/passkey/register", { response: registers.key.register(options.body as { challenge: string }) });
+    expect(await access(registers, done.body.token as string)).toEqual([`device:${(await registers.identity.devices())[0]?.id}`]);
+  });
+
+  it("takes each item away with a signature, once, and leaves every device, client and session", async () => {
+    const s = await noticeRig();
+    const before = await s.files();
+    expect(await s.items()).toEqual([s.ids.own, s.ids.other, s.ids.client]);
+    for (const [i, id] of [s.ids.own, s.ids.other, s.ids.client].entries()) {
+      const answer = await s.act(settleOf(id), await s.sign(settleOf(id)));
+      expect(answer.status, id).toBe(200);
+      expect([answer.body.devices, answer.body.clients].map((l) => (l as unknown[]).length)).toEqual([2, 1]);
+      expect(await s.items()).toEqual([s.ids.own, s.ids.other, s.ids.client].slice(i + 1));
+    }
+    const once = await s.text();
+    expect((await s.act(settleOf(s.ids.own), await s.sign(settleOf(s.ids.own)))).status).toBe(200);
+    expect(await s.text()).toBe(once);
+    expect(await s.files()).toEqual(before);
+    const line = (what: string, id: string) => expect.objectContaining({ by: "page", command: `the Inbox: confirming ${what} ${id.slice(0, 8)} (no CLI command)` });
+    expect(await s.log()).toEqual([line("device", s.own.id), line("device", s.other.id), line("client", s.client.id)]);
+  });
+
+  it("changes nothing without a signature over exactly this notice, or with one used before", async () => {
+    const s = await noticeRig();
+    const action = settleOf(s.ids.other);
+    expect((await s.act(action)).status).toBe(403);
+    for (const signed of [settleOf(s.ids.own), settleOf(s.ids.client), { id: "device-revoke", device: s.other.id }]) expect((await s.act(action, await s.sign(signed))).status, JSON.stringify(signed)).toBe(403);
+    expect(await s.text()).toBeUndefined();
+    const once = await s.sign(action);
+    expect((await s.act(action, once)).status).toBe(200);
+    const after = await s.text();
+    expect((await s.act(action, once)).status).toBe(403);
+    expect(await s.text()).toBe(after);
+    expect(await s.log()).toHaveLength(1);
+  });
+
+  it("answers 409 for what is not there or waits, and 400 for a text of another form", async () => {
+    const s = await noticeRig();
+    const waiting = await s.identity.clients.register({ origin: s.origin, redirectUris: ["http://127.0.0.1:4567/callback"] });
+    if ("retryAfter" in waiting) throw new Error("no place for a client");
+    for (const id of ["device:00000000-0000-4000-8000-000000000000", `client:${waiting.id}`]) {
+      const answer = await s.act(settleOf(id), await s.sign(settleOf(id)));
+      expect([answer.status, answer.body.error], id).toEqual([409, GONE]);
+    }
+    for (const id of [s.own.id, `session:${s.own.id}`, `device:${s.own.id.slice(0, 8)}`]) expect((await s.act(settleOf(id))).status, id).toBe(400);
+    expect([await s.text(), await s.log()]).toEqual([undefined, []]);
+  });
+
+  it("answers 409 while sign-in is off, and shows no item", async () => {
+    const s = await noticeRig();
+    await s.setConfig({ identity: { signIn: false } });
+    s.clock.advance(5_000);
+    expect(await s.items()).toEqual([]);
+    const answer = await s.act(settleOf(s.ids.own), await s.sign(settleOf(s.ids.own)));
+    expect([answer.status, answer.body.error]).toEqual([409, "sign-in is off, so there is nothing to confirm"]);
+    expect(await s.text()).toBeUndefined();
+  });
+
+  it("refuses a new device beside the Mac's own browser", async () => {
+    const s = await noticeRig();
+    const action = settleOf(s.ids.other);
+    const answer = await s.api("/api/v1/admin/devices", post(action, await s.sign(action)), s.bearer(s.others));
+    expect([answer.status, answer.body.error]).toEqual([409, NEW_DEVICE]);
+    expect([await s.text(), await s.log()]).toEqual([undefined, []]);
+  });
+
+  it("answers 403 when the session ends between the route's check and the settle", async () => {
+    const s = await noticeRig();
+    const action = settleOf(s.ids.own);
+    const signed = await s.sign(action);
+    const settle = s.identity.notices.settle.bind(s.identity.notices);
+    vi.spyOn(s.identity.notices, "settle").mockImplementationOnce(async (id, caller) => (await s.identity.endAllSessions(), settle(id, caller)));
+    expect((await s.act(action, signed)).status).toBe(403);
+    expect([await s.text(), await s.log()]).toEqual([undefined, []]);
+  });
+
+  it("answers 500 with no path for a client while the clients cannot be read, and still confirms a device", async () => {
+    const s = await noticeRig();
+    await writeFile(s.identity.clients.file, "{");
+    const failed = await s.act(settleOf(s.ids.client), await s.sign(settleOf(s.ids.client)));
+    expect([failed.status, failed.body]).toEqual([500, { error: "the OAuth clients could not be read, so nothing was confirmed; Klyro's log has the reason" }]);
+    expect(s.logged.filter((l) => l.includes(s.identity.clients.file))).toHaveLength(1);
+    expect(await s.log()).toEqual([]);
+    expect((await s.act(settleOf(s.ids.own), await s.sign(settleOf(s.ids.own)))).status).toBe(200);
   });
 });
 

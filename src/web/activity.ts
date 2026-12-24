@@ -91,6 +91,7 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
     subject: ({ body }) => {
       const { action } = body as z.infer<typeof devicesBody>;
       if (action.id === "device-revoke") return `${action.id} ${action.device}`;
+      if (action.id === "settle-notice") return `${action.id} ${action.notice}`;
       return action.id === "client-revoke" ? `${action.id} ${action.client}` : action.id;
     },
   },

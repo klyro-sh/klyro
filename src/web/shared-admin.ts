@@ -562,11 +562,13 @@ export interface DevicesView {
 export type DeviceAction =
   | { readonly id: "device-revoke"; readonly device: string }
   | { readonly id: "client-revoke"; readonly client: string }
+  /** The owner knows this new device or client, `device:<id>` or `client:<id>`: the Inbox stops showing it. */
+  | { readonly id: "settle-notice"; readonly notice: string }
   | { readonly id: "sign-out-everywhere" };
 
 /**
  * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
- * `remote-key-remove`, `uninstall` and the three of `POST /admin/devices`.
+ * `remote-key-remove`, `uninstall` and the four of `POST /admin/devices`.
  */
 export type AdminAction =
   | { readonly id: "passkey-replace" }
@@ -586,6 +588,10 @@ export function deviceActionText(action: DeviceAction): string {
       return `revoking device ${action.device.slice(0, 8)}`;
     case "client-revoke":
       return `revoking client ${action.client.slice(0, 8)}`;
+    case "settle-notice": {
+      const [kind = "", id = ""] = action.notice.split(":");
+      return `confirming ${kind} ${id.slice(0, 8)}`;
+    }
   }
 }
 
@@ -593,6 +599,7 @@ export function deviceActionText(action: DeviceAction): string {
  * The klyro command an admin action runs, as the owner would type it. No
  * command replaces the passkey: the terminal only removes it (`klyro passkey
  * remove`). None revokes a device either: a terminal has `klyro identity reset`.
+ * None confirms a new device or client: the Inbox is where the owner sees it.
  * A client's revoke has one, `klyro identity clients revoke`, which its line in
  * settings.log names.
  */

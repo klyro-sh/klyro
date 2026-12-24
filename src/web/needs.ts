@@ -1,4 +1,5 @@
 import type { Decision } from "../decisions/model.js";
+import type { Notice } from "../identity/notices.js";
 import { isClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import type { Escalation } from "../pipeline/state.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
@@ -154,6 +155,21 @@ export class NeedNames {
     if (ref === undefined) return { name: shown(text), field: {} };
     return { name: shown(this.titleOf(ref) ?? ref), field: { ticket: ref } };
   }
+}
+
+/**
+ * The item for a new device or client. It names it by the start of its id alone: the mobile app
+ * reads it, and a client chose its own name, which Settings > Access shows.
+ */
+export function noticeNeed({ id, about, page, since }: Notice): NeedDraft {
+  const short = id.slice(id.indexOf(":") + 1).slice(0, 8);
+  const where = page === "localhost" ? "on the localhost page" : "on the Tailscale page";
+  const revoke = "If it was not you, revoke it in Settings > Access.";
+  const named =
+    about === "device"
+      ? { label: "New device", title: "Did you sign in on a new browser?", text: `A browser was added ${where} (device ${short}). ${revoke}` }
+      : { label: "New client", title: about === "app" ? "Did you approve the mobile app?" : "Did you approve a new MCP client?", text: `It was approved ${where} (client ${short}). ${revoke}` };
+  return { kind: "access", id, ...named, since, link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me", notice: id }], related: [] };
 }
 
 /** The items with `~2`, `~3` and so on after an id an earlier item has, in the order they were made. Such an id can pass to the next item when an earlier one goes away. */

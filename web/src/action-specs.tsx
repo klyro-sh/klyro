@@ -3,6 +3,7 @@ import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
+import { NOT_APPROVED, NOT_CONFIRMED } from "./run-action";
 
 /** Says how to answer a first start's trust prompt, with the way there. */
 function TrustNote({ session }: { session: string }) {
@@ -98,9 +99,16 @@ export const specs = {
   approveMerge: (issue: string): ActionSpec => ({
     title: `Approve the merge of ${issue}?`,
     text: "The clerk merges its open PR at the current head on its next run, once it is green.",
-    signedNote: "Your passkey signs this approval.",
+    signed: { note: "Your passkey signs this approval.", failed: NOT_APPROVED },
     build: () => ({ kind: "approve-merge", issue }),
     runLabel: "Approve merge",
+  }),
+  settleNotice: (notice: string): ActionSpec => ({
+    title: notice.startsWith("client:") ? "Confirm this client?" : "Confirm this device?",
+    text: "The Inbox stops showing it. It gives no access and takes none away.",
+    signed: { note: "Your passkey signs this.", failed: NOT_CONFIRMED },
+    build: () => ({ kind: "settle-notice", notice }),
+    runLabel: "It was me",
   }),
   priority: (issue: string, on: boolean, blockers: { readonly open: readonly string[]; readonly unread: number } = { open: [], unread: 0 }): ActionSpec => {
     const waits = blockersText(blockers.open, blockers.unread);

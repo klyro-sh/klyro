@@ -39,7 +39,7 @@ export interface NeedParts {
 
 /** One thing that waits for the owner, with where to deal with it. */
 export interface NeedItem {
-  readonly kind: "decision" | "held" | "session" | "ticket" | "health";
+  readonly kind: "decision" | "held" | "session" | "ticket" | "health" | "access";
   readonly text: string;
   /** A path in this app (starts with "/") or a GitHub URL. */
   readonly link?: string;

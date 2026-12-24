@@ -5,7 +5,7 @@
  */
 
 /** What a Needs-you item or health check offers as a button. */
-export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status"] as const;
+export const NEED_ACTIONS = ["open-terminal", "peek", "send", "choose", "stop", "start-worker", "start-manager", "approve-merge", "set-status", "settle-notice"] as const;
 export type NeedActionId = (typeof NEED_ACTIONS)[number];
 
 /**
@@ -26,6 +26,8 @@ export interface OwnerAction {
   readonly track?: string;
   /** The ticket's status now, for set-status, so the choice starts there. */
   readonly status?: string;
+  /** The new device or client, `device:<id>` or `client:<id>`, for settle-notice. */
+  readonly notice?: string;
 }
 
 /** Every action the page runs, as the request it sends, so its command can be shown before and after. */
@@ -44,6 +46,8 @@ export type ActionRequest =
   | { readonly kind: "ticket-status"; readonly issue: string; readonly status: string }
   | { readonly kind: "approve-merge"; readonly issue: string }
   | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
+  /** The owner says that a new device or client is theirs. No command does it. */
+  | { readonly kind: "settle-notice"; readonly notice: string }
   | { readonly kind: "decision-withdraw"; readonly id: string; readonly reason: string }
   | { readonly kind: "runner"; readonly peek: boolean }
   | { readonly kind: "clerk"; readonly dryRun: boolean }
@@ -54,15 +58,23 @@ export type ActionRequest =
   /** Shown to copy, never run by the page: the terminal's way into a session. */
   | { readonly kind: "session-attach"; readonly session: string };
 
-/** What an action route answers: the command it ran, what it says, and any lines it printed. */
+/** The actions a klyro command does too. */
+export type CommandRequest = Exclude<ActionRequest, { readonly kind: "settle-notice" }>;
+
+/** What an action did, as its dialog shows it: the command it ran, if there is one, what it says, and any lines it printed. */
 export interface ActionResult {
-  readonly command: string;
+  readonly command?: string;
   readonly text: string;
   readonly lines?: readonly string[];
   /** A session's screen, for peek. */
   readonly screen?: string;
   /** The session a start made. */
   readonly session?: string;
+}
+
+/** What an action route answers: it always names its command. */
+export interface CommandResult extends ActionResult {
+  readonly command: string;
 }
 
 /** Away mode as the header shows it. */
@@ -91,8 +103,11 @@ function quote(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
 
-/** The klyro command that does what an action does, as the owner would type it. */
-export function actionCommand(request: ActionRequest): string {
+/** The klyro command that does what an action does, as the owner would type it; undefined where no command does. */
+export function actionCommand(request: CommandRequest): string;
+export function actionCommand(request: ActionRequest): string | undefined;
+export function actionCommand(request: ActionRequest): string | undefined {
+  if (request.kind === "settle-notice") return undefined;
   const words = ((): string[] => {
     switch (request.kind) {
       case "track-add":
