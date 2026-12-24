@@ -7879,11 +7879,13 @@ describe("the budget guard", () => {
     });
 
     it("keeps an open PR on record when a step after the read fails", async () => {
-      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
-      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
       await w.clerk().run();
       expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+      w.clock.advance(SETTLE_MS);
       lowBudget(w);
+      // The settled PR's merge reads its questions again, and that ends the ticket's run.
       vi.spyOn(w.inbox.store, "list").mockRejectedValue(new Error("decisions locked"));
       const report = await w.clerk().run();
       expect(report.notes).toContain("o/r#2: decisions locked");

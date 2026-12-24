@@ -16,7 +16,7 @@ import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChan
 import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
+import { type Decision, isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
@@ -1757,7 +1757,7 @@ export class TrackRun {
   private async withdrawStaleMergeQuestions(pull: LinkedPull, reason: string, all = false): Promise<void> {
     const inbox = this.deps.inbox;
     if (inbox === undefined || this.dry) return;
-    let questions;
+    let questions: Decision[];
     try {
       questions = await this.holds.questions(pull);
     } catch (error) {
@@ -2197,9 +2197,10 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
   }
 }
 
-/** What the manager reads when a worker it was told about is still stuck. */
+/** Starts the detail of every reminder event. */
 const REMINDER = "Reminder, this still stands: ";
 
+/** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const hint = cause === "worker-question"
     ? `${name} (${ticket}) is ${text}; answer it with \`klyro session send ${name} "<text>"\`, or post a decision if only the owner can say`
