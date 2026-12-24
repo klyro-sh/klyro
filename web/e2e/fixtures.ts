@@ -320,6 +320,7 @@ const decision = (id: string, question: string, status: "open" | "answered") =>
       ...(status === "answered" ? { answer: { chosen: "older", note: "", at: AT, by: "owner" } } : {}),
     },
     needsSignature: status === "open",
+    signOnPage: status === "open",
     signature: { state: status === "answered" ? "signed" : "unsigned" },
     settled: status === "answered",
     related: [

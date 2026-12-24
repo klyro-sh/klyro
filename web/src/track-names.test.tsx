@@ -54,6 +54,7 @@ const decisions: DecisionsResponse = {
         },
       },
       needsSignature: false,
+      signOnPage: false,
       signature: { state: "unsigned" },
       settled: false,
     },

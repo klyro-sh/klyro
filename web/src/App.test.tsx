@@ -62,6 +62,7 @@ function decision(id: string, extra: { askFirst?: string; needsSignature?: boole
       },
     },
     needsSignature: extra.needsSignature ?? false,
+    signOnPage: extra.needsSignature ?? false,
     signature: { state: "unsigned" },
     settled: false,
   };

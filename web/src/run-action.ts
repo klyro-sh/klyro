@@ -1,9 +1,35 @@
 import type { ActionRequest, ActionResult, AwayResult } from "../../src/web/shared-actions";
-import { api } from "./api";
+import { api, ApiError } from "./api";
 import { signWithPasskey } from "./passkey";
+import { signChange } from "./signed-config";
 
-/** The route and body each action sends; the server answers with the command it ran. */
-export async function runAction(request: ActionRequest, remote = false): Promise<ActionResult> {
+/** Approves a merge, signed when the Mac has a passkey. Every error says whether something can have been approved. */
+async function approveMerge(issue: string, remote: boolean, passkey: boolean): Promise<ActionResult> {
+  let assertion: unknown;
+  try {
+    if (passkey) assertion = await signChange({ kind: "approve-merge", issue }, remote);
+  } catch (e) {
+    throw new Error(nothingApproved(e), { cause: e });
+  }
+  try {
+    return await api("/api/tickets/approve-merge", { issue, ...(assertion !== undefined ? { assertion } : {}) });
+  } catch (e) {
+    // A refusal approved nothing. A lost answer or a server error may have come after the approval was saved.
+    if (e instanceof ApiError && e.status < 500) throw new Error(nothingApproved(e), { cause: e });
+    throw new Error(`It is not clear whether the merge was approved: ${(e as Error).message}`, { cause: e });
+  }
+}
+
+/** Why an approval did not go through. */
+export function nothingApproved(error: unknown): string {
+  return `Nothing was approved: ${(error as Error).message}`;
+}
+
+/**
+ * The route and body each action sends; the server answers with the command it ran.
+ * `passkey` is whether the Mac has one (`macPasskey`); only approving a merge goes by it.
+ */
+export async function runAction(request: ActionRequest, remote = false, passkey = false): Promise<ActionResult> {
   switch (request.kind) {
     case "track-add":
       return api("/api/tracks/add", { issue: request.issue });
@@ -26,7 +52,7 @@ export async function runAction(request: ActionRequest, remote = false): Promise
     case "ticket-status":
       return api("/api/tickets/status", { issue: request.issue, status: request.status });
     case "approve-merge":
-      return api("/api/tickets/approve-merge", { issue: request.issue });
+      return approveMerge(request.issue, remote, passkey);
     case "ticket-priority": {
       // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
       const change = { issue: request.issue, on: request.on };

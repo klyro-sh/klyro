@@ -19,7 +19,7 @@ import { portalActions } from "../src/web/actions.js";
 import { installJobs, jobSpecs } from "../src/install.js";
 import { credentialFiles } from "../src/sessions/credential-files.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { digestOf, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
+import { digestOf, isMergeQuestion, MAX_EVIDENCE, MAX_FACT } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -3639,6 +3639,11 @@ describe("clerk", () => {
       return { ...w, pull, id };
     }
 
+    it("asks its merge question under an id whose answer from a page is signed", async () => {
+      const w = await heldWithQuestion();
+      expect(isMergeQuestion(await w.inbox.store.get(w.id))).toBe(true);
+    });
+
     async function signedMerge(w: Awaited<ReturnType<typeof heldWithQuestion>>, chosen = "merge") {
       const signer = new Signer({ passkeys: w.passkeys, clock: w.clock, origin: "http://localhost:6767" });
       const key = new SoftAuthenticator();
@@ -5826,6 +5831,16 @@ describe("clerk: the record of a merge that skipped a gate", () => {
     await on.clerk().run();
     expect(on.gh.merges).toEqual([]);
     await expectNoRecord(on);
+  });
+
+  it("records nothing for a merge on a signed answer with requireSignature off", async () => {
+    const w = await settled({ requireSignature: "false" });
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    expect(await answerSigned(w)).toMatchObject({ gateSkipped: false, view: { needsSignature: false, signature: { state: "signed" } } });
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    await expectNoRecord(w);
   });
 
   it("records nothing for an approve-merge go-ahead on a clerk without an inbox", async () => {

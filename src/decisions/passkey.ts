@@ -16,7 +16,7 @@ import type { Clock } from "../clock.js";
 import { WEBAUTHN_ALGORITHM_IDS } from "../crypto/inventory.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
-import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision } from "./model.js";
+import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isMergeQuestion, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, readRemoteOwnerKeys, type RemoteKeyStore, type RemoteOwnerKey } from "./remote-keys.js";
 import { ownerKeyFile, passkeyFile, REMOTE_KEYS_NAME, remoteKeysFile, remoteOwnerKeysFile } from "../paths.js";
 
@@ -332,13 +332,18 @@ export function needsEnrolledPasskey(what: string): string {
   return `${what} needs a passkey of this page, and none is registered; get a code from Settings > Access on the Mac, or with \`klyro remote enroll\` in a terminal there, and register one here`;
 }
 
-/** An action other than a decision answer that a device signs: a settings change, starting an update, away mode on or off, a ticket's priority, an admin action or, over Tailscale, a role's prompt. */
+/** What `needsEnrolledPasskey` names for an answer to a merge question. */
+export const MERGE_ANSWER = "answering a merge question";
+
+/** An action other than a decision answer that a device signs: a settings change, starting an update, away mode on or off, a ticket's priority, the approval of a ticket's merge, an admin action or, over Tailscale, a role's prompt. */
 export type SignedAction =
   | { readonly kind: "settings"; readonly change: Readonly<Record<string, unknown>> }
   | { readonly kind: "update" }
   | { readonly kind: "away"; readonly on: boolean }
   /** A ticket put ahead of the others or not; `issue` as `formatTicketRef` writes it. */
   | { readonly kind: "ticket-priority"; readonly issue: string; readonly on: boolean }
+  /** The go-ahead to merge a ticket's PR; `issue` as `formatTicketRef` writes it. */
+  | { readonly kind: "approve-merge"; readonly issue: string }
   /** An admin action, such as replacing the passkey or turning remote access off (src/web/shared-admin.ts); a phone signs only some. */
   | { readonly kind: "admin"; readonly action: AdminAction }
   /** A role's prompt additions, as `checkAdditions` returns them, signed over Tailscale; the localhost page has promptOptions. */
@@ -659,6 +664,7 @@ export class Signer {
   /** Options to sign one answer. The page passes them to the browser's passkey prompt. */
   async answerOptions(decision: Decision, chosen: string, note: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const keys = await this.keys();
+    if (keys.length === 0 && !this.local && isMergeQuestion(decision)) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
     if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
     if (!decision.posted.options.some((o) => o.id === chosen)) throw new SignatureError(`${decision.posted.id} has no option "${chosen}"`);
     if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);

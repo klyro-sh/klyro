@@ -91,7 +91,7 @@ function decision(overrides: Record<string, unknown> = {}, state: Record<string,
 }
 
 function view(d: PublicDecision, extra: Partial<DecisionView> = {}): DecisionView {
-  return { decision: d, needsSignature: false, signature: { state: "unsigned" }, settled: false, ...extra };
+  return { decision: d, needsSignature: false, signOnPage: false, signature: { state: "unsigned" }, settled: false, ...extra };
 }
 
 interface Fakes {

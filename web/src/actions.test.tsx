@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
 import { options } from "./test-board";
+import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 
 interface Call {
   readonly method: string;
@@ -31,7 +32,8 @@ beforeEach(() => {
     if (path === "/api/events" && stream !== undefined) return stream();
     const answer = routes[`${method} ${path}`];
     if (answer === undefined) return new Response(JSON.stringify({ error: `no route ${method} ${path}` }), { status: 404 });
-    return new Response(JSON.stringify(typeof answer === "function" ? (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
+    const given = typeof answer === "function" ? (answer as (b: unknown) => unknown)(body) : answer;
+    return given instanceof Response ? given : new Response(JSON.stringify(given), { status: 200 });
   });
 });
 
@@ -80,9 +82,10 @@ describe("owner actions on an Inbox item", () => {
       needsYou: [{ kind: "held", text: "o/r#4 waits for your merge approval: T4", link: "/inbox", actions: [{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }] }],
     });
     routes["POST /api/tickets/approve-merge"] = { command: "klyro ticket approve-merge o/r#4", text: "Approved o/r#4 at abc1234." };
+    routes["GET /api/admin/config"] = { passkey: false };
     render(<App />);
     const need = await opened("o/r#4 waits for your merge approval: T4");
-    fireEvent.click(within(need).getByRole("button", { name: "Approve merge" }));
+    await act(async () => fireEvent.click(within(need).getByRole("button", { name: "Approve merge" })));
     const dialog = screen.getByRole("dialog", { name: "Approve the merge of o/r#4?" });
     expect(within(dialog).getByText("klyro ticket approve-merge o/r#4")).toBeTruthy();
     expect(posted("/api/tickets/approve-merge")).toBeUndefined();
@@ -370,6 +373,110 @@ describe("away mode at the foot of the navigation", () => {
   });
 });
 
+describe.each([
+  ["the localhost page", false, "/api/admin/sign"],
+  ["the Tailscale page", true, "/api/sign/challenge"],
+] as const)("approving a merge on %s", (_name, remote, challenge) => {
+  const TEXT = "o/r#4 waits for your merge approval: T4";
+  const SIGNS = "Your passkey signs this approval.";
+  let prompt: ReturnType<typeof stubPasskey>["get"];
+  const sent = () => calls.filter((c) => c.method === "POST").map(({ path, body }) => ({ path, body }));
+  const error = (status: number, text: string) => new Response(JSON.stringify({ error: text }), { status });
+
+  beforeEach(() => {
+    prompt = stubPasskey().get;
+    at("/inbox");
+    // The page's own passkey says the opposite of the Mac's in each test that has one.
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full: true } : {}) },
+      "GET /api/now": nowView({ needsYou: [{ kind: "held", text: TEXT, link: "/inbox", actions: [{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }] }] }),
+      "GET /api/admin/config": { passkey: true },
+      [`POST ${challenge}`]: { challenge: "abc" },
+      "POST /api/tickets/approve-merge": { command: "klyro ticket approve-merge o/r#4", text: "Approved o/r#4 at abc1234." },
+    };
+  });
+  afterEach(removePasskey);
+
+  /** Opens the button's dialog. */
+  const ask = async () => {
+    render(<App remote={remote} />);
+    const need = (await screen.findByText(TEXT, { selector: "article h2" })).closest("article") as HTMLElement;
+    const press = await within(need).findByRole("button", { name: "Approve merge" });
+    await act(async () => fireEvent.click(press));
+    return within(screen.getByRole("dialog"));
+  };
+  const approve = async (dialog: Awaited<ReturnType<typeof ask>>) => act(async () => fireEvent.click(dialog.getByRole("button", { name: "Approve merge" })));
+
+  it("asks for the challenge, then the passkey, then sends the assertion", async () => {
+    const dialog = await ask();
+    expect(dialog.getByText(SIGNS)).toBeTruthy();
+    expect(sent()).toEqual([]);
+    await approve(dialog);
+    expect(await dialog.findByText("Approved o/r#4 at abc1234.")).toBeTruthy();
+    expect(prompt).toHaveBeenCalledTimes(1);
+    expect(sent()).toEqual([
+      { path: challenge, body: { action: { kind: "approve-merge", issue: "o/r#4" } } },
+      { path: "/api/tickets/approve-merge", body: { issue: "o/r#4", assertion: { id: "fake-assertion" } } },
+    ]);
+  });
+
+  it("sends the request alone, with no prompt, while the Mac has no passkey", async () => {
+    routes["GET /api/admin/config"] = { passkey: false };
+    const dialog = await ask();
+    expect(dialog.queryByText(SIGNS)).toBeNull();
+    await approve(dialog);
+    expect(sent()).toEqual([{ path: "/api/tickets/approve-merge", body: { issue: "o/r#4" } }]);
+    expect(prompt).not.toHaveBeenCalled();
+  });
+
+  it("says that nothing was approved after a cancelled prompt and a refusal, and keeps the item", async () => {
+    prompt.mockRejectedValueOnce(dismissed());
+    const cancelled = await ask();
+    await approve(cancelled);
+    expect(await cancelled.findByText(/Nothing was approved: The operation/)).toBeTruthy();
+    expect(sent().map((c) => c.path)).toEqual([challenge]);
+    fireEvent.click(cancelled.getByRole("button", { name: "Close" }));
+    expect(screen.getByText(TEXT, { selector: "article h2" })).toBeTruthy();
+    cleanup();
+
+    routes["POST /api/tickets/approve-merge"] = () => error(403, "the signature is for another change");
+    const refused = await ask();
+    await approve(refused);
+    expect(await refused.findByText("Result: Nothing was approved: the signature is for another change")).toBeTruthy();
+  });
+
+  it("does not claim that nothing was approved when the server failed after it was asked", async () => {
+    routes["POST /api/tickets/approve-merge"] = () => error(500, "internal error");
+    const dialog = await ask();
+    await approve(dialog);
+    expect(await dialog.findByText("Result: It is not clear whether the merge was approved: internal error")).toBeTruthy();
+  });
+
+  it.each([
+    ["fails", () => error(500, "internal error")],
+    ["is not Klyro's", () => ({})],
+  ])("sends nothing and says so when the read of the config %s", async (_why, answer) => {
+    routes["GET /api/admin/config"] = answer;
+    const dialog = await ask();
+    expect(await dialog.findByText(/Nothing was approved: /)).toBeTruthy();
+    expect(dialog.queryByRole("button", { name: "Approve merge" })).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it("cannot be run before the config is read", async () => {
+    let answer: (r: Response) => void = () => {};
+    routes["GET /api/admin/config"] = undefined;
+    const plain = fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => (path === "/api/admin/config" ? new Promise<Response>((resolve) => (answer = resolve)) : plain(path, init)));
+    const dialog = await ask();
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Approve merge" }).disabled).toBe(true);
+    expect(dialog.queryByText(SIGNS)).toBeNull();
+    await act(async () => answer(new Response(JSON.stringify({ passkey: true }))));
+    expect(dialog.getByRole<HTMLButtonElement>("button", { name: "Approve merge" }).disabled).toBe(false);
+    expect(dialog.getByText(SIGNS)).toBeTruthy();
+  });
+});
+
 describe("decisions", () => {
   it("withdraws an open decision with a reason", async () => {
     at("/inbox");
@@ -383,6 +490,7 @@ describe("decisions", () => {
             posted: { id: "cache", track: "o/r#1", session: "m", question: "Question cache?", why: "w", evidence: [], options: [], recommended: "x", recommendedBecause: "b", meanwhile: "m", important: false },
           },
           needsSignature: false,
+          signOnPage: false,
           signature: { state: "unsigned" },
           settled: false,
         },

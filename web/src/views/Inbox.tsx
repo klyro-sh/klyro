@@ -47,7 +47,7 @@ const settled = ({ data, error }: Pick<Polled<unknown>, "data" | "error">) => da
  * can sign. Over Tailscale with no passkey registered for the page, none can.
  */
 function selectable(view: DecisionViewJson, list: DecisionsResponse): boolean {
-  const localhostOnly = list.remote === true && !list.passkey && view.needsSignature;
+  const localhostOnly = list.remote === true && !list.passkey && view.signOnPage;
   return view.decision.posted.askFirst === "trust-folder" && groupOf(view) === "open" && !localhostOnly;
 }
 
@@ -240,7 +240,7 @@ export function Inbox() {
     const say = (said: Status) => setStatuses((prev) => new Map(prev).set(id, said));
     try {
       let assertion: unknown;
-      if (view.needsSignature) {
+      if (view.signOnPage) {
         const options = await api(`/api/decisions/${encodeURIComponent(id)}/challenge`, { chosen, note });
         assertion = await signWithPasskey(options);
       }

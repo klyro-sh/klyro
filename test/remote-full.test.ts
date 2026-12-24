@@ -117,6 +117,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     },
     stopSession: (session: string) => answer("stopSession", [session], actionCommand({ kind: "session-stop", session, keepWorktree: false, force: false })),
     peekSession: (session: string) => answer("peekSession", [session], "klyro session peek"),
+    approveMerge: (issue: string) => answer("approveMerge", [issue], actionCommand({ kind: "approve-merge", issue })),
     addTrack: (issue: string) => answer("addTrack", [issue], actionCommand({ kind: "track-add", issue })),
     // Not in `seen`: an empty body runs them.
     runRunner: async () => ({ command: "klyro runner", text: "ran" }),
@@ -986,6 +987,54 @@ describe("a change signed from a phone", () => {
       }
     }
     expect(await r.state()).toEqual(before);
+  });
+});
+
+describe("approving a merge over Tailscale", () => {
+  const PATH = "/api/v1/tickets/approve-merge";
+  const action = (issue: string) => ({ kind: "approve-merge", issue });
+
+  it("takes the phone's own passkey over exactly that ticket, once, and nothing else", async () => {
+    const r = await signingRig();
+    const refused = async (assertion?: unknown) => {
+      const answer = await r.call(PATH, { body: { issue: "o/r#2", ...(assertion !== undefined ? { assertion } : {}) } });
+      expect(answer.status, answer.body).toBe(403);
+      expect(r.seen).toEqual([]);
+    };
+    await refused();
+    await refused(r.phone.sign(await r.issue(action("o/r#3"))));
+    await refused(r.phone.sign(await r.issue({ kind: "ticket-priority", issue: "o/r#2", on: true })));
+    const late = r.phone.sign(await r.issue(action("o/r#2")));
+    r.clock.advance(2 * 60_000 + 1);
+    await refused(late);
+    await refused(r.mac.sign(await r.issue(action("o/r#2")), { origin: ORIGIN }));
+
+    // Asked with the issue's URL, sent with its ref.
+    const assertion = r.phone.sign(await r.issue(action("https://github.com/o/r/issues/2")));
+    expect((await r.call(PATH, { body: { issue: "o/r#2", assertion } })).status).toBe(200);
+    expect((await r.call(PATH, { body: { issue: "o/r#2", assertion } })).status).toBe(403);
+    expect(r.seen).toEqual([["approveMerge", "o/r#2"]]);
+  });
+
+  it("says how to enroll where the page has no passkey, and needs none while the Mac has none", async () => {
+    const r = await serve({ full: true });
+    expect((await r.call(PATH, { body: { issue: "o/r#2" } })).status).toBe(200);
+    expect(r.seen).toEqual([["approveMerge", "o/r#2"]]);
+    await r.registerLocal();
+    for (const answer of [await r.call(PATH, { body: { issue: "o/r#2" } }), await r.challenge(action("o/r#2"))]) {
+      expect([answer.status, answer.json().error]).toEqual([403, expect.stringContaining(ENROLL)]);
+    }
+    expect(r.seen).toHaveLength(1);
+  });
+
+  it("is refused, and its challenge too, with remote.full off", async () => {
+    const r = await serve();
+    await r.registerLocal();
+    await r.registerPhone();
+    expect((await r.challenge(action("o/r#2"))).status).toBe(400);
+    const refused = await r.call(PATH, { body: { issue: "o/r#2" } });
+    expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    expect(r.seen).toEqual([]);
   });
 });
 
