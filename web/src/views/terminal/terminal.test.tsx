@@ -2,6 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/sessions"}
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ACTIVITY_STATES } from "../../../../src/sessions/activity-states";
 import { FINAL_TERMINAL_CLOSE, type RelatedLink, type SessionRow, TERMINAL_CLOSE } from "../../../../src/web/shared";
 import { ActionHost } from "../../action-dialog";
 import { statusText } from "./LiveTerminal";
@@ -135,6 +136,11 @@ describe("terminal helpers", () => {
     expect(say(SINCE)).toEqual({ words: timed, dot });
     expect(say()).toEqual({ words: untimed, dot });
     expect(say("not a time")).toEqual({ words: untimed, dot });
+  });
+
+  // The page has words of its own, beside the shared activityText. A state without them shows as its raw id.
+  it.each(ACTIVITY_STATES)("has words for the session watch's state %s", (state) => {
+    for (const role of ["worker", "manager"]) expect(sessionState({ ...row("s", role, "o/r#5"), activity: { state } }, NOW).words).not.toBe(state);
   });
 
   it("names a session by its title and track, with a ref only where two would read the same", () => {
