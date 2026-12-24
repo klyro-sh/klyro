@@ -441,7 +441,6 @@ function registerReadTools(server: McpServer, services: McpReadServices): void {
         };
       }),
   );
-
 }
 
 function registerRecordTools(server: McpServer, services: McpWriteServices): void {
