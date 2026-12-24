@@ -3,6 +3,8 @@ import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { WebSocket } from "ws";
+import { z } from "zod";
 import { loadConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -36,6 +38,8 @@ import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { SessionTerminals } from "../src/web/terminal.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -61,7 +65,7 @@ afterEach(async () => {
  * serve` runs them; with `full`, the listener gets the localhost server's
  * handlers of the local-only routes, as with `remote.full` on.
  */
-async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number } = {}) {
+async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
@@ -197,7 +201,11 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const remoteLog: string[] = [];
   // One for both listeners, as in `klyro inbox serve`.
   const mcp = mcpOver({ dir, clock, registry, inbox });
+  const sessions = new SessionRegistry(join(dir, "sessions.json"));
+  if (options.terminal === true) await sessions.put({ name: "klyro-worker-x", role: "worker", ref: "o/r#2", cwd: dir, startedAt: "2026-12-10T10:00:00.000Z" });
+  const terminal = new SessionTerminals({ registry: sessions, run: async () => ({ code: 0, stdout: "$\n", stderr: "" }), env: {}, clock, signInOn: async () => true, authorize: async () => false, openSessions });
   const listenRemote = () => startRemoteServer({
+    ...(options.terminal === true ? { terminal } : {}),
     mcp,
     inbox,
     views,
@@ -1890,6 +1898,357 @@ describe("the OAuth flow over Tailscale", () => {
     expect((await r.page("request?marker=1", { query })).status).toBe(500);
     expect(r.remoteLog).toHaveLength(7);
     expect(r.remoteLog.join("\n")).not.toContain("marker");
+  });
+});
+
+const APP = "sh.klyro.app:/oauth/callback";
+const API = `${ORIGIN}/api/v1`;
+/** The routes the mobile app's token opens. A new route belongs to this list, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
+const APP_READS: Readonly<Record<string, string>> = {
+  getNow: "/now", getWaiting: "/now/waiting", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
+  getUpdates: "/updates", getDecisions: "/decisions", getSessions: "/sessions", getSessionScreen: "/sessions/klyro-worker-x/screen", getAway: "/away", getOpenApi: "/openapi.json", getMeta: "/meta",
+};
+const CLOSED_TO_APP = [
+  "getEvents", "postDecisionChallenge", "postDecisionAnswer", "postDecisionBatchChallenge", "postDecisionBatchAnswer", "postDecisionWithdraw", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
+  "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
+  "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
+  "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "postPasskeyReplace", "postRemoteEnroll",
+];
+const NOT_FOR_APP = { error: "the app's access token does not open this address" };
+const SIGN_IN_FIRST = { error: "sign in first" };
+
+/** The Tailscale page with a phone signed in, and the mobile app's side of its sign-in. */
+async function appRig(options: Parameters<typeof serve>[0] = {}) {
+  const r = await oauthRig({ terminal: true, ...options });
+  const verifier = "fake-test-verifier".padEnd(43, "x");
+  type Fields = Record<string, string | undefined>;
+  const given = (fields: Fields) => Object.fromEntries(Object.entries(fields).filter((e): e is [string, string] => e[1] !== undefined));
+  const appClient = async (metadata: Record<string, unknown> = {}) => {
+    const answer = await r.register({ client_name: "Klyro", redirect_uris: [APP], ...metadata });
+    expect(answer.status, answer.body).toBe(201);
+    return answer.json().client_id as string;
+  };
+  const appQuery = (id: string, changes: Fields = {}) =>
+    new URLSearchParams(given({ response_type: "code", client_id: id, redirect_uri: APP, code_challenge: createHash("sha256").update(verifier).digest("base64url"), code_challenge_method: "S256", resource: API, scope: "read", ...changes })).toString();
+  const codeOf = (answer: { status: number; body: string; json: () => any }) => {
+    expect(answer.status, answer.body).toBe(200);
+    const { redirect } = answer.json() as { redirect: string };
+    return { redirect, code: new URL(redirect).searchParams.get("code") ?? "" };
+  };
+  const exchange = (id: string, code: string, changes: Fields = {}) => r.post("/oauth/token", given({ grant_type: "authorization_code", client_id: id, code, code_verifier: verifier, redirect_uri: APP, resource: API, ...changes }));
+  const refresh = (id: string, token: string, changes: Fields = {}) => r.post("/oauth/token", given({ grant_type: "refresh_token", client_id: id, refresh_token: token, ...changes }));
+  /** The app, approved with the first phone's passkey, and its first tokens. */
+  const granted = async (changes: Fields = {}) => {
+    const id = await appClient();
+    const { code } = codeOf(await r.approve(r.first, appQuery(id, changes)));
+    const answer = await exchange(id, code);
+    expect(answer.status, answer.body).toBe(200);
+    const { access_token: access, refresh_token: refreshToken, scope } = answer.json() as Record<string, string>;
+    return { id, access: access ?? "", refresh: refreshToken ?? "", scope };
+  };
+  /** A client the store holds as approved, with a token for `resource`. */
+  const stored = async (origin: string, redirectUris: string[], resource: string) => {
+    const client = await r.identity.clients.register({ origin, redirectUris });
+    if ("retryAfter" in client) throw new Error("no place for a client");
+    await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes: ["read"] });
+    return (await r.identity.clients.startFamily(client.id, origin, { family: `fake-test-family-${client.id}`, resource, scopes: ["read"] }))?.accessToken ?? "";
+  };
+  const read = (path: string, token?: string, headers: Record<string, string | undefined> = {}) => r.call(path, { headers: { ...(token !== undefined ? r.bearer(token) : {}), ...headers } });
+  const session = await r.tokenOf(r.second);
+  const seen = async () => {
+    await r.identity.clients.idle();
+    return (JSON.parse(await readFile(r.file, "utf8")).clients as Array<{ id: string; lastSeenAt?: string }>).map((c) => c.lastSeenAt);
+  };
+  return { ...r, appClient, appQuery, codeOf, exchange, refresh, granted, stored, read, session, seenAt: seen };
+}
+
+describe("the mobile app over Tailscale: signing in", () => {
+  it.each([false, true])("registers, is approved with this page's passkey, reads every route it may as a browser does, refreshes and reads again (remote.full %s)", async (full) => {
+    const r = await appRig({ full });
+    const id = await r.appClient();
+    const query = r.appQuery(id, { state: "s 1/&" });
+    expect((await r.page("request", { query })).json()).toMatchObject({ kind: "app", client: { id, redirectUris: [APP] }, redirectUri: APP, redirectHost: "", loopback: false, scopes: ["read"], needsSignature: true });
+    expect((await r.page("answer", { query, approve: true })).status).toBe(403);
+    const denied = (await r.page("answer", { query, approve: false })).json().redirect as string;
+    expect(denied.startsWith(`${APP}?error=access_denied&`)).toBe(true);
+    const { redirect, code } = r.codeOf(await r.approve(r.first, query));
+    expect(redirect.startsWith(`${APP}?code=`)).toBe(true);
+    expect([new URL(redirect).searchParams.get("state"), new URL(redirect).searchParams.get("iss")]).toEqual(["s 1/&", ORIGIN]);
+    const first = (await r.exchange(id, code)).json();
+    expect(first).toMatchObject({ token_type: "Bearer", expires_in: 3600, scope: "read" });
+    const readsAll = async (token: string) => {
+      for (const [route, path] of Object.entries(APP_READS)) {
+        const [app, browser] = [await r.read(`/api/v1${path}`, token), await r.read(`/api/v1${path}`, r.session)];
+        expect([app.status, app.body], route).toEqual([browser.status, browser.body]);
+        expect(app.status, route).toBe(route === "getShippedDetails" ? 404 : 200);
+      }
+    };
+    await readsAll(first.access_token);
+    const next = await r.refresh(id, first.refresh_token);
+    expect([next.status, next.json().scope]).toEqual([200, "read"]);
+    await readsAll(next.json().access_token);
+    // Known now, it needs Approve and no signature.
+    expect((await r.page("request", { query })).json()).toMatchObject({ needsSignature: false, client: { scopes: ["read"] } });
+    expect((await r.page("answer", { query, approve: true })).status).toBe(200);
+  });
+
+  it("takes the app's address only alone and as exactly this text", async () => {
+    const r = await appRig();
+    const id = await r.appClient();
+    const others = [
+      `${APP}?x=1`, `${APP}?`, `${APP}#x`, `${APP}#`, `${APP}/`, "sh.klyro.app://oauth/callback", "sh.klyro.app://host/oauth/callback", "sh.klyro.app:///oauth/callback", "sh.klyro.app:oauth/callback", "sh.klyro.app:/oauth/other", "sh.klyro.app:/",
+      "SH.klyro.app:/oauth/callback", "sh.klyro.app:/OAuth/callback", "sh.klyro.app:/oauth/%63allback", "sh.klyro.app:/oauth/./callback", ` ${APP}`, "sh.klyro.app2:/oauth/callback", "app.klyro.sh:/oauth/callback", "myapp://cb", "myapp:/oauth/callback",
+    ];
+    for (const redirect_uris of [...others.map((uri) => [uri]), [APP, "http://127.0.0.1:4567/callback"], ["https://app.example/cb", APP], [APP, APP]]) {
+      const answer = await r.register({ redirect_uris });
+      expect([answer.status, answer.json().error], redirect_uris.join(" ")).toEqual([400, "invalid_redirect_uri"]);
+    }
+    // A request names it as exactly too.
+    for (const redirect_uri of [...others, "http://127.0.0.1:4567/callback"]) expect((await r.page("request", { query: r.appQuery(id, { redirect_uri }) })).status, redirect_uri).toBe(400);
+  });
+
+  it("is told by its address alone, whatever else a client sends, and nothing new is stored for it", async () => {
+    const r = await appRig();
+    const claims = { kind: "app", client_kind: "app", type: "mobile", scope: "read answer act admin", software_id: "sh.klyro.app", application_type: "native" };
+    const mcp = (await r.register({ client_name: "Klyro mobile app", redirect_uris: ["http://127.0.0.1:4567/callback"], ...claims })).json().client_id as string;
+    const app = await r.appClient({ client_name: "Test MCP client", ...claims, kind: "mcp" });
+    expect((await r.page("request", { query: r.query(mcp) })).json()).toMatchObject({ kind: "mcp", scopes: ["read", "records"] });
+    const query = r.appQuery(app, { scope: undefined });
+    expect((await r.page("request", { query })).json()).toMatchObject({ kind: "app", scopes: ["read"] });
+    expect((await r.exchange(app, r.codeOf(await r.approve(r.first, query)).code)).status).toBe(200);
+    // The schema of the release before the app: that code reads the same file.
+    const [time, hash, scopes] = [z.iso.datetime(), z.string().regex(/^[0-9a-f]{64}$/), z.array(z.enum(["read", "records"])).min(1)];
+    const family = z.strictObject({ name: hash, resource: z.string().min(1), scopes, refresh: hash, refreshIssuedAt: time, access: z.array(z.strictObject({ hash, scopes, issuedAt: time })) });
+    const approval = z.strictObject({ at: time, scopes, credentialId: z.string().min(1) });
+    const client = z.strictObject({ id: z.string().min(1), origin: z.string().min(1), name: z.string().min(1).optional(), redirectUris: z.array(z.string().min(1)).min(1), registeredAt: time, approval: approval.optional(), family: family.optional(), lastSeenAt: time.optional() });
+    const before = z.strictObject({ version: z.literal(1), clients: z.array(client) }).parse(JSON.parse(await readFile(r.file, "utf8")));
+    expect(before.clients.find((c) => c.id === app)).toMatchObject({ redirectUris: [APP], approval: { scopes: ["read"] }, family: { resource: API, scopes: ["read"] } });
+  });
+
+  it("gets its own kind's resource only, in the request and in the exchange", async () => {
+    const r = await appRig();
+    const [app, mcp] = [await r.appClient(), await r.client()];
+    const callback = "http://127.0.0.1:4567/callback";
+    const cases = [[app, APP, API, r.resource], [mcp, callback, r.resource, API]] as const;
+    for (const [id, redirect_uri, own, other] of cases) {
+      for (const resource of [other, `${own}/`, ORIGIN]) {
+        const refused = await r.page("request", { query: r.appQuery(id, { redirect_uri, resource }) });
+        expect([refused.status, refused.json().error], `${id} ${resource}`).toEqual([400, expect.stringContaining(`its resource must be ${own}`)]);
+      }
+      // Without a resource it means its own.
+      const query = r.appQuery(id, { redirect_uri, resource: undefined });
+      const wrong = await r.exchange(id, r.codeOf(await r.approve(r.first, query)).code, { redirect_uri, resource: other });
+      expect([wrong.status, wrong.json().error]).toEqual([400, "invalid_target"]);
+      const right = await r.exchange(id, r.codeOf(await r.page("answer", { query, approve: true })).code, { redirect_uri, resource: undefined });
+      expect(right.status, right.body).toBe(200);
+      expect([await r.check(right.json().access_token, own), await r.check(right.json().access_token, other)]).toEqual([expect.objectContaining({ id }), undefined]);
+    }
+  });
+
+  it("gets read alone, however much it asks for, and is refused when it does not ask for it", async () => {
+    const r = await appRig();
+    expect(await r.granted({ scope: "read answer act" })).toMatchObject({ scope: "read" });
+    const id = await r.appClient();
+    for (const scope of ["records", "answer act", "answer", "admin"]) expect((await r.page("request", { query: r.appQuery(id, { scope }) })).status, scope).toBe(400);
+    expect((await r.page("request", { query: r.appQuery(id, { scope: "read records" }) })).json().scopes).toEqual(["read"]);
+    expect((await r.approvals()).map((a) => a?.[0])).toEqual([["read"], undefined]);
+  });
+
+  it("is approved only by a signature made for this client, address and request", async () => {
+    const r = await appRig();
+    const [one, two, mcp] = [await r.appClient(), await r.appClient(), await r.client()];
+    const query = r.appQuery(one);
+    for (const other of [r.appQuery(two), r.query(mcp), r.appQuery(one, { resource: undefined }), r.appQuery(one, { state: "other" })]) {
+      expect((await r.page("answer", { query, approve: true, assertion: await r.assertion(r.first, other) })).status, other).toBe(403);
+    }
+    expect((await r.page("answer", { query: r.query(mcp), approve: true, assertion: await r.assertion(r.first, query) })).status).toBe(403);
+    expect(await r.approvals()).toEqual([undefined, undefined, undefined]);
+  });
+
+  it("keeps its refresh token when it names the other resource or a wider scope", async () => {
+    const r = await appRig();
+    const { id, refresh } = await r.granted();
+    let token = refresh;
+    for (const [changes, error] of [[{ resource: r.resource }, "invalid_target"], [{ scope: "read answer" }, "invalid_scope"]] as const) {
+      const refused = await r.refresh(id, token, changes);
+      expect([refused.status, refused.json().error]).toEqual([400, error]);
+      const next = await r.refresh(id, token);
+      expect(next.status, next.body).toBe(200);
+      token = next.json().refresh_token;
+    }
+  });
+});
+
+describe("the mobile app over Tailscale: its token at the API", () => {
+  it.each([false, true])("answers 403 on every other route, before a body is read or a handler runs (remote.full %s)", async (full) => {
+    const r = await appRig({ full });
+    expect(API_ROUTES.map((route) => route.id).sort()).toEqual([...Object.keys(APP_READS), ...CLOSED_TO_APP, ...OPEN_ROUTES].sort());
+    const { access } = await r.granted();
+    const everything = async () => [await r.state(), await readFile(r.file, "utf8"), await readFile(join(r.dir, "identity", "sessions.json"), "utf8"), [...r.seen], [...r.started], await r.inbox.store.list()];
+    const before = await everything();
+    for (const route of API_ROUTES.filter((x) => CLOSED_TO_APP.includes(x.id))) {
+      const { path, method } = callFor(route);
+      // A body no route takes: reading it would answer 400.
+      const answer = await r.call(path, { method, headers: r.bearer(access), ...(method === "POST" ? { raw: "{" } : {}) });
+      expect([answer.status, answer.json()], route.id).toEqual([403, NOT_FOR_APP]);
+    }
+    for (const [method, path] of [["POST", "/api/v1/now"], ["POST", "/api/v1/meta"], ["GET", "/api/v1/nope"], ["GET", "/api/v1/now/"], ["GET", "/api/v1/sessions/x/screen/y"], ["DELETE", "/api/v1/now"]] as const) {
+      expect((await r.call(path, { method, headers: r.bearer(access) })).status, `${method} ${path}`).toBe(403);
+    }
+    await r.identity.clients.idle();
+    expect(await everything()).toEqual(before);
+    // The open five answer as they do with no token.
+    for (const route of API_ROUTES.filter((x) => OPEN_ROUTES.includes(x.id))) {
+      const { path, method, body } = callFor(route);
+      const [with_, without] = [await r.call(path, { method, body, headers: r.bearer(access) }), await r.call(path, { method, body })];
+      expect(with_.status, route.id).toBe(without.status);
+      if (route.id !== "postSignInOptions") expect(with_.body, route.id).toBe(without.body);
+    }
+  });
+
+  it("counts the same under /api", async () => {
+    const r = await appRig();
+    const { access } = await r.granted();
+    expect((await r.read("/api/sessions", access)).status).toBe(200);
+    expect((await r.read("/api/events", access)).json()).toEqual(NOT_FOR_APP);
+    expect((await r.call("/api/away", { raw: "{", headers: r.bearer(access) })).status).toBe(403);
+  });
+
+  it("answers 401 to every other token, and with a store that cannot be read", async () => {
+    const r = await appRig({ full: true });
+    const mcp = await r.stored(ORIGIN, ["http://127.0.0.1:4567/callback"], r.resource);
+    for (const route of API_ROUTES.filter((x) => !OPEN_ROUTES.includes(x.id))) {
+      const { path, method, body } = callFor(route);
+      const answer = await r.call(path, { method, body, headers: r.bearer(mcp) });
+      expect([answer.status, answer.json()], route.id).toEqual([401, SIGN_IN_FIRST]);
+    }
+    const local = `http://localhost:${r.local.port}`;
+    const { id, access, refresh } = await r.granted();
+    expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    for (const token of [await r.stored(local, ["http://127.0.0.1:4567/callback"], `${local}/mcp`), await r.stored(local, [APP], `${local}/api/v1`), "fake-test-token".padEnd(43, "x"), refresh, ""]) {
+      expect((await r.read("/api/v1/now", token)).json(), token.slice(0, 15)).toEqual(SIGN_IN_FIRST);
+    }
+    for (const path of [`/api/v1/now?access_token=${access}`, `/api/v1/now?token=${access}`]) expect((await r.read(path)).status).toBe(401);
+    for (const header of [access, `Basic ${access}`, `Bearer ${access} x`]) expect((await r.read("/api/v1/now", undefined, { Authorization: header })).status).toBe(401);
+    // The localhost page takes none.
+    expect((await r.call("/api/v1/now", { port: r.local.port, headers: r.bearer(access) })).status).toBe(401);
+    const kept = await readFile(r.file, "utf8");
+    await writeFile(r.file, "{");
+    expect((await r.read("/api/v1/now", access)).json()).toEqual(SIGN_IN_FIRST);
+    expect((await r.read("/api/v1/now", r.session)).status).toBe(200);
+    await writeFile(r.file, kept);
+    r.clock.advance(60 * 60_000 - 1);
+    expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    r.clock.advance(1);
+    expect((await r.read("/api/v1/now", access)).status).toBe(401);
+    const next = (await r.refresh(id, refresh)).json();
+    expect((await r.read("/api/v1/now", next.access_token)).status).toBe(200);
+    expect((await r.post("/oauth/revoke", { client_id: id, token: next.refresh_token })).status).toBe(200);
+    expect((await r.read("/api/v1/now", next.access_token)).status).toBe(401);
+  });
+
+  it("passes the listener's own checks first, as every request does", async () => {
+    const r = await appRig();
+    const { access } = await r.granted();
+    for (const [headers, status] of [[{ "Tailscale-User-Login": "someone@else.com" }, 403], [{ "X-Forwarded-For": undefined }, 403], [{ Host: "evil.example:8443" }, 421], [{ "X-Klyro": undefined }, 403], [{ Origin: "https://evil.example" }, 403], [{ Origin: "null" }, 403]] as const) {
+      const [with_, without] = [await r.read("/api/v1/now", access, headers), await r.read("/api/v1/now", undefined, headers)];
+      expect([with_.status, with_.body], JSON.stringify(headers)).toEqual([status, without.body]);
+    }
+    expect((await r.read("/api/v1/now", access, { Origin: ORIGIN })).status).toBe(200);
+    // Another of the owner's devices, or this one after its address changed.
+    expect((await r.read("/api/v1/now", access, { "X-Forwarded-For": "100.64.0.10" })).status).toBe(200);
+  });
+
+  it("signs nobody in: not at /mcp, in the web terminal, on GET /identity or on the approval page's routes", async () => {
+    const r = await appRig({ full: true });
+    const { id, access } = await r.granted();
+    const mcp = (token: string) => r.send("/mcp", "application/json", JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }), { headers: { Accept: "application/json, text/event-stream", ...r.bearer(token) } });
+    const [own, foreign] = [await mcp(access), await mcp("fake-test-token".padEnd(43, "x"))];
+    expect([own.status, own.body, own.headers["www-authenticate"]]).toEqual([401, foreign.body, foreign.headers["www-authenticate"]]);
+    expect((await r.read("/api/v1/identity", access)).json()).toMatchObject({ signIn: true, signedIn: false });
+    const query = r.appQuery(id);
+    for (const [path, body] of [["request", { query }], ["challenge", { query }], ["answer", { query, approve: true }]] as const) expect((await r.call(`/api/v1/oauth/${path}`, { body, headers: r.bearer(access) })).json(), path).toEqual(NOT_FOR_APP);
+    const terminal = (token: string) =>
+      new Promise<[number, string[]]>((resolve, reject) => {
+        const headers = { Host: `${HOST}:8443`, "X-Forwarded-For": DEVICE, "Tailscale-User-Login": "owner@example.com", Origin: ORIGIN, ...r.bearer(token) };
+        const ws = new WebSocket(`ws://127.0.0.1:${r.server.port}/api/v1/sessions/klyro-worker-x/terminal`, { headers });
+        const messages: string[] = [];
+        ws.on("message", (data) => messages.push(Buffer.from(data as Buffer).toString()));
+        ws.on("open", () => ws.send(JSON.stringify({ cols: 80, rows: 24, token })));
+        ws.on("close", (code) => resolve([code, messages]));
+        ws.on("error", reject);
+      });
+    expect(await terminal(access)).toEqual([1008, [JSON.stringify({ error: "not signed in, or no such session" })]]);
+  });
+
+  it("ends with a revoke in the terminal, and with the passkey that approved it", async () => {
+    const r = await appRig();
+    const [one, two] = [await r.granted(), await r.granted()];
+    for (const { access } of [one, two]) expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    // What `klyro identity clients revoke` does (test/identity.test.ts), from another process.
+    expect(await new IdentityStore(r.dir, r.clock).clients.remove(one.id)).toMatchObject({ id: one.id });
+    expect((await r.read("/api/v1/now", one.access)).status).toBe(401);
+    expect((await r.read("/api/v1/now", two.access)).status).toBe(200);
+    await r.removeKey(r.first.id);
+    expect((await r.read("/api/v1/now", two.access)).status).toBe(401);
+  });
+
+  it("changes nothing while sign-in is off, with a token, a wrong one or none", async () => {
+    const r = await appRig();
+    const { id, access, refresh } = await r.granted();
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
+    r.clock.advance(5_000);
+    const before = await readFile(r.file, "utf8");
+    for (const [path, status] of [["/api/v1/now", 200], ["/api/v1/meta", 200], ["/api/v1/roles", 403], ["/api/v1/nope", 404]] as const) {
+      const answers = [];
+      for (const token of [access, "fake-test-token", undefined]) answers.push(await r.read(path, token));
+      expect(answers.map((a) => a.status), path).toEqual([status, status, status]);
+      expect(new Set(answers.map((a) => a.body)).size, path).toBe(1);
+      expect(answers[0]?.body, path).not.toContain("access token");
+    }
+    expect((await r.register({ redirect_uris: [APP] })).status).toBe(404);
+    expect((await r.refresh(id, refresh)).status).toBe(404);
+    await r.identity.clients.idle();
+    expect(await readFile(r.file, "utf8")).toBe(before);
+  });
+
+  it("writes when it was last seen, at most once a minute, and waits for no lock", async () => {
+    const r = await appRig();
+    const { id, access } = await r.granted();
+    const start = r.clock.now();
+    const times = [];
+    for (const wait of [0, 59_999, 1]) {
+      r.clock.advance(wait);
+      expect((await r.read("/api/v1/now", access)).status).toBe(200);
+      times.push((await r.seenAt())[0]);
+    }
+    expect(times).toEqual([start, start, start + 60_000].map((at) => new Date(at).toISOString()));
+    // Keeps the store's lock until it is let go.
+    const client = await r.identity.clients.find(id, ORIGIN);
+    if (client === undefined) throw new Error("no such client");
+    let release = () => {};
+    const released = new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const done = r.identity.clients.confirm(client, { credentialId: r.first.id, registered: () => (held(), released) });
+    await holding;
+    r.clock.advance(60_000);
+    for (let i = 0; i < 3; i++) expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    expect(JSON.parse(await readFile(r.file, "utf8")).clients[0].lastSeenAt).toBe(times[2]);
+    release();
+    await done;
+    expect(await r.seenAt()).toEqual([new Date(r.clock.now()).toISOString()]);
+  });
+});
+
+describe("GET /meta over Tailscale", () => {
+  it.each([false, true])("answers the versions to a signed-in browser only, and no other field (remote.full %s)", async (full) => {
+    const r = await signInRig({ full });
+    const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect((await r.call("/api/v1/meta")).status).toBe(401);
+    const answer = await r.call("/api/v1/meta", { headers: r.bearer(await r.tokenOf(await r.registerPhone())) });
+    expect([answer.status, answer.json()]).toEqual([200, { version, apiVersion: "1", oldestAppApi: "1" }]);
   });
 });
 

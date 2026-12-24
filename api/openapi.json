@@ -3,7 +3,7 @@
   "info": {
     "title": "Klyro API",
     "version": "1",
-    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. On both pages, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered. A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. It never stands in for a passkey's signature, nor a signature for it. `x-klyro-remote` on each operation says what it does over Tailscale."
+    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. On both pages, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered. A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. It never stands in for a passkey's signature, nor a signature for it. Over Tailscale the mobile app's OAuth access token, sent the same way, opens the operations with `x-klyro-app-scope` when it holds that scope, and answers 403 on any other but those five. `x-klyro-remote` on each operation says what it does over Tailscale."
   },
   "servers": [
     {
@@ -22,6 +22,7 @@
         "summary": "What needs the owner, the tracks' boards, sessions and health checks",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "parameters": [
           {
             "name": "refresh",
@@ -63,6 +64,7 @@
         "summary": "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -93,6 +95,7 @@
         "summary": "Tickets merged in the last 7 days, by day",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -123,6 +126,7 @@
         "summary": "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -153,6 +157,7 @@
         "summary": "One merge in a registered track: what changed, its review, checks and size, and what it unblocked",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "parameters": [
           {
             "name": "pr",
@@ -194,6 +199,7 @@
         "summary": "Settings, track switches and the recent changes",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -262,6 +268,7 @@
         "summary": "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -292,6 +299,7 @@
         "summary": "What an update would bring, and the last update's status",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -322,6 +330,7 @@
         "summary": "Open decisions and answers not acted on yet",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "parameters": [
           {
             "name": "all",
@@ -363,6 +372,7 @@
         "summary": "Manager and worker sessions with what each is doing",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -423,6 +433,7 @@
         "summary": "This document",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -434,6 +445,37 @@
                     "type": "string"
                   },
                   "additionalProperties": {}
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/meta": {
+      "get": {
+        "operationId": "getMeta",
+        "summary": "Klyro's version, the API's version, and the oldest API version a mobile app may be built for",
+        "description": "Served over Tailscale.",
+        "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Meta"
                 }
               }
             }
@@ -1257,6 +1299,7 @@
         "summary": "A session's visible screen, read-only",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "parameters": [
           {
             "name": "name",
@@ -2053,6 +2096,7 @@
         "summary": "Whether away mode is on, and the away hours",
         "description": "Served over Tailscale.",
         "x-klyro-remote": "read",
+        "x-klyro-app-scope": "read",
         "responses": {
           "200": {
             "description": "OK",
@@ -5555,6 +5599,29 @@
         ],
         "additionalProperties": false
       },
+      "Meta": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "string",
+            "description": "Klyro's version, as `klyro --version` prints it"
+          },
+          "apiVersion": {
+            "type": "string",
+            "description": "The API version this server serves"
+          },
+          "oldestAppApi": {
+            "type": "string",
+            "description": "The oldest API version a mobile app may be built for"
+          }
+        },
+        "required": [
+          "version",
+          "apiVersion",
+          "oldestAppApi"
+        ],
+        "additionalProperties": false
+      },
       "NeedItem": {
         "type": "object",
         "properties": {
@@ -5749,6 +5816,14 @@
       "OAuthRequest": {
         "type": "object",
         "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "app",
+              "mcp"
+            ],
+            "description": "app for a client that registered the Klyro mobile app's address, mcp for any other; the server works it out from that address, and it does not prove who asks"
+          },
           "client": {
             "type": "object",
             "properties": {
@@ -5795,7 +5870,7 @@
           },
           "redirectHost": {
             "type": "string",
-            "description": "Its host, and its port where it names one"
+            "description": "Its host, and its port where it names one; empty for the mobile app's address, which has none"
           },
           "loopback": {
             "type": "boolean",
@@ -5818,6 +5893,7 @@
           }
         },
         "required": [
+          "kind",
           "client",
           "redirectUri",
           "redirectHost",
