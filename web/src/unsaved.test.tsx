@@ -10,16 +10,16 @@ function browserAsks(): boolean {
   return event.defaultPrevented;
 }
 
-it("adds up what each caller holds, and a caller takes back only its own", () => {
+it("adds up what each caller holds under its place, and a caller takes back only its own", () => {
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
-  const first = holdUnsaved(2);
-  const second = holdUnsaved(1);
+  const first = holdUnsaved("Settings", 2);
+  const second = holdUnsaved("Notes", 1);
   expect(mayLeave()).toBe(false);
-  expect(confirm).toHaveBeenLastCalledWith("Leave Settings? 3 unsaved changes will be lost.");
+  expect(confirm).toHaveBeenLastCalledWith("Leave Settings and Notes? 3 unsaved changes will be lost.");
   first();
   expect(mayLeave()).toBe(false);
-  expect(confirm).toHaveBeenLastCalledWith("Leave Settings? 1 unsaved change will be lost.");
+  expect(confirm).toHaveBeenLastCalledWith("Leave Notes? 1 unsaved change will be lost.");
   expect(browserAsks()).toBe(true);
   second();
   confirm.mockClear();

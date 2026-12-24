@@ -46,7 +46,7 @@ export function Drafts({ children }: { children: ReactNode }) {
   const [state, act] = useReducer(reduce, EMPTY);
   const count = state.changes.length;
   // Before the paint, so that no press on a link comes before the page knows of the change it would lose.
-  useLayoutEffect(() => holdUnsaved(count), [count]);
+  useLayoutEffect(() => holdUnsaved("Settings", count), [count]);
   const rows = useMemo<Rows>(
     () => ({
       put: (change, edited) => act({ kind: "put", change, edited }),
