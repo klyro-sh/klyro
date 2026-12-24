@@ -76,7 +76,7 @@ function signing() {
 }
 
 describe("Settings rows", () => {
-  it("gives every key of every area a row with its help, default and Reset", async () => {
+  it("gives every key of every area a row under its own tab, with its help, default and Reset", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, ...helperRoles()] };
@@ -86,9 +86,11 @@ describe("Settings rows", () => {
     await screen.findByLabelText("klyro-lookup Model");
     await screen.findByLabelText("Session sandbox");
     for (const area of AREAS) {
+      fireEvent.click(screen.getByRole("tab", { name: area.label }));
       for (const key of area.keys) {
         const row = document.querySelector<HTMLElement>(`[data-setting="${key}"]`);
         expect(row, key).not.toBeNull();
+        expect(row!.closest<HTMLElement>(".settings-body > div")?.hidden, key).toBe(false);
         const help = SETTINGS_HELP[key]!;
         expect(row!.querySelector(".setting-help")?.textContent, key).toContain(help.what);
         expect(within(row!).getByText(`Default: ${help.default}`)).toBeTruthy();

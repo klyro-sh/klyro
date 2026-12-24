@@ -582,6 +582,14 @@ describe("what a thumb hits and what iOS does not zoom into, up to 720px", () =>
   });
 });
 
+describe("the label of Settings' search", () => {
+  it("is hidden with exactly the declarations of .k-sr-only", async () => {
+    const shared = declsFor(await readFile(join(WEB_SRC, "components/components.css"), "utf8"), ".k-sr-only");
+    expect(shared).toHaveProperty("clip-path");
+    expect(declsFor(await readFile(join(WEB_SRC, "views/settings/settings.css"), "utf8"), ".k-field.setting-search > .k-label")).toEqual(shared);
+  });
+});
+
 describe("the navigation", async () => {
   const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
   const wide = styles.slice(0, styles.indexOf("@media"));
