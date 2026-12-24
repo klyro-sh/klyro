@@ -229,7 +229,7 @@ The wizard can do the first three steps for you; these are the same steps by han
    klyro runner
    ```
 
-Then watch the Now page. Questions wait under Decisions, and each change merges once the clerk finds it green, approved and settled.
+Then watch the Now page. What needs you waits in the Inbox, and each change merges once the clerk finds it green, approved and settled.
 
 ## The web app
 
