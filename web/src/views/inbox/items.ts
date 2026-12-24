@@ -1,6 +1,6 @@
 // The rules for which entries of GET /now the Inbox lists beside its decisions, and what its heading says, without React.
-import { byTime } from "../../by-time";
 import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
+import { byTime } from "../../by-time";
 import { groupOf, kindOf } from "../../decision-groups";
 
 /** An entry with the id the server always sets. It holds a colon, and a decision's never does. */
