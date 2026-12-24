@@ -4,12 +4,12 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
-import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
+import { CODEX_SCREEN } from "./screen.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
@@ -39,7 +39,7 @@ function unsupported(): never {
 
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
- * the probe. Its hook adapter reads and answers Codex's hook calls, but no
+ * the probe. Its screen reader reads Codex's own screens. Its hook adapter reads and answers Codex's hook calls, but no
  * session registers them yet (klyro-sh/klyro#630), so `pre-tool-hook` stays
  * undeclared. Every other session member refuses.
  */
@@ -51,7 +51,7 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    screen: DEFAULT_SCREEN_READER,
+    screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     delivery: { rulesAppendix: null, plan: unsupported, prepare: unsupported },
     launchArgs: unsupported,

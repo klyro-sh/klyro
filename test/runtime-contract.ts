@@ -633,9 +633,14 @@ export function isolateEach(): void {
 }
 
 /** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
-export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"].includes(c.name));
-// A renamed case must not leave the list unseen.
-if (ONE_SHOT_CASES.length !== 6) throw new Error(`ONE_SHOT_CASES names 6 cases, but only ${ONE_SHOT_CASES.length} exist`);
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = casesNamed(["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"]);
+
+/** The cases with these names; a renamed case must not leave a list unseen, so a name without one throws. */
+export function casesNamed(names: readonly string[]): readonly RuntimeCase[] {
+  const cases = RUNTIME_CASES.filter((c) => names.includes(c.name));
+  if (cases.length !== names.length) throw new Error(`ONE_SHOT_CASES names ${names.length} cases, but only ${cases.length} exist`);
+  return cases;
+}
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {

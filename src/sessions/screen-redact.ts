@@ -1,10 +1,19 @@
 /**
  * Plain terminal handling for a session's screen: its rows, the screen
- * without its escape codes, the escape-sequence tokenizer and the control
- * filter. What a runtime's own screen means (its input box, menus and
+ * without its escape codes, the escape-sequence tokenizer, which text is drawn
+ * dim or in a palette colour, and the control filter, with the `Input box:`
+ * lines every reader's `peek` ends with. What a runtime's own screen means (its input box, menus and
  * prompts) is read behind the runtime seam, as in
  * src/runtimes/claude-code/screen.ts.
  */
+
+/** The last line of a reader's `peek`: what the input box holds. Managers and playbooks read these texts. */
+export const INPUT_BOX = {
+  menu: "Input box: shows a menu, not typed text.",
+  notFound: "Input box: not found on this screen.",
+  typed: "Input box: text typed and not sent.",
+  empty: "Input box: nothing typed.",
+} as const;
 
 /** The screen's lines, without the blank ones tmux pads its bottom with. */
 export function screenRows(screen: string): string[] {
@@ -106,6 +115,60 @@ export function plainScreen(screen: string): string {
   let out = "";
   for (const t of screenTokens(screen)) if ("text" in t) out += t.text;
   return out;
+}
+
+/** How a character is drawn: dim (SGR 2), and its foreground's palette index, undefined for the default colour and for a direct one. */
+interface TextStyle {
+  readonly dim: boolean;
+  readonly foreground: number | undefined;
+}
+
+/** A palette index as an SGR parameter gives it; undefined for anything but digits. */
+const paletteIndex = (param: string | undefined): number | undefined => (param !== undefined && /^\d+$/.test(param) ? Number(param) : undefined);
+
+/** The style after one SGR sequence's parameters, from the style before it. */
+function sgrStyle(params: string, style: TextStyle): TextStyle {
+  let { dim, foreground } = style;
+  const list = params === "" ? ["0"] : params.split(";");
+  for (let k = 0; k < list.length; k++) {
+    const p = list[k] === "" ? "0" : (list[k] ?? "0");
+    if (p.includes(":")) {
+      // The colon form carries a colour's arguments in one param: 38:5:n or 38:2::r:g:b.
+      const sub = p.split(":");
+      if (sub[0] === "38") foreground = sub[1] === "5" ? paletteIndex(sub[2]) : undefined;
+    } else if (p === "0") {
+      dim = false;
+      foreground = undefined;
+    } else if (p === "22") dim = false;
+    else if (p === "2") dim = true;
+    else if (p === "39") foreground = undefined;
+    else if (/^3[0-7]$/.test(p)) foreground = Number(p) - 30;
+    else if (/^9[0-7]$/.test(p)) foreground = Number(p) - 82;
+    else if (p === "38" || p === "48" || p === "58") {
+      // A colour takes its arguments with it: 5;n or 2;r;g;b. Only 38 sets the foreground.
+      const mode = list[k + 1];
+      if (mode === "5") {
+        if (p === "38") foreground = paletteIndex(list[k + 2]);
+        k += 2;
+      } else if (mode === "2") {
+        if (p === "38") foreground = undefined;
+        k += 4;
+      }
+    }
+  }
+  return { dim, foreground };
+}
+
+/**
+ * The screen's text without its escape sequences, in pieces whose characters
+ * are all drawn one way. Newlines are kept, and the style carries across rows.
+ */
+export function* styledText(screen: string): Generator<{ readonly text: string } & TextStyle> {
+  let style: TextStyle = { dim: false, foreground: undefined };
+  for (const t of screenTokens(screen)) {
+    if ("text" in t) yield { text: t.text, ...style };
+    else if (t.final === "m") style = sgrStyle(t.params ?? "", style);
+  }
 }
 
 /** A row with a tab as one space and every other C0 control, DEL and C1 control removed. */
