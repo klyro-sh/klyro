@@ -831,14 +831,25 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       log(`the OAuth clients could not be read, so client ${id.slice(0, 8)} was not revoked: ${(error as Error).message}`);
       return new HttpError(500, "the OAuth clients could not be read, so nothing was revoked; Klyro's log has the reason");
     };
+    const gone = () => new Refusal(`no approved client has the id ${id}; it may be revoked already`);
     const { clients } = deps.identity;
-    const all = await clients.list().catch((error: unknown) => Promise.reject(unreadable(error)));
-    const approved = all.some((c) => c.id === id && c.approval !== undefined);
-    // It reads the file again under its lock: a client that went in between matches nothing.
-    const removed = !approved
-      ? undefined
-      : await clients.remove(id).catch((error: unknown) => Promise.reject(error instanceof IdentityStoreError ? unreadable(error) : error));
-    if (removed === undefined || "matches" in removed) throw new Refusal(`no approved client has the id ${id}; it may be revoked already`);
+    let all: Awaited<ReturnType<typeof clients.list>>;
+    try {
+      all = await clients.list();
+    } catch (error) {
+      throw unreadable(error);
+    }
+    if (!all.some((c) => c.id === id && c.approval !== undefined)) throw gone();
+    let removed: Awaited<ReturnType<typeof clients.remove>>;
+    try {
+      // It reads the file again under its lock: a client that went in between matches nothing.
+      removed = await clients.remove(id);
+    } catch (error) {
+      // Any other error, such as a failed write, does not mean that the file could not be read.
+      if (error instanceof IdentityStoreError) throw unreadable(error);
+      throw error;
+    }
+    if ("matches" in removed) throw gone();
   };
   const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
     const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
