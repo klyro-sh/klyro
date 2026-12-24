@@ -2283,7 +2283,7 @@ describe("Settings admin", () => {
 describe("scorecard text", () => {
   it("shows tables and bold as elements, and markup in the text as text", () => {
     const { container } = render(<Markdown text={"# Week **12**\n| Metric | Value |\n|---|---:|\n| merged | **3** |\n- <b>raw</b> item"} />);
-    expect(container.querySelector("h3 strong")?.textContent).toBe("12");
+    expect(container.querySelector("h5 strong")?.textContent).toBe("12");
     expect([...container.querySelectorAll("th")].map((c) => c.textContent)).toEqual(["Metric", "Value"]);
     expect([...container.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["merged", "3"]);
     expect(container.querySelector("td strong")?.textContent).toBe("3");

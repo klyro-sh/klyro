@@ -43,7 +43,7 @@ async function show(answer: Answer, view = improve) {
   routes["GET /api/improve"] = ok(view);
   routes["GET /api/improve/memory-digest"] = answer;
   render(<App />);
-  const section = (await screen.findByRole("heading", { name: "Memory digest" })).closest("section") as HTMLElement;
+  const section = (await screen.findByRole("heading", { level: 4, name: "Memory digest" })).closest("section") as HTMLElement;
   await vi.waitFor(() => expect(within(section).queryByText("Loading…")).toBeNull());
   return section;
 }
@@ -54,7 +54,7 @@ describe("the Improve page's memory digest", () => {
     const b = repo("o/b", { added: 23, moreAdded: 3 });
     const section = await show(ok({ enabled: true, at: "09:00", digest: digest([a, b]) }));
     expect(within(section).getByText(FILE)).toBeTruthy();
-    expect(within(section).getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toEqual(["o/a", "o/b"]);
+    expect(within(section).getAllByRole("heading", { level: 5 }).map((h) => h.textContent)).toEqual(["o/a", "o/b"]);
     expect(within(section).getByText("Since 2026-12-09 10:00 UTC: 2 added, 0 retired, 1 recall.")).toBeTruthy();
     expect(section.querySelector("pre")?.textContent).toBe("added     M-000001  first\nadded     M-000002  second");
     expect(within(section).getByText("No facts to list.")).toBeTruthy();
@@ -79,7 +79,7 @@ describe("the Improve page's memory digest", () => {
     const section = await show(ok({ enabled: false, at: "09:00", digest: digest([repo("o/a")]) }));
     const notice = within(section).getByText(/The memory digest is off \(memoryDigest\.enabled\)/);
     expect(notice.querySelector("a")?.getAttribute("href")).toBe("/settings?setting=memoryDigest.enabled");
-    expect(within(section).getByRole("heading", { level: 3, name: "o/a" })).toBeTruthy();
+    expect(within(section).getByRole("heading", { level: 5, name: "o/a" })).toBeTruthy();
   });
 
   it("links the triage's own off notice to its setting", async () => {
@@ -110,7 +110,7 @@ describe("the Improve page's memory digest", () => {
   it("shows a failed route in its own section and the rest of the page", async () => {
     const section = await show({ status: 500, body: { error: "boom" } });
     expect(within(section).getByText(/Could not load the memory digest:/)).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Findings" })).toBeTruthy();
-    expect(screen.getByRole("heading", { name: "Scorecard" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Findings to promote" })).toBeTruthy();
+    expect(screen.getByRole("heading", { name: "Weekly scorecard" })).toBeTruthy();
   });
 });
