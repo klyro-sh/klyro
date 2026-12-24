@@ -1,7 +1,7 @@
 import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
-import { remoteKeysFile } from "../paths.js";
+import { codexHomeDir, remoteKeysFile } from "../paths.js";
 import { Refusal } from "../refusal.js";
 import { RUNTIME_CREDENTIAL_PATHS } from "../runtimes/credentials.js";
 import { safeText } from "../text.js";
@@ -77,6 +77,8 @@ export function klyroSecretPaths(stateDir: string, configDir: string, realPaths?
       file(join(d, "remote-enroll.json")),
       file(join(d, "remote-serve.json")),
       file(join(d, "clerk.json")),
+      // The sign-in of Klyro's own Codex sessions. The rest of that folder stays readable: a session's commands need parts of it.
+      file(join(codexHomeDir(d), "auth.json")),
     ]),
     // How each session started (launch.json), the registry and the restore list: a session that edits them could widen its next start.
     ...states.flatMap((d) => [folder(join(d, "sessions")), file(join(d, "sessions.json")), file(join(d, "restore.json"))]),

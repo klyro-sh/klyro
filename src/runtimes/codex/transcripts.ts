@@ -2,8 +2,7 @@ import { constants, type Dirent } from "node:fs";
 import { lstat, readdir, realpath } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { isNotFound } from "../../fsutil.js";
-import type { Env } from "../../paths.js";
-import { namedFolderProblem } from "../../sessions/credential-files.js";
+import { codexHomeDir, type Env, resolvePaths } from "../../paths.js";
 import { safeText } from "../../text.js";
 import { lastEntryReader, NODE_FILES, type TranscriptFileHandle, type TranscriptFileSystem } from "../last-entry.js";
 import { helperTypeText, modelId, tokenCount } from "../transcript-fields.js";
@@ -11,9 +10,10 @@ import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
 
 /**
  * Codex's session files, written from its source at tag `rust-v0.180.0`:
- * `<Codex home>/sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<thread id>.jsonl`,
+ * `sessions/<yyyy>/<mm>/<dd>/rollout-<time>-<thread id>.jsonl` in the home
+ * folder of Klyro's own Codex sessions (`codexHomeDir`), never the owner's,
  * with `_<rollout id>` after the thread id once the owner took the thread
- * back to an earlier turn. The Codex home folder also holds its sign-in, so
+ * back to an earlier turn. That folder also holds their sign-in, so
  * nothing outside `sessions` is opened and no link below it is followed. Only
  * numbers, times, ids, the working folder, the model id and a helper's type
  * (both cleaned and cut) leave this file.
@@ -49,7 +49,7 @@ type FirstLine = Meta | "none" | "too long";
 
 /** Each file's first line, which never changes, kept while its inode stays the same. */
 const firstLines = new Map<string, { readonly ino: number; readonly line: FirstLine }>();
-/** Past this many files the oldest is dropped. High, since a report reads every session file the owner has. */
+/** Past this many files the oldest is dropped. High, since a report reads every session file. */
 const FIRST_LINES_LIMIT = 10_000;
 
 type Json = Readonly<Record<string, unknown>>;
@@ -261,16 +261,15 @@ const NOT_A_CONVERSATION = "its transcript is not a Codex conversation";
 const GONE = "its Codex transcript is gone";
 const ANOTHER_FOLDER = "its Codex transcript belongs to another folder";
 
-/** Codex's session files under `$CODEX_HOME` or `home`, as a TranscriptSource. `fs` opens the files; tests count with it. */
+/** The session files of Klyro's own Codex sessions, in the state folder `env` and `home` give, as a TranscriptSource. `fs` opens the files; tests count with it. */
 export function codexTranscripts(env: Env, home: string, fs: TranscriptFileSystem = NODE_FILES): TranscriptSource {
-  const codexHome = env.CODEX_HOME || join(home, ".codex");
+  const codexHome = codexHomeDir(resolvePaths(env, home).stateDir);
   const location = join(codexHome, "sessions");
-  const refused = namedFolderProblem("CODEX_HOME", env.CODEX_HOME);
   let lastReading: Reading | undefined;
 
   /** `path` as a candidate: named under `location` or its real path, with no `..` and no link on the way. Throws when it is gone. */
   async function candidateAt(path: string): Promise<Candidate | undefined> {
-    if (refused !== undefined || resolve(path) !== path) return undefined;
+    if (resolve(path) !== path) return undefined;
     // Codex resolves its home folder's links, not those of `sessions` in it.
     const real = await Promise.all([realpath(codexHome).then((folder) => join(folder, "sessions")), realpath(location)].map((name) => name.catch(() => location)));
     const root = [location, ...real].find((folder) => path.startsWith(`${folder}${sep}`));
@@ -297,7 +296,6 @@ export function codexTranscripts(env: Env, home: string, fs: TranscriptFileSyste
     location,
     async folders() {
       lastReading = undefined;
-      if (refused !== undefined) return { unavailable: refused };
       try {
         await readdir(location);
       } catch (error) {
@@ -310,7 +308,6 @@ export function codexTranscripts(env: Env, home: string, fs: TranscriptFileSyste
     },
     folderOf: (path) => path,
     async list(folder, onError) {
-      if (refused !== undefined) return [];
       const reading = lastReading ?? (await readSessions(location, fs));
       if (onError !== undefined) {
         const { errors } = reading;
@@ -323,7 +320,6 @@ export function codexTranscripts(env: Env, home: string, fs: TranscriptFileSyste
     helperType: async (file) => (await countedAt(file))?.meta.type ?? "unknown",
     lastWorkAt: async (path) => ((await countedAt(path)) === undefined ? undefined : lastWorkIn(path, fs)),
     async writtenAfter(paths, since) {
-      if (refused !== undefined) return false;
       for (const candidate of await candidatesIn(location, () => {})) {
         const mtime = await lstat(candidate.file).then((s) => s.mtimeMs, () => undefined);
         if (mtime === undefined || mtime <= since) continue;
@@ -333,7 +329,6 @@ export function codexTranscripts(env: Env, home: string, fs: TranscriptFileSyste
       return false;
     },
     async conversation(path, cwd) {
-      if (refused !== undefined) return { fail: `${refused}, so its Codex transcript is not read` };
       let own: FirstLine;
       let thread: string;
       try {

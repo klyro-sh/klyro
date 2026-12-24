@@ -73,7 +73,7 @@ function world(): RuntimeWorld {
         ];
         await mkdir(folder, { recursive: true });
         await writeFile(path, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-10T12:00:00.000Z", ...line })}\n`).join(""));
-        return { env: { CODEX_HOME: join(home, "codex-home") }, path, id };
+        return { env: { KLYRO_STATE_DIR: home }, path, id };
       },
     },
   };

@@ -27,7 +27,7 @@ it("refuses every session member with one clear sentence", () => {
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
   // Its session files are read, though Klyro starts none.
-  expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.codex/sessions");
+  expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });
 
 it("gives the blind pick nothing that reads files, runs commands, reaches the network or starts agents", async () => {

@@ -29,7 +29,8 @@ const usage = (input: unknown, cached: unknown, write: unknown, output: unknown)
 const reply = (thread: string, response: string | undefined, use: object, more: object = {}, at = AT) => line("token_usage_record", { thread_id: thread, response_id: response, model: "gpt-x", usage: use, ...more }, at);
 const work = (at = AT) => line("response_item", { type: "message", role: "assistant", content: [] }, at);
 
-/** The Codex home folder, by its real path. */
+/** Klyro's state folder and the Codex home folder in it, by their real paths. */
+let state: string;
 let home: string;
 let cwd: string;
 let opened: string[];
@@ -41,11 +42,12 @@ const counting: TranscriptFileSystem = {
     return open(path, flags);
   },
 };
-const source = (env: Record<string, string> = { CODEX_HOME: home }, at = "/klyro-test/home") => codexTranscripts(env, at, counting);
+const source = (env: Record<string, string> = { KLYRO_STATE_DIR: state }, at = "/klyro-test/home") => codexTranscripts(env, at, counting);
 
 beforeEach(async () => {
   const base = await realpath(await tempDir());
-  home = join(base, "codex");
+  state = join(base, "state");
+  home = join(state, "codex-home");
   cwd = join(base, "project");
   opened = [];
   await mkdir(join(home, "sessions"), { recursive: true });
@@ -198,7 +200,7 @@ describe("folders and list", () => {
         return counting.open(path, flags);
       },
     };
-    const s = codexTranscripts({ CODEX_HOME: home }, "/klyro-test/home", gone);
+    const s = codexTranscripts({ KLYRO_STATE_DIR: state }, "/klyro-test/home", gone);
     const errors: unknown[] = [];
     expect(await names(s)).toEqual([cwd]);
     expect((await s.list(cwd)).map((f) => f.file)).toEqual([fits]);
@@ -235,11 +237,11 @@ describe("folders and list", () => {
   });
 
   it("escapes the folder it cannot read", async () => {
-    const odd = `${home}\u202e`;
-    await mkdir(odd);
-    await writeFile(join(odd, "sessions"), "");
-    const folders = await source({ CODEX_HOME: odd }).folders();
-    expect("unavailable" in folders ? folders.unavailable : "").toContain("codex\\u202e/sessions cannot be read");
+    const odd = `${state}\u202e`;
+    await mkdir(join(odd, "codex-home"), { recursive: true });
+    await writeFile(join(odd, "codex-home", "sessions"), "");
+    const folders = await source({ KLYRO_STATE_DIR: odd }).folders();
+    expect("unavailable" in folders ? folders.unavailable : "").toContain("state\\u202e/codex-home/sessions cannot be read");
   });
 });
 
@@ -349,15 +351,15 @@ describe("conversation", () => {
   });
 });
 
-describe("CODEX_HOME", () => {
-  it("may be a link: a file is known by its path through the link and by its real one", async () => {
-    const link = `${home}-link`;
-    await symlink(home, link, "dir");
+describe("the folder it reads", () => {
+  it("may be in a state folder behind a link: a file is known by its path through the link and by its real one", async () => {
+    const link = `${state}-link`;
+    await symlink(state, link, "dir");
     const file = await put(fileName(SESSION), meta(SESSION, cwd) + work());
     await touch(file, AT + MIN);
-    for (const path of [file, file.replace(home, link)]) {
-      expect(await source({ CODEX_HOME: link }).lastWorkAt(path), path).toBe(AT);
-      expect(await source({ CODEX_HOME: link }).conversation(path, cwd), path).toEqual({ id: SESSION });
+    for (const path of [file, file.replace(state, link)]) {
+      expect(await source({ KLYRO_STATE_DIR: link }).lastWorkAt(path), path).toBe(AT);
+      expect(await source({ KLYRO_STATE_DIR: link }).conversation(path, cwd), path).toEqual({ id: SESSION });
     }
   });
 
@@ -370,45 +372,28 @@ describe("CODEX_HOME", () => {
     for (const path of [file, file.replace(join(home, "sessions"), kept)]) expect(await source().conversation(path, cwd), path).toEqual({ id: SESSION });
   });
 
-  it.each([
-    ["relative/codex", "CODEX_HOME is a relative path"],
-    ["/klyro-test/*", "CODEX_HOME holds a character that deny rules read as a pattern"],
-  ])("opens nothing for %s", async (folder, problem) => {
-    const s = source({ CODEX_HOME: folder });
-    const file = join(folder, "sessions/2026/12/10", fileName(SESSION));
-    expect(await s.folders()).toEqual({ unavailable: problem });
-    expect(await s.list(cwd, (error) => expect.fail(String(error)))).toEqual([]);
-    expect(await s.lastWorkAt(file)).toBeUndefined();
-    expect(await s.writtenAfter([cwd], 0)).toBe(false);
-    expect(await s.conversation(file, cwd)).toEqual({ fail: `${problem}, so its Codex transcript is not read` });
-    expect(await s.helperType(file)).toBe("unknown");
-    expect(opened).toEqual([]);
-  });
-
-  it("refuses a pattern in a folder that exists too", async () => {
-    const odd = join(dirname(home), "codex*");
-    await rename(home, odd);
-    home = odd;
-    const file = await put(fileName(SESSION), meta(SESSION, cwd) + work());
-    const s = source();
-    expect(await s.list(cwd)).toEqual([]);
-    expect(await s.writtenAfter([cwd], 0)).toBe(false);
-    expect(await s.lastWorkAt(file)).toBeUndefined();
-    expect(await s.conversation(file, cwd)).toHaveProperty("fail");
-    expect(opened).toEqual([]);
-  });
-
-  it.each([{}, { CODEX_HOME: "" }])("reads .codex in the home folder for %o", async (env: Record<string, string>) => {
-    const owner = dirname(home);
-    await rename(home, join(owner, ".codex"));
-    home = join(owner, ".codex");
-    const file = await put(fileName(SESSION), meta(SESSION, cwd) + work());
-    const s = source(env, owner);
-    expect(await names(s)).toEqual([cwd]);
-    expect(await s.list(cwd)).toEqual([{ file, session: SESSION, helper: false }]);
-    expect(await s.lastWorkAt(file)).toBe(AT);
-    expect(await s.writtenAfter([cwd], 0)).toBe(true);
-    expect(await s.conversation(file, cwd)).toEqual({ id: SESSION });
+  it.each([undefined, "", "relative/codex", "/klyro-test/*", "the owner's"])("is in the state folder, by default the one in the home folder, whatever CODEX_HOME says: %s", async (named) => {
+    const account = join(dirname(state), "account");
+    const owners = join(account, ".codex");
+    const theirs = join(owners, "sessions/2026/12/10", fileName(uuid(1)));
+    await mkdir(dirname(theirs), { recursive: true });
+    await writeFile(theirs, meta(uuid(1), "/owner") + work());
+    const variable = named === undefined ? {} : { CODEX_HOME: named === "the owner's" ? owners : named };
+    const check = async (env: Record<string, string>) => {
+      const file = await put(fileName(SESSION), meta(SESSION, cwd) + work());
+      const s = source({ ...env, ...variable }, account);
+      expect(s.location).toBe(join(home, "sessions"));
+      expect(await names(s)).toEqual([cwd]);
+      expect(await s.list(cwd)).toEqual([{ file, session: SESSION, helper: false }]);
+      expect(await s.lastWorkAt(file)).toBe(AT);
+      expect(await s.writtenAfter([cwd], 0)).toBe(true);
+      expect(await s.conversation(file, cwd)).toEqual({ id: SESSION });
+      expect(await s.lastWorkAt(theirs)).toBeUndefined();
+      expect(opened).not.toContain(theirs);
+    };
+    await check({ KLYRO_STATE_DIR: state });
+    home = join(account, ".local", "state", "klyro", "codex-home");
+    await check({});
   });
 });
 
@@ -431,8 +416,7 @@ it("opens only files below sessions, never the sign-in beside it", async () => {
 it("lets the token cost sum a ticket's worker on Codex and its helpers, each reply once, and leaves the owner's own sessions out", async () => {
   const now = new FakeClock().now();
   const at = now - DAY;
-  const stateDir = join(dirname(home), "state");
-  const worktree = join(stateDir, "worktrees", "o", "r", "2");
+  const worktree = join(state, "worktrees", "o", "r", "2");
   await mkdir(worktree, { recursive: true });
   const [worker, helper, sub, owner] = [uuid(1), uuid(2), uuid(3), uuid(4)] as const;
   const first = reply(worker, "r1", usage(1000, 600, 100, 50), {}, at);
@@ -446,9 +430,9 @@ it("lets the token cost sum a ticket's worker on Codex and its helpers, each rep
   const config = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
   const claude = join(dirname(home), "claude");
   await mkdir(join(claude, "projects"), { recursive: true });
-  const transcripts = transcriptSources(config, { CODEX_HOME: home, CLAUDE_CONFIG_DIR: claude }, "/klyro-test/home", (id) => resolveRuntime(config, id));
+  const transcripts = transcriptSources(config, { KLYRO_STATE_DIR: state, CLAUDE_CONFIG_DIR: claude }, "/klyro-test/home", (id) => resolveRuntime(config, id));
   expect(transcripts.noUsage).toEqual([]);
-  const cost = await readTokenCost({ transcripts, stateDir, events: [{ id: 1, at: new Date(at).toISOString(), type: "claimed", track: "o/r#1", ticket: "o/r#2", detail: "" }], now, days: 7 });
+  const cost = await readTokenCost({ transcripts, stateDir: state, events: [{ id: 1, at: new Date(at).toISOString(), type: "claimed", track: "o/r#1", ticket: "o/r#2", detail: "" }], now, days: 7 });
   if ("unavailable" in cost) return expect.fail(cost.unavailable);
   const row = (label: string) => cost.rows.find((r) => r.label === label)?.now;
   expect(row("Worker")).toEqual({ requests: 2, newInput: 400, cachedInput: 1100, output: 57 });

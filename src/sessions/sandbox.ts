@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { repoAccess } from "../codehost/access.js";
+import { codexHomeDir } from "../paths.js";
 import type { DenyRule, McpAddress, SecurityPolicy } from "../runtimes/types.js";
 import type { RemoteControl } from "../web/shared.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "./protected-paths.js";
@@ -287,6 +288,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...states.map((d) => edit(`${d}/memory/**`)),
     // What a Linear brief review receipt says is taken as the owner's own edit; only `klyro brief` writes one.
     ...states.map((d) => edit(`${d}/cache/linear-reviews/**`)),
+    // Codex reads its settings, hooks and rules here outside any sandbox, so what a session wrote would run in the next one.
+    ...states.map((d) => edit(`${codexHomeDir(d)}/**`)),
     // The generated plugin copies (src/roles.ts) hold the hooks every later session runs.
     edit(`${absolute(input.stateDir)}/role-plugin/**`),
     ...(input.role === "worker" ? WORKER_DENY.map(command) : []),

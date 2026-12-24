@@ -98,6 +98,18 @@ const expected = (name: string) => readFileSync(join(import.meta.dirname, "fixtu
 const MEMORY_RULES = /(?: {6}"Edit\(\/\/[^"]*\/memory\/\*\*\)",\n)+/;
 const withReceipts = (fixture: string): string => fixture.replace(MEMORY_RULES, (rules) => rules + rules.replaceAll("/memory/**", "/cache/linear-reviews/**"));
 
+/**
+ * The deny rules of Klyro's own Codex home folder, added since that commit by
+ * each name of the state folder: its sign-in after `clerk.json`, read and
+ * edited, and an `Edit` rule for the whole folder after the receipts' rules.
+ */
+const CLERK_RULE = / {6}"(?:Read|Edit)\(\/\/[^"]*\/clerk\.json\)",\n/g;
+const RECEIPT_RULES = /(?: {6}"Edit\(\/\/[^"]*\/cache\/linear-reviews\/\*\*\)",\n)+/;
+const withCodexHome = (text: string): string =>
+  text
+    .replace(CLERK_RULE, (rule) => rule + rule.replace("/clerk.json", "/codex-home/auth.json"))
+    .replace(RECEIPT_RULES, (rules) => rules + rules.replaceAll("/cache/linear-reviews/**", "/codex-home/**"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -106,9 +118,9 @@ function putAfter(text: string, after: string, added: string): string {
   return parts.join(`${line}      "${added}",\n`);
 }
 
-/** The fixture with DENIED_MCP and the receipt rule, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture with DENIED_MCP, the receipt rule and the Codex home folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withReceipts(fixture));
+  let text = withDeniedMcp(withCodexHome(withReceipts(fixture)));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
   if (!fixture.includes('"deny"')) return text;
