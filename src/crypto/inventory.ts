@@ -57,13 +57,14 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, the trust in a Codex hook.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids and signatures, the trust in a Codex hook.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
     quantumSafe: true,
     usedIn: [
       "src/away.ts",
+      "src/crypto/device-signature.ts",
       "src/decisions/model.ts",
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
@@ -137,12 +138,13 @@ export const CRYPTO_INVENTORY = [
     usedIn: ["src/decisions/passkey.ts"],
   },
   {
+    // Passkeys, and the mobile app's device keys: ECDSA on P-256, verified only.
     name: "ES256",
     primitive: "signature",
     oid: "1.2.840.10045.4.3.2",
     coseId: -7,
     quantumSafe: false,
-    usedIn: ["src/decisions/passkey.ts"],
+    usedIn: ["src/crypto/device-signature.ts", "src/decisions/passkey.ts"],
   },
   {
     name: "RS256",

@@ -1,0 +1,178 @@
+import { readFile } from "node:fs/promises";
+import { dirname } from "node:path";
+import { z } from "zod";
+import type { Clock } from "../clock.js";
+import { FIRST_COUNTER, readDevicePublicKey } from "../crypto/device-signature.js";
+import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { withLock } from "../lock.js";
+import { Refusal } from "../refusal.js";
+import { fileExists, IDENTITY_LOCK } from "./common.js";
+
+/**
+ * The mobile app's signing keys (SPEC "Remote signing", Native app keys), in
+ * `<state>/identity/device-keys.json`: public keys and counters only. They are
+ * not in `remote-keys.json`, whose strict schema knows only passkeys: with
+ * another kind of key in it, an older Klyro could read none of them.
+ *
+ * Nothing uses this store yet.
+ */
+export const MAX_DEVICE_KEYS = 5;
+
+/** The exact page origin a key signs for, as `remote-keys.json` writes it. */
+const keyOrigin = z.string().regex(/^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/);
+
+const keySchema = z
+  .strictObject({
+    /** Lower-case hex SHA-256 of the public key's DER bytes. */
+    id: z.string(),
+    /** The id of the OAuth client whose key it is. */
+    client: z.string().min(1),
+    origin: keyOrigin,
+    /** 1 to 80 characters as JavaScript's `length` counts; zod's `max` counts an emoji as one. */
+    label: z.string().refine((label) => label.length >= 1 && label.length <= 80),
+    /** ECDSA on P-256 with SHA-256. Recorded so that another algorithm can replace it. */
+    algorithm: z.literal("ES256"),
+    /** SPKI, base64url; `readDevicePublicKey` has the exact form. */
+    publicKey: z.string(),
+    registeredAt: z.iso.datetime(),
+    /** The highest counter a signature of this key was accepted with. */
+    counter: z.int().min(FIRST_COUNTER),
+  })
+  .refine((key) => readDevicePublicKey(key.publicKey)?.id === key.id);
+export type DeviceKey = z.infer<typeof keySchema>;
+
+const unique = (values: readonly string[]) => new Set(values).size === values.length;
+
+const fileSchema = z.strictObject({
+  version: z.literal(1),
+  keys: z
+    .array(keySchema)
+    .max(MAX_DEVICE_KEYS)
+    .refine((keys) => unique(keys.map((k) => k.id)) && unique(keys.map((k) => k.client))),
+});
+
+/** The file is there but does not hold what it should, so no key in it counts. A missing file is no error: it means no keys. */
+export class DeviceKeysUnreadableError extends Error {
+  constructor(file: string) {
+    super(`${file} is damaged, so no app key in it counts; restore it, or move it away to start with no app keys`);
+    this.name = "DeviceKeysUnreadableError";
+  }
+}
+
+export interface NewDeviceKey {
+  readonly id: string;
+  readonly client: string;
+  readonly origin: string;
+  readonly label: string;
+  readonly publicKey: string;
+}
+
+export class DeviceKeyStore {
+  constructor(
+    readonly file: string,
+    private readonly clock: Clock,
+  ) {}
+
+  /** Every key, one whose client is gone too: only a removal drops a key. */
+  async list(): Promise<readonly DeviceKey[]> {
+    return (await this.read()) ?? [];
+  }
+
+  /**
+   * Saves a new key, or throws a `Refusal` and changes nothing. `approved`
+   * says whether the key's client is approved. It is asked under this store's
+   * lock, just before the write, so a client removed first and its key after
+   * it never leaves a key behind. It must not call a method of this store that takes the lock.
+   */
+  async add(input: NewDeviceKey, approved: () => Promise<boolean>): Promise<DeviceKey> {
+    return this.locked(async () => {
+      const keys = await this.list();
+      if (keys.some((k) => k.id === input.id)) throw new Refusal("that app key is already registered");
+      if (keys.some((k) => k.client === input.client)) throw new Refusal("that app already has a key; remove it first");
+      if (keys.length >= MAX_DEVICE_KEYS) throw new Refusal(`at most ${MAX_DEVICE_KEYS} app keys; remove one first`);
+      const key: DeviceKey = {
+        id: input.id,
+        client: input.client,
+        origin: input.origin,
+        label: input.label,
+        algorithm: "ES256",
+        publicKey: input.publicKey,
+        registeredAt: new Date(this.clock.now()).toISOString(),
+        counter: FIRST_COUNTER,
+      };
+      const text = fileText([...keys, key]);
+      if (parse(text) === undefined) throw new Refusal("that app key's id, origin, label or public key is not valid");
+      if (!(await approved())) throw new Refusal("that app is not approved");
+      await writeFileAtomic(this.file, text);
+      return key;
+    });
+  }
+
+  /** Removes the key with exactly this id; undefined when there is none. */
+  async remove(id: string): Promise<DeviceKey | undefined> {
+    return (await this.removeWhere((k) => k.id === id))[0];
+  }
+
+  /** Removes the keys of these clients and answers them. */
+  async removeClients(clients: readonly string[]): Promise<readonly DeviceKey[]> {
+    return this.removeWhere((k) => clients.includes(k.client));
+  }
+
+  /** Removes every key without reading the file, so a damaged one is emptied too. False when there was no file. */
+  async clear(): Promise<boolean> {
+    return this.ifFolder(false, async () => {
+      if (!(await fileExists(this.file))) return false;
+      await writeFileAtomic(this.file, fileText([]));
+      return true;
+    });
+  }
+
+  private removeWhere(matches: (key: DeviceKey) => boolean): Promise<readonly DeviceKey[]> {
+    return this.ifFolder<readonly DeviceKey[]>([], async () => {
+      const keys = await this.list();
+      const removed = keys.filter(matches);
+      if (removed.length > 0) await writeFileAtomic(this.file, fileText(keys.filter((k) => !matches(k))));
+      return removed;
+    });
+  }
+
+  /**
+   * Runs `fn` under the lock, or answers `none` when the store's folder is not
+   * there, as taking the lock would create it. Only the folder is looked for
+   * without the lock: an add that holds it may be about to create the file.
+   */
+  private async ifFolder<T>(none: T, fn: () => Promise<T>): Promise<T> {
+    return (await fileExists(dirname(this.file))) ? this.locked(fn) : none;
+  }
+
+  /** The keys, or undefined when there is no file. */
+  private async read(): Promise<readonly DeviceKey[] | undefined> {
+    let text: string;
+    try {
+      text = await readFile(this.file, "utf8");
+    } catch (error) {
+      if (isNotFound(error)) return undefined;
+      throw error;
+    }
+    const keys = parse(text);
+    if (keys === undefined) throw new DeviceKeysUnreadableError(this.file);
+    return keys;
+  }
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(`${this.file}.lock`, { clock: this.clock, ...IDENTITY_LOCK }, fn);
+  }
+}
+
+function fileText(keys: readonly DeviceKey[]): string {
+  return `${JSON.stringify({ version: 1, keys }, null, 2)}\n`;
+}
+
+/** The file's keys, or undefined when any part of it is not as it should be. */
+function parse(text: string): readonly DeviceKey[] | undefined {
+  try {
+    return fileSchema.parse(JSON.parse(text)).keys;
+  } catch {
+    return undefined;
+  }
+}
