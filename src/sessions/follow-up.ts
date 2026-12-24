@@ -17,8 +17,8 @@ import { readWorkerFile, workerSelf, type WorkerSelfDeps } from "./worker-self.j
 /** How long after an issue was opened the same command still finds it. */
 const FOUND_FOR_MS = 24 * 60 * 60_000;
 
-/** An HTML comment that starts as Klyro's marks do. */
-const KLYRO_MARK = /<!--\s*(?:\/\s*)?klyro:/i;
+/** An HTML comment that starts as Klyro's marks do. The first character is in a class because semgrep cannot parse a regex that starts with the plain text. */
+const KLYRO_MARK = /[<]!--\s*(?:\/\s*)?klyro:/i;
 
 export interface FollowUpDeps extends WorkerSelfDeps {
   readonly clock: Clock;
