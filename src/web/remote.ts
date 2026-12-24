@@ -15,6 +15,7 @@ import type { UpdatesService } from "../updates.js";
 import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
+import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, loggedAddress } from "./oauth.js";
 import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
@@ -68,6 +69,8 @@ export interface RemoteServerDeps {
   readonly identityCodes: InboxServerDeps["identityCodes"];
   /** Whether this page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
   readonly signInConfig: InboxServerDeps["signInConfig"];
+  /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
+  readonly mcp?: McpHttp;
   readonly feed?: LiveFeed;
   /** Sessions' screens, read-only; with `full`, also the terminal's WebSocket, after this listener's own checks. */
   readonly terminal?: Pick<SessionTerminals, "screen" | "attach">;
@@ -138,6 +141,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
   const side = full ? "remote-full" : "remote";
   const page = remotePage(deps, origin);
   const authServer = new AuthorizationServer(deps, signer, page);
+  const mcpEndpoint = new McpEndpoint(deps, page);
   const handlers = { ...remoteHandlers(deps, signer, opened, page), ...authServer.handlers(), ...opened };
   assertHandlers(handlers, side);
   const allowed = new Map<string, number>();
@@ -174,7 +178,7 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
 
   const hosts = new Set([deps.httpsPort === 443 ? deps.host : `${deps.host}:${deps.httpsPort}`, `${deps.host}:${deps.httpsPort}`].map((h) => h.toLowerCase()));
   const server: Server = createServer((req, res) => {
-    handle(req, res, { deps, admit, hosts, origin, handlers, side, page, authServer }).catch((error: unknown) => {
+    handle(req, res, { deps, admit, hosts, origin, handlers, side, page, authServer, mcpEndpoint }).catch((error: unknown) => {
       // The details stay in Klyro's log, but for the address's query; the other device hears only that it failed.
       deps.log?.(`remote request ${req.method ?? "?"} ${loggedAddress(req.url)} failed: ${(error as Error).message}`);
       if (!res.headersSent) send(res, 500, { error: "something went wrong on Klyro's machine; its inbox log has the details" });
@@ -285,6 +289,7 @@ interface Handling {
   readonly side: "remote" | "remote-full";
   readonly page: SignInPage;
   readonly authServer: AuthorizationServer;
+  readonly mcpEndpoint: McpEndpoint;
 }
 
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
@@ -295,6 +300,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
 
   // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
   if (await h.authServer.handle(req, res, url.pathname)) return;
+  if (await h.mcpEndpoint.handle(req, res)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const full = h.side === "remote-full";
     const moved = movedPage(url.pathname, url.search);

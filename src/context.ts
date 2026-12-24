@@ -296,7 +296,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
 }
 
 /**
- * What `klyro mcp`'s tools read. The track service and the inbox are each built
+ * What the MCP server's tools read, over stdio and over HTTP. The track service and the inbox are each built
  * on first use and kept, the service until the Linear settings change; a failure is dropped, so the next call tries again.
  * Starting the server signs in to nothing, and `tracks_list` never does.
  */

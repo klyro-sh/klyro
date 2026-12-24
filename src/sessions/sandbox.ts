@@ -221,7 +221,7 @@ export const WORKER_DENY: readonly string[] = [
 ];
 
 /**
- * Where Klyro's own MCP endpoint is once klyro-sh/klyro#178 adds it: on the
+ * Where Klyro's own MCP endpoint (src/web/mcp.ts) is: at `/mcp` on the
  * inbox page's local port, and at `/mcp` on its Tailscale name. Only the
  * config decides it, never the state of remote access or this machine's
  * name: the settings' hash is in each launch record, so a change here
