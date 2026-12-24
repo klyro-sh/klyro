@@ -69,8 +69,8 @@ async function orCode<T>(what: string, step: () => Promise<T>): Promise<T> {
 /** Git writes one short line there. */
 const MAX_GIT_FILE = 4096;
 
-/** The git folder the worktree's `.git` file names, letter by letter; undefined when it is not such a file. Never follows a link. */
-async function gitDirOf(file: string): Promise<string | undefined> {
+/** The one line of a file git writes, letter by letter; undefined when it is not such a file. Never follows a link. */
+async function gitLine(file: string): Promise<string | undefined> {
   let handle;
   try {
     handle = await open(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
@@ -81,7 +81,7 @@ async function gitDirOf(file: string): Promise<string | undefined> {
   try {
     const info = await handle.stat();
     if (!info.isFile() || info.size > MAX_GIT_FILE) return undefined;
-    return /^gitdir: ([^\n]+)\n?$/.exec(await handle.readFile("utf8"))?.[1];
+    return /^([^\n]+)\n?$/.exec(await handle.readFile("utf8"))?.[1];
   } finally {
     await handle.close();
   }
@@ -90,16 +90,21 @@ async function gitDirOf(file: string): Promise<string | undefined> {
 /**
  * The place `sessionProfile` needs. The clone comes from the worktree's own
  * path, so a `.git` file that names another clone, whose git folder the
- * profile would open, is refused. The text never repeats what the file holds.
+ * profile would open, is refused. So is one that names another worktree's
+ * folder: git's record there must point back at this worktree. The text never
+ * repeats what the file holds.
  */
 async function sessionPlace({ stateDir, cwd, home }: SessionPrepareInput): Promise<SessionPlace> {
   const [realStateDir, worktree, realHome] = await Promise.all([realpath(stateDir), realpath(cwd), realpath(home)]);
   const [owner = "", repo = ""] = relative(join(realStateDir, "worktrees"), worktree).split(sep);
   const clone = join(realStateDir, "repos", owner, repo);
   const file = join(worktree, ".git");
-  const gitDir = await gitDirOf(file);
+  const gitDir = /^gitdir: (.+)$/.exec((await gitLine(file)) ?? "")?.[1];
   const real = gitDir === undefined ? undefined : await realpath(gitDir).catch(() => undefined);
-  if (gitDir === undefined || gitDir !== real || dirname(gitDir) !== join(clone, ".git", "worktrees")) {
+  const inClone = gitDir !== undefined && gitDir === real && dirname(gitDir) === join(clone, ".git", "worktrees");
+  // Git writes the path it was given, which may be the one behind a link.
+  const back = inClone ? await gitLine(join(gitDir, "gitdir")) : undefined;
+  if (!inClone || (back !== file && back !== join(cwd, ".git"))) {
     throw new Refusal(`${safeText(file)} is not the file git makes for a worktree of Klyro's clone, so Klyro does not start Codex there. Look at what changed it before you start the session again`);
   }
   return { home: realHome, stateDir, realStateDir, worktree, clone, gitDir };

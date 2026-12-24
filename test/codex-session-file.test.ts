@@ -73,6 +73,7 @@ async function layOut(): Promise<void> {
   await mkdir(home, { recursive: true });
   await put(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
   await put(join(gitDir, "HEAD"), "ref: refs/heads/klyro/12\n");
+  await put(join(gitDir, "gitdir"), `${join(worktree, ".git")}\n`);
   await put(join(codexHome, "auth.json"), SECRET);
 }
 
@@ -140,6 +141,8 @@ describe("the settings file", () => {
   it("is written below the state folder's real name when that is behind a link", async () => {
     const given = join(base, "given");
     await symlink(state, given);
+    // Git was given the path behind the link, so its record has that one.
+    await writeFile(join(gitDir, "gitdir"), `${join(given, "worktrees", "octo", "app", "12", ".git")}\n`);
     await prepare({ stateDir: given, cwd: join(given, "worktrees", "octo", "app", "12"), settings: policy({ stateDir: given, realPaths: { [given]: state } }) });
     expect(readToml(await written()).get(`permissions.${ID}.filesystem`)?.get(gitDir)).toBe("write");
     expect(codexSessionEnv(given)).toEqual({ CODEX_HOME: codexHome });
@@ -186,6 +189,20 @@ describe("it refuses, and writes no settings file, for", () => {
     ["without a gitdir line", () => writeFile(join(worktree, ".git"), `${SECRET}\n`)],
     ["of two lines", () => writeFile(join(worktree, ".git"), `gitdir: ${gitDir}\ngitdir: /${SECRET}\n`)],
     ["one that names another clone", async () => writeFile(join(worktree, ".git"), `gitdir: ${dirname(await put(join(state, "repos", "octo", SECRET, ".git", "worktrees", "12", "HEAD")))}\n`)],
+    ["one that names another worktree's folder in the same clone", async () => {
+      const sibling = join(dirname(gitDir), "13");
+      await put(join(sibling, "gitdir"), `${join(dirname(worktree), "13", ".git")}\n`);
+      await writeFile(join(worktree, ".git"), `gitdir: ${sibling}\n`);
+    }],
+    ["one whose folder has no record of a worktree", async () => {
+      await writeFile(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+      await rm(join(gitDir, "gitdir"));
+    }],
+    ["one whose folder's record is a link", async () => {
+      await writeFile(join(worktree, ".git"), `gitdir: ${gitDir}\n`);
+      await rm(join(gitDir, "gitdir"));
+      await symlink(await put(join(base, "record"), `${join(worktree, ".git")}\n`), join(gitDir, "gitdir"));
+    }],
     ["one that names a folder that is not there", () => writeFile(join(worktree, ".git"), `gitdir: ${join(dirname(gitDir), SECRET)}\n`)],
     ["one that leaves the worktrees folder", () => writeFile(join(worktree, ".git"), `gitdir: ${dirname(gitDir)}/..\n`)],
   ])("a .git that is %s", async (_what, make) => {
