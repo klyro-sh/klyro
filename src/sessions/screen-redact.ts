@@ -2,8 +2,8 @@
  * Plain terminal handling for a session's screen: its rows, the screen
  * without its escape codes, the escape-sequence tokenizer, which text is drawn
  * dim or in a palette colour, and the control filter, with the `Input box:`
- * lines every reader's `peek` ends with. What a runtime's own screen means (its input box, menus and
- * prompts) is read behind the runtime seam, as in
+ * lines every reader's `peek` ends with. What a runtime's own screen means
+ * (its input box, menus and prompts) is read behind the runtime seam, as in
  * src/runtimes/claude-code/screen.ts.
  */
 
