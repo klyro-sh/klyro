@@ -7,7 +7,7 @@ import { formatTicketRef, parseTicketRef } from "./refs.js";
 import { READ_ONLY_HELPERS } from "./runtimes/catalog.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import { ROLES } from "./sessions/registry.js";
-import { localDate, localTime } from "./snapshot.js";
+import { localDate, localTime } from "./local-time.js";
 
 /**
  * `<state>/helper-runs.jsonl`: each call of `klyro helper` that reached its

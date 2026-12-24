@@ -227,12 +227,14 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
 
 /** The spend no transcript shows: a helper run through `klyro helper` saves none. */
 function helperRunsLine(groups: TokenCost["helperRuns"]): string[] {
+  const line = (text: string) => ["", `Spend unknown, helpers run through klyro helper: ${text}.`];
+  if (groups === "unreadable") return line("helper-runs.jsonl could not be read");
   if (groups.length === 0) return [];
   const part = ({ helper, runtime, runs }: HelperRunGroup): string => {
     const failed = countResult(runs, "failed");
     return `${helper} on ${runtime} (${count(runs.length, "run")}${failed > 0 ? `, ${failed} failed` : ""})`;
   };
-  return ["", `Spend unknown, helpers run through klyro helper: ${groups === "unreadable" ? "helper-runs.jsonl could not be read" : groups.map(part).join(", ")}.`];
+  return line(groups.map(part).join(", "));
 }
 
 /** The report's second table; nothing when no request was summed, as when every role is unknown. */

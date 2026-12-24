@@ -7,7 +7,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { type Fact, type MemoryStore, rulingChecks } from "./memory.js";
 import { reportsDir } from "./scorecard.js";
-import { localDate, localTime } from "./snapshot.js";
+import { localDate, localTime } from "./local-time.js";
 import { safeText } from "./text.js";
 import { parseRepoName } from "./github/refs.js";
 import type { MemoryDigestRepo } from "./memory-digest-types.js";
