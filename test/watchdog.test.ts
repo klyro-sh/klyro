@@ -512,7 +512,7 @@ describe("stall watchdog in the clerk run", () => {
     const s = emptyState();
     s.tickets["o/r#2"] = { track: TRACK, status: "review", closed: false, ciPending: false, pull: { ...stored } };
     const report: ClerkReport = { busy: false, actions: [], notes: [], events: 0 };
-    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, DEFAULT_GATE_SOURCES, "owner", async () => {});
+    const run = new TrackRun(w.deps(), s, report, parseTicketRef(TRACK), { ...DEFAULT_SWITCHES }, DEFAULT_GATE_SOURCES, "owner", async () => {}, []);
     w.linked.set(2, [pull(9, { state: "closed" })]);
     await run.ticket(ticket(2, "review"), true, "idle");
     expect(s.tickets["o/r#2"]).toMatchObject({ track: TRACK, status: "review" });
@@ -608,7 +608,7 @@ describe("stall watchdog in the clerk run", () => {
     await writeFile(join(paths.stateDir, "clerk.json"), stored);
     const stalls = (await doctorAt(paths, w.t0 + M + 3 * MIN)).find((c) => c.name === "stalls");
     expect(stalls?.status).toBe("warn");
-    expect(stalls?.detail).toBe(`1 stalled session(s): ${WORKER}: worker on o/r#2, stalled 18 min, no known cause`);
+    expect(stalls?.detail).toBe(`1 stalled: ${WORKER}: worker on o/r#2, stalled 18 min, no known cause`);
 
     w.screens.set(WORKER, "something else");
     w.at(M + 20 * MIN);
@@ -1988,7 +1988,7 @@ describe("watchdog settings and doctor check", () => {
     expect(check?.status).toBe("warn");
     const parts = check?.detail.split("; ") ?? [];
     expect(parts).toHaveLength(6);
-    expect(parts[0]).toBe("7 stalled session(s): s1: worker on o/r#1, stalled 20 min, no known cause");
+    expect(parts[0]).toBe("7 stalled: s1: worker on o/r#1, stalled 20 min, no known cause");
     expect(parts[5]).toBe("and 2 more");
     for (const part of parts) for (const bad of ["last lines", " | ", "(prompt line hidden)", "(line hidden"]) expect(part).not.toContain(bad);
     expect(check?.detail.endsWith("; and 2 more")).toBe(true);
@@ -2006,7 +2006,23 @@ describe("watchdog settings and doctor check", () => {
     state.escalated.c = item("s3", "o/r#3: worker stalled 40 min; only you can fix it");
     await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
     const check = (await doctorAt(paths, now)).find((c) => c.name === "stalls");
-    expect(check).toMatchObject({ status: "warn", detail: "2 stalled session(s): s1: worker on o/r#1, stalled 20 min, no known cause; o/r#2: worker quiet for 40 min" });
+    expect(check).toMatchObject({ status: "warn", detail: "2 stalled: s1: worker on o/r#1, stalled 20 min, no known cause; o/r#2: worker quiet for 40 min" });
+  });
+
+  it("names a PR stuck in review first, so six stalled workers do not hide it", async () => {
+    const paths = await tempPaths();
+    await mkdir(paths.stateDir, { recursive: true });
+    const now = Date.UTC(2026, 11, 10, 12, 0, 0);
+    const state = emptyState();
+    for (const n of [1, 2, 3]) state.watchdog[`session:s${n}`] = { cause: "unclassified", ownerOnly: false, track: TRACK, session: `s${n}`, ticket: `o/r#${n}`, since: now - 20 * MIN, fixes: 0, health: { at: now } };
+    for (const n of [4, 5, 6]) state.escalated[managerKey(`w${n}`)] = { track: TRACK, session: `s${n}`, state: "quiet", since: now, at: now, text: `o/r#${n}: worker quiet for 40 min` };
+    const text = `o/r#10: o/r#7 waits in review with no approval on aaaaaaa (review required); no manager is listening on ${TRACK}`;
+    state.escalated[managerKey("review-stuck:o/r#10:a")] = { track: TRACK, ticket: "o/r#7", session: "clerk", state: "review-stuck", since: now, at: now, text };
+    await writeFile(join(paths.stateDir, "clerk.json"), JSON.stringify(state));
+    const check = (await doctorAt(paths, now)).find((c) => c.name === "stalls");
+    expect(check?.status).toBe("warn");
+    expect(check?.detail.startsWith(`7 stalled: ${text}; s1: worker on o/r#1, stalled 20 min, no known cause; `)).toBe(true);
+    expect(check?.detail.endsWith("; o/r#4: worker quiet for 40 min; and 2 more")).toBe(true);
   });
 });
 

@@ -116,15 +116,13 @@ export const away = {
   timeZone: "Europe/Sofia",
 } satisfies AwayView;
 
-const STUCK_PARTS = {
+const FAILED_QUESTION_PARTS = {
   before: `${LONG_TITLE} (${TOKEN}#4242): PR `,
   ref: `${TOKEN}#4243`,
-  after: ` "${LONG_TITLE}", raised 9 h 14 min ago.`,
+  after: ", raised 9 h 14 min ago.",
   reason: [
-    "AI review (klyro-worker-bee) requests changes since a25565a (older head).",
-    `Open finding 1ui30uea9qbz1 (low, contested and upheld): ${LONG_TITLE}, src/${TOKEN}/checks.ts:138.`,
-    "6 review rounds.",
-    "Open the PR to accept a finding, or the worker's terminal to tell it what to change.",
+    `The merge question for ${LONG_REF} could not be posted to the inbox (EACCES: permission denied, open 'decisions/merge-${TOKEN}.json').`,
+    "Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
   ],
 } as const;
 
@@ -152,16 +150,15 @@ export const now = {
       ],
     },
     {
-      id: `review:${LONG_REPO}#4243`,
+      id: `merge-question:${LONG_REPO}#4243`,
       kind: "ticket",
-      label: "Stuck review",
-      title: `Get the review of ${LONG_TITLE} going again?`,
+      label: "Merge",
+      title: `Klyro could not ask you to merge ${LONG_TITLE}`,
       track: TRACK,
       ticket: LONG_REF,
-      since: AT,
-      text: [STUCK_PARTS.before + STUCK_PARTS.ref + STUCK_PARTS.after, ...STUCK_PARTS.reason].join(" "),
+      text: [FAILED_QUESTION_PARTS.before + FAILED_QUESTION_PARTS.ref + FAILED_QUESTION_PARTS.after, ...FAILED_QUESTION_PARTS.reason].join(" "),
       link: `https://github.com/${LONG_REPO}/pull/4243`,
-      parts: STUCK_PARTS,
+      parts: FAILED_QUESTION_PARTS,
       actions: [
         { id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` },
         { id: "peek", label: "Peek", session: `klyro-worker-${TOKEN}` },

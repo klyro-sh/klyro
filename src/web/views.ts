@@ -7,17 +7,16 @@ import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
+import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion } from "../pipeline/clerk.js";
 import { NeedNames, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
-import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
 import { configRuntimeOf, missingHelperCapabilities, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
-import { cut, safeText } from "../text.js";
+import { shown } from "../shown.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
@@ -67,7 +66,7 @@ export const COUNT_TTL_MS = 10 * 60_000;
 export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
 
-/** What the clerk raised, and whether only the worker's manager can clear it. */
+/** What the clerk raised, and whether only the track's manager can clear it. */
 export type RaisedItem = Escalation & { readonly forManager?: boolean };
 
 export interface WebViewDeps {
@@ -86,7 +85,7 @@ export interface WebViewDeps {
   readonly config: () => Promise<KlyroConfig>;
   readonly settings: Pick<SettingsService, "recent">;
   readonly clock: Clock;
-  /** What the clerk raised (clerk.json); a stuck worker only its manager can help is `forManager`. */
+  /** What the clerk raised (clerk.json); a stuck worker or PR only its manager can help is `forManager`. */
   readonly escalations?: () => Promise<readonly RaisedItem[]>;
   /** Each ticket as the clerk last read it (clerk.json), by lowercase ref. */
   readonly tickets?: () => Promise<ClerkState["tickets"]>;
@@ -100,13 +99,11 @@ export interface WebViewDeps {
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
   /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
-  /** A stuck PR's title, change request and the AI reviewer's open findings, read from GitHub when the page is built. */
-  readonly reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
   /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
 
-/** How a view reads: `refresh` passes every kept copy, `count` makes do with older ones and reads no PR's review. */
+/** How a view reads: `refresh` passes every kept copy, `count` makes do with older ones. */
 interface ReadMode {
   readonly refresh?: boolean;
   readonly count?: boolean;
@@ -145,12 +142,8 @@ export class WebViews {
   private failedChecks: Kept<readonly HealthCheck[]> | undefined;
   /** The newest run of the setup checks that has not ended. */
   private running: Promise<ChecksRun> | undefined;
-  /** One read per PR, in flight or done; a success is kept for TRACK_TTL_MS, a rejection is dropped at once. */
-  private readonly reviews: ReviewCache;
 
-  constructor(private readonly deps: WebViewDeps) {
-    this.reviews = new ReviewCache(deps.clock);
-  }
+  constructor(private readonly deps: WebViewDeps) {}
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
     return this.read({ refresh: options.refresh === true });
@@ -238,7 +231,7 @@ export class WebViews {
       const row = stillStuckRow(e, sessions.rows);
       return e.forManager === true && row !== undefined && !onLoginItem(row) && stuckManagers.has(e.track.toLowerCase());
     });
-    for (const item of await this.raisedItems(raised, sessions.rows, pulls, runs, names, mode, runnerWaits, covered)) needsYou.push(item);
+    for (const item of this.raisedItems(raised, sessions.rows, pulls, runs, names, runnerWaits, covered)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -594,28 +587,25 @@ export class WebViews {
    * The clerk's own entries (a merge question the inbox refused) match no
    * session: the clerk drops them on the first run that posts the question.
    * They link to the PR (`failedQuestionPull` reads it from the text the
-   * clerk wrote), since the question never reached the Decisions page. A PR
-   * waiting in review with no approval on its head (`review-stuck`) links to
-   * the PR the same way, through `reviewStuckPull`. Each
+   * clerk wrote), since the question never reached the Decisions page. Each
    * failing run writes them again, so their age shows a clerk that stopped.
-   * Each item names the ticket and PR by title; a review-stuck one also says
-   * who holds the change request and what is open, read from GitHub now.
+   * A PR stuck in review (`review-stuck`) is its manager's to move, so it is no
+   * item in any form, an older clerk's owner entry included.
    */
-  private async raisedItems(
+  private raisedItems(
     raised: readonly RaisedItem[],
     rows: readonly SessionRow[],
     pulls: ReadonlyMap<string, string>,
     runs: ReadonlyMap<string, string>,
     names: NeedNames,
-    mode: ReadMode,
     waits: readonly RunnerWait[],
     /** Whether another item already covers this worker. */
     covered: (e: RaisedItem, row: SessionRow) => boolean,
-  ): Promise<NeedDraft[]> {
+  ): NeedDraft[] {
     const now = this.deps.clock.now();
-    // A clerk item may wait on a GitHub read: start them all, then keep the escalations' order.
-    const items: Array<NeedDraft | Promise<NeedDraft>> = [];
+    const items: NeedDraft[] = [];
     for (const e of raised) {
+      if (e.state === "review-stuck" || (e.session === CLERK_SESSION && e.forManager === true)) continue;
       if (e.session === CLERK_SESSION && e.state === FINDING_ACTION_FAILED) {
         // An accept of a held finding the clerk could not finish: its text says what to do.
         const pull = findingStuckPull(e.text);
@@ -630,21 +620,18 @@ export class WebViews {
         continue;
       }
       if (e.session === CLERK_SESSION) {
-        const stuck = e.state === "review-stuck";
-        const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
+        const pull = failedQuestionPull(e.text);
         const ticket = ticketOf(e.ticket);
-        const about = stuck ? names.stuckReview(e, pull) : names.failedQuestion(e, pull);
+        const about = names.failedQuestion(e, pull);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
-        if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(this.clerkItem(e, stuck, pull, ticket, about, { names, rows, pulls, runs, mode }));
+        if (pull !== undefined && ticket !== undefined && e.reason !== undefined) {
+          items.push(this.clerkItem(e, e.reason, pull, ticket, about, { names, rows, pulls, runs }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
         items.push({
           kind: "ticket",
-          text: stuck
-            ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
-            : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+          text: `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
           ...about,
           ...(link !== undefined ? { link } : {}),
           related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
@@ -660,54 +647,36 @@ export class WebViews {
       }
       items.push({ kind: "session", text: `${e.text}. ${STALLED_TEXT}`, ...names.stalled(row, e.since, e.track), actions: sessionActions(row, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(row, rows, pulls) });
     }
-    return Promise.all(items);
+    return items;
   }
 
-  /** The Needs-you item for the clerk's failed merge question or review-stuck PR, once both its refs parse. */
-  private async clerkItem(
+  /** The Needs-you item for the clerk's failed merge question, once both its refs parse. `reason` is the clerk's `errorReason`, already escaped and cut, shown as it stored it. */
+  private clerkItem(
     e: Escalation,
-    stuck: boolean,
+    reason: string,
     pull: ChangeRef,
     ticket: TicketRef,
     about: NeedAbout,
-    page: { readonly names: NeedNames; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string>; readonly mode: ReadMode },
-  ): Promise<NeedDraft> {
-    const { names, rows, pulls, runs, mode } = page;
+    page: { readonly names: NeedNames; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string> },
+  ): NeedDraft {
+    const { names, rows, pulls, runs } = page;
     const ref = formatTicketRef(ticket).toLowerCase();
     const title = names.titleOf(ref);
     const lead = title !== undefined ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
     const shortPr = shortRef(formatChangeRef(pull));
     const ago = `raised ${duration(this.deps.clock.now() - e.at)} ago`;
     const worker = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === ref && r.state !== "exited" && r.state !== "gone");
-    const extra = {
+    const sentences = [
+      `The merge question for ${formatTicketRef(ticket)} could not be posted to the inbox (${reason}).`,
+      "Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
+    ];
+    return {
+      ...laidOut(`${lead}: PR `, shortPr, `, ${ago}.`, sentences),
       ...about,
       link: changeUrl(pull),
       ...(worker !== undefined ? { actions: sessionActions(worker, ["open-terminal", "peek"]) } : {}),
       related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, formatChangeRef(pull)),
     };
-    // Every form shares the header's start and the PR ref; `after` is the age, with the PR's title first once it was read.
-    const item = (reason: readonly string[], after = `, ${ago}.`): NeedDraft => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
-    if (!stuck) {
-      // The reason is the clerk's `errorReason`, already escaped and cut, shown as it stored it.
-      const reason = [
-        `The merge question for ${formatTicketRef(ticket)} could not be posted to the inbox (${e.reason ?? ""}).`,
-        "Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
-      ];
-      return item(reason);
-    }
-    const last = worker !== undefined ? "Open the PR to accept a finding, or the worker's terminal to tell it what to change." : "Open the PR to accept a finding, or tell the track's manager what the worker should do.";
-    // The count needs the item, not what it says: it reads no review.
-    if (mode.count === true) return item([last]);
-    const read = this.deps.reviewDetail;
-    if (read === undefined) return item(["The PR's review could not be read (no GitHub reader).", last]);
-    let detail: ReviewDetail;
-    try {
-      detail = await this.reviews.get(pull, read, mode.refresh === true);
-    } catch (error) {
-      return item([`The PR's review could not be read (${cut(safeText(errorReason(error)), 300)}).`, last]);
-    }
-    const prTitle = detail.title !== "" ? ` "${shown(detail.title)}"` : "";
-    return item([...reviewSentences(detail), last], `${prTitle}, ${ago}.`);
   }
 
   /**
@@ -833,9 +802,6 @@ function youngerThan<T>(kept: Kept<T> | undefined, ttl: number, now: number): Ke
   return kept !== undefined && now - kept.at < ttl ? kept : undefined;
 }
 
-/** The most open findings an item names. */
-const FINDINGS_SHOWN = 5;
-
 /** Waiting tickets named on a stalled session's item at most; the rest are counted. */
 const WAITING_SHOWN = 5;
 
@@ -879,72 +845,6 @@ function shortRef(ref: string): string {
 /** A clerk item laid out: the header around the short PR ref, then the reason; `text` is the same words on one line. */
 function laidOut(before: string, ref: string, after: string, reason: readonly string[]): Pick<NeedItem, "kind" | "text" | "parts"> {
   return { kind: "ticket", text: [`${before}${ref}${after}`, ...reason].join(" "), parts: { before, ref, after, reason } };
-}
-
-/** What a stuck PR's review says: who requests changes, what is open, and how many rounds. Every GitHub text is escaped and cut. */
-function reviewSentences(detail: ReviewDetail): string[] {
-  const out: string[] = [];
-  const r = detail.requester;
-  if (r === undefined) {
-    const decision = detail.reviewDecision === null ? "none" : shown(detail.reviewDecision.toLowerCase().replace(/_/g, " "));
-    out.push(`No review requests changes; GitHub's review decision is ${decision}.`);
-  } else {
-    const login = loginOf(r.login);
-    const who = r.bot ? (detail.panelFound ? `AI review (${login})` : `${login} (bot)`) : login;
-    const since = r.commit === null ? "on an older head" : `since ${shown(r.commit.slice(0, 7))}${r.commit !== detail.headSha ? " (older head)" : ""}`;
-    out.push(`${who} requests changes ${since}.`);
-  }
-  const findings = detail.findings;
-  if (findings === undefined) {
-    out.push(`${detail.openThreads} open review thread${detail.openThreads === 1 ? "" : "s"}, see the PR.`);
-  } else if (findings.length === 0) {
-    out.push("The last review panel lists no open finding.");
-  } else {
-    for (const f of findings.slice(0, FINDINGS_SHOWN)) {
-      const where = `${shown(f.file)}${f.line !== undefined ? `:${f.line}` : ""}`;
-      out.push(`Open finding ${shown(f.id)} (${severityOf(f.severity)}${f.contested ? ", contested and upheld" : ""}): ${shown(f.title)}, ${where}.`);
-    }
-    if (findings.length > FINDINGS_SHOWN) out.push(`And ${findings.length - FINDINGS_SHOWN} more open findings.`);
-  }
-  if (detail.panelFound) out.push(detail.rounds === 1 ? "1 review round." : `${detail.rounds} review rounds.`);
-  return out;
-}
-
-/**
- * The review reads of stuck PRs, one per PR: concurrent views share a read in
- * flight, a success is kept for TRACK_TTL_MS unless `refresh`, a rejection is
- * dropped at once, and a read past its TTL is dropped when another starts.
- */
-export class ReviewCache {
-  private readonly kept = new Map<string, Kept<Promise<ReviewDetail>>>();
-
-  constructor(private readonly clock: Clock) {}
-
-  /** How many reads are kept, in flight or done. */
-  get size(): number {
-    return this.kept.size;
-  }
-
-  get(pull: ChangeRef, read: (pr: ChangeRef) => Promise<ReviewDetail>, refresh = false): Promise<ReviewDetail> {
-    const key = formatChangeRef(pull).toLowerCase();
-    const now = this.clock.now();
-    const kept = this.kept.get(key);
-    if (!refresh && kept !== undefined && now - kept.at < TRACK_TTL_MS) return kept.value;
-    // Drop reads past their TTL, so PRs that stopped being stuck do not stay for the server's lifetime.
-    for (const [other, entry] of this.kept) if (now - entry.at >= TRACK_TTL_MS) this.kept.delete(other);
-    const value = read(pull);
-    const entry = { at: now, value };
-    this.kept.set(key, entry);
-    value.then(
-      () => {
-        if (this.kept.get(key) === entry) this.kept.set(key, { at: this.clock.now(), value });
-      },
-      () => {
-        if (this.kept.get(key) === entry) this.kept.delete(key);
-      },
-    );
-    return value;
-  }
 }
 
 /** Activity states of a manager or the triage that only the owner can clear. */

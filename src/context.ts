@@ -21,7 +21,6 @@ import { EventBus } from "./events/bus.js";
 import { budgetTarget } from "./github/budget.js";
 import { type GitHubClient, type GitHubConnection, obtainCredentials } from "./github/codehost.js";
 import { putLinked } from "./github/linked-cache.js";
-import { fetchReviewDetail } from "./github/review-panel.js";
 import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
@@ -292,7 +291,6 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
-    reviewDetail: async (pr) => fetchReviewDetail(await client(), pr),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
 }
