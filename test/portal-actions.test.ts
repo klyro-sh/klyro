@@ -35,7 +35,7 @@ import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { SessionRegistry } from "../src/sessions/registry.js";
+import { pageActions } from "./page-actions.js";
 import { TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 const closing: Array<RunningInboxServer | RunningRemoteServer> = [];
@@ -468,19 +468,13 @@ describe("the real owner actions, on a fake GitHub", () => {
   }
 
   it("answers 409 to a message for a session with a typed line in its input box, and types nothing", async () => {
-    const paths = await tempPaths();
-    await new SessionRegistry(klyroFiles.sessions(paths.stateDir)).put({ name: "w-1", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: "2026-12-10T10:00:00.000Z" });
-    const runner = fakeRunner((_program, args) => {
-      if (args.includes("list-panes")) return { stdout: "w-1|0||1765360800\n" };
-      if (args.includes("capture-pane")) return { stdout: args.includes("-e") ? TYPED_SCREEN : "all good\n" };
-      return {};
-    });
-    const s = await local({ real: portalActions({ env: {}, paths, run: runner.run, clock: new FakeClock() }) });
-    expect(await s.api("/api/sessions/send", { session: "w-1", text: "go on" })).toEqual({
+    const { actions, typed } = await pageActions(TYPED_SCREEN);
+    const s = await local({ real: actions });
+    expect(await s.api("/api/sessions/send", { session: "w", text: "go on" })).toEqual({
       status: 409,
-      body: { error: "w-1 has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first." },
+      body: { error: "w has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first." },
     });
-    expect(runner.calls.flatMap((c) => c.args).filter((arg) => ["set-buffer", "paste-buffer", "send-keys"].includes(arg))).toEqual([]);
+    expect(typed()).toEqual([]);
   });
 
   it("refuses to approve a merge on a track that requires signed approvals", async () => {

@@ -43,8 +43,8 @@ import { TRIAGE_SESSION } from "../triage-cost.js";
 export { TRIAGE_SESSION };
 
 export class SessionError extends Error {
-  constructor(message: string) {
-    super(message);
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
     this.name = "SessionError";
   }
 }
@@ -496,8 +496,10 @@ export class SessionService {
     }
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
     if (options.emptyBox === true) {
-      const refusal = sendRefusal(session.record.name, await this.readInputBox(session.record));
-      if (refusal !== undefined) throw new SessionError(refusal);
+      const box = await this.readInputBox(session.record);
+      const refusal = sendRefusal(session.record.name, box);
+      // tmux's own error is the cause, for whoever debugs it: the page gets the text alone.
+      if (refusal !== undefined) throw new SessionError(refusal, box.found === "unreadable" ? { cause: box.error } : undefined);
     }
     await recordSent(this.deps.stateDir, session.record.name, text);
     await this.deps.tmux.send(session.record.name, text);

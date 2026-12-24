@@ -74,9 +74,9 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
   const { open, choose, close } = useOpenSession(data);
   const now = Date.now();
   /** The last answer without an error, which decides whether the open session can be written to. */
-  const listed = useRef<SessionsResponse | undefined>(undefined);
-  if (data !== undefined && data.error === undefined) listed.current = data;
-  const known = listed.current?.sessions.find((r) => r.name === open);
+  const [listed, setListed] = useState<SessionsResponse | undefined>();
+  if (data !== undefined && data.error === undefined && data !== listed) setListed(data);
+  const known = listed?.sessions.find((r) => r.name === open);
 
   const list = (
     <>

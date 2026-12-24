@@ -7,10 +7,9 @@ import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { SessionError, SessionService } from "../src/sessions/service.js";
-import { klyroFiles } from "../src/context.js";
 import { Refusal } from "../src/refusal.js";
-import { portalActions } from "../src/web/actions.js";
-import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { pageActions } from "./page-actions.js";
+import { FakeClock, tempDir } from "./helpers.js";
 import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, MENU_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import * as codex from "./fixtures/codex/screens-0.180.0.js";
 
@@ -82,7 +81,9 @@ describe("SessionService.send with emptyBox", () => {
     );
     expect(error).toBeInstanceOf(SessionError);
     expect(error?.message).toBe(text);
-    for (const secret of [SUGGESTION, ROW, TMUX_ERROR]) expect(`${error?.message} ${String(error?.cause)}`).not.toContain(secret);
+    for (const secret of [SUGGESTION, ROW, TMUX_ERROR]) expect(error?.message).not.toContain(secret);
+    // tmux's error is kept apart from the text; nothing else has a cause.
+    expect(error?.cause).toBe(screen instanceof Error ? screen : undefined);
     expect(sent()).toEqual([]);
     expect(await wasSentByKlyro(stateDir, "w", "go on")).toBe(false);
   });
@@ -129,28 +130,15 @@ describe("SessionService.send with emptyBox", () => {
 });
 
 describe("Send a message on the page", () => {
-  /** The page's own actions over a tmux whose styled capture of `w` is `styled`, and the tmux commands that type. */
-  async function page(styled: string) {
-    const paths = await tempPaths();
-    await new SessionRegistry(klyroFiles.sessions(paths.stateDir)).put({ name: "w", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: "2026-12-10T10:00:00.000Z" });
-    const runner = fakeRunner((_program, args) => {
-      if (args.includes("list-panes")) return { stdout: "w|0||1765360800\n" };
-      if (args.includes("capture-pane")) return { stdout: args.includes("-e") ? styled : "all good\n" };
-      return {};
-    });
-    const typed = () => runner.calls.flatMap((c) => c.args).filter((arg) => ["set-buffer", "paste-buffer", "send-keys"].includes(arg));
-    return { actions: portalActions({ env: {}, paths, run: runner.run, clock: new FakeClock() }), typed };
-  }
-
   it("refuses over a typed line, and sends into an empty box", async () => {
-    const busy = await page(TYPED_SCREEN);
+    const busy = await pageActions(TYPED_SCREEN);
     const error = await busy.actions.sendSession("w", "go on").catch((e: unknown) => e);
     // The server answers a Refusal with 409 and its text.
     expect(error).toBeInstanceOf(Refusal);
     expect((error as Refusal).message).toBe(TYPED);
     expect(busy.typed()).toEqual([]);
 
-    const free = await page(EMPTY_SCREEN);
+    const free = await pageActions(EMPTY_SCREEN);
     expect(await free.actions.sendSession("w", "go on")).toEqual({ command: "klyro session send w 'go on'", text: "Sent to w." });
     expect(free.typed()).toEqual(["set-buffer", "paste-buffer", "send-keys"]);
   });
