@@ -42,6 +42,8 @@ export interface TrackerWorld {
   owner: string;
   seed(key: string, ticket?: SeedTicket): TicketRef;
   commentAs(ref: TicketRef, login: string, body: string): { id: number };
+  /** The name `readConversation` shows for an account: to be read, and not always what `owner()` gives. */
+  shownName(login: string): string;
   editCommentAs(ref: TicketRef, id: number, login: string, body: string): void;
 }
 
@@ -266,8 +268,8 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
       const { comments, ...rest } = await tracker.readConversation(ref);
       expect(rest).toEqual({ title: "A title", body: "A body\n\nof two parts", closed: false });
       expect(comments.map(({ author, body }) => ({ author, body }))).toEqual([
-        { author: owner, body: "first\nof two lines" },
-        { author: "mallory", body: "second" },
+        { author: world.shownName(owner), body: "first\nof two lines" },
+        { author: world.shownName("mallory"), body: "second" },
       ]);
       for (const { url } of comments) expect(url).toMatch(/^https:\/\//);
       expect(await tracker.readConversation(silent)).toEqual({ title: "Silent", body: "", closed: true, comments: [] });

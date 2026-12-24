@@ -15,6 +15,8 @@ const owner = "owner";
 const marks = marksFor("linear");
 const page = <T>(nodes: T[]) => ({ nodes, pageInfo: { hasNextPage: false, endCursor: null } });
 const named = (name: string) => ({ id: name, name });
+/** Linear shows a user by a display name, which is not the id `owner()` gives. */
+const shownName = (login: string) => `${login} by name`;
 const issueId = (key: string) => "APP-" + key.split("#")[1];
 
 function issue(identifier: string, seed: SeedTicket, index: number) {
@@ -57,7 +59,7 @@ async function world() {
   }
   function addComment(issueId: string, login: string, body: string) {
     const id = String(comments.length + 1);
-    const row: (typeof comments)[number] = { issueId, id, url: "https://linear.app/example/comment/" + id, body, user: { id: login, displayName: login }, botActor: null, externalUser: null, editedAt: null, createdAt: time() };
+    const row: (typeof comments)[number] = { issueId, id, url: "https://linear.app/example/comment/" + id, body, user: { id: login, displayName: shownName(login) }, botActor: null, externalUser: null, editedAt: null, createdAt: time() };
     comments.push(row);
     return row;
   }
@@ -107,7 +109,7 @@ async function world() {
     }
   };
   return {
-    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages,
+    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },

@@ -38,6 +38,7 @@ function githubWorld(): TrackerWorld {
     commentAs(ref, login, body) {
       return { id: gh.addComment(formatTicketRef(ref), body, login).id };
     },
+    shownName: (login) => login,
     editCommentAs(ref, id, login, body) {
       const comment = gh.issue(formatTicketRef(ref)).comments.find((c) => c.id === id);
       if (comment === undefined) throw new Error(`no comment ${id} on ${formatTicketRef(ref)}`);
@@ -54,6 +55,7 @@ function fakeWorld(tracker: FakeTracker = new FakeTracker()): TrackerWorld {
     owner: tracker.ownerLogin,
     seed: (key, t) => tracker.seed(key, t),
     commentAs: (ref, login, body) => tracker.commentAs(ref, login, body),
+    shownName: (login) => login,
     editCommentAs: (ref, id, login, body) => tracker.editCommentAs(ref, id, login, body),
   };
 }
