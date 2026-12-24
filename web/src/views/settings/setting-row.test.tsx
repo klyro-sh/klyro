@@ -109,11 +109,6 @@ describe("what shows without a press", () => {
     }
   });
 
-  it("is when a switch applies, unless that is at once", async () => {
-    await server.open("/settings?section=safety");
-    expect(outside(rowOf("sessions.sandbox.enabled"))).toContain(APPLIES["next-session"]);
-    expect(outside(rowOf(GATE))).not.toContain(APPLIES.now);
-  });
 });
 
 describe("a pending change", () => {
@@ -126,6 +121,23 @@ describe("a pending change", () => {
     for (const text of texts) expect(outside(rowOf(key))).not.toContain(text);
     type(settingLabel(key), draft);
     for (const text of texts) expect(outside(rowOf(key))).toContain(text);
+    expect(posted()).toEqual([]);
+  });
+
+  it("of a switch shows its warning, when it applies unless that is at once, and Undo, and only then", async () => {
+    await server.open("/settings?section=safety");
+    for (const [key, applies] of [["sessions.sandbox.enabled", APPLIES["next-session"]], [GATE, undefined]] as const) {
+      const texts = [SETTINGS_HELP[key]!.when, ...(applies === undefined ? [] : [applies])];
+      const box = screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
+      const saved = box.checked;
+      for (const text of [...texts, "Undo"]) expect(outside(rowOf(key)), key).not.toContain(text);
+      await click(box);
+      for (const text of texts) expect(outside(rowOf(key)), key).toContain(text);
+      expect(outside(rowOf(key)), key).not.toContain(APPLIES.now);
+      await click(within(rowOf(key)).getByRole("button", { name: `Undo ${settingLabel(key)}` }));
+      expect(box.checked, key).toBe(saved);
+      expect(outside(rowOf(key)), key).not.toContain("Undo");
+    }
     expect(posted()).toEqual([]);
   });
 

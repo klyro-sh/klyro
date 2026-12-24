@@ -37,7 +37,6 @@ export function Settings({ moved = false }: { moved?: boolean }) {
   useArrival(page, heading, place, narrow);
   useWidthFocus(page, heading, narrow);
   const polled = usePoll(() => api<SettingsView>("/api/settings"), 60_000, { on: ["config", "switches", "away"] });
-  const [result, setResult] = useState<Result>();
   const [view, setView] = useState<SettingsView>();
   useEffect(() => setView(polled.data), [polled.data]);
   const [remote, setRemote, reloadRemote] = useRemote();
@@ -72,8 +71,6 @@ export function Settings({ moved = false }: { moved?: boolean }) {
       return { text: `Not changed: ${(e as Error).message}`, error: true };
     }
   };
-  // A track's switch says at the top of the page what it did; every other row says it itself.
-  const flip = async (change: SettingsChange) => setResult(await apply(change));
 
   // Every section stays mounted, so a draft survives a look at another section.
   const sections = view !== undefined && (
@@ -85,7 +82,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
         <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
       </div>
       <div hidden={section !== "tracks"}>
-        <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} flip={flip} />
+        <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
       </div>
       <div hidden={section !== "safety"}>
         <Safety config={config} />
@@ -102,7 +99,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
 
   return (
     <Drafts>
-      <section className="view" ref={page}>
+      <section className="view setting-page" ref={page}>
         {alone && (
           <Button variant="text" className="setting-back" onClick={back}>
             Back
@@ -114,9 +111,6 @@ export function Settings({ moved = false }: { moved?: boolean }) {
           </h1>
           {view !== undefined && !alone && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
         </div>
-        <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
-          {result?.text ?? ""}
-        </p>
         {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} />}
         {view === undefined && polled.error === undefined && <LoadingState />}
         {view !== undefined && (
@@ -170,18 +164,16 @@ function SearchResults({ hits, go }: { hits: readonly string[]; go: (event: Mous
 
 /** Sends a change and says what came of it. */
 export type Apply = (change: SettingsChange) => Promise<Result>;
-/** Sends a track's switch, whose result the page's own status line says. */
-type Flip = (change: SettingsChange) => Promise<void>;
 export type Defaults = SettingsView["defaults"];
 
-function Tracks({ tracks, defaults, apply, flip }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply; flip: Flip }) {
+function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply }) {
   return (
     <section aria-labelledby="track-switches">
       <SectionHeading id="track-switches">Tracks</SectionHeading>
-      <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
+      <p className="muted small">Changes to a track apply once you save them. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
-        <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} flip={flip} />
+        <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
     </section>
   );
@@ -404,32 +396,24 @@ function looserText({ name, from }: LooserGate): string {
   return `looser than default, ${from === "gates" ? `from gates.${name}` : "set on this track"}`;
 }
 
-function SwitchRow({ track, name, on, fallback, looser, flip }: { track: string; name: ToggleName; on: boolean; fallback: boolean; looser: LooserGate | undefined; flip: Flip }) {
-  const setting = `track.${name}`;
-  // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
-  const set = (value: string) => {
-    if (!confirmed(setting, value, track)) return;
-    void flip({ kind: "switch", track, name, value });
-  };
+/** One of a track's settings: a switch, or the number of ready tickets. The question of one that loosens a safety check is the catalogue's. */
+function TrackRow({ track, name, saved, fallback, looser, apply }: { track: string; name: SwitchKey; saved: boolean | number; fallback: boolean | number; looser?: LooserGate | undefined; apply: Apply }) {
+  const change = (value: string): SettingsChange => ({ kind: "switch", track, name, value });
   return (
-    <SettingRow
-      setting={setting}
-      shape="switch"
+    <DraftRow
+      setting={`track.${name}`}
       scope={track}
-      saved={String(on)}
+      saved={String(saved)}
       fallback={String(fallback)}
-      draft={String(on)}
-      command={changeCommand({ kind: "switch", track, name, value: String(!on) })}
+      field={{ kind: typeof saved === "boolean" ? "switch" : "number" }}
+      command={(value) => changeCommand(change(value))}
+      save={(value) => apply(change(value))}
       looser={looser === undefined ? undefined : looserText(looser)}
-      onReset={() => set(String(fallback))}
-    >
-      {(describedBy) => <Toggle label={settingLabel(setting, track)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => set(String(checked))} />}
-    </SettingRow>
+    />
   );
 }
 
-function TrackDetails({ track, switches, looser, defaults, open, apply, flip }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply; flip: Flip }) {
-  const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
+function TrackDetails({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const names = useTrackNames();
   return (
     <section aria-label={`Track ${track}`}>
@@ -443,19 +427,9 @@ function TrackDetails({ track, switches, looser, defaults, open, apply, flip }: 
           <div key={group.title} className="setting-list">
             <h3>{group.title}</h3>
             {group.items.map((name) => (
-              <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} flip={flip} />
+              <TrackRow key={name} track={track} name={name} saved={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
             ))}
-            {group.readyFloor && (
-              <DraftRow
-                setting="track.readyFloor"
-                scope={track}
-                saved={String(switches.readyFloor)}
-                fallback={String(defaults.readyFloor)}
-                field={{ kind: "number" }}
-                command={(value) => changeCommand(floor(value))}
-                save={(value) => apply(floor(value))}
-              />
-            )}
+            {group.readyFloor && <TrackRow track={track} name="readyFloor" saved={switches.readyFloor} fallback={defaults.readyFloor} apply={apply} />}
           </div>
         ))}
       </details>

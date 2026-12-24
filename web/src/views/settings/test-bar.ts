@@ -1,4 +1,4 @@
-import { act, fireEvent } from "@testing-library/react";
+import { act, fireEvent, screen } from "@testing-library/react";
 import { settingLabel } from "./SettingRow";
 
 // What the suites read of the bar that has the page's one Save.
@@ -37,3 +37,10 @@ export async function saveLabel(label: string): Promise<void> {
   await act(async () => void fireEvent.click(save));
 }
 export const saveKey = (key: string, scope?: string) => saveLabel(settingLabel(key, scope));
+
+/** Presses the switch labelled `label`, then the bar's Save. */
+export async function flipLabel(label: string): Promise<void> {
+  await act(async () => void fireEvent.click(screen.getByLabelText(label)));
+  await saveLabel(label);
+}
+export const flipKey = (key: string, scope?: string) => flipLabel(settingLabel(key, scope));

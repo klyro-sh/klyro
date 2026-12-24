@@ -1,6 +1,7 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button, SaveBar, useToast } from "../../components";
 import { useNarrow } from "../../narrow";
+import { UnsavedContext } from "../../unsaved";
 import { type Act, type Change, EMPTY, type Handle, lineOf, reduce, type SettingResult, shownOf, type State } from "./bar-state";
 
 const NO_RESULT: SettingResult = { text: "", error: false };
@@ -43,6 +44,10 @@ const BarContext = createContext<{ readonly state: State; readonly act: (act: Ac
 /** Holds the unsaved changes of the page's rows, for the one bar that saves them. */
 export function Drafts({ children }: { children: ReactNode }) {
   const [state, act] = useReducer(reduce, EMPTY);
+  const count = state.changes.length;
+  // Before the paint, so that no press on a link comes before the page knows of the change it would lose.
+  const unsaved = useContext(UnsavedContext);
+  useLayoutEffect(() => unsaved?.hold("Settings", count), [unsaved, count]);
   const rows = useMemo<Rows>(
     () => ({
       put: (change, edited) => act({ kind: "put", change, edited }),
@@ -81,15 +86,14 @@ interface JoinedRow {
   readonly saved: string;
   readonly draft: string;
   readonly error: string | undefined;
-  readonly busy: boolean;
-  readonly edit: Edit | undefined;
+  readonly edit: Edit;
 }
 
 /**
  * Joins a row's draft to the bar while it differs from the saved value. `base` is the value the server has: the saved one,
  * or one it accepted that the page has not read back yet. `wrote` is the result that the bar's own save gave.
  */
-export function useJoined(row: RefObject<HTMLElement | null>, { label, saved, draft, error, busy, edit }: JoinedRow) {
+export function useJoined(row: RefObject<HTMLElement | null>, { label, saved, draft, error, edit }: JoinedRow) {
   const id = useId();
   const rows = useContext(RowsContext);
   const saving = useContext(SavingContext) === id;
@@ -98,10 +102,10 @@ export function useJoined(row: RefObject<HTMLElement | null>, { label, saved, dr
   // During the render, as useDraft does: a new saved value counts from the first render that has it.
   if (at.saved !== saved) setAt({ saved, base: saved });
   const base = at.saved === saved ? at.base : saved;
-  const pending = edit !== undefined && draft !== base;
+  const pending = draft !== base;
 
   const save = async () => {
-    const done = await edit?.onSave();
+    const done = await edit.onSave();
     // A declined question leaves the row with the result it had.
     if (done !== undefined) setWrote(done);
     // A value the page has read meanwhile is newer than this one.
@@ -110,20 +114,20 @@ export function useJoined(row: RefObject<HTMLElement | null>, { label, saved, dr
   };
   const handle = useRef<Handle>({ save, undo: () => {}, row });
   const before = useRef({ draft, base });
-  const command = error === undefined ? edit?.command : undefined;
-  const from = edit?.say?.(base);
-  const to = edit?.say?.(draft);
+  const command = error === undefined ? edit.command : undefined;
+  const from = edit.say?.(base);
+  const to = edit.say?.(draft);
   // Before the paint, so that the bar never shows another change than the one its Save sends.
   useLayoutEffect(() => {
     handle.current.save = save;
-    handle.current.undo = () => edit?.onUndo(base);
+    handle.current.undo = () => edit.onUndo(base);
   });
   useLayoutEffect(() => {
     const edited = before.current.draft !== draft && before.current.base === base;
     before.current = { draft, base };
-    if (pending) rows?.put({ id, label, from, to, command, error, busy, handle: handle.current }, edited);
+    if (pending) rows?.put({ id, label, from, to, command, error, handle: handle.current }, edited);
     else rows?.drop(id, edited);
-  }, [rows, id, pending, draft, base, label, from, to, command, error, busy]);
+  }, [rows, id, pending, draft, base, label, from, to, command, error]);
   useLayoutEffect(() => () => rows?.drop(id, false), [rows, id]);
 
   return { base, pending, saving, wrote, undo: () => rows?.undo(handle.current) };
@@ -203,7 +207,7 @@ export function DraftBar({ heading }: { heading: RefObject<HTMLElement | null> }
             command={shown.command}
             error={shown.error ?? (said?.error === true ? said.text : undefined)}
             canSave={shown.error === undefined}
-            busy={saving !== undefined || shown.busy}
+            busy={saving !== undefined}
             onUndo={() => {
               if (!ignored()) undo(shown.handle);
             }}

@@ -1,7 +1,7 @@
-import { type ComponentType, type ReactNode, useMemo, useState } from "react";
+import { type ComponentType, type ReactNode, useMemo } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
-import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
+import { ErrorState, ListField, LoadingState } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
@@ -106,7 +106,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
     const shown = { setting: field.key, value: valueText(field), choice: asText(field.value), changed };
     return onMac || only === undefined ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged setting={field.key} shown={only} fields={fields} />} />;
   }
-  const Row = as ?? OWN_ROWS[field.key] ?? (field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow);
+  const Row = as ?? OWN_ROWS[field.key] ?? (field.type === "list" ? ListRow : FieldRow);
   return (
     <Row
       field={field}
@@ -153,27 +153,9 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
 /** The text of a gate the server says is looser than its default. */
 const looserText = ({ looser }: ConfigField): string | undefined => (looser === true ? "looser than default" : undefined);
 
-/** A switch that applies on click: it shows the saved value until the server has accepted another. */
-function ToggleRow({ field, saved, fallback, save }: RowProps) {
-  const { key } = field;
-  const [result, send] = useResult(save);
-  const [saving, setSaving] = useState(false);
-  const set = async (value: string) => {
-    if (saving || !confirmed(key, value)) return;
-    setSaving(true);
-    await send(value);
-    setSaving(false);
-  };
-  const on = saved === "true";
-  return (
-    <SettingRow setting={key} shape="switch" saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} looser={looserText(field)} result={result}>
-      {(describedBy) => <Toggle label={settingLabel(key)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => void set(String(checked))} />}
-    </SettingRow>
-  );
-}
-
-/** The control of a field that is neither a switch nor a list. The App id has no lower bound, so it is a text: a number field would have buttons that step through ids. */
+/** The control of a field that is no list. The App id has no lower bound, so it is a text: a number field would have buttons that step through ids. */
 function draftField({ type, nullable, min, max, choices = [] }: ConfigField): DraftField {
+  if (type === "boolean") return { kind: "switch" };
   if (type === "enum") {
     const options = choices.map((value) => ({ value, label: value }));
     return { kind: "select", options: nullable ? [{ value: "", label: "Not set" }, ...options] : options };
@@ -183,7 +165,7 @@ function draftField({ type, nullable, min, max, choices = [] }: ConfigField): Dr
   return { kind: "text", placeholder };
 }
 
-/** A choice, a number or a text, edited as a draft. */
+/** A switch, a choice, a number or a text, edited as a draft. */
 function FieldRow({ field, saved, fallback, save }: RowProps) {
   const { key, nullable } = field;
   return (

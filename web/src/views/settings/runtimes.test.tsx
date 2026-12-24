@@ -169,10 +169,12 @@ describe("the runtimes in Safety", () => {
     const key = "runtimes.second.plugin";
     agree = false;
     await click(input(key));
+    expect(confirm).not.toHaveBeenCalled();
+    await press(key);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(bodies()).toEqual([]);
     agree = true;
-    await click(input(key));
+    await press(key);
     expect(bodies()).toEqual(once(key, "false"));
     expect(resultOf(key)).toBe(`Ran: klyro config set ${key} false`);
     expect(resultOf("runtimes.claude-code.plugin")).toBe("");

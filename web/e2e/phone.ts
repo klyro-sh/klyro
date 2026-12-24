@@ -100,6 +100,22 @@ const TWO_CHANGES: NonNullable<PhoneItem["changes"]> = {
     }),
 };
 
+/** A pressed switch in Housekeeping, which waits in the bar as every other change does. */
+const SWITCH = '.settings-body > div:not([hidden]) [data-setting="janitor.docker"] [role=switch]';
+const PRESSED_SWITCH: NonNullable<PhoneItem["changes"]> = {
+  make: (page) =>
+    step(BAR, "a pressed switch in Housekeeping does not show in the bar", async () => {
+      await page.locator(SWITCH).tap({ timeout: STEP_MS });
+      await page.locator(`${BAR} code:text-is("klyro config set janitor.docker false")`).waitFor({ timeout: STEP_MS });
+    }),
+  undo: (page) =>
+    step(BAR, "the pressed switch in Housekeeping cannot be undone", async () => {
+      await page.locator(BAR).getByRole("button", { name: "Undo", exact: true }).tap({ timeout: STEP_MS });
+      await page.locator(BAR).waitFor({ state: "detached", timeout: STEP_MS });
+      await page.locator(`${SWITCH}:checked`).waitFor({ timeout: STEP_MS });
+    }),
+};
+
 /** The places in the order the run goes through them. */
 export const PHONE_PLACES: readonly PhonePlace[] = [
   {
@@ -149,7 +165,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       section("roles", "Roles", SECTION_DETAILS),
       section("tracks", "Tracks", SECTION_DETAILS),
       section("safety", "Safety", SECTION_DETAILS),
-      section("housekeeping", "Housekeeping", SECTION_DETAILS),
+      { ...section("housekeeping", "Housekeeping", SECTION_DETAILS), changes: PRESSED_SWITCH },
       section("access", "Access", SECTION_DETAILS),
       section("advanced", "Config file", SECTION_DETAILS),
       section("history", "History"),

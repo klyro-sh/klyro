@@ -171,12 +171,10 @@ describe("a row that joins the bar", () => {
     expect(barLine()).toBe("Most workers at once: not valid");
   });
 
-  it("is no switch, no addition to a prompt and no form that adds a runtime", async () => {
+  it("is no addition to a prompt and no form that adds a runtime", async () => {
     await open("/settings?section=roles");
     fireEvent.change(screen.getAllByLabelText(/ additions$/)[0]!, { target: { value: "Be brief." } });
     fireEvent.change(screen.getByLabelText("New runtime id"), { target: { value: "third" } });
-    await click(field("janitor.docker"));
-    expect(changes()).toMatchObject([{ key: "janitor.docker", value: "false" }]);
     expect(barLine()).toBeUndefined();
   });
 });

@@ -8,7 +8,7 @@ import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
-import { saveKey, saveOf } from "./test-bar";
+import { flipKey, saveKey, saveOf } from "./test-bar";
 import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
@@ -274,15 +274,15 @@ describe("saving", () => {
 
   it("needs a passkey to exist for a signed key, and sends nothing without one", async () => {
     await openUnsigned();
-    await click(field(AUTO));
+    await flipKey(AUTO);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(AUTO));
     expect(resultOf(AUTO)?.textContent).toMatch(/^Not changed: updates\.auto needs your passkey/);
-    expect(field(AUTO).checked).toBe(false);
+    expect(saveOf(AUTO)).not.toBeNull();
     expect(sentBodies()).toEqual([]);
   });
 
   it.each([
-    ["watchdog.autoFix", "false", () => click(field("watchdog.autoFix")), () => expect(field("watchdog.autoFix").checked).toBe(false)],
+    ["watchdog.autoFix", "false", () => flipKey("watchdog.autoFix"), () => expect(field("watchdog.autoFix").checked).toBe(false)],
     ["snapshots.keepDays", "30", () => (type("snapshots.keepDays", "30"), press("snapshots.keepDays")), () => expect(field("snapshots.keepDays").value).toBe("30")],
     [REPO, "o/r", () => (type(REPO, "o/r"), press(REPO)), () => expect(field(REPO).value).toBe("o/r")],
     [FIXES, "prs", () => (type(FIXES, "prs"), press(FIXES)), () => expect(field(FIXES).value).toBe("prs")],
@@ -300,12 +300,13 @@ describe("saving", () => {
     shown();
   });
 
-  it("shows the server's refusal, the switch as saved, and keeps a field's draft", async () => {
+  it("shows the server's refusal, and keeps the draft of a switch and of a field", async () => {
     await open();
     routes["POST /api/admin/config"] = fail(409, "the server says no");
-    await click(field("janitor.docker"));
+    await flipKey("janitor.docker");
     expect(resultOf("janitor.docker")?.textContent).toBe("Not changed: the server says no");
-    expect(field("janitor.docker").checked).toBe(true);
+    expect(field("janitor.docker").checked).toBe(false);
+    expect(saveOf("janitor.docker")?.disabled).toBe(false);
     type("snapshots.keepDays", "30");
     await press("snapshots.keepDays");
     expect(resultOf("snapshots.keepDays")?.textContent).toBe("Not changed: the server says no");
@@ -316,7 +317,7 @@ describe("saving", () => {
   it("updates the other rows from a save", async () => {
     await open();
     routes["POST /api/admin/config"] = { command: "x", config: configView({ "selfImprovement.enabled": "false", "snapshots.keepDays": "99" }) };
-    await click(field("selfImprovement.enabled"));
+    await flipKey("selfImprovement.enabled");
     expect(field("selfImprovement.enabled").checked).toBe(false);
     expect(field("snapshots.keepDays").value).toBe("99");
   });
@@ -324,7 +325,7 @@ describe("saving", () => {
 
 describe("the question before a change", () => {
   it.each([
-    ["turning auto update on", AUTO, {}, () => click(field(AUTO))],
+    ["turning auto update on", AUTO, {}, () => flipKey(AUTO)],
     ["what the triage does", FIXES, {}, () => (type(FIXES, "prs"), press(FIXES))],
     ["the triage's repository", REPO, {}, () => (type(REPO, "o/r"), press(REPO))],
     ["the triage's track", TRACK, {}, () => (type(TRACK, "o/r#1"), press(TRACK))],
@@ -345,7 +346,7 @@ describe("the question before a change", () => {
     ["the janitor on", "janitor.enabled", "false", "true"],
   ])("asks nothing before turning %s", async (_, key, saved, value) => {
     await open(undefined, configView({ [key]: saved }));
-    await click(field(key));
+    await flipKey(key);
     expect(confirm).not.toHaveBeenCalled();
     expect(sentTo("/api/admin/config")).toMatchObject([{ key, value }]);
   });
@@ -364,7 +365,7 @@ describe("over Tailscale with the full portal on", () => {
   it("changes a key without an assertion while no passkey is registered", async () => {
     await openRemote(false);
     expect(part().textContent).not.toContain("change only on the localhost page");
-    await click(field("janitor.enabled"));
+    await flipKey("janitor.enabled");
     expect(sent()).toEqual([["/api/admin/config", { key: "janitor.enabled", value: "false" }]]);
     expect(resultOf("janitor.enabled")?.textContent).toMatch(/^Ran: /);
   });
@@ -373,10 +374,10 @@ describe("over Tailscale with the full portal on", () => {
     const refusal = "this page has no passkey of yours; enroll one first";
     routes["POST /api/sign/challenge"] = fail(403, refusal);
     await openRemote(true);
-    await click(field("janitor.enabled"));
+    await flipKey("janitor.enabled");
     expect(sentBodies().map((c) => c.path)).toEqual(["/api/sign/challenge"]);
     expect(resultOf("janitor.enabled")?.textContent).toBe(`Not changed: ${refusal}`);
-    expect(field("janitor.enabled").checked).toBe(true);
+    expect(saveOf("janitor.enabled")).not.toBeNull();
   });
 });
 
