@@ -6429,7 +6429,8 @@
             "enum": [
               "now",
               "next-session",
-              "restart"
+              "restart",
+              "remote-setup"
             ]
           },
           "source": {

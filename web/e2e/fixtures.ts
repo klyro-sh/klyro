@@ -622,6 +622,18 @@ export const config = {
     { key: "selfImprovement.fixes", group: "selfImprovement", type: "enum", nullable: false, choices: ["issues", "prs"], value: '"issues"', default: '"issues"', set: false, signed: true },
     { key: "selfImprovement.repo", group: "selfImprovement", type: "string", nullable: false, value: '"klyro-sh/klyro"', default: '"klyro-sh/klyro"', set: false, signed: true },
     { key: "selfImprovement.track", group: "selfImprovement", type: "string", nullable: true, value: "null", default: "null", set: false, signed: true },
+    // The rows of Access and of General's Runner and Providers groups.
+    { key: "remote.enabled", group: "remote", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true },
+    { key: "remote.login", group: "remote", type: "string", nullable: true, value: JSON.stringify(`${TOKEN}@example.com`), default: "null", set: true, signed: true },
+    { key: "remote.port", group: "remote", type: "integer", nullable: false, min: 1024, max: 65535, value: "6780", default: "6780", set: false, signed: true },
+    { key: "remote.httpsPort", group: "remote", type: "integer", nullable: false, min: 1, max: 65535, value: "10443", default: "8443", set: true, signed: true },
+    { key: "remote.full", group: "remote", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: false },
+    { key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false },
+    { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "true", set: true, signed: true },
+    { key: "runner.intervalMinutes", group: "runner", type: "integer", nullable: false, min: 5, max: 60, value: "15", default: "15", set: false, signed: false },
+    { key: "providers.tracker", group: "providers", type: "enum", nullable: false, choices: ["github", "linear"], value: '"github"', default: '"github"', set: false, signed: true },
+    { key: "providers.codeHost", group: "providers", type: "enum", nullable: false, choices: ["github"], value: '"github"', default: '"github"', set: false, signed: true },
+    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "github", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",
@@ -662,7 +674,7 @@ const unbroken = (length: number) => TOKEN.repeat(Math.ceil(length / TOKEN.lengt
 const configOnTailscale = {
   ...config,
   fields: [
-    ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f)),
+    ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f.key === "remote.full" ? { ...f, value: "true", set: true } : f)),
     {
       key: "runtimes",
       group: "general",

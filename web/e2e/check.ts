@@ -214,11 +214,12 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/advanced": "/settings?section=advanced",
   "/tailscale/session": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
+  "/tailscale/access": "/settings?section=access",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
 const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
 /** The sections of Settings checked as the Tailscale page. */
-const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"] as const;
+const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {

@@ -520,7 +520,7 @@ const settingHelpSchema = z
     options: z.array(z.strictObject({ value: z.string(), text: z.string() })).optional(),
     risk: z.enum(["low", "high"]),
     confirm: z.strictObject({ value: z.boolean().optional(), text: z.string() }).optional(),
-    takesEffect: z.enum(["now", "next-session", "restart"]),
+    takesEffect: z.enum(["now", "next-session", "restart", "remote-setup"]),
     source: z.string(),
     related: z.array(z.string()),
   })
