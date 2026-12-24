@@ -145,14 +145,25 @@ function byDay(rows: readonly ActivityRow[]): ReadonlyArray<readonly [day: strin
   return [...days];
 }
 
+/** Each row with a key of what it says, so React keeps a line as itself when newer ones arrive; a number only tells equal ones apart. */
+function keyed(rows: readonly ActivityRow[]): ReadonlyArray<readonly [key: string, row: ActivityRow]> {
+  const seen = new Map<string, number>();
+  return rows.map((row) => {
+    const says = JSON.stringify([row.at, row.action, row.subject]);
+    const nth = seen.get(says) ?? 0;
+    seen.set(says, nth + 1);
+    return [`${says} ${nth}`, row] as const;
+  });
+}
+
 function Day({ day, rows, names }: { day: string; rows: readonly ActivityRow[]; names: ReadonlyMap<string, string> }) {
   const heading = useId();
   return (
     <section>
       <h3 id={heading}>{day}</h3>
       <ul className="activity-list" aria-labelledby={heading}>
-        {rows.map((row, i) => (
-          <Line key={i} row={row} device={row.device === undefined ? undefined : names.get(row.device)} />
+        {keyed(rows).map(([key, row]) => (
+          <Line key={key} row={row} device={row.device === undefined ? undefined : names.get(row.device)} />
         ))}
       </ul>
     </section>
