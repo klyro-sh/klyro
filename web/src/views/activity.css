@@ -1,0 +1,12 @@
+/* The System page's Activity tab: the filters and the changes by day. Classes start activity-. */
+.activity-intro { max-width: 72ch; margin: var(--space-3) 0 0; }
+.activity-filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-5); max-width: 40rem; margin: var(--space-6) 0; }
+
+.activity-list { list-style: none; margin: 0; padding: 0; }
+.activity-list > li { padding: var(--space-5) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.activity-list > li > p { max-width: 72ch; margin: 0; }
+.activity-list > li > p + p { margin-top: var(--space-2); }
+
+@media (max-width: 720px) {
+  .activity-filters { grid-template-columns: minmax(0, 1fr); }
+}

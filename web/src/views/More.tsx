@@ -40,7 +40,7 @@ function Places({ go }: { go: Go }) {
     <div className="more-places">
       {row("Shipped", "/shipped", fresh(shipped, (view) => `${view.total} in the last 7 days`) ?? "Merged tickets")}
       {row("Memory", "/memory", "Facts sessions saved, and your rulings")}
-      {row("System", "/system?tab=health", health ?? "Health, Updates and Improve")}
+      {row("System", "/system?tab=health", health ?? "Health, Updates, Improve and Activity")}
       {row("Settings", "/settings", "Workers, roles, tracks and access")}
     </div>
   );

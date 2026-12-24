@@ -1,5 +1,5 @@
 /**
- * Types shared by the server and the web app's admin pages: Health, Improve,
+ * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
  * and the Settings page's config rows, Config file, Passkey and Remote access sections.
  * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
  * so the browser bundle can use it.
@@ -280,6 +280,48 @@ export interface MemoryView {
 
 /** How many open findings the Improve page lists; `klyro finding list` prints them all. */
 export const FINDINGS_SHOWN = 200;
+
+// ---- Activity ----
+
+/** Where a change was made: `ACTIVITY_CLIENTS` of src/activity-log.ts, written out since the browser cannot import that file. */
+export type ActivityClient = "local-browser" | "remote-browser" | "mobile" | "mcp" | "cli";
+
+/** How many lines one answer of `GET /admin/activity` holds. */
+export const ACTIVITY_SHOWN = 200;
+
+/** One line of the activity log. Its text passes through `safeText`. */
+export interface ActivityRow {
+  readonly at: string;
+  readonly client: ActivityClient;
+  /** The device's id; absent when the line has none. */
+  readonly device?: string;
+  readonly signed: boolean;
+  /** A route's id, or a command's names for `cli`; any name for a line of another version. */
+  readonly action: string;
+  readonly subject?: string;
+  /** False when the action failed or may be incomplete. */
+  readonly ok: boolean;
+}
+
+export interface ActivityDevice {
+  readonly id: string;
+  /** Its label in the sign-in store now; absent for a device that is no longer there. */
+  readonly label?: string;
+}
+
+/** The Activity tab: the newest lines that match the filter, and what the whole log holds to filter by. */
+export interface ActivityView {
+  /** Newest first, at most ACTIVITY_SHOWN. */
+  readonly entries: readonly ActivityRow[];
+  /** Whether an older line matches too. */
+  readonly more: boolean;
+  /** Whatever the filter: the clients any line has. */
+  readonly clients: readonly ActivityClient[];
+  /** Whatever the filter: the devices any line has, in the order of their newest lines. */
+  readonly devices: readonly ActivityDevice[];
+  /** The sign-in store could not be read, so no device has a label. */
+  readonly devicesUnread?: true;
+}
 
 // ---- The config keys and the config file ----
 

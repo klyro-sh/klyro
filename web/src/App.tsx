@@ -74,6 +74,8 @@ function systemTab(path: ViewPath): SystemTab | undefined {
       return "updates";
     case "/system?tab=improve":
       return "improve";
+    case "/system?tab=activity":
+      return "activity";
     default:
       return undefined;
   }
