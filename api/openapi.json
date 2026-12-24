@@ -2549,6 +2549,56 @@
         }
       }
     },
+    "/admin/activity": {
+      "get": {
+        "operationId": "getActivity",
+        "summary": "Who made each recent change in the web app or with a command in a terminal: the newest 200 lines of the activity log that match, newest first",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "parameters": [
+          {
+            "name": "client",
+            "in": "query",
+            "required": false,
+            "description": "only lines of this client: local-browser, remote-browser, mobile, mcp, cli",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "device",
+            "in": "query",
+            "required": false,
+            "description": "only lines of the device with this id, or none for lines with no device",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ActivityView"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
@@ -2930,6 +2980,114 @@
         },
         "required": [
           "state"
+        ],
+        "additionalProperties": false
+      },
+      "ActivityDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "label": {
+            "description": "Its label now; absent for a device that is no longer registered.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "additionalProperties": false
+      },
+      "ActivityRow": {
+        "type": "object",
+        "properties": {
+          "at": {
+            "type": "string",
+            "description": "ISO 8601 time"
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "local-browser",
+              "remote-browser",
+              "mobile",
+              "mcp",
+              "cli"
+            ]
+          },
+          "device": {
+            "type": "string"
+          },
+          "signed": {
+            "type": "boolean"
+          },
+          "action": {
+            "type": "string",
+            "description": "A route's id, or a command's names for `cli`; a line of another version may hold any name."
+          },
+          "subject": {
+            "type": "string"
+          },
+          "ok": {
+            "type": "boolean",
+            "description": "False when the action failed or may be incomplete."
+          }
+        },
+        "required": [
+          "at",
+          "client",
+          "signed",
+          "action",
+          "ok"
+        ],
+        "additionalProperties": false
+      },
+      "ActivityView": {
+        "type": "object",
+        "properties": {
+          "entries": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityRow"
+            }
+          },
+          "more": {
+            "type": "boolean",
+            "description": "Whether an older line matches too."
+          },
+          "clients": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "local-browser",
+                "remote-browser",
+                "mobile",
+                "mcp",
+                "cli"
+              ]
+            },
+            "description": "The clients any line has, whatever the filter."
+          },
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ActivityDevice"
+            },
+            "description": "The devices any line has, whatever the filter, in the order of their newest lines."
+          },
+          "devicesUnread": {
+            "description": "The devices' labels could not be read.",
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "entries",
+          "more",
+          "clients",
+          "devices"
         ],
         "additionalProperties": false
       },

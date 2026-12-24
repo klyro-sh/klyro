@@ -36,6 +36,7 @@ import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { ActivityLog } from "../activity-log.js";
 import { type Recording, recorded } from "./activity.js";
+import { activityFilter, activityView } from "./activity-view.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
   awayBody,
@@ -126,8 +127,8 @@ export interface InboxServerDeps {
   readonly openSessions: OpenSessions;
   /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
   readonly mcp?: McpHttp;
-  /** Who made each change on the page, one for both listeners; absent, no line is written. */
-  readonly activity?: Pick<ActivityLog, "append">;
+  /** Who made each change on the page, one for both listeners; absent, no line is written and the Activity tab's route answers 404. */
+  readonly activity?: Pick<ActivityLog, "append" | "read">;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -757,7 +758,7 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
 
 /**
- * The admin routes: Health, Improve, and the config rows, Config file, Passkey
+ * The admin routes: Health, Improve, Activity, and the config rows, Config file, Passkey
  * and Remote access sections of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
@@ -851,6 +852,10 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
         ...(view.findingsError !== undefined ? { findingsError: withoutPaths(view.findingsError) } : {}),
         ...(view.scorecard !== undefined ? { scorecard: { ...view.scorecard, file: withoutPaths(view.scorecard.file) } } : {}),
       } satisfies ImproveView;
+    },
+    getActivity: async ({ query }) => {
+      if (deps.activity === undefined) throw new HttpError(404, "not found");
+      return activityView({ log: deps.activity, identity: deps.identity, report: deps.log ?? toStandardError }, activityFilter(query), mode.by === "remote");
     },
     getMemoryDigest: async () => admin.memoryDigest(),
     getMemory: async ({ query }) => {

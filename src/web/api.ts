@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { marksFor } from "../tracker/marks.js";
 import { KLYRO_VERSION } from "../version.js";
 import {
@@ -69,6 +70,7 @@ import {
   withdrawBody,
 } from "./schemas-actions.js";
 import {
+  activityViewSchema,
   adminActionBody,
   adminChallengeBody,
   adminResultSchema,
@@ -212,7 +214,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
-  // ---- admin: Health, Improve, Memory, and the config rows, Config file, Passkey and Remote access sections of Settings; local-only or local-always ----
+  // ---- admin: Health, Improve, Memory, Activity, and the config rows, Config file, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
@@ -261,6 +263,15 @@ export const API_ROUTES: readonly ApiRoute[] = [
     summary: "Store an owner ruling signed with a passkey of the page asking: the Mac's on localhost, a device's own over Tailscale; no CLI command writes one",
     body: memoryRulingBody,
     response: memoryRulingResultSchema,
+    remote: "local-only",
+  },
+  {
+    id: "getActivity",
+    method: "GET",
+    path: "/admin/activity",
+    summary: "Who made each recent change in the web app or with a command in a terminal: the newest 200 lines of the activity log that match, newest first",
+    query: { client: `only lines of this client: ${ACTIVITY_CLIENTS.join(", ")}`, device: "only lines of the device with this id, or none for lines with no device" },
+    response: activityViewSchema,
     remote: "local-only",
   },
   { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
@@ -358,7 +369,7 @@ export type RouteHandler = (ctx: RouteContext) => Promise<unknown>;
 export const STREAMED: unique symbol = Symbol("streamed");
 export type Handlers = Readonly<Partial<Record<string, RouteHandler>>>;
 
-/** The admin routes (Health, Improve, Memory, and Settings' admin sections): a server without the admin service answers each with 404. */
+/** The admin routes (Health, Improve, Memory, Activity, and Settings' admin sections): a server without the admin service answers each with 404. */
 export const ADMIN_ROUTE_IDS: readonly string[] = API_ROUTES.filter((r) => /^\/(health|improve|admin|memory)(\/|$)/.test(r.path)).map((r) => r.id);
 
 // ---- OpenAPI ----

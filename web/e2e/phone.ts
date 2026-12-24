@@ -111,6 +111,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       { name: "Health", path: "/system?tab=health", content: [".health-needs", '[aria-labelledby="maintenance"] .k-card > details'], details: "[role=tabpanel] details" },
       { name: "Updates", path: "/system?tab=updates", content: [".updates-list", ".view .k-card > details"], details: "[role=tabpanel] details" },
       { name: "Improve", path: "/system?tab=improve", content: [".improve-start", ".improve-digest"], details: "[role=tabpanel] details" },
+      { name: "Activity", path: "/system?tab=activity", content: [".activity-filters", ".activity-list > li"] },
     ],
   },
   {
