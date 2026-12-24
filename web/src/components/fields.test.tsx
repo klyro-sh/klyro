@@ -62,6 +62,25 @@ describe("TextField", () => {
     expect(screen.getByText("owner/name").className).toBe("k-hint");
   });
 
+  it("leaves its label to a screen reader with labelHidden, on an input and a textarea, and passes the prop to neither", () => {
+    // React says so when a prop it does not know reaches an element, and leaves a boolean one out.
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    render(
+      <>
+        <TextField label="Find" labelHidden placeholder="Find" />
+        <TextField label="Notes" labelHidden multiline />
+        <TextField label="Shown" />
+      </>,
+    );
+    for (const name of ["Find", "Notes"]) {
+      expect(screen.getByText(name).className).toBe("k-sr-only");
+      expect(screen.getByLabelText(name).hasAttribute("labelhidden")).toBe(false);
+    }
+    expect(screen.getByText("Shown").className).toBe("k-label");
+    expect(errors).not.toHaveBeenCalled();
+    errors.mockRestore();
+  });
+
   it("has no aria-describedby or aria-invalid without a hint or error", () => {
     render(<TextField label="Plain" />);
     const input = screen.getByLabelText("Plain");

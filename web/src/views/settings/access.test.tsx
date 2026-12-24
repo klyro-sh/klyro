@@ -92,7 +92,7 @@ async function change(key: string, text: string) {
 }
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
 const part = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
-const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
+const section = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 const signedAndPosted = (key: string, text: string) => [
   ["/api/admin/sign", { action: { kind: "config", key, value: text } }],
   ["/api/admin/config", { key, value: text, assertion: { id: "fake-assertion" } }],
@@ -155,7 +155,7 @@ describe("the rows", () => {
 
   it("are found by search, with their section beside them", async () => {
     await open({ path: "/settings" });
-    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "tracker" } });
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "tracker" } });
     const link = within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Tracker" });
     expect(within(link.closest("li") as HTMLElement).getByText("General")).toBeTruthy();
   });

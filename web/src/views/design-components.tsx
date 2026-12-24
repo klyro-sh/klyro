@@ -254,6 +254,7 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "focus", force: "focus", Example: () => <TextField label="Title (focus)" /> },
     { state: "disabled", Example: () => <TextField label="Title (disabled)" disabled /> },
     { state: "error", Example: () => <TextField label="Title (error)" error="Give the track a title." /> },
+    { state: "label hidden", Example: () => <TextField label="Title (label hidden)" labelHidden placeholder="Title (label hidden)" /> },
     { state: "multiline", Example: () => <TextField label="Notes (multiline)" multiline /> },
   ],
   Select: [

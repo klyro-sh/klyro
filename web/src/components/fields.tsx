@@ -31,14 +31,19 @@ function FieldNotes({ id, hint, error }: { id: string; hint: string | undefined;
   );
 }
 
+interface TextFieldText extends FieldText {
+  /** Leaves the label to a screen reader, where the placeholder says the same. */
+  labelHidden?: boolean | undefined;
+}
+
 export type TextFieldProps =
-  | (FieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined })
-  | (FieldText & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> & { multiline: true });
+  | (TextFieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined })
+  | (TextFieldText & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> & { multiline: true });
 
 /** A labelled text input, or a textarea with `multiline`. Its id comes from useId. */
 export function TextField(props: TextFieldProps) {
   const id = useId();
-  const { label, hint, error, className } = props;
+  const { label, labelHidden, hint, error, className } = props;
   const wiring = {
     id,
     className: "k-input",
@@ -47,15 +52,15 @@ export function TextField(props: TextFieldProps) {
   };
   let control: ReactNode;
   if (props.multiline === true) {
-    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, ...rest } = props;
+    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, ...rest } = props;
     control = <textarea {...rest} {...wiring} />;
   } else {
-    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, ...rest } = props;
+    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, ...rest } = props;
     control = <input {...rest} {...wiring} />;
   }
   return (
     <div className={classes("k-field", className)}>
-      <label className="k-label" htmlFor={id}>
+      <label className={labelHidden === true ? "k-sr-only" : "k-label"} htmlFor={id}>
         {label}
       </label>
       {control}

@@ -93,7 +93,7 @@ function Triage({ data, busy, run }: Does & { data: ImproveView }) {
       </p>
       {!data.enabled && (
         <p className="notice">
-          The triage and the scorecard are off (selfImprovement.enabled). Turn them on in <a href={settingHref("selfImprovement.enabled")}>Settings, Feedback</a>.
+          The triage and the scorecard are off (selfImprovement.enabled). Turn them on in <a href={settingHref("selfImprovement.enabled")}>Settings, Housekeeping</a>.
         </p>
       )}
       <div className="improve-start">

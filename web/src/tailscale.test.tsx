@@ -261,7 +261,7 @@ describe("what stays on the Mac", () => {
     serve(registered, view);
     await open("/settings?section=safety");
 
-    const areas = AREAS.filter((area) => ["safety", "housekeeping", "feedback", "roles"].includes(area.id));
+    const areas = AREAS.filter((area) => ["safety", "housekeeping", "roles"].includes(area.id));
     const rows = areas.flatMap((area) => [...area.keys].flatMap((key) => rowsOf(key).map((row) => ({ key, row }))));
     // A row that is not there would otherwise be passed over below.
     expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
@@ -490,17 +490,17 @@ describe("what stays on the Mac", () => {
 
   it.each([
     ["sessions.sandbox.enabled", "Safety"],
-    ["sessions.worker.runtime", "Sessions & roles"],
+    ["sessions.worker.runtime", "Roles"],
   ])("opens the section of %s and focuses its row", async (key, section) => {
     await open(`/settings?setting=${key}`);
-    expect(document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent).toBe(section);
+    expect(document.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe(section);
     await waitFor(() => expect(document.activeElement).toBe(rowOf(key)));
     expect(sent()).toEqual([]);
   });
 
   it("finds the guard by search, and focuses its row", async () => {
     await open("/settings");
-    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "guard" } });
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "guard" } });
     await click(within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Klyro plugin" }));
     expect(document.activeElement).toBe(rowOf("runtimes.claude-code.plugin"));
   });
@@ -517,9 +517,8 @@ describe("the passkey notice", () => {
     expect(named("Safety")).toEqual(
       labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
-    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "Auto update"]);
-    expect(named("Feedback")).toEqual(labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"]));
-    for (const name of ["Safety", "Housekeeping", "Feedback"]) {
+    expect(named("Housekeeping")).toEqual(["Disposable ignored files", "Auto update", ...labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"])]);
+    for (const name of ["Safety", "Housekeeping"]) {
       expect(notice(name)).toContain("Register one on Klyro's Mac first.");
       expect(notice(name)).not.toContain("terminal");
     }
@@ -533,7 +532,7 @@ describe("the passkey notice", () => {
     cleanup();
     serve(true);
     await open("/settings?section=safety");
-    for (const name of ["Safety", "Housekeeping", "Feedback"]) expect(notice(name)).toBeUndefined();
+    for (const name of ["Safety", "Housekeeping"]) expect(notice(name)).toBeUndefined();
   });
 });
 

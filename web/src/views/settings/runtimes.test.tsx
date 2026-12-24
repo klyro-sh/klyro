@@ -232,10 +232,10 @@ describe("the runtimes in Safety", () => {
 
   it("opens at a row by its address and by a search, and at Safety alone for an id that is not configured", async () => {
     await open("/settings?setting=runtimes.second.command");
-    const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
+    const section = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
     await waitFor(() => expect(document.activeElement).toBe(input("runtimes.second.command")));
     expect(section()).toBe("Safety");
-    type(screen.getByLabelText("Search settings"), "cx command");
+    type(screen.getByLabelText("Find a setting"), "cx command");
     await click(screen.getByRole("link", { name: "cx: Command" }));
     expect(document.activeElement).toBe(input("runtimes.cx.command"));
     cleanup();
@@ -290,7 +290,7 @@ describe("the form that adds a runtime", () => {
     expect(formField("kind").value).toBe("claude-code");
     expect(formField("command").value).toBe("");
     expect(cardOf("new-one").querySelectorAll("[data-setting]")).toHaveLength(kind === "claude-code" ? 3 : 1);
-    // The lists of Sessions & roles have it too, with no event and no poll.
+    // The lists of Roles have it too, with no event and no poll.
     await waitFor(() => expect(options("Blind pick runtime")).toContain("new-one"));
     expect(options("Worker runtime").includes("new-one")).toBe(kind === "claude-code");
   });
