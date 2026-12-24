@@ -553,9 +553,14 @@ describe("config against the runtime catalog", () => {
       "refuses one that %s names",
       (key) => {
         const named = setConfigValue(raw, key, "second");
-        expect(configError(() => setConfigValue(named, "runtimes.second", "null")).message).toContain(`${key}: unknown runtime "second"`);
+        expect(configError(() => setConfigValue(named, "runtimes.second", "null")).message).toContain(`runtimes.second: still in use, so it was not removed; first pick another runtime in ${key}`);
       },
     );
+
+    it("names every setting that still uses it", () => {
+      const named = setConfigValue(setConfigValue(raw, "defaultRuntime", "second"), "sessions.worker.runtime", "second");
+      expect(configError(() => setConfigValue(named, "runtimes.second", "null")).message).toContain("first pick another runtime in defaultRuntime, sessions.worker.runtime");
+    });
 
     it("still stores null for a setting under a runtime", () => {
       expect(setConfigValue(raw, "runtimes.second.permissionMode", "null").runtimes).toEqual({ ...raw.runtimes, second: { kind: "claude-code", permissionMode: null } });

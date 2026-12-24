@@ -623,18 +623,21 @@ function dropReplacedLegacyKeys(raw: RawConfig): void {
   }
 }
 
+/** The keys whose value is a runtime's id, or null for none. */
+const RUNTIME_USERS: readonly string[] = [
+  "defaultRuntime",
+  "sessions.manager.runtime",
+  "sessions.worker.runtime",
+  "sessions.triage.runtime",
+  "inbox.blindPickRuntime",
+  ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
+];
+
 /** Why a key names a runtime id that does not resolve, or undefined. */
 function unknownRuntime(config: KlyroConfig): string | undefined {
   const ids = Object.keys(runtimeEntries(config));
-  const named: [string, string | null][] = [
-    ["defaultRuntime", config.defaultRuntime],
-    ["sessions.manager.runtime", config.sessions.manager.runtime],
-    ["sessions.worker.runtime", config.sessions.worker.runtime],
-    ["sessions.triage.runtime", config.sessions.triage.runtime],
-    ["inbox.blindPickRuntime", config.inbox.blindPickRuntime],
-    ...READ_ONLY_HELPERS.map((name): [string, string | null] => [`sessions.agentRuntimes.${name}`, config.sessions.agentRuntimes[name]]),
-  ];
-  for (const [key, id] of named) {
+  for (const key of RUNTIME_USERS) {
+    const id = getConfigValue(config, key) as string | null;
     if (id !== null && !ids.includes(id)) return `${key}: unknown runtime ${JSON.stringify(id)}; configured runtimes: ${ids.join(", ")}`;
   }
   return undefined;
@@ -762,12 +765,18 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
   return copy;
 }
 
-/** A copy of `raw` without the runtime `id`, once the result is valid: a runtime still named somewhere is refused. */
+/** The value at `keyPath` in the config file as written, or undefined where it has none. */
+const rawValue = (raw: RawConfig, keyPath: string): unknown =>
+  keyPath.split(".").reduce<unknown>((node, key) => (isPlainObject(node) && Object.hasOwn(node, key) ? node[key] : undefined), raw);
+
+/** A copy of `raw` without the runtime `id`, once the result is valid: a runtime that a setting still names is refused. */
 function withoutRuntime(raw: RawConfig, id: string): RawConfig {
   if (id === DEFAULT_RUNTIME_ID) throw new ConfigError("config", `runtimes.${id}: this runtime always exists, so it cannot be removed; reset its settings instead`);
   const copy = structuredClone(raw);
   const { runtimes } = copy;
   if (!isPlainObject(runtimes) || !Object.hasOwn(runtimes, id)) throw new ConfigError("config", `runtimes.${id}: no runtime has this id, so there is nothing to remove`);
+  const users = RUNTIME_USERS.filter((key) => rawValue(raw, key) === id);
+  if (users.length > 0) throw new ConfigError("config", `runtimes.${id}: still in use, so it was not removed; first pick another runtime in ${users.join(", ")}`);
   delete runtimes[id];
   parseConfig(copy);
   return copy;
