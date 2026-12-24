@@ -1505,6 +1505,31 @@ describe("sign-in over Tailscale: signing in and registering", () => {
     expect(await off.now(signedIn.json().token)).toBe(200);
   });
 
+  it("takes an ML-DSA-44 passkey from the code to a signed answer, and names each device passkey's algorithm", async () => {
+    const r = await signInRig({ full: true });
+    await r.registerPhone("tablet");
+    const { key, answer: registered } = await r.register(new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44"));
+    expect(registered.status, registered.body).toBe(200);
+    const first = registered.json().token as string;
+    expect((await r.call("/api/v1/signout", { body: {}, headers: r.bearer(first) })).status).toBe(200);
+    expect(await r.now(first)).toBe(401);
+    const again = await r.signIn(key);
+    expect(again.status, again.body).toBe(200);
+    const headers = r.bearer(again.json().token);
+
+    const { decision } = await r.inbox.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const answer = { chosen: "disk", note: "" };
+    expect((await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest }, headers })).status).toBe(403);
+    const challenge = await r.call("/api/v1/decisions/deploy/challenge", { body: answer, headers });
+    const signed = await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest, assertion: key.sign(challenge.json()) }, headers });
+    expect(signed.status, signed.body).toBe(200);
+
+    const view = await r.call("/api/v1/admin/remote", { headers });
+    expect((view.json().keys as Array<Record<string, unknown>>).map((k) => [k.label, k.algorithm, k.quantumSafe])).toEqual([["tablet", "ES256", false], ["phone", "ML-DSA-44", true]]);
+    const devices = await r.call("/api/v1/admin/devices", { headers });
+    expect(devices.json().devices).toMatchObject([{ label: "phone", algorithm: "ML-DSA-44", quantumSafe: true }]);
+  });
+
   it.each([true, false])("keeps the passkey when the device cannot be recorded, and fails only while sign-in is on (%s)", async (signIn) => {
     const r = await signInRig({ signIn });
     await mkdir(join(r.dir, "identity"), { recursive: true });

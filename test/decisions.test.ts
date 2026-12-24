@@ -15,6 +15,7 @@ import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -160,10 +161,40 @@ describe("passkey signing", () => {
     await expect(w.signer.registrationOptions()).rejects.toThrow(/already registered/);
   });
 
-  it("offers the inventory's passkey algorithms, in its order", async () => {
+  const TAILNET = "mac.tail1234.ts.net";
+  /** A device's signer on the Tailscale page, with a key store of its own. */
+  function remoteSigner(w: Awaited<ReturnType<typeof world>>) {
+    const remoteKeys = new RemoteKeyStore(join(w.dir, "remote-keys.json"), w.clock);
+    return new Signer({ remoteKeys, passkeys: w.passkeys, clock: w.clock, origin: `https://${TAILNET}:8443` });
+  }
+
+  it("offers the inventory's passkey algorithms, in its order, for a first passkey, a replacement and a device", async () => {
     const w = await world();
-    const options = await w.signer.registrationOptions();
-    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-48, -8, -7, -257]);
+    const first = await w.signer.registrationOptions();
+    await w.signer.register(new SoftAuthenticator().register(first) as never);
+    for (const options of [first, await w.signer.replaceOptions(), await remoteSigner(w).registrationOptions()]) {
+      expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-48, -8, -7, -257]);
+    }
+  });
+
+  it.each(["localhost", TAILNET])("registers an ML-DSA-44 passkey on %s and takes its signature, but not one with a byte changed", async (rpId) => {
+    const w = await world();
+    const local = rpId === "localhost";
+    const signer = local ? w.signer : remoteSigner(w);
+    const key = new SoftAuthenticator(local ? "http://localhost:6767" : `https://${TAILNET}:8443`, rpId, "ML-DSA-44");
+    await signer.register(key.register(await signer.registrationOptions()) as never);
+    const { decision } = await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }));
+
+    const changed = key.sign(await signer.answerOptions(decision, "disk", ""));
+    const bytes = Buffer.from(changed.response.signature, "base64url");
+    expect(bytes).toHaveLength(2420);
+    bytes[100] = (bytes[100] ?? 0) ^ 1;
+    changed.response.signature = bytes.toString("base64url");
+    await expect(signer.verifyAnswer(decision, "disk", "", changed as never)).rejects.toThrow(/does not verify/);
+
+    const signature = await signer.verifyAnswer(decision, "disk", "", key.sign(await signer.answerOptions(decision, "disk", "")) as never);
+    const answered = await w.store.answer("merge-x", { chosen: "disk", by: "page", signature });
+    if (local) expect(await checkSignedAnswer(answered, w.passkeys)).toEqual({ state: "signed" });
   });
 
   it("refuses a passkey whose algorithm is outside the inventory", async () => {

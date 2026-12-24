@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConfigView, DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
+import type { ConfigView, DeviceAction, DeviceRow, DevicesView, KeyKind } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
 import { Badge, Button, Card, Dialog, ErrorState, LoadingState } from "../../components";
@@ -12,6 +12,12 @@ const PATH = "/api/admin/devices";
 const PAGE = { "local-browser": "The page on Klyro's Mac", "remote-browser": "The page over Tailscale" } as const;
 /** Where the passkey of a lost device is removed, by the page it is for. */
 const PASSKEY_CARD = { "local-browser": "Passkey", "remote-browser": "Remote access" } as const;
+
+/** The kind of a passkey's key in words: a neutral fact, so no page colours it. */
+export function keyKindText({ algorithm, quantumSafe }: KeyKind): string {
+  if (algorithm === undefined || quantumSafe === undefined) return "algorithm not known";
+  return `${quantumSafe ? "quantum-safe" : "classical"}, ${algorithm}`;
+}
 
 /** What was asked and not done, or may not have been. */
 interface Failed {
@@ -26,14 +32,14 @@ function failure(e: unknown, sent: boolean): Failed {
   return refused ? { title: "Nothing changed", text } : { title: "This may not have been done", text: `${text}. The list shows what Klyro has now.` };
 }
 
-/** The devices signed in to either page, in Settings > Access: revokes one, or signs out everywhere. Shown and read only while the page is signed in. */
-export function Devices({ shown, passkey }: { shown: boolean; passkey: boolean | undefined }) {
+/** The devices signed in to either page, in Settings > Access: revokes one, or signs out everywhere. Shown and read only while the page is signed in; read again when `changes` grows. */
+export function Devices({ shown, passkey, changes }: { shown: boolean; passkey: boolean | undefined; changes: number }) {
   const { view } = useIdentity();
   if (!shown || !isSignedIn(view)) return null;
-  return <DevicesCard passkey={passkey} />;
+  return <DevicesCard passkey={passkey} changes={changes} />;
 }
 
-function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
+function DevicesCard({ passkey, changes }: { passkey: boolean | undefined; changes: number }) {
   const { remote } = useActions();
   const { ask } = useIdentity();
   // How many actions were answered: a read that started before one may still list a device it revoked.
@@ -44,7 +50,7 @@ function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
       return { after, view: await api<DevicesView>(PATH) };
     },
     60_000,
-    { on: [], always: true },
+    { on: [], always: true, key: String(changes) },
   );
   const [view, setView] = useState<DevicesView>();
   const [asking, setAsking] = useState<{ readonly action: DeviceAction; readonly device?: DeviceRow }>();
@@ -113,7 +119,7 @@ function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
                   <strong>{d.label}</strong> {d.current && <Badge tone="accent">This device</Badge>} <Badge tone={d.sessions > 0 ? "good" : "neutral"}>{d.sessions > 0 ? "Signed in" : "Signed out"}</Badge>
                 </p>
                 <p className="devices-facts">
-                  {PAGE[d.kind]} · added {ago(d.enrolledAt)} · last seen {ago(d.lastSeenAt)}
+                  {PAGE[d.kind]} · added {ago(d.enrolledAt)} · last seen {ago(d.lastSeenAt)} · {keyKindText(d)}
                 </p>
               </div>
               <Button variant="danger" disabled={busy} aria-label={`Revoke ${d.label}`} onClick={() => open({ id: "device-revoke", device: d.id }, d)}>

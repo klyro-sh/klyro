@@ -221,6 +221,21 @@ describe("IdentityStore", () => {
     expect((await w.store.devices()).map((d) => [d.credentialId, d.alg])).toEqual([["new-id", -7]]);
   });
 
+  it("refuses a key that does not decode, for a new device and for a moved one, and changes nothing", async () => {
+    const w = await world();
+    const before = await readFile(w.devicesFile, "utf8");
+    const broken = "AAAA";
+    for (const refused of [
+      w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: broken }),
+      w.store.moveCredential(w.record.id, "new-id", broken),
+    ]) {
+      const error = await refused.then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(IdentityStoreError);
+      expect((error as Error).message).toMatch(/the passkey's public key (does not decode|names no algorithm)/);
+      expect(await readFile(w.devicesFile, "utf8")).toBe(before);
+    }
+  });
+
   it("ends only the session its token names", async () => {
     const w = await world();
     const first = await w.store.startSession(w.device.id, ORIGIN);

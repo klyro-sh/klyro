@@ -3,7 +3,7 @@ import { type IncomingMessage, request, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
+import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { IdentityStore } from "../src/identity/store.js";
@@ -17,6 +17,7 @@ import { EventEmitter } from "node:events";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
+import { sampleDecision } from "./decision-fixtures.js";
 
 /** Told of each Tailscale listener `klyro inbox serve` starts here, with the port it picked: a recorded route on port 0 lets it take a free one. */
 const listener = vi.hoisted(() => ({ starting: (_port: Promise<number>): void => {} }));
@@ -260,6 +261,32 @@ describe("sign-in on the localhost page: registering the passkey", () => {
     expect(registered).toMatchObject({ status: 200, body: { registered: true, token: expect.any(String), expiresAt: expect.any(String) } });
     expect(await s.identity.devices()).toMatchObject([{ credentialId: s.key.id, label: "localhost browser" }]);
     expect(await s.now(s.bearer(registered.body.token as string))).toBe(200);
+  });
+
+  it("takes an ML-DSA-44 passkey from the code to a signed answer, and names its kind beside an ES256 device's", async () => {
+    const s = await gated({ passkey: false });
+    const key = new SoftAuthenticator(s.origin, "localhost", "ML-DSA-44");
+    const options = await s.api("/api/v1/passkey/options", { code: await s.code() });
+    const registered = await s.api("/api/v1/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    expect(registered).toMatchObject({ status: 200, body: { registered: true, token: expect.any(String) } });
+    const first = s.bearer(registered.body.token as string);
+    expect((await s.api("/api/v1/signout", {}, first)).status).toBe(200);
+    expect(await s.now(first)).toBe(401);
+    const again = await s.api("/api/v1/signin", { assertion: await s.assertion(key) });
+    expect(again.status).toBe(200);
+    const auth = s.bearer(again.body.token as string);
+
+    const { decision } = await s.inbox.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const answer = { chosen: "disk", note: "" };
+    expect((await s.api("/api/v1/decisions/deploy/answer", { ...answer, digest: decision.digest }, auth)).status).toBe(403);
+    const challenge = await s.api("/api/v1/decisions/deploy/challenge", answer, auth);
+    const signed = await s.api("/api/v1/decisions/deploy/answer", { ...answer, digest: decision.digest, assertion: key.sign(challenge.body as { challenge: string }) }, auth);
+    expect(signed.status, JSON.stringify(signed.body)).toBe(200);
+    expect(await checkSignedAnswer(await s.inbox.store.get("deploy"), s.passkeys)).toEqual({ state: "signed" });
+
+    await s.identity.addDevice({ kind: "remote-browser", label: "phone", credentialId: "fake-credential", publicKey: s.key.publicKey });
+    const list = (await s.api("/api/v1/admin/devices", undefined, auth)).body.devices as Array<Record<string, unknown>>;
+    expect(list.map((d) => [d.label, d.algorithm, d.quantumSafe])).toEqual([["localhost browser", "ML-DSA-44", true], ["phone", "ES256", false]]);
   });
 
   it("refuses another host before it takes the code or the challenge", async () => {
@@ -681,8 +708,8 @@ describe("the signed-in devices", () => {
     expect(list).toMatchObject({ status: 200 });
     expect(list.body).toEqual({
       devices: [
-        { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true },
-        { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false },
+        { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true, algorithm: "ES256", quantumSafe: false },
+        { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, algorithm: "ES256", quantumSafe: false },
       ],
     });
     const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;

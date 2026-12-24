@@ -4245,6 +4245,14 @@
                 "current": {
                   "type": "boolean",
                   "description": "Whether this request came from it"
+                },
+                "algorithm": {
+                  "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory; left out when it is not known",
+                  "type": "string"
+                },
+                "quantumSafe": {
+                  "description": "Whether that algorithm is quantum-safe; false is a classical key; left out when the algorithm is not known",
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -5871,6 +5879,14 @@
           "registeredAt": {
             "type": "string",
             "description": "ISO 8601 time"
+          },
+          "algorithm": {
+            "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory; left out when it is not known",
+            "type": "string"
+          },
+          "quantumSafe": {
+            "description": "Whether that algorithm is quantum-safe; false is a classical key; left out when the algorithm is not known",
+            "type": "boolean"
           }
         },
         "required": [
@@ -6034,6 +6050,14 @@
                 "registeredAt": {
                   "type": "string",
                   "description": "ISO 8601 time"
+                },
+                "algorithm": {
+                  "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory; left out when it is not known",
+                  "type": "string"
+                },
+                "quantumSafe": {
+                  "description": "Whether that algorithm is quantum-safe; false is a classical key; left out when the algorithm is not known",
+                  "type": "boolean"
                 }
               },
               "required": [

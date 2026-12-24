@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { ownerKeyFile, PasskeyStore } from "../src/decisions/passkey.js";
+import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
@@ -1036,6 +1036,72 @@ describe("passkey", () => {
     // The old key no longer signs.
     const options = await s.api("/api/admin/sign", { action: { kind: "admin", action: { id: "remote-off" } } });
     expect((await s.api("/api/admin/action", { action: { id: "remote-off" }, assertion: old.sign(options.body as { challenge: string }) })).status).toBe(403);
+  });
+});
+
+describe("the kind of each passkey", () => {
+  const ORIGIN = `https://${HOST}:8443`;
+  const at = new Date(0).toISOString();
+  /** A COSE key {1: 2, 3: -35}: it decodes, and names an algorithm the inventory does not. */
+  const ES384 = Buffer.from([0xa2, 0x01, 0x02, 0x03, 0x38, 0x22]).toString("base64url");
+  const local = (publicKey: string) => JSON.stringify({ id: "mackey123456", publicKey, counter: 0, registeredAt: at });
+  const device = (id: string, publicKey: string) => ({ kind: "webauthn", id, publicKey, counter: 0, rpId: HOST, origin: ORIGIN, label: id, registeredAt: at });
+  const NONE = [undefined, undefined];
+  const kinds = async (s: Awaited<ReturnType<typeof serve>>) => {
+    const answer = await s.api("/api/admin/remote");
+    expect(answer.status).toBe(200);
+    const view = remoteViewSchema.parse(answer.body);
+    return { mac: [view.passkey.algorithm, view.passkey.quantumSafe], keys: view.keys.map((k) => [k.id, k.algorithm, k.quantumSafe]), text: JSON.stringify(answer.body) };
+  };
+
+  it("comes from the stored keys, without the fields for one that is not known, and changes no file", async () => {
+    const s = await serve();
+    const [es256, mlDsa] = [new SoftAuthenticator(ORIGIN, HOST).publicKey, new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44").publicKey];
+    const identity = new IdentityStore(s.stateDir, s.clock);
+    await identity.addDevice({ kind: "remote-browser", label: "known", credentialId: "known", publicKey: mlDsa });
+    await identity.addDevice({ kind: "remote-browser", label: "unknown", credentialId: "unknown", publicKey: ES384 });
+    const files = [join(s.dir, "passkey.json"), join(s.stateDir, "remote-keys.json"), join(s.stateDir, "identity", "devices.json")] as const;
+    const bytes = () => Promise.all(files.map((f) => readFile(f, "utf8")));
+    await writeFile(files[0], local(es256));
+    await writeFile(files[1], JSON.stringify({ keys: [device("classical", es256), device("broken", "x"), device("unnamed", ES384), device("safe", mlDsa)] }));
+    const before = await bytes();
+
+    const view = await kinds(s);
+    expect(view.mac).toEqual(["ES256", false]);
+    expect(view.keys).toEqual([["classical", "ES256", false], ["broken", ...NONE], ["unnamed", ...NONE], ["safe", "ML-DSA-44", true]]);
+    for (const hidden of [es256, mlDsa, ES384, "mackey123456", "publicKey"]) expect(view.text).not.toContain(hidden);
+    const devices = (await s.api("/api/admin/devices")).body.devices as Array<Record<string, unknown>>;
+    expect(devices.map((d) => [d.label, d.algorithm, d.quantumSafe])).toEqual([["known", "ML-DSA-44", true], ["unknown", ...NONE]]);
+    expect(await bytes()).toEqual(before);
+
+    for (const unknown of ["x", ES384]) {
+      await writeFile(files[0], local(unknown));
+      const again = await kinds(s);
+      expect([again.mac, again.keys]).toEqual([NONE, view.keys]);
+    }
+  });
+
+  it("is the new key's after a replacement, for the passkey and its device, with no new field in a file", async () => {
+    const s = await serve();
+    const old = await s.register();
+    const identity = new IdentityStore(s.stateDir, s.clock);
+    await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: old.id, publicKey: old.publicKey });
+    expect((await kinds(s)).mac).toEqual(["ES256", false]);
+    const replace = await s.api("/api/admin/passkey/replace", { assertion: await s.sign(old, { kind: "admin", action: { id: "passkey-replace" } }) });
+    const next = new SoftAuthenticator(s.origin, "localhost", "ML-DSA-44");
+    expect((await s.api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) })).status).toBe(200);
+    expect((await kinds(s)).mac).toEqual(["ML-DSA-44", true]);
+    expect((await s.api("/api/admin/devices")).body.devices).toMatchObject([{ label: "Safari", algorithm: "ML-DSA-44", quantumSafe: true }]);
+    const record = JSON.parse(await readFile(join(s.dir, "passkey.json"), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(record).sort()).toEqual(["counter", "id", "publicKey", "registeredAt", "transports"]);
+    const [row] = (JSON.parse(await readFile(identity.devicesFile, "utf8")) as { devices: Array<Record<string, unknown>> }).devices;
+    expect(Object.keys(row ?? {}).sort()).toEqual(["alg", "credentialId", "enrolledAt", "id", "kind", "label", "lastSeenAt", "scopes"]);
+
+    const phone = new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44");
+    const signer = new Signer({ remoteKeys: s.remoteKeys, passkeys: s.passkeys, clock: s.clock, origin: ORIGIN });
+    await signer.register(phone.register(await signer.registrationOptions()) as never);
+    const [key] = (JSON.parse(await readFile(join(s.stateDir, "remote-keys.json"), "utf8")) as { keys: Array<Record<string, unknown>> }).keys;
+    expect(Object.keys(key ?? {}).sort()).toEqual(["counter", "id", "kind", "label", "origin", "publicKey", "registeredAt", "rpId", "transports"]);
   });
 });
 

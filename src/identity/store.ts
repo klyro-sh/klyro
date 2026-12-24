@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import { coseAlgorithm } from "../crypto/passkey-algorithm.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, readStore, sameHash, TOKEN } from "./common.js";
@@ -115,7 +115,7 @@ export class IdentityStore {
   }
 
   async addDevice(input: NewDevice): Promise<Device> {
-    const alg = coseAlgorithm(input.publicKey);
+    const alg = keyAlgorithm(input.publicKey);
     const at = this.iso(this.clock.now());
     const device: Device = {
       id: randomUUID(),
@@ -215,7 +215,7 @@ export class IdentityStore {
 
   private async moveDevices(oldId: string, newId: string, publicKey: string | undefined): Promise<void> {
     if ((await this.readDevices()) === undefined) return;
-    const alg = publicKey === undefined ? undefined : coseAlgorithm(publicKey);
+    const alg = publicKey === undefined ? undefined : keyAlgorithm(publicKey);
     await this.lockBoth(async () => {
       const devices = (await this.readDevices()) ?? [];
       // Read to refuse a store that does not parse, as removeForCredential does; it is not changed.
@@ -433,14 +433,11 @@ function expiresAt(session: Pick<IdentitySessionRecord, "createdAt" | "lastSeenA
   return Math.min(Date.parse(session.createdAt) + SESSION_MAX_AGE_MS, Date.parse(session.lastSeenAt) + SESSION_IDLE_MS);
 }
 
-/** The COSE algorithm (`alg`, label 3) of a base64url COSE public key. */
-function coseAlgorithm(publicKey: string): number {
-  let alg: unknown;
+/** The COSE algorithm a device's record keeps; a key that names none is refused. */
+function keyAlgorithm(publicKey: string): number {
   try {
-    alg = decodeCredentialPublicKey(new Uint8Array(Buffer.from(publicKey, "base64url"))).get(3);
-  } catch {
-    throw new IdentityStoreError("the passkey's public key does not decode");
+    return coseAlgorithm(publicKey);
+  } catch (error) {
+    throw new IdentityStoreError((error as Error).message);
   }
-  if (typeof alg !== "number" || !Number.isInteger(alg)) throw new IdentityStoreError("the passkey's public key names no algorithm");
-  return alg;
 }

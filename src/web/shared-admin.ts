@@ -447,12 +447,20 @@ export function switchChangeSigned(name: string, value: string): boolean {
 
 // ---- Passkey and remote access ----
 
-export interface PasskeyStatus {
+/** The kind of a passkey's key: both fields, or neither when Klyro does not know its algorithm. */
+export interface KeyKind {
+  /** The algorithm's name in Klyro's crypto inventory, such as ES256. */
+  readonly algorithm?: string;
+  /** Whether it resists an attacker with a large quantum computer; false is a classical key. */
+  readonly quantumSafe?: boolean;
+}
+
+export interface PasskeyStatus extends KeyKind {
   readonly registered: boolean;
   readonly registeredAt?: string;
 }
 
-export interface RemoteKeyRow {
+export interface RemoteKeyRow extends KeyKind {
   readonly id: string;
   readonly label: string;
   readonly origin: string;
@@ -476,7 +484,7 @@ export interface RemoteView {
 }
 
 /** One device signed in to either page: the record of one passkey, which browsers that share a synced passkey share. */
-export interface DeviceRow {
+export interface DeviceRow extends KeyKind {
   readonly id: string;
   /** The page it is for: the localhost page's or the Tailscale page's. */
   readonly kind: "local-browser" | "remote-browser";
