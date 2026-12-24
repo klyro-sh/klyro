@@ -2,12 +2,13 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
+import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, ConversationComment, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, ThreadComment, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -579,9 +580,6 @@ function linkIn(answer: unknown): string | undefined {
   return typeof url === "string" && url.startsWith("https://") ? url : undefined;
 }
 
-/** How many review threads, conversation comments or reviews one page of a read takes. */
-const PER_PAGE = 100;
-
 const REVIEW_THREADS_QUERY = `
 query KlyroReviewThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
@@ -601,14 +599,6 @@ query KlyroReviewThreads($owner: String!, $repo: String!, $number: Int!, $after:
   }
 }`;
 
-const threadCommentSchema = z.object({
-  fullDatabaseId: z.string().nullable(),
-  author: z.object({ __typename: z.string(), login: z.string() }).nullable(),
-  createdAt: z.string(),
-  url: z.string(),
-  body: z.string(),
-});
-
 const reviewThreadSchema = z.object({
   id: z.string().regex(SAFE_ID),
   isResolved: z.boolean(),
@@ -619,19 +609,6 @@ const reviewThreadSchema = z.object({
 });
 
 const PULL_STATE = { OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const;
-/** A comment's number as REST takes it. */
-const COMMENT_ID = /^[1-9][0-9]{0,18}$/;
-
-function toComment(node: z.infer<typeof threadCommentSchema>): ThreadComment {
-  return {
-    id: node.fullDatabaseId !== null && COMMENT_ID.test(node.fullDatabaseId) ? node.fullDatabaseId : "",
-    author: node.author?.login ?? "",
-    bot: node.author?.__typename === "Bot",
-    at: node.createdAt,
-    url: httpsUrl(node.url),
-    body: node.body,
-  };
-}
 
 function toThread(node: z.infer<typeof reviewThreadSchema>): ChangeThread {
   return {
@@ -660,30 +637,18 @@ const pullAnswerSchema = z.object({
   repository: z.object({ pullRequest: z.looseObject({ state: z.enum(["OPEN", "CLOSED", "MERGED"]) }).nullable() }).nullable(),
 });
 
-/**
- * A pull request's state, as the last page gives it, and every node of one of
- * its lists, page by page. A page that fails or has another shape, a missing
- * node included, fails the read: a part must not look like the whole.
- */
+/** A pull request's state, as the last page gives it, and every node of one of its lists, by the rules of `readEveryPage`. */
 async function readAllPages<Node extends z.ZodType>(client: GitHubClient, pr: ChangeRef, { query, field, node, what }: PagedList<Node>): Promise<{ state: LinkedPull["state"]; nodes: z.infer<Node>[] }> {
-  const pageSchema = z.object({ pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(node) });
-  const unexpected = () => new Error(`GitHub answered the ${what} read of ${formatChangeRef(pr)} in an unexpected shape; run the same command again`);
-  const nodes: z.infer<Node>[] = [];
-  let after: string | null = null;
-  for (;;) {
+  const unexpected = () => unexpectedShape(what, formatChangeRef(pr));
+  const read = async (after: string | null) => {
     const answer = pullAnswerSchema.safeParse(await client.graphql<unknown>(query, { ...githubParts(pr), after }));
     if (!answer.success) throw unexpected();
     const pull = answer.data.repository?.pullRequest;
     if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
-    const page = pageSchema.safeParse(pull[field]);
-    if (!page.success) throw unexpected();
-    nodes.push(...page.data.nodes);
-    const { hasNextPage, endCursor } = page.data.pageInfo;
-    if (!hasNextPage) return { state: PULL_STATE[pull.state], nodes };
-    // Without a new cursor the next read would give the same page for ever.
-    if (endCursor === null || endCursor === after) throw unexpected();
-    after = endCursor;
-  }
+    return pull;
+  };
+  const { holder, nodes } = await readEveryPage({ read, field, node, unexpected });
+  return { state: PULL_STATE[holder.state], nodes };
 }
 
 /** A pull request's state and all its review threads. */
@@ -699,7 +664,7 @@ query KlyroChangeComments($owner: String!, $repo: String!, $number: Int!, $after
       state
       comments(first: ${PER_PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
-        nodes { fullDatabaseId author { __typename login } createdAt url body isMinimized }
+        nodes { ${CONVERSATION_COMMENT_FIELDS} }
       }
     }
   }
@@ -718,15 +683,11 @@ query KlyroChangeReviewTexts($owner: String!, $repo: String!, $number: Int!, $af
   }
 }`;
 
-const conversationCommentSchema = threadCommentSchema.extend({ isMinimized: z.boolean() });
-
 /** Only a review that is not submitted yet has no `submittedAt`. */
 const reviewTextSchema = conversationCommentSchema
   .omit({ createdAt: true })
   .extend({ state: z.enum(["PENDING", "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED"]), submittedAt: z.string().nullable() })
   .refine((review) => review.submittedAt !== null || review.state === "PENDING");
-
-const toConversationComment = (node: z.infer<typeof conversationCommentSchema>): ConversationComment => ({ ...toComment(node), hidden: node.isMinimized });
 
 /** The review with its text; none for one that is not submitted yet, or whose text is empty or only white space. */
 function toReviewText({ state, submittedAt, ...node }: z.infer<typeof reviewTextSchema>): ReviewText[] {
@@ -1112,9 +1073,4 @@ function runState(status: string, conclusion: string | null): ChangeCheck["state
 function statusState(state: string): ChangeCheck["state"] {
   if (state === "SUCCESS") return "success";
   return state === "PENDING" || state === "EXPECTED" ? "pending" : "failure";
-}
-
-/** Whoever reports a check picks its link, so only an https one is kept. */
-function httpsUrl(url: string | null): string {
-  return url?.startsWith("https://") === true ? url : "";
 }

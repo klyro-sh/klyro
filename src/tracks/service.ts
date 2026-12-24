@@ -15,7 +15,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { isUrgent } from "../tracker/marks.js";
 import { traitsFor } from "../tracker/traits.js";
 import { trackerFor, type Trackers } from "../tracker/registry.js";
-import type { SetStatusOptions, TicketBrief, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { SetStatusOptions, TicketBrief, TicketConversation, TicketWithParent, Tracker } from "../tracker/tracker.js";
 
 export interface TrackServiceDeps {
   readonly trackers: Trackers;
@@ -136,6 +136,11 @@ export class TrackService {
 
   readTicket(ref: TicketRef): Promise<TicketWithParent> {
     return this.tracker(ref).readTicket(ref);
+  }
+
+  /** A ticket's title, body and all its comments, for `klyro worker issue`. */
+  readConversation(ref: TicketRef): Promise<TicketConversation> {
+    return this.tracker(ref).readConversation(ref);
   }
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {

@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
@@ -5,8 +6,9 @@ import { STATUSES, type TicketStatus } from "../tickets/status.js";
 import { ASK_BEFORE_MERGE_LABEL, KLYRO_LABELS, type LabelSpec, readStatus, statusLabel, TRACK_LABEL, URGENT_LABEL, URGENT_SPEC } from "./labels.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
+import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readEveryPage, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
-import { type ResultComment, type SetStatusOptions, StatusConflictError, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";
+import { type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -319,6 +321,37 @@ export async function fetchIssueText(client: GitHubClient, ref: TicketRef): Prom
     if ((error as { status?: number }).status === 404) throw new TicketNotFoundError(ref);
     throw error;
   }
+}
+
+const ISSUE_CONVERSATION_QUERY = `
+query KlyroIssueConversation($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      title body state
+      comments(first: ${PER_PAGE}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${CONVERSATION_COMMENT_FIELDS} }
+      }
+    }
+  }
+}`;
+
+const issueAnswerSchema = z.object({
+  repository: z.object({ issue: z.looseObject({ title: z.string(), body: z.string(), state: z.enum(["OPEN", "CLOSED"]) }).nullable() }).nullable(),
+});
+
+/** An issue's title, body and state, as the last page gives them, and all its comments, oldest first. A pull request's number is not found. */
+export async function fetchIssueConversation(client: GitHubClient, ref: TicketRef): Promise<TicketConversation> {
+  const unexpected = () => unexpectedShape("comments", formatTicketRef(ref));
+  const read = async (after: string | null) => {
+    const answer = issueAnswerSchema.safeParse(await query<unknown>(client, ref, ISSUE_CONVERSATION_QUERY, { ...githubParts(ref), after }));
+    if (!answer.success) throw unexpected();
+    const issue = answer.data.repository?.issue;
+    if (issue === null || issue === undefined) throw new TicketNotFoundError(ref);
+    return issue;
+  };
+  const { holder, nodes } = await readEveryPage({ read, field: "comments", node: conversationCommentSchema, unexpected });
+  return { title: holder.title, body: holder.body, closed: holder.state === "CLOSED", comments: nodes.map(toConversationComment) };
 }
 
 export interface IssueBrief extends Omit<IssueText, "title"> {
