@@ -4,8 +4,9 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { parseTicketRef } from "../src/refs.js";
+import { codexHomeProblem } from "../src/runtimes/codex/sandbox.js";
 import { credentialFilesFile } from "../src/paths.js";
-import { credentialFiles, recordCredentialFiles, unrecordedCredentialFiles } from "../src/sessions/credential-files.js";
+import { credentialFiles, namedFolderProblem, recordCredentialFiles, unrecordedCredentialFiles } from "../src/sessions/credential-files.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { type SessionServiceDeps, SessionService, sessionSettingsJson } from "../src/sessions/service.js";
@@ -48,6 +49,18 @@ describe("the record of credential files", () => {
     await recordCredentialFiles(stateDir, { CODEX_HOME: folder });
     await expect(stat(stateDir)).rejects.toMatchObject({ code: "ENOENT" });
     expect(credentialFiles(stateDir, { CODEX_HOME: folder })).toEqual([]);
+  });
+
+  it.each([
+    [undefined, undefined, []],
+    ["", undefined, []],
+    ["codex", "CODEX_HOME is a relative path", []],
+    ["/klyro-test/codex", undefined, ["/klyro-test/codex/auth.json"]],
+    ["/klyro-test/*", "CODEX_HOME holds a character that deny rules read as a pattern", []],
+  ])("goes by one rule for CODEX_HOME %s, in doctor's text and in the files it denies", (folder, problem, files) => {
+    expect(codexHomeProblem({ CODEX_HOME: folder })).toBe(problem);
+    expect(namedFolderProblem("CODEX_HOME", folder)).toBe(problem);
+    expect(credentialFiles(stateDir, { CODEX_HOME: folder })).toEqual(files);
   });
 
   it("is never read as empty when it is damaged", async () => {

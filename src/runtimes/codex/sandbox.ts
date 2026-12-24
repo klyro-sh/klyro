@@ -4,7 +4,7 @@ import { homedir, tmpdir } from "node:os";
 import { isAbsolute, join, normalize } from "node:path";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
-import { bothNames, credentialFiles, PATTERN_CHARACTERS } from "../../sessions/credential-files.js";
+import { bothNames, credentialFiles, namedFolderProblem, PATTERN_CHARACTERS } from "../../sessions/credential-files.js";
 import { CREDENTIAL_PATHS, klyroSecretPaths } from "../../sessions/protected-paths.js";
 import type { SandboxSupport } from "../../sessions/sandbox.js";
 import { ISOLATED, REFUSED_WRITES } from "./isolation-check.js";
@@ -58,10 +58,7 @@ export function askProfile(env: Env, { configDir, stateDir }: KlyroPaths = resol
 
 /** What is wrong with `CODEX_HOME`, when no deny rule can name the sign-in file in it. */
 export function codexHomeProblem(env: Env): string | undefined {
-  const folder = env.CODEX_HOME;
-  if (folder === undefined || folder === "") return undefined;
-  if (!isAbsolute(folder)) return "CODEX_HOME is a relative path";
-  return PATTERN_CHARACTERS.test(folder) ? "CODEX_HOME holds a character that deny rules read as a pattern" : undefined;
+  return namedFolderProblem("CODEX_HOME", env.CODEX_HOME);
 }
 
 /** Whether this Codex enforces such a profile: it must read an ordinary file, and refuse a protected read and every write, in a disposable folder. */

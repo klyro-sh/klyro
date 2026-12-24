@@ -18,7 +18,7 @@ it("refuses every session member with one clear sentence", () => {
   const runtime = codex();
   const refusal = "Codex runs no sessions, only one-shot prompts and read-only helpers";
   const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: "" };
-  expect([...runtime.capabilities]).toEqual(["tool-limits", "helper-confinement"]);
+  expect([...runtime.capabilities]).toEqual(["tool-limits", "helper-confinement", "transcripts-with-usage"]);
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
   // Its hooks are read, but none is registered, so no session runs on them.
@@ -26,7 +26,8 @@ it("refuses every session member with one clear sentence", () => {
   expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] })).toThrow(refusal);
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
-  expect(runtime.transcripts).toBeUndefined();
+  // Its session files are read, though Klyro starts none.
+  expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.codex/sessions");
 });
 
 it("gives the blind pick nothing that reads files, runs commands, reaches the network or starts agents", async () => {
