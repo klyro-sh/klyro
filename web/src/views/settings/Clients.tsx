@@ -12,8 +12,8 @@ const KIND = { app: "Mobile app", mcp: "MCP client" } as const;
 /** The start of a client's id, as `klyro identity clients revoke` takes it. */
 export const shortId = (client: ClientRow) => client.id.slice(0, 8);
 
-/** What the page calls a client: its name, or that it has none. */
-export const clientName = (client: ClientRow) => shownName(client.name) ?? "(no name)";
+/** What the page calls a client: its name with its spaces as the browser draws them, so that names that look the same are the same, or that it has none. */
+export const clientName = (client: ClientRow) => shownName(client.name)?.replace(/ +/g, " ").trim() ?? "(no name)";
 
 /** The OAuth clients the owner approved, in Settings > Access; `clients` is undefined when Klyro could not read them. */
 export function Clients({ clients, busy, onRevoke }: { clients: readonly ClientRow[] | undefined; busy: boolean; onRevoke: (client: ClientRow) => void }) {

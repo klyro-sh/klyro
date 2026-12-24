@@ -293,6 +293,12 @@ describe("the approved clients", () => {
     expect(within(section()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Revoke Editor (aaaaaaaa)", "Revoke Editor (bbbbbbbb)", "Revoke (no name) (cccccccc)", "Revoke Other"]);
   });
 
+  it("takes names that differ only in spaces, which look the same, for the same name", async () => {
+    await openWith([client("aaaaaaaa", { name: "My Editor" }), client("bbbbbbbb", { name: " My   Editor " })]);
+    expect(names()).toEqual(["My Editor", "My Editor"]);
+    expect(within(section()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Revoke My Editor (aaaaaaaa)", "Revoke My Editor (bbbbbbbb)"]);
+  });
+
   it("asks before a revoke, and sends nothing on Cancel", async () => {
     await openWith(both.clients);
     await press("Revoke Editor");
