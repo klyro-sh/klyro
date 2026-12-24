@@ -733,6 +733,7 @@ describe("the signed-in devices", () => {
         { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true, keyKind: { algorithm: "ES256", quantumSafe: false } },
         { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
       ],
+      clients: [],
     });
     const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;
     for (const secret of [s.mine, s.others, s.key.id, "fake-credential", ...sessions.map((x) => x.hash)]) expect(JSON.stringify(list.body)).not.toContain(secret);
@@ -772,6 +773,22 @@ describe("the signed-in devices", () => {
     expect(await s.log()).toEqual([expect.objectContaining({ command: "the Access page: signing out everywhere (no CLI command)" })]);
   });
 
+  it("says on stderr, with no log of its own, that settings.log took no line, and the revoke stands", async () => {
+    const s = await devicesRig();
+    await mkdir(join(s.dir, "settings.log"));
+    const action = { id: "device-revoke", device: s.other.id };
+    const assertion = await s.sign(action);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const answer = await s.act(action, assertion);
+      expect(answer.status).toBe(200);
+      expect(stderr.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("is done, but settings.log has no line for it: EISDIR"));
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(await s.now(s.bearer(s.others))).toBe(401);
+  });
+
   it("changes nothing without a signature over exactly the action, with one used before, or for an unknown id", async () => {
     const s = await devicesRig();
     const own = { id: "device-revoke", device: s.own.id };
@@ -793,6 +810,170 @@ describe("the signed-in devices", () => {
     expect((await s.api("/api/v1/admin/devices", post(EVERYWHERE, once), s.bearer(back))).status).toBe(403);
     expect(await s.now(s.bearer(back))).toBe(200);
     expect(await s.log()).toHaveLength(1);
+  });
+});
+
+describe("the approved clients", () => {
+  const TAILSCALE = `https://${HOST}:8443`;
+  const CALLBACK = "http://127.0.0.1:4567/callback";
+  const APP = "sh.klyro.app:/oauth/callback";
+  const NAME = "MARKER-client\u202e<b>";
+  const UNREADABLE = "the OAuth clients could not be read, so nothing was revoked; Klyro's log has the reason";
+  const revokeOf = (client: string) => ({ id: "client-revoke", client });
+  const gone = (id: string) => `no approved client has the id ${id}; it may be revoked already`;
+
+  /** Beside two browsers: an MCP client approved on the localhost page, the app on the Tailscale page, each with tokens, and a client that waits. */
+  async function clientsRig() {
+    const logged: string[] = [];
+    const s = await devicesRig({ mcp: {}, log: (line) => void (line.includes("OAuth clients") && logged.push(line)) });
+    const { clients } = s.identity;
+    const register = async (origin: string, redirectUri: string, name?: string) => {
+      const client = await clients.register({ origin, redirectUris: [redirectUri], name });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      return client;
+    };
+    const approved = async (origin: string, redirectUri: string, resource: string, scopes: ReadonlyArray<"read" | "records">, name?: string) => {
+      const client = await register(origin, redirectUri, name);
+      expect(await clients.confirm(client, { credentialId: s.key.id, registered: async () => true, scopes })).toBe("confirmed");
+      const tokens = await clients.startFamily(client.id, origin, { family: `fake-family-${client.id}`, resource, scopes });
+      if (tokens === undefined) throw new Error("no tokens");
+      return { id: client.id, origin, resource, ...tokens };
+    };
+    const mcp = await approved(s.origin, CALLBACK, `${s.origin}/mcp`, ["read", "records"], NAME);
+    const app = await approved(TAILSCALE, APP, `${TAILSCALE}/api/v1`, ["read"]);
+    const waiting = await register(s.origin, CALLBACK, "waits");
+    const file = join(s.dir, "identity", "oauth.json");
+    const text = () => readFile(file, "utf8");
+    const view = async () => s.api("/api/v1/admin/devices", undefined, s.auth);
+    const mcpStatus = async (token: string) => (await s.send("POST", "/mcp", { ...s.bearer(token), "X-Klyro": undefined, Accept: "application/json, text/event-stream" }, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }))).status;
+    return { ...s, logged, clients, mcp, app, waiting, file, text, view, mcpStatus };
+  }
+  const idsIn = (body: Record<string, unknown>) => (body.clients as Array<{ id: string }>).map((c) => c.id);
+
+  it("lists the approved ones of both pages beside the devices, and tells no secret", async () => {
+    const s = await clientsRig();
+    expect(await s.mcpStatus(s.mcp.accessToken)).toBe(200);
+    await s.clients.idle();
+    const answer = await s.view();
+    const at = expect.any(String);
+    expect(answer.status).toBe(200);
+    expect(answer.body.devices).toHaveLength(2);
+    expect(answer.body.clients).toEqual([
+      { id: s.mcp.id, name: "MARKER-client\\u202e<b>", kind: "mcp", page: "localhost", redirectUris: [CALLBACK], scopes: ["read", "records"], approvedAt: at, lastSeenAt: at },
+      { id: s.app.id, kind: "app", page: "tailscale", redirectUris: [APP], scopes: ["read"], approvedAt: at },
+    ]);
+    const body = JSON.stringify(answer.body);
+    const stored = JSON.parse(await s.text()) as { clients: Array<{ origin: string; approval?: { credentialId: string }; family?: { name: string; refresh: string; access: Array<{ hash: string }> } }> };
+    const secrets = stored.clients.flatMap((c) => [c.origin, c.approval?.credentialId, c.family?.name, c.family?.refresh, ...(c.family?.access ?? []).map((a) => a.hash)]).filter((x) => x !== undefined);
+    expect(secrets.length).toBeGreaterThan(8);
+    for (const secret of [...secrets, s.mcp.accessToken, s.mcp.refreshToken, s.app.accessToken, s.app.refreshToken, s.waiting.id]) expect(body).not.toContain(secret);
+  });
+
+  it("revokes one with its tokens, and leaves every other client, device and session", async () => {
+    const s = await clientsRig();
+    const before = await s.files();
+    const [, app, waiting] = (JSON.parse(await s.text()) as { clients: unknown[] }).clients;
+    expect(await s.mcpStatus(s.mcp.accessToken)).toBe(200);
+    await s.clients.idle();
+    const action = revokeOf(s.mcp.id);
+    const answer = await s.act(action, await s.sign(action));
+    expect(answer.status).toBe(200);
+    expect(idsIn(answer.body)).toEqual([s.app.id]);
+    expect(await s.mcpStatus(s.mcp.accessToken)).toBe(401);
+    expect(await s.clients.refresh(s.mcp.id, s.mcp.origin, s.mcp.refreshToken, {})).toBe("invalid_client");
+    expect((JSON.parse(await s.text()) as { clients: unknown[] }).clients).toEqual([app, waiting]);
+    expect(await s.clients.check(s.app.accessToken, s.app.resource)).toMatchObject({ client: { id: s.app.id } });
+    expect(await s.files()).toEqual(before);
+    expect(await s.now(s.bearer(s.others))).toBe(200);
+    const log = await s.log();
+    expect(log).toEqual([expect.objectContaining({ by: "page", command: `the Access page: revoking client ${s.mcp.id.slice(0, 8)} (klyro identity clients revoke)` })]);
+    expect(JSON.stringify([log, s.logged])).not.toContain("MARKER");
+  });
+
+  it("changes nothing without a signature over exactly this action, or with one used before", async () => {
+    const s = await clientsRig();
+    const action = revokeOf(s.mcp.id);
+    const before = await s.text();
+    expect((await s.act(action)).status).toBe(403);
+    for (const signed of [revokeOf(s.app.id), { id: "device-revoke", device: s.mcp.id }]) expect((await s.act(action, await s.sign(signed))).status, JSON.stringify(signed)).toBe(403);
+    expect(await s.text()).toBe(before);
+    const once = await s.sign(action);
+    expect((await s.act(action, once)).status).toBe(200);
+    const after = await s.text();
+    expect((await s.act(action, once)).status).toBe(403);
+    expect(await s.text()).toBe(after);
+    expect(await s.log()).toHaveLength(1);
+  });
+
+  it("answers 409 for an unknown or a waiting client, and 400 for the start of an id", async () => {
+    const s = await clientsRig();
+    const before = await s.text();
+    for (const id of ["00000000-0000-4000-8000-000000000000", s.waiting.id]) {
+      const answer = await s.act(revokeOf(id), await s.sign(revokeOf(id)));
+      expect([answer.status, answer.body.error], id).toEqual([409, gone(id)]);
+    }
+    const signed = await s.sign(revokeOf(s.mcp.id));
+    for (const length of [6, 8, 35]) expect((await s.act(revokeOf(s.mcp.id.slice(0, length)), signed)).status, String(length)).toBe(400);
+    expect(await s.text()).toBe(before);
+    expect(await s.log()).toEqual([]);
+  });
+
+  it("answers the same 409 when the client goes between the look and the removal", async () => {
+    const s = await clientsRig();
+    const action = revokeOf(s.mcp.id);
+    const signed = await s.sign(action);
+    vi.spyOn(s.clients, "remove").mockResolvedValueOnce({ matches: 0 });
+    const answer = await s.act(action, signed);
+    expect([answer.status, answer.body.error]).toEqual([409, gone(s.mcp.id)]);
+    expect(await s.log()).toEqual([]);
+  });
+
+  it("still lists and revokes the devices when the clients' file does not parse, and says that no client was revoked", async () => {
+    const s = await clientsRig();
+    await writeFile(s.file, "{");
+    const answer = await s.view();
+    expect(answer.status).toBe(200);
+    expect(Object.keys(answer.body)).toEqual(["devices"]);
+    expect(answer.body.devices).toHaveLength(2);
+    expect(s.logged).toEqual([expect.stringContaining("the OAuth clients could not be read")]);
+
+    const action = revokeOf(s.mcp.id);
+    const failed = await s.act(action, await s.sign(action));
+    expect([failed.status, failed.body]).toEqual([500, { error: UNREADABLE }]);
+    expect(s.logged).toEqual([expect.any(String), expect.stringContaining(s.file)]);
+    expect(await s.log()).toEqual([]);
+
+    const device = { id: "device-revoke", device: s.other.id };
+    const revoked = await s.act(device, await s.sign(device));
+    expect([revoked.status, Object.keys(revoked.body)]).toEqual([200, ["devices"]]);
+    expect(await s.now(s.bearer(s.others))).toBe(401);
+    const everywhere = await s.act(EVERYWHERE, await s.sign(EVERYWHERE));
+    expect(everywhere.status).toBe(200);
+    expect(await s.now(s.auth)).toBe(401);
+    expect(JSON.stringify([answer.body, failed.body, revoked.body, everywhere.body])).not.toContain(s.dir);
+    expect(await s.text()).toBe("{");
+  });
+
+  it("says the same when the file breaks between the look and the removal", async () => {
+    const s = await clientsRig();
+    const action = revokeOf(s.mcp.id);
+    const signed = await s.sign(action);
+    const remove = s.clients.remove.bind(s.clients);
+    vi.spyOn(s.clients, "remove").mockImplementationOnce(async (id) => (await writeFile(s.file, "{"), remove(id)));
+    const failed = await s.act(action, signed);
+    expect([failed.status, failed.body]).toEqual([500, { error: UNREADABLE }]);
+    expect(await s.log()).toEqual([]);
+  });
+
+  it("lists no clients, and never fewer, when one of them cannot be shown", async () => {
+    const s = await clientsRig();
+    const file = JSON.parse(await s.text()) as { clients: Array<{ origin: string }> };
+    file.clients[1]!.origin = "nowhere";
+    await writeFile(s.file, JSON.stringify(file));
+    const answer = await s.view();
+    expect([answer.status, Object.keys(answer.body)]).toEqual([200, ["devices"]]);
+    expect(answer.body.devices).toHaveLength(2);
+    expect(s.logged).toHaveLength(1);
   });
 });
 

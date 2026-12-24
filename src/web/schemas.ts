@@ -423,11 +423,13 @@ export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
 /** A role's prompt additions to sign ("" clears them). */
 const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };
-/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last two. */
+/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last three. */
 export const remoteOffAction = z.strictObject({ id: z.literal("remote-off") });
 export const remoteKeyRemoveAction = z.strictObject({ id: z.literal("remote-key-remove"), key: z.string().min(6).max(200) });
 export const uninstallAction = z.strictObject({ id: z.literal("uninstall") });
 export const deviceRevokeAction = z.strictObject({ id: z.literal("device-revoke"), device: z.string().min(1).max(100) });
+/** The whole id only: the store takes the start of one too, which could name another client. */
+export const clientRevokeAction = z.strictObject({ id: z.literal("client-revoke"), client: z.uuid() });
 export const signOutEverywhereAction = z.strictObject({ id: z.literal("sign-out-everywhere") });
 /** A settings change to sign: any one config key, as `POST /admin/config` takes it, or a track switch. */
 const signableChange = z
@@ -446,7 +448,7 @@ export const signChallengeBody = z
       awayAction,
       ticketPriorityAction,
       approveMergeAction,
-      z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction, deviceRevokeAction, signOutEverywhereAction]) }),
+      z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction, deviceRevokeAction, clientRevokeAction, signOutEverywhereAction]) }),
       z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
     ]),
   })

@@ -241,7 +241,7 @@ export class AuthorizationServer {
       case "passkey-gone":
         throw new SignatureError("that passkey is no longer registered; start again");
       case "full":
-        throw new Refusal(`${MAX_APPROVED} clients are approved, the most there can be; \`klyro identity clients\` in a terminal lists them, and \`klyro identity clients revoke <id>\` removes one`);
+        throw new Refusal(`${MAX_APPROVED} clients are approved, the most there can be; revoke one under Approved clients in Settings > Access, or with \`klyro identity clients revoke <id>\` in a terminal, where \`klyro identity clients\` lists them`);
     }
   }
 

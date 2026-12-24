@@ -7,7 +7,7 @@
 
 import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
-import type { RelatedLink } from "./shared.js";
+import type { OAuthClientKind, OAuthScopeName, RelatedLink } from "./shared.js";
 
 export type { MemoryDigestRepo };
 
@@ -535,17 +535,38 @@ export interface DeviceRow extends WithKeyKind {
   readonly current: boolean;
 }
 
+/** One OAuth client the owner approved, on either page. */
+export interface ClientRow {
+  readonly id: string;
+  /** As the client gave it, escaped: Klyro did not check it. Absent when it gave none. */
+  readonly name?: string;
+  readonly kind: OAuthClientKind;
+  /** The page it was approved on. */
+  readonly page: "localhost" | "tailscale";
+  /** Escaped, as the name is. */
+  readonly redirectUris: readonly string[];
+  readonly scopes: readonly OAuthScopeName[];
+  readonly approvedAt: string;
+  /** Absent when it never used a token. */
+  readonly lastSeenAt?: string;
+}
+
 /** What `GET` and `POST /admin/devices` answer. */
 export interface DevicesView {
   readonly devices: readonly DeviceRow[];
+  /** The approved clients. Absent when they could not be read, which is never the same as none. */
+  readonly clients?: readonly ClientRow[];
 }
 
 /** What `POST /admin/devices` does. */
-export type DeviceAction = { readonly id: "device-revoke"; readonly device: string } | { readonly id: "sign-out-everywhere" };
+export type DeviceAction =
+  | { readonly id: "device-revoke"; readonly device: string }
+  | { readonly id: "client-revoke"; readonly client: string }
+  | { readonly id: "sign-out-everywhere" };
 
 /**
  * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
- * `remote-key-remove`, `uninstall` and the two of the signed-in devices.
+ * `remote-key-remove`, `uninstall` and the three of `POST /admin/devices`.
  */
 export type AdminAction =
   | { readonly id: "passkey-replace" }
@@ -556,15 +577,24 @@ export type AdminAction =
   | DeviceAction
   | { readonly id: "uninstall" };
 
-/** What an action on the signed-in devices is in a refusal and in settings.log. It names a device by its short id, never by its label. */
+/** What an action on the signed-in devices or the approved clients is in a refusal and in settings.log. It names a device or a client by its short id, never by its label or name. */
 export function deviceActionText(action: DeviceAction): string {
-  return action.id === "sign-out-everywhere" ? "signing out everywhere" : `revoking device ${action.device.slice(0, 8)}`;
+  switch (action.id) {
+    case "sign-out-everywhere":
+      return "signing out everywhere";
+    case "device-revoke":
+      return `revoking device ${action.device.slice(0, 8)}`;
+    case "client-revoke":
+      return `revoking client ${action.client.slice(0, 8)}`;
+  }
 }
 
 /**
  * The klyro command an admin action runs, as the owner would type it. No
  * command replaces the passkey: the terminal only removes it (`klyro passkey
  * remove`). None revokes a device either: a terminal has `klyro identity reset`.
+ * A client's revoke has one, `klyro identity clients revoke`, which its line in
+ * settings.log names.
  */
 export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" } | DeviceAction>): string {
   switch (action.id) {
