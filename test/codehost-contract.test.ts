@@ -19,6 +19,7 @@ import {
   type SeedProtection,
   type SeedRule,
 } from "./codehost-contract.js";
+import { FakeCodeHost } from "./fake-codehost.js";
 import { FakeGitHub, type FakeProtection, type FakePull, type FakeReview, type FakeThreadComment } from "./fake-github.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -304,6 +305,33 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
       fault = { refuse: reason };
     },
     skipWaits,
+  };
+}
+
+/** A world over a FakeCodeHost, or a subclass of it. It has no `skipWaits`: the fake never waits. */
+function fakeWorld(host: FakeCodeHost = new FakeCodeHost()): CodeHostWorld {
+  return {
+    host,
+    owner: host.ownerLogin,
+    seedTicket: (key) => host.seedTicket(key),
+    seedChange: (key, change) => host.seedChange(key, change),
+    setStatusAs: (change, sha, login, status) => host.setStatusAs(change, sha, login, status),
+    seedCiRun: (change, run) => host.seedCiRun(change, run),
+    seedArtifact: (at, runId, artifact) => host.seedArtifact(at, runId, artifact),
+    setDefaultBranch: (at, branch) => host.setDefaultBranch(at, branch),
+    protect: (at, protection) => host.protect(at, protection),
+    hideChangesOf: (ticket) => host.hideChangesOf(ticket),
+    addReview: (change, review) => host.addReview(change, review),
+    addComment: (change, comment) => host.addComment(change, comment),
+    putBranch: (at, branch) => host.putBranch(at, branch),
+    moveHead: (change, sha) => host.moveHead(change, sha),
+    titleOf: (change) => host.titleOf(change),
+    commentsOf: (change) => host.commentsOf(change),
+    setChecks: (change, seed) => host.setChecks(change, seed),
+    addThread: (change, thread) => host.addThread(change, thread),
+    reruns: () => host.reruns(),
+    loseNextAnswer: () => host.loseNextAnswer(),
+    refuseNextWrite: (reason) => host.refuseNextWrite(reason),
   };
 }
 
@@ -809,6 +837,57 @@ const FAILURE_MUTATIONS: readonly Mutation[] = [
   ]),
 ];
 
+type FakeDownload = Parameters<FakeCodeHost["downloadCiArtifact"]>;
+
+/** Sends a comment again when its answer was lost. */
+class CommentsAgain extends FakeCodeHost {
+  override async commentOnChangeOnce(change: ChangeRef, body: string): Promise<string | undefined> {
+    return super.commentOnChangeOnce(change, body).catch((error: unknown) => {
+      if (!(error instanceof ChangeWriteUnconfirmedError)) throw error;
+      return super.commentOnChangeOnce(change, body);
+    });
+  }
+}
+
+/** Reads on after an abort. */
+class ReadsPastAbort extends FakeCodeHost {
+  override downloadCiArtifact(...[at, id, { maxBytes }]: FakeDownload): Promise<readonly Uint8Array[]> {
+    return super.downloadCiArtifact(at, id, { maxBytes, signal: new AbortController().signal });
+  }
+}
+
+/** Reads an artifact to its end before it looks at the limit. */
+class ReadsWholeArtifact extends FakeCodeHost {
+  override async downloadCiArtifact(...[at, id, { maxBytes, signal }]: FakeDownload): Promise<readonly Uint8Array[]> {
+    const pieces = await super.downloadCiArtifact(at, id, { maxBytes: Number.POSITIVE_INFINITY, signal });
+    if (pieces.reduce((sum, p) => sum + p.byteLength, 0) > maxBytes) throw new ArtifactDownloadError("too large");
+    return pieces;
+  }
+}
+
+/** Its download error repeats what the host's side said. */
+class RepeatsItsHost extends FakeCodeHost {
+  private said = "";
+
+  protected override openArtifact(at: TicketRef, artifactId: number): AsyncGenerator<Uint8Array, void> | undefined {
+    const served = super.openArtifact(at, artifactId);
+    if (served === undefined) return undefined;
+    const next = served.next.bind(served);
+    served.next = () =>
+      next().catch((error: unknown) => {
+        this.said = String(error);
+        throw error;
+      });
+    return served;
+  }
+
+  override async downloadCiArtifact(...args: FakeDownload): Promise<readonly Uint8Array[]> {
+    return super.downloadCiArtifact(...args).catch((error: Error) => {
+      throw new ArtifactDownloadError(`${error.message}: ${this.said}`);
+    });
+  }
+}
+
 describe("with the network off", () => {
   /** The delays of 500 ms or more a real timer was asked for. */
   const slowTimers: number[] = [];
@@ -861,6 +940,7 @@ describe("with the network off", () => {
   });
 
   codeHostContract("GitHubCodeHost", () => githubWorld());
+  codeHostContract("FakeCodeHost", () => fakeWorld());
 
   it("every case resolves on a host without the optional methods, in a world without their hooks", async () => {
     for (const c of CODEHOST_CASES) {
@@ -887,6 +967,34 @@ describe("with the network off", () => {
     const hooks = optional("test/codehost-contract.ts", "CodeHostWorld");
     expect(hooks.sort()).toEqual([...OPTIONAL_HOOKS, "skipWaits"].sort());
     for (const hook of [...OPTIONAL_HOOKS, "skipWaits"] as const) expect(world[hook], hook).toBeTypeOf("function");
+  });
+
+  it("the fake's world has every optional method and hook, and no skipWaits", () => {
+    const world = fakeWorld();
+    for (const method of OPTIONAL_METHODS) expect(world.host[method], method).toBeTypeOf("function");
+    for (const hook of OPTIONAL_HOOKS) expect(world[hook], hook).toBeTypeOf("function");
+    expect(world).not.toHaveProperty("skipWaits");
+  });
+
+  describe("a broken FakeCodeHost fails its case", () => {
+    const mutations: Array<{ broken: string; make: () => FakeCodeHost; fails: string }> = [
+      { broken: "commentOnChangeOnce tries again after a lost answer", make: () => new CommentsAgain(), fails: "commentOnChangeOnce: lost answer" },
+      { broken: "downloadCiArtifact ignores the signal", make: () => new ReadsPastAbort(), fails: "downloadCiArtifact: aborted after the first piece" },
+      { broken: "downloadCiArtifact reads all and then refuses", make: () => new ReadsWholeArtifact(), fails: "downloadCiArtifact: stops reading once over the limit" },
+      ...Object.values(DOWNLOAD_FAILURES).map((name) => ({
+        broken: "downloadCiArtifact repeats the host's text",
+        make: () => new RepeatsItsHost(),
+        fails: `downloadCiArtifact: ${name}`,
+      })),
+    ];
+    for (const { broken, make, fails } of mutations) {
+      it(`${broken}: "${fails}" fails`, async () => {
+        const c = CODEHOST_CASES.find((x) => x.name === fails);
+        if (c === undefined) throw new Error(`no case ${fails}`);
+        await expect(c.run(fakeWorld(make()))).rejects.toMatchObject({ name: "AssertionError" });
+        await expect(c.run(fakeWorld())).resolves.toBeUndefined();
+      });
+    }
   });
 
   describe("a broken GitHubCodeHost fails its case", () => {
@@ -945,6 +1053,21 @@ describe("with the network off", () => {
     };
     expect(listed(read("docs/providers.md"))).toEqual(uncalled);
     expect(listed(read("test/codehost-contract.ts"))).toEqual(uncalled);
+  });
+
+  it("docs/providers.md and the suite's top comment name the in-memory code host and the same rules of the contract's own", () => {
+    const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+    const comment = (/^\/\*\*\n(.*?)^ \*\//ms.exec(read("test/codehost-contract.ts"))?.[1] ?? "").replace(/^ \* ?/gm, "");
+    /** The names in each point of the list after the sentence on the contract's own rules. */
+    const rules = (text: string) => {
+      const list = /sets rules that the interface's comments do not say:\n+((?:- .*\n(?: {2}.*\n)*)+)/.exec(text)?.[1] ?? "";
+      return list.split(/^- /m).slice(1).map((point) => [...point.matchAll(/`([\w…]+)`/g)].map((m) => m[1]));
+    };
+    const own = [[], ["…"], ["findingThreads"], ["pending"], ["classicUnreadable"], [], ["changeUrl", "changeRunUrl"]];
+    for (const text of [read("docs/providers.md"), comment]) {
+      expect(text).toContain("test/fake-codehost.ts");
+      expect(rules(text)).toEqual(own);
+    }
   });
 
   it("docs/providers.md names only files that exist", () => {

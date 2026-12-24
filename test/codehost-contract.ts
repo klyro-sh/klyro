@@ -3,16 +3,26 @@
  * must answer, written only against that interface. A new code host implements
  * `CodeHost` and passes `codeHostContract`, run from its own test file with a
  * world that seeds tickets and changes and acts as other accounts would.
- * test/codehost-contract.test.ts is the GitHub run.
+ * test/codehost-contract.test.ts holds both runs: GitHub's code host over a
+ * faked GitHub, and the in-memory one of test/fake-codehost.ts.
  *
  * The suite covers every method of the interface.
  *
- * The contract itself sets three rules that the interface's comments do not say:
+ * The contract itself sets rules that the interface's comments do not say:
  * - the error of a write the host refused holds the reason the host gave;
  * - a status description that is too long is cut to a beginning that ends with
  *   `…`, not refused;
  * - `findingThreads` leaves out a thread that has more comments than the host
- *   gives, as a later comment could change what the thread says.
+ *   gives, as a later comment could change what the thread says;
+ * - while a change's last commit is not its head, its combined checks read
+ *   `pending` and its statuses are empty;
+ * - of several rules on a branch, the highest number of approvals and of status
+ *   checks counts, not the sum, and a part of the rules that cannot be read is
+ *   reported in `classicUnreadable`, whatever its kind;
+ * - logins are compared without letter case where the change's author is left
+ *   out;
+ * - a change's link is `changeUrl` of its ref, and a CI run's link is one that
+ *   `changeRunUrl` accepts (src/refs.ts).
  *
  * A write that is sent once stands exactly once after its answer was lost, and
  * fails with a `ChangeWriteUnconfirmedError`. A world loses one answer only, so

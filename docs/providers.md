@@ -35,11 +35,13 @@ Config's `providers.tracker` also accepts `linear` with a `providers.linear` map
 - `trackerContract` in `test/tracker-contract.ts`.
 - `codeHostContract` in `test/codehost-contract.ts`.
 
-Call each from the provider's own test file with a world that seeds tickets and changes. Fake the provider's transport as `test/fake-github.ts` fakes GitHub's, so no case reaches the network. `test/tracker-contract.test.ts` and `test/codehost-contract.test.ts` are the GitHub runs to copy. Run the suites with:
+Call each from the provider's own test file with a world that seeds tickets and changes. Fake the provider's transport as `test/fake-github.ts` fakes GitHub's, so no case reaches the network. `test/tracker-contract.test.ts` and `test/codehost-contract.test.ts` hold the GitHub runs to copy. Run the suites with:
 
 ```
 ./zuke test
 ```
+
+`test/fake-codehost.ts` is a whole code host in memory, which passes the same suite. Read it as an example of all that a code host must give, without a transport. It is for tests only and is not registered.
 
 The code host suite covers every method of `CodeHost`. The cases of an optional method pass on a host that lacks it.
 
@@ -53,11 +55,15 @@ For the reads, the world must also be able to:
 - make the changes of one ticket unreadable;
 - for a host with the optional CI reads, put runs and artifacts in a repo, serve an artifact's bytes piece by piece, count the pieces taken, hold the rest back, and make a download fail before it starts, midway or with a refusal.
 
-The suite itself sets three rules that the interface's comments do not say:
+The suite itself sets rules that the interface's comments do not say:
 
 - The error of a refused write holds the reason the host gave.
 - A status description that is too long is cut to a beginning that ends with `…`, not refused.
 - `findingThreads` leaves out a thread that has more comments than the host gives, as a later comment could change what the thread says.
+- While a change's last commit is not its head, its combined checks read `pending` and its statuses are empty.
+- Of several rules on a branch, the highest number of approvals and of status checks counts, not the sum. A part of the rules that cannot be read is reported in `classicUnreadable`, whatever its kind.
+- Logins are compared without letter case where the change's author is left out.
+- A change's link is `changeUrl` of its ref, and a CI run's link is one that `changeRunUrl` accepts, both in `src/refs.ts`.
 
 ## Keep the boundaries
 
