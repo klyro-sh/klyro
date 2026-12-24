@@ -5,7 +5,6 @@ import type { RowProps } from "./ConfigSection";
 import { confirmed, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidMapping, MAPPING_FIELDS, type MappingDraft, type MappingField, mappingValue } from "./validate";
 
-const EMPTY: MappingDraft = { workspace: "", prefix: "", team: "", repo: "" };
 /** What `providers.linear` is while no mapping is saved. */
 const NONE = "null";
 
@@ -26,14 +25,22 @@ function mappingDraft(json: string): MappingDraft {
 /** The Linear team mapping: four fields, saved and reset as one value of `providers.linear`. */
 export function LinearMappingRow({ field: { key }, saved, result, save }: RowProps) {
   const before = mappingDraft(saved);
-  const [json, setJson] = useDraft(JSON.stringify(before));
+  const drafts = {
+    workspace: useDraft(before.workspace),
+    prefix: useDraft(before.prefix),
+    team: useDraft(before.team),
+    repo: useDraft(before.repo),
+  };
   const [saving, setSaving] = useState(false);
-  const draft = JSON.parse(json) as MappingDraft;
+  const draft: MappingDraft = { workspace: drafts.workspace[0], prefix: drafts.prefix[0], team: drafts.team[0], repo: drafts.repo[0] };
   const errors = invalidMapping(draft);
   const label = settingLabel(key);
   const mapped = saved !== NONE;
   const value = JSON.stringify(mappingValue(draft));
-  const untouched = json === JSON.stringify(EMPTY);
+  const empty = MAPPING_FIELDS.every((name) => draft[name] === "");
+  const clear = () => {
+    for (const name of MAPPING_FIELDS) drafts[name][1]("");
+  };
   const send = async (next: string) => {
     if (saving || !confirmed(key, next)) return;
     setSaving(true);
@@ -48,10 +55,10 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
       setting={key}
       saved={saved}
       fallback={NONE}
-      draft={untouched ? NONE : value}
+      draft={empty ? NONE : value}
       error={Object.keys(errors).length === 0 ? undefined : "The mapping is not valid."}
       // Accepted, the saved value changes and the fields follow it; until then they keep what they hold.
-      onReset={() => (mapped ? void send(NONE) : setJson(JSON.stringify(EMPTY)))}
+      onReset={() => (mapped ? void send(NONE) : clear())}
       change={value !== JSON.stringify(mappingValue(before)) ? configCommand(key, value) : undefined}
       onSave={() => void send(value)}
       busy={saving}
@@ -68,7 +75,7 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
             value={draft[name]}
             disabled={saving}
             autoComplete="off"
-            onChange={(e) => setJson(JSON.stringify({ ...draft, [name]: e.target.value }))}
+            onChange={(e) => drafts[name][1](e.target.value)}
           />
         ))}
       </div>
