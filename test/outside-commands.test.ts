@@ -41,7 +41,7 @@ case "$3" in
   leave) sleep 300 & child=$!; ready; echo done; exit 4 ;;
   input) cat; echo end ;;
   config) git status --porcelain; git update-ref refs/klyro-test HEAD; echo end ;;
-  reads) git status --porcelain; echo "status $?"; { git symbolic-ref --short HEAD && git rev-parse --abbrev-ref HEAD && git config --get core.bare && git remote && git log -1 --format='log %s'; } 2>/dev/null ;;
+  reads) git status --porcelain 2>/dev/null; echo "status $?"; { git symbolic-ref --short HEAD && git rev-parse --abbrev-ref HEAD && git config --get core.bare && git remote && git log -1 --format='log %s'; } 2>/dev/null ;;
   swap) echo "gitdir: $4" > .git; { git config --get klyro.test || echo unset; git rev-parse --git-dir; } 2>/dev/null ;;
   big) yes a | head -c 104857600; exit 5 ;;
   *) echo "$PWD" ;;
