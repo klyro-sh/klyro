@@ -121,7 +121,7 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
     if (!open || panel === null || lastItem.current?.isConnected !== false) return;
     lastItem.current = null;
     if (document.activeElement === null || document.activeElement === document.body) (enabledItems(panel)[0] ?? allItems(panel)[0])?.focus();
-  });
+  }, [open, items]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = event.currentTarget;
