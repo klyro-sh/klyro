@@ -17,7 +17,7 @@
 .inbox-options > li > .inbox-given { margin: 0 0 var(--space-2); font-weight: var(--weight-strong); color: var(--good); }
 .inbox-options > li > .inbox-recommended { margin: 0 0 var(--space-2); color: var(--muted); }
 .inbox-options > li > .inbox-label { margin: 0; font-weight: var(--weight-strong); }
-.inbox-note { margin: var(--space-6) 0; }
+.inbox-decision > .inbox-note { margin: var(--space-6) 0; }
 
 .inbox-answer { background: var(--panel); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
 .inbox-answer > p { margin: 0 0 var(--space-3); }

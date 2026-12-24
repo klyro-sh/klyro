@@ -496,6 +496,29 @@ describe("the open decision", () => {
     expect(document.activeElement).toBe(inCard().getByRole("heading", { level: 2 }));
   });
 
+  it.each(["fails", "is still on its way"])("shows an accepted answer, with the focus, when the read after it %s", async (how) => {
+    store = [decision("a"), decision("b")];
+    takes("a");
+    await ready();
+    await typeNote("mine");
+    const release = how === "fails" ? undefined : hold("GET /api/decisions");
+    if (how === "fails") routes["GET /api/decisions"] = fail(500, "down");
+    await click(option("disk"));
+    const answered = () => {
+      expect(block()?.textContent).toContain("You answered: Cache on disk");
+      expect(block()?.textContent).toContain("Note: mine");
+      expect([options().length, h1(), document.activeElement]).toEqual([0, "One decision waits for you", block()]);
+    };
+    answered();
+    await release?.();
+    answered();
+    // What a later read says counts again.
+    routes["GET /api/decisions"] = listed;
+    change("a", (v) => answeredWith(v, "none"));
+    await event();
+    expect(block()?.textContent).toContain("You answered: No cache");
+  });
+
   it("offers no next question when none is left", async () => {
     store = [signing("a", { posted: { session: "clerk" } })];
     routes["POST /api/decisions/a/challenge"] = { challenge: "abc" };
