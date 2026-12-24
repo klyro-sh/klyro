@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
 import { groupOf } from "../../decision-groups";
 import { ASKED, covers, GONE, isItemId, type Item } from "./items";
+import { idOf } from "./open-decision";
 
 export interface OpenItemRead {
   /** The open id, an item's or a decision's. */
@@ -21,8 +22,6 @@ export interface OpenItem {
   /** GET /now has answered and has nothing by the item's id in the address. */
   readonly itemUnknown: boolean;
 }
-
-const idOf = (view: DecisionViewJson) => view.decision.posted.id;
 
 export function useOpenItem({ openId, items, entries, decisions }: OpenItemRead): OpenItem {
   const itemId = openId !== undefined && isItemId(openId) ? openId : undefined;

@@ -1,19 +1,21 @@
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { DecisionsResponse, DecisionViewJson, NowView } from "../../../src/web/shared";
-import { ago, api, read } from "../api";
-import { Button, ErrorState, ListDetail, ListRow, LoadingState, TextField, useChosen } from "../components";
+import { ago, api } from "../api";
+import { Button, ErrorState, ListDetail, ListRow, LoadingState, TextField } from "../components";
 import { useInboxCount } from "../counts";
 import { groupOf, kindOf } from "../decision-groups";
 import { useIdentity } from "../identity";
-import { useNarrow } from "../narrow";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { useTrackNames } from "../track-names";
 import { type Polled, usePoll } from "../usePoll";
 import { DecisionDetail, type Status } from "./inbox/DecisionDetail";
-import { byTime, covers, GONE, headingOf, isItemId, type Item, itemsOf, needCount } from "./inbox/items";
+import { byTime, covers, GONE, headingOf, type Item, itemsOf, needCount } from "./inbox/items";
 import { NeedDetail } from "./inbox/NeedDetail";
-import { type Auto, autoAfter, shownView } from "./inbox/open-decision";
+import { find, idOf } from "./inbox/open-decision";
+import { useOpenId } from "./inbox/open-id";
 import { useOpenItem } from "./inbox/open-item";
+import { useDecisions } from "./inbox/use-decisions";
+import { useOpenDecision } from "./inbox/use-open-decision";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./inbox.css";
 
@@ -35,9 +37,6 @@ type Waiting = { readonly id: string; readonly since: string | undefined } & ({ 
 /** The read has answered or failed. */
 const settled = ({ data, error }: Pick<Polled<unknown>, "data" | "error">) => data !== undefined || error !== undefined;
 
-const idOf = (view: DecisionViewJson) => view.decision.posted.id;
-const find = (list: DecisionsResponse | undefined, id: string | undefined) => list?.decisions.find((v) => idOf(v) === id);
-
 /**
  * Whether a decision can join one signed answer: an open trust decision this page
  * can sign. Over Tailscale with no passkey registered for the page, none can.
@@ -55,22 +54,6 @@ function without<V>(map: ReadonlyMap<string, V>, key: string): ReadonlyMap<strin
   return next;
 }
 
-/** Answers the server accepted, by id, until a read newer than `base` shows them. */
-interface Accepted {
-  readonly base: DecisionsResponse | undefined;
-  readonly answers: ReadonlyMap<string, { readonly chosen: string; readonly note: string; readonly at: string }>;
-}
-
-/** The view as the next read will show it, once the server accepted this answer. */
-function answeredView(view: DecisionViewJson, given: { readonly chosen: string; readonly note: string; readonly at: string }): DecisionViewJson {
-  return {
-    ...view,
-    decision: { ...view.decision, status: "answered", answer: { ...given, by: "page" } },
-    signature: view.needsSignature ? { state: "signed" } : view.signature,
-    settled: true,
-  };
-}
-
 /** What needs the owner, as the Board reads it too: tickets and setup checks send no event, so it is also read every 30 seconds. */
 async function readNow(): Promise<NowView> {
   const view = await api<NowView>("/api/now");
@@ -79,31 +62,12 @@ async function readNow(): Promise<NowView> {
   return view;
 }
 
-/**
- * The reads, what they list, and the open decision or item. Of the two reads of decisions the first read holds every open and answered decision; the second, of the
- * newest 100 of all, only gives the past ones and an open decision that the first does not have.
- */
+/** What GET /now and the decisions list together, and which of it is open. */
 function useInbox(past: boolean) {
   const now = usePoll(readNow, 30_000, { always: true });
   const entries = now.data?.needsYou;
-  const first = usePoll(() => read<DecisionsResponse>("/api/decisions"), 15_000, { on: ["decision"] });
-  const raw = first.data;
-  const newest = useRef(raw);
-  useEffect(() => {
-    newest.current = raw;
-  });
-  const [accepted, setAccepted] = useState<Accepted>();
-  // The reload after an answer can fail or give way to a later one: until a read lands, the page shows the answer itself.
-  const data = useMemo(() => {
-    if (raw === undefined || accepted === undefined || accepted.base !== raw) return raw;
-    return {
-      ...raw,
-      decisions: raw.decisions.map((v) => {
-        const given = accepted.answers.get(idOf(v));
-        return given === undefined ? v : answeredView(v, given);
-      }),
-    };
-  }, [raw, accepted]);
+  const decisions = useDecisions();
+  const { first, data } = decisions;
   // The server sends the newest first.
   const open = (data?.decisions ?? [])
     .filter((v) => groupOf(v) === "open")
@@ -118,72 +82,21 @@ function useInbox(past: boolean) {
   const missed = (entries ?? []).some((entry) => entry.kind === "decision" && find(data, entry.id) === undefined);
   const whole = first.error === undefined && now.error === undefined && now.data?.sessionsError === undefined && !missed;
 
-  const chosen = useChosen("id");
-  const narrow = useNarrow();
-  const [storedAuto, setAuto] = useState<Auto>(undefined);
-  const auto = autoAfter(storedAuto, { named: chosen.id !== undefined, loaded: settled(first) && settled(now), narrow, oldest: waiting[0]?.id });
-  // Set while rendering, so that no frame shows the old one.
-  if (auto !== storedAuto) setAuto(auto);
-  const openId = chosen.id ?? auto ?? undefined;
-
+  const { openId, choose, close } = useOpenId({ loaded: settled(first) && settled(now), oldest: waiting[0]?.id });
   const openItem = useOpenItem({ openId, items, entries, decisions: data?.decisions });
-
-  // No decision's id is an item's, so it is never looked for among them.
-  const id = openId === undefined || isItemId(openId) ? undefined : openId;
-
-  const listed = find(data, id);
-  const missing = data !== undefined && listed === undefined ? id : undefined;
-  // `asked` is the decision an answer was read for: an older answer says nothing about it.
-  const second = usePoll(async () => ({ asked: missing, list: await read<DecisionsResponse>("/api/decisions?all=1") }), 15_000, {
-    on: ["decision"],
-    off: !past && missing === undefined,
-    key: missing ?? "",
-  });
-  const older = find(second.data?.list, id);
-  const answered = missing !== undefined && second.data?.asked === missing;
-  const [last, setLast] = useState<DecisionViewJson>();
-  const view = shownView({ id, listed, older, answered, last });
-  if (view !== undefined && view !== last) setLast(view);
+  const openDecision = useOpenDecision({ openId, data, past });
+  const { view } = openDecision;
 
   return {
-    first,
-    data,
+    decisions,
     now,
-    waiting,
-    items,
-    count: needCount(waiting.length, { answered: data !== undefined && entries !== undefined, whole }),
-    ...openItem,
+    list: { waiting, open, items, count: needCount(waiting.length, { answered: data !== undefined && entries !== undefined, whole }) },
+    openItem,
+    openDecision,
     /** What GET /now lists that the open decision stands for. */
     entry: view === undefined ? undefined : entries?.find((entry) => covers(view, entry)),
-    /** Shows an accepted answer, and reads the decisions again. A read asked for before this one can no longer land. */
-    accept(answered: string, chosen: string, note: string) {
-      const base = newest.current;
-      setAccepted((prev) => ({
-        base,
-        answers: new Map(prev?.base === base ? prev?.answers : []).set(answered, { chosen, note, at: new Date().toISOString() }),
-      }));
-      void first.reload();
-    },
-    open,
-    /** The past decisions the second read has and the first does not list. */
-    pastOnes: (second.data?.list.decisions ?? []).filter((v) => groupOf(v) === "past" && find(data, idOf(v)) === undefined),
-    /** The second read's error, while the page needs that read. */
-    olderError: past || missing !== undefined ? second.error : undefined,
-    reloadOlder: second.reload,
-    view,
-    /** The view comes from the first read, so it can be answered. */
-    current: view !== undefined && view === listed,
-    /** Neither read has the decision. */
-    unknown: answered && view === undefined,
-    choose(next: string) {
-      if (next === chosen.id) return;
-      setAuto(null);
-      chosen.choose(next);
-    },
-    close() {
-      setAuto(null);
-      if (chosen.id !== undefined) chosen.close();
-    },
+    choose,
+    close,
   };
 }
 
@@ -191,7 +104,11 @@ export function Inbox() {
   const signIn = useIdentity().view?.signIn === true;
   const { nameOf } = useTrackNames();
   const [past, setPast] = useState(false);
-  const { first, data, now, waiting, items, count, item, itemGone, itemUnknown, entry, accept, open, pastOnes, olderError, reloadOlder, view, current, unknown, choose, close } = useInbox(past);
+  const { decisions: reads, now, list, openItem, openDecision, entry, choose, close } = useInbox(past);
+  const { first, data, accept } = reads;
+  const { waiting, open, items, count } = list;
+  const { item, itemGone, itemUnknown } = openItem;
+  const { view, current, unknown, pastOnes, olderError, reloadOlder } = openDecision;
   useInboxCount(count);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);

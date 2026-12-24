@@ -1,6 +1,9 @@
 // The rules for what the Inbox has open by itself and what it shows of an open decision, without React.
-import type { DecisionViewJson } from "../../../../src/web/shared";
+import type { DecisionsResponse, DecisionViewJson } from "../../../../src/web/shared";
 import { groupOf } from "../../decision-groups";
+
+export const idOf = (view: DecisionViewJson) => view.decision.posted.id;
+export const find = (list: DecisionsResponse | undefined, id: string | undefined) => list?.decisions.find((v) => idOf(v) === id);
 
 /** The id of the decision or item that opened by itself: undefined before the first answer, null once that is over for good. */
 export type Auto = string | null | undefined;
