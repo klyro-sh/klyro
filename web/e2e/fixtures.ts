@@ -9,7 +9,7 @@
  * in src/web/shared*.ts fails `./zuke typecheck`.
  */
 
-import type { AwayView } from "../../src/web/shared-actions.ts";
+import type { AwayView, CommandResult } from "../../src/web/shared-actions.ts";
 import type {
   DecisionsResponse,
   NowView,
@@ -1015,14 +1015,60 @@ export const NO_PASSKEY_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/remote": { ...remote, route: { ok: false, detail: `tailscale serve has no route to the listener at https://${TOKEN}.tail0000.ts.net` }, passkey: { registered: false } } satisfies RemoteView,
 };
 
-/** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions, for the run through the portal on a phone (`/phone` in check.ts). */
+/** The decision with no signature that `/phone` alone has: over Tailscale only such a one offers Withdraw. */
+export const UNSIGNED_DECISION = "track-147-check-name";
+const unsignedOpen = {
+  ...longOpen,
+  needsSignature: false,
+  signOnPage: false,
+  decision: { ...longOpen.decision, posted: { ...longOpen.decision.posted, id: UNSIGNED_DECISION, question: "Name the new check?", important: false } },
+} as const;
+
+/** The item about a browser that was added, which offers "It was me". */
+export const NEW_DEVICE = "Did you sign in on a new browser?";
+const phoneNow = {
+  ...now,
+  needsYou: [
+    ...now.needsYou,
+    {
+      id: "device:d2",
+      kind: "access",
+      label: "New device",
+      title: NEW_DEVICE,
+      text: "A browser was added on the Tailscale page (device d2). If it was not you, revoke it in Settings > Access.",
+      since: AT,
+      link: "/settings?section=access",
+      actions: [{ id: "settle-notice", label: "It was me", notice: "device:d2" }],
+      related: [],
+    },
+  ],
+} satisfies NowView;
+
+/** What a dialog's preview shows, and Peek: lines wider than a phone. phone.ts allows each only with the body that changes nothing. */
+const runnerPeek = {
+  command: "klyro runner --peek",
+  text: "What the runner would claim now; nothing changed.",
+  lines: [`would claim ${LONG_REF}: ${LONG_TITLE}`, `would start its worker on ${LONG_BRANCH}`],
+} satisfies CommandResult;
+const clerkDryRun = {
+  command: "klyro clerk --dry-run",
+  text: "What the clerk would do now; nothing changed.",
+  lines: [`would merge ${LONG_REPO}#4243`, `would move ${LONG_REF} to done`],
+} satisfies CommandResult;
+const peeked = { command: `klyro session peek ${OPEN_SESSION} --lines 40`, text: `The last 40 lines of ${OPEN_SESSION}.`, screen: sessionScreen.screen } satisfies CommandResult;
+
+/** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions and one that needs no signature, a new device to confirm, and the previews of the actions' dialogs, for the run through the portal on a phone (`/phone` in check.ts). */
 export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
   ...TAILSCALE_FIXTURES,
   "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
   "/api/admin/devices": phoneDevices,
-  "/api/decisions": { ...inboxDecisions, remote: true, full: true } satisfies DecisionsResponse,
+  "/api/now": phoneNow,
+  "/api/decisions": { ...inboxDecisions, decisions: [...inboxDecisions.decisions, unsignedOpen], remote: true, full: true } satisfies DecisionsResponse,
   "/api/health": phoneHealth,
   "/api/health/jobs": phoneJobs,
   "/api/updates": phoneUpdates,
   "/api/improve": phoneImprove,
+  "POST /api/jobs/runner": runnerPeek,
+  "POST /api/jobs/clerk": clerkDryRun,
+  "POST /api/sessions/peek": peeked,
 };
