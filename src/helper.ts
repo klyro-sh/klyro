@@ -8,7 +8,7 @@ import { isInside, isReallyInside } from "./paths-inside.js";
 import { Refusal } from "./refusal.js";
 import { additionsBlock, agentOverrides, type AgentFile, readAgents } from "./roles.js";
 import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from "./runtime-command.js";
-import { helperRuntime, missingHelperCapabilities } from "./runtimes/catalog.js";
+import { boundRuntime, helperRuntime, missingHelperCapabilities } from "./runtimes/catalog.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
 import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime } from "./runtimes/index.js";
 import { SAFE_NAME } from "./sessions/activity.js";
@@ -161,8 +161,11 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   if (Buffer.byteLength(prompt, "utf8") > MAX_HELPER_PROMPT_BYTES) throw refuse(`the prompt is over ${MAX_HELPER_PROMPT_BYTES} bytes`);
 
   const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
-  // The owner's model always; the shipped file's only where the runtime lists it, since that name may mean nothing there.
-  const shipped = agent.model !== undefined && runtime.catalog.models.includes(agent.model) ? agent.model : null;
+  // The shipped file's model only where the runtime lists it, since that name may mean nothing there. The owner's always,
+  // but for an unbound helper on a runtime without helper agents: the config checked that name for other runtimes.
+  const listed = (model: string | undefined) => (model !== undefined && runtime.catalog.models.includes(model) ? model : null);
+  const checkedElsewhere = boundRuntime(deps.config.sessions, name) === null && !runtime.capabilities.has("helper-agents");
+  const model = (checkedElsewhere ? listed(override?.model) : override?.model) ?? listed(agent.model);
   const text = withoutFrontmatter(agent.text).trim();
   const start = await commandToStart(deps, record, runtime, refuse);
   const helperPluginDir = await helperPlugin(deps, refuse);
@@ -172,7 +175,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     command: start.file,
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
-    model: override?.model ?? shipped,
+    model,
     tools,
     settingsFile: settings,
     pluginDir: helperPluginDir,

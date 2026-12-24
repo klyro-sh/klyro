@@ -668,6 +668,13 @@ describe("klyro helper on a codex runtime", () => {
     }
   });
 
+  it("starts an unbound helper there without the model the owner set for Claude Code, and a bound one with its own", async () => {
+    const model = async (config: Record<string, unknown>) => after((await codexHelper([REVIEWER, ...FILE], { config })).calls[1]!.args, "--model");
+    const worker = { runtime: "cx" };
+    expect(await model({ runtimes: CX.runtimes, sessions: { worker, agents: { [REVIEWER]: "opus" } } })).toEqual([]);
+    expect(await model({ runtimes: CX.runtimes, sessions: { worker, agents: { [REVIEWER]: "gpt-5.5" }, agentRuntimes: { [REVIEWER]: "cx" } } })).toEqual(["gpt-5.5"]);
+  });
+
   it("runs a helper bound to another runtime only there, also for a session whose role runs on it", async () => {
     const config = { runtimes: { ...CX.runtimes, ...SECOND.runtimes }, sessions: { manager: { runtime: "cx" }, worker: { runtime: "cx" }, agentRuntimes: { [REVIEWER]: "second" } } };
     for (const from of ["s1", "w1"] as const) {
