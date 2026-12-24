@@ -129,8 +129,13 @@ const ON_MAC_LINE: Line = { key: "how", text: <OnMac /> };
 /** The line of a row whose button is off until the Mac has a passkey. */
 const PASSKEY_FIRST: Line = { key: "passkey", text: "Register your passkey under Passkey first." };
 
-/** A device passkey's label with the start of its id, as its row shows it: two may have one label. */
-const named = (k: Pick<RemoteView["keys"][number], "id" | "label">) => `${k.label} (${k.id.slice(0, 12)})`;
+type RemoteKey = RemoteView["keys"][number];
+
+/** The start of a device passkey's id, which its row shows and its command takes. */
+const shortId = (k: RemoteKey) => k.id.slice(0, 12);
+
+/** A device passkey's label with the start of its id: two may have one label. */
+const named = (k: RemoteKey) => `${k.label} (${shortId(k)})`;
 
 /** Whether the Mac has a passkey and since when, and on the Mac what it signs. */
 function passkeyText({ registered, registeredAt }: PasskeyStatus, onTailscale: boolean): string {
@@ -394,7 +399,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                       <ActionRow
                         name={
                           <>
-                            {k.label} <code className="command">{k.id.slice(0, 12)}</code>
+                            {k.label} <code className="command">{shortId(k)}</code>
                           </>
                         }
                         about={named(k)}
@@ -413,7 +418,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                             Remove
                           </Button>
                         )}
-                        more={<PressRuns command={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })} />}
+                        more={<PressRuns command={adminCommand({ id: "remote-key-remove", key: shortId(k) })} />}
                       />
                     </li>
                   ))}
