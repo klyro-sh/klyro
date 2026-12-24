@@ -188,6 +188,13 @@ describe("guard", () => {
     }
   });
 
+  it("refuses listing and revoking OAuth clients to every role", () => {
+    for (const command of ["klyro identity clients", "klyro identity clients revoke x"]) {
+      for (const role of ["manager", "worker", "triage"] as const) expect(guardBash(command, role), `${role} ${command}`).toBeDefined();
+      expect(WORKER_DENY.some((rule) => rule.endsWith("*") && command.startsWith(rule.slice(0, -1))), command).toBe(true);
+    }
+  });
+
   it("refuses them, and klyro identity, with an option between any two words and in another letter case", () => {
     const calls = [
       ["klyro", "track", "set"],

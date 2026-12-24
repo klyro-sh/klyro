@@ -356,8 +356,8 @@ describe("klyro identity", () => {
   it("refuses inside a session, even with an empty variable, and without a terminal", async () => {
     for (const options of [{ env: { KLYRO_ROLE: "" } }, { env: { KLYRO_SESSION: "x" } }, { terminal: false }]) {
       const k = await cli(options);
-      for (const command of ["code", "reset"]) {
-        await expect(k.run("identity", command), `${JSON.stringify(options)} ${command}`).rejects.toBeInstanceOf(Refusal);
+      for (const command of [["code"], ["reset"], ["clients"], ["clients", "revoke", "abcdef"]]) {
+        await expect(k.run("identity", ...command), `${JSON.stringify(options)} ${command.join(" ")}`).rejects.toBeInstanceOf(Refusal);
       }
       await expect(stat(join(k.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
     }
@@ -451,6 +451,110 @@ describe("klyro identity", () => {
     await writeFile(store.clients.file, "{");
     await k.run("identity", "reset");
     expect(JSON.parse(await readFile(store.clients.file, "utf8"))).toEqual({ version: 1, clients: [] });
+  });
+});
+
+describe("klyro identity clients", () => {
+  const LOCAL = "http://localhost:6767";
+  const TAILSCALE = "https://mac.tail1234.ts.net";
+  const URIS = ["http://127.0.0.1:4567/callback"];
+
+  async function rig(signIn = true) {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn } }));
+    const store = new IdentityStore(paths.stateDir, clock).clients;
+    const run = async (...args: string[]) => {
+      let out = "";
+      const program = buildProgram({ env: {}, isTerminal: () => true, paths, clock, run: async () => ({ code: 0, stdout: "", stderr: "" }), out: (t) => (out += t), fail: () => {}, interactive: async () => 0, stdin: async () => "" });
+      await program.parseAsync(["node", "klyro", "identity", "clients", ...args]);
+      return out;
+    };
+    const register = async (origin = LOCAL, name?: string) => {
+      const client = await store.register({ origin, name, redirectUris: URIS });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      return client;
+    };
+    const approve = async (origin = LOCAL, name?: string) => {
+      const client = await register(origin, name);
+      await store.confirm(client, { credentialId: "key", registered: async () => true, scopes: ["read", "records"] });
+      const tokens = await store.startFamily(client.id, origin, { family: "fake-test-family".padEnd(43, "x"), resource: `${origin}/mcp`, scopes: ["read"] });
+      if (tokens === undefined) throw new Error("no tokens");
+      return { ...client, tokens };
+    };
+    const text = () => readFile(store.file, "utf8");
+    return { store, clock, run, register, approve, text, paths };
+  }
+
+  it("lists the approved clients of both pages, then the waiting ones, with unseen characters escaped and no token", async () => {
+    const r = await rig();
+    expect(await r.run()).toBe("No approved clients.\n");
+    await expect(stat(join(r.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+    const at = new Date(r.clock.now()).toISOString();
+    const one = await r.approve(LOCAL, "a\u001b[2J\u202eb");
+    const two = await r.approve(TAILSCALE);
+    const waiting = await r.register(LOCAL, "Waits");
+    r.clock.advance(5 * 60_000);
+    await r.store.noteSeen(one.id, undefined);
+    const out = await r.run();
+    expect(out.split("\n")).toEqual([
+      "Approved clients:",
+      `  ${one.id}  "a\\u001b[2J\\u202eb"  ${LOCAL}  read records  approved ${at}  last seen ${new Date(r.clock.now()).toISOString()}`,
+      `  ${two.id}  (no name)  ${TAILSCALE}  read records  approved ${at}  never seen`,
+      "Waiting for your approval:",
+      `  ${waiting.id}  "Waits"  ${LOCAL}  registered ${at}`,
+      "",
+    ]);
+    expect(await r.text()).toMatch(/[0-9a-f]{64}/);
+    for (const secret of [one.tokens.accessToken, one.tokens.refreshToken, ...((await r.text()).match(/[0-9a-f]{64}/g) ?? [])]) expect(out).not.toContain(secret);
+  });
+
+  it("says when sign-in is off", async () => {
+    const r = await rig(false);
+    expect(await r.run()).toContain("Sign-in is off");
+    expect(await r.run("revoke", (await r.register()).id)).toContain("Sign-in is off");
+  });
+
+  it("revoke removes exactly the client named, at once for a store opened before", async () => {
+    const r = await rig();
+    const [one, two, waiting] = [await r.approve(LOCAL, "One"), await r.approve(TAILSCALE), await r.register()];
+    expect(await r.store.check(one.tokens.accessToken, `${LOCAL}/mcp`)).toBeDefined();
+    const out = await r.run("revoke", one.id);
+    expect(out).toContain(`the client ${one.id}  "One"`);
+    expect(await r.store.check(one.tokens.accessToken, `${LOCAL}/mcp`)).toBeUndefined();
+    expect((await r.store.list()).map((c) => c.id)).toEqual([two.id, waiting.id]);
+    expect(await r.run("revoke", waiting.id.slice(0, 6))).toContain(`the waiting client ${waiting.id}`);
+    expect((await r.store.list()).map((c) => c.id)).toEqual([two.id]);
+    expect(await r.store.check(two.tokens.accessToken, `${TAILSCALE}/mcp`)).toBeDefined();
+  });
+
+  it("revoke changes nothing for a short, shared or unknown id, and fails", async () => {
+    const r = await rig();
+    const { id } = await r.approve();
+    await r.register();
+    const file = JSON.parse(await r.text()) as { clients: Array<{ id: string }> };
+    const twin = `${id.slice(0, 8)}-twin`;
+    if (file.clients[1] !== undefined) file.clients[1].id = twin;
+    await writeFile(r.store.file, JSON.stringify(file));
+    const before = await r.text();
+    for (const [given, why] of [[id.slice(0, 5), "at least its first 6"], [id.slice(0, 8), "2 clients have"], ["zzzzzzzz", "no client has"], ["", "at least its first 6"]] as const) {
+      // The CLI prints a Refusal and exits 1.
+      const failed = r.run("revoke", given);
+      await expect(failed, given).rejects.toBeInstanceOf(Refusal);
+      await expect(failed, given).rejects.toThrow(why);
+    }
+    expect(await r.text()).toBe(before);
+    expect(await r.run("revoke", twin)).toContain(twin);
+  });
+
+  it("revoke of a waiting client gives its place to the next one at once", async () => {
+    const r = await rig();
+    const first = await r.register();
+    for (let i = 1; i < 20; i++) await r.register();
+    expect(await r.store.register({ origin: LOCAL, redirectUris: URIS })).toHaveProperty("retryAfter");
+    await r.run("revoke", first.id);
+    expect(await r.store.register({ origin: LOCAL, redirectUris: URIS })).toHaveProperty("id");
   });
 });
 
