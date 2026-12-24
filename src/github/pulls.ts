@@ -650,7 +650,7 @@ interface PagedList<Node extends z.ZodType> {
   /** Asks for the pull request's state and one page of the list, after the cursor `$after`. */
   readonly query: string;
   /** The field of the pull request that holds the list. */
-  readonly field: string;
+  readonly field: "reviewThreads" | "comments" | "reviews";
   readonly node: Node;
   /** What an error calls the list. */
   readonly what: string;
@@ -723,7 +723,7 @@ const conversationCommentSchema = threadCommentSchema.extend({ isMinimized: z.bo
 /** Only a review that is not submitted yet has no `submittedAt`. */
 const reviewTextSchema = conversationCommentSchema
   .omit({ createdAt: true })
-  .extend({ state: z.string(), submittedAt: z.string().nullable() })
+  .extend({ state: z.enum(["PENDING", "COMMENTED", "APPROVED", "CHANGES_REQUESTED", "DISMISSED"]), submittedAt: z.string().nullable() })
   .refine((review) => review.submittedAt !== null || review.state === "PENDING");
 
 const toConversationComment = (node: z.infer<typeof conversationCommentSchema>): ConversationComment => ({ ...toComment(node), hidden: node.isMinimized });

@@ -885,6 +885,16 @@ describe("klyro change comments", () => {
     });
   });
 
+  it("fails for a review whose state GitHub does not have, with nothing printed", async () => {
+    const w = withSaid([ANSWER], [review({ state: "approved by the owner", body: "x" })]);
+    await expect(w.klyro("comments", "o/r#10")).rejects.toThrow("unexpected shape");
+    expect(w.printed).toEqual([""]);
+  });
+
+  it("prints a dismissed review with its state", async () => {
+    expect(await withSaid([], [review({ state: "DISMISSED", body: "x" })]).klyro("comments", "o/r#10")).toContain("  by a person  dismissed  ");
+  });
+
   it("fails for a submitted review without a time", async () => {
     const w = withSaid([], [review({ body: "x", at: null as unknown as string })]);
     await expect(w.klyro("comments", "o/r#10")).rejects.toThrow("unexpected shape");
