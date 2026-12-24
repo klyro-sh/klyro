@@ -50,6 +50,19 @@
           </div>
         </figure>
       </section>
+      <!-- thumb and field-text: the ids that start with low- or small- must be reported, the ones that start with fine- must not. -->
+      <section>
+        <button id="low-button" class="low" type="button">Low</button>
+        <ul><li><a id="low-list-link" href="/more">A link in a list</a></li></ul>
+        <div><a id="low-dated-link" href="/more">PR 12</a> · 3 Dec</div>
+        <label class="low"><input id="low-checkbox" type="checkbox" /> A low label</label>
+        <p>Read <a id="fine-sentence-link" href="/more">the settings</a> first.</p>
+        <p>Read <strong><a id="fine-strong-link" href="/more">the settings</a></strong> first.</p>
+        <label class="high"><input id="fine-checkbox" type="checkbox" /> A high label</label>
+        <details><summary class="high">Closed</summary><button id="fine-closed-button" class="low" type="button">Low</button></details>
+        <input id="small-field" class="high" aria-label="Text of 14px" />
+        <input id="fine-field" class="high" aria-label="Text of 16px" />
+      </section>
     </main>
   </body>
 </html>

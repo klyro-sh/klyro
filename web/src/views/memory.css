@@ -22,4 +22,5 @@
 
 @media (max-width: 720px) {
   .memory-filters, .memory-item { grid-template-columns: minmax(0, 1fr); }
+  .memory-details > summary { min-height: var(--control-height); align-content: center; }
 }
