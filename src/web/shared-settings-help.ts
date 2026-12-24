@@ -1176,7 +1176,7 @@ export function runtimeSetting(key: string): { readonly id: string; readonly set
 }
 
 /** The entry of one setting of the runtime `id`, true for every kind that has the setting: the id does not say the kind. */
-function runtimeEntry(id: string, setting: RuntimeSetting): SettingHelp {
+function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
   const common = { risk: "high", related: ["runtimes", "defaultRuntime"] } as const;
   switch (setting) {
     case "plugin":
@@ -1237,5 +1237,5 @@ export function settingHelp(key: string, help: SettingsHelp = SETTINGS_HELP): Se
   if (Object.hasOwn(help, key)) return help[key];
   const parts = runtimeSetting(key);
   // claude-code has entries of its own, and its kind takes no `local`.
-  return parts === undefined || parts.id === DEFAULT_RUNTIME_ID ? undefined : runtimeEntry(parts.id, parts.setting);
+  return parts === undefined || parts.id === DEFAULT_RUNTIME_ID ? undefined : runtimeSettingHelp(parts.id, parts.setting);
 }
