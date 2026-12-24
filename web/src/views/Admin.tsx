@@ -129,6 +129,9 @@ const ON_MAC_LINE: Line = { key: "how", text: <OnMac /> };
 /** The line of a row whose button is off until the Mac has a passkey. */
 const PASSKEY_FIRST: Line = { key: "passkey", text: "Register your passkey under Passkey first." };
 
+/** A device passkey's label with the start of its id, as its row shows it: two may have one label. */
+const named = (k: Pick<RemoteView["keys"][number], "id" | "label">) => `${k.label} (${k.id.slice(0, 12)})`;
+
 /** Whether the Mac has a passkey and since when, and on the Mac what it signs. */
 function passkeyText({ registered, registeredAt }: PasskeyStatus, onTailscale: boolean): string {
   const since = registeredAt === undefined ? "" : `, since ${new Date(registeredAt).toLocaleString()}`;
@@ -394,7 +397,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                             {k.label} <code className="command">{k.id.slice(0, 12)}</code>
                           </>
                         }
-                        about={k.label}
+                        about={named(k)}
                         sentence={`Its key: ${keyKindText(k)}`}
                         lines={[
                           { key: "page", text: k.origin },
@@ -403,7 +406,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                         action={(describedBy) => (
                           <Button
                             variant="secondary"
-                            aria-label={`Remove ${k.label}`}
+                            aria-label={`Remove ${named(k)}`}
                             aria-describedby={describedBy}
                             onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.`)}
                           >

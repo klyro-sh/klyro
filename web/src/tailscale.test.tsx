@@ -133,7 +133,7 @@ async function saveMapping() {
 const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, route: "/api/admin/config", body: { key, value } });
 const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
 
-const removeDevice = () => click(button(card("Remote access"), "Remove phone"));
+const removeDevice = () => click(button(card("Remote access"), "Remove phone (phonekey1234)"));
 const turnOff = () => click(button(card("Remote access"), "Turn off"));
 
 /** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */

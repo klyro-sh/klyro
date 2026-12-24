@@ -5,7 +5,7 @@ import "./settings.css";
 export interface ActionRowProps {
   /** What the row shows as its name; it may hold marks. */
   name: ReactNode;
-  /** The name as plain text, for a device its label: what its More is about. */
+  /** The name as plain text, for a device its label, and for its passkey the start of the id too: what its More is about. */
   about: string;
   sentence?: ReactNode;
   /** What the owner must see without a press. */

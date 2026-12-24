@@ -301,7 +301,7 @@ describe("the kind of each passkey", () => {
 
   it.each([
     ["Passkey", "Replace", ["may be classical again", ...COST]],
-    ["Remote access", "Remove device0", ["The device is signed out", "MCP clients its passkey approved lose their access", ...COST]],
+    ["Remote access", "Remove device0 (device0)", ["The device is signed out", "MCP clients its passkey approved lose their access", ...COST]],
   ] as const)("is part of what the part %s asks before %s, and a no sends nothing", async (name, action, words) => {
     await show(ES256, ES256);
     agree = false;

@@ -118,7 +118,7 @@ describe("the rows of Access", () => {
     }
     const about = [...access().querySelectorAll(".setting-row:not([data-setting]) summary")].map((s) => s.textContent);
     const everywhere = ["Every browser", "Passkey of Klyro's Mac", "Status"];
-    expect(about).toEqual([...everywhere, ...(remote ? [] : ["Set up"]), "Add a device", "Tablet", "Phone"].map((name) => `More about ${name}`));
+    expect(about).toEqual([...everywhere, ...(remote ? [] : ["Set up"]), "Add a device", "Tablet (tabletkey123)", "Phone (phonekey1234)"].map((name) => `More about ${name}`));
     expect(document.querySelector(".settings-body :is(.card, .k-card, table)")).toBeNull();
   });
 
@@ -322,20 +322,33 @@ describe("a press", () => {
   it.each([false, true])("on the second device's Remove names it, signs and posts its id, and a no sends nothing (over Tailscale: %s)", async (remote) => {
     routes["POST /api/admin/action"] = { command: "x", lines: [], remote: REMOTE };
     await open({ remote });
-    const button = within(part("Remote access")).getByRole("button", { name: "Remove Phone" });
+    const button = within(part("Remote access")).getByRole("button", { name: "Remove Phone (phonekey1234)" });
     expect(describedBy(button)).toEqual(["Its key: classical, ES256", phoneKey.origin, expect.stringMatching(/^registered/)]);
-    expect(describedBy(within(part("Remote access")).getByRole("button", { name: "Remove Tablet" }))).toEqual(["Its key: quantum-safe, ML-DSA-44", "https://old.example.ts.net", expect.stringMatching(/^registered/)]);
+    expect(describedBy(within(part("Remote access")).getByRole("button", { name: "Remove Tablet (tabletkey123)" }))).toEqual(["Its key: quantum-safe, ML-DSA-44", "https://old.example.ts.net", expect.stringMatching(/^registered/)]);
     confirm.mockReturnValueOnce(false);
-    await press("Remove Phone");
+    await press("Remove Phone (phonekey1234)");
     expect(confirm.mock.lastCall?.[0]).toMatch(/^Remove Phone\?/);
     expect(sent()).toEqual([]);
-    await press("Remove Phone");
+    await press("Remove Phone (phonekey1234)");
     await flush();
     const action = { id: "remote-key-remove", key: phoneKey.id };
     expect(sent()).toEqual([
       [remote ? "/api/sign/challenge" : "/api/admin/sign", { action: { kind: "admin", action } }],
       ["/api/admin/action", { action, assertion: { id: "fake-assertion" } }],
     ]);
+  });
+
+  it("on Remove tells two device passkeys with one label apart by their ids", async () => {
+    const keys = [key("firstkey123456789", "iPhone", ML_DSA), key("secondkey12345678", "iPhone", ML_DSA)];
+    routes["POST /api/admin/action"] = { command: "x", lines: [], remote: REMOTE };
+    await open({ view: { ...REMOTE, keys } });
+    const names = within(part("Remote access")).getAllByRole("button", { name: /^Remove / }).map((b) => b.getAttribute("aria-label"));
+    expect(names).toEqual(["Remove iPhone (firstkey1234)", "Remove iPhone (secondkey123)"]);
+    const mores = [...part("Remote access").querySelectorAll("summary")].map((s) => s.textContent).filter((name) => name.includes("iPhone"));
+    expect(mores).toEqual(["More about iPhone (firstkey1234)", "More about iPhone (secondkey123)"]);
+    await press("Remove iPhone (secondkey123)");
+    await flush();
+    expect(sent().at(-1)).toEqual(["/api/admin/action", { action: { id: "remote-key-remove", key: keys[1]!.id }, assertion: { id: "fake-assertion" } }]);
   });
 
   it.each([false, true])("on the second device's Revoke names it, signs and posts its id, and a no sends nothing (over Tailscale: %s)", async (remote) => {
