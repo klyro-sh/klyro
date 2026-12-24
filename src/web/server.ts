@@ -152,7 +152,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   let mcpEndpoint: McpEndpoint | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     if (signer === undefined || authServer === undefined || mcpEndpoint === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer, authServer, mcpEndpoint }).catch((error: unknown) => {
+    handle(req, res, { ...deps, port, signer, page: localPage({ ...deps, port }), authServer, mcpEndpoint }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -187,7 +187,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   return {
     port,
     url: `http://localhost:${port}/inbox`,
-    fullRemote: (remote, page) => fullRemoteHandlers({ ...deps, port, signer: local }, remote, page),
+    fullRemote: (remote, page) => fullRemoteHandlers({ ...deps, port, signer: local, page }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
       return deps.admin.config(false);
@@ -239,6 +239,8 @@ async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | 
 
 export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
+  /** The sign-in page of the listener these handlers answer on: the list of devices knows by it the one that asks. */
+  readonly page: SignInPage;
 }
 
 interface LocalHandling extends Handling {
@@ -291,7 +293,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
+  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, deps.page))) return send(res, 401, { error: "sign in first" });
   try {
     return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() });
   } catch (error) {
@@ -359,15 +361,12 @@ interface HandlerMode {
   readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
   /** Signs owner rulings with this page's own passkeys. */
   readonly rulings: RulingSigner;
-  /** The page whose sessions its requests carry; undefined, no request is known by its session. */
-  readonly page: SignInPage | undefined;
 }
 
 /** The localhost page: signed with the local passkey once one is registered. */
 function localMode(deps: Handling): HandlerMode {
   return {
     by: "page",
-    page: localPage(deps),
     rulings: deps.signer,
     signed: async (action, assertion, what) => {
       if (!(await deps.signer.registered())) return;
@@ -410,7 +409,7 @@ export async function phoneMaySign(remote: Signer, action: SignedAction, what: s
  * only says whether the Mac has a passkey. A change that stays on the Mac is
  * refused before the assertion is read, so it uses up no challenge.
  */
-function remoteMode(deps: Handling, remote: Signer, page: SignInPage | undefined): HandlerMode {
+function remoteMode(deps: Handling, remote: Signer): HandlerMode {
   const signed: SignedCheck = async (action, assertion, what) => {
     if (!(await deps.signer.registered())) return;
     await phoneMaySign(remote, action, what);
@@ -419,7 +418,6 @@ function remoteMode(deps: Handling, remote: Signer, page: SignInPage | undefined
   };
   return {
     by: "remote",
-    page,
     signed,
     rulings: remoteRulings(deps.signer, remote),
     promptSigned: (role, text, assertion) => signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt"),
@@ -456,11 +454,11 @@ const FULL_REMOTE_IDS: readonly string[] = API_ROUTES.filter((r) => r.remote ===
  * listener with `remote.full` on: changes are recorded `by: "remote"`, and
  * once the Mac has a passkey, what it guards needs one signed with `remote`,
  * that listener's signer, or stays on the Mac (remoteMode). Every other route
- * keeps the Tailscale listener's own handler. `page` is that listener's
- * sign-in page, by which the list of devices knows the one that asks.
+ * keeps the Tailscale listener's own handler. `deps.page` is that listener's
+ * sign-in page.
  */
-export function fullRemoteHandlers(deps: Handling, remote: Signer, page?: SignInPage): Handlers {
-  const all = localHandlers(deps, remoteMode(deps, remote, page));
+export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
+  const all = localHandlers(deps, remoteMode(deps, remote));
   return Object.fromEntries(FULL_REMOTE_IDS.map((id) => [id, all[id]]));
 }
 
@@ -759,7 +757,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     await signed(action, assertion, what);
   };
   const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
-    const rows = await deps.identity.deviceUse(mode.page === undefined ? undefined : claimOf(req, mode.page));
+    const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
     return {
       devices: rows.map(({ device, sessions, current }) => ({ id: device.id, kind: device.kind, label: device.label, enrolledAt: device.enrolledAt, lastSeenAt: device.lastSeenAt, sessions, current })),
     };
