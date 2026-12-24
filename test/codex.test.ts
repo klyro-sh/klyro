@@ -27,6 +27,8 @@ it("has what a session needs but pre-tool-hook, without which no session role ru
   const unasked = () => expect.fail("the delivery read its input");
   expect(await runtime.delivery.plan(unasked)).toEqual({ pluginDir: null, generated: false });
   expect(await runtime.delivery.prepare(unasked, { inUse: [], now: 0 })).toEqual({ pluginDir: null });
+  // The session-start hook prints the playbook, and the Roles page the same appendix.
+  expect(runtime.delivery).toMatchObject({ rulesAppendix: "codex.md", playbookInText: true });
   // Its session files are read, though Klyro starts none.
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });

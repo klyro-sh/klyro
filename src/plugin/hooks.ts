@@ -11,7 +11,9 @@ import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
 import { readSubstitutions } from "./substitutions.js";
+import { withoutFrontmatter } from "../agent-frontmatter.js";
 import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "../runtimes/claude-code/rules.js";
+import { CODEX_RULES_APPENDIX } from "../runtimes/codex/rules.js";
 
 export { readHeredocs, readHeredocsExactly, type HeredocBody, type HeredocResult } from "./heredocs.js";
 export { readSubstitutions } from "./substitutions.js";
@@ -28,19 +30,24 @@ export interface SessionStartInput {
 
 /**
  * What a Klyro session learns when it starts or resumes: the shared rules,
- * Claude Code's appendix to them, its role, its issue, and which playbook
- * skill to load. This is Claude Code's plugin hook, so its appendix and cap
- * come from src/runtimes/claude-code/rules.ts, which imports nothing: it
- * reads no config. It reads only the environment Klyro set and the two
- * rules files, so it is fast and needs no network.
+ * its runtime's appendix to them, its role, its issue, and its playbook. On
+ * Claude Code that is the skill to load, and the text is cut at Claude Code's
+ * cap. Codex loads no skill, so the whole playbook follows, and nothing is
+ * cut. The appendix names and the cap come from modules that import nothing
+ * (src/runtimes/<kind>/rules.ts): this reads no config. It reads only the
+ * environment Klyro set and files of the plugin, so it is fast and needs no
+ * network.
  */
 export async function sessionStartContext(
   env: Env,
   input: SessionStartInput,
   rulesFile = join(pluginDir(), "rules", "KLYRO-RULES.md"),
   away = false,
-  appendixFile = join(pluginDir(), "rules", CLAUDE_CODE_RULES_APPENDIX),
+  kind: "claude-code" | "codex" = "claude-code",
 ): Promise<string> {
+  const playbookInText = kind === "codex";
+  const appendixFile = join(pluginDir(), "rules", playbookInText ? CODEX_RULES_APPENDIX : CLAUDE_CODE_RULES_APPENDIX);
+  const skills = join(pluginDir(), "skills");
   const rules = `${(await readFile(rulesFile, "utf8")).trim()}\n\n${(await readFile(appendixFile, "utf8")).trim()}`;
   const role = env.KLYRO_ROLE === "manager" ? "manager" : env.KLYRO_ROLE === "triage" ? "triage" : "worker";
   const ref = env.KLYRO_REF ?? "(unknown)";
@@ -51,7 +58,9 @@ export async function sessionStartContext(
     "",
     `- Role: ${role}. Session: ${env.KLYRO_SESSION ?? "(unknown)"}.`,
     role === "manager" ? `- Track: ${ref}.` : role === "triage" ? "- You triage the friction log." : `- Ticket: ${ref}.`,
-    `- Before anything else, load the \`klyro:${role}\` skill and follow it.`,
+    ...(playbookInText
+      ? [`- Before anything else, read the ${role} playbook below and follow it.`, `- The skills are in \`${skills}\`, the \`<folder>\` of the section above.`]
+      : [`- Before anything else, load the \`klyro:${role}\` skill and follow it.`]),
   ];
   if (away) lines.push("- The owner is away now: never ask in chat. Decide what the evidence decides, and post the rest to the decision inbox.");
   if (input.source === "compact") {
@@ -61,7 +70,9 @@ export async function sessionStartContext(
         : "- You were just compacted: re-read the brief (`klyro brief show`) and your PR's state before going on.",
     );
   }
+  if (playbookInText) lines.push("", withoutFrontmatter(await readFile(join(skills, role, "SKILL.md"), "utf8")).trim());
   const text = lines.join("\n");
+  if (playbookInText) return text;
   return text.length > CLAUDE_CODE_CONTEXT_LIMIT ? `${text.slice(0, CLAUDE_CODE_CONTEXT_LIMIT - 40)}\n\n(rules cut short at the size limit)` : text;
 }
 

@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm, stat, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
@@ -386,6 +386,23 @@ describe("SettingsService role changes", () => {
 });
 
 describe("the CLI", () => {
+  it("shows Codex's appendix, and not Claude Code's, for a role on Codex, as the Roles page does", async () => {
+    const paths = await tempPaths();
+    const raw = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    await mkdir(dirname(paths.configFile), { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(raw));
+    let out = "";
+    await buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: (t) => void (out += t), fail: () => {}, interactive: async () => 0, clock: new FakeClock() }).parseAsync(["node", "klyro", "role", "show", "worker"]);
+    const rules = async (name: string) => (await readFile(join(pluginDir(), "rules", name), "utf8")).trim();
+    const view = await rolesView({ pluginDir: pluginDir(), configDir: paths.configDir, config: parseConfig(raw), passkey: false });
+    const shipped = (role: string) => view.roles.find((r) => r.name === role)?.shipped ?? "";
+    for (const text of [out, shipped("worker")]) {
+      expect(text).toContain(await rules("codex.md"));
+      expect(text).not.toContain(await rules("claude-code.md"));
+    }
+    expect(shipped("manager")).toContain(await rules("claude-code.md"));
+  });
+
   it("prints a role's effective prompt and changes it from a file", async () => {
     const paths = await tempPaths();
     const out: string[] = [];

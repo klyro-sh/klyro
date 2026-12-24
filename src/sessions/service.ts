@@ -7,7 +7,7 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import type { KlyroConfig } from "../config.js";
 import { agentOverrides, checkAdditions, readAdditions, readAgents, RoleError, sessionParams, sessionSystemText } from "../roles.js";
-import { routedHelpers } from "../runtimes/catalog.js";
+import { READ_ONLY_HELPERS, routedHelpers } from "../runtimes/catalog.js";
 import { ensurePrivateDir, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketPathSegments } from "../refs.js";
@@ -304,9 +304,10 @@ export class SessionService {
     // Before the worktree: a worker refused for its runtime or a missing sandbox leaves nothing behind.
     const settings = await writeSessionSettings(this.deps, name, "worker", runtime);
     const worktree = await this.deps.workspaces.ensureWorktree(ref);
+    const playbook = runtime.delivery.playbookInText === true ? "Follow the worker playbook in this session's instructions" : "Load the klyro:worker skill and follow it";
     const prompt =
       options.prompt ??
-      `You are the Klyro worker for ${formatTicketRef(ref)}. Load the klyro:worker skill and follow it to deliver this ticket as one pull request from branch ${worktree.branch}.`;
+      `You are the Klyro worker for ${formatTicketRef(ref)}. ${playbook} to deliver this ticket as one pull request from branch ${worktree.branch}.`;
     return this.launch({
       name,
       role: "worker",
@@ -736,7 +737,7 @@ export class SessionService {
     const settings = runtime.security.render(policy);
     const file = await readFile(settingsFile(stateDir, registryRecord.name)).catch(() => undefined);
     const shipped = deps.pluginDir;
-    const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped, role))).pluginDir;
+    const plugin = shipped === undefined ? null : (await runtime.delivery.plan(() => this.deliveryInput(shipped, role, runtime))).pluginDir;
     const additions = deps.roles === undefined ? "" : checkAdditions(await readAdditions(deps.roles.configDir, role));
     const params = sessionParams(config, role);
     // A worker may have started small; a restore accepts either pair the owner set.
@@ -756,7 +757,7 @@ export class SessionService {
       model: params.model,
       effort: params.effort,
       ...(small !== undefined ? { small } : {}),
-      appendSystemPrompt: this.systemText(role, additions, plugin),
+      appendSystemPrompt: this.systemText(role, additions, plugin, runtime),
       stateDir,
       configDir: deps.roles?.configDir ?? null,
     };
@@ -950,21 +951,31 @@ export class SessionService {
    * for it. With no `roles` (no config folder) there is no helper-agent
    * change, so the delivery keeps the shipped plugin and nothing is read.
    */
-  private async deliveryInput(pluginDir: string, role: Role): Promise<DeliveryInput> {
+  private async deliveryInput(pluginDir: string, role: Role, runtime: KnownRuntime): Promise<DeliveryInput> {
     const { roles, stateDir, config } = this.deps;
-    if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map(), leaveOut: [] };
+    if (roles === undefined) return { pluginDir, stateDir, bin: "", agents: [], overrides: new Map(), leaveOut: this.leftOut(role, runtime) };
     const agents = await readAgents(pluginDir);
-    return { pluginDir, stateDir, bin: roles.bin, agents, overrides: await agentOverrides(config, roles.configDir, agents), leaveOut: this.leftOut(role) };
+    return { pluginDir, stateDir, bin: roles.bin, agents, overrides: await agentOverrides(config, roles.configDir, agents), leaveOut: this.leftOut(role, runtime) };
   }
 
-  /** The helper agents a session of `role` runs through `klyro helper`; none with no `roles`, whose sessions load the shipped plugin. */
-  private leftOut(role: Role): readonly string[] {
+  /**
+   * The helper agents a session of `role` runs through `klyro helper`: all the
+   * read-only ones on a runtime without `helper-agents`, else those bound
+   * elsewhere, and none with no `roles`, whose sessions load the shipped plugin.
+   */
+  private leftOut(role: Role, runtime: KnownRuntime): readonly string[] {
+    if (!runtime.capabilities.has("helper-agents")) return READ_ONLY_HELPERS;
     return this.deps.roles === undefined ? [] : routedHelpers(this.deps.config, role);
   }
 
-  /** `sessionSystemText` of a session that loads `plugin`: one that loads none has no helper agents to be told of. */
-  private systemText(role: Role, additions: string, plugin: string | null): string | null {
-    return sessionSystemText(role, additions, plugin === null ? [] : this.leftOut(role));
+  /**
+   * `sessionSystemText` of a session that loads `plugin`. On a runtime with
+   * `helper-agents`, one that loads none is told of no helpers; on another
+   * runtime the session never has them as agents, so it always is.
+   */
+  private systemText(role: Role, additions: string, plugin: string | null, runtime: KnownRuntime): string | null {
+    const helperAgents = runtime.capabilities.has("helper-agents");
+    return sessionSystemText(role, additions, helperAgents && plugin === null ? [] : this.leftOut(role, runtime), helperAgents);
   }
 
   /** The plugin folder to load, as the runtime's delivery builds it: for Claude Code, the shipped one or a generated copy with the owner's agent settings. */
@@ -973,7 +984,7 @@ export class SessionService {
     if (pluginDir === undefined) return null;
     const inUse = (await this.deps.registry.list()).flatMap((r) => (r.plugin !== undefined ? [r.plugin] : []));
     try {
-      return (await runtime.delivery.prepare(() => this.deliveryInput(pluginDir, role), { inUse, now: this.deps.clock.now() })).pluginDir;
+      return (await runtime.delivery.prepare(() => this.deliveryInput(pluginDir, role, runtime), { inUse, now: this.deps.clock.now() })).pluginDir;
     } catch (error) {
       if (error instanceof RoleError) throw new SessionError(error.message);
       throw error;
@@ -1014,7 +1025,7 @@ export class SessionService {
       effort: role.effort,
       settingsFile: settings.file,
       pluginDir: plugin,
-      appendSystemPrompt: this.systemText(input.role, additions, plugin),
+      appendSystemPrompt: this.systemText(input.role, additions, plugin, runtime),
     });
     // The runtime ends the options first, so a prompt that starts with `-` stays a prompt.
     const argv = [...launchArgv, ...runtime.promptArgs(input.prompt)];

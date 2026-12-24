@@ -30,6 +30,8 @@ import {
 import type { NewSessionOptions, TmuxSession } from "../src/sessions/tmux.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
+import { fakeRuntime } from "./fake-runtime.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** A fixture the tests change field by field. */
@@ -62,7 +64,7 @@ class FakeTmux implements TmuxHost {
 const sandboxOk = { configDir: "/cfg/klyro", support: async () => ({ ok: true, detail: "ok" }) };
 
 /** A service whose worktrees sit where Klyro puts them, so a real start's record can pass the check. */
-async function service(config: Record<string, unknown> = {}, extra: Partial<Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "pluginDir" | "node" | "roles">> = {}) {
+async function service(config: Record<string, unknown> = {}, extra: Partial<Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "pluginDir" | "node" | "roles" | "resolveRuntime">> = {}) {
   const stateDir = await tempDir();
   const tmux = new FakeTmux();
   const paths = new Workspaces(noRun, stateDir);
@@ -326,10 +328,11 @@ describe("checkLaunchRecord on real starts", () => {
   });
 });
 
+const BIN = "/opt/klyro/dist/bin.js";
+const HELPER = "klyro-code-reviewer";
+const cc2 = { cc2: { kind: "claude-code", command: "claude-two" } };
+
 describe("a helper bound to another runtime", () => {
-  const BIN = "/opt/klyro/dist/bin.js";
-  const HELPER = "klyro-code-reviewer";
-  const cc2 = { cc2: { kind: "claude-code", command: "claude-two" } };
   const flag = (argv: readonly string[], name: string) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : undefined);
   const hookNames = async (dir: string) => [...(await readFile(join(dir, "hooks", "hooks.json"), "utf8")).matchAll(/ hook ([a-z-]+)/g)].map((m) => m[1]);
 
@@ -389,6 +392,40 @@ describe("a helper bound to another runtime", () => {
       expect(launch.argv).not.toContain("--append-system-prompt");
       expect(checkLaunchRecord(launch, record, await svc.launchCurrent(record))).toEqual({ ok: true });
     }
+  });
+});
+
+describe("a runtime without helper agents", () => {
+  const made = fakeRuntime({ id: "made" });
+
+  it("leaves all four read-only helpers out of a session, bound or not and with no roles too, and a restore accepts it", async () => {
+    expect(made.capabilities.has("helper-agents")).toBe(false);
+    const block = routedHelpersBlock(READ_ONLY_HELPERS, false);
+    const roles = { configDir: await tempDir(), bin: BIN };
+    for (const extra of [{}, { roles }]) {
+      for (const agentRuntimes of [{}, { [HELPER]: "cc2" }]) {
+        const { svc, stateDir } = await service(
+          { runtimes: { ...cc2, made: { kind: "claude-code" } }, defaultRuntime: "made", sessions: { agentRuntimes } },
+          { pluginDir: pluginDir(), sandbox: sandboxOk, resolveRuntime: () => made, ...extra },
+        );
+        const { record } = await svc.startWorker(ticket);
+        const launch = await readRecord(stateDir, record.name);
+        expect(launch.argv.join("\n")).toContain(block);
+        const current = await svc.launchCurrent(record);
+        expect(current.appendSystemPrompt).toBe(block);
+        expect(checkLaunchRecord(launch, record, current)).toEqual({ ok: true });
+      }
+    }
+  });
+
+  it("asks a delivery that builds a plugin to leave all four out", async () => {
+    const seen: (readonly string[])[] = [];
+    const runtime = { ...made, delivery: { ...made.delivery, prepare: async (input: Parameters<typeof made.delivery.prepare>[0]) => { seen.push((await input()).leaveOut); return { pluginDir: null }; } } };
+    for (const extra of [{}, { roles: { configDir: await tempDir(), bin: BIN } }]) {
+      const { svc } = await service({ runtimes: { made: { kind: "claude-code" } }, defaultRuntime: "made" }, { pluginDir: pluginDir(), sandbox: sandboxOk, resolveRuntime: () => runtime, ...extra });
+      await svc.startWorker(ticket);
+    }
+    expect(seen).toEqual([READ_ONLY_HELPERS, READ_ONLY_HELPERS]);
   });
 });
 

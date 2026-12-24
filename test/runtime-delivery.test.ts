@@ -146,7 +146,7 @@ describe("the rules a session role sees", () => {
     const dir = await tempDir();
     const rules = join(dir, "KLYRO-RULES.md");
     await writeFile(rules, `# rules\n\n${"x".repeat(12_000)}\n`);
-    const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, rules, false, join(PLUGIN, "rules", CLAUDE_CODE_RULES_APPENDIX));
+    const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, rules);
     expect(text.length).toBeLessThanOrEqual(10_000);
     expect(text.endsWith("(rules cut short at the size limit)")).toBe(true);
   });
@@ -171,6 +171,7 @@ describe("the start-context and guard hooks", () => {
     }
     const loaded = [...seen].map((f) => relative(ROOT, f).split("\\").join("/"));
     expect(loaded).toContain("src/runtimes/claude-code/rules.ts");
+    expect(loaded).toContain("src/runtimes/codex/rules.ts");
     for (const banned of ["src/config.ts", "src/roles.ts", "src/runtimes/index.ts", "src/runtimes/claude-code/plugin.ts"]) expect(loaded, banned).not.toContain(banned);
   });
 

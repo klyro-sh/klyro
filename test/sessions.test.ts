@@ -314,6 +314,35 @@ describe("a first start on a runtime with sessionEnv and prepareSession", () => 
   });
 });
 
+describe("a worker's first prompt", () => {
+  const supported = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
+  /** The prompt a worker starts with on Claude Code, or on a made-up runtime whose start context holds the playbook. */
+  const firstPrompt = async (inText: boolean, options: { prompt?: string } = {}) => {
+    const fake = fakeRuntime({ id: "made" });
+    const runtime: KnownRuntime = { ...fake, delivery: { ...fake.delivery, playbookInText: true } };
+    const { svc, tmux } = await service({}, inText ? { sandbox: supported, resolveRuntime: () => runtime } : {});
+    await svc.startWorker(ticket, options);
+    return tmux.sessions.get(W)?.options.command.at(-1);
+  };
+
+  it("names the skill on Claude Code", async () => {
+    expect(await firstPrompt(false)).toBe(
+      "You are the Klyro worker for Octo/App#12. Load the klyro:worker skill and follow it to deliver this ticket as one pull request from branch klyro/12.",
+    );
+  });
+
+  it("names the playbook in the session's instructions, and no skill, on a runtime that loads none", async () => {
+    const prompt = (await firstPrompt(true)) ?? "";
+    for (const text of ["worker playbook in this session's instructions", "Octo/App#12", "klyro/12"]) expect(prompt).toContain(text);
+    expect(prompt).not.toMatch(/skill|klyro:/i);
+  });
+
+  it("is the one in the options when they have one, on both", async () => {
+    expect(await firstPrompt(false, { prompt: "go" })).toBe("go");
+    expect(await firstPrompt(true, { prompt: "go" })).toBe("say=go");
+  });
+});
+
 describe("SessionService", () => {
   it("refuses Codex restore even with sandbox settings disabled", async () => {
     const { svc } = await service({
