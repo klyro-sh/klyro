@@ -3,6 +3,7 @@ import type { ConfigSource } from "../Admin";
 import { RUNTIMES_GROUP, SAFETY_GROUPS } from "./areas";
 import { ConfigGroups, SignedNotice } from "./ConfigSection";
 import { Runtimes } from "./Runtimes";
+import { SectionHeading } from "./SectionHeading";
 
 /**
  * The settings that hold the sandbox, the AI runtimes, what Klyro asks the owner first and the merge checks. A change
@@ -14,9 +15,7 @@ export function Safety({ config }: { config: ConfigSource }) {
   const onTailscale = useActions().remote;
   return (
     <section aria-labelledby="safety">
-      <h2 id="safety" className="k-sr-only">
-        Safety
-      </h2>
+      <SectionHeading id="safety">Safety</SectionHeading>
       <p className="muted small setting-note">
         Each AI runtime has its own settings under Runtimes, where you also add and remove one. Which runtime a role uses is under Roles.
       </p>

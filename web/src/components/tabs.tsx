@@ -11,10 +11,12 @@ export type TabsProps = {
   selected: string;
   onSelect(id: string): void;
   className?: string | undefined;
+  /** Leaves out the tablist, where the page names and changes the panel another way. The panel stays the same element, with no role, name or tab stop. */
+  listHidden?: boolean | undefined;
 };
 
 /** Controlled tabs: arrow keys, Home and End select a tab and focus it. Only the selected panel renders, always in the same place: tabs that share one panel element keep it mounted, with its state and drafts. */
-export function Tabs({ label, tabs, selected, onSelect, className }: TabsProps) {
+export function Tabs({ label, tabs, selected, onSelect, className, listHidden = false }: TabsProps) {
   const id = useId();
   const listRef = useRef<HTMLDivElement>(null);
   const current = tabs.find((tab) => tab.id === selected) ?? tabs[0];
@@ -38,28 +40,30 @@ export function Tabs({ label, tabs, selected, onSelect, className }: TabsProps) 
 
   return (
     <div className={classes("k-tabs", className)}>
-      <div ref={listRef} className="k-tablist" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
-        {tabs.map((tab, index) => {
-          const isCurrent = tab === current;
-          return (
-            <button
-              key={tab.id}
-              id={tabId(index)}
-              type="button"
-              role="tab"
-              className="k-tab"
-              aria-selected={isCurrent}
-              aria-controls={isCurrent ? panelId : undefined}
-              tabIndex={isCurrent ? 0 : -1}
-              onClick={() => onSelect(tab.id)}
-            >
-              {tab.label}
-            </button>
-          );
-        })}
-      </div>
+      {!listHidden && (
+        <div ref={listRef} className="k-tablist" role="tablist" aria-label={label} onKeyDown={onKeyDown}>
+          {tabs.map((tab, index) => {
+            const isCurrent = tab === current;
+            return (
+              <button
+                key={tab.id}
+                id={tabId(index)}
+                type="button"
+                role="tab"
+                className="k-tab"
+                aria-selected={isCurrent}
+                aria-controls={isCurrent ? panelId : undefined}
+                tabIndex={isCurrent ? 0 : -1}
+                onClick={() => onSelect(tab.id)}
+              >
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
+      )}
       {current !== undefined && (
-        <div id={panelId} className="k-tabpanel" role="tabpanel" aria-labelledby={tabId(currentIndex)} tabIndex={0}>
+        <div id={panelId} className="k-tabpanel" {...(listHidden ? {} : { role: "tabpanel", "aria-labelledby": tabId(currentIndex), tabIndex: 0 })}>
           {current.panel}
         </div>
       )}

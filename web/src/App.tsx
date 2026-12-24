@@ -185,7 +185,8 @@ function Page({ remote }: { remote: boolean }) {
   const session = useIdentity();
   // The address is state and the view is derived from it on each render, so a back or forward press that lands
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
-  const [address, setAddress] = useState(here);
+  // `moved`: the owner went somewhere inside the app since the page loaded.
+  const [{ address, moved }, setAt] = useState(() => ({ address: here(), moved: false }));
   const authorize = splitQuery(address)[0] === AUTHORIZE_PATH;
   const { full: answer, retry } = useFull(remote, session, authorize);
   const screen = screenOf(remote, session, answer, authorize);
@@ -207,7 +208,7 @@ function Page({ remote }: { remote: boolean }) {
   const tab = systemTab(path);
 
   useEffect(() => {
-    const onPop = () => setAddress(here());
+    const onPop = () => setAt({ address: here(), moved: true });
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
@@ -221,7 +222,7 @@ function Page({ remote }: { remote: boolean }) {
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
-    setAddress(to);
+    setAt({ address: to, moved: true });
   };
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
@@ -272,7 +273,7 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/board" && <Now />}
                   {known && path === "/inbox" && <Inbox />}
                   {known && path === "/shipped" && <Shipped />}
-                  {known && path === "/settings" && <Settings />}
+                  {known && path === "/settings" && <Settings moved={moved} />}
                   {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
                   {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
                   {known && path === "/memory" && <Memory />}

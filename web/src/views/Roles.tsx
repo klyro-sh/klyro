@@ -12,6 +12,7 @@ import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import type { ConfigSource } from "./Admin";
 import { ConfigFieldRow } from "./settings/ConfigSection";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
+import { SectionHeading } from "./settings/SectionHeading";
 import { DraftRow, MacSettingRow, type SettingResult as Result, ShownSettingRow, useDraft } from "./settings/SettingRow";
 
 /**
@@ -77,9 +78,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
   return (
     <section aria-labelledby="roles">
-      <h2 id="roles" className="k-sr-only">
-        Roles
-      </h2>
+      <SectionHeading id="roles">Roles</SectionHeading>
       <p className="muted small">
         Changes apply to sessions started after them; running sessions keep what they started with. Your additions never override Klyro's rules or its guard.
         {view?.passkey === true && " Changing a prompt needs your passkey."}

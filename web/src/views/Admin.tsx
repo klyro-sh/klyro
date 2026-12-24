@@ -9,8 +9,7 @@ import { createPasskey, registerPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
-import type { SectionId } from "./Settings";
-import { ACCESS_GROUPS } from "./settings/areas";
+import { ACCESS_GROUPS, type SectionId } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices, keyKindText } from "./settings/Devices";
@@ -79,7 +78,8 @@ export function AdminSections({
   setRemote,
   reload,
 }: {
-  section: SectionId;
+  /** The one that shows; undefined while none does. */
+  section: SectionId | undefined;
   config: ConfigSource;
   remote: RemoteView | undefined;
   setRemote: (view: RemoteView) => void;

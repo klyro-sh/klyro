@@ -6,16 +6,15 @@ import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
 import { useStaysOnMac } from "./on-mac";
+import { SectionHeading } from "./SectionHeading";
 import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
 
-/** A section of config rows, with a notice of the rows that need a passkey while none is registered. `headingHidden` leaves its heading to a screen reader, where a tab says the same. */
+/** A section of config rows, with a notice of the rows that need a passkey while none is registered. `headingHidden` is for one whose heading repeats its tab. */
 export function ConfigSection({ id, title, headingHidden = false, groups, config }: { id: string; title: string; headingHidden?: boolean; groups: readonly SettingGroup[]; config: ConfigSource }) {
   return (
     <section aria-labelledby={id}>
-      <h2 id={id} className={headingHidden ? "k-sr-only" : undefined}>
-        {title}
-      </h2>
+      {headingHidden ? <SectionHeading id={id}>{title}</SectionHeading> : <h2 id={id}>{title}</h2>}
       <SignedNotice groups={groups} config={config} />
       <ConfigGroups groups={groups} config={config} />
     </section>
