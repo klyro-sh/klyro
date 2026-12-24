@@ -146,7 +146,7 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
         )}
         more={
           <p>
-            No command does either. In a terminal, <code>klyro identity reset</code> removes every device and session.
+            No command revokes a device or signs out everywhere. In a terminal, <code>klyro identity reset</code> removes every device and session.
           </p>
         }
       />

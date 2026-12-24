@@ -135,7 +135,7 @@ describe("the rows of Access", () => {
     expect(buttons(row("Phone", devices))).toEqual(["Revoke"]);
     expect(texts(row("Every browser"))).toEqual(["Signs out every browser at once, this one too."]);
     expect(buttons(row("Every browser"))).toEqual(["Sign out everywhere"]);
-    expect(moreText(row("Every browser"))).toBe("No command does either. In a terminal, klyro identity reset removes every device and session.");
+    expect(moreText(row("Every browser"))).toBe("No command revokes a device or signs out everywhere. In a terminal, klyro identity reset removes every device and session.");
     expectOutside(/^Each browser that signed in with a passkey and a one-time code\./);
 
     const passkey = row("Passkey of Klyro's Mac");

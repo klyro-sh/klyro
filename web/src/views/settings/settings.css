@@ -21,6 +21,8 @@
 .setting-row:not(.setting-row-parts) > .setting-control { grid-column: 2; display: flex; gap: var(--space-4); }
 .setting-control > :first-child { flex: 1; min-width: 0; }
 .setting-unit { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--muted); font-size: var(--text-sm); }
+/* On a narrow phone the field between a number's two buttons still holds a port of five digits. */
+.setting-row:has(.k-number) { grid-template-columns: minmax(0, 1fr) max(9.5rem, min(20rem, 45%)); }
 /* A button takes its own width, up to its share of the row, then its text wraps. */
 .setting-row-action { grid-template-columns: minmax(0, 1fr) fit-content(45%); }
 .setting-row-switch .k-field { justify-items: end; }
