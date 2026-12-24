@@ -124,7 +124,7 @@ function menuIn(rows: readonly string[]): Menu | undefined {
     const coveredByMark = below.some((row) => MARK.test(row));
     const banner = (coveredByMark ? below.slice(0, 1) : below).some((row) => BANNER_KEYS.test(row));
     if (!banner && (coveredByMark || !below.some(isKeyLine))) continue;
-    // Too often "trust" is the safe side: a session may answer an ordinary menu, only the owner this one.
+    // When unsure, call it the trust prompt: a session may answer an ordinary menu, but only the owner answers this one.
     const trust =
       rows.slice(0, block.first).some((row) => row.trim() === TRUST_HEADING) ||
       block.options.some(({ text }) => TRUST_OPTIONS.some((option) => text.startsWith(option)));
