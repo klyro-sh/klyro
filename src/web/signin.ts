@@ -1,9 +1,10 @@
 import type { IncomingMessage } from "node:http";
 import type { z } from "zod";
 import { SignatureError, type Signer } from "../decisions/passkey.js";
-import type { Device, IdentityStore } from "../identity/store.js";
+import type { Device, IdentityStore, SessionClaim } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { apiPath, type Handlers, HttpError, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
+import type { OpenSessions } from "./open-sessions.js";
 import type { signInBody } from "./schemas.js";
 import type { InboxServerDeps } from "./server.js";
 import { NEEDS_CODE } from "./shared-admin.js";
@@ -38,6 +39,8 @@ export interface SignInDeps {
   readonly identity: Pick<IdentityStore, "devices" | "addDevice" | "removeForCredential" | "startSession" | "check" | "endSession">;
   readonly identityCodes: InboxServerDeps["identityCodes"];
   readonly signInConfig: SignInConfig;
+  /** What is open on both pages: a sign-out ends its session's at once. */
+  readonly openSessions: Pick<OpenSessions, "look">;
   readonly signer: Pick<Signer, "registered" | "signInOptions" | "verifySignIn">;
 }
 
@@ -68,6 +71,17 @@ type SessionCheck = { readonly identity: Pick<IdentityStore, "check"> };
 export async function signedIn(req: IncomingMessage, deps: SessionCheck, page: SignInPage): Promise<boolean> {
   const token = bearerToken(req);
   return token !== undefined && (await liveToken(token, req, deps, page));
+}
+
+/** What the request shows to be let in on this page; undefined without a token, or on another host, where no token counts. */
+export function claimOf(req: IncomingMessage, page: SignInPage): SessionClaim | undefined {
+  const token = bearerToken(req);
+  return token === undefined ? undefined : claimWith(token, req, page);
+}
+
+/** The same for a token that came another way: a terminal's first message. */
+export function claimWith(token: string, req: IncomingMessage, page: SignInPage): SessionClaim | undefined {
+  return page.onHost(req) ? { token, origin: page.origin, peer: page.peer(req) } : undefined;
 }
 
 /** Whether `token` is a live session of this page, used from the address it was issued to. Never log the token. */
@@ -151,6 +165,7 @@ export function signInHandlers(deps: SignInDeps, page: SignInPage): Handlers {
     postSignOut: async ({ req }) => {
       const token = bearerToken(req);
       if (token !== undefined) await deps.identity.endSession(token);
+      await deps.openSessions.look();
       return { signedOut: true };
     },
   };

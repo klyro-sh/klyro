@@ -754,7 +754,7 @@ const CONFIG_HELP: SettingsHelp = {
     options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
-      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open stay open until klyro inbox serve restarts. Change it?",
+      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open without a sign-in end within seconds. Change it?",
     },
     takesEffect: "now",
     source: "src/context.ts",
