@@ -23,7 +23,7 @@ import { digestOf, isMergeQuestion, MAX_EVIDENCE, MAX_FACT } from "../src/decisi
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
-import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, reviewStuckPull, reviewStuckText, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
+import { acceptQuestionId, BLOCKED_REPORT_MS, Clerk, type ClerkDeps, MACOS_WAIT_MS, type PullHost, errorReason, failedQuestionPull, failedQuestionText, GATE_REPORT_MS, qualityGateGaps, ESCALATE_MS, mergeQuestionId, REPORT_AFTER_MS, REVIEW_STUCK_MS, SETTLE_MS, WORKER_GRACE_MS } from "../src/pipeline/clerk.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
 import { activityFile, QUIET_MS, recordActivity } from "../src/sessions/activity.js";
@@ -5383,6 +5383,25 @@ describe("clerk", () => {
     expect(w.gh.merges).toEqual([]);
   });
 
+  it("merges nothing while the decisions cannot be read, also with autoMerge on, then merges once they can", async () => {
+    const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true });
+    w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+    const store = w.inbox.store;
+    const list = store.list.bind(store);
+    store.list = async () => {
+      throw new Error("EACCES");
+    };
+    await w.clerk().run();
+    w.clock.advance(SETTLE_MS);
+    const report = await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    expect(report.notes).toContain("o/r#10: its merge questions could not be read (EACCES); stale ones are withdrawn next run");
+    expect(report.notes).toContain("o/r#2: EACCES");
+    store.list = list;
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+  });
+
   it("reports an approved PR GitHub blocks while a check stays pending", async () => {
     const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" });
     w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "EXPECTED", mergeStateStatus: "BLOCKED" });
@@ -5462,8 +5481,19 @@ describe("clerk", () => {
       if (activity !== undefined) w.sessions.push(worker(activity));
       const stuck = async () => (await w.log()).filter((e) => e.type === "review-stuck");
       const saved = () => new ClerkStateStore(join(w.dir, "clerk.json")).read();
-      return { ...w, pull, stuck, saved };
+      /** The review-stuck entries by their key in clerk.json. */
+      const raised = async () => Object.entries((await saved()).escalated).filter(([, e]) => e.state === "review-stuck");
+      return { ...w, pull, stuck, saved, raised };
     };
+    const KEY = `manager:review-stuck:o/r#10:${HEAD}`;
+    const REMINDER = "Reminder, this still stands: ";
+    /** The track's manager; `activity` undefined: a session with no activity record. */
+    const manager = (activity: string | undefined = "idle", state: SessionView["state"] = "running"): SessionView => ({
+      record: { name: "m-1", role: "manager", ref: TRACK, cwd: "/m", startedAt: new Date(0).toISOString() },
+      state,
+      ...(activity !== undefined ? { activity: { state: activity, since: 0 } as NonNullable<SessionView["activity"]> } : {}),
+    });
+    const CHANGES = { reviews: [{ state: "CHANGES_REQUESTED", oid: HEAD }], reviewDecision: "CHANGES_REQUESTED" };
     const approve = (pull: { reviews: unknown; reviewDecision: string | null }, head: string) => {
       pull.reviews = [{ state: "APPROVED", oid: head }];
       pull.reviewDecision = "APPROVED";
@@ -5530,11 +5560,9 @@ describe("clerk", () => {
       expect(one).toHaveLength(1);
       expect(one[0]?.detail).toContain("o/r#10 is green on aaaaaaa and approved on that head, but GitHub has not counted it as approved for 20 minutes (review required)");
       expect(one[0]?.detail).not.toContain("no approval");
-      required.clock.advance(ESCALATE_MS);
-      await required.clerk().run();
-      const raised = Object.values((await required.saved()).escalated).map((e) => e.text);
-      expect(raised).toEqual(["o/r#10: o/r#2 waits in review, approved on aaaaaaa but not by GitHub (review required)"]);
-      expect(reviewStuckPull(raised[0] ?? "")).toEqual(parseChangeRef("o/r#10"));
+      expect((await required.raised()).map(([, e]) => e.text)).toEqual([
+        "o/r#10: o/r#2 waits in review, approved on aaaaaaa but not by GitHub (review required); no manager is listening on o/r#1",
+      ]);
 
       const changes = await setup("idle", { reviews: [{ state: "APPROVED", oid: HEAD }], reviewDecision: "CHANGES_REQUESTED" });
       await runs(changes, 3, REVIEW_STUCK_MS);
@@ -5604,70 +5632,170 @@ describe("clerk", () => {
       expect(await w.stuck()).toHaveLength(1);
     });
 
-    it("raises it to the owner ESCALATE_MS after the event while it stands, and drops it once the head is approved", async () => {
-      const w = await setup();
+    it("reminds a listening manager once, then names the PR on the Health page, until the head is approved", async () => {
+      const w = await setup("idle", CHANGES);
+      w.sessions.push(manager());
       await w.clerk().run();
-      w.clock.advance(REVIEW_STUCK_MS);
-      await w.clerk().run();
-      const sentAt = w.clock.now();
-      const since = sentAt - REVIEW_STUCK_MS;
-      expect(await w.stuck()).toHaveLength(1);
-      w.clock.advance(ESCALATE_MS - 1);
-      await w.clerk().run();
-      expect((await w.saved()).escalated).toEqual({});
-
-      w.clock.advance(1);
-      await w.clerk().run();
-      expect(Object.values((await w.saved()).escalated)).toEqual([
-        {
-          track: TRACK,
-          ticket: "o/r#2",
-          session: "clerk",
-          state: "review-stuck",
-          since,
-          at: sentAt,
-          text: "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)",
-        },
+      const since = w.clock.now();
+      const step = async (ms: number) => {
+        w.clock.advance(ms);
+        await w.clerk().run();
+        return [(await w.stuck()).length, (await w.raised()).length];
+      };
+      expect(await step(REVIEW_STUCK_MS - 1)).toEqual([0, 0]);
+      expect(await step(1)).toEqual([1, 0]);
+      expect(await step(ESCALATE_MS - 1)).toEqual([1, 0]);
+      expect(await step(1)).toEqual([2, 0]);
+      const detail = (minutes: number) => DETAIL.replace("20 minutes (review required)", `${minutes} minutes (changes requested)`);
+      expect((await w.stuck()).map((e) => [e.detail, e.ticket, e.pr])).toEqual([
+        [detail(20), "o/r#2", "o/r#10"],
+        [`${REMINDER}${detail(40)}`, "o/r#2", "o/r#10"],
       ]);
-      expect(reviewStuckPull(reviewStuckText("o/r#10", "o/r#2", "aaaaaaa", "review required"))).toEqual(parseChangeRef("o/r#10"));
-      expect(reviewStuckPull("o/r#10: the merge question for o/r#2 could not be posted to the inbox (x)")).toBeUndefined();
+      expect(await step(ESCALATE_MS - 1)).toEqual([2, 0]);
+      expect(await step(1)).toEqual([2, 1]);
+      expect(await w.raised()).toEqual([
+        [
+          KEY,
+          {
+            track: TRACK,
+            ticket: "o/r#2",
+            session: "clerk",
+            state: "review-stuck",
+            since,
+            at: w.clock.now(),
+            text: "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (changes requested); the manager has not cleared it in 40 min, though Klyro reminded it",
+          },
+        ],
+      ]);
+      expect(await step(3 * ESCALATE_MS)).toEqual([2, 1]);
+      expect(Object.keys((await w.saved()).sent).filter((k) => k.startsWith("review-stuck:"))).toEqual([`review-stuck:o/r#10:${HEAD}`, `review-stuck:o/r#10:${HEAD}:reminded`]);
 
       approve(w.pull, HEAD);
-      await w.clerk().run();
-      expect((await w.saved()).escalated).toEqual({});
-      expect(await w.stuck()).toHaveLength(1);
+      expect(await step(0)).toEqual([2, 0]);
     });
 
-    it("raises nothing to the owner once the worker is working again", async () => {
+    it("drops it from the Health page once the worker works again", async () => {
       const w = await setup();
       await runs(w, 2, REVIEW_STUCK_MS);
-      expect(await w.stuck()).toHaveLength(1);
+      expect(await w.raised()).toHaveLength(1);
       w.sessions[0] = worker("working");
-      w.clock.advance(ESCALATE_MS);
       await w.clerk().run();
-      expect(Object.values((await w.saved()).escalated).filter((e) => e.state === "review-stuck")).toEqual([]);
+      expect(await w.raised()).toEqual([]);
+      expect(await w.stuck()).toHaveLength(1);
     });
 
-    it("starts the wait over after an owner's hold, and raises it to the owner only once the new wait is due", async () => {
+    it.each<[string, SessionView | undefined]>([
+      ["no manager session", undefined],
+      ["a stalled manager", manager("stalled")],
+      ["a manager that is gone", manager(undefined, "gone")],
+    ])("names it on the Health page in the run that sends the event with %s, and sends no reminder", async (_, session) => {
       const w = await setup();
+      if (session !== undefined) w.sessions.push(session);
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect((await w.stuck()).map((e) => e.detail)).toEqual([DETAIL]);
+      expect((await w.raised()).map(([key, e]) => [key, e.text])).toEqual([
+        [KEY, "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required); no manager is listening on o/r#1"],
+      ]);
+      await runs(w, 3, ESCALATE_MS);
+      expect(await w.stuck()).toHaveLength(1);
+      expect(await w.raised()).toHaveLength(1);
+    });
+
+    it("counts a manager with no activity record as listening", async () => {
+      const w = await setup();
+      w.sessions.push(manager(undefined));
       await runs(w, 2, REVIEW_STUCK_MS);
       expect(await w.stuck()).toHaveLength(1);
+      expect(await w.raised()).toEqual([]);
+    });
+
+    it("names it on the next run when the manager stops before the reminder", async () => {
+      const w = await setup();
+      w.sessions.push(manager());
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect(await w.raised()).toEqual([]);
+      w.sessions.pop();
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await w.raised()).toHaveLength(1);
+      expect(await w.stuck()).toHaveLength(1);
+    });
+
+    it.each([
+      ["at once when it is due", 2 * ESCALATE_MS, 0],
+      ["once it is due", ESCALATE_MS / 2, ESCALATE_MS / 2],
+    ])("takes it off the Health page when a manager starts, reminds it %s, and names it again ESCALATE_MS later", async (_, startsAfter, waits) => {
+      const w = await setup();
+      await runs(w, 2, REVIEW_STUCK_MS);
+      expect(await w.raised()).toHaveLength(1);
+      w.clock.advance(startsAfter);
+      w.sessions.push(manager());
+      await w.clerk().run();
+      expect(await w.raised()).toEqual([]);
+      if (waits > 0) {
+        w.clock.advance(waits - 1);
+        await w.clerk().run();
+        expect(await w.stuck()).toHaveLength(1);
+        w.clock.advance(1);
+        await w.clerk().run();
+      }
+      expect((await w.stuck()).map((e) => e.detail?.startsWith(REMINDER))).toEqual([false, true]);
+      w.clock.advance(ESCALATE_MS - 1);
+      await w.clerk().run();
+      expect(await w.raised()).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await w.raised()).toHaveLength(1);
+      expect(await w.stuck()).toHaveLength(2);
+    });
+
+    it("starts the wait over after a hold that follows the reminder, and sends nothing a second time", async () => {
+      const w = await setup();
+      w.sessions.push(manager());
+      await runs(w, 3, REVIEW_STUCK_MS);
+      expect(await w.stuck()).toHaveLength(2);
       w.gh.issue("o/r#2").labels = ["klyro:held"];
       w.clock.advance(2 * ESCALATE_MS);
       await w.clerk().run();
       expect((await w.saved()).gateMissingSince["o/r#10#review"]).toBeUndefined();
+      expect(await w.raised()).toEqual([]);
 
       w.gh.issue("o/r#2").labels = ["klyro:review"];
       await w.clerk().run();
-      const back = w.clock.now();
-      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toEqual({ head: HEAD, since: back });
+      expect((await w.saved()).gateMissingSince["o/r#10#review"]).toEqual({ head: HEAD, since: w.clock.now() });
       w.clock.advance(REVIEW_STUCK_MS + ESCALATE_MS - 1);
       await w.clerk().run();
-      expect((await w.saved()).escalated).toEqual({});
+      expect(await w.raised()).toEqual([]);
       w.clock.advance(1);
       await w.clerk().run();
-      expect(Object.values((await w.saved()).escalated).map((e) => e.state)).toEqual(["review-stuck"]);
+      expect((await w.raised()).map(([key]) => key)).toEqual([KEY]);
+      expect(await w.stuck()).toHaveLength(2);
+    });
+
+    it("waits out a hold again before it names the PR with no manager", async () => {
+      const w = await setup();
+      await runs(w, 2, REVIEW_STUCK_MS);
+      w.gh.issue("o/r#2").labels = ["klyro:held"];
+      await w.clerk().run();
+      w.gh.issue("o/r#2").labels = ["klyro:review"];
+      await w.clerk().run();
+      w.clock.advance(REVIEW_STUCK_MS - 1);
+      await w.clerk().run();
+      expect(await w.raised()).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await w.raised()).toHaveLength(1);
       expect(await w.stuck()).toHaveLength(1);
+    });
+
+    it("removes the owner's entry an older clerk left", async () => {
+      const w = await setup("working");
+      const state = emptyState();
+      state.escalated[`review-stuck:o/r#10:${HEAD}`] = { track: TRACK, ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: 0, text: "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)" };
+      await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.clock.now());
+      expect(await w.raised()).toHaveLength(1);
+      await w.clerk().run();
+      expect(await w.raised()).toEqual([]);
     });
 
     it("leaves no review wait behind once the PR merges", async () => {
@@ -7751,11 +7879,13 @@ describe("the budget guard", () => {
     });
 
     it("keeps an open PR on record when a step after the read fails", async () => {
-      const w = await world({ "o/r#2": ["klyro:review"] }, { readyFloor: "0" }, { inbox: true });
-      w.gh.addPull("o/r#10", { closes: ["o/r#2"], checks: "PENDING" });
+      const w = await world({ "o/r#2": ["klyro:review"] }, { autoMerge: "true", readyFloor: "0" }, { inbox: true });
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
       await w.clerk().run();
       expect((await w.state.read()).tickets["o/r#2"]?.pull?.pr).toBe("o/r#10");
+      w.clock.advance(SETTLE_MS);
       lowBudget(w);
+      // The settled PR's merge reads its questions again, and that ends the ticket's run.
       vi.spyOn(w.inbox.store, "list").mockRejectedValue(new Error("decisions locked"));
       const report = await w.clerk().run();
       expect(report.notes).toContain("o/r#2: decisions locked");

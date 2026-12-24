@@ -1,8 +1,8 @@
 import type { Decision } from "../decisions/model.js";
-import { shown } from "../github/review-panel.js";
 import { isClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import type { Escalation } from "../pipeline/state.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { shown } from "../shown.js";
 import { safeText } from "../text.js";
 import type { NamedTrack } from "../tracks/names.js";
 import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from "./shared.js";
@@ -68,12 +68,6 @@ export class NeedNames {
   failedQuestion(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
     const { subject, ticket, fields } = this.raised(e, pull);
     return { id: `merge-question:${subject}`, label: "Merge", title: `Klyro could not ask you to merge ${ticket}`, ...fields };
-  }
-
-  /** A PR that waits in review with no approval. */
-  stuckReview(e: Escalation, pull: ChangeRef | undefined): NeedAbout {
-    const { subject, ticket, fields } = this.raised(e, pull);
-    return { id: `review:${subject}`, label: "Stuck review", title: `Get the review of ${ticket} going again?`, ...fields, ...sinceField(e.since) };
   }
 
   /** A stuck or stalled session. `track` is the one the clerk recorded, for a worker whose own record names none. */

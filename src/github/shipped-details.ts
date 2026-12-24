@@ -16,7 +16,7 @@ import { cut, safeText } from "../text.js";
 import { RateLimitedError, type ReadCache } from "../tracker/tracker.js";
 import type { GitHubClient } from "./codehost.js";
 import { githubParts } from "./refs.js";
-import { shown } from "./review-panel.js";
+import { shown } from "../shown.js";
 
 /** What GitHub gave about one merged pull request, its texts display-ready; a part that could not be read is left out. */
 export interface ShippedGitHub {

@@ -40,6 +40,7 @@ import { readRestoreFile } from "./sessions/restore.js";
 import { safeText } from "./text.js";
 import { eventBus } from "./context.js";
 import { DECIDED_WITHOUT_ASKING } from "./gates.js";
+import { CLERK_SESSION } from "./pipeline/clerk.js";
 import { ClerkStateStore, escalationsOf, healthStalls } from "./pipeline/state.js";
 import { stallLine } from "./pipeline/watchdog.js";
 import { readResumedAt, readTriageRuns, TRIAGE_SESSION, triagePause } from "./triage-cost.js";
@@ -774,13 +775,14 @@ async function checkGates(deps: DoctorDeps, config: KlyroConfig | undefined): Pr
   return { status: "ok", detail: `looser than the default: ${[...looser, ...uses, ...records].join("; ")}` };
 }
 
-/** The most stalled sessions the `stalls` check names. */
+/** The most entries the `stalls` check names. */
 const STALL_ITEMS = 5;
 
 /**
  * Sessions the clerk's stall watchdog found stalled with nothing it could name,
  * past its threshold (SPEC "Stall watchdog"): one `stallLine` each, with no
  * screen text. Then the stuck workers their manager has not cleared, and managers that did not brief a short track.
+ * The clerk's own entries, PRs stuck in review, come before them all, so no number of stalled sessions hides one.
  */
 async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   const state = await new ClerkStateStore(join(deps.paths.stateDir, "clerk.json")).read();
@@ -789,11 +791,12 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   // What is a manager's to clear; a session the watchdog names as well counts once.
   const named = new Set(stalled.map((e) => e.session));
   const left = escalationsOf(state).filter((e) => e.forManager && !named.has(e.session));
-  const lines = [...stalled.map((e) => stallLine(e, now)), ...left.map((e) => safeText(e.text))];
+  const texts = (own: boolean) => left.filter((e) => (e.session === CLERK_SESSION) === own).map((e) => safeText(e.text));
+  const lines = [...texts(true), ...stalled.map((e) => stallLine(e, now)), ...texts(false)];
   if (lines.length === 0) return { status: "ok", detail: "no stalled sessions" };
   const items = lines.slice(0, STALL_ITEMS);
   const more = lines.length > STALL_ITEMS ? `; and ${lines.length - STALL_ITEMS} more` : "";
-  return { status: "warn", detail: `${lines.length} stalled session(s): ${items.join("; ")}${more}` };
+  return { status: "warn", detail: `${lines.length} stalled: ${items.join("; ")}${more}` };
 }
 
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */

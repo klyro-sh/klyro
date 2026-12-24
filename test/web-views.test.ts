@@ -8,14 +8,13 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { failedQuestionText } from "../src/pipeline/clerk.js";
 import { findingStuckText } from "../src/pipeline/held-findings.js";
-import type { ClerkState, MergeHolds, StallEntry } from "../src/pipeline/state.js";
+import { type ClerkState, escalationsOf, managerKey, type MergeHolds, type StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
 import { liveWorkers, workerSlots } from "../src/sessions/slots.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
-import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { trackKey, type TrackView } from "../src/tracks/service.js";
@@ -23,7 +22,7 @@ import { trackToJson } from "../src/github/ref-json.js";
 import type { ReadCache } from "../src/tracker/tracker.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema, waitingSchema } from "../src/web/schemas.js";
-import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated, withDecisionSettings } from "../src/web/views.js";
+import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated, withDecisionSettings } from "../src/web/views.js";
 import { movedPage } from "../src/web/pages.js";
 import { activityText, changeCommand, shellQuote, type NeedItem, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
@@ -74,7 +73,6 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
 async function world(
   options: {
     titles?: Readonly<Record<string, string>>;
-    reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
     config?: Record<string, unknown>;
     /** In place of the cache `titles` makes. */
     cache?: Pick<ReadCache, "peek">;
@@ -142,7 +140,7 @@ async function world(
       return [
         { name: "config", status: "ok", detail: "valid" },
         { name: "jobs", status: "warn", detail: "clerk not scheduled; run `klyro install`" },
-        ...(stallCheck ? [{ name: "stalls", status: "warn" as const, detail: "1 stalled session(s): screen text" }] : []),
+        ...(stallCheck ? [{ name: "stalls", status: "warn" as const, detail: "1 stalled: screen text" }] : []),
         ...extraChecks,
       ];
     },
@@ -159,7 +157,6 @@ async function world(
     mergeHolds: async () => holds(),
     openPulls: async () => pulls(),
     ciRuns: async () => runs(),
-    ...(options.reviewDetail !== undefined ? { reviewDetail: options.reviewDetail } : {}),
   });
   return {
     setSettled: (value: boolean) => (settled = () => value),
@@ -568,41 +565,6 @@ describe("Now view", () => {
     expect(raised).toHaveLength(1);
     expect(raised[0]?.text).toBe(`${text} (raised 25 min ago).`);
     expect(raised[0]?.text).not.toContain("asks again");
-  });
-
-  it("shows the clerk's review-stuck escalation with what to do, linked to the PR", async () => {
-    const w = await world();
-    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
-    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
-    const now = await w.views.now();
-    const raised = now.needsYou.filter((n) => n.link === "https://github.com/o/r/pull/10");
-    expect(raised).toEqual([
-      {
-        kind: "ticket",
-        text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (no GitHub reader). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
-        id: "review:o/r#10",
-        label: "Stuck review",
-        title: "Get the review of Ticket 2 going again?",
-        track: "o/r#1",
-        ticket: "o/r#2",
-        since: new Date(0).toISOString(),
-        link: "https://github.com/o/r/pull/10",
-        parts: {
-          before: "Ticket 2 (r#2): PR ",
-          ref: "r#10",
-          after: ", raised 25 min ago.",
-          reason: ["The PR's review could not be read (no GitHub reader).", "Open the PR to accept a finding, or tell the track's manager what the worker should do."],
-        },
-        related: [
-          { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
-          { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
-          { kind: "worker-session", label: "Worker session", missing: "no worker running" },
-          { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
-        ],
-      },
-    ]);
-    expect(raised[0]?.text).toBe(joined(raised[0]!.parts!));
-    expect(() => nowSchema.parse(now)).not.toThrow();
   });
 
   it("warns at once when the manager itself waits on a prompt or went quiet", async () => {
@@ -1460,8 +1422,8 @@ describe("Needs you and Shipped: related links", () => {
     w.setSessions([session(name, "manager", "o/r#1", "running"), session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust")]);
     const stall: StallEntry = { cause: "unclassified", ownerOnly: false, track: "o/r#1", session: name, role: "manager", since, fixes: 0, health: { at: since } };
     w.setStalls(() => [stall]);
-    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
-    w.setEscalations([{ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now(), text }]);
+    const text = failedQuestionText("o/r#10", "o/r#2", "x");
+    w.setEscalations([{ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now(), text }]);
     w.setOpenPulls([["o/r#5", "javascript:alert(1)"]]);
     const needs = (await w.views.now()).needsYou;
     expect(needs.find((n) => n.text.startsWith(text))?.related).toEqual([
@@ -1512,230 +1474,17 @@ describe("Needs you and Shipped: related links", () => {
   });
 });
 
-describe("Now view: a review-stuck PR", () => {
-  const STUCK = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (changes requested)";
-  const HEAD = "b".repeat(40);
-  const PR216: ReviewFinding = { id: "1ui30uea9qbz1", severity: "low", title: "Repeated githubParts calls in one expression", file: "src/commands/checks.ts", line: 138, contested: true };
-  const BEE = { login: "klyro-worker-bee", bot: true, commit: "a".repeat(40) };
-
-  /** A detail with the given fields; a field given as undefined is left out. */
-  function detail(extra: { [K in keyof ReviewDetail]?: ReviewDetail[K] | undefined } = {}): ReviewDetail {
-    const merged: Record<string, unknown> = { title: "Fix the cache", headSha: HEAD, reviewDecision: "CHANGES_REQUESTED", requester: BEE, findings: [PR216], panelFound: true, rounds: 6, openThreads: 1, ...extra };
-    for (const key of Object.keys(merged)) if (merged[key] === undefined) delete merged[key];
-    return merged as unknown as ReviewDetail;
-  }
-
-  async function stuckWorld(read: (pr: ChangeRef) => Promise<ReviewDetail>) {
-    let calls = 0;
-    const w = await world({
-      reviewDetail: (pr) => {
-        calls += 1;
-        return read(pr);
-      },
-    });
-    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text: STUCK }]);
-    const item = async (options: { refresh?: boolean } = {}) => (await w.views.now(options)).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
-    return { w, item, calls: () => calls };
-  }
-
-  it("names the titles, the requester, the open finding and the rounds, with the worker's buttons", async () => {
-    const { w, item } = await stuckWorld(async () => detail());
+describe("Now view: a failed merge question", () => {
+  it("names the ticket by its title, escaped and cut, with the worker's buttons", async () => {
+    const w = await world();
     w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
-    const now = await w.views.now();
-    const found = now.needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
-    expect(found?.text).toBe(
-      'Ticket 2 (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). Open finding 1ui30uea9qbz1 (low, contested and upheld): Repeated githubParts calls in one expression, src/commands/checks.ts:138. 6 review rounds. Open the PR to accept a finding, or the worker\'s terminal to tell it what to change.',
-    );
-    expect(found?.parts).toEqual({
-      before: "Ticket 2 (r#2): PR ",
-      ref: "r#10",
-      after: ' "Fix the cache", raised 25 min ago.',
-      reason: [
-        "AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).",
-        "Open finding 1ui30uea9qbz1 (low, contested and upheld): Repeated githubParts calls in one expression, src/commands/checks.ts:138.",
-        "6 review rounds.",
-        "Open the PR to accept a finding, or the worker's terminal to tell it what to change.",
-      ],
-    });
-    expect(found?.text).toBe(joined(found!.parts!));
-    expect(() => nowSchema.parse(now)).not.toThrow();
+    w.setNext(() => trackView([ticket(2, "review", { title: `<b>bold</b>\u001b[2J\u202e${"x".repeat(5000)}` })]));
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "merge-question-failed", since: 0, at: w.clock.now(), text: failedQuestionText("o/r#10", "o/r#2", "x"), reason: "x" }]);
+    const found = (await w.views.now()).needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
+    expect(found?.text).toContain("<b>bold</b>\\u001b[2J\\u202exxx");
+    expect(found?.text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
+    expect(found?.text.length).toBeLessThan(600);
     expect(found?.actions?.map((a) => a.id)).toEqual(["open-terminal", "peek"]);
-    expect(found?.link).toBe("https://github.com/o/r/pull/10");
-  });
-
-  it.each([
-    [{ requester: undefined, reviewDecision: null, findings: undefined, panelFound: false, openThreads: 3 }, "No review requests changes; GitHub's review decision is none. 3 open review threads, see the PR."],
-    [{ requester: { login: "alice", bot: false, commit: HEAD }, findings: undefined, panelFound: false }, "alice requests changes since bbbbbbb."],
-    [{ findings: undefined, panelFound: false }, "klyro-worker-bee (bot) requests changes since"],
-    [{ requester: { ...BEE, commit: null } }, "requests changes on an older head."],
-    [{ findings: [] }, "The last review panel lists no open finding."],
-    [{ rounds: 1 }, "1 review round."],
-  ])("says %j as %s", async (extra, text) => {
-    const { item } = await stuckWorld(async () => detail(extra));
-    expect((await item())?.text).toContain(text);
-  });
-
-  it("names five open findings and counts the rest", async () => {
-    const findings = Array.from({ length: 7 }, (_, i): ReviewFinding => ({ ...PR216, id: `f${i}`, contested: false }));
-    const { item } = await stuckWorld(async () => detail({ findings }));
-    const text = (await item())?.text ?? "";
-    expect(text.match(/Open finding /g)).toHaveLength(5);
-    expect(text).toContain("Open finding f4 (low): ");
-    expect(text).not.toContain("Open finding f5");
-    expect(text).toContain("And 2 more open findings.");
-  });
-
-  it("says when the review could not be read", async () => {
-    const { w } = await stuckWorld(async () => {
-      throw new Error("GraphQL limit");
-    });
-    const now = await w.views.now();
-    const found = now.needsYou.find((n) => n.link === "https://github.com/o/r/pull/10");
-    expect(found?.text).toBe(
-      "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (GraphQL limit). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
-    );
-    expect(found?.parts).toEqual({
-      before: "Ticket 2 (r#2): PR ",
-      ref: "r#10",
-      after: ", raised 25 min ago.",
-      reason: ["The PR's review could not be read (GraphQL limit).", "Open the PR to accept a finding, or tell the track's manager what the worker should do."],
-    });
-    expect(found?.text).toBe(joined(found!.parts!));
-    expect(() => nowSchema.parse(now)).not.toThrow();
-    expect(found).not.toHaveProperty("actions");
-  });
-
-  it("escapes a control or bidi character in the read's error", async () => {
-    const { item } = await stuckWorld(async () => {
-      throw new Error("bad \u001b[2J \u202e text");
-    });
-    const text = (await item())?.text ?? "";
-    expect(text).toContain("could not be read (bad \\u001b[2J \\u202e text)");
-    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
-  });
-
-  it("escapes a control or bidi character in a read error that is not an Error", async () => {
-    const { item } = await stuckWorld(async () => {
-      throw `ring\u0007 \u2066isolate\u2069 done`;
-    });
-    const text = (await item())?.text ?? "";
-    expect(text).toContain("could not be read (ring\\u0007 \\u2066isolate\\u2069 done)");
-    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
-  });
-
-  it("reads the stuck PRs' reviews at once, and keeps the escalations' order", async () => {
-    const started: string[] = [];
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const w = await world({
-      reviewDetail: async (pr) => {
-        started.push(formatChangeRef(pr));
-        if (started.length === 2) release();
-        await held;
-        return detail({ title: `PR ${formatChangeRef(pr)}` });
-      },
-    });
-    const at = w.clock.now() - 25 * 60_000;
-    w.setEscalations([
-      { track: "o/r#1", ticket: "o/r#2", session: "clerk", state: "review-stuck", since: 0, at, text: STUCK },
-      { track: "o/r#1", ticket: "o/r#3", session: "clerk", state: "review-stuck", since: 0, at, text: "o/r#11: o/r#3 waits in review with no approval on aaaaaaa (changes requested)" },
-    ]);
-    // Read one after another, the first read would wait forever for the second to start.
-    const needs = (await w.views.now()).needsYou.filter((n) => n.link?.startsWith("https://github.com/o/r/pull/") === true);
-    expect(started).toEqual(["o/r#10", "o/r#11"]);
-    expect(needs.map((n) => n.link)).toEqual(["https://github.com/o/r/pull/10", "https://github.com/o/r/pull/11"]);
-  });
-
-  it("escapes and caps every text from GitHub", async () => {
-    const hostile = `<b>bold</b>\u001b[2J\u202e${"x".repeat(5000)}`;
-    const { w, item } = await stuckWorld(async () =>
-      detail({ title: hostile, requester: { login: "a b", bot: false, commit: HEAD }, findings: [{ ...PR216, title: hostile, file: hostile, severity: "CRITICAL!" }] }),
-    );
-    w.setNext(() => trackView([ticket(2, "review", { title: hostile })]));
-    const text = (await item())?.text ?? "";
-    expect(text).toContain("(unrated");
-    expect(text).toContain("a reviewer requests changes");
-    expect(text).not.toMatch(/[\u0000-\u001f\u202a-\u202e\u2066-\u2069]/);
-    expect(text.length).toBeLessThan(1500);
-    const { item: botItem } = await stuckWorld(async () => detail({ requester: { login: "x y", bot: true, commit: HEAD }, panelFound: false, findings: undefined }));
-    expect((await botItem())?.text).toContain("a reviewer (bot) requests changes since");
-  });
-
-  it("reads a PR once per TRACK_TTL_MS, again on refresh, and again after a failure", async () => {
-    const ok = await stuckWorld(async () => detail());
-    await ok.item();
-    ok.w.clock.advance(TRACK_TTL_MS - 1);
-    await ok.item();
-    expect(ok.calls()).toBe(1);
-    await ok.item({ refresh: true });
-    expect(ok.calls()).toBe(2);
-    await Promise.all([ok.w.views.now({ refresh: true }), ok.w.views.now()]);
-    expect(ok.calls()).toBe(3);
-
-    let fail = true;
-    const flaky = await stuckWorld(async () => {
-      if (fail) throw new Error("down");
-      return detail();
-    });
-    expect((await flaky.item())?.text).toContain("could not be read (down)");
-    fail = false;
-    expect((await flaky.item())?.text).toContain("AI review (klyro-worker-bee)");
-    expect(flaky.calls()).toBe(2);
-
-    const shared = await stuckWorld(async () => detail());
-    await Promise.all([shared.w.views.now(), shared.w.views.now()]);
-    expect(shared.calls()).toBe(1);
-  });
-
-  it("shares a read in flight, keeps a success, drops a failure, and drops a read past its TTL", async () => {
-    const clock = new FakeClock();
-    const cache = new ReviewCache(clock);
-    const pr = parseChangeRef("o/r#10");
-    let calls = 0;
-    let release: () => void = () => {};
-    const held = new Promise<void>((resolve) => (release = resolve));
-    const read = async () => {
-      calls += 1;
-      await held;
-      return detail();
-    };
-    // Both ask while the first read is still held open.
-    const first = cache.get(pr, read);
-    const second = cache.get(pr, read);
-    expect(calls).toBe(1);
-    release();
-    expect(await second).toBe(await first);
-    expect(await cache.get(pr, read)).toBe(await first);
-    expect(calls).toBe(1);
-    await cache.get(pr, read, true);
-    expect(calls).toBe(2);
-
-    const failing = parseChangeRef("o/r#12");
-    await expect(cache.get(failing, async () => Promise.reject(new Error("down")))).rejects.toThrow("down");
-    expect(cache.size).toBe(1);
-
-    clock.advance(TRACK_TTL_MS);
-    await cache.get(parseChangeRef("o/r#11"), read);
-    expect(cache.size).toBe(1);
-    await cache.get(pr, read);
-    expect(calls).toBe(4);
-  });
-
-  it.each([
-    ["has no ticket", {}],
-    ["names a ticket that does not parse", { ticket: "nonsense" }],
-  ])("keeps today's text when the escalation %s", async (_case, ticket) => {
-    const { w, calls } = await stuckWorld(async () => detail());
-    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (x)";
-    w.setSessions([session("klyro-worker-o-r-2", "worker", "o/r#2", "running")]);
-    w.setEscalations([{ track: "o/r#1", ...ticket, session: "clerk", state: "review-stuck", since: 0, at: w.clock.now() - 25 * 60_000, text }]);
-    const found = (await w.views.now()).needsYou.find((n) => n.text.startsWith(text));
-    expect(found).toEqual(
-      expect.objectContaining({ kind: "ticket", text: `${text} (raised 25 min ago). Read the PR's review, then tell the track's manager what the worker should do.`, link: "https://github.com/o/r/pull/10" }),
-    );
-    expect(found).not.toHaveProperty("actions");
-    expect(found).not.toHaveProperty("parts");
-    expect(calls()).toBe(0);
   });
 
   it("shows a failed merge question's reason from its own field, not from the stored text", async () => {
@@ -2215,22 +1964,20 @@ describe("Needs you: what each item is called", () => {
   describe("what the clerk raised about a PR", () => {
     const finding = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ track: "o/r#1", ticket: "O/R#2", session: "clerk", state: "finding-action-failed", since: 60_000, at: 90_000, text: findingStuckText("O/r#10", "finding-abc", "abc"), ...extra });
     const failed = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ ...finding(), state: "merge-question-failed", text: failedQuestionText("O/r#10", "o/r#2", "/Users/x: EACCES"), reason: "/Users/x: EACCES", ...extra });
-    const stuck = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ ...finding(), state: "review-stuck", text: "O/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)", ...extra });
     const refs = { track: "o/r#1", ticket: "O/R#2" };
 
-    it("names a finding, a failed merge question and a stuck review by the PR and the ticket's title", async () => {
+    it("names a finding and a failed merge question by the PR and the ticket's title", async () => {
       const w = await world();
-      w.setEscalations([finding(), failed(), stuck()]);
+      w.setEscalations([finding(), failed()]);
       const got = [
         { id: "finding:o/r#10", label: "Finding", title: "Klyro could not accept a finding on Ticket 2", ...refs, since: iso(60_000) },
         { id: "merge-question:o/r#10", label: "Merge", title: "Klyro could not ask you to merge Ticket 2", ...refs },
-        { id: "review:o/r#10", label: "Stuck review", title: "Get the review of Ticket 2 going again?", ...refs, since: iso(60_000) },
       ];
       const raised = async () => (await abouts(w)).filter((n) => n.id?.endsWith("#10"));
       expect(await raised()).toEqual(got);
       // Written again by a later run: the same start, or none.
       w.clock.advance(60_000);
-      w.setEscalations([finding({ at: 150_000 }), failed({ since: 150_000, at: 150_000 }), stuck({ at: 150_000 })]);
+      w.setEscalations([finding({ at: 150_000 }), failed({ since: 150_000, at: 150_000 })]);
       expect(await raised()).toEqual(got);
     });
 
@@ -2241,20 +1988,20 @@ describe("Needs you: what each item is called", () => {
         finding({ ticket: "o/r#77" }),
         finding({ ticket: undefined, text: "no pr" }),
         failed({ ticket: "nonsense", text: "no pr" }),
-        stuck({ ticket: undefined, track: "x/Y#3", text: "no pr" }),
+        finding({ ticket: undefined, track: "x/Y#3", text: "no pr" }),
       ]);
-      const got = (await abouts(w)).filter((n) => /^(finding|merge-question|review):/.test(n.id ?? ""));
+      const got = (await abouts(w)).filter((n) => /^(finding|merge-question):/.test(n.id ?? ""));
       expect(got).toEqual([
         { id: "finding:o/r#10", label: "Finding", title: "Klyro could not accept a finding on o/r#77", track: "o/r#1", ticket: "o/r#77", since: iso(60_000) },
         { id: "finding:o/r#1", label: "Finding", title: "Klyro could not accept a finding on a ticket on Portal", track: "o/r#1", since: iso(60_000) },
         { id: "merge-question:o/r#1", label: "Merge", title: "Klyro could not ask you to merge a ticket on Portal", track: "o/r#1" },
-        { id: "review:x/y#3", label: "Stuck review", title: "Get the review of a ticket on x/Y#3 going again?", since: iso(60_000) },
+        { id: "finding:x/y#3", label: "Finding", title: "Klyro could not accept a finding on a ticket on x/Y#3", since: iso(60_000) },
       ]);
     });
 
     it("gives two items about one PR different ids, the same in a later answer", async () => {
       const w = await world();
-      w.setEscalations([finding(), finding({ text: findingStuckText("o/r#10", "finding-def", "def") }), finding({ text: findingStuckText("o/r#10", "finding-ghi", "ghi") }), stuck()]);
+      w.setEscalations([finding(), finding({ text: findingStuckText("o/r#10", "finding-def", "def") }), finding({ text: findingStuckText("o/r#10", "finding-ghi", "ghi") }), failed()]);
       const ids = async () => (await w.views.now()).needsYou.map((n) => n.id);
       const first = await ids();
       expect(first.filter((id) => id?.startsWith("finding:"))).toEqual(["finding:o/r#10", "finding:o/r#10~2", "finding:o/r#10~3"]);
@@ -2473,8 +2220,7 @@ describe("GET /now/waiting: the count", () => {
   const broken = (count: number) => trackView(Array.from({ length: count }, (_, i) => ticket(i + 20, "review", { statusProblem: "two status labels" })));
 
   it("counts the items that name no decision, with one item of every type at once", async () => {
-    let reviews = 0;
-    const w = await countWorld({ reviewDetail: async () => ((reviews += 1), Promise.reject(new Error("down"))) });
+    const w = await countWorld();
     const since = w.clock.now() - 60_000;
     const login = { state: "stalled" as const, since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" as const } };
     w.setTickets({ "o/r#8": { track: "o/r#1", status: "working", closed: false, ciPending: false } });
@@ -2488,7 +2234,6 @@ describe("GET /now/waiting: the count", () => {
     w.setEscalations([
       clerk("finding-action-failed", findingStuckText("o/r#10", "finding-abc", "abc")),
       clerk("merge-question-failed", failedQuestionText("o/r#10", "o/r#2", "x")),
-      clerk("review-stuck", "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)"),
       { track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "quiet", since, at: since, text: "o/r#2: worker quiet" },
     ]);
     w.setExtraChecks([{ name: "gh", status: "fail", detail: "x" }]);
@@ -2498,11 +2243,9 @@ describe("GET /now/waiting: the count", () => {
     await w.store.post(sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work", startedAt: new Date(0).toISOString() } }));
     await w.registry.add(parseTicketRef("o/r#90"), new Date(0));
     const count = await w.count();
-    expect(reviews).toBe(0);
     const { needsYou } = await w.views.now();
-    expect(reviews).toBe(1);
     const types = new Set(needsYou.map((n) => (n.kind === "decision" ? "decision" : n.id?.split(":")[0])));
-    expect([...types].sort()).toEqual(["check", "decision", "finding", "held", "manager", "merge-question", "review", "session", "sign-in", "ticket", "trust"]);
+    expect([...types].sort()).toEqual(["check", "decision", "finding", "held", "manager", "merge-question", "session", "sign-in", "ticket", "trust"]);
     expect(needsYou.filter((n) => n.decision !== undefined).map((n) => n.id).sort()).toEqual(expect.arrayContaining(["held:o/r#4", "trust:klyro-worker-o-r-7"]));
     expect(count).toBe(needsYou.filter((n) => n.decision === undefined).length);
     // The two that need something unreadable.
@@ -2515,6 +2258,26 @@ describe("GET /now/waiting: the count", () => {
     const after = (await w.views.now()).needsYou;
     expect(after.map((n) => n.id)).toEqual(expect.arrayContaining(["clerk:record", "track:o/r#1"]));
     expect(failed).toBe(after.filter((n) => n.decision === undefined).length);
+  });
+
+  it("has no item and no count for a PR stuck in review, in any form the clerk wrote it", async () => {
+    const w = await countWorld();
+    const at = w.clock.now() - 60_000;
+    const clerk = (state: string, text: string): RaisedItem => ({ track: "o/r#1", ticket: "o/r#2", session: "clerk", state, since: at, at, text, reason: "x" });
+    const kept = [clerk("finding-action-failed", findingStuckText("o/r#10", "finding-abc", "abc")), clerk("merge-question-failed", failedQuestionText("o/r#10", "o/r#2", "x"))];
+    w.setEscalations(kept);
+    const before = await w.count();
+    const items = (await w.views.now()).needsYou;
+    const text = "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)";
+    const key = `review-stuck:o/r#10:${"a".repeat(40)}`;
+    // As clerk.json holds them: the entry of an older clerk, then this one's.
+    const stuck = escalationsOf({ escalated: { [key]: clerk("review-stuck", text), [managerKey(key)]: clerk("review-stuck", `${text}; no manager is listening on o/r#1`) } });
+    expect(stuck.map((e) => e.forManager)).toEqual([false, true]);
+    w.setEscalations([...stuck, ...kept, { ...clerk("another-state", text), forManager: true }]);
+    expect(await w.count()).toBe(before);
+    const after = (await w.views.now()).needsYou;
+    expect(after).toEqual(items);
+    expect(after.map((n) => n.id)).toEqual(expect.arrayContaining(["finding:o/r#10", "merge-question:o/r#10"]));
   });
 
   it("is 0 when nothing waits, and answers the time", async () => {

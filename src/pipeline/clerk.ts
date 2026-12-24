@@ -16,7 +16,7 @@ import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChan
 import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
+import { type Decision, isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { mergeRecordDetail, mergeRecordLine, type SkippedGate } from "../gates.js";
 import { errorReason } from "./errors.js";
@@ -32,7 +32,7 @@ import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
-import { HeldFindings } from "./held-findings.js";
+import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, isMergeable, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
 import { MACOS_JOB, MACOS_RERUNS, rerunDefaultBranch, runnerLess } from "./macos-rerun.js";
@@ -81,7 +81,8 @@ export const REPORT_AFTER_MS = 2 * 60_000;
 /**
  * A stuck worker the manager was told about and that is still stuck this long
  * after gets its manager one reminder, and the Health page names it after
- * this long again; so does a worker question left unanswered.
+ * this long again; so does a worker question left unanswered, and a PR that
+ * waits in review with no approval.
  */
 export const ESCALATE_MS = 20 * 60_000;
 
@@ -108,26 +109,11 @@ export function failedQuestionPull(text: string): ChangeRef | undefined {
   }
 }
 
-/**
- * The text of the clerk's escalation for a PR that waits in review with no
- * approval on its head. It starts with the PR, which `reviewStuckPull` reads
- * back for the Now page's link. It holds no review text.
- */
+/** What the Health page says of a PR that waits in review with no approval on its head, before why it is there. It holds no review text. */
 export function reviewStuckText(pr: string, ticket: string, sha7: string, review: string, options: { approvedOnHead?: boolean } = {}): string {
   return options.approvedOnHead === true
     ? `${pr}: ${ticket} waits in review, approved on ${sha7} but not by GitHub (${review})`
     : `${pr}: ${ticket} waits in review with no approval on ${sha7} (${review})`;
-}
-
-/** The PR a `reviewStuckText` names, or undefined for any other text. */
-export function reviewStuckPull(text: string): ChangeRef | undefined {
-  const head = /^([^\s:]+): \S+ waits in review(?: with no approval on |, approved on )/.exec(text)?.[1];
-  if (head === undefined) return undefined;
-  try {
-    return parseChangeRef(head);
-  } catch {
-    return undefined;
-  }
 }
 
 /** How a `review-stuck` event and escalation name the PR's review decision. */
@@ -147,6 +133,13 @@ export { isClerkMergeQuestion, mergeQuestionId } from "./merge-hold.js";
  * A retrying one resumes by itself; a stalled one does not.
  */
 const MANAGER_LISTENING: ReadonlySet<string> = new Set(["working", "idle", "quiet", "retrying"]);
+
+/** The track's manager session, if it has one, and whether it acts on events now. */
+function managerOf(sessions: readonly SessionView[], track: string): { readonly manager: SessionView | undefined; readonly listening: boolean } {
+  const manager = sessions.find((s) => s.record.role === "manager" && s.record.ref.toLowerCase() === track.toLowerCase());
+  const listening = manager !== undefined && manager.state === "running" && (manager.activity === undefined || MANAGER_LISTENING.has(manager.activity.state));
+  return { manager, listening };
+}
 
 /** What the macOS re-run says about `ci-failed`: hold it this run, or send it, with the last loss's detail when there is one and the run it read on this call when it read one. */
 type MacosOutcome = { readonly kind: "wait" } | { readonly kind: "send"; readonly detail?: string; readonly run?: CiRun };
@@ -413,7 +406,7 @@ export class Clerk {
         state.tickets[key] = { track: name, status: last ?? ticket.status, closed: ticket.closed, ciPending: false };
       }
       const save = () => (this.deps.dryRun === true ? Promise.resolve() : this.deps.state.write(state, this.deps.clock.now()));
-      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save);
+      const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save, sessions);
       /** A ticket this run should have followed and did not, so its status may still change. */
       let unfollowed: string | undefined;
       for (const ticket of view.track.tickets) {
@@ -621,10 +614,8 @@ export class Clerk {
       }
       // A question was sent when it was asked; another cause when this clerk first reported it.
       const told = cause === "worker-question" ? activity.since : (state.sent[key] ?? now);
-      const manager = sessions.find((s) => s.record.role === "manager" && s.record.ref.toLowerCase() === track.toLowerCase());
       // A quiet manager may be in a long step; its events wait for it, and its own health check warns the owner.
-      const listening =
-        manager !== undefined && manager.state === "running" && (manager.activity === undefined || MANAGER_LISTENING.has(manager.activity.state));
+      const { manager, listening } = managerOf(sessions, track);
       const raise = (at: string, why: string) => {
         state.escalated[at] = { track, ticket: t, session: name, state: activity.state, since: activity.since, at: now, text: `${t}: worker ${text}; ${why}` };
       };
@@ -854,6 +845,8 @@ export class TrackRun {
     private readonly viewer: string,
     /** Writes the clerk's state now, right after a change on GitHub it must not forget. */
     private readonly save: () => Promise<void>,
+    /** Every session as this run read them; the review wait asks whether the track's manager listens. */
+    private readonly sessions: readonly SessionView[],
   ) {
     this.accepts = new Acceptance(deps, {
       track,
@@ -1314,7 +1307,9 @@ export class TrackRun {
     // The worker runs the scenario after the quality gate, so its wait starts there.
     this.watchScenario(t, pr, pull, scenario, green && gateGaps.length === 0, workerBusy);
     const waitsOnReview = ticket.status === "review" && green && !approved && !pull.conflicting && pull.mergeState !== "dirty" && gateGaps.length === 0;
-    this.watchReview(t, pr, pull, waitsOnReview, scenario, workerBusy);
+    // The owner's answer is awaited, not the manager: the wait starts over once it is there.
+    const waitsOnManager = waitsOnReview && !(await this.findingQuestionOpen(pr, pull.headSha));
+    this.watchReview(t, pr, pull, waitsOnManager, scenario, workerBusy);
 
     // Every condition but the merge state itself, in one list: a new one added here is part of each check below.
     // `timed`: `changedAt` says when it was put right. Set it only for an approval, a check or a gate's status.
@@ -1762,7 +1757,16 @@ export class TrackRun {
   private async withdrawStaleMergeQuestions(pull: LinkedPull, reason: string, all = false): Promise<void> {
     const inbox = this.deps.inbox;
     if (inbox === undefined || this.dry) return;
-    for (const decision of await this.holds.questions(pull)) {
+    let questions: Decision[];
+    try {
+      questions = await this.holds.questions(pull);
+    } catch (error) {
+      // An open PR comes here again on each run, and one about to merge without asking reads its questions again, so the rest of this run goes on.
+      if (all) throw error;
+      this.report.notes.push(`${formatChangeRef(pull.ref)}: its merge questions could not be read (${errorReason(error)}); stale ones are withdrawn next run`);
+      return;
+    }
+    for (const decision of questions) {
       if (decision.status === "withdrawn" || decision.acted !== undefined) continue;
       if (!all && asksAboutHead(decision.posted.id, pull)) continue;
       this.act(`withdraw ${decision.posted.id}: ${reason}`);
@@ -1820,12 +1824,28 @@ export class TrackRun {
     return !workerBusy || this.now - since.since >= GATE_REPORT_MS;
   }
 
+  /** Whether a held-finding question about this head of the PR is open for the owner. A failed read counts as none, with a note. */
+  private async findingQuestionOpen(pr: string, head: string): Promise<boolean> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return false;
+    const tag = findingHeadTag(pr, head);
+    try {
+      return (await inbox.store.list({ pr })).some((d) => d.status === "open" && isClerkFindingQuestion(d) && parseFindingQuestionId(d.posted.id)?.headTag === tag);
+    } catch (error) {
+      this.report.notes.push(`${pr}: held-finding questions could not be read (${errorReason(error)}); its review wait goes on as with none`);
+      return false;
+    }
+  }
+
   /**
    * Tells the manager once per head that a green PR in review, past its gates,
    * has had no approval on its head for REVIEW_STUCK_MS while its worker is not
-   * working, and raises it to the owner ESCALATE_MS after that while it still
-   * stands. `waiting` is everything but the scenario, which is checked here:
-   * an unread scenario keeps the wait as it is and says nothing this run.
+   * working. While it still stands, a manager that listens gets one reminder
+   * ESCALATE_MS later, and the Health page names the PR another ESCALATE_MS
+   * after that, or at once while no manager listens (`managerKey`); the owner
+   * gets no Inbox item. `waiting` is everything but the scenario, which is
+   * checked here: an unread scenario keeps the wait as it is and says nothing
+   * this run.
    */
   private watchReview(t: string, pr: string, pull: LinkedPull, waiting: boolean, scenario: ScenarioCheck, workerBusy: boolean): void {
     const key = pr.toLowerCase();
@@ -1849,27 +1869,38 @@ export class TrackRun {
     const sentKey = markAt === 0 ? `review-stuck:${key}:${pull.headSha}` : `review-stuck:${key}:${pull.headSha}:${markAt}`;
     const sha7 = pull.headSha.slice(0, 7);
     const review = REVIEW_WORDS[pull.reviewDecision];
-    if (this.now - since.since >= REVIEW_STUCK_MS) {
-      this.emit(sentKey, {
-        type: "review-stuck",
-        ticket: t,
-        pr,
-        detail: `${pr} is green on ${sha7} and ${pull.approvedAtHead ? "approved on that head, but GitHub has not counted it as approved" : "has had no approval on that head"} for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`,
-      });
+    const detail = `${pr} is green on ${sha7} and ${pull.approvedAtHead ? "approved on that head, but GitHub has not counted it as approved" : "has had no approval on that head"} for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`;
+    const event = { type: "review-stuck", ticket: t, pr } as const;
+    const waitedAt = since.since + REVIEW_STUCK_MS;
+    let sent = this.state.sent[sentKey];
+    if (sent === undefined) {
+      if (this.now < waitedAt) return;
+      this.emit(sentKey, { ...event, detail });
+      sent = this.now;
     }
-    // A wait that started over after the event (a hold, a draft) gets its full time again before the owner hears of it.
-    const sentAt = this.state.sent[sentKey];
-    if (sentAt !== undefined && this.now - Math.max(sentAt, since.since + REVIEW_STUCK_MS) >= ESCALATE_MS) {
-      this.state.escalated[sentKey] = {
-        track: formatTicketRef(this.track),
-        ticket: t,
-        session: CLERK_SESSION,
-        state: "review-stuck",
-        since: since.since,
-        at: sentAt,
-        text: reviewStuckText(pr, t, sha7, review, { approvedOnHead: pull.approvedAtHead }),
-      };
-    }
+    // A wait that started over after the event (a hold, a draft) gets its full time again before anything follows.
+    const due = Math.max(sent, waitedAt);
+    const track = formatTicketRef(this.track);
+    let why = `no manager is listening on ${track}`;
+    if (managerOf(this.sessions, track).listening) {
+      const reminder = `${sentKey}:reminded`;
+      const reminded = this.state.sent[reminder];
+      if (reminded === undefined) {
+        if (this.now >= due + ESCALATE_MS) this.emit(reminder, { ...event, detail: `${REMINDER}${detail}` });
+        return;
+      }
+      if (this.now < Math.max(reminded, waitedAt) + ESCALATE_MS) return;
+      why = `the manager has not cleared it in ${duration(this.now - due)}, though Klyro reminded it`;
+    } else if (this.now < due) return;
+    this.state.escalated[managerKey(sentKey)] = {
+      track,
+      ticket: t,
+      session: CLERK_SESSION,
+      state: "review-stuck",
+      since: since.since,
+      at: this.now,
+      text: `${reviewStuckText(pr, t, sha7, review, { approvedOnHead: pull.approvedAtHead })}; ${why}`,
+    };
   }
 
   /**
@@ -2166,12 +2197,15 @@ function causeOf(state: string, building: boolean): WorkerCause | undefined {
   }
 }
 
+/** Starts the detail of every reminder event. */
+const REMINDER = "Reminder, this still stands: ";
+
 /** What the manager reads when a worker it was told about is still stuck. */
 function reminderText(cause: WorkerCause, name: string, ticket: string, text: string, failure?: SessionActivity["failure"]): string {
   const hint = cause === "worker-question"
     ? `${name} (${ticket}) is ${text}; answer it with \`klyro session send ${name} "<text>"\`, or post a decision if only the owner can say`
     : managerHint(cause, name, ticket, text, failure);
-  return `Reminder, this still stands: ${hint}`;
+  return `${REMINDER}${hint}`;
 }
 
 /** What the manager reads in the event: what is wrong and the commands that look and act. */

@@ -587,7 +587,7 @@ interface LookCheck {
 }
 
 /** The Inbox with the item open whose text holds a link. */
-const STUCK_REVIEW_VIEW = `/inbox?id=${encodeURIComponent(`review:${LONG_REPO}#4243`)}`;
+const FAILED_QUESTION_VIEW = `/inbox?id=${encodeURIComponent(`merge-question:${LONG_REPO}#4243`)}`;
 
 /** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
 const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "link-row"];
@@ -624,7 +624,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
     }
   }
   add("control-beside", SECTION_VIEW, "light", 1280, (page) => page.evaluate(controlBeside, "timeZone"));
-  for (const theme of THEMES) add("link-underline", STUCK_REVIEW_VIEW, theme, 1280, (page) => page.evaluate(textLinkUnderline));
+  for (const theme of THEMES) add("link-underline", FAILED_QUESTION_VIEW, theme, 1280, (page) => page.evaluate(textLinkUnderline));
   for (const width of [360, 1280]) add("list-detail", "/design", "light", width, (page) => listDetailProblems(page, "/design", width));
   for (const width of WIDTHS) {
     add(

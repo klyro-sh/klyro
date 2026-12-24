@@ -1221,7 +1221,7 @@ describe("an open item", () => {
   });
 
   const RELATED: RelatedLink[] = [{ kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" }];
-  const PARTS = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 1 min ago.", reason: ["6 review rounds."] };
+  const PARTS = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 1 min ago.", reason: ["Klyro asks again."] };
   it.each<[string, NeedItem, { main?: string; dialog?: [string, string]; link?: string }]>([
     ["a held ticket", held(), { main: "Approve merge", dialog: ["Approve merge", "klyro ticket approve-merge o/r#4"] }],
     ["a stalled manager", need("session:m", 1, { actions: [peek("m"), terminal("m")] }), {}],
@@ -1234,9 +1234,8 @@ describe("an open item", () => {
     ["a failed check", need("check:gh", undefined, { kind: "health", link: "/system?tab=health" }), { link: "Open Health" }],
     ["an unreadable track", need("track:o/r#1", undefined, { kind: "health", link: "https://github.com/o/r/issues/1" }), { link: "Open its page" }],
     ["the clerk's record", need("clerk:record", undefined, { kind: "health", label: "Klyro" }), {}],
-    ["a stuck review", need("review:o/r#10", 1, { kind: "ticket", link: "https://github.com/o/r/pull/10", parts: PARTS, actions: [terminal("w"), peek("w")] }), {}],
     ["a finding", need("finding:o/r#10", 1, { kind: "ticket", label: "Finding", link: "https://github.com/o/r/pull/10" }), { link: "Open its page" }],
-    ["a failed merge question", need("merge-question:o/r#10", undefined, { kind: "ticket", label: "Merge", link: "https://github.com/o/r/pull/10", parts: PARTS }), {}],
+    ["a failed merge question", need("merge-question:o/r#10", undefined, { kind: "ticket", label: "Merge", link: "https://github.com/o/r/pull/10", parts: PARTS, actions: [terminal("w"), peek("w")] }), {}],
   ])("shows %s with its texts, links, buttons and command", async (_, entry, { main: mainButton, dialog, link }) => {
     needs = [{ ...entry, related: RELATED }];
     await show();
@@ -1277,11 +1276,11 @@ describe("an open item", () => {
 
   it("shows markup in every text as text, and links no unsafe address", async () => {
     const hostile = (id: string, extra: Partial<NeedItem>) => need(id, 1, { title: XSS, label: XSS, text: XSS, command: XSS, link: "javascript:alert(1)", ...extra });
-    needs = [hostile("ticket:a", {}), hostile("review:b", { parts: { before: XSS, ref: XSS, after: XSS, reason: [XSS] } })];
+    needs = [hostile("ticket:a", {}), hostile("merge-question:b", { parts: { before: XSS, ref: XSS, after: XSS, reason: [XSS] } })];
     await show("/inbox?id=ticket:a");
     expect(text4()).toBe(4);
     await click(rows()[1]);
-    expect([itemId(), text4()]).toEqual(["review:b", 3 + 4]);
+    expect([itemId(), text4()]).toEqual(["merge-question:b", 3 + 4]);
     expect([document.querySelector('img[src="x"]'), detail()?.querySelector("a")]).toEqual([null, null]);
   });
   const text4 = () => (detail()?.textContent ?? "").split(XSS).length - 1;
@@ -1449,23 +1448,23 @@ describe("one item's detail", () => {
     expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
   });
 
-  it("lays out a stuck review", async () => {
-    const reason = ["AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).", "6 review rounds."];
-    const text = 'Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). 6 review rounds.';
+  it("lays out a failed merge question", async () => {
+    const reason = ["The merge question for o/r#2 could not be posted to the inbox (inbox full).", "Klyro asks again on each clerk run; tell the track's manager if it keeps failing."];
+    const text = `Parser (r#2): PR r#10, raised 25 min ago. ${reason.join(" ")}`;
     const li = await needDetail(
       [
         {
           kind: "ticket",
           text,
           link: "https://github.com/o/r/pull/10",
-          parts: { before: "Parser (r#2): PR ", ref: "r#10", after: ' "Fix the cache", raised 25 min ago.', reason },
+          parts: { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 25 min ago.", reason },
           actions: [
             { id: "open-terminal", label: "Open terminal", session: "w-2" },
             { id: "peek", label: "Peek", session: "w-2" },
           ],
         },
       ],
-      "6 review rounds.",
+      reason[1]!,
     );
     const body = li.querySelector(".inbox-need-body");
     if (!(body instanceof HTMLElement)) throw new Error("no body");
@@ -1476,7 +1475,7 @@ describe("one item's detail", () => {
     expect(a.getAttribute("href")).toBe("https://github.com/o/r/pull/10");
     expect(a.getAttribute("target")).toBe("_blank");
     expect(a.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(body.querySelector(".inbox-need-head")?.textContent).toBe('Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago.');
+    expect(body.querySelector(".inbox-need-head")?.textContent).toBe("Parser (r#2): PR r#10, raised 25 min ago.");
     expect([...body.querySelectorAll(".inbox-need-reason > li")].map((r) => r.textContent)).toEqual(reason);
     const actions = li.querySelector(".inbox-actions");
     if (!(actions instanceof HTMLElement)) throw new Error("no actions");
@@ -1494,7 +1493,7 @@ describe("one item's detail", () => {
     expect(li.querySelector(".inbox-need-body")).toBeNull();
   });
 
-  it("renders a stuck review's texts as text", async () => {
+  it("renders a failed merge question's texts as text", async () => {
     const before = "<script>alert(1)</script> (r#2): PR ";
     const img = '<img src=x onerror="alert(1)">';
     const li = await needDetail(
@@ -1520,14 +1519,14 @@ describe("one item's detail", () => {
   });
 
   it("links a Klyro route in this tab, and shows no link without one", async () => {
-    const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["6 review rounds."] };
-    const li = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/inbox", parts }], "raised 2 min ago.");
+    const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["Klyro asks again."] };
+    const li = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. Klyro asks again.", link: "/inbox", parts }], "raised 2 min ago.");
     const a = li.querySelector(".inbox-need-body a");
     expect(a?.getAttribute("href")).toBe("/inbox");
     expect(a?.hasAttribute("target")).toBe(false);
     expect(a?.hasAttribute("rel")).toBe(false);
     cleanup();
-    const bare = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. 6 review rounds.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
+    const bare = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. Klyro asks again.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
     expect(bare.querySelector(".inbox-need-body a")).toBeNull();
   });
 });

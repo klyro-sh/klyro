@@ -3044,7 +3044,8 @@ describe("the playbooks on a PR that waits on review", () => {
 
   it("gives the manager a review-stuck row", async () => {
     const manager = await read("skills", "manager", "SKILL.md");
-    expect(manager.split("\n").some((line) => line.startsWith("| `review-stuck` |"))).toBe(true);
+    const row = manager.split("\n").find((line) => line.startsWith("| `review-stuck` |")) ?? "";
+    expect(row).toContain("Klyro reminds you once, then names the PR on the Health page");
   });
 
   it("has the worker settle every finding, count only real reviewers, and call a PR ready only on an approved head", async () => {
@@ -3098,7 +3099,7 @@ describe("the playbooks on a PR that waits on review", () => {
   it("is in SPEC.md's event list and session watch", async () => {
     const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
     expect(section(spec, "Events go to the track's manager", "### Session watch")).toContain("`review-stuck`");
-    expect(section(spec, "### Session watch", "\n### ")).toContain("raises a `review-stuck` PR to the owner");
+    expect(section(spec, "### Session watch", "\n### ")).toContain("A `review-stuck` PR is its manager's too");
   });
 });
 
