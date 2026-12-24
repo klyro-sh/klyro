@@ -237,7 +237,7 @@ describe("several changes", () => {
     expect(resultOf(WORKERS)?.textContent).toBe("Ran: klyro config set maxWorkingSessions 4");
     expect(resultOf(WORKERS)?.hasAttribute("role")).toBe(false);
     // The row's live region stays on the page, empty, for what the row itself says later.
-    expect([...rowOf(WORKERS).querySelectorAll('[role="status"]')].map((e) => e.textContent)).toEqual([""]);
+    expect([...rowOf(WORKERS).querySelectorAll('p[role="status"]')].map((e) => e.textContent)).toEqual([""]);
     expect(undoOf(WORKERS)).toBeNull();
     expect(barSpoken()).toBe(`Ran: klyro config set maxWorkingSessions 4. Next: ${barLine()}`);
     expect(document.activeElement).toBe(line());
@@ -493,7 +493,7 @@ describe("reduce", () => {
   const put = (id: string, to?: string): Act => ({ kind: "put", change: change(id, to), edited: true });
   const drop = (id: string): Act => ({ kind: "drop", id, edited: false });
   const start = (id: string): Act => ({ kind: "start", id });
-  const end = (id: string, done: { text: string; error: boolean } | undefined, row: HTMLElement | null = null): Act => ({ kind: "end", id, done, row, fromSave: true });
+  const end = (id: string, done: { text: string; error: boolean } | undefined, rowShows = false): Act => ({ kind: "end", id, done, row: null, rowShows, fromSave: true });
   const RAN = { text: "Ran: x", error: false };
   const REFUSED = { text: "Not changed: x", error: true };
   const run = (...acts: Act[]): State => acts.reduce(reduce, EMPTY);
@@ -523,12 +523,8 @@ describe("reduce", () => {
   });
 
   it("leaves the last accepted change to its row, or says it in a toast when that does not show", () => {
-    const row = document.body.appendChild(document.createElement("div"));
-    const last = (of: HTMLElement | null) => seen(run(put("a"), start("a"), end("a", RAN, of)));
-    expect(last(row)).toMatchObject({ ids: "", shown: undefined, spoken: "Ran: x", toast: undefined, to: "row" });
-    row.hidden = true;
-    expect(last(row)).toMatchObject({ spoken: "", toast: "Ran: x" });
-    expect(last(null)).toMatchObject({ spoken: "", toast: "Ran: x" });
-    row.remove();
+    const last = (rowShows: boolean) => seen(run(put("a"), start("a"), end("a", RAN, rowShows)));
+    expect(last(true)).toMatchObject({ ids: "", shown: undefined, spoken: "Ran: x", toast: undefined, to: "row" });
+    expect(last(false)).toMatchObject({ ids: "", spoken: "", toast: "Ran: x", to: "row" });
   });
 });

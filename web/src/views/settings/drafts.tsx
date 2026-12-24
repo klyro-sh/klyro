@@ -95,7 +95,15 @@ export type Act =
   | { readonly kind: "choose"; readonly id: string }
   | { readonly kind: "undo"; readonly row: HTMLElement | null }
   | { readonly kind: "start"; readonly id: string }
-  | { readonly kind: "end"; readonly id: string; readonly done: SettingResult | undefined; readonly row: HTMLElement | null; readonly fromSave: boolean };
+  | {
+      readonly kind: "end";
+      readonly id: string;
+      readonly done: SettingResult | undefined;
+      readonly row: HTMLElement | null;
+      /** Whether the owner can see the row, which then shows the result itself. */
+      readonly rowShows: boolean;
+      readonly fromSave: boolean;
+    };
 
 export const EMPTY: State = { changes: [], left: false, spoken: "", n: 0 };
 
@@ -115,7 +123,22 @@ function without(state: State, id: string): State {
   return { ...state, changes, shown: changes[0]?.id, swapped: state.n + 1, n: state.n + 1 };
 }
 
-/** What the bar holds after `act`. */
+const accepted = (done: SettingResult | undefined): boolean => done !== undefined && !done.error;
+
+/** Where the focus goes after a save: back to Save while its change stays, else to the next change, else to the row. */
+const focusAfter = (gone: boolean, next: Change | undefined): FocusRequest["to"] => (!gone ? "save" : next === undefined ? "row" : "bar");
+
+/** Where a result is said: in the bar, by the hidden line alone, or in a toast. `gone`: its change left the bar; `next`: the one that shows now. */
+function outcome(done: SettingResult, gone: boolean, next: Change | undefined, rowShows: boolean): Pick<State, "said" | "toast" | "spoken"> {
+  const line = next === undefined ? "" : lineOf(next);
+  if (!gone) return { said: done, toast: undefined, spoken: done.text };
+  if (!done.error && next !== undefined) return { said: done, toast: undefined, spoken: `${done.text}. Next: ${line}` };
+  // The bar shows a refusal with its change, never with another one; the toast is a live region of its own.
+  if (done.error || !rowShows) return { said: undefined, toast: done, spoken: line };
+  return { said: undefined, toast: undefined, spoken: done.text };
+}
+
+/** What the bar holds after `act`. It reads only what it is given, never the page. */
 export function reduce(state: State, act: Act): State {
   switch (act.kind) {
     case "put": {
@@ -142,25 +165,19 @@ export function reduce(state: State, act: Act): State {
     case "start":
       return { ...state, saving: act.id, left: false, said: undefined, spoken: "", toast: undefined };
     case "end": {
-      const { id, done, row, fromSave } = act;
-      const accepted = done !== undefined && !done.error;
-      const gone = accepted || state.left;
+      const { id, done, row, rowShows, fromSave } = act;
+      const gone = accepted(done) || state.left;
       const after = gone ? without(state, id) : state;
       const shown = shownOf(after);
       const n = after.n + 1;
-      const ended: State = {
+      return {
         ...after,
         saving: undefined,
         left: false,
         n,
-        focus: fromSave ? { n, to: !gone ? "save" : shown === undefined ? "row" : "bar", row, afterSave: true } : state.focus,
+        focus: fromSave ? { n, to: focusAfter(gone, shown), row, afterSave: true } : state.focus,
+        ...(done === undefined ? {} : outcome(done, gone, shown, rowShows)),
       };
-      if (done === undefined) return ended;
-      const line = shown === undefined ? "" : lineOf(shown);
-      if (accepted && shown !== undefined) return { ...ended, said: done, spoken: `${done.text}. Next: ${line}` };
-      // The bar shows a refusal with its change, never with another one; the toast is a live region of its own.
-      const toast = gone && (done.error || !shows(row));
-      return { ...ended, said: gone ? undefined : done, toast: toast ? done : undefined, spoken: toast ? line : done.text };
     }
   }
 }
@@ -328,7 +345,8 @@ export function DraftBar({ heading }: { heading: RefObject<HTMLElement | null> }
       done = { text: `Not changed: ${(e as Error).message}`, error: true };
     }
     running.current = false;
-    act({ kind: "end", id, done, row: handle.row.current, fromSave });
+    const row = handle.row.current;
+    act({ kind: "end", id, done, row, rowShows: shows(row), fromSave });
   };
 
   return (
