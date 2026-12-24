@@ -103,18 +103,33 @@ describe("SaveBar", () => {
     expect(save.getAttribute("aria-busy")).toBe("true");
   });
 
-  it("announces the change and its command, with the buttons outside the status", () => {
+  it("holds the change and its command, and announces nothing itself", () => {
     const { root } = bar();
     expect(root.className).toBe("k-save-bar extra");
-    const status = screen.getByRole("status");
-    expect(within(status).getByText("Workers at once: 8 to 9")).toBeDefined();
-    expect(within(status).getByText("klyro config set x 9").tagName).toBe("CODE");
-    expect(within(status).queryByRole("button")).toBeNull();
+    expect(within(root).getByText("Workers at once: 8 to 9")).toBeDefined();
+    expect(within(root).getByText("klyro config set x 9").tagName).toBe("CODE");
+    expect(root.querySelector('[role="status"], [aria-live]')).toBeNull();
+  });
+
+  it("shows an error, no command and what it is given under the texts, and can turn only Save off", () => {
+    const onUndo = vi.fn();
+    const { container } = render(
+      <SaveBar change="Time zone: not valid" error="Must be a zone." canSave={false} onUndo={onUndo} onSave={() => {}}>
+        <i>others</i>
+      </SaveBar>,
+    );
+    expect([...container.querySelectorAll(".k-save-text > *")].map((e) => e.textContent)).toEqual(["Time zone: not valid", "Must be a zone.", "others"]);
+    expect(container.querySelector(".k-save-error")?.textContent).toBe("Must be a zone.");
+    expect(container.querySelector("code")).toBeNull();
+    const save = screen.getByRole("button", { name: "Save" }) as HTMLButtonElement;
+    expect([save.disabled, save.hasAttribute("aria-busy")]).toEqual([true, false]);
+    fireEvent.click(screen.getByRole("button", { name: "Undo" }));
+    expect(onUndo).toHaveBeenCalledOnce();
   });
 
   it("shows markup in its texts as text", () => {
-    const { container } = render(<SaveBar change={XSS} command={XSS} onUndo={() => {}} onSave={() => {}} />);
+    const { container } = render(<SaveBar change={XSS} command={XSS} error={XSS} onUndo={() => {}} onSave={() => {}} />);
     expect(container.querySelector("b")).toBeNull();
-    expect([container.querySelector("p")?.textContent, container.querySelector("code")?.textContent]).toEqual([XSS, XSS]);
+    expect([container.querySelector("p")?.textContent, container.querySelector("code")?.textContent, container.querySelector(".k-save-error")?.textContent]).toEqual([XSS, XSS, XSS]);
   });
 });

@@ -447,3 +447,22 @@ export function listDetailState(caption: string): ListDetailState | null {
     chosen: new URLSearchParams(location.search).get("design-item"),
   };
 }
+
+/**
+ * `save-bar`: Settings' bar with the one Save, as the page stands with a control of the section focused: the bar
+ * must show, end above a navigation at the window's bottom, and leave the focused control in sight above itself.
+ */
+export function saveBarProblems(): Problem[] {
+  const selector = ".setting-bar";
+  const bar = document.querySelector(selector)?.getBoundingClientRect();
+  if (bar === undefined || bar.height === 0) return [{ selector, detail: "does not show" }];
+  const out: Problem[] = [];
+  const header = document.querySelector("header.side")?.getBoundingClientRect();
+  const floor = header === undefined || innerWidth > 720 ? innerHeight : header.top;
+  if (bar.bottom > floor + 1) out.push({ selector, detail: `ends at ${bar.bottom}px, under what starts at ${floor}px` });
+  const last = document.activeElement;
+  if (last === null || last === document.body || last.closest(".settings-body") === null) return [...out, { selector, detail: "no control of the section has the focus" }];
+  const box = last.getBoundingClientRect();
+  if (box.bottom > bar.top + 1 || box.top < -1) out.push({ selector, detail: `covers the focused control, at ${box.top}px to ${box.bottom}px, from ${bar.top}px` });
+  return out;
+}

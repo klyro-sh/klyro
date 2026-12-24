@@ -50,30 +50,40 @@ export function Banner({ title, children, action, level = 2, className }: Banner
 export interface SaveBarProps {
   /** What changes, such as "Workers at once: 8 to 9". */
   change: string;
-  /** The CLI command that makes the same change. */
-  command: string;
+  /** The CLI command that makes the same change; none while it is not valid. */
+  command?: string | undefined;
+  /** What is wrong with the change, or why it was refused. */
+  error?: string | undefined;
+  /** Save is off without it. */
+  canSave?: boolean | undefined;
   onUndo: () => void;
   onSave: () => void;
   /** While the save runs: Save is busy and Undo disabled. */
   busy?: boolean | undefined;
   className?: string | undefined;
+  /** Stands under the texts, such as a list of the other changes. */
+  children?: ReactNode;
 }
 
-/** An unsaved change with its command, Undo and Save. It asks and signs nothing, and the page places it. */
-export function SaveBar({ change, command, onUndo, onSave, busy = false, className }: SaveBarProps) {
+/** An unsaved change with its command, Undo and Save. It asks, signs and announces nothing, and the page places it. */
+export function SaveBar({ change, command, error, canSave = true, onUndo, onSave, busy = false, className, children }: SaveBarProps) {
   return (
     <div className={classes("k-save-bar", className)}>
-      <div className="k-save-text" role="status">
+      <div className="k-save-text">
         <p>{change}</p>
-        <p>
-          <code>{command}</code>
-        </p>
+        {command !== undefined && (
+          <p>
+            <code>{command}</code>
+          </p>
+        )}
+        {error !== undefined && <p className="k-save-error">{error}</p>}
+        {children}
       </div>
       <div className="k-save-actions">
         <Button variant="secondary" disabled={busy} onClick={() => onUndo()}>
           Undo
         </Button>
-        <Button busy={busy} onClick={() => onSave()}>
+        <Button busy={busy} disabled={!canSave} onClick={() => onSave()}>
           Save
         </Button>
       </div>

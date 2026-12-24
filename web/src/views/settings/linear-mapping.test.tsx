@@ -5,11 +5,12 @@ import { describe, expect, it } from "vitest";
 import { configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { fail } from "../../test-fetch";
+import { barCommand, saveKey, saveOf } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 
 const server = useConfigServer();
 
-const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status[role="status"]')?.textContent;
+const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status')?.textContent;
 const sent = () => server.calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
@@ -31,8 +32,8 @@ const type = (typed: Partial<Record<Name, string>>) => {
 };
 const shown = () => Object.fromEntries(NAMES.map((name) => [name, field(name).value]));
 const EMPTY = { workspace: "", prefix: "", team: "", repo: "" };
-const saveButton = () => within(row()).queryByRole("button", { name: "Save", hidden: true });
-const save = () => click(button(row(), "Save"));
+const saveButton = () => saveOf(KEY);
+const save = () => saveKey(KEY);
 const resetButton = () => button(row(), "Reset Linear team mapping to default") as HTMLButtonElement;
 
 describe("the Linear mapping", () => {
@@ -49,7 +50,7 @@ describe("the Linear mapping", () => {
     await server.open(PATH);
     type({ ...SAVED, workspace: " acme ", repo: "O/R" });
     const command = configCommand(KEY, JSON.stringify(SAVED));
-    expect(within(row()).getByText(command)).toBeTruthy();
+    expect(barCommand()).toBe(command);
     server.agree = false;
     await save();
     expect(server.confirm).toHaveBeenCalledExactlyOnceWith(question(KEY));
