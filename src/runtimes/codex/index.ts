@@ -19,6 +19,8 @@ export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevel
 /**
  * What a read-only helper needs, the session files' reader, and the file rules, which a session's permission
  * profile holds (src/runtimes/codex/session-profile.ts). Without `pre-tool-hook` no session role runs on Codex.
+ * Do not declare `pre-tool-hook` before `launchArgs` starts Codex with that profile (klyro-sh/klyro#630): until
+ * then nothing holds the file rules, and that missing capability is what keeps every session role off Codex.
  */
 export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
