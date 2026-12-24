@@ -290,7 +290,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
         onSave: async () => (error !== undefined || !confirmed("awayHours", value) ? undefined : send(value)),
         onUndo: put,
       }}
-      result={result}
+      result={result.text === "" ? undefined : result}
     >
       {(describedBy, busy) => (
         <div className="setting-away">

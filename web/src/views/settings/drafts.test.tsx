@@ -182,6 +182,17 @@ describe("a row that joins the bar", () => {
   });
 });
 
+describe("a row's result line", () => {
+  it("is in a row of the page's own settings only once it says something, so that it takes no gap", async () => {
+    await open();
+    for (const key of [WORKERS, ZONE, "awayHours", MANAGER]) expect(resultOf(key), key).toBeNull();
+    for (const key of ["runner.intervalMinutes", "defaultRuntime"]) expect(resultOf(key)?.textContent, key).toBe("");
+    type(WORKERS, "4");
+    await save();
+    expect(resultOf(WORKERS)?.textContent).toBe("Ran: klyro config set maxWorkingSessions 4");
+  });
+});
+
 describe("several changes", () => {
   it("shows the one edited last on every tab and in a search, and the other after a press in the list", async () => {
     await open();

@@ -215,6 +215,7 @@ function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly 
       command={(value) => configCommand(setting, value)}
       note={note}
       save={(value) => save(setting, value)}
+      keepsLine
     />
   );
 }

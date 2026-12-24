@@ -194,6 +194,7 @@ function FieldRow({ field, saved, fallback, save }: RowProps) {
       field={draftField(field)}
       command={(value) => configCommand(key, value)}
       save={save}
+      keepsLine
       looser={looserText(field)}
     />
   );

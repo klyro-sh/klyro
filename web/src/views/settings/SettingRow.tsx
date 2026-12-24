@@ -383,10 +383,12 @@ export interface DraftRowProps {
   looser?: string | undefined;
   /** What the owner should know of the saved value. */
   note?: string | undefined;
+  /** Keeps the line of the result while it is empty, as every row of the config does. Without it the row has none, and no gap for it, until its first save. */
+  keepsLine?: boolean | undefined;
 }
 
 /** A row whose value is edited as a draft and sent with the page's Save: a number, a text or a choice. It shows what its last change did. */
-export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, note }: DraftRowProps) {
+export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, note, keepsLine = false }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
@@ -434,7 +436,7 @@ export function DraftRow({ setting, name, scope, saved, fallback, nullable = fal
       chosen={chosen}
       note={note}
       unit={field.kind === "number" ? help.units : undefined}
-      result={result}
+      result={keepsLine || result.text !== "" ? result : undefined}
     >
       {control}
     </SettingRow>
