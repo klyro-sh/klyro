@@ -81,7 +81,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     now: () => clock.now(),
   });
   const configFile = join(dir, "config.json");
-  await writeFile(configFile, JSON.stringify({ timeZone: "UTC", ...(options.signIn === true ? { identity: { signIn: true } } : {}) }));
+  await writeFile(configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: options.signIn === true } }));
   const settings = new SettingsService({ configFile, registry, logFile: join(dir, "settings.log"), clock, configDir: dir, pluginDir: pluginDir() });
   const views = new WebViews({
     registry,
@@ -378,7 +378,7 @@ describe("the page's full-mode signal", () => {
   it("answers full on the localhost GET /admin/remote from the config's remote.full", async () => {
     const r = await serve();
     expect((await r.call("/api/v1/admin/remote", { port: r.local.port })).json().full).toBe(false);
-    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", remote: { full: true } }));
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false }, remote: { full: true } }));
     const view = await r.call("/api/v1/admin/remote", { port: r.local.port });
     expect([view.status, view.json().full]).toEqual([200, true]);
   });

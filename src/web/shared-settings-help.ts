@@ -742,13 +742,12 @@ const CONFIG_HELP: SettingsHelp = {
   "identity.signIn": {
     title: "Passkey sign-in",
     what: "Asks for your passkey on the localhost page and the Tailscale page: without a signed-in session, every API call and the web terminal are refused. On the Tailscale page a device needs a code for its first sign-in: from klyro identity code for a passkey it has, or from klyro remote enroll to register one. A change counts within 5 seconds.",
-    when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
-    default: "false: neither page asks for a sign-in.",
+    when: "Leave it on, so a program that can reach the port, such as a Klyro session, cannot act as you. Turn it off only when a program of your own must call the API, or while you cannot sign in: any local program, and any device let in over Tailscale, can then act as you.",
+    default: "true: both pages ask for a passkey sign-in.",
     options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
-      value: true,
-      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. On the Tailscale page a device needs a code for its first sign-in too. klyro config set identity.signIn false turns sign-in off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
+      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open stay open until klyro inbox serve restarts. Change it?",
     },
     takesEffect: "now",
     source: "src/context.ts",

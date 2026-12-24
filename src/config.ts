@@ -328,9 +328,10 @@ export const configSchema = z.strictObject({
       /**
        * Ask for the owner's passkey on the localhost and Tailscale pages: every API call but
        * the sign-in and registration routes, and the web terminal, then needs a
-       * session token (SPEC "Identity"). `signInConfig` in src/context.ts reads it.
+       * session token (SPEC "Identity"). On unless the owner turned it off.
+       * `signInConfig` in src/context.ts reads it.
        */
-      signIn: z.boolean().default(false),
+      signIn: z.boolean().default(true),
     })
     .prefault({}),
   qualityGate: z
