@@ -223,7 +223,14 @@ export const configSetBody = z
   .meta({ id: "ConfigSetRequest" });
 export const configSetResult = z.strictObject({ command: z.string(), config: configViewSchema }).meta({ id: "ConfigSetResult" });
 
-const passkeyStatus = z.strictObject({ registered: z.boolean(), registeredAt: iso.optional() }).meta({ id: "PasskeyStatus" });
+const keyKind = z
+  .strictObject({
+    algorithm: z.string().describe("The algorithm of the passkey's key, by its name in Klyro's crypto inventory"),
+    quantumSafe: z.boolean().describe("Whether that algorithm is quantum-safe; false is a classical key"),
+  })
+  .optional()
+  .describe("The kind of the passkey's key; left out when its algorithm is not known");
+const passkeyStatus = z.strictObject({ registered: z.boolean(), registeredAt: iso.optional(), keyKind }).meta({ id: "PasskeyStatus" });
 export const remoteViewSchema = z
   .strictObject({
     enabled: z.boolean(),
@@ -232,7 +239,7 @@ export const remoteViewSchema = z
     remoteUrl: z.string().optional(),
     route: z.strictObject({ ok: z.boolean(), detail: z.string() }).optional(),
     httpsPort: z.number().int(),
-    keys: z.array(z.strictObject({ id: z.string(), label: z.string(), origin: z.string(), registeredAt: iso })),
+    keys: z.array(z.strictObject({ id: z.string(), label: z.string(), origin: z.string(), registeredAt: iso, keyKind })),
     passkey: passkeyStatus,
     full: z.boolean(),
   })
@@ -284,6 +291,7 @@ export const devicesSchema = z
         lastSeenAt: iso,
         sessions: z.number().int().describe("How many live sessions it has"),
         current: z.boolean().describe("Whether this request came from it"),
+        keyKind,
       }),
     ),
   })

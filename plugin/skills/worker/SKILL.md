@@ -89,6 +89,7 @@ Only these `gh` forms run outside the sandbox: `gh pr view|list|create|edit|read
 - Write `gh api` with the path first and unquoted, options after it: `gh api repos/<owner>/<repo>/pulls/<n>/comments/<id>/replies -F body=@reply.md`, not `gh api -X POST …` or `gh api 'repos/…?per_page=100'`. Pass a query parameter as `-X GET -f per_page=100`. When a part of the path needs quotes, put only that part in single quotes: `gh api repos/<owner>/<repo>/issues'?state=all'`.
 - Put any text with a backtick, such as a reply quoting code, in a file in your worktree and send it with `-F body=@<file>` (or `-F b=@<file>` for a GraphQL variable): a backtick on the command line, even inside single quotes, keeps the call in the sandbox.
 - To change part of a PR body, read it with `gh pr view <pr> --json body --jq .body`, write the new text to a file in your worktree, and pass it with `gh pr edit <pr> --body-file pr-body.md`. A PR or issue title holds no backtick.
+- A `gh` call takes no `--attach`: describe the picture in the text, or name the file if it is in the repository.
 - Name a file outside your worktree by its full path, not with `$TMPDIR`: a variable is refused.
 - Narrow long output with `--json`, `--jq` or `--job`, not with a pipe.
 - Never run `gh event listen`, even when gh's own hint suggests it: wait with `klyro worker wait-review`. `gh run download` and `gh release` stay inside the sandbox too.

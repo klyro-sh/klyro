@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import { REMOTE_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
+import { publicKeyKind } from "../crypto/passkey-algorithm.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
 import type { RuntimeKind } from "../runtimes/types.js";
@@ -479,7 +480,7 @@ export class AdminService {
 
   async passkey(): Promise<PasskeyStatus> {
     const key = await this.deps.passkeys.read();
-    return key === undefined ? { registered: false } : { registered: true, registeredAt: key.registeredAt };
+    return key === undefined ? { registered: false } : { registered: true, registeredAt: key.registeredAt, ...publicKeyKind(key.publicKey) };
   }
 
   async remote(localUrl: string): Promise<RemoteView> {
@@ -491,7 +492,7 @@ export class AdminService {
       ...(state.origin !== undefined ? { remoteUrl: `${state.origin}/inbox` } : {}),
       ...(state.route !== undefined ? { route: state.route } : {}),
       httpsPort: state.httpsPort,
-      keys: keys.map((k) => ({ id: k.id, label: k.label, origin: k.origin, registeredAt: k.registeredAt })),
+      keys: keys.map((k) => ({ id: k.id, label: k.label, origin: k.origin, registeredAt: k.registeredAt, ...publicKeyKind(k.publicKey) })),
       passkey,
       full: state.full,
     };

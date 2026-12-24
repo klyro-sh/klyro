@@ -4286,6 +4286,25 @@
                 "current": {
                   "type": "boolean",
                   "description": "Whether this request came from it"
+                },
+                "keyKind": {
+                  "description": "The kind of the passkey's key; left out when its algorithm is not known",
+                  "type": "object",
+                  "properties": {
+                    "algorithm": {
+                      "type": "string",
+                      "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory"
+                    },
+                    "quantumSafe": {
+                      "type": "boolean",
+                      "description": "Whether that algorithm is quantum-safe; false is a classical key"
+                    }
+                  },
+                  "required": [
+                    "algorithm",
+                    "quantumSafe"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [
@@ -5912,6 +5931,25 @@
           "registeredAt": {
             "type": "string",
             "description": "ISO 8601 time"
+          },
+          "keyKind": {
+            "description": "The kind of the passkey's key; left out when its algorithm is not known",
+            "type": "object",
+            "properties": {
+              "algorithm": {
+                "type": "string",
+                "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory"
+              },
+              "quantumSafe": {
+                "type": "boolean",
+                "description": "Whether that algorithm is quantum-safe; false is a classical key"
+              }
+            },
+            "required": [
+              "algorithm",
+              "quantumSafe"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [
@@ -6075,6 +6113,25 @@
                 "registeredAt": {
                   "type": "string",
                   "description": "ISO 8601 time"
+                },
+                "keyKind": {
+                  "description": "The kind of the passkey's key; left out when its algorithm is not known",
+                  "type": "object",
+                  "properties": {
+                    "algorithm": {
+                      "type": "string",
+                      "description": "The algorithm of the passkey's key, by its name in Klyro's crypto inventory"
+                    },
+                    "quantumSafe": {
+                      "type": "boolean",
+                      "description": "Whether that algorithm is quantum-safe; false is a classical key"
+                    }
+                  },
+                  "required": [
+                    "algorithm",
+                    "quantumSafe"
+                  ],
+                  "additionalProperties": false
                 }
               },
               "required": [

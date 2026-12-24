@@ -407,6 +407,31 @@ describe("what stays on the Mac", () => {
     expect(mac.textContent).not.toContain("klyro passkey remove");
   });
 
+  it("shows the kind of the Mac's passkey and of each device's, and explains a classical one with no control this page lacks", async () => {
+    const view = remoteView(true);
+    const [phone] = view.keys;
+    if (phone === undefined) throw new Error("no key");
+    routes["GET /api/admin/remote"] = {
+      ...view,
+      passkey: { ...view.passkey, keyKind: { algorithm: "ES256", quantumSafe: false } },
+      keys: [{ ...phone, keyKind: { algorithm: "ES256", quantumSafe: false } }, { ...phone, id: "tabletkey12345", label: "tablet", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }],
+    } satisfies RemoteView;
+    await open("/settings?section=access");
+    const mac = card("Passkey");
+    expect(mac.textContent).toContain("classical, ES256");
+    expect(mac.textContent).toContain("do it on Klyro's Mac");
+    expect(controls(mac)).toBe(0);
+    const devices = card("Remote access");
+    for (const words of ["classical, ES256", "quantum-safe, ML-DSA-44", "a new code from Access on Klyro's Mac"]) expect(devices.textContent).toContain(words);
+    for (const words of ["use Replace", "a new code from here"]) expect(mac.textContent + (devices.textContent ?? "")).not.toContain(words);
+
+    confirm.mockReturnValue(false);
+    await click(within(devices).getAllByRole("button", { name: "Remove", hidden: true })[0] as HTMLElement);
+    expect(confirm).toHaveBeenCalledOnce();
+    for (const words of ["The device is signed out", "the MCP clients its passkey approved lose their access"]) expect(confirm.mock.calls[0]?.[0]).toContain(words);
+    expect(sent()).toEqual([]);
+  });
+
   it.each([true, false])("shows the rows of remote access and sign-in without a control, and no notice in Access (a passkey on the Mac: %s)", async (registered) => {
     serve(registered, configView({ "remote.enabled": "true", "remote.login": '"o@example.com"', "remote.full": "true", "remote.port": "6790" }, registered));
     await open("/settings?section=access");

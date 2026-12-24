@@ -837,10 +837,10 @@ export const remote = {
   route: { ok: true, detail: "tailscale serve routes /klyro to the listener" },
   httpsPort: 443,
   keys: [
-    { id: "k1", label: LONG_TITLE, origin: `https://${TOKEN}.tail0000.ts.net`, registeredAt: EARLIER },
-    { id: "k2", label: "Phone", origin: "https://box.tail0000.ts.net", registeredAt: AT },
+    { id: "k1", label: LONG_TITLE, origin: `https://${TOKEN}.tail0000.ts.net`, registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
+    { id: "k2", label: "Phone", origin: "https://box.tail0000.ts.net", registeredAt: AT, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
   ],
-  passkey: { registered: true, registeredAt: EARLIER },
+  passkey: { registered: true, registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
   full: false,
 } satisfies RemoteView;
 
