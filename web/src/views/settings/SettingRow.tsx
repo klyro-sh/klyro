@@ -14,6 +14,7 @@ const TAKES_EFFECT: Readonly<Record<SettingTakesEffect, string>> = {
   now: "Takes effect at once.",
   "next-session": "Applies to sessions started after the change.",
   restart: "Applies after klyro inbox serve restarts.",
+  "remote-setup": "Applies the next time remote access is set up; if it is on, turn it off first.",
 };
 
 /** A catalogue entry; every key this page shows has one (areas.test.tsx checks it). */
@@ -167,11 +168,23 @@ function RowLink({ setting, scope }: { setting: string; scope?: string | undefin
   );
 }
 
+interface ShownRowProps {
+  setting: string;
+  /** One text, or a list's items. */
+  value: string | readonly string[];
+  changed: boolean;
+}
+
+/** A setting the Tailscale page shows but does not change: its value as text, and where to change it. */
+export function MacSettingRow(props: ShownRowProps) {
+  return <ShownSettingRow {...props} how={<OnMac />} />;
+}
+
 /**
- * A setting the Tailscale page shows but does not change: its value as text, and where to change it. With no
- * control to focus, the row itself takes the focus an address gives it (showRow in Settings.tsx).
+ * A setting this page shows but does not change: its value as text, and `how` it is changed. With no control
+ * to focus, the row itself takes the focus an address gives it (showRow in Settings.tsx).
  */
-export function MacSettingRow({ setting, value, changed }: { setting: string; /** One text, or a list's items. */ value: string | readonly string[]; changed: boolean }) {
+export function ShownSettingRow({ setting, value, changed, how }: ShownRowProps & { how: ReactNode }) {
   const id = useId();
   const help = helpOf(setting);
   return (
@@ -188,7 +201,7 @@ export function MacSettingRow({ setting, value, changed }: { setting: string; /*
           ))}
         </ul>
       )}
-      <OnMac />
+      {how}
       <p className="setting-help">
         {help.what} {help.when}
       </p>

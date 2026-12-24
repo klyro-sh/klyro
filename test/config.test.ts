@@ -316,6 +316,11 @@ describe("config", () => {
     expect(codeHost).toContain("Risk: high");
     expect(codeHost).toContain("Confirmation: Klyro will open, check and merge the changes of every repo not listed per repo on this code host. Change it?");
 
+    const port = await explain("remote.port");
+    expect(failed).toBe(0);
+    expect(port).toMatch(/Takes effect: .*remote access is set up.*\(src\/remote\/admin\.ts\)/);
+    expect(port).toContain("turn remote access off");
+
     const nope = await explain("nope");
     expect(failed).toBe(1);
     expect(nope).toBe("Unknown setting: nope\n");

@@ -198,9 +198,10 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
+  "/tailscale/access": "/settings?section=access",
 };
 /** The sections of Settings checked as the Tailscale page. */
-const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"] as const;
+const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {

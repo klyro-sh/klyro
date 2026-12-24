@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Badge } from "../components";
+import { Badge, Table } from "../components";
 import { ago, api, apiOrNoAnswer, NoAnswerError } from "../api";
 import { useIdentity } from "../identity";
 import { createPasskey, registerPasskey } from "../passkey";
@@ -10,7 +10,8 @@ import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
 import { type SectionId, useDraft } from "./Settings";
-import { inConfigSection } from "./settings/areas";
+import { ACCESS_GROUPS, inConfigSection } from "./settings/areas";
+import { ConfigSection } from "./settings/ConfigSection";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
@@ -86,6 +87,15 @@ export function AdminSections({
   const passkeyChanged = async () => {
     await Promise.all([reload(), config.reload()]);
   };
+  // The Remote access card shows what a remote.* row changes, and reads it again without waiting for the event stream.
+  const accessConfig: ConfigSource = {
+    ...config,
+    save: async (field, value) => {
+      const result = await config.save(field, value);
+      if (!result.error && field.key.startsWith("remote.")) void reload();
+      return result;
+    },
+  };
   return (
     <>
       <div hidden={section !== "advanced"}>
@@ -94,7 +104,8 @@ export function AdminSections({
       <div hidden={section !== "access"}>
         <SignOut />
         <PasskeySection remote={remote} reload={passkeyChanged} />
-        <RemoteSection remote={remote} setRemote={setRemote} reload={reload} />
+        <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
+        <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
       </div>
     </>
   );
@@ -113,7 +124,7 @@ function AllSettings({ config }: { config: ConfigSource }) {
     <section aria-labelledby="all-settings">
       <h2 id="all-settings">All settings</h2>
       <p className="muted small">
-        Every key in the config file but those under Safety, Housekeeping and Feedback, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
+        Every key in the config file but those under Safety, Housekeeping, Feedback and Access, and under Runner and Providers in General, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
       </p>
       {view !== undefined && (
         <div className="card">
@@ -347,35 +358,28 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   );
 }
 
-/** The question the localhost page asks before it opens the full portal over Tailscale. */
-export function fullPortalQuestion(login: string): string {
-  return `Open the full portal over Tailscale? Any of your Tailscale devices signed in as ${login} can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.`;
-}
-
 const REMOTE_OFF_QUESTION = "Turn remote access off? Your devices stop reaching Klyro over Tailscale; Klyro removes only the route it added.";
 
-function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void> }) {
+/** The question before Set up, by whether remote.full is on: set up then opens the whole portal at once. */
+function setUpQuestion(full: boolean): string {
+  if (!full) return "Turn remote access on? Devices signed in to your Tailscale login can then read Klyro and answer decisions.";
+  return "Turn remote access on? Full portal over Tailscale is on, so the whole portal opens: devices signed in to your Tailscale login can then use every owner action and the web terminal, which runs commands on this Mac as you. While passkey sign-in is on, a device also needs a passkey sign-in; while it is off, it needs none.";
+}
+
+function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void>; config: ConfigSource }) {
   const [result, setResult] = useState<Result & { lines?: readonly string[] }>();
   const [port, setPort] = useState("");
   const [code, setCode] = useState<{ code: string; expires: string; url: string }>();
   const passkey = remote?.passkey.registered === true;
   const onTailscale = useActions().remote;
 
-  /** Turns remote.full on or off from the localhost page; turning it on asks first, since it opens the terminal. */
-  const setFull = async (on: boolean) => {
-    const value = String(on);
-    if (on && !confirm(fullPortalQuestion(remote?.login ?? ""))) return;
-    try {
-      const answer = await saveConfig({ key: "remote.full", signed: false }, value, passkey, onTailscale);
-      setResult({ text: `Ran: ${answer.command}`, error: false });
-      await reload();
-    } catch (e) {
-      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
-    }
-  };
+  // Either read may be older than a change just made, so one that says the full portal is on is enough to warn.
+  const full = remote?.full === true || config.view?.fields.some((f) => f.key === "remote.full" && f.value === "true") === true;
 
   const act = async (action: AdminAction, ask?: string) => {
     if (ask !== undefined && !confirm(ask)) return;
+    // Set up and Turn off write config keys that the rows below show.
+    const writesConfig = action.id === "remote-setup" || action.id === "remote-off";
     try {
       const assertion = passkey ? await signChange({ kind: "admin", action }, onTailscale) : undefined;
       const answer = await apiOrNoAnswer<{ command: string; lines: string[]; remote: RemoteView }>(
@@ -385,6 +389,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
       );
       setRemote(answer.remote);
       setResult({ text: `Ran: ${answer.command}`, error: false, lines: answer.lines });
+      if (writesConfig) void config.reload();
     } catch (e) {
       // Over Tailscale the answer comes back on the route this very change removes, so it may never arrive.
       if (onTailscale && action.id === "remote-off" && e instanceof NoAnswerError) {
@@ -392,6 +397,8 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
         return;
       }
       setResult({ text: `Not done: ${(e as Error).message}`, error: true });
+      // It may have failed after it wrote a key, such as when tailscale serve refuses to remove the route.
+      if (writesConfig) void Promise.all([reload(), config.reload()]);
     }
   };
 
@@ -438,24 +445,6 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
                 {remote.route !== undefined && <span className={remote.route.ok ? "muted small" : "status error"}> · {remote.route.detail}</span>}
               </span>
             </div>
-            {remote.enabled && (
-              <div className="row">
-                <span>Full portal</span>
-                {onTailscale ? (
-                  <span>
-                    <span>{remote.full ? "On" : "Off"}</span> <OnMac />
-                  </span>
-                ) : (
-                  <span className="inline">
-                    <span>{remote.full ? "On" : "Off"}</span>
-                    <button type="button" className="secondary small-button" onClick={() => void setFull(!remote.full)}>
-                      {remote.full ? "Turn off" : "Turn on"}
-                    </button>
-                    <code className="command">{configCommand("remote.full", String(!remote.full))}</code>
-                  </span>
-                )}
-              </div>
-            )}
           </div>
           <div className="card">
             {remote.enabled ? (
@@ -480,7 +469,7 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
                   type="button"
                   disabled={!passkey}
                   title={passkey ? undefined : "Register your passkey under Passkey in Settings first"}
-                  onClick={() => void act(setup, remote.enabled ? undefined : "Turn remote access on? Devices signed in to your Tailscale login can then read Klyro and answer decisions.")}
+                  onClick={() => void act(setup, remote.enabled ? undefined : setUpQuestion(full))}
                 >
                   {remote.enabled ? "Set up again" : "Set up"}
                 </button>
@@ -515,40 +504,39 @@ function RemoteSection({ remote, setRemote, reload }: { remote: RemoteView | und
               {remote.keys.length === 0 ? (
                 <p className="empty">No remote passkeys.</p>
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Device</th>
-                      <th>Page</th>
-                      <th>Registered</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {remote.keys.map((k) => {
-                      const action: AdminAction = { id: "remote-key-remove", key: k.id };
-                      return (
-                        <tr key={k.id}>
-                          <td>
-                            {k.label} <code className="command">{k.id.slice(0, 12)}</code>
-                          </td>
-                          <td>{k.origin}</td>
-                          <td>{ago(k.registeredAt)}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="secondary"
-                              title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
-                              onClick={() => void act(action, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
-                            >
-                              Remove
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <Table
+                  caption="Registered devices"
+                  captionHidden
+                  rows={remote.keys}
+                  rowKey={(k) => k.id}
+                  columns={[
+                    {
+                      key: "device",
+                      header: "Device",
+                      render: (k) => (
+                        <>
+                          {k.label} <code className="command">{k.id.slice(0, 12)}</code>
+                        </>
+                      ),
+                    },
+                    { key: "page", header: "Page", render: (k) => k.origin },
+                    { key: "registered", header: "Registered", render: (k) => ago(k.registeredAt) },
+                    {
+                      key: "remove",
+                      header: "Remove",
+                      render: (k) => (
+                        <button
+                          type="button"
+                          className="secondary"
+                          title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
+                          onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
+                        >
+                          Remove
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
               )}
             </div>
           )}
