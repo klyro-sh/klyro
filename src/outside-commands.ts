@@ -366,7 +366,7 @@ export async function createOutsideCommands(deps: OutsideCommandsDeps): Promise<
 /** Every check of one call, in SPEC's order; what it would start, or a refusal. Starts nothing but the worktree check's git. */
 async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, command: string): Promise<Plan> {
   requireDefaultFolders(deps, CALLER);
-  const { record } = await callingSession(deps, CALLER, "use it");
+  const { record } = await readable("sessions.json in its state folder", callingSession(deps, CALLER, "use it"));
   if (record.role !== "worker") throw new Refusal(`${CALLER} did not run: only a worker's session uses it`);
 
   const reason = await guardReason(deps, budget, record, command);
@@ -374,7 +374,7 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
 
   const [name = "", ...args] = readListedCommand(command);
 
-  const { roots, path } = await programFolders({ ...deps, config: await deps.config() }, record);
+  const { roots, path } = await programFolders({ ...deps, config: await readable("config.json in its config folder", deps.config()) }, record);
   const cwd = record.cwd;
   const env = programEnv(deps, record, path);
   if (name === "klyro") {
@@ -395,6 +395,13 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   // The config wins over the clone's, so an fsmonitor or a hooks folder written there after the check does not run.
   // Without an index, `git status` fails before it enters a folder of the worktree, and the CLI goes on without it.
   return { file, args, cwd, env: { ...env, ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: admin, GIT_WORK_TREE: cwd, GIT_INDEX_FILE: "/dev/null" } };
+}
+
+/** The same promise, but an error that is no refusal becomes one that says what to fix, without the error's own text, which can quote the file. */
+async function readable<T>(what: string, reading: Promise<T>): Promise<T> {
+  return reading.catch((error: unknown) => {
+    throw error instanceof Refusal ? error : new Refusal(`${what} cannot be read, so nothing was started. Tell your manager: the owner has to repair that file.`);
+  });
 }
 
 /** What the guard says of the call, asked as the hook asks it, for the session of the record. Any error refuses the call. */

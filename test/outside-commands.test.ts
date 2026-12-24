@@ -475,6 +475,15 @@ describe("the checks before a program starts", () => {
     }
   });
 
+  it("names the config or the session record when it cannot be read, without the error's text", async () => {
+    const fail = async () => { throw new Error("MARKER"); };
+    for (const [over, what] of [[{ config: fail }, "config.json in its config folder"], [{ sessions: { get: fail } }, "sessions.json in its state folder"]] as const) {
+      const { call, started } = await serve(over);
+      expect(await call("gh pr view 1")).toEqual({ text: `Klyro: ${what} cannot be read, so nothing was started. Tell your manager: the owner has to repair that file.`, isError: true });
+      expect(started).toEqual([]);
+    }
+  });
+
   it("passes on no variable or folder that could steer the program", async () => {
     const dropped = { GH_TOKEN: "x", GH_HOST: "x", GITHUB_TOKEN: "x", GIT_SSH_COMMAND: "x", GIT_COMMON_DIR: "x", NODE_OPTIONS: "x", BASH_ENV: "x", DYLD_INSERT_LIBRARIES: "x", LD_PRELOAD: "x" };
     const planted = join(records.w1.cwd, "bin");
