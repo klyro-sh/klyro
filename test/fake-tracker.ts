@@ -233,6 +233,11 @@ export class FakeTracker implements Tracker {
     return { ref, url: ticketUrl(ref) };
   }
 
+  async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    const ref = this.create(repo, title, body, []);
+    return { ref, url: ticketUrl(ref) };
+  }
+
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
     const repoKey = `${repo.owner}/${repo.repo}`.toLowerCase();
     return [...this.tickets.values()]
@@ -295,7 +300,7 @@ export class FakeTracker implements Tracker {
     };
   }
 
-  private create(repo: { owner: string; repo: string }, title: string, body: string): TicketRef {
+  private create(repo: { owner: string; repo: string }, title: string, body: string, marks = [MARKS.status("new")]): TicketRef {
     const repoKey = `${repo.owner}/${repo.repo}`.toLowerCase();
     const numbers = [...this.tickets.values()].filter((t) => ticketRepoKey(t.ref) === repoKey).map((t) => Number(ticketShortId(t.ref)));
     const ref = parseTicketRef(`${repo.owner}/${repo.repo}#${Math.max(0, ...numbers) + 1}`);
@@ -304,7 +309,7 @@ export class FakeTracker implements Tracker {
       title,
       body,
       closed: false,
-      marks: [MARKS.status("new")],
+      marks,
       subTickets: [],
       blockedBy: [],
       hiddenBlockers: 0,

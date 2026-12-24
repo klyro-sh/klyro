@@ -8,7 +8,7 @@ import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readEveryPage, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
-import { type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent } from "../tracker/tracker.js";
+import { type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
 const SUB_ISSUES_PER_TRACK = 100;
@@ -537,6 +537,25 @@ export async function createNewIssue(client: GitHubClient, repo: { owner: string
   await ensureKlyroLabels(client, repo.owner, repo.repo);
   const { data } = await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, labels: [statusLabel("new")] });
   return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
+}
+
+/**
+ * Opens an issue with no label and no parent. The request is sent without the
+ * client's retries. Only a 4xx says GitHub refused it; the client gives a lost
+ * connection the status 500.
+ */
+export async function createFollowUpIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+  let made: { number?: unknown; html_url?: unknown } | undefined;
+  try {
+    made = (await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, request: { retries: 0 } })).data;
+  } catch (error) {
+    const { status, message } = error as { status?: number; message?: string };
+    if (status !== undefined && status >= 400 && status < 500) throw error;
+    throw new TicketWriteUnconfirmedError(message ?? "no answer", { cause: error });
+  }
+  const { number, html_url: url } = made ?? {};
+  if (!Number.isSafeInteger(number) || typeof url !== "string" || url === "") throw new TicketWriteUnconfirmedError("the answer was cut short");
+  return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: number as number }), url };
 }
 
 /** Makes an issue a sub-issue of the track. The REST `id` it needs is not the issue number, so it is read first. */

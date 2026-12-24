@@ -46,14 +46,20 @@ export interface OwnChangeDeps<Host = OwnChangeHost> extends WorkerSelfDeps {
 
 const holdsSecret = (text: string): boolean => SECRET_PATTERNS.some((pattern) => text.includes(pattern));
 
-/** The title as it is sent. A title can become a commit message, where a closing reference counts too. */
-export function checkTitle(text: string, ticket: TicketRef): string {
+/** The title of a change or an issue as it is sent: one plain line, not too long, and nothing that looks like a token. */
+export function checkPlainTitle(text: string): string {
   const title = text.trim();
   if (title === "") throw new Refusal("the title is empty; pass --title '<text>'");
   const length = [...title].length;
   if (length > MAX_TITLE) throw new Refusal(`the title has ${length} characters; keep it to ${MAX_TITLE}`);
   if (hasUnsafeChar(title)) throw new Refusal("the title holds a line break or an invisible character; write it as one plain line");
   if (holdsSecret(title)) throw new Refusal("the title looks like it holds a token or key; take it out");
+  return title;
+}
+
+/** A change's title as it is sent. It can become a commit message, where a closing reference counts too. */
+export function checkTitle(text: string, ticket: TicketRef): string {
+  const title = checkPlainTitle(text);
   const [closing] = closingReferences(title, ticket);
   const closes = closing === undefined ? trackerClosings(title, ticket)?.[0] : formatTicketRef(closing);
   if (closes !== undefined) throw new Refusal(`the title closes ${closes}; reword it, and keep the closing line in the body file`);
@@ -76,7 +82,7 @@ function closingProblem(body: string, ticket: TicketRef): { readonly problem: st
 }
 
 /** Refuses a file with no text or one that looks like it holds a token. `noun` is what the file holds. Never quotes its text. */
-function checkFileText(text: string, file: string, noun: string): void {
+export function checkFileText(text: string, file: string, noun: string): void {
   if (text.trim() === "") throw new Refusal(`${file} is empty; write ${noun} in it`);
   if (holdsSecret(text)) throw new Refusal(`${file} looks like it holds a token or key; take it out`);
 }

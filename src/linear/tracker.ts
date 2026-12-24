@@ -10,8 +10,8 @@ import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
 import { marksFor } from "../tracker/marks.js";
-import { type ListedTicket, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, type Tracker } from "../tracker/tracker.js";
-import { type LinearOperation, linearQuery, readPages } from "./client.js";
+import { type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
+import { LinearHttpError, type LinearOperation, linearQuery, readPages } from "./client.js";
 import type { LinearSetup, Mapping } from "./config.js";
 import { ISSUE_LABELS_PAGE, type IssueChange, type LinearConversationComment, type LinearIssue, type LinearIssueDetail, type LinearTicketIssue, operations, TEAM_LABELS_PAGE } from "./operations.js";
 import { linearRef } from "./refs.js";
@@ -367,6 +367,20 @@ export class LinearTracker implements Tracker {
   async createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
     const ref = await this.create(repo, title, body);
     return { ref, url: ticketUrl(ref) };
+  }
+
+  /** The issue gets the team's own default state. The client never repeats a request. */
+  async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    this.checkRepo(repo);
+    const input = { teamId: this.mapping().team, title, description: body };
+    try {
+      const { issueCreate } = await this.api(operations.createIssue, { input });
+      const ref = this.ref(issueCreate.issue);
+      return { ref, url: ticketUrl(ref) };
+    } catch (error) {
+      if (error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
+      throw new TicketWriteUnconfirmedError(error instanceof Error ? error.message : String(error), { cause: error });
+    }
   }
 
   async linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {
