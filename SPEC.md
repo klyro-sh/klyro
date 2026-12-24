@@ -1151,7 +1151,7 @@ Input from GitHub reaches sessions as text (issues, review comments, dependencie
   1. The session is in Klyro's registry, checked as `klyro helper` checks it, with Klyro's state and config folders at their defaults, and it is a worker's.
   2. The guard's rules, the `klyro prove` lock and the GitHub budget step, by the function the guard hook uses, with the role, folder and session from the registry's record, never from the server's environment. A rule that throws, or a record of credential files that cannot be read, refuses the call; the other two allow it on their own errors.
   3. The text matches no pattern of `WORKER_DENY` and one of `EXCLUDED_COMMANDS`.
-  4. The text is cut into arguments exactly as `sh` would cut it, for the plain language the guard lets through; anything else is refused. No shell reads it.
+  4. The text is cut into arguments exactly as `sh` would cut it, for the plain language the guard lets through; anything else is refused. No shell reads it. The patterns of `WORKER_DENY` are matched once more on these arguments, where no quote can hide an option.
   5. For `gh`, which runs `git` there, the session's folder must be its worktree of Klyro's clone, with a git config that names no program (`trustWorktree` and `guardRepo`). The `git` that checks this is itself found by step 6's rule.
   6. The program: `klyro` is this build's own CLI, and `gh` is looked up as a runtime's command is, never in a folder a session can write.
   7. A `gh` call is counted in the GitHub budget record, and the program starts in the session's folder with an empty standard input.

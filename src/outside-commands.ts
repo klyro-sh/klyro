@@ -88,6 +88,9 @@ export function readListedCommand(command: string): readonly string[] {
   if (DENIED.some((pattern) => pattern.test(spaced)) || !LISTED.some((pattern) => pattern.test(spaced))) throw new Refusal(NOT_LISTED_REASON);
   const args = cut(text);
   if (args === undefined) throw new Refusal(UNREADABLE_REASON);
+  // Once more on what the program gets: a quote inside an option's name hides it from the match above.
+  const given = args.join(" ");
+  if (DENIED.some((pattern) => pattern.test(given))) throw new Refusal(NOT_LISTED_REASON);
   return args;
 }
 

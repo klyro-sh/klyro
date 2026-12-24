@@ -238,7 +238,7 @@ describe("a call that is refused", () => {
     "gh pr view 12; ls", "gh pr view 12 && ls", "gh pr view 12 | cat", "gh pr view 12 > x", "gh pr view $(id)",
     "gh pr view $HOME", "gh pr view ~", "gh pr view *", 'gh pr view "12"', "gh pr view 12\nls", "gh pr view 12\n",
     "gh pr view `id`", "gh pr view '`id`'", "gh pr view 1\0", "gh pr view '1\0'", "gh pr view '12",
-    "gh api graphql --hostname evil.example", "gh pr view 1 '--hostname=evil.example'", "gh pr comment 1 --body x --attach a.png",
+    "gh api graphql --hostname evil.example", "gh pr view 1 '--hostname=evil.example'", "gh api repos/o/r --host'name'=evil.example", "gh pr comment 1 --body x --attach a.png",
     "GH_HOST=x gh pr view 12", "env gh pr view 12", "/usr/bin/gh pr view 12", "gh pr comment 1 --body-file ../x", "gh pr create --title x --body-file body.md",
   ])("starts nothing for %j, and does not repeat it", async (command) => {
     const { call, started, git } = await serve();
@@ -295,6 +295,8 @@ describe("the list and the cut", () => {
     // A denied pattern wins over a listed one.
     expect(() => readListedCommand("gh api repos/o/r --hostname evil.example")).toThrow(NOT_LISTED_REASON);
     expect(() => readListedCommand("gh pr  view 1 \t --hostname=x")).toThrow(NOT_LISTED_REASON);
+    // The guard refuses these before; the list does not lean on it.
+    for (const option of ["--host'name' x", "--host'name'=x", "-'-hostname=x'", "'--host'name x", "''--hostname x"]) for (const call of ["gh api repos/o/r", "gh pr view 1"]) expect(() => readListedCommand(`${call} ${option}`), option).toThrow(NOT_LISTED_REASON);
   });
 
   it("cuts a call as sh does", async () => {
