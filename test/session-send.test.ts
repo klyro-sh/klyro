@@ -25,7 +25,7 @@ const typedRows = (rows: number) => {
 const PLACEHOLDER_SCREEN = EMPTY_SCREEN.replace("\u276f\u00a0", '\u276f\u00a0Try "fix the tests"');
 
 const TYPED = "w has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first.";
-const NO_BOX = "w's input box was not found on its screen; nothing was typed. Look at its terminal first.";
+const NO_BOX = "No empty input box was found on w's screen: it may hold a long text that was not sent; nothing was typed. Look at its terminal first.";
 const MENU = "w shows a menu or prompt that waits for a choice; nothing was typed.";
 const UNREADABLE = "w's screen could not be read; nothing was typed.";
 

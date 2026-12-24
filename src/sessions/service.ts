@@ -95,7 +95,7 @@ function sendRefusal(name: string, box: InputBoxReading): string | undefined {
     case "typed":
       return `${name} has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first.`;
     case "no-box":
-      return `${name}'s input box was not found on its screen; nothing was typed. Look at its terminal first.`;
+      return `No empty input box was found on ${name}'s screen: it may hold a long text that was not sent; nothing was typed. Look at its terminal first.`;
     case "menu":
     case "menu-in-box":
       return `${name} shows a menu or prompt that waits for a choice; nothing was typed.`;
