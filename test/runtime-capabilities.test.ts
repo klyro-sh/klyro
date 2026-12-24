@@ -177,6 +177,25 @@ describe("a worker on a runtime without os-sandbox under guard-only", () => {
   });
 });
 
+describe("a worker on a runtime whose deny rules need its sandbox", () => {
+  const needing = (): KnownRuntime => {
+    const runtime = stub();
+    return { ...runtime, security: { ...runtime.security, sandboxRequired: true } };
+  };
+
+  it.each([["refuse", {}], ["guard-only", GUARD_ONLY]])("does not start where the sandbox does not hold, with whenUnavailable at %s", async (_name, raw) => {
+    const w = await world(configWith("worker", raw), needing(), { ok: false, detail: "it did not hold" });
+    await expect(w.svc.startWorker(TICKET)).rejects.toThrow("no worker starts on runtime fake without its sandbox, whatever sessions.sandbox.whenUnavailable says: it did not hold");
+    expect(w.ensureWorktree).not.toHaveBeenCalled();
+    expect(w.live.size).toBe(0);
+  });
+
+  it("gets the sandbox where it holds", async () => {
+    const w = await world(configWith("worker", GUARD_ONLY), needing());
+    expect((await sessionSecurityPolicy(w.deps, "worker", needing())).sandbox).toMatchObject({ failIfUnavailable: true });
+  });
+});
+
 describe("role settings the runtime cannot honour", () => {
   it("are null and off in the policy, with the sandbox setting on and off, whatever the config's runtime is", async () => {
     for (const raw of [{}, SANDBOX_OFF]) {

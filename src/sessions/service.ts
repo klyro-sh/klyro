@@ -1132,7 +1132,8 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * The security policy a session of this role gets. With the sandbox off (or
  * no sandbox host), no rules: only the role's own settings and Klyro's own
  * MCP addresses, which every session gets. A worker where the sandbox cannot
- * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only".
+ * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only"
+ * and the runtime's deny rules hold without the sandbox (`sandboxRequired`).
  *
  * @param runtime The runtime the session is launched on. One that lacks a
  *   capability the role needs is refused before any other work.
@@ -1153,6 +1154,8 @@ export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role
     if (support.ok) {
       sandbox = true;
       failIfUnavailable = true;
+    } else if (runtime.security.sandboxRequired === true) {
+      throw new SessionError(`no worker starts on runtime ${runtime.id} without its sandbox, whatever sessions.sandbox.whenUnavailable says: ${support.detail}`);
     } else if (options.whenUnavailable === "refuse") {
       throw new SessionError(
         `no worker starts without the Bash sandbox: ${support.detail}; or set sessions.sandbox.whenUnavailable to "guard-only" to run workers with the guard alone`,

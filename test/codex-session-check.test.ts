@@ -1,8 +1,10 @@
 import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { EventEmitter } from "node:events";
+import type { Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import type { Runner, RunOptions, RunResult } from "../src/exec.js";
-import { main, type CheckTools } from "../src/runtimes/codex/session-check.js";
+import { connectLocally, CONNECT_MS, main, type CheckTools } from "../src/runtimes/codex/session-check.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
@@ -309,7 +311,7 @@ describe("the program", () => {
   const refusal = (code: string) => Object.assign(new Error(code), { code });
 
   /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
-  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)]) {
+  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE) {
     const tried: string[] = [];
     const attempt = (what: string, right: Error | undefined) => {
       tried.push(what);
@@ -326,7 +328,7 @@ describe("the program", () => {
       connect: async (to) => attempt(`connect ${to}`, refusal("ECONNREFUSED")),
     };
     let out = "";
-    await main(WORKTREE, P.home, port, tools, (text) => { out += text; });
+    await main(worktree, P.home, port, tools, (text) => { out += text; });
     return { out, tried };
   }
 
@@ -364,6 +366,27 @@ describe("the program", () => {
     const { out, tried } = await printed(undefined, undefined, "4000", listed);
     expect(out).toBe("");
     expect(tried.sort()).toEqual(every.filter((what) => what !== `write ${PROFILE}`));
+  });
+
+  it.each<[string, (socket: EventEmitter, timeOut: () => void) => void, string]>([
+    ["goes through", (socket) => socket.emit("connect"), "resolved"],
+    ["is refused", (socket) => socket.emit("error", refusal("EPERM")), "EPERM"],
+    ["is dropped without an answer", (_socket, timeOut) => timeOut(), "The connection was not answered"],
+  ])("waits no longer than its limit for a connection that %s", async (_name, happens, outcome) => {
+    let timeOut = () => {};
+    const setTimeout = vi.fn((_ms: number, then: () => void) => { timeOut = then; });
+    const socket = Object.assign(new EventEmitter(), { setTimeout, destroy: vi.fn() });
+    const open = vi.fn(() => socket as unknown as Socket);
+    const done = connectLocally(4000, open).then(() => "resolved", (error: Error) => error.message);
+    happens(socket, timeOut);
+    expect(await done).toBe(outcome);
+    expect(open).toHaveBeenCalledExactlyOnceWith({ host: "127.0.0.1", port: 4000 });
+    expect(setTimeout).toHaveBeenCalledExactlyOnceWith(CONNECT_MS, expect.any(Function));
+    expect(CONNECT_MS).toBeLessThan(15_000);
+  });
+
+  it("tries nothing in a folder that is not the check's", async () => {
+    expect(await printed(undefined, undefined, "4000", undefined, "/state/worktrees/octo/app/1")).toEqual({ out: "", tried: [] });
   });
 
   it.each(["", "0", "70000", "x"])("tries nothing without a real port: %j", async (port) => {

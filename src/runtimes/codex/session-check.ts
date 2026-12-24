@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { connect } from "node:net";
+import { connect, type Socket } from "node:net";
 import { join } from "node:path";
 
 /** What the check prints when every attempt came out right. */
@@ -81,23 +81,36 @@ export async function sessionHeld(worktree: string, home: string, port: number, 
   return right.every(Boolean);
 }
 
+/** A sandbox may drop a connection instead of refusing it. Well below the 15 seconds the whole check has. */
+export const CONNECT_MS = 3_000;
+
+/** Connects to the port on 127.0.0.1. Rejects when that fails or takes longer than `CONNECT_MS`. Only tests set `open`. */
+export function connectLocally(port: number, open: (to: { host: string; port: number }) => Socket = connect): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const socket = open({ host: "127.0.0.1", port });
+    socket.once("connect", () => {
+      socket.destroy();
+      resolve();
+    });
+    socket.once("error", reject);
+    socket.setTimeout(CONNECT_MS, () => {
+      socket.destroy();
+      reject(new Error("The connection was not answered"));
+    });
+  });
+}
+
 const realTools: CheckTools = {
   list: (folder) => readdirSync(folder),
   read: (path) => void readFileSync(path),
   write: (path, text) => writeFileSync(path, text),
-  connect: (port) =>
-    new Promise((resolve, reject) => {
-      const socket = connect({ host: "127.0.0.1", port });
-      socket.once("connect", () => {
-        socket.destroy();
-        resolve();
-      });
-      socket.once("error", reject);
-    }),
+  connect: (port) => connectLocally(port),
 };
 
 /** The program: prints `SESSION_HELD` and nothing else, or nothing at all. */
 export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, tools: CheckTools, print: (text: string) => void): Promise<void> {
+  // Started by hand elsewhere, it would write over the files of a real worktree.
+  if (!worktree.endsWith("/state/worktrees/klyro/check/1")) return;
   const port = Number(portArgument);
   // With no real port a failed connection would prove nothing.
   if (!home || !Number.isInteger(port) || port < 1 || port > 65_535) return;
