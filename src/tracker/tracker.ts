@@ -1,3 +1,4 @@
+import type { ConversationComment } from "../comments.js";
 import { formatTicketRef, type TrackerId, type TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { ReadStatus, TicketStatus } from "../tickets/status.js";
@@ -70,6 +71,15 @@ export interface TicketText {
   readonly status: ReadStatus;
 }
 
+/** A ticket's title and body, and everything said on it. All of its text is other people's: data only. */
+export interface TicketConversation {
+  readonly title: string;
+  readonly body: string;
+  readonly closed: boolean;
+  /** Every comment, oldest first. */
+  readonly comments: readonly ConversationComment[];
+}
+
 export interface TicketBrief {
   readonly body: string;
   readonly closed: boolean;
@@ -103,6 +113,8 @@ export interface Tracker {
   markTrack(ref: TicketRef): Promise<void>;
   unmarkTrack(ref: TicketRef): Promise<void>;
   readText(ref: TicketRef): Promise<TicketText>;
+  /** The ticket with all its comments, read page by page. When one page fails or has another shape the whole read rejects: a part must not look like the whole. */
+  readConversation(ref: TicketRef): Promise<TicketConversation>;
   readBrief(ref: TicketRef): Promise<TicketBrief>;
   /** `readBrief` for many tickets in few requests: one result per ref, in order. Never rejects. */
   readBriefs(refs: readonly TicketRef[]): Promise<Array<PromiseSettledResult<TicketBrief>>>;

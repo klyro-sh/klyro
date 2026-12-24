@@ -8,6 +8,7 @@ import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
+import { saveKey, saveOf } from "./test-bar";
 import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
@@ -84,16 +85,11 @@ const sentBodies = () => calls.filter((c) => c.body !== undefined);
 const sentTo = (path: string) => calls.filter((c) => c.path === path && c.body !== undefined).map((c) => c.body);
 const reads = () => calls.filter((c) => c.path === "/api/admin/config" && c.body === undefined).length;
 const button = (key: string, name: string) => within(rowOf(key)).getByRole("button", { name, hidden: true }) as HTMLButtonElement;
-const saveOf = (key: string) => within(rowOf(key)).queryByRole("button", { name: "Save", hidden: true }) as HTMLButtonElement | null;
 const resetOf = (key: string) => button(key, `Reset ${settingLabel(key)} to default`);
 /** The row's own status line, not the ListField's hidden one. */
-const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status[role="status"]');
+const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status');
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
-const press = async (key: string) => {
-  const save = saveOf(key);
-  if (save === null) throw new Error(`no Save on ${key}`);
-  await click(save);
-};
+const press = saveKey;
 const field = (key: string) => screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
 const type = (key: string, value: string) => fireEvent.change(field(key), { target: { value } });
 const addField = (key: string) => screen.getByLabelText(`Add to ${settingLabel(key)}`) as HTMLInputElement;

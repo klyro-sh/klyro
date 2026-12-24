@@ -9,6 +9,11 @@ import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, wa
 import { loadConfig } from "../config.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
 import { reportResult } from "../sessions/report.js";
+import { workerSelf } from "../sessions/worker-self.js";
+import { withoutBrief } from "../tickets/brief.js";
+import type { TicketConversation } from "../tracker/tracker.js";
+import { markedLines, othersLines } from "../text.js";
+import { commentJson, commentLines, hiddenSays, othersNote, safePrinter } from "./comment-lines.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -21,7 +26,7 @@ import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, 
 import type { CommandIo } from "./tracks.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
-import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, type TicketRef } from "../refs.js";
+import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketUrl, type TicketRef } from "../refs.js";
 
 export interface SessionCommandIo extends CommandIo {
   /** Runs a program attached to this terminal and resolves with its exit code. */
@@ -278,6 +283,20 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     });
 
   worker
+    .command("issue [ticket]")
+    .description("Print a ticket's title, body without its brief, and all its comments; this worker's own ticket when none is named (run from the worktree's top folder)")
+    .option("--json", "print them as JSON")
+    .allowExcessArguments(false)
+    .action(async (text: string | undefined, options: { json?: boolean }) => {
+      const self = await workerSelf({ env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}) }, "klyro worker issue");
+      const ref = text === undefined ? self.ref : parseTicketRef(text);
+      const issue = await (await createTrackService(deps)).readConversation(ref);
+      const safe = safePrinter(io);
+      if (options.json === true) return safe.printJson(issueJson(ref, issue));
+      for (const line of issueLines(ref, issue)) safe.print(line);
+    });
+
+  worker
     .command("artifact <run> <name>")
     .description("Save an artifact of a CI run on your own PR's head as one zip file in the top folder of this worker's worktree (run from there); it is never unpacked")
     .allowExcessArguments(false)
@@ -331,6 +350,45 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     .action(async () => {
       print(await workerFetch(deps));
     });
+}
+
+const ISSUE_NOTE = othersNote("the tracker", "the title, the text and the comments");
+
+/** The plain listing of `klyro worker issue`. */
+function issueLines(ref: TicketRef, { title, body, closed, comments }: TicketConversation): string[] {
+  const name = formatTicketRef(ref);
+  const { briefLeftOut, text } = withoutBrief(body);
+  const marked = (others: string) => markedLines(others).map((line) => `    ${line}`);
+  const brief = {
+    no: [],
+    yes: [`  the brief is left out here: \`klyro brief show ${name}\` prints it`],
+    "no-end-marker": [`  the brief has no end marker, so all text from its start marker on is left out here: see \`klyro brief show ${name}\``],
+  }[briefLeftOut];
+  return [
+    `${name}  ${closed ? "closed" : "open"}  ${ticketUrl(ref)}`,
+    `  ${ISSUE_NOTE}`,
+    "  title:",
+    ...marked(title),
+    ...brief,
+    ...(text.trim() !== "" ? ["  text:", ...marked(text)] : [briefLeftOut === "no" ? "  no text" : "  no text besides the brief"]),
+    comments.length === 0 ? "  no comments" : `  comments: ${comments.length}`,
+    ...comments.flatMap((comment) => commentLines(comment, "comment", hiddenSays(comment.hidden))),
+  ];
+}
+
+/** The same for `--json`. */
+function issueJson(ref: TicketRef, { title, body, closed, comments }: TicketConversation): Record<string, unknown> {
+  const { briefLeftOut, text } = withoutBrief(body);
+  return {
+    ref: formatTicketRef(ref),
+    url: ticketUrl(ref),
+    closed,
+    note: ISSUE_NOTE,
+    briefLeftOut,
+    title,
+    text: text.trim() === "" ? [] : othersLines(text),
+    comments: comments.map((comment) => commentJson(comment, { hidden: comment.hidden })),
+  };
 }
 
 /**

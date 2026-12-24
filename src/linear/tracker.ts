@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { ConversationComment } from "../comments.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { retryingOnce } from "../once.js";
 import { type TicketRef, ticketShortId, ticketUrl } from "../refs.js";
@@ -9,10 +10,10 @@ import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
 import { marksFor } from "../tracker/marks.js";
-import { type ListedTicket, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, TicketNotFoundError, type TicketText, type TicketWithParent, type Tracker } from "../tracker/tracker.js";
+import { type ListedTicket, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, type Tracker } from "../tracker/tracker.js";
 import { type LinearOperation, linearQuery, readPages } from "./client.js";
 import type { LinearSetup, Mapping } from "./config.js";
-import { ISSUE_LABELS_PAGE, type IssueChange, type LinearIssue, type LinearIssueDetail, type LinearTicketIssue, operations, TEAM_LABELS_PAGE } from "./operations.js";
+import { ISSUE_LABELS_PAGE, type IssueChange, type LinearConversationComment, type LinearIssue, type LinearIssueDetail, type LinearTicketIssue, operations, TEAM_LABELS_PAGE } from "./operations.js";
 import { linearRef } from "./refs.js";
 
 const marks = marksFor("linear");
@@ -39,6 +40,18 @@ const receiptSchema = z.string().regex(/^[a-f0-9]{64}$/);
 /** The number that stands for a comment in ResultComment, which has no room for Linear's UUID. The comment's URL keeps the UUID. */
 export function commentId(uuid: string): number {
   return Number.parseInt(createHash("sha256").update(uuid).digest("hex").slice(0, 13), 16);
+}
+
+/** Who wrote a comment. Someone outside the workspace is marked: their name may equal a workspace user's. */
+function authorOf({ botActor, user, externalUser }: LinearConversationComment): string {
+  if (botActor) return botActor.name ?? "";
+  if (user) return user.displayName;
+  return externalUser ? `${externalUser.displayName} (external)` : "";
+}
+
+function toConversationComment(comment: LinearConversationComment): ConversationComment {
+  const { id, url, body, createdAt, botActor } = comment;
+  return { id, author: authorOf(comment), bot: botActor !== null, at: createdAt, url: url.startsWith("https://") ? url : "", body, hidden: false };
 }
 
 /** The Linear tracker: a ticket is an issue of the mapped team, and a track is one with sub-issues. */
@@ -154,6 +167,14 @@ export class LinearTracker implements Tracker {
     const issue = await this.detail(ref);
     const { title, closed, status, statusProblem } = this.ticket(issue);
     return { title, closed, body: issue.description ?? "", status: { status, ...(statusProblem ? { problem: statusProblem } : {}) } };
+  }
+
+  async readConversation(ref: TicketRef): Promise<TicketConversation> {
+    const issue = await this.detail(ref);
+    const newestFirst = await readPages(async (after) => (await this.api(operations.conversation, { id: issue.id, after })).issue.comments);
+    // Reversed before the stable sort, so that comments of one time stay oldest first too.
+    const comments = newestFirst.reverse().sort((a, b) => Date.parse(a.createdAt) - Date.parse(b.createdAt));
+    return { title: issue.title, body: issue.description ?? "", closed: this.ticket(issue).closed, comments: comments.map(toConversationComment) };
   }
 
   /** The id of the key's user. */

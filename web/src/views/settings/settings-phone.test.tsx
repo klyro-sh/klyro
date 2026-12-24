@@ -10,6 +10,7 @@ import { at, type Call, stubFetch } from "../../test-fetch";
 import { stubWidth } from "../../test-media";
 import { removePasskey, stubPasskey, stubStorage } from "../../test-passkey";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
+import { barButton, barError } from "./test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -517,23 +518,25 @@ describe("Settings on a phone", () => {
     routes["POST /api/settings"] = () => ({ command: "klyro config set timeZone Europe/Sofia", settings: settingsView });
     await load("/settings");
     await tap(row("General"));
-    const save = async () => {
-      fireEvent.change(zone(), { target: { value: "Europe/Sofia" } });
-      await tap(within(zone().closest<HTMLElement>("[data-setting]")!).getByRole("button", { name: "Save" }));
+    const save = async (value: string) => {
+      fireEvent.change(zone(), { target: { value } });
+      await tap(barButton("Save"));
     };
-    await save();
-    expect(screen.getByText("Ran: klyro config set timeZone Europe/Sofia")).toBeTruthy();
+    const said = () => zone().closest("[data-setting]")?.querySelector("p.status")?.textContent;
+    await save("Europe/Sofia");
+    expect(said()).toBe("Ran: klyro config set timeZone Europe/Sofia");
     await press();
-    expect(screen.getByText("Ran: klyro config set timeZone Europe/Sofia")).toBeTruthy();
+    expect(said()).toBe("Ran: klyro config set timeZone Europe/Sofia");
 
     await tap(row("General"));
     const held = new Promise<void>((resolve) => (answer = resolve));
     routes["POST /api/settings"] = () => held.then(() => Promise.reject(new Error("the config is locked")));
-    await save();
+    await save("Europe/Rome");
     await press();
     expectList();
     await act(async () => answer());
-    expect(await screen.findByText("Not changed: the config is locked")).toBeTruthy();
+    expect(barError()).toBe("Not changed: the config is locked");
+    expect(said()).toBe("Not changed: the config is locked");
   });
 });
 

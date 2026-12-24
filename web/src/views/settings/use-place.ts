@@ -1,7 +1,7 @@
 import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNarrow } from "../../narrow";
 import { areaOf, SECTIONS, type SectionId } from "./areas";
-import { firstControl } from "./SettingRow";
+import { firstControl } from "./drafts";
 
 /** The field of history.state that marks an entry the list opened: the entry before it is the list. */
 const MARK = "klyroSettingsSection";

@@ -21,6 +21,7 @@ import {
   NumberField,
   type NumberFieldProps,
   SaveBar,
+  type SaveBarProps,
   Select,
   SidePanel,
   Table,
@@ -159,9 +160,9 @@ function ToastDemo() {
   );
 }
 
-function SaveBarDemo({ change, command, busy }: { change: string; command: string; busy?: boolean }) {
+function SaveBarDemo(props: Omit<SaveBarProps, "onUndo" | "onSave">) {
   const toast = useToast();
-  return <SaveBar change={change} command={command} busy={busy} onUndo={() => toast.show("Undo chosen")} onSave={() => toast.show("Save chosen")} />;
+  return <SaveBar {...props} onUndo={() => toast.show("Undo chosen")} onSave={() => toast.show("Save chosen")} />;
 }
 
 const ITEMS = [
@@ -395,6 +396,19 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
       Example: () => <SaveBarDemo change={`Base branch: main to ${LONG_REF}`} command={`klyro config set base ${LONG_REF}`} />,
     },
     { state: "loading", wide: true, Example: () => <SaveBarDemo change="Workers at once: 8 to 9" command="klyro config set runner.maxWorkers 9" busy /> },
+    {
+      state: "several",
+      wide: true,
+      Example: () => (
+        <SaveBarDemo change="Workers at once: 8 to 9" command="klyro config set runner.maxWorkers 9">
+          <details>
+            <summary>All 2 changes</summary>
+            <Button variant="text">Time zone: UTC to Europe/Sofia</Button> <Button variant="text">Workers at once: 8 to 9</Button>
+          </details>
+        </SaveBarDemo>
+      ),
+    },
+    { state: "not valid", wide: true, Example: () => <SaveBarDemo change="Workers at once: not valid" error="Must be a whole number from 1 to 20." canSave={false} /> },
   ],
   LinkRow: [
     { state: "app", Example: () => <LinkRow label={LONG_REF} value={LONG_REF} to="/board" /> },
