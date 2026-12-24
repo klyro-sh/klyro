@@ -46,3 +46,8 @@ export function headingOf(count: number | undefined): string {
   if (count === 0) return "Nothing needs you";
   return count === 1 ? "One needs you" : `${count} need you`;
 }
+
+/** What an open item says once it left the items. */
+export const GONE = "This no longer needs you.";
+/** What it says instead when a decision in the list now asks the same. */
+export const ASKED = "This is now a question in the list.";

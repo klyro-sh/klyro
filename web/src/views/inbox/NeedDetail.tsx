@@ -7,9 +7,6 @@ import { LinkRow } from "../../components";
 import { RelatedBar } from "../../related";
 import type { Item } from "./items";
 
-export const GONE = "This no longer needs you.";
-/** What it says instead when a decision in the list now asks the same. */
-export const ASKED = "This is now a question in the list.";
 const HEALTH = "/system?tab=health";
 
 export interface NeedDetailProps {

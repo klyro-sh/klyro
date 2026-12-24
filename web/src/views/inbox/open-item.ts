@@ -2,8 +2,7 @@
 import { useState } from "react";
 import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
 import { groupOf } from "../../decision-groups";
-import { covers, isItemId, type Item } from "./items";
-import { ASKED, GONE } from "./NeedDetail";
+import { ASKED, covers, GONE, isItemId, type Item } from "./items";
 
 export interface OpenItemRead {
   /** The open id, an item's or a decision's. */
