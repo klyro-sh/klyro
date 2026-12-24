@@ -247,6 +247,7 @@ const SCREEN: ScreenReader = {
     // A working turn and a menu draw no box. On any other screen the reader cannot tell, so it says something is typed.
     return last === WORKING || options.length > 0 ? undefined : "(no input box found)";
   },
+  boxFound: (screen) => readScreen(screen).box !== undefined,
   boxShowsMenu: (screen) => readScreen(screen).menuInBox,
   peek: (screen) => screen,
   permissionPrompt: () => false,

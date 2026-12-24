@@ -25,6 +25,18 @@
 .terminal-plain { margin: 0; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.2; overflow: auto; white-space: pre; }
 .terminal-status { margin: 0; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 .terminal-status.typing { color: var(--warn); font-weight: var(--weight-strong); }
+/* The keys a phone's keyboard lacks: five equal buttons, so their words keep little space at the sides. */
+.session-keys { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: var(--space-3); }
+.session-keys > .k-button { padding: var(--space-3) 0; white-space: nowrap; }
+/* The field: the input beside Send, and a line under them that keeps its height while it is empty. */
+.session-field { flex: none; margin: var(--space-4) 0 0; }
+.session-field-row { display: flex; align-items: flex-end; gap: var(--space-4); }
+.session-field-row > .k-field { flex: 1 1 0; min-width: 0; }
+.session-field-row > .k-button { flex: none; }
+.session-field-status { min-height: calc(var(--text-sm) * var(--leading-body)); margin: var(--space-2) 0 0; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
+.session-field-status.bad { color: var(--bad); }
+/* A press on a disabled button goes to its row, which keeps the focus where it is. */
+.session-keys > .k-button:disabled, .session-field-row > .k-button:disabled { pointer-events: none; }
 .terminal-find { display: flex; gap: var(--space-3); }
 .terminal-find input { flex: 1; min-width: 0; font: inherit; padding: var(--space-2) var(--space-4); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); }
 
@@ -39,5 +51,9 @@
 
 @media (max-width: 720px) {
   .terminal-screen, .terminal-plain { font-size: var(--text-xs); }
+  /* Low enough that the terminal's last lines, the keys and the field show together. ScreenView has neither, and keeps its height. */
+  .terminal-screen:not(.terminal-plain) { height: 45svh; min-height: 0; }
+  /* 16px, so that iOS does not zoom into the field. */
+  .session-field .k-input { font-size: var(--text-lead); }
   .session-tools .k-menu-item { min-height: var(--control-height); }
 }

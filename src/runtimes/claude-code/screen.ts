@@ -192,6 +192,8 @@ export const CLAUDE_CODE_SCREEN: ScreenReader = {
   state: screenState,
   menuOptions,
   typedText: typedPromptText,
+  // False also for a typed text of more than 6 rows, whose lower rule `promptBox` does not look for.
+  boxFound: (screen) => promptBox(screen) !== undefined,
   boxShowsMenu,
   peek: peekText,
   permissionPrompt: (bottom) => PERMISSION_PROMPT.test(bottom),

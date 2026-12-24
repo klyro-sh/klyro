@@ -10,6 +10,10 @@ import type { OwnerAction } from "./shared-actions.js";
 export type { RoleChoices };
 
 export type CheckStatus = "ok" | "warn" | "fail";
+
+/** The most characters a message to a session has: the route refuses a longer one. */
+export const MAX_MESSAGE = 4000;
+
 export const TICKET_STATUSES = ["new", "ready", "working", "review", "held", "done"] as const;
 export type TicketStatusName = (typeof TICKET_STATUSES)[number];
 /** A session role's `remoteControl`: "owner" leaves Claude Code's Remote Control to the owner's own setting. */

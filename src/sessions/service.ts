@@ -77,6 +77,35 @@ export interface SessionView {
   readonly activity?: SessionActivity;
 }
 
+/** What a session's screen says about its input box, right before a line is typed into it. */
+type InputBoxReading =
+  /** The capture failed, with tmux's own error. */
+  | { readonly found: "unreadable"; readonly error: unknown }
+  /** A menu or the folder-trust prompt on the screen, as the session's state. */
+  | { readonly found: "menu"; readonly state: SessionState }
+  | { readonly found: "menu-in-box" }
+  /** `typed`: the reader holds back all the same, since it cannot tell. */
+  | { readonly found: "no-box"; readonly typed: boolean }
+  | { readonly found: "typed" }
+  | { readonly found: "empty" };
+
+/** Why `send` with `emptyBox` types nothing, or undefined on an empty box. Holds neither the typed text nor tmux's error. */
+function sendRefusal(name: string, box: InputBoxReading): string | undefined {
+  switch (box.found) {
+    case "typed":
+      return `${name} has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first.`;
+    case "no-box":
+      return `${name}'s input box was not found on its screen; nothing was typed. Look at its terminal first.`;
+    case "menu":
+    case "menu-in-box":
+      return `${name} shows a menu or prompt that waits for a choice; nothing was typed.`;
+    case "unreadable":
+      return `${name}'s screen could not be read; nothing was typed.`;
+    case "empty":
+      return undefined;
+  }
+}
+
 /** What the service needs from tmux and git; tests pass fakes. */
 export type TmuxHost = Pick<Tmux, "newSession" | "list" | "send" | "capture" | "kill" | "attachCommand"> & Partial<Pick<Tmux, "sendKey" | "sendNamedKey">>;
 export type WorkspaceHost = Pick<Workspaces, "ensureWorktree" | "removeWorktree">;
@@ -425,7 +454,34 @@ export class SessionService {
     return matchSession(await this.list(), (v) => v.record, nameOrRef);
   }
 
-  async send(nameOrRef: string, text: string): Promise<SessionView> {
+  /**
+   * Reads the session's screen once, with styles, and says what a line typed
+   * now would meet. A menu or prompt comes first, then a missing box, then a
+   * typed line: a reader may call a screen with no box typed text. What is
+   * typed there is never returned.
+   */
+  private async readInputBox(record: SessionRecord): Promise<InputBoxReading> {
+    let screen: string;
+    try {
+      screen = await this.deps.tmux.capture(record.name, undefined, { styles: true });
+    } catch (error) {
+      return { found: "unreadable", error };
+    }
+    const reader = this.screenOf(record.role);
+    const state = sessionState(reader.state(plainScreen(screen)));
+    if (state !== "running") return { found: "menu", state };
+    if (reader.boxShowsMenu(screen)) return { found: "menu-in-box" };
+    const typed = reader.typedText(screen) !== undefined;
+    if (!reader.boxFound(screen)) return { found: "no-box", typed };
+    return { found: typed ? "typed" : "empty" };
+  }
+
+  /**
+   * Types a message into a running session and submits it. With `emptyBox`,
+   * it first reads the screen once more and types nothing unless the input
+   * box is there and empty, so the message never joins a line already typed.
+   */
+  async send(nameOrRef: string, text: string, options: { readonly emptyBox?: boolean } = {}): Promise<SessionView> {
     if (text.trim() === "") throw new SessionError("the message is empty");
     const session = await this.find(nameOrRef);
     if (session.state === "needs-trust") {
@@ -439,6 +495,10 @@ export class SessionService {
       );
     }
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
+    if (options.emptyBox === true) {
+      const refusal = sendRefusal(session.record.name, await this.readInputBox(session.record));
+      if (refusal !== undefined) throw new SessionError(refusal);
+    }
     await recordSent(this.deps.stateDir, session.record.name, text);
     await this.deps.tmux.send(session.record.name, text);
     return session;
@@ -458,14 +518,13 @@ export class SessionService {
     if (activity === undefined) throw new SessionError(`${name} has no activity record; only an idle session is compacted`);
     if (activity !== "idle" && activity !== "waiting-manager") throw new SessionError(`${name} is ${activity}; only an idle session is compacted`);
     // One read decides, right before the send: the screen shown now, not the one `find` saw.
-    const screen = await this.deps.tmux.capture(name, undefined, { styles: true });
-    const reader = this.screenOf(session.record.role);
-    const state = sessionState(reader.state(plainScreen(screen)));
-    if (state !== "running") {
-      throw new SessionError(`${name} shows a ${this.displayNameOf(session.record.role)} menu or prompt waiting for a choice (${state}); nothing was typed`);
+    const box = await this.readInputBox(session.record);
+    if (box.found === "unreadable") throw box.error;
+    if (box.found === "menu") {
+      throw new SessionError(`${name} shows a ${this.displayNameOf(session.record.role)} menu or prompt waiting for a choice (${box.state}); nothing was typed`);
     }
-    if (reader.boxShowsMenu(screen)) throw new SessionError(`${name} shows a menu in its input box; nothing was typed`);
-    if (reader.typedText(screen) !== undefined) throw new SessionError(`${name} has text typed in its input box; nothing was typed`);
+    if (box.found === "menu-in-box") throw new SessionError(`${name} shows a menu in its input box; nothing was typed`);
+    if (box.found === "typed" || (box.found === "no-box" && box.typed)) throw new SessionError(`${name} has text typed in its input box; nothing was typed`);
     await recordSent(this.deps.stateDir, name, "/compact");
     await this.deps.tmux.send(name, "/compact");
     return session;

@@ -364,6 +364,9 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
       expect(typeof typed, "the typed text").toBe("string");
       expect(typed).not.toBe("");
       expect(screen.typedText(screens.empty)).toBeUndefined();
+      expect(screen.boxFound(screens.empty), "the empty box is found").toBe(true);
+      expect(screen.boxFound(screens.typed), "the box with a typed line is found").toBe(true);
+      expect(screen.boxFound(""), "no box on an empty screen").toBe(false);
       expect(screen.boxShowsMenu(screens.boxMenu)).toBe(true);
       expect(screen.boxShowsMenu(screens.empty)).toBe(false);
       expect(screen.state(screens.menu.screen)).toBe("menu");
@@ -372,7 +375,7 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
       expect(screen.menuOptions(screens.menu.screen)).toEqual(screens.menu.options);
       expect(screen.menuOptions(screens.running)).toEqual([]);
       if (screens.hidden !== null) expect(screen.peek(screens.hidden.screen)).not.toContain(screens.hidden.text);
-      for (const read of ["state", "menuOptions", "typedText", "boxShowsMenu", "peek", "permissionPrompt", "usageLimit", "compactAsk", "statusLine"] as const) {
+      for (const read of ["state", "menuOptions", "typedText", "boxFound", "boxShowsMenu", "peek", "permissionPrompt", "usageLimit", "compactAsk", "statusLine"] as const) {
         expect(() => screen[read](""), read).not.toThrow();
       }
       expect(() => screen.trust.read("", "/klyro-contract", "/klyro-home", "no"), "trust.read").not.toThrow();

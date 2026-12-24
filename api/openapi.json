@@ -1559,7 +1559,7 @@
     "/sessions/send": {
       "post": {
         "operationId": "postSessionSend",
-        "summary": "Type a message into a session (`klyro session send`)",
+        "summary": "Type a message into a session whose input box is empty (`klyro session send`)",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "requestBody": {

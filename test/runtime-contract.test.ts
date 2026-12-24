@@ -283,6 +283,7 @@ const BROKEN: readonly Broken[] = [
     broken: "a deny prints nothing",
     make: (r) => ({ ...r, hooks: { ...r.hooks, reply: (hook, reply) => (reply.kind === "deny" ? "" : r.hooks.reply(hook, reply)) } }),
   },
+  { fails: "screen", broken: "boxFound finds a box on every screen", make: (r) => ({ ...r, screen: { ...r.screen, boxFound: () => true } }) },
   { fails: "screen", broken: "typedText never finds text", make: (r) => ({ ...r, screen: { ...r.screen, typedText: () => undefined } }) },
   { fails: "screen", broken: "peek shows the screen as it is", make: (r) => ({ ...r, screen: { ...r.screen, peek: (screen) => screen } }) },
   { fails: "trust prompt", broken: "read finds no problem", make: (r) => ({ ...r, screen: { ...r.screen, trust: { ...r.screen.trust, read: () => [] } } }) },

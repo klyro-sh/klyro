@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { MAX_MESSAGE } from "./shared.js";
 import { NEED_ACTIONS } from "./shared-actions.js";
 import type { ActionResult, AwayResult, AwayView } from "./shared-actions.js";
 import type { Assert, Matches } from "./schema-checks.js";
@@ -34,7 +35,7 @@ export const sessionStartBody = z
 export const sessionStopBody = z
   .strictObject({ session, keepWorktree: z.boolean().default(false), force: z.boolean().default(false) })
   .meta({ id: "SessionStopRequest" });
-export const sessionSendBody = z.strictObject({ session, text: z.string().trim().min(1).max(4000) }).meta({ id: "SessionSendRequest" });
+export const sessionSendBody = z.strictObject({ session, text: z.string().trim().min(1).max(MAX_MESSAGE) }).meta({ id: "SessionSendRequest" });
 export const sessionChooseBody = z.strictObject({ session, option: z.number().int().min(1).max(9) }).meta({ id: "SessionChooseRequest" });
 export const sessionPeekBody = z.strictObject({ session, lines: z.number().int().min(1).max(500).default(40) }).meta({ id: "SessionPeekRequest" });
 export const ticketStatusBody = z.strictObject({ issue, status: z.string().max(20) }).meta({ id: "TicketStatusRequest" });

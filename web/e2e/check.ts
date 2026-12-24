@@ -898,18 +898,65 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The name of each of a phone's keys under the terminal. */
+const SESSION_KEYS = ["Esc", "Ctrl C", "Up", "Down", "Enter"] as const;
+
 /**
- * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
+ * The field that writes to the open session, and on a phone the keys and the terminal's height, in windows 800 and
+ * 500px high: each control shows, inside the page's width and THUMB high, the input's text is at least 16px, so iOS
+ * does not zoom, and the terminal's box is at most 45% of the window. At 1280px the input ends inside the window.
+ */
+async function writeProblems(page: Page, width: number): Promise<Problem[]> {
+  const problems: Problem[] = [];
+  const input = page.getByRole("textbox", { name: "Write to this session", exact: true });
+  if (width > 720) {
+    const box = (await input.count()) === 1 ? await input.boundingBox() : null;
+    if (box === null) return [{ selector: ".session-field input", detail: "does not show" }];
+    if (width === 1280 && box.y + box.height > HEIGHT) problems.push({ selector: ".session-field input", detail: `ends at ${box.y + box.height}px, below the window's ${HEIGHT}px` });
+    return problems;
+  }
+  const keys = page.getByRole("group", { name: "Keys for this session", exact: true });
+  const controls = [
+    ...SESSION_KEYS.map((name) => [name, keys.getByRole("button", { name, exact: true })] as const),
+    ["the input", input] as const,
+    ["Send", page.getByRole("button", { name: "Send", exact: true })] as const,
+  ];
+  for (const height of [800, 500]) {
+    await page.setViewportSize({ width, height });
+    await settle(page);
+    const at = `in a window ${height}px high`;
+    for (const [name, control] of controls) {
+      const box = (await control.count()) === 1 ? await control.boundingBox() : null;
+      if (box === null) problems.push({ selector: name, detail: `does not show ${at}` });
+      else {
+        if (box.height < THUMB) problems.push({ selector: name, detail: `height: ${box.height}px high, under ${THUMB}px, ${at}` });
+        if (box.x < 0 || box.x + box.width > width) problems.push({ selector: name, detail: `from ${box.x} to ${box.x + box.width}px, outside the page's ${width}px, ${at}` });
+      }
+    }
+    if ((await input.count()) === 1) {
+      const size = await input.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+      if (size < 16) problems.push({ selector: "the input", detail: `text of ${size}px, under 16px, ${at}` });
+    }
+    const terminal = await page.locator(".terminal-screen").boundingBox();
+    if (terminal === null || terminal.height > height * 0.45) problems.push({ selector: ".terminal-screen", detail: `${terminal?.height ?? 0}px high, not at most 45% of the window, ${at}` });
+  }
+  await page.setViewportSize({ width, height: HEIGHT });
+  return problems;
+}
+
+/**
+ * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
+ * is under 80 columns. The field and a phone's keys show only with `remote.full` on, where `writeProblems` checks
+ * them. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
  * cannot allowlist it.
  */
 async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
     for (const theme of THEMES) {
-      for (const width of [360, 768]) {
+      for (const width of WIDTHS) {
         const label = `${view} ${theme} ${width}`;
         const problems: Problem[] = [];
         const { context, page, errors } = await open(browser, theme, width);
@@ -951,6 +998,8 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
           await short(".k-list-detail-back");
           await short(".session-tools a, .session-tools button");
+          if (view === SESSION_VIEWS.full) problems.push(...(await writeProblems(page, width)));
+          else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
           await page.getByRole("button", { name: "More", exact: true }).click();
           await page.getByRole("menu").waitFor({ timeout: STEP_MS });
           await layout("open");

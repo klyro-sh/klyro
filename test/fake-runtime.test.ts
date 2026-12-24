@@ -114,6 +114,7 @@ describe("the fake's own formats", () => {
     expect(fake.screen.typedText("$ ")).toBeTruthy();
     expect(fake.screen.typedText("fake… working")).toBeUndefined();
     expect(fake.screen.typedText("fake> ?")).toBe("?");
+    expect(["$ ", "fake… working", "fake>", "fake> ?"].map((s) => fake.screen.boxFound(s))).toEqual([false, false, true, true]);
   });
 
   it("reads its settings back and throws on any other text", () => {
