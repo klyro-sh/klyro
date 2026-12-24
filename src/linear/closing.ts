@@ -77,10 +77,16 @@ export function linearLinks(text: string, ticket: TicketRef): string[] {
   return issuesAfter(LINKING, text, ticket);
 }
 
+/** What the ids of the ticket's own team start with, such as `APP-`. */
+export function linearTeamPrefix(ticket: TicketRef): string {
+  const { id } = linearParts(ticket.key);
+  return id.slice(0, id.lastIndexOf("-") + 1);
+}
+
 /** The issues of the ticket's own team that stand right after a match of `words`, alone or in a list. */
 function issuesAfter(words: RegExp, text: string, ticket: TicketRef): string[] {
-  const { workspace, id } = linearParts(ticket.key);
-  const team = id.slice(0, id.lastIndexOf("-") + 1);
+  const { workspace } = linearParts(ticket.key);
+  const team = linearTeamPrefix(ticket);
   const found = new Set<string>();
   for (const shown of paragraphs(text)) {
     for (const keyword of shown.matchAll(words)) {

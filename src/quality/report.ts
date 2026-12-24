@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
-import { trackerClosings, trackerLinks } from "../tracker/closings.js";
+import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -119,12 +119,11 @@ export function parseFindings(text: string): { file?: FindingsFile; problems: st
  */
 export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[] {
   const own = ticketShortId(ticket);
-  // A GitHub ticket's short id is a bare number: it has no team, so no id fits.
-  const team = own.slice(0, own.lastIndexOf("-") + 1);
+  const team = followUpPrefix(ticket);
   return file.findings.flatMap((f) => {
     if (f.disposition.kind !== "deferred" || typeof f.disposition.issue === "number") return [];
     const id = f.disposition.issue;
-    if (team === "") return [`${f.id}: ${id} is a Linear issue's id, but the ticket is on GitHub; give the number of the follow-up's GitHub issue`];
+    if (team === undefined) return [`${f.id}: ${id} is a Linear issue's id, but the ticket is not on Linear; give the number of the follow-up's GitHub issue`];
     if (!id.startsWith(team)) return [`${f.id}: ${id} is not an issue of the ticket's own Linear team, whose ids start with ${team}`];
     if (id === own) return [`${f.id}: ${id} is the ticket itself; name the follow-up it is deferred to`];
     // The whole line too: a backtick in one field can end a code span that hides a closing word in another.
