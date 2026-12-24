@@ -1,4 +1,4 @@
-import type { RoleChoices, SettingsView } from "../../../../src/web/shared";
+import type { RoleChoices, RoleView, SettingsView } from "../../../../src/web/shared";
 import type { ConfigField, ConfigView } from "../../../../src/web/shared-admin";
 
 /** The defaults GET /api/settings sends with the default config, for the web tests (web/e2e/fixtures.ts keeps its own copy: it has its own tsconfig). */
@@ -25,6 +25,10 @@ export const SETTINGS_DEFAULTS: SettingsView["defaults"] = {
   switches: { autoMerge: false, requireSignature: true, scenarioBeforeMerge: false, requireBriefReview: true, paused: false, readyFloor: 2, qualityGate: true, holdNewDependencies: true },
 };
 
+/** The read-only helpers, none bound to a runtime, as GET /api/roles sends them. */
+export const helperRoles = (): RoleView[] =>
+  ["klyro-brief-reviewer", "klyro-code-reviewer", "klyro-premise-checker", "klyro-security-reviewer"].map((name) => ({ name, kind: "agent", model: null, runtime: null, shippedModel: "opus", tools: "Read, Grep, Glob", choices: { ...CHOICES, acceptsOtherModels: false }, shipped: "Reviews.", additions: "" }));
+
 /** A role's choices for the Claude Code runtime, as GET /api/roles sends them. */
 export const CHOICES: RoleChoices = { runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh", "max"], autoCompact: true, remoteControl: true };
 
@@ -37,7 +41,7 @@ export const SETTINGS_VIEW: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [],
   log: [],

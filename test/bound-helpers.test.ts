@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { runProcess } from "../src/exec.js";
 import { guardBash, pluginDir } from "../src/plugin/hooks.js";
@@ -9,7 +10,7 @@ import { helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SET
 import type { RuntimeCapability, RuntimeCatalog } from "../src/runtimes/types.js";
 import { SettingsService } from "../src/settings.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** Helper agents bound to a runtime of their own (klyro-sh/klyro#408). A second kind, `fake`, stands for another vendor's runtime. */
 
@@ -65,6 +66,72 @@ describe("a bound helper's model", () => {
     const choices = (name: string) => view.roles.find((r) => r.name === name)?.choices;
     expect(choices(HELPER)).toMatchObject({ runtime: "other", models: ["m1"] });
     expect(choices("klyro-security-reviewer")).toMatchObject({ runtime: "claude-code", models: ["haiku", "sonnet", "opus", "fable"] });
+  });
+
+  it("may be one its runtime does not list only when that runtime accepts other models", async () => {
+    const root = await tempDir();
+    const configDir = join(root, "config");
+    const configFile = join(configDir, "config.json");
+    await mkdir(configDir);
+    await writeFile(configFile, JSON.stringify({ runtimes: CC2, sessions: { agentRuntimes: { [HELPER]: "cc2" } } }));
+    const svc = new SettingsService({ configFile, registry: new TrackRegistry(join(configDir, "tracks.json")), logFile: join(root, "settings.log"), clock: new FakeClock(), configDir, pluginDir: pluginDir() });
+    await svc.setRole(HELPER, "model", "claude-made-up-9", "page");
+    // The config check runs on every save and every load: it takes the model too.
+    const saved = parseConfig(JSON.parse(await readFile(configFile, "utf8")));
+    expect(saved.sessions.agents).toEqual({ [HELPER]: "claude-made-up-9" });
+    const view = await rolesView({ pluginDir: pluginDir(), configDir, config: saved, passkey: false });
+    expect(view.roles.find((r) => r.name === HELPER)).toMatchObject({ runtime: "cc2", model: "claude-made-up-9", choices: { acceptsOtherModels: true } });
+    // A helper that is not bound takes only a listed one.
+    await expect(svc.setRole("klyro-security-reviewer", "model", "claude-made-up-9", "page")).rejects.toThrow("a helper agent's model is one of haiku, sonnet, opus, fable or default");
+    await svc.setRole(HELPER, "model", "default", "page");
+    expect(JSON.parse(await readFile(configFile, "utf8")).sessions.agents).toEqual({});
+  });
+});
+
+describe("a helper's runtime on the Roles page and in klyro role list", () => {
+  it("is its binding, null for a read-only helper that has none, and absent for every other role", async () => {
+    const config = parseConfig({ runtimes: { second: { kind: "claude-code" } }, sessions: { agentRuntimes: { [HELPER]: "second" } } });
+    const { roles } = await rolesView({ pluginDir: pluginDir(), configDir: (await tempPaths()).configDir, config, passkey: false });
+    expect(Object.fromEntries(roles.filter((r) => "runtime" in r).map((r) => [r.name, r.runtime]))).toEqual({
+      "klyro-brief-reviewer": null,
+      [HELPER]: "second",
+      "klyro-premise-checker": null,
+      "klyro-security-reviewer": null,
+    });
+    expect(roles.filter((r) => !("runtime" in r)).map((r) => r.name)).toEqual(["manager", "worker", "triage", "klyro-editor", "klyro-gatherer", "klyro-lookup"]);
+  });
+
+  const list = async (config: unknown) => {
+    const paths = await tempPaths();
+    await mkdir(paths.configDir, { recursive: true });
+    await writeFile(paths.configFile, JSON.stringify(config));
+    const out: string[] = [];
+    const program = buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: (t) => out.push(t), fail: () => {}, interactive: async () => 0, clock: new FakeClock() });
+    await program.parseAsync(["node", "klyro", "role", "list"]);
+    return out.join("");
+  };
+  const UNBOUND = `manager  session  model default  effort default  auto-compact 50%  remote-control owner  no additions
+worker  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
+worker.small  variant  model worker's  effort worker's
+triage  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
+klyro-brief-reviewer  agent  model opus (shipped)  no additions
+klyro-code-reviewer  agent  model opus (shipped)  no additions
+klyro-editor  agent  model sonnet (shipped)  no additions
+klyro-gatherer  agent  model sonnet (shipped)  no additions
+klyro-lookup  agent  model haiku (shipped)  no additions
+klyro-premise-checker  agent  model opus (shipped)  no additions
+klyro-security-reviewer  agent  model opus (shipped)  no additions
+`;
+  const line = (was: string, is: string) => UNBOUND.replace(was, is);
+
+  it("changes only the bound helper's line, and names the model it really runs with", async () => {
+    expect(await list({})).toBe(UNBOUND);
+    const shipped = `${HELPER}  agent  model opus (shipped)`;
+    const bound = (kind: string, agents = {}) => ({ runtimes: { second: { kind } }, sessions: { agents, agentRuntimes: { [HELPER]: "second" } } });
+    expect(await list(bound("claude-code"))).toBe(line(shipped, `${HELPER}  agent  runtime second  model opus (shipped)`));
+    // `fake` does not list opus, the model the helper's file names.
+    expect(await list(bound("fake"))).toBe(line(shipped, `${HELPER}  agent  runtime second  model runtime's default`));
+    expect(await list(bound("fake", { [HELPER]: "m1" }))).toBe(line(shipped, `${HELPER}  agent  runtime second  model m1`));
   });
 });
 

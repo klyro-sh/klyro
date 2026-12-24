@@ -33,7 +33,7 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [],
   log: [],

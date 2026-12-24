@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { effectivePrompt, roleCommand, sentValue } from "../../../src/web/shared";
+import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
@@ -133,8 +133,17 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
         .map((role) => (
           <Card className="setting-role" key={role.name}>
             <details>
-              <RoleSummary name={role.name} says={[role.model ?? role.shippedModel ?? "default model"]} edited={role.additions !== ""} />
+              <RoleSummary name={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
               <div className="setting-list">
+                {role.runtime !== undefined && (
+                  <RuntimeRow
+                    setting={`sessions.agentRuntimes.${role.name}`}
+                    configured={role.runtime}
+                    fallbackText="In the session that calls it"
+                    ids={runtimes.helperIds}
+                    save={(key, value) => saveRuntime(key, value, view?.passkey === true)}
+                  />
+                )}
                 <AgentModel role={role} save={setModel} />
                 <p className="setting-tools">
                   <span>Tools</span> <code>{role.tools ?? "all"}</code>
@@ -160,7 +169,7 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
 }
 
 /**
- * A role's runtime, or the blind pick's: the empty option is the fallback and
+ * A session role's or a read-only helper's runtime, or the blind pick's: the empty option is the fallback and
  * sends "null". The key is signed, so Save goes through saveConfig, which signs
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
  * confirm first. The Tailscale page only shows it.
@@ -181,18 +190,25 @@ function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting:
   );
 }
 
-/** A helper agent's model: "default" keeps the one its file ships with. */
+/**
+ * A helper agent's model: "default" keeps the one its file ships with, or its
+ * runtime's own default (unsetModel). A runtime that takes a model outside its
+ * list gets a text field, whose empty value, "null" in the row, is "default".
+ */
 function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<RoleChange, { kind: "set" }>) => Promise<void> }) {
-  const change = (value: string): Extract<RoleChange, { kind: "set" }> => ({ kind: "set", role: role.name, key: "model", value });
+  const change = (value: string): Extract<RoleChange, { kind: "set" }> => ({ kind: "set", role: role.name, key: "model", value: value === "null" ? "default" : value });
+  const unset = unsetModel(role);
+  const fallbackText = unset === null ? "Runtime's default" : `As shipped (${unset})`;
+  const row = { setting: "sessions.agents", scope: role.name, command: (value: string) => roleCommand(change(value)), save: (value: string) => save(change(value)) };
+  if (role.choices.acceptsOtherModels) {
+    return <DraftRow {...row} saved={sentValue(role.model)} fallback="null" nullable field={{ kind: "text", placeholder: fallbackText }} />;
+  }
   return (
     <DraftRow
-      setting="sessions.agents"
-      scope={role.name}
+      {...row}
       saved={role.model ?? "default"}
       fallback="default"
-      field={{ kind: "select", options: [{ value: "default", label: `As shipped (${role.shippedModel ?? "default"})` }, ...role.choices.models.map((m) => ({ value: m, label: m }))] }}
-      command={(value) => roleCommand(change(value))}
-      save={(value) => save(change(value))}
+      field={{ kind: "select", options: [{ value: "default", label: fallbackText }, ...role.choices.models.map((m) => ({ value: m, label: m }))] }}
     />
   );
 }

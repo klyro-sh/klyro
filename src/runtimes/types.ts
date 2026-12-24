@@ -219,15 +219,21 @@ export type HookEvent =
  * own input: a shell command (and whether it asks to leave the sandbox), a
  * file path (missing when the call names none) and a search's pattern, or a question.
  */
-export type ToolCall = { kind: "tool-call"; cwd?: string; transcriptPath?: string } & (
+export type ToolCall = {
+  kind: "tool-call";
+  cwd?: string;
+  transcriptPath?: string;
+  /** Why the adapter could not read the call; the guard then refuses it. Claude Code's adapter sets it only for `guard-helper`. */
+  unreadable?: string;
+} & (
   | { tool: "shell"; command: string; outsideSandbox: boolean }
   | {
       tool: "read" | "write";
       path?: string;
+      /** Further files the same call changes, as one Codex patch can. */
+      morePaths?: readonly string[];
       /** A file search's name pattern. */
       pattern?: string;
-      /** Why the adapter could not read the call; only `guard-helper` sets it, and refuses such a call. */
-      unreadable?: string;
     }
   | { tool: "ask-user"; question: string }
 );

@@ -140,8 +140,27 @@ describe("Claude Code's hook adapter: replies", () => {
     };
     await walk("plugin/guard-hook.ts");
     await walk("plugin/fast-hooks.ts");
-    expect(seen.has("runtimes/claude-code/hooks.ts")).toBe(true);
+    for (const loaded of ["runtimes/claude-code/hooks.ts", "runtimes/hook-adapters.ts", "runtimes/codex/hooks.ts"]) expect(seen.has(loaded), loaded).toBe(true);
     for (const forbidden of ["config.ts", "runtimes/index.ts", "cli.ts", "context.ts"]) expect(seen.has(forbidden), forbidden).toBe(false);
+  });
+
+  it("gives the guard the same output without a runtime kind and with claude-code, and still allows what it cannot read", async () => {
+    const env = { KLYRO_ROLE: "worker", KLYRO_ROOT: "/klyro-test/w" };
+    const run = (hook: string, stdin: string, kind?: string) => runGuardHook(hook, env, stdin, "/klyro-test/s", "/klyro-test/c", kind !== undefined ? { kind } : {});
+    const outputs: string[] = [];
+    for (const [hook, stdin] of [
+      ["guard-bash", '{"tool_name":"Bash","tool_input":{"command":"gh pr merge 1"}}'],
+      ["guard-bash", '{"tool_name":"Bash","tool_input":{"command":"ls"}}'],
+      ["guard-file", '{"tool_name":"Write","tool_input":{"file_path":"/x/.ssh/id"}}'],
+      ["guard-bash", "not json"],
+      ["guard-file", "not json"],
+    ] as const) {
+      const output = await run(hook, stdin);
+      expect(await run(hook, stdin, "claude-code"), stdin).toBe(output);
+      outputs.push(output);
+    }
+    const deny = expect.stringMatching(/"permissionDecision":"deny"/);
+    expect(outputs).toEqual([deny, "", deny, "", ""]);
   });
 
   it("still denies with a config file that does not parse", async () => {

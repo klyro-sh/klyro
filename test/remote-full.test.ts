@@ -972,6 +972,7 @@ describe("what stays on the Mac", () => {
     ["sessions.manager.runtime", "claude-code"],
     ["sessions.worker.runtime", "claude-code"],
     ["sessions.triage.runtime", "claude-code"],
+    ["sessions.agentRuntimes.klyro-code-reviewer", "claude-code"],
     ["inbox.blindPickRuntime", "claude-code"],
   ] as const;
 
@@ -1327,6 +1328,16 @@ async function signInRig(options: Parameters<typeof serve>[0] = {}) {
 const OPEN_ROUTES = ["getIdentity", "postPasskeyOptions", "postPasskeyRegister", "postSignIn", "postSignInOptions"];
 
 describe("sign-in over Tailscale: the gate", () => {
+  it.each([false, true])("answers the count of what waits with X-Klyro and a token, and nothing but the time and the number (remote.full %s)", async (full) => {
+    const r = await signInRig({ full });
+    const token = await r.tokenOf((await r.register()).key);
+    const path = "/api/v1/now/waiting";
+    expect((await r.call(path)).status).toBe(401);
+    expect((await r.call(path, { headers: { ...r.bearer(token), "X-Klyro": undefined } })).status).toBe(403);
+    const answer = await r.call(path, { headers: r.bearer(token) });
+    expect([answer.status, answer.json()]).toEqual([200, { at: expect.any(String), waiting: expect.any(Number) }]);
+  });
+
   it.each([false, true])("answers 401 without a token on every route but the five open ones (remote.full %s)", async (full) => {
     const r = await signInRig({ full });
     for (const route of API_ROUTES) {

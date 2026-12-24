@@ -22,6 +22,7 @@ import {
   SWITCHES,
   TICKET_STATUSES,
   type UpdatesView,
+  type WaitingView,
   WEB_CONFIG_KEYS,
 } from "./shared.js";
 import { awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
@@ -78,6 +79,13 @@ const need = z
     actions: z.array(ownerActionSchema).optional(),
     parts: needParts.optional(),
     related: z.array(related).optional(),
+    id: z.string().optional().describe("Unique within one answer, and the same in the next while the thing stands. Items that would share one get ~2, ~3 after it by their order, so those can shift when an earlier one goes away"),
+    label: z.string().optional().describe("The kind in words"),
+    title: z.string().optional().describe("One plain sentence"),
+    track: z.string().optional().describe("The registered track it is about, as owner/repo#n"),
+    ticket: z.string().optional().describe("The ticket it is about"),
+    since: iso.optional().describe("When it began, as an ISO 8601 time, only where Klyro knows it"),
+    decision: z.string().optional().describe("The id of the decision that asks the owner the same thing, only while it waits for them"),
   })
   .meta({ id: "NeedItem" });
 const card = z
@@ -153,6 +161,10 @@ export const shippedDetailsSchema = z
   })
   .meta({ id: "ShippedDetails" });
 
+export const waitingSchema = z
+  .strictObject({ at: iso, waiting: z.number().int().describe("The needsYou items of GET /now that name no decision") })
+  .meta({ id: "WaitingView" });
+
 export const trackNamesSchema = z
   .strictObject({ names: z.array(z.strictObject({ ref: z.string(), name: z.string(), set: z.boolean().describe("Whether the owner set the name") })) })
   .meta({ id: "TrackNamesView" });
@@ -206,7 +218,7 @@ export const settingsSchema = z
       manager: role,
       worker: workerRole,
       triage: role,
-      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), sessionIds: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
+      runtimes: z.strictObject({ ids: z.array(z.string()).readonly(), sessionIds: z.array(z.string()).readonly(), helperIds: z.array(z.string()).readonly(), default: z.string(), blindPick: z.string().nullable() }).meta({ id: "RuntimeValues" }),
     }),
     tracks: z.array(z.strictObject({ ref: z.string(), switches, looser: z.array(z.strictObject({ name: z.enum(GATE_NAMES), from: z.enum(["track", "gates"]) })) })),
     log: z.array(z.strictObject({ at: iso, by: z.enum(["page", "cli", "remote"]), command: z.string(), note: z.string().optional() })),
@@ -225,6 +237,7 @@ const roleView = z
     effort: z.string().nullable().optional(),
     autoCompactPercent: autoCompactPercent.optional(),
     remoteControl: remoteControl.optional(),
+    runtime: z.string().nullable().optional(),
     shippedModel: z.string().optional(),
     tools: z.string().optional(),
     choices: roleChoices,
@@ -515,6 +528,7 @@ export const settingsHelpSchema = z.record(z.string(), settingHelpSchema).meta({
 
 export type SchemaChecks = [
   Assert<Matches<z.infer<typeof nowSchema>, NowView>>,
+  Assert<Matches<z.infer<typeof waitingSchema>, WaitingView>>,
   Assert<Matches<z.infer<typeof shippedSchema>, ShippedView>>,
   Assert<Matches<z.infer<typeof trackNamesSchema>, TrackNamesView>>,
   Assert<Matches<z.infer<typeof shippedDetailsSchema>, ShippedDetails>>,
