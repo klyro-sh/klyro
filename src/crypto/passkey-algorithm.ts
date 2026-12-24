@@ -1,6 +1,5 @@
 import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
-import type { KeyKind } from "../web/shared-admin.js";
-import { CRYPTO_INVENTORY, type CryptoAlgorithm } from "./inventory.js";
+import { CRYPTO_INVENTORY, type CryptoAlgorithm, type WithKeyKind } from "./inventory.js";
 
 /** The COSE algorithm (`alg`, label 3) of a base64url COSE public key. Throws when the key does not decode or names none. */
 export function coseAlgorithm(publicKey: string): number {
@@ -15,13 +14,13 @@ export function coseAlgorithm(publicKey: string): number {
 }
 
 /** The kind of a key with this COSE algorithm id; empty for one the inventory does not name. */
-export function algorithmKind(coseId: number): KeyKind {
+export function algorithmKind(coseId: number): WithKeyKind {
   const entry = CRYPTO_INVENTORY.find((e: CryptoAlgorithm) => e.coseId === coseId);
-  return entry === undefined ? {} : { algorithm: entry.name, quantumSafe: entry.quantumSafe };
+  return entry === undefined ? {} : { keyKind: { algorithm: entry.name, quantumSafe: entry.quantumSafe } };
 }
 
 /** The kind of a stored key, for a view: empty, never an error, for a key that does not decode. */
-export function publicKeyKind(publicKey: string): KeyKind {
+export function publicKeyKind(publicKey: string): WithKeyKind {
   try {
     return algorithmKind(coseAlgorithm(publicKey));
   } catch {

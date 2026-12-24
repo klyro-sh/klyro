@@ -385,8 +385,8 @@ describe("what stays on the Mac", () => {
     if (phone === undefined) throw new Error("no key");
     routes["GET /api/admin/remote"] = {
       ...view,
-      passkey: { ...view.passkey, algorithm: "ES256", quantumSafe: false },
-      keys: [{ ...phone, algorithm: "ES256", quantumSafe: false }, { ...phone, id: "tabletkey12345", label: "tablet", algorithm: "ML-DSA-44", quantumSafe: true }],
+      passkey: { ...view.passkey, keyKind: { algorithm: "ES256", quantumSafe: false } },
+      keys: [{ ...phone, keyKind: { algorithm: "ES256", quantumSafe: false } }, { ...phone, id: "tabletkey12345", label: "tablet", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }],
     } satisfies RemoteView;
     await open("/settings?section=access");
     const mac = card("Passkey");

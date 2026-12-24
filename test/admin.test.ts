@@ -25,7 +25,7 @@ import { AdminService, configFields, type InProcessAction } from "../src/web/adm
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
 import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
-import { configChangeSigned, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
+import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
@@ -1051,7 +1051,7 @@ describe("the kind of each passkey", () => {
     const answer = await s.api("/api/admin/remote");
     expect(answer.status).toBe(200);
     const view = remoteViewSchema.parse(answer.body);
-    return { mac: [view.passkey.algorithm, view.passkey.quantumSafe], keys: view.keys.map((k) => [k.id, k.algorithm, k.quantumSafe]), text: JSON.stringify(answer.body) };
+    return { mac: [view.passkey.keyKind?.algorithm, view.passkey.keyKind?.quantumSafe], keys: view.keys.map((k) => [k.id, k.keyKind?.algorithm, k.keyKind?.quantumSafe]), text: JSON.stringify(answer.body) };
   };
 
   it("comes from the stored keys, without the fields for one that is not known, and changes no file", async () => {
@@ -1070,8 +1070,8 @@ describe("the kind of each passkey", () => {
     expect(view.mac).toEqual(["ES256", false]);
     expect(view.keys).toEqual([["classical", "ES256", false], ["broken", ...NONE], ["unnamed", ...NONE], ["safe", "ML-DSA-44", true]]);
     for (const hidden of [es256, mlDsa, ES384, "mackey123456", "publicKey"]) expect(view.text).not.toContain(hidden);
-    const devices = (await s.api("/api/admin/devices")).body.devices as Array<Record<string, unknown>>;
-    expect(devices.map((d) => [d.label, d.algorithm, d.quantumSafe])).toEqual([["known", "ML-DSA-44", true], ["unknown", ...NONE]]);
+    const devices = (await s.api("/api/admin/devices")).body.devices as DeviceRow[];
+    expect(devices.map((d) => [d.label, d.keyKind?.algorithm, d.keyKind?.quantumSafe])).toEqual([["known", "ML-DSA-44", true], ["unknown", ...NONE]]);
     expect(await bytes()).toEqual(before);
 
     for (const unknown of ["x", ES384]) {
@@ -1091,7 +1091,7 @@ describe("the kind of each passkey", () => {
     const next = new SoftAuthenticator(s.origin, "localhost", "ML-DSA-44");
     expect((await s.api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) })).status).toBe(200);
     expect((await kinds(s)).mac).toEqual(["ML-DSA-44", true]);
-    expect((await s.api("/api/admin/devices")).body.devices).toMatchObject([{ label: "Safari", algorithm: "ML-DSA-44", quantumSafe: true }]);
+    expect((await s.api("/api/admin/devices")).body.devices).toMatchObject([{ label: "Safari", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }]);
     const record = JSON.parse(await readFile(join(s.dir, "passkey.json"), "utf8")) as Record<string, unknown>;
     expect(Object.keys(record).sort()).toEqual(["counter", "id", "publicKey", "registeredAt", "transports"]);
     const [row] = (JSON.parse(await readFile(identity.devicesFile, "utf8")) as { devices: Array<Record<string, unknown>> }).devices;

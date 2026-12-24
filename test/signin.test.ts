@@ -10,7 +10,7 @@ import { IdentityStore } from "../src/identity/store.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { MAX_LISTENERS } from "../src/web/feed.js";
-import { NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
+import { type DeviceRow, NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { WebSocket } from "ws";
 import { EventEmitter } from "node:events";
@@ -285,8 +285,8 @@ describe("sign-in on the localhost page: registering the passkey", () => {
     expect(await checkSignedAnswer(await s.inbox.store.get("deploy"), s.passkeys)).toEqual({ state: "signed" });
 
     await s.identity.addDevice({ kind: "remote-browser", label: "phone", credentialId: "fake-credential", publicKey: s.key.publicKey });
-    const list = (await s.api("/api/v1/admin/devices", undefined, auth)).body.devices as Array<Record<string, unknown>>;
-    expect(list.map((d) => [d.label, d.algorithm, d.quantumSafe])).toEqual([["localhost browser", "ML-DSA-44", true], ["phone", "ES256", false]]);
+    const list = (await s.api("/api/v1/admin/devices", undefined, auth)).body.devices as DeviceRow[];
+    expect(list.map((d) => [d.label, d.keyKind?.algorithm, d.keyKind?.quantumSafe])).toEqual([["localhost browser", "ML-DSA-44", true], ["phone", "ES256", false]]);
   });
 
   it("refuses another host before it takes the code or the challenge", async () => {
@@ -708,8 +708,8 @@ describe("the signed-in devices", () => {
     expect(list).toMatchObject({ status: 200 });
     expect(list.body).toEqual({
       devices: [
-        { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true, algorithm: "ES256", quantumSafe: false },
-        { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, algorithm: "ES256", quantumSafe: false },
+        { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true, keyKind: { algorithm: "ES256", quantumSafe: false } },
+        { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
       ],
     });
     const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;

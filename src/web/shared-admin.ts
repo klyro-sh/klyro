@@ -5,6 +5,7 @@
  * so the browser bundle can use it.
  */
 
+import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { RelatedLink } from "./shared.js";
 
@@ -447,20 +448,12 @@ export function switchChangeSigned(name: string, value: string): boolean {
 
 // ---- Passkey and remote access ----
 
-/** The kind of a passkey's key: both fields, or neither when Klyro does not know its algorithm. */
-export interface KeyKind {
-  /** The algorithm's name in Klyro's crypto inventory, such as ES256. */
-  readonly algorithm?: string;
-  /** Whether it resists an attacker with a large quantum computer; false is a classical key. */
-  readonly quantumSafe?: boolean;
-}
-
-export interface PasskeyStatus extends KeyKind {
+export interface PasskeyStatus extends WithKeyKind {
   readonly registered: boolean;
   readonly registeredAt?: string;
 }
 
-export interface RemoteKeyRow extends KeyKind {
+export interface RemoteKeyRow extends WithKeyKind {
   readonly id: string;
   readonly label: string;
   readonly origin: string;
@@ -484,7 +477,7 @@ export interface RemoteView {
 }
 
 /** One device signed in to either page: the record of one passkey, which browsers that share a synced passkey share. */
-export interface DeviceRow extends KeyKind {
+export interface DeviceRow extends WithKeyKind {
   readonly id: string;
   /** The page it is for: the localhost page's or the Tailscale page's. */
   readonly kind: "local-browser" | "remote-browser";

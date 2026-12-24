@@ -301,7 +301,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   const status = remote?.passkey;
   const signIn = useIdentity().view?.signIn === true;
   const onTailscale = useActions().remote;
-  const explanation = status?.quantumSafe === false && (
+  const explanation = status?.keyKind?.quantumSafe === false && (
     <p className="muted small">
       {CLASSICAL} To replace it later with a device that can make a quantum-safe key, {onTailscale ? "do it on Klyro's Mac, under Access" : "use Replace"}. {MAY_BE_CLASSICAL} Answers the old key signed then stop counting as signed, and owner rulings it signed become ordinary facts. The MCP clients it approved keep their access.
     </p>
@@ -386,7 +386,11 @@ function setUpQuestion(full: boolean): string {
   return "Turn remote access on? Full portal over Tailscale is on, so the whole portal opens: devices signed in to your Tailscale login can then use every owner action and the web terminal, which runs commands on this Mac as you. While passkey sign-in is on, a device also needs a passkey sign-in; while it is off, it needs none.";
 }
 
-/** The same for the devices' passkeys. Removed first: a device that holds a passkey for the page is told not to make a second one. */
+/**
+ * Explains classical keys under Device passkeys: that they work as before, how to replace one later, and what that costs.
+ * The order it gives matters: while a device's passkey is still registered, the browser is told not to make another, so
+ * the owner removes it before they register the device again.
+ */
 function ClassicalDevices({ onTailscale }: { onTailscale: boolean }) {
   return (
     <>
@@ -535,7 +539,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                   Code <strong>{code.code}</strong>: open <a href={code.url}>{code.url}</a> on your device before {new Date(code.expires).toLocaleTimeString()} and enter it there. It is shown only now.
                 </p>
               )}
-              {remote.keys.some((k) => k.quantumSafe === false) && <ClassicalDevices onTailscale={onTailscale} />}
+              {remote.keys.some((k) => k.keyKind?.quantumSafe === false) && <ClassicalDevices onTailscale={onTailscale} />}
               {remote.keys.length === 0 ? (
                 <p className="empty">No remote passkeys.</p>
               ) : (

@@ -88,8 +88,8 @@ describe("the signed-in devices", () => {
   it("says in words whether each key is classical or quantum-safe, with its algorithm, or that it is not known", async () => {
     routes[`GET ${DEVICES}`] = {
       devices: [
-        { ...MINE, algorithm: "ES256", quantumSafe: false },
-        { ...MINE, id: "id-safe", label: "Laptop", algorithm: "ML-DSA-44", quantumSafe: true },
+        { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } },
+        { ...MINE, id: "id-safe", label: "Laptop", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
         PHONE,
       ],
     };
@@ -105,11 +105,11 @@ describe("the signed-in devices", () => {
   });
 
   it("shows the new key's kind once the Mac's passkey is replaced, without waiting for the next read", async () => {
-    const mine = { ...MINE, algorithm: "ES256", quantumSafe: false };
+    const mine = { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } };
     routes[`GET ${DEVICES}`] = { devices: [mine] };
     routes["POST /api/admin/passkey/replace"] = { options: { challenge: "abc" } };
     routes["POST /api/passkey/register"] = () => {
-      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, algorithm: "ML-DSA-44", quantumSafe: true }] };
+      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }] };
       return { registered: true };
     };
     vi.stubGlobal("confirm", () => true);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
-import type { ConfigView, DeviceAction, DeviceRow, DevicesView, KeyKind } from "../../../../src/web/shared-admin";
+import type { WithKeyKind } from "../../../../src/crypto/inventory";
+import type { ConfigView, DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
 import { Badge, Button, Card, Dialog, ErrorState, LoadingState } from "../../components";
@@ -14,9 +15,9 @@ const PAGE = { "local-browser": "The page on Klyro's Mac", "remote-browser": "Th
 const PASSKEY_CARD = { "local-browser": "Passkey", "remote-browser": "Remote access" } as const;
 
 /** The kind of a passkey's key in words: a neutral fact, so no page colours it. */
-export function keyKindText({ algorithm, quantumSafe }: KeyKind): string {
-  if (algorithm === undefined || quantumSafe === undefined) return "algorithm not known";
-  return `${quantumSafe ? "quantum-safe" : "classical"}, ${algorithm}`;
+export function keyKindText({ keyKind }: WithKeyKind): string {
+  if (keyKind === undefined) return "algorithm not known";
+  return `${keyKind.quantumSafe ? "quantum-safe" : "classical"}, ${keyKind.algorithm}`;
 }
 
 /** What was asked and not done, or may not have been. */

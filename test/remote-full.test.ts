@@ -30,7 +30,7 @@ import { checkAccessToken } from "../src/web/oauth.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, SECURITY_HEADERS, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
-import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
+import { configCommand, REMOTE_SIGN_IN_RECOVERY, type RemoteKeyRow } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -1525,9 +1525,9 @@ describe("sign-in over Tailscale: signing in and registering", () => {
     expect(signed.status, signed.body).toBe(200);
 
     const view = await r.call("/api/v1/admin/remote", { headers });
-    expect((view.json().keys as Array<Record<string, unknown>>).map((k) => [k.label, k.algorithm, k.quantumSafe])).toEqual([["tablet", "ES256", false], ["phone", "ML-DSA-44", true]]);
+    expect((view.json().keys as RemoteKeyRow[]).map((k) => [k.label, k.keyKind?.algorithm, k.keyKind?.quantumSafe])).toEqual([["tablet", "ES256", false], ["phone", "ML-DSA-44", true]]);
     const devices = await r.call("/api/v1/admin/devices", { headers });
-    expect(devices.json().devices).toMatchObject([{ label: "phone", algorithm: "ML-DSA-44", quantumSafe: true }]);
+    expect(devices.json().devices).toMatchObject([{ label: "phone", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }]);
   });
 
   it.each([true, false])("keeps the passkey when the device cannot be recorded, and fails only while sign-in is on (%s)", async (signIn) => {

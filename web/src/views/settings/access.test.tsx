@@ -262,8 +262,8 @@ describe("the rows that are only shown", () => {
 });
 
 describe("the kind of each passkey", () => {
-  const ES256 = { algorithm: "ES256", quantumSafe: false };
-  const ML_DSA = { algorithm: "ML-DSA-44", quantumSafe: true };
+  const ES256 = { keyKind: { algorithm: "ES256", quantumSafe: false } };
+  const ML_DSA = { keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } };
   const keyRow = (id: string, kind: object) => ({ id, label: id, origin: "https://mac.example.ts.net", registeredAt: "2026-12-14T10:00:00Z", ...kind });
   const show = (mac: object, ...keys: object[]) =>
     open({ remote: { enabled: true, login: "o@example.com", passkey: { registered: true, ...mac }, keys: keys.map((kind, i) => keyRow(`device${i}`, kind)) } });
