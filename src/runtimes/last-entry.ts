@@ -29,17 +29,23 @@ export const NODE_FILES: TranscriptFileSystem = { open: (path, flags) => open(pa
 
 /**
  * A reader of a transcript's last work: the `timestamp` of its last line that
- * `isWork` takes, never later than the file's modification time. With no such
- * line within TRANSCRIPT_SCAN_BYTES of the end, it is the modification time.
- * Undefined when the file cannot be opened or is not a regular file: a FIFO
- * or device is never read. It returns only a time, so no transcript text
- * leaves it, and it swallows read errors. Each file's scan is kept while its
- * inode and size stay the same.
+ * the runtime's own `parse` reads and `isWork` takes, never later than the
+ * file's modification time. With no such line within TRANSCRIPT_SCAN_BYTES of
+ * the end, it is the modification time. Undefined when the file cannot be
+ * opened or is not a regular file: a FIFO or device is never read. It returns
+ * only a time, so no transcript text leaves it, and it swallows read errors.
+ * Each file's scan is kept while its inode and size stay the same.
  */
-export function lastEntryReader(
-  isWork: (line: Readonly<Record<string, unknown>>) => boolean,
+export function lastEntryReader<Line extends { readonly timestamp?: unknown }>(
+  parse: (text: string) => Line | undefined,
+  isWork: (line: Line) => boolean,
   options: { readonly noFollow?: boolean } = {},
 ): (file: string, fs?: TranscriptFileSystem) => Promise<number | undefined> {
+  const workAt = (text: string): number | undefined => {
+    const line = parse(text);
+    const at = typeof line?.timestamp === "string" ? Date.parse(line.timestamp) : Number.NaN;
+    return line !== undefined && Number.isFinite(at) && isWork(line) ? at : undefined;
+  };
   // O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
   const flags = constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (options.noFollow === true ? (constants.O_NOFOLLOW ?? 0) : 0);
   /** Each file's last scan: the time of its last work line, or undefined for none. */
@@ -60,7 +66,7 @@ export function lastEntryReader(
         at = kept.at;
       } else {
         try {
-          at = await scanBack(handle, info.size, isWork);
+          at = await scanBack(handle, info.size, workAt);
         } catch {
           return info.mtimeMs;
         }
@@ -77,22 +83,8 @@ export function lastEntryReader(
   };
 }
 
-/** The time of a line that is work, or undefined for any other line. */
-function workAt(text: string, isWork: (line: Readonly<Record<string, unknown>>) => boolean): number | undefined {
-  let line: unknown;
-  try {
-    line = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (typeof line !== "object" || line === null) return undefined;
-  const { timestamp } = line as Record<string, unknown>;
-  const at = typeof timestamp === "string" ? Date.parse(timestamp) : Number.NaN;
-  return Number.isFinite(at) && isWork(line as Record<string, unknown>) ? at : undefined;
-}
-
-/** The time of the last work line, reading back from `size` in chunks, at most TRANSCRIPT_SCAN_BYTES in all. */
-async function scanBack(handle: TranscriptFileHandle, size: number, isWork: (line: Readonly<Record<string, unknown>>) => boolean): Promise<number | undefined> {
+/** The time `workAt` gives for the last line that has one, reading back from `size` in chunks, at most TRANSCRIPT_SCAN_BYTES in all. */
+async function scanBack(handle: TranscriptFileHandle, size: number, workAt: (text: string) => number | undefined): Promise<number | undefined> {
   let end = size;
   let scanned = 0;
   // The start of a line whose beginning lies in a chunk not read yet.
@@ -121,7 +113,7 @@ async function scanBack(handle: TranscriptFileHandle, size: number, isWork: (lin
     for (let i = lines.length - 1; i >= 0; i--) {
       const text = lines[i] ?? "";
       if (text.trim() === "") continue;
-      const at = workAt(text, isWork);
+      const at = workAt(text);
       if (at !== undefined) return at;
     }
   }

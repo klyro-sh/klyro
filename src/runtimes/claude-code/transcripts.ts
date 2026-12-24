@@ -125,7 +125,7 @@ export function isActivityEntry(line: TranscriptLine): boolean {
  * file touched, or grown only by a compaction or hook output, keeps the time
  * of its last real entry. `lastEntryReader` says how it is read.
  */
-export const lastEntryAt = lastEntryReader((line) => isActivityEntry(line as TranscriptLine));
+export const lastEntryAt = lastEntryReader(parseTranscriptLine, isActivityEntry);
 
 /** The id inside the notice Claude Code writes when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
 const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;

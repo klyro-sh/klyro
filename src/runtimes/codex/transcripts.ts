@@ -214,7 +214,7 @@ function isWorkLine(line: Json): boolean {
   return typeof type === "string" && !COMPACTION_ITEMS.has(type) && (type !== "message" || role === "assistant");
 }
 
-const lastWorkIn = lastEntryReader(isWorkLine, { noFollow: true });
+const lastWorkIn = lastEntryReader(parseObject, isWorkLine, { noFollow: true });
 
 /** Every line of `text` that is a JSON object. Only a reply of the file's own thread has usage: a fork's file starts with its parent's lines. */
 export function codexUsageLines(text: string): UsageLine[] {
