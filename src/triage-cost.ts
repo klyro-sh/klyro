@@ -4,7 +4,7 @@ import { RUNTIME_ID } from "./config.js";
 import { type FrictionEntry, OUTCOMES, type Outcome } from "./friction.js";
 import { ensurePrivateDir } from "./fsutil.js";
 import type { TranscriptSource } from "./runtimes/types.js";
-import { localDate } from "./snapshot.js";
+import { localDate } from "./local-time.js";
 import { tableText } from "./text.js";
 
 /** The triage session's name, as tmux and `klyro friction handle` know it. */

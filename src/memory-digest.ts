@@ -7,7 +7,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { type Fact, type MemoryStore, rulingChecks } from "./memory.js";
 import { reportsDir } from "./scorecard.js";
-import { localDate } from "./snapshot.js";
+import { localDate, localTime } from "./local-time.js";
 import { safeText } from "./text.js";
 import { parseRepoName } from "./github/refs.js";
 import type { MemoryDigestRepo } from "./memory-digest-types.js";
@@ -148,13 +148,6 @@ async function digestLocked(deps: DigestDeps, ifDue: boolean): Promise<{ result?
 /** String order, ascending: the one order repos and fact ids are sorted by. */
 function compare(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
-}
-
-/** HH:MM in the owner's time zone. */
-function localTime(at: number, timeZone: string): string {
-  const parts = new Intl.DateTimeFormat("en-GB", { timeZone, hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date(at));
-  const part = (type: string) => parts.find((p) => p.type === type)?.value ?? "00";
-  return `${part("hour")}:${part("minute")}`;
 }
 
 async function readState(file: string): Promise<DigestState> {

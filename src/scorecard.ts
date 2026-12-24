@@ -7,7 +7,7 @@ import type { EventBus, KlyroEvent } from "./events/bus.js";
 import { type FindingStore, isClosed, type LoggedFinding } from "./findings.js";
 import type { FrictionEntry, FrictionLog } from "./friction.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
-import { localDate } from "./snapshot.js";
+import { localDate } from "./local-time.js";
 import { safeText, sharesWords } from "./text.js";
 import type { TranscriptSources } from "./runtimes/index.js";
 import { readTokenCost, tokenCostLines } from "./token-cost.js";

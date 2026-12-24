@@ -5,6 +5,7 @@ import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, isNotFound, PRIVATE_DIR_MODE } from "./fsutil.js";
+import { localDate } from "./local-time.js";
 import type { KlyroPaths } from "./paths.js";
 
 /** Not in a snapshot: clones, worktrees, logs and caches are rebuilt or are not Klyro's state. */
@@ -56,11 +57,6 @@ async function realPath(path: string): Promise<string> {
     if (!isNotFound(error) || dirname(path) === path) return path;
     return join(await realPath(dirname(path)), basename(path));
   }
-}
-
-/** Today's date in the owner's time zone, as YYYY-MM-DD. */
-export function localDate(at: number, timeZone: string): string {
-  return new Intl.DateTimeFormat("en-CA", { timeZone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date(at));
 }
 
 /**

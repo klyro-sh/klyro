@@ -46,6 +46,7 @@ Run `klyro <command> --help` for each command's options.
 | Take a snapshot of Klyro's state now | `klyro snapshot` |
 | Write the scorecard | `klyro scorecard` |
 | See what sessions spent, per role and helper | `klyro stats --cost [--days <n>]` |
+| See which helpers ran through `klyro helper`, on which runtime, and which failed | `klyro stats --helpers [--days <n>]` |
 | Save a short fact about a repo for later sessions (a worker: its own ticket's repo only) | `klyro remember <owner/repo> '<fact>'` |
 | Read what sessions learned about a repo | `klyro recall <owner/repo> [words]` |
 | Report a ships: none ticket's result (a worker only) | `klyro worker report --file <file>` |
