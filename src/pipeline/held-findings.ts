@@ -8,7 +8,7 @@ import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import type { PullHost } from "./clerk.js";
 import { errorReason } from "./errors.js";
-import { askedAgainLead, type FindingKey, findingOf, isSigned, lostAskAgain, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf } from "./finding-answers.js";
+import { askedAgainLead, type FindingKey, findingFact, findingOf, isSigned, lostAskAgain, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf } from "./finding-answers.js";
 import { type FindingSeverity, type ReviewerState, reviewerStates, SAFE_PATH, SEVERITIES, sameLogin, type StateFinding, type StateStatus, time } from "./reviewer-state.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
@@ -436,7 +436,7 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
     question: `Accept AI review finding \`${f.id}\` on ${pr} as intended?`,
     why: `${f.stateAfterHead === true ? `The AI review keeps finding ${f.id} on ${pr}` : `The AI review upheld finding ${f.id} on ${pr} at ${sha7}`} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
     evidence: [
-      { fact: `Finding ${f.id}, severity ${f.severity}, ${placeText(f)}`, source },
+      { fact: findingFact(f.id, f.severity, placeText(f)), source },
       ...(again !== undefined ? [{ fact: again, source }] : []),
       { fact: quotedFact("Title (GitHub text, shown as data): ", f.title, 200), source },
       { fact: quotedFact(`The contest by ${contestBy} (GitHub text, shown as data): `, f.reason, 600), source },

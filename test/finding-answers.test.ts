@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Decision } from "../src/decisions/model.js";
-import { askedAgainLead, askedSeverity, lostAskAgain, newestAnswer, severityRose, standingOf } from "../src/pipeline/finding-answers.js";
-import type { FindingSeverity } from "../src/pipeline/reviewer-state.js";
+import { askedAgainLead, askedSeverity, findingFact, lostAskAgain, newestAnswer, severityRose, standingOf } from "../src/pipeline/finding-answers.js";
+import { type FindingSeverity, SEVERITIES } from "../src/pipeline/reviewer-state.js";
 
 const BEE = "@klyro-worker-bee";
 const FINDING = { findingId: "9k2m", mention: BEE };
@@ -30,7 +30,7 @@ const asked = (a: Asked = {}): Decision =>
       id: `finding-${a.finding ?? "9k2m"}-${a.tag ?? TAGS[0]}`,
       session: a.session ?? "clerk",
       kind: "approval",
-      evidence: [`Finding 9k2m, severity ${a.severity ?? "medium"}, at src/a.ts`, ...(a.facts ?? [])].map((fact) => ({ fact, source: "s" })),
+      evidence: [findingFact("9k2m", (a.severity ?? "medium") as FindingSeverity, "at src/a.ts"), ...(a.facts ?? [])].map((fact) => ({ fact, source: "s" })),
       options: [{ id: "accept", label: "l", effect: `Klyro's clerk posts \`${a.mention ?? BEE} accept 9k2m ...\` on o/r#9`, example: "e" }],
     },
   }) as unknown as Decision;
@@ -79,9 +79,10 @@ describe("severityRose", () => {
     expect(severityRose(old, now)).toBe(rose);
   });
 
-  it("reads the old one from the question's first fact, and only a word of the set", () => {
-    expect(askedSeverity(asked({ severity: "high" }))).toBe("high");
-    expect(askedSeverity(asked({ severity: "unknown" }))).toBe("unknown");
+  it("reads the old one back from the fact the question is written with, and only a word of the set", () => {
+    // Questions already on disk have this wording.
+    expect(findingFact("9k2m", "high", "at src/a.ts")).toBe("Finding 9k2m, severity high, at src/a.ts");
+    for (const severity of [...SEVERITIES, "unknown"] as const) expect(askedSeverity(asked({ severity }))).toBe(severity);
     expect(askedSeverity(asked({ severity: "urgent" }))).toBeUndefined();
   });
 });

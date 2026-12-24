@@ -72,7 +72,12 @@ export function isSigned(view: Pick<DecisionView, "settled" | "signature">): boo
   return view.settled && view.signature.state === "signed";
 }
 
-/** The severity a question showed the owner, from its first evidence fact, which Klyro writes; undefined when it cannot be read. */
+/** The first evidence fact of every question about a held finding. `askedSeverity` reads the severity back from it, so the two change together. */
+export function findingFact(findingId: string, severity: FindingSeverity, place: string): string {
+  return `Finding ${findingId}, severity ${severity}, ${place}`;
+}
+
+/** The severity a question showed the owner, from its first evidence fact (`findingFact`); undefined when it cannot be read. */
 export function askedSeverity(decision: Pick<Decision, "posted">): FindingSeverity | undefined {
   const word = /^Finding [0-9a-z]{1,16}, severity ([a-z]+), /.exec(decision.posted.evidence[0]?.fact ?? "")?.[1];
   return word === "unknown" ? word : SEVERITIES.find((s) => s === word);
