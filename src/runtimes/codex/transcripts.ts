@@ -136,7 +136,12 @@ async function candidatesIn(sessions: string, onError: (error: unknown) => void)
   let folders = [sessions];
   for (const form of DATE_FOLDERS) {
     const next: string[] = [];
-    for (const folder of folders) for (const entry of await listed(folder)) if (entry.isDirectory() && form.test(entry.name)) next.push(join(folder, entry.name));
+    for (const folder of folders) {
+      for (const entry of await listed(folder)) {
+        // A link to a folder is no directory here, so the walk never leaves `sessions`.
+        if (entry.isDirectory() && form.test(entry.name)) next.push(join(folder, entry.name));
+      }
+    }
     folders = next;
   }
   const found: Candidate[] = [];
