@@ -733,6 +733,7 @@ describe("the signed-in devices", () => {
         { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true, keyKind: { algorithm: "ES256", quantumSafe: false } },
         { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
       ],
+      clients: [],
     });
     const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;
     for (const secret of [s.mine, s.others, s.key.id, "fake-credential", ...sessions.map((x) => x.hash)]) expect(JSON.stringify(list.body)).not.toContain(secret);
