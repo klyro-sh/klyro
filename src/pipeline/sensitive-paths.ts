@@ -50,7 +50,7 @@ export const KLYRO_REPO = "klyro-sh/klyro";
 /**
  * Sensitive in Klyro's own repo too: the update path, the guard and plugin
  * hooks, the sandbox (its policy and OS probe), the paths every session is
- * denied, the AI runtimes, the helper command, safe git, and the code that
+ * denied, the AI runtimes, the helper command, the outside-commands server, safe git, and the code that
  * decides this list.
  */
 export const KLYRO_EXTRAS: readonly string[] = [
@@ -68,6 +68,9 @@ export const KLYRO_EXTRAS: readonly string[] = [
   // program it starts (src/runtime-command.ts comes with klyro-sh/klyro#480).
   "src/helper.ts",
   "src/commands/helper.ts",
+  // The server that runs a worker's listed commands outside its sandbox: what it lets through, and what it starts.
+  "src/outside-commands.ts",
+  "src/commands/outside-commands.ts",
   "src/runtime-command.ts",
   "src/sessions/safe-git.ts",
   "plugin/hooks/**",

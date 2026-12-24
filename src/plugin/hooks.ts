@@ -798,6 +798,12 @@ interface OwnerCallTest {
 /** What a rule looks for in a part: a pattern, a function where one pattern could not stay linear, or an owner-only call. */
 type RuleTest = RegExp | ((part: string) => boolean) | OwnerCallTest;
 
+/** A `klyro <subcommand>` call at the start of a part, by name, path or package runner, or as `dist/bin.js`, also behind assignments and `env`. */
+const klyroCall = (subcommand: string): RegExp =>
+  new RegExp(
+    `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:[^\\s=]+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+${subcommand}\\b`,
+  );
+
 const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [new RegExp(`${START}gh\\s+pr\\s+merge\\b`), "The clerk merges PRs; no session runs `gh pr merge`."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/pulls\\/\\d+\\/merge\\b`), "The clerk merges PRs; no session calls the merge API."],
@@ -816,12 +822,8 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],
   [{ ownerCall: IDENTITY_CONFIG }, IDENTITY_REASON],
   [new RegExp(`${START}(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+role\\s+(?:set|prompt)\\b`), "Only the owner changes a role's settings or prompt additions, in the terminal or on the Settings page."],
-  [
-    new RegExp(
-      `${START}(?:env\\s+(?:-\\S+\\s+(?:[A-Z_]+\\s+)?)*(?:[^\\s=]+=\\S*\\s+)*)?(?:(?:npx|pnpm\\s+dlx|pnpm\\s+exec|yarn|bunx)\\s+)?(?:(?:\\S*\\/)?klyro|(?:\\S+\\s+)?\\S*dist\\/bin\\.js)\\s+mcp\\b`,
-    ),
-    "klyro mcp is for the owner's own MCP client; read with the klyro CLI.",
-  ],
+  [klyroCall("mcp"), "klyro mcp is for the owner's own MCP client; read with the klyro CLI."],
+  [klyroCall("outside-commands"), "Klyro starts klyro outside-commands itself for a session that needs it; a session never starts it."],
   [new RegExp(`${START}klyro\\s+remote\\s+(?:setup|off|enroll|keys)\\b`), "Remote access and its passkeys are the owner's to set up."],
   [new RegExp(`${START}gh\\s+auth\\s+(?:token\\b|status\\b.*\\s(?:--show-token|-t)(?=\\s|$))`), "A session never prints the GitHub token; gh and git use it themselves."],
   [
