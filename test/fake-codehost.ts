@@ -188,6 +188,9 @@ const HEAD = "a".repeat(40);
 /** The repo's CI workflow: that of a run whose seed names none. */
 const CI = { id: 1, name: "CI" } as const;
 
+/** How many of a change's conversation comments `findingThreads` gives: its last ones, as the interface says. */
+const CONVERSATION_COMMENTS = 100;
+
 /** The order `changeChecks` lists checks in. */
 const CHECK_ORDER: Readonly<Record<ChangeCheck["state"], number>> = { failure: 0, pending: 1, success: 2, skipped: 3 };
 
@@ -506,7 +509,7 @@ export class FakeCodeHost implements CodeHost {
           ...(t.line !== undefined ? { line: t.line } : {}),
           comments: t.comments.map(({ author, bot, body, at }) => ({ author, bot, body, at })),
         })),
-      comments: change.comments.slice(-100).map(({ author, bot, body, at, edited }) => ({
+      comments: change.comments.slice(-CONVERSATION_COMMENTS).map(({ author, bot, body, at, edited }) => ({
         author,
         bot,
         body,
@@ -615,6 +618,8 @@ export class FakeCodeHost implements CodeHost {
       throw fail("was not read to its end: the download was stopped");
     } finally {
       signal.removeEventListener("abort", abort.open);
+      // Not awaited: the host's side may still hold the next piece back.
+      void served.return();
     }
   }
 
