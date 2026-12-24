@@ -12,6 +12,7 @@ const STATES: Record<string, string[]> = {
   IconButton: ["default", "small", "hover", "focus", "pressed", "disabled"],
   TextField: ["default", "hint", "focus", "disabled", "error", "label hidden", "multiline"],
   Select: ["default", "focus", "disabled", "error"],
+  NumberField: ["default", "focus", "at an end", "disabled", "error"],
   Checkbox: ["default", "checked", "focus", "disabled"],
   Toggle: ["default", "checked", "focus", "disabled"],
   ListField: ["empty", "items", "choices", "error", "disabled"],

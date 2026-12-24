@@ -4,7 +4,7 @@ import type { ConfigSource } from "../Admin";
 import { WITHOUT_ROW } from "./areas";
 import { HowChanged } from "./ConfigSection";
 import { SectionHeading } from "./SectionHeading";
-import { helpOf, settingLabel } from "./SettingRow";
+import { KeySettingRow } from "./SettingRow";
 
 /** The config file as the server read it, and how each key with no row on this page is changed. It changes nothing itself. */
 export function ConfigFile({ config: { view, error } }: { config: ConfigSource }) {
@@ -41,13 +41,7 @@ export function ConfigFile({ config: { view, error } }: { config: ConfigSource }
       <div className="setting-list">
         <h3>Settings with no row on this page</h3>
         {Object.entries(WITHOUT_ROW).map(([key, how]) => (
-          <div key={key} className="setting-row">
-            <span className="k-label">{settingLabel(key)}</span>
-            <p className="setting-help">
-              {helpOf(key).what} {helpOf(key).when}
-            </p>
-            <HowChanged setting={key} shown={how} fields={view?.fields ?? []} />
-          </div>
+          <KeySettingRow key={key} setting={key} how={<HowChanged setting={key} shown={how} fields={view?.fields ?? []} />} />
         ))}
       </div>
     </section>

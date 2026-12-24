@@ -53,6 +53,7 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
   return (
     <SettingRow
       setting={key}
+      shape="parts"
       saved={saved}
       fallback={NONE}
       draft={empty ? NONE : value}
@@ -64,21 +65,23 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
       busy={saving}
       result={result}
     >
-      <div className="setting-form" role="group" aria-label={label}>
-        {MAPPING_FIELDS.map((name) => (
-          <TextField
-            key={name}
-            label={`${label} ${FIELDS[name].name}`}
-            hint={FIELDS[name].hint}
-            // An empty field is wrong once a saved one was emptied.
-            error={draft[name] === "" && before[name] === "" ? undefined : errors[name]}
-            value={draft[name]}
-            disabled={saving}
-            autoComplete="off"
-            onChange={(e) => drafts[name][1](e.target.value)}
-          />
-        ))}
-      </div>
+      {(describedBy) => (
+        <div className="setting-form" role="group" aria-label={label} aria-describedby={describedBy}>
+          {MAPPING_FIELDS.map((name) => (
+            <TextField
+              key={name}
+              label={`${label} ${FIELDS[name].name}`}
+              hint={FIELDS[name].hint}
+              // An empty field is wrong once a saved one was emptied.
+              error={draft[name] === "" && before[name] === "" ? undefined : errors[name]}
+              value={draft[name]}
+              disabled={saving}
+              autoComplete="off"
+              onChange={(e) => drafts[name][1](e.target.value)}
+            />
+          ))}
+        </div>
+      )}
     </SettingRow>
   );
 }

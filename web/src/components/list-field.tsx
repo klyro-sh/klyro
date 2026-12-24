@@ -1,9 +1,10 @@
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from "react";
 import { Button } from "./button";
 import { classes } from "./classes";
-import { Select, type SelectOption, TextField } from "./fields";
+import { type FieldContext, labelClass, Select, type SelectOption, TextField } from "./fields";
 
-export interface ListFieldProps {
+/** `labelHidden` and `describedBy` are about the group; the add field keeps its label. */
+export interface ListFieldProps extends FieldContext {
   label: string;
   items: readonly string[];
   onChange: (items: string[]) => void;
@@ -32,7 +33,7 @@ const sameItems = (a: readonly string[], b: readonly string[]) => a.length === b
  * Edits a list of strings: a Remove button per item and an add field with an Add button.
  * Each new item is trimmed and checked (empty, repeated, then `validate`) before onChange.
  */
-export function ListField({ label, items, onChange, validate, choices, error, hint, placeholder, disabled, className }: ListFieldProps) {
+export function ListField({ label, labelHidden, describedBy, items, onChange, validate, choices, error, hint, placeholder, disabled, className }: ListFieldProps) {
   const labelId = useId();
   const rootRef = useRef<HTMLDivElement>(null);
   const pending = useRef<PendingFocus | null>(null);
@@ -106,8 +107,8 @@ export function ListField({ label, items, onChange, validate, choices, error, hi
   const addLabel = `Add to ${label}`;
   const fieldError = ownError ?? error;
   return (
-    <div ref={rootRef} className={classes("k-field", className)} role="group" aria-labelledby={labelId}>
-      <span id={labelId} className="k-label">
+    <div ref={rootRef} className={classes("k-field", className)} role="group" aria-labelledby={labelId} aria-describedby={describedBy}>
+      <span id={labelId} className={labelClass(labelHidden)}>
         {label}
       </span>
       {items.length > 0 ? (

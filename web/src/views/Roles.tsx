@@ -11,9 +11,9 @@ import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import type { ConfigSource } from "./Admin";
 import { ConfigFieldRow } from "./settings/ConfigSection";
-import { OnMac, useStaysOnMac } from "./settings/on-mac";
+import { useStaysOnMac } from "./settings/on-mac";
 import { SectionHeading } from "./settings/SectionHeading";
-import { DraftRow, MacSettingRow, type SettingResult as Result, ShownSettingRow, useDraft } from "./settings/SettingRow";
+import { DraftRow, MacSettingRow, type SettingResult as Result, useDraft } from "./settings/SettingRow";
 
 /**
  * The Roles section: one card per role with its parameters, its effective
@@ -148,6 +148,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                 {role.runtime !== undefined && (
                   <RuntimeRow
                     setting={`sessions.agentRuntimes.${role.name}`}
+                    name="Runtime"
                     configured={role.runtime}
                     fallbackText="In the session that calls it"
                     ids={runtimes.helperIds}
@@ -184,12 +185,13 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
  * confirm first. The Tailscale page only shows it.
  */
-function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<void> }) {
+function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { setting: string; name?: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<void> }) {
   const staysOnMac = useStaysOnMac();
-  if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={configured ?? fallbackText} changed={configured !== null} />;
+  if (staysOnMac(setting)) return <MacSettingRow setting={setting} name={name} value={configured ?? fallbackText} changed={configured !== null} />;
   return (
     <DraftRow
       setting={setting}
+      name={name}
       saved={sentValue(configured)}
       fallback="null"
       nullable
@@ -210,15 +212,7 @@ function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly 
   const [result, setResult] = useState<Result>({ text: "", error: false });
   const runs = ids.includes(saved);
   const note = runs ? undefined : `${saved} runs no sessions, so no session can start on it. Pick another runtime.`;
-  if (staysOnMac(setting)) {
-    const how = (
-      <>
-        {note !== undefined && <p className="muted small setting-note">{note}</p>}
-        <OnMac />
-      </>
-    );
-    return <ShownSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} how={how} />;
-  }
+  if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} note={note} />;
   return (
     <DraftRow
       setting={setting}
@@ -245,7 +239,7 @@ function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<Rol
   const change = (value: string): Extract<RoleChange, { kind: "set" }> => ({ kind: "set", role: role.name, key: "model", value: value === "null" ? "default" : value });
   const unset = unsetModel(role);
   const fallbackText = unset === null ? "Runtime's default" : `As shipped (${unset})`;
-  const row = { setting: "sessions.agents", scope: role.name, command: (value: string) => roleCommand(change(value)), save: (value: string) => save(change(value)) };
+  const row = { setting: "sessions.agents", name: "Model", scope: role.name, command: (value: string) => roleCommand(change(value)), save: (value: string) => save(change(value)) };
   if (role.choices.acceptsOtherModels) {
     return <DraftRow {...row} saved={sentValue(role.model)} fallback="null" nullable field={{ kind: "text", placeholder: fallbackText }} />;
   }

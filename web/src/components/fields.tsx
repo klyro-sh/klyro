@@ -1,20 +1,30 @@
 import { type InputHTMLAttributes, type ReactNode, type TextareaHTMLAttributes, useId } from "react";
 import { classes } from "./classes";
 
-interface FieldText {
+/** What a field takes when the page says something about it outside the field. */
+export interface FieldContext {
+  /** Leaves the label to a screen reader, where the page shows the same words beside the control. */
+  labelHidden?: boolean | undefined;
+  /** The ids of further descriptions, separated by spaces: aria-describedby lists them before the field's own hint and error. */
+  describedBy?: string | undefined;
+}
+
+interface FieldText extends FieldContext {
   label: string;
   hint?: string | undefined;
   error?: string | undefined;
 }
 
-/** The ids a control's aria-describedby lists: its hint, then its error. */
-function describedBy(id: string, hint: string | undefined, error: string | undefined): string | undefined {
-  const ids = [hint !== undefined && `${id}-hint`, error !== undefined && `${id}-error`].filter((s): s is string => typeof s === "string");
+/** The ids a control's aria-describedby lists: further descriptions, its hint, then its error. */
+export function describedByIds(id: string, { describedBy, hint, error }: Pick<FieldText, "describedBy" | "hint" | "error">): string | undefined {
+  const ids = [describedBy, hint !== undefined && `${id}-hint`, error !== undefined && `${id}-error`].filter((s): s is string => typeof s === "string" && s !== "");
   return ids.length > 0 ? ids.join(" ") : undefined;
 }
 
+export const labelClass = (hidden: boolean | undefined) => (hidden === true ? "k-sr-only" : "k-label");
+
 /** The hint and error lines under a control, with the ids describedBy names. */
-function FieldNotes({ id, hint, error }: { id: string; hint: string | undefined; error: string | undefined }) {
+export function FieldNotes({ id, hint, error }: { id: string; hint: string | undefined; error: string | undefined }) {
   return (
     <>
       {hint !== undefined && (
@@ -31,36 +41,31 @@ function FieldNotes({ id, hint, error }: { id: string; hint: string | undefined;
   );
 }
 
-interface TextFieldText extends FieldText {
-  /** Leaves the label to a screen reader, where the placeholder says the same. */
-  labelHidden?: boolean | undefined;
-}
-
 export type TextFieldProps =
-  | (TextFieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined })
-  | (TextFieldText & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> & { multiline: true });
+  | (FieldText & Omit<InputHTMLAttributes<HTMLInputElement>, "id"> & { multiline?: false | undefined })
+  | (FieldText & Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, "id"> & { multiline: true });
 
 /** A labelled text input, or a textarea with `multiline`. Its id comes from useId. */
 export function TextField(props: TextFieldProps) {
   const id = useId();
-  const { label, labelHidden, hint, error, className } = props;
+  const { label, labelHidden, describedBy, hint, error, className } = props;
   const wiring = {
     id,
     className: "k-input",
-    "aria-describedby": describedBy(id, hint, error),
+    "aria-describedby": describedByIds(id, { describedBy, hint, error }),
     "aria-invalid": error !== undefined ? ("true" as const) : undefined,
   };
   let control: ReactNode;
   if (props.multiline === true) {
-    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, ...rest } = props;
+    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, describedBy: _describedBy, ...rest } = props;
     control = <textarea {...rest} {...wiring} />;
   } else {
-    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, ...rest } = props;
+    const { label: _label, hint: _hint, error: _error, className: _className, multiline: _multiline, labelHidden: _labelHidden, describedBy: _describedBy, ...rest } = props;
     control = <input {...rest} {...wiring} />;
   }
   return (
     <div className={classes("k-field", className)}>
-      <label className={labelHidden === true ? "k-sr-only" : "k-label"} htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       {control}
@@ -85,11 +90,11 @@ export interface SelectProps extends FieldText {
 }
 
 /** A labelled native select over a fixed list of options. */
-export function Select({ label, hint, error, options, value, onChange, disabled, name, className }: SelectProps) {
+export function Select({ label, labelHidden, describedBy, hint, error, options, value, onChange, disabled, name, className }: SelectProps) {
   const id = useId();
   return (
     <div className={classes("k-field", className)}>
-      <label className="k-label" htmlFor={id}>
+      <label className={labelClass(labelHidden)} htmlFor={id}>
         {label}
       </label>
       <select
@@ -98,7 +103,7 @@ export function Select({ label, hint, error, options, value, onChange, disabled,
         value={value}
         disabled={disabled}
         name={name}
-        aria-describedby={describedBy(id, hint, error)}
+        aria-describedby={describedByIds(id, { describedBy, hint, error })}
         aria-invalid={error !== undefined ? "true" : undefined}
         onChange={(e) => onChange(e.target.value)}
       >
@@ -123,7 +128,9 @@ export interface CheckboxProps {
   className?: string | undefined;
 }
 
-function CheckControl({ label, checked, onChange, hint, disabled, name, className, toggle }: CheckboxProps & { toggle: boolean }) {
+export type ToggleProps = CheckboxProps & FieldContext;
+
+function CheckControl({ label, labelHidden, describedBy, checked, onChange, hint, disabled, name, className, toggle }: ToggleProps & { toggle: boolean }) {
   const id = useId();
   return (
     <div className={classes("k-field", className)}>
@@ -136,10 +143,11 @@ function CheckControl({ label, checked, onChange, hint, disabled, name, classNam
           checked={checked}
           disabled={disabled}
           name={name}
-          aria-describedby={describedBy(id, hint, undefined)}
+          aria-describedby={describedByIds(id, { describedBy, hint })}
           onChange={(e) => onChange(e.target.checked)}
         />
-        {label}
+        {/* Only the text: the switch stands inside the label. */}
+        {labelHidden === true ? <span className={labelClass(labelHidden)}>{label}</span> : label}
       </label>
       <FieldNotes id={id} hint={hint} error={undefined} />
     </div>
@@ -152,6 +160,6 @@ export function Checkbox(props: CheckboxProps) {
 }
 
 /** A labelled native checkbox drawn as a switch, with role="switch". */
-export function Toggle(props: CheckboxProps) {
+export function Toggle(props: ToggleProps) {
   return <CheckControl {...props} toggle />;
 }

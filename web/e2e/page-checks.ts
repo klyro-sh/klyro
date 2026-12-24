@@ -355,6 +355,18 @@ export function stuckSideways(selector: string): Problem[] {
   return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
 }
 
+/** `control-beside`: the control of the setting `key` does not stand at the right of its name, level with its text. */
+export function controlBeside(key: string): Problem[] {
+  const selector = `[data-setting="${key}"]`;
+  const row = document.querySelector(selector);
+  const name = row?.querySelector(".setting-name")?.getBoundingClientRect();
+  const text = row?.querySelector(".setting-text")?.getBoundingClientRect();
+  const control = row?.querySelector(".setting-control input, .setting-control select")?.getBoundingClientRect();
+  if (name === undefined || text === undefined || control === undefined || control.width === 0) return [{ selector, detail: "shows no name or no control" }];
+  if (control.left >= name.right && control.left >= text.right && control.top < text.bottom && control.bottom > text.top) return [];
+  return [{ selector, detail: `the control at ${Math.round(control.left)},${Math.round(control.top)} is not at the right of the text, which ends at ${Math.round(text.right)},${Math.round(text.bottom)}` }];
+}
+
 /** `font`: the page's text is not set in Archivo, or no Archivo face has loaded. */
 export function fontMissing(): Problem[] {
   const out: Problem[] = [];

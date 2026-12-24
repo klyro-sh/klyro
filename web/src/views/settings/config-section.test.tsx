@@ -8,6 +8,7 @@ import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
+import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -135,9 +136,7 @@ describe("the Housekeeping section", () => {
     expect([...part().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(GROUPS);
     expect([...part().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     for (const key of KEYS) {
-      const help = SETTINGS_HELP[key]!;
-      expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
-      expect(within(rowOf(key)).getByText(`Default: ${help.default}`)).toBeTruthy();
+      expectRow(rowOf(key), key);
       expect(resetOf(key).disabled, key).toBe(true);
       expect(within(rowOf(key)).getByRole("link", { name: `Link to ${settingLabel(key)}` }).getAttribute("href")).toBe(`/settings?setting=${key}`);
     }
@@ -226,7 +225,7 @@ describe("the controls", () => {
 
     expect(field("snapshots.keepDays").type).toBe("number");
     expect(["", "1"]).toContain(field("snapshots.keepDays").step);
-    expect(within(rowOf("snapshots.keepDays")).getByText("days, 1–365")).toBeTruthy();
+    expect(within(rowOf("snapshots.keepDays")).getByText("Range: 1–365")).toBeTruthy();
     type("snapshots.keepDays", "2.5");
     expect(within(rowOf("snapshots.keepDays")).getByText("Must be a whole number from 1 to 365.")).toBeTruthy();
     expect(saveOf("snapshots.keepDays")).toBeNull();

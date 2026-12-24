@@ -13,6 +13,7 @@ import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
+import { CHANGED, expectRow, outside } from "./views/settings/test-row";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -290,17 +291,16 @@ describe("what stays on the Mac", () => {
       else {
         expect(controls(row), key).toBe(0);
         expect(row.querySelector("code"), key).toBeNull();
-        expect(within(row).getByText(settingLabel(key)), key).toBeTruthy();
-        expect(within(row).getByRole("link", { name: `Link to ${settingLabel(key)}`, hidden: true }), key).toBeTruthy();
-        expect(row.textContent, key).toContain(SETTINGS_HELP[key]?.what);
-        expect(row.textContent, key).toContain(`Default: ${SETTINGS_HELP[key]?.default}`);
+        expect(outside(row), key).toContain(SENTENCE);
+        expect(row.getAttribute("aria-label"), key).toBe(settingLabel(key));
+        expectRow(row, key, { shown: true, ...(key.startsWith("sessions.agentRuntimes.") ? { name: "Runtime" } : {}) });
       }
     }
     const value = (key: string) => rowOf(key).querySelector(".setting-value");
     expect(value("sessions.sandbox.enabled")?.textContent).toBe("Off");
-    expect(within(rowOf("sessions.sandbox.enabled")).getByText("changed")).toBeTruthy();
+    expect(within(rowOf("sessions.sandbox.enabled")).getByText(CHANGED)).toBeTruthy();
     expect(value("runtimes.claude-code.plugin")?.textContent).toBe("On");
-    expect(within(rowOf("runtimes.claude-code.plugin")).queryByText("changed")).toBeNull();
+    expect(within(rowOf("runtimes.claude-code.plugin")).queryByText(CHANGED)).toBeNull();
     expect(value("sessions.sandbox.whenUnavailable")?.textContent).toBe("refuse");
     expect(value("sessions.sandbox.writable")?.textContent).toBe("None");
     expect([...(value("sessions.network.allow")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["a.example", "b.example"]);
@@ -478,7 +478,7 @@ describe("what stays on the Mac", () => {
       return { ...rest, set };
     }) });
     await open("/settings?section=safety");
-    expect(within(rowOf("sessions.sandbox.writable")).queryByText("changed") !== null).toBe(set);
+    expect(within(rowOf("sessions.sandbox.writable")).queryByText(CHANGED) !== null).toBe(set);
   });
 
   it.each(["not JSON", '{"a":1}', "[1]"])("shows a list value that is %s as it came, and keeps the section", async (value) => {

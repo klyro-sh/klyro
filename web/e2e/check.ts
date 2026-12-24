@@ -60,6 +60,7 @@ import {
   axeCheck,
   clipped,
   type ControlHeight,
+  controlBeside,
   controlHeights,
   controlHeightToken,
   escapes,
@@ -587,7 +588,7 @@ const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "s
 /**
  * The look docs/design.md sets, where only a browser can tell: the navigation is a sidebar or a phone's bar, the font loads under each page
  * policy, controls have their heights, a link in a text is
- * underlined, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
+ * underlined, a setting's control stands beside its name, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
  * known-issues.json cannot allowlist one.
  */
 async function lookProblems(browser: Browser): Promise<string[]> {
@@ -615,6 +616,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       });
     }
   }
+  add("control-beside", SECTION_VIEW, "light", 1280, (page) => page.evaluate(controlBeside, "timeZone"));
   for (const theme of THEMES) add("link-underline", STUCK_REVIEW_VIEW, theme, 1280, (page) => page.evaluate(textLinkUnderline));
   for (const width of [360, 1280]) add("list-detail", "/design", "light", width, (page) => listDetailProblems(page, "/design", width));
   for (const width of WIDTHS) {
@@ -1347,10 +1349,11 @@ async function selfTest(browser: Browser): Promise<string[]> {
     });
     for (const rule of rules) if (!broken.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: navigation ${rule} did not fire at ${width}`);
   }
-  // The self-test page has no Archivo and no link in a text, so each of these must report it.
+  // The self-test page has no Archivo, no link in a text and a setting with its control under its name, so each of these must report it.
   const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
     font: await page.evaluate(fontMissing),
     "link-underline": await page.evaluate(textLinkUnderline),
+    "control-beside": await page.evaluate(controlBeside, "timeZone"),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
   // Nor has it the code reviewer's runtime select.

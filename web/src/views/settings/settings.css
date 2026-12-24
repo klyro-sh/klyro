@@ -1,22 +1,47 @@
-/* The Settings page's rows: one per setting, with its help, default and Reset. */
+/*
+ * The Settings page's rows: the setting's name and what it does at the left, its control at the right, the rest below.
+ * Selectors on a component's class name the row's class too: components.css loads after this file.
+ */
 .setting-list { display: grid; }
 .setting-list > h3 { margin: var(--space-6) 0 var(--space-2); }
-.setting-row { display: grid; gap: var(--space-2); padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
+.setting-row { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, min(20rem, 45%)); gap: var(--space-3) var(--space-6); align-items: start; padding: var(--space-5) 0; border-bottom: 1px solid var(--line); }
+.setting-row > * { grid-column: 1 / -1; }
 .setting-row:last-child { border-bottom: none; }
 /* A toggle shows its own outline only on :focus-visible, which focus set by a Link may not match. */
 .setting-row:focus-within { outline: var(--space-1) solid var(--accent); outline-offset: var(--space-1); }
+.setting-row > .setting-text { display: grid; gap: var(--space-1); min-width: 0; overflow-wrap: anywhere; }
+.setting-text > p { margin: 0; }
+.setting-name { font-weight: var(--weight-strong); }
+.setting-help, .setting-line { color: var(--muted); font-size: var(--text-sm); }
+.setting-text > .setting-looser { color: var(--warn); font-weight: var(--weight-strong); }
+.setting-control { min-width: 0; }
+/* The control beside the text; one of several parts stands under it. */
+.setting-row:not(.setting-row-parts) > .setting-text { grid-column: 1; }
+.setting-row:not(.setting-row-parts) > .setting-control { grid-column: 2; display: flex; gap: var(--space-4); }
+.setting-control > :first-child { flex: 1; min-width: 0; }
+.setting-unit { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--muted); font-size: var(--text-sm); }
+.setting-row-switch .k-field { justify-items: end; }
+.setting-row-switch .k-label { justify-content: flex-end; min-width: 44px; }
 /* A value shown as text: a path or a host may be one long word. */
 .setting-value { margin: 0; padding: 0; list-style: none; overflow-wrap: anywhere; }
-.setting-help { margin: 0; color: var(--muted); font-size: var(--text-sm); }
-.setting-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); }
+.setting-row-shown .setting-value { text-align: right; }
+.setting-row > .pending { margin: 0; }
+.setting-row > .pending > p { flex: 1 0 100%; margin: 0; font-size: var(--text-sm); }
+/* What is one press away. */
+.setting-more > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; color: var(--muted); font-size: var(--text-sm); }
+.setting-about { display: grid; gap: var(--space-3); color: var(--muted); font-size: var(--text-sm); overflow-wrap: anywhere; }
+.setting-about > p { margin: 0; }
+.setting-about > ul { margin: 0; padding-left: var(--space-7); }
+.setting-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-6); }
+.setting-actions > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 .setting-away { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5); }
+.setting-away > .k-field { width: auto; }
 .setting-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; margin: var(--space-4) 0; }
 .setting-prompt { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
 .setting-track, .setting-role { margin-bottom: var(--space-4); }
-.setting-track summary, .setting-role summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
-.setting-track summary > * { min-width: 0; overflow-wrap: anywhere; }
-.setting-role details details { margin: var(--space-4) 0; }
-.setting-command { padding: var(--space-1) var(--space-3); border-radius: var(--radius-sm); background: var(--bg); overflow-wrap: anywhere; }
+.setting-track > details > summary, .setting-role > details > summary, .setting-role > details > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.setting-track > details > summary > * { min-width: 0; overflow-wrap: anywhere; }
+.setting-role > details > details { margin: var(--space-4) 0; }
 .setting-note { overflow-wrap: anywhere; }
 /* A list's whole command is one long word to the browser: it must not push the row past the page's edge. */
 .setting-row .pending code { min-width: 0; overflow-wrap: anywhere; }
@@ -25,6 +50,19 @@
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
   .k-field.setting-search { flex-basis: 100%; }
+  /* Only a switch, a number and a short value stay beside the text. */
+  .setting-row.setting-row-field > .setting-text, .setting-row.setting-row-field > .setting-control { grid-column: 1 / -1; }
+  .setting-row-switch { grid-template-columns: minmax(0, 1fr) auto; }
+  /* A number's error is as wide as the page, so its parts are the row's own cells: the unit under the number, both beside the text. */
+  .setting-row-number { grid-template-columns: minmax(0, 1fr) minmax(0, 10rem); grid-template-rows: auto 1fr; }
+  .setting-row.setting-row-number > .setting-text { grid-row: 1 / span 2; }
+  .setting-row.setting-row-number > .setting-control, .setting-row-number > .setting-control > .k-field { display: contents; }
+  .setting-row-number .k-field > .k-number, .setting-row-number .k-field > .k-input { grid-area: 1 / 2; }
+  .setting-row-number .setting-unit { grid-area: 2 / 2; min-height: 0; }
+  .setting-row-number .k-field > .k-error { grid-column: 1 / -1; }
+  /* What a thumb must hit. */
+  .setting-row .k-list-item .k-button { min-height: var(--control-height); }
+  .setting-results a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 }
 /* On a phone: the sections, a row each. */
 .setting-sections { border-bottom: 1px solid var(--line); }

@@ -190,6 +190,7 @@ function LocalRow({ field: { key }, saved, result, save }: RowProps) {
   return (
     <SettingRow
       setting={key}
+      shape="parts"
       saved={before}
       fallback={undefined}
       draft={value}
@@ -200,9 +201,11 @@ function LocalRow({ field: { key }, saved, result, save }: RowProps) {
       busy={saving}
       result={result}
     >
-      <div className="setting-form" role="group" aria-label={settingLabel(key)}>
-        <LocalFields of={settingLabel(key)} draft={draft} onChange={(next) => setJson(JSON.stringify(next))} disabled={saving} />
-      </div>
+      {(describedBy) => (
+        <div className="setting-form" role="group" aria-label={settingLabel(key)} aria-describedby={describedBy}>
+          <LocalFields of={settingLabel(key)} draft={draft} onChange={(next) => setJson(JSON.stringify(next))} disabled={saving} />
+        </div>
+      )}
     </SettingRow>
   );
 }

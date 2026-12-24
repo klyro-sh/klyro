@@ -7,7 +7,9 @@ import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { fail } from "../../test-fetch";
 import { click, useConfigServer } from "./test-config-server";
+import { splitHelp } from "./SettingRow";
 import { configView } from "./test-defaults";
+import { APPLIES, moreOf, outside } from "./test-row";
 
 const server = useConfigServer();
 const PATH = "/settings?section=advanced";
@@ -23,7 +25,14 @@ describe("the Config file section", () => {
     expect(part().textContent).toContain("A key that is not in it has its default.");
     const help = SETTINGS_HELP.runtimes!;
     expect(within(part()).getByText(help.title)).toBeTruthy();
-    expect(part().textContent).toContain(help.what);
+    const [sentence, rest] = splitHelp(help.what);
+    const row = within(part()).getByText(help.title).closest<HTMLElement>(".setting-row")!;
+    expect(outside(row)).toContain(sentence);
+    expect(outside(row)).toContain("klyro config set runtimes");
+    const more = moreOf(row);
+    expect(more.open).toBe(false);
+    for (const text of [rest, help.when, `Default: ${help.default}`, APPLIES[help.takesEffect]]) expect(more.textContent).toContain(text);
+    expect(more.querySelector("a")).toBeNull();
     expect(part().textContent).toContain("Safety has a row for each setting of each runtime");
     expect(within(part()).getByText(configCommand("runtimes", '{"<id>":{"kind":"<kind>"}}'))).toBeTruthy();
     expect(part().querySelector("input, select, textarea, button")).toBeNull();

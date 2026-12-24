@@ -1,6 +1,6 @@
 import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { type SettingHelp, settingHelp, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
-import { Badge, Button, Select, type SelectOption, TextField } from "../../components";
+import { Button, NumberField, Select, type SelectOption, TextField } from "../../components";
 import { settingHref } from "./areas";
 import { OnMac } from "./on-mac";
 import { invalid } from "./validate";
@@ -31,11 +31,15 @@ export function settingLabel(key: string, scope?: string): string {
   return scope === undefined ? title : `${scope} ${title}`;
 }
 
-/** A number field's hint: its units and the range the schema allows, such as "sessions, 1–20". */
-export function rangeHint(help: SettingHelp): string | undefined {
-  const range = help.range === undefined ? undefined : `${help.range.min ?? ""}–${help.range.max ?? ""}`;
-  const parts = [help.units, range].filter((p): p is string => p !== undefined);
-  return parts.length > 0 ? parts.join(", ") : undefined;
+/** The first sentence of a setting's `what`, up to the first full stop that a space follows, and the rest; "" when there is none. */
+export function splitHelp(what: string): readonly [sentence: string, rest: string] {
+  const end = what.indexOf(". ");
+  return end === -1 ? [what, ""] : [what.slice(0, end + 1), what.slice(end + 2)];
+}
+
+/** The range the schema allows, such as "1–20". One with an open end has none: the App id's greatest value says nothing to the owner. */
+function rangeText({ range }: SettingHelp): string | undefined {
+  return range?.min === undefined || range.max === undefined ? undefined : `${range.min}–${range.max}`;
 }
 
 /** The text of the option a value picks, from the catalogue. */
@@ -85,9 +89,88 @@ function useFocusAfterSave(busy: boolean) {
   return { row, fromSave };
 }
 
+/** A line the owner sees without a press: `warn` stands out. */
+interface Line {
+  readonly key: string;
+  readonly text: ReactNode;
+  readonly warn?: boolean;
+}
+
+/** The lines a value gives a row, in their order. */
+function linesOf({ chosen, changed, looser, note }: { chosen?: string | undefined; changed: boolean; looser?: string | undefined; note?: string | undefined }): Line[] {
+  return [
+    ...(chosen !== undefined ? [{ key: "chosen", text: chosen }] : []),
+    ...(changed ? [{ key: "changed", text: "Changed from the default." }] : []),
+    ...(looser !== undefined ? [{ key: "looser", text: looser, warn: true }] : []),
+    ...(note !== undefined ? [{ key: "note", text: note }] : []),
+  ];
+}
+
+/** A row's text and the ids of its sentence and lines, which describe its control. */
+function rowText(id: string, name: string, sentence: string, lines: readonly Line[]): { readonly text: ReactNode; readonly describedBy: string } {
+  return {
+    describedBy: [`${id}-what`, ...lines.map(({ key }) => `${id}-${key}`)].join(" "),
+    text: (
+      <div className="setting-text">
+        <p className="setting-name">{name}</p>
+        <p id={`${id}-what`} className="setting-help">
+          {sentence}
+        </p>
+        {lines.map(({ key, text, warn }) => (
+          <p key={key} id={`${id}-${key}`} className={warn === true ? "setting-line setting-looser" : "setting-line"}>
+            {text}
+          </p>
+        ))}
+      </div>
+    ),
+  };
+}
+
+/** A choice as More names it: a switch's two as the page shows them, another's as the command takes it. */
+const choiceName = (value: string) => (value === "true" ? "On" : value === "false" ? "Off" : value);
+
+/** What is one press away: the rest of the help, its choices, range and default, when a change applies, and `children`. */
+function More({ help, about, children }: { help: SettingHelp; about: string; children?: ReactNode }) {
+  const rest = splitHelp(help.what)[1];
+  const range = rangeText(help);
+  return (
+    <details className="setting-more">
+      <summary>
+        More<span className="k-sr-only"> about {about}</span>
+      </summary>
+      <div className="setting-about">
+        {rest !== "" && <p>{rest}</p>}
+        <p>{help.when}</p>
+        {help.options !== undefined && (
+          <ul>
+            {help.options.map(({ value, text }) => (
+              <li key={value}>
+                <strong>{choiceName(value)}</strong>: {text}
+              </li>
+            ))}
+          </ul>
+        )}
+        {range !== undefined && <p>Range: {range}</p>}
+        <p>Default: {help.default}</p>
+        <p>{TAKES_EFFECT[help.takesEffect]}</p>
+        {children}
+      </div>
+    </details>
+  );
+}
+
+/**
+ * Where a row's control stands: a "switch" and a "number" at the right at every width, a "field" there and on a phone
+ * under the text, and "parts", a control of several, under the text always.
+ */
+export type RowShape = "switch" | "number" | "field" | "parts";
+
 export interface SettingRowProps {
   /** The catalogue key, such as "maxWorkingSessions" or "track.autoMerge". */
   setting: string;
+  /** The name the row shows, where the heading above already says whose it is; the catalogue's title without it. */
+  name?: string | undefined;
+  shape: RowShape;
   /** The saved value and the default, both as the page sends them. A setting that has no default has no Reset either. */
   saved: string;
   fallback: string | undefined;
@@ -101,43 +184,52 @@ export interface SettingRowProps {
   busy?: boolean | undefined;
   /** The track ref or the helper agent's name, for a row that belongs to one. */
   scope?: string | undefined;
-  /** For a control that applies on click, such as a switch: the command a click runs, shown before it runs. */
+  /** For a control that applies on click, such as a switch: the command a click runs, which More shows before it runs. */
   command?: string | undefined;
-  /** For a gate looser than its default: the badge that says so and what loosens it. */
+  /** For a gate looser than its default: the text that says so and what loosens it. */
   looser?: string | undefined;
+  /** The text of the option a select shows. */
+  chosen?: string | undefined;
+  /** What the owner should know of the saved value. */
+  note?: string | undefined;
+  /** The unit of a number, drawn beside it. */
+  unit?: string | undefined;
   /** What the last change did. A row that passes one, even with no text, always holds its status line, so a new text is announced. */
   result?: SettingResult | undefined;
-  /** The control, labelled settingLabel(setting, scope). */
-  children: ReactNode;
+  /** The control, labelled settingLabel(setting, scope) and described by the ids it is given: the row's sentence, its lines and the unit. */
+  children: (describedBy: string) => ReactNode;
 }
 
-/** One setting: its control, the catalogue's help, its default and when a change applies, a Reset, and Save once changed. */
-export function SettingRow({ setting, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, looser, result, children }: SettingRowProps) {
+/**
+ * One setting: its name and what it does at the left with what the owner must see, its control at the right, and Save
+ * with the change's warning once it is changed. The rest of its help, its default, Reset and Link are under More, which
+ * comes last: the focus goes to the first control in the row.
+ */
+export function SettingRow({ setting, name, shape, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, looser, chosen, note, unit, result, children }: SettingRowProps) {
+  const id = useId();
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   const { row, fromSave } = useFocusAfterSave(busy);
+  const applies = help.takesEffect === "now" ? undefined : TAKES_EFFECT[help.takesEffect];
+  const lines = linesOf({ chosen, changed: fallback !== undefined && saved !== fallback, looser, note });
+  // A switch has no Save to say it beside.
+  if (command !== undefined && applies !== undefined) lines.push({ key: "applies", text: applies });
+  const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], lines);
   return (
-    <div ref={row} className="setting-row" data-setting={setting} data-scope={scope}>
-      {children}
-      <p className="setting-help">
-        {help.what} {help.when}
-      </p>
-      <div className="setting-meta">
-        <span>Default: {help.default}</span>
-        <span aria-hidden="true">·</span>
-        <span>{TAKES_EFFECT[help.takesEffect]}</span>
-        {command !== undefined && <code className="setting-command">{command}</code>}
-        {fallback !== undefined && saved !== fallback && <Badge tone="accent">changed</Badge>}
-        {looser !== undefined && <Badge tone="warn">{looser}</Badge>}
-        {fallback !== undefined && (
-          <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
-            Reset
-          </Button>
+    <div ref={row} className={`setting-row setting-row-${shape}`} data-setting={setting} data-scope={scope}>
+      {text}
+      <div className="setting-control">
+        {children(unit === undefined ? describedBy : `${describedBy} ${id}-unit`)}
+        {unit !== undefined && (
+          <span id={`${id}-unit`} className="setting-unit">
+            {unit}
+          </span>
         )}
-        <RowLink setting={setting} scope={scope} />
       </div>
       {change !== undefined && error === undefined && (
         <div className="pending">
+          <p>{help.when}</p>
+          {applies !== undefined && <p>{applies}</p>}
           <code>{change}</code>
           <Button
             busy={busy}
@@ -155,6 +247,21 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
           {result.text}
         </p>
       )}
+      <More help={help} about={label}>
+        {command !== undefined && (
+          <p>
+            A press runs <code>{command}</code>
+          </p>
+        )}
+        <div className="setting-actions">
+          {fallback !== undefined && (
+            <Button variant="text" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
+              Reset
+            </Button>
+          )}
+          <RowLink setting={setting} scope={scope} />
+        </div>
+      </More>
     </div>
   );
 }
@@ -172,9 +279,15 @@ function RowLink({ setting, scope }: { setting: string; scope?: string | undefin
 
 interface ShownRowProps {
   setting: string;
+  /** The name the row shows, as SettingRow's. */
+  name?: string | undefined;
   /** One text, or a list's items. */
   value: string | readonly string[];
+  /** The value as the catalogue's choices name it, where it can be one of them. */
+  choice?: string | undefined;
   changed: boolean;
+  /** What the owner should know of the value. */
+  note?: string | undefined;
 }
 
 /** A setting the Tailscale page shows but does not change: its value as text, and where to change it. */
@@ -182,38 +295,51 @@ export function MacSettingRow(props: ShownRowProps) {
   return <ShownSettingRow {...props} how={<OnMac />} />;
 }
 
+/** The longest value that stands at the right of its row; a longer one, such as a path, stands under the text. */
+const SHORT_VALUE = 30;
+
 /**
  * A setting this page shows but does not change: its value as text, and `how` it is changed. With no control
- * to focus, the row itself takes the focus an address gives it (showRow in Settings.tsx).
+ * to focus, the row itself takes the focus an address gives it (showRow in use-place.ts).
  */
-export function ShownSettingRow({ setting, value, changed, how }: ShownRowProps & { how: ReactNode }) {
+export function ShownSettingRow({ setting, name, value, choice, changed, note, how }: ShownRowProps & { how: ReactNode }) {
+  const id = useId();
+  const help = helpOf(setting);
+  const label = settingLabel(setting);
+  const lines = linesOf({ chosen: choice === undefined ? undefined : optionText(help, choice), changed, note });
+  const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], [...lines, { key: "how", text: how }]);
+  const short = typeof value === "string" && value.length <= SHORT_VALUE;
+  return (
+    <div className={`setting-row ${short ? "setting-row-shown" : "setting-row-parts"}`} data-setting={setting} role="group" aria-label={label} aria-describedby={describedBy} tabIndex={-1}>
+      {text}
+      <div className="setting-control">
+        {typeof value === "string" ? (
+          <span className="setting-value">{value}</span>
+        ) : (
+          <ul className="setting-value">
+            {value.map((item, i) => (
+              <li key={i}>{item}</li>
+            ))}
+          </ul>
+        )}
+      </div>
+      <More help={help} about={label}>
+        <div className="setting-actions">
+          <RowLink setting={setting} />
+        </div>
+      </More>
+    </div>
+  );
+}
+
+/** A key with no value to show on this page: what it is and `how` it is changed. It has no address, so no Link. */
+export function KeySettingRow({ setting, how }: { setting: string; how: ReactNode }) {
   const id = useId();
   const help = helpOf(setting);
   return (
-    <div className="setting-row" data-setting={setting} role="group" aria-labelledby={id} tabIndex={-1}>
-      <span id={id} className="k-label">
-        {settingLabel(setting)}
-      </span>
-      {typeof value === "string" ? (
-        <span className="setting-value">{value}</span>
-      ) : (
-        <ul className="setting-value">
-          {value.map((item, i) => (
-            <li key={i}>{item}</li>
-          ))}
-        </ul>
-      )}
-      {how}
-      <p className="setting-help">
-        {help.what} {help.when}
-      </p>
-      <div className="setting-meta">
-        <span>Default: {help.default}</span>
-        <span aria-hidden="true">·</span>
-        <span>{TAKES_EFFECT[help.takesEffect]}</span>
-        {changed && <Badge tone="accent">changed</Badge>}
-        <RowLink setting={setting} />
-      </div>
+    <div className="setting-row setting-row-parts">
+      {rowText(id, help.title, splitHelp(help.what)[0], [{ key: "how", text: how }]).text}
+      <More help={help} about={settingLabel(setting)} />
     </div>
   );
 }
@@ -241,6 +367,8 @@ export type DraftField =
 
 export interface DraftRowProps {
   setting: string;
+  /** The name the row shows, as SettingRow's. */
+  name?: string | undefined;
   scope?: string | undefined;
   /** The saved value and the default, as the page sends them. */
   saved: string;
@@ -252,16 +380,16 @@ export interface DraftRowProps {
   command: (value: string) => string;
   /** Sends the value; called only once it is valid and confirmed. Save stays off until it settles. */
   save: (value: string) => Promise<void>;
-  /** For a gate looser than its default: the badge that says so. */
+  /** For a gate looser than its default: the text that says so. */
   looser?: string | undefined;
   /** What the last change did, for a row that shows it itself. */
   result?: SettingResult | undefined;
-  /** What the owner should know of the saved value, shown under the control. */
+  /** What the owner should know of the saved value. */
   note?: string | undefined;
 }
 
 /** A row whose value is edited as a draft and sent with Save: a number, a text or a choice. */
-export function DraftRow({ setting, scope, saved, fallback, nullable = false, field, command, save, looser, result, note }: DraftRowProps) {
+export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, result, note }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
@@ -278,31 +406,23 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
       setSaving(false);
     }
   };
-  let control: ReactNode;
-  if (field.kind === "select") {
-    const hint = value === "null" || value === fallback ? (optionText(help, value) ?? help.default) : optionText(help, value);
-    control = <Select label={label} hint={hint} error={error} options={field.options} value={draft} onChange={setDraft} />;
-  } else if (field.kind === "number") {
-    control = (
-      <TextField
-        label={label}
-        type="number"
-        min={help.range?.min}
-        max={help.range?.max}
-        step={field.step}
-        hint={rangeHint(help)}
-        error={error}
-        placeholder={field.placeholder}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-      />
-    );
-  } else {
-    control = <TextField label={label} hint={undefined} error={error} placeholder={field.placeholder} value={draft} onChange={(e) => setDraft(e.target.value)} />;
-  }
+  const shared = { label, labelHidden: true, error };
+  const placeholder = field.kind === "select" ? undefined : field.placeholder;
+  const control = (describedBy: string): ReactNode => {
+    if (field.kind === "select") return <Select {...shared} describedBy={describedBy} options={field.options} value={draft} onChange={setDraft} />;
+    const range = { min: help.range?.min, max: help.range?.max };
+    if (field.kind === "number" && field.step === undefined) return <NumberField {...shared} {...range} describedBy={describedBy} placeholder={placeholder} value={draft} onChange={setDraft} />;
+    const type = field.kind === "number" ? { type: "number", step: field.step, ...range } : {};
+    return <TextField {...shared} {...type} describedBy={describedBy} placeholder={placeholder} value={draft} onChange={(e) => setDraft(e.target.value)} />;
+  };
+  // The default's text stands for a choice that means the default and has none of its own.
+  const chosen = field.kind !== "select" ? undefined : (optionText(help, value) ?? (value === "null" || value === fallback ? help.default : undefined));
   return (
     <SettingRow
       setting={setting}
+      name={name}
+      // A number that may be empty shows what applies then, which needs a phone's whole width.
+      shape={field.kind === "number" && !nullable ? "number" : "field"}
       scope={scope}
       saved={saved}
       fallback={fallback}
@@ -313,10 +433,12 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
       onSave={() => void onSave()}
       busy={saving}
       looser={looser}
+      chosen={chosen}
+      note={note}
+      unit={field.kind === "number" ? help.units : undefined}
       result={result}
     >
       {control}
-      {note !== undefined && <p className="muted small setting-note">{note}</p>}
     </SettingRow>
   );
 }

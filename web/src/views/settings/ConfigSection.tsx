@@ -82,7 +82,7 @@ const NO_RESULT: SettingResult = { text: "", error: false };
 /** How the value of a key with no control is changed. */
 export function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownOnly; fields: readonly ConfigField[] }) {
   return (
-    <p className="muted small setting-note">
+    <>
       {shown.how(fields)}
       {shown.command !== undefined && (
         <>
@@ -90,7 +90,7 @@ export function HowChanged({ setting, shown, fields }: { setting: string; shown:
           <code>{configCommand(setting, shown.command)}</code>
         </>
       )}
-    </p>
+    </>
   );
 }
 
@@ -105,7 +105,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
   const only = shownOnly(field);
   if (onMac || only !== undefined) {
     const changed = field.default === undefined ? field.set : asText(field.value) !== asText(field.default);
-    const shown = { setting: field.key, value: valueText(field), changed };
+    const shown = { setting: field.key, value: valueText(field), choice: asText(field.value), changed };
     return onMac || only === undefined ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged setting={field.key} shown={only} fields={fields} />} />;
   }
   const Row = as ?? OWN_ROWS[field.key] ?? (field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow);
@@ -157,7 +157,7 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
   return value === "null" ? "Not set" : asText(value);
 }
 
-/** The badge of a gate the server says is looser than its default. */
+/** The text of a gate the server says is looser than its default. */
 const looserText = ({ looser }: ConfigField): string | undefined => (looser === true ? "looser than default" : undefined);
 
 /** A switch that applies on click: it shows the saved value until the server has accepted another. */
@@ -172,13 +172,13 @@ function ToggleRow({ field, saved, fallback, result, save }: RowProps) {
   };
   const on = saved === "true";
   return (
-    <SettingRow setting={key} saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} looser={looserText(field)} result={result}>
-      <Toggle label={settingLabel(key)} hint={optionText(helpOf(key), saved)} checked={on} onChange={(checked) => void set(String(checked))} />
+    <SettingRow setting={key} shape="switch" saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} looser={looserText(field)} result={result}>
+      {(describedBy) => <Toggle label={settingLabel(key)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => void set(String(checked))} />}
     </SettingRow>
   );
 }
 
-/** The control of a field that is neither a switch nor a list. The App id has no lower bound, so it is a text: a number field's hint would show its range, up to 9007199254740991. */
+/** The control of a field that is neither a switch nor a list. The App id has no lower bound, so it is a text: a number field would have buttons that step through ids. */
 function draftField({ type, nullable, min, max, choices = [] }: ConfigField): DraftField {
   if (type === "enum") {
     const options = choices.map((value) => ({ value, label: value }));
@@ -224,6 +224,7 @@ function ListRow({ field, saved, fallback, result, save }: RowProps) {
   return (
     <SettingRow
       setting={key}
+      shape="parts"
       saved={saved}
       fallback={fallback}
       draft={draft}
@@ -237,15 +238,19 @@ function ListRow({ field, saved, fallback, result, save }: RowProps) {
       looser={looserText(field)}
       result={result}
     >
-      <ListField
-        label={settingLabel(key)}
-        items={items}
-        onChange={(next) => setDraft(JSON.stringify(next))}
-        validate={(item) => invalidItem(key, item)}
-        choices={choices?.map((value) => ({ value, label: `${value}: ${optionText(helpOf(key), value) ?? ""}` }))}
-        error={error}
-        disabled={saving}
-      />
+      {(describedBy) => (
+        <ListField
+          label={settingLabel(key)}
+          labelHidden
+          describedBy={describedBy}
+          items={items}
+          onChange={(next) => setDraft(JSON.stringify(next))}
+          validate={(item) => invalidItem(key, item)}
+          choices={choices?.map((value) => ({ value, label: `${value}: ${optionText(helpOf(key), value) ?? ""}` }))}
+          error={error}
+          disabled={saving}
+        />
+      )}
     </SettingRow>
   );
 }

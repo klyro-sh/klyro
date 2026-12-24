@@ -16,7 +16,7 @@ import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
-import { confirmed, DraftRow, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import { confirmed, DraftRow, helpOf, invalid, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { useArrival, usePlace, useWidthFocus } from "./settings/use-place";
 import { invalidTime } from "./settings/validate";
 import "./settings/settings.css";
@@ -264,6 +264,7 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
   return (
     <SettingRow
       setting="awayHours"
+      shape="parts"
       saved={saved}
       fallback={fallback}
       draft={value}
@@ -275,11 +276,13 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
         void apply(change);
       }}
     >
-      <div className="setting-away">
-        <Toggle label="Away hours" checked={on} onChange={setOn} />
-        <TextField label="Away from" type="time" value={start} disabled={!on} error={on ? invalidTime(start) : undefined} onChange={(e) => setStart(e.target.value)} />
-        <TextField label="Away until" type="time" value={end} disabled={!on} error={on ? invalidTime(end) : undefined} onChange={(e) => setEnd(e.target.value)} />
-      </div>
+      {(describedBy) => (
+        <div className="setting-away">
+          <Toggle label="Away hours" labelHidden describedBy={describedBy} checked={on} onChange={setOn} />
+          <TextField label="Away from" type="time" value={start} disabled={!on} error={on ? invalidTime(start) : undefined} onChange={(e) => setStart(e.target.value)} />
+          <TextField label="Away until" type="time" value={end} disabled={!on} error={on ? invalidTime(end) : undefined} onChange={(e) => setEnd(e.target.value)} />
+        </div>
+      )}
     </SettingRow>
   );
 }
@@ -379,7 +382,7 @@ const TOGGLES: ReadonlyArray<{ title: string; readyFloor?: true; items: readonly
   { title: "Merging", items: ["autoMerge", "requireSignature", "qualityGate", "scenarioBeforeMerge", "holdNewDependencies"] },
 ];
 
-/** The badge of a gate looser than its default: where its value comes from. */
+/** The text of a gate looser than its default: where its value comes from. */
 function looserText({ name, from }: LooserGate): string {
   return `looser than default, ${from === "gates" ? `from gates.${name}` : "set on this track"}`;
 }
@@ -394,6 +397,7 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
   return (
     <SettingRow
       setting={setting}
+      shape="switch"
       scope={track}
       saved={String(on)}
       fallback={String(fallback)}
@@ -403,7 +407,7 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
       onReset={() => set(String(fallback))}
       onSave={() => undefined}
     >
-      <Toggle label={settingLabel(setting, track)} hint={optionText(helpOf(setting), String(on))} checked={on} onChange={(checked) => set(String(checked))} />
+      {(describedBy) => <Toggle label={settingLabel(setting, track)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => set(String(checked))} />}
     </SettingRow>
   );
 }
