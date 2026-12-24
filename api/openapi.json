@@ -2683,6 +2683,74 @@
         }
       }
     },
+    "/admin/devices": {
+      "get": {
+        "operationId": "getDevices",
+        "summary": "The devices signed in to either page: when each was added and last seen, its live sessions, and which one asks",
+        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "x-klyro-remote": "local-only",
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "postDevices",
+        "summary": "Revoke one device, or sign out everywhere, and answer the new list; signed once a passkey is registered; 409 for a device that is not there",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
+        "x-klyro-remote": "local-only",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DevicesRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "OK",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Devices"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "An error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/admin/passkey/replace": {
       "post": {
         "operationId": "postPasskeyReplace",
@@ -2905,6 +2973,38 @@
               "id": {
                 "type": "string",
                 "const": "uninstall"
+              }
+            },
+            "required": [
+              "id"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "device-revoke"
+              },
+              "device": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 100
+              }
+            },
+            "required": [
+              "id",
+              "device"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "sign-out-everywhere"
               }
             },
             "required": [
@@ -4103,6 +4203,117 @@
         "required": [
           "decisions",
           "passkey"
+        ],
+        "additionalProperties": false
+      },
+      "Devices": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "local-browser",
+                    "remote-browser"
+                  ],
+                  "description": "The page it is for: the localhost page or the Tailscale page"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "enrolledAt": {
+                  "type": "string",
+                  "description": "ISO 8601 time"
+                },
+                "lastSeenAt": {
+                  "type": "string",
+                  "description": "ISO 8601 time"
+                },
+                "sessions": {
+                  "type": "integer",
+                  "minimum": -9007199254740991,
+                  "maximum": 9007199254740991,
+                  "description": "How many live sessions it has"
+                },
+                "current": {
+                  "type": "boolean",
+                  "description": "Whether this request came from it"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "label",
+                "enrolledAt",
+                "lastSeenAt",
+                "sessions",
+                "current"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "devices"
+        ],
+        "additionalProperties": false
+      },
+      "DevicesRequest": {
+        "type": "object",
+        "properties": {
+          "action": {
+            "oneOf": [
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "const": "device-revoke"
+                  },
+                  "device": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 100
+                  }
+                },
+                "required": [
+                  "id",
+                  "device"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "const": "sign-out-everywhere"
+                  }
+                },
+                "required": [
+                  "id"
+                ],
+                "additionalProperties": false
+              }
+            ]
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "action"
         ],
         "additionalProperties": false
       },
@@ -7265,6 +7476,38 @@
                           "id": {
                             "type": "string",
                             "const": "uninstall"
+                          }
+                        },
+                        "required": [
+                          "id"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "device-revoke"
+                          },
+                          "device": {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 100
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "device"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "sign-out-everywhere"
                           }
                         },
                         "required": [

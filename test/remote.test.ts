@@ -8,6 +8,7 @@ import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passke
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { RemoteAccess, type RemoteSettings } from "../src/remote/access.js";
 import type { ServeRecord } from "../src/remote/serve.js";
@@ -88,6 +89,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     identity: new IdentityStore(dir, clock),
     identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(dir, clock), signInConfig: { signInOn: async () => false }, clock }),
     clock,
     port: 0,
     host: HOST,

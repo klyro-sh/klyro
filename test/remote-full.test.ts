@@ -34,7 +34,7 @@ import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
-import { mcpOver } from "./serve-inbox.js";
+import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -187,7 +187,9 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const codes = new EnrollmentStore(join(dir, "identity", "enroll.json"), clock);
   const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
   const feed = new LiveFeed({ store: inbox.store, registry, events, clock });
-  const startLocal = () => startInboxServer({ log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  const open = watched({ identity, signInConfig: signIn, clock });
+  const { openSessions } = open;
+  const startLocal = () => startInboxServer({ openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const local = await startLocal();
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
@@ -219,6 +221,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     identity,
     identityCodes: codes,
     signInConfig: signIn,
+    openSessions,
     feed,
     clock,
     port: 0,
@@ -287,7 +290,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes, open };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -456,11 +459,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 34 local-only routes' handlers", async () => {
+  it("hands over exactly the 36 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }));
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(34);
+    expect(Object.keys(handlers)).toHaveLength(36);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -1813,5 +1816,64 @@ describe("the OAuth flow over Tailscale", () => {
     expect((await r.page("request?marker=1", { query })).status).toBe(500);
     expect(r.remoteLog).toHaveLength(7);
     expect(r.remoteLog.join("\n")).not.toContain("marker");
+  });
+});
+
+describe("the signed-in devices over Tailscale", () => {
+  const DEVICES = "/api/v1/admin/devices";
+
+  it("lists them on a phone and revokes with the phone's own signature, never the Mac's", async () => {
+    const r = await signInRig({ full: true });
+    const { key, answer } = await r.register();
+    expect(answer.status, answer.body).toBe(200);
+    const token = await r.tokenOf(key);
+    const auth = r.bearer(token);
+    const mac = await r.registerLocal();
+    const passkey = await r.passkeys.read();
+    if (passkey === undefined) throw new Error("no passkey");
+    const other = await r.identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: passkey.id, publicKey: passkey.publicKey });
+    await r.identity.startSession(other.id, `http://localhost:${r.local.port}`);
+
+    const list = await r.call(DEVICES, { headers: auth });
+    expect(list.status).toBe(200);
+    expect(list.body).not.toContain(DEVICE);
+    const rows = list.json().devices as Array<{ id: string; current: boolean; sessions: number }>;
+    expect(rows.filter((d) => d.current)).toHaveLength(1);
+    expect(rows.find((d) => d.id === other.id)).toMatchObject({ current: false, sessions: 1 });
+
+    const action = { id: "device-revoke", device: other.id };
+    const issued = async () => (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "admin", action } }, headers: auth })).json();
+    for (const assertion of [undefined, mac.sign(await issued())]) {
+      expect((await r.call(DEVICES, { body: { action, ...(assertion !== undefined ? { assertion } : {}) }, headers: auth })).status).toBe(403);
+    }
+    expect(await r.identity.devices()).toHaveLength(rows.length);
+    const done = await r.call(DEVICES, { body: { action, assertion: key.sign(await issued()) }, headers: auth });
+    expect(done.status, done.body).toBe(200);
+    expect(done.json().devices.map((d: { id: string }) => d.id)).not.toContain(other.id);
+    expect(await r.logged()).toContainEqual({ by: "remote", command: `the Access page: revoking device ${other.id.slice(0, 8)} (no CLI command)` });
+  });
+
+  it("refuses both routes with remote.full off", async () => {
+    const r = await signInRig({ full: false });
+    const auth = r.bearer(await r.tokenOf((await r.register()).key));
+    for (const init of [{}, { body: { action: { id: "sign-out-everywhere" } } }]) {
+      const refused = await r.call(DEVICES, { ...init, headers: auth });
+      expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
+    }
+  });
+
+  it.each([false, true])("ends the Tailscale page's stream when its passkey is removed on the Mac (remote.full %s)", async (full) => {
+    const r = await signInRig({ full });
+    const { key } = await r.register();
+    const token = await r.tokenOf(key);
+    // Answers only once the stream has ended.
+    const stream = r.call("/api/v1/events", { headers: r.bearer(token) });
+    while (r.open.openSessions.size === 0) await new Promise((done) => setImmediate(done));
+    await r.open.turn();
+    expect(r.open.openSessions.size).toBe(1);
+    await r.removeKey(key.id);
+    await r.open.turn();
+    expect((await stream).status).toBe(200);
+    expect(r.open.timers()).toEqual([]);
   });
 });

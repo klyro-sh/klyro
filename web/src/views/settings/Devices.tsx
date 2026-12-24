@@ -1,0 +1,149 @@
+import { useEffect, useState } from "react";
+import type { DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
+import { useActions } from "../../action-dialog";
+import { ago, ApiError, api } from "../../api";
+import { Badge, Button, Card, Dialog, ErrorState, LoadingState } from "../../components";
+import { isSignedIn, useIdentity } from "../../identity";
+import { signChange } from "../../signed-config";
+import { usePoll } from "../../usePoll";
+import "./devices.css";
+
+const PATH = "/api/admin/devices";
+const PAGE = { "local-browser": "The page on Klyro's Mac", "remote-browser": "The page over Tailscale" } as const;
+/** Where the passkey of a lost device is removed, by the page it is for. */
+const PASSKEY_CARD = { "local-browser": "Passkey", "remote-browser": "Remote access" } as const;
+
+/** What was asked and not done, or may not have been. */
+interface Failed {
+  readonly title: string;
+  readonly text: string;
+}
+
+/** An error before the request, or Klyro's own refusal, changed nothing; any other end leaves that open. */
+function failure(e: unknown, sent: boolean): Failed {
+  const text = (e as Error).message;
+  const refused = !sent || (e instanceof ApiError && e.fromKlyro && e.status < 500);
+  return refused ? { title: "Nothing changed", text } : { title: "This may not have been done", text: `${text}. The list shows what Klyro has now.` };
+}
+
+/** The devices signed in to either page, in Settings > Access: revokes one, or signs out everywhere. Shown and read only while the page is signed in. */
+export function Devices({ shown, passkey }: { shown: boolean; passkey: boolean | undefined }) {
+  const { view } = useIdentity();
+  if (!shown || !isSignedIn(view)) return null;
+  return <DevicesCard passkey={passkey} />;
+}
+
+function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
+  const { remote } = useActions();
+  const { ask } = useIdentity();
+  const polled = usePoll(() => api<DevicesView>(PATH), 60_000, { on: [], always: true });
+  const [view, setView] = useState<DevicesView>();
+  const [asking, setAsking] = useState<{ readonly action: DeviceAction; readonly device?: DeviceRow }>();
+  const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState<Failed>();
+  const [done, setDone] = useState("");
+  useEffect(() => {
+    if (polled.data !== undefined) setView(polled.data);
+  }, [polled.data]);
+
+  const open = (action: DeviceAction, device?: DeviceRow) => {
+    setFailed(undefined);
+    setDone("");
+    setAsking({ action, ...(device !== undefined ? { device } : {}) });
+  };
+
+  const run = async (action: DeviceAction, device: DeviceRow | undefined) => {
+    setAsking(undefined);
+    setBusy(true);
+    let sent = false;
+    try {
+      // The server asks for a signature once the Mac has a passkey, as for removing a device's passkey.
+      const assertion = passkey === false ? undefined : await signChange({ kind: "admin", action }, remote);
+      sent = true;
+      setView(await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) }));
+      setDone(device === undefined ? "Signed out everywhere." : `Revoked ${device.label}.`);
+      // This page's own session ended with it: the answer brings the sign-in screen.
+      if (device === undefined || device.current) ask();
+    } catch (e) {
+      setFailed(failure(e, sent));
+      if (sent) void polled.reload();
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const devices = view?.devices;
+  return (
+    <Card title="Signed-in devices" className="devices">
+      <p>Each browser that signed in with a passkey and a one-time code. Browsers that share a synced passkey show as one device.</p>
+      <p role="status" aria-live="polite" className="devices-done">
+        {done}
+      </p>
+      {failed !== undefined && <ErrorState title={failed.title} message={failed.text} />}
+      {polled.error !== undefined && failed === undefined && <ErrorState title="The devices could not be read" message={polled.error} onRetry={() => void polled.reload()} />}
+      {devices === undefined ? (
+        polled.error === undefined && <LoadingState />
+      ) : devices.length === 0 ? (
+        <p>No device is signed in.</p>
+      ) : (
+        <ul className="devices-list" aria-label="Signed-in devices">
+          {devices.map((d) => (
+            <li key={d.id}>
+              <div className="devices-about">
+                <p className="devices-name">
+                  <strong>{d.label}</strong> {d.current && <Badge tone="accent">This device</Badge>} <Badge tone={d.sessions > 0 ? "good" : "neutral"}>{d.sessions > 0 ? "Signed in" : "Signed out"}</Badge>
+                </p>
+                <p className="devices-facts">
+                  {PAGE[d.kind]} · added {ago(d.enrolledAt)} · last seen {ago(d.lastSeenAt)}
+                </p>
+              </div>
+              <Button variant="danger" disabled={busy} aria-label={`Revoke ${d.label}`} onClick={() => open({ id: "device-revoke", device: d.id }, d)}>
+                Revoke
+              </Button>
+            </li>
+          ))}
+        </ul>
+      )}
+      <div>
+        <Button variant="secondary" disabled={busy} onClick={() => open({ id: "sign-out-everywhere" })}>
+          Sign out everywhere
+        </Button>
+      </div>
+      <p className="devices-facts">
+        No command does either. In a terminal, <code>klyro identity reset</code> removes every device and session.
+      </p>
+      {asking !== undefined && (
+        <Dialog
+          open
+          title={asking.device === undefined ? "Sign out everywhere?" : `Revoke ${asking.device.label}?`}
+          onClose={() => setAsking(undefined)}
+          className="devices-question"
+          actions={
+            <>
+              <Button variant="secondary" onClick={() => setAsking(undefined)}>
+                Cancel
+              </Button>
+              <Button variant="danger" onClick={() => void run(asking.action, asking.device)}>
+                {asking.device === undefined ? "Sign out everywhere" : "Revoke"}
+              </Button>
+            </>
+          }
+        >
+          {asking.device === undefined ? (
+            <p>Every browser is signed out at once, this one too. Each signs in again with its passkey, without a code.</p>
+          ) : (
+            <>
+              <p>
+                It is signed out at once and needs a one-time code to sign in again.{asking.device.current && " This is the device you are using: this page signs out."}
+              </p>
+              <p>Its passkey can still sign answers. If the device is lost, also remove its passkey under {PASSKEY_CARD[asking.device.kind]}.</p>
+            </>
+          )}
+          <p>
+            Approved MCP clients keep their access. To end it, run <code>klyro identity clients revoke &lt;id&gt;</code> in a terminal for one, remove the passkey that approved them, or run <code>klyro identity reset</code> for all.
+          </p>
+        </Dialog>
+      )}
+    </Card>
+  );
+}
