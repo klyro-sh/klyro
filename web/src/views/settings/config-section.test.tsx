@@ -164,7 +164,6 @@ describe("the sections", () => {
   it("leave All settings every key that no section built on the config view shows", async () => {
     const stays = [
       "defaultRuntime", "runtimes", "inbox.blindPickModel", "providers.linear", "maxWorkingSessions", "sessions.worker.model",
-      "gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust",
     ];
     const view = configView();
     const have = new Set(view.fields.map((f) => f.key));

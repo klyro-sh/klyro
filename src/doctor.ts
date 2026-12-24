@@ -50,6 +50,7 @@ import { PasskeyStore } from "./decisions/passkey.js";
 import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
+import { settingHelp } from "./web/shared-settings-help.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -323,7 +324,7 @@ async function checkIdentity(deps: DoctorDeps): Promise<Omit<CheckResult, "name"
     return {
       status: "warn",
       detail: `sign-in off: ${who}${full}`,
-      fixes: [{ kind: "command", command: configCommand("identity.signIn", "true"), why: "turns passkey sign-in on for both pages; only you change it, in a terminal outside Klyro sessions" }],
+      fixes: [settingLink("identity.signIn", configCommand("identity.signIn", "true"))],
     };
   }
   const [devices, passkey] = await Promise.all([
@@ -417,11 +418,18 @@ async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name
   try {
     dir = await snapshotDir({ paths: deps.paths, config, ...(deps.home !== undefined ? { home: deps.home } : {}) });
   } catch (error) {
-    if (error instanceof SnapshotError) return { status: "fail", detail: error.message };
+    if (error instanceof SnapshotError) return { status: "fail", detail: error.message, fixes: [settingLink("snapshots.dir")] };
     throw error;
   }
   const now = deps.now ?? Date.now();
-  const newest = await newestSnapshot(dir);
+  let newest;
+  try {
+    newest = await newestSnapshot(dir);
+  } catch (error) {
+    // Only the file system's own refusal points at the setting, such as a file in the folder's place, or a folder Klyro may not read.
+    if (error instanceof Error && "syscall" in error) return { status: "fail", detail: error.message, fixes: [settingLink("snapshots.dir")] };
+    throw error;
+  }
   if (newest === undefined) {
     const born = await stat(deps.paths.stateDir).then((s) => s.birthtimeMs || s.mtimeMs, () => now);
     return now - born > SNAPSHOT_STALE_MS
@@ -623,7 +631,13 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     throw error;
   }
   const options = config.sessions.sandbox;
-  if (!options.enabled) return { status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox" };
+  if (!options.enabled) {
+    return {
+      status: "warn",
+      detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox",
+      fixes: [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))],
+    };
+  }
   const support = await cachedReadiness(deps, resolveRuntime(config, roleRuntime(config, "worker")));
   if (!support.ok) {
     return options.whenUnavailable === "refuse"
@@ -837,7 +851,10 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
         .filter((role) => roleRuntime(config, role) === id)
         .map((role) => ({ role, missing: missingCapabilities(role, runtime, config) }))
         .flatMap(({ role, missing }) => (missing.length > 0 ? [capabilityRefusal(role, runtime, missing)] : []));
-      if (refusals.length > 0) return { status: "fail", detail: [result.detail, ...refusals].join(". ") };
+      if (refusals.length > 0) {
+        const links = result.fixes?.filter((fix) => fix.kind === "page") ?? [];
+        return { status: "fail", detail: [result.detail, ...refusals].join(". "), ...(links.length > 0 ? { fixes: links } : {}) };
+      }
       if (result.status !== "ok") return result;
       // Each check only for what uses the runtime: the blind pick's asks, a bound helper's runs.
       const checks = [
@@ -862,7 +879,7 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
   const verdict = runtimeVerdict(runtime, probe);
   switch (verdict.kind) {
     case "missing":
-      return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}` };
+      return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}`, ...commandLink(runtime) };
     case "signed-out":
       return {
         status: "fail",
@@ -883,6 +900,11 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
     case "ok":
       return { status: "ok", detail: `${name} ${version}${runtime.signInArgs === null ? "" : ", signed in"}${probe.note === undefined ? "" : `; ${safeText(probe.note)}`}` };
   }
+}
+
+/** The link to the setting that names a runtime's program; none for a kind that has no such setting. */
+function commandLink(runtime: KnownRuntime): Pick<CheckResult, "fixes"> {
+  return runtime.kind === "local-pi" ? {} : { fixes: [settingLink(`runtimes.${runtime.id}.command`)] };
 }
 
 /** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. A runtime with no sign-in is never kept: its local server may stop at any time. */
@@ -1127,6 +1149,7 @@ async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name
     return {
       status: "warn",
       detail: `${keyPath} is there but github.checksApp.id is not set; set it to your App's id with klyro config set github.checksApp.id <id> or on the Settings page, or move the key out of the config folder`,
+      fixes: [settingLink("github.checksApp.id")],
     };
   }
   const problem = appKeyProblem(config);
@@ -1184,6 +1207,7 @@ async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name
     return {
       status: "fail",
       detail: `${app.refused}; the App key was refused: check github.checksApp.id is your App's id, and that the key in ${keyPath} is one of its current private keys`,
+      fixes: [settingLink("github.checksApp.id")],
     };
   }
   if (app?.error !== undefined) return { status: "warn", detail: `not checked: ${app.error}` };
@@ -1208,6 +1232,14 @@ async function checkChecksApp(deps: DoctorDeps): Promise<Omit<CheckResult, "name
   const where = installed.length > 0 ? `installed with checks: write on ${installed.join(", ")}` : statusesOnly.length > 0 ? "installed on no track repo" : "installed on no track repo yet";
   const rest = statusesOnly.length > 0 ? `; not installed on ${statusesOnly.join(", ")}, which keep your own statuses` : "";
   return { status: "ok", detail: `App ${slug} (id ${id}) signs in, ${where}${rest}` };
+}
+
+/**
+ * A link to the setting that fixes a check. The terminal prints `command` as one to run: the change itself only where
+ * one value is right and tightens a check, else the setting's help, so that no fix offers a command that loosens one.
+ */
+function settingLink(key: string, command = `klyro config explain ${key}`): CheckFix {
+  return { kind: "page", page: "/settings", setting: key, label: `Open "${settingHelp(key)?.title ?? key}" in Settings`, command };
 }
 
 /** Adds the repos to `github.acceptedBypass` as it is when the owner presses the button. */

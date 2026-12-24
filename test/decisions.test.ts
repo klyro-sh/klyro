@@ -370,6 +370,30 @@ describe("trust-folder decisions", () => {
     expect(reads).toBe(1);
   });
 
+  it("posts as the clerk only with the clerk's option, whatever the id, and leaves merge- to sessions", async () => {
+    const w = await world();
+    const blindPick = vi.fn(async () => ({ state: "failed" as const, error: "off" }));
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => [] },
+      events: { append: async () => [] as never, read: async () => [] },
+      blindPick,
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const noId = sampleDecision({ important: true });
+    for (const session of ["clerk", " clerk ", "Clerk"]) {
+      for (const post of [{ ...noId, id: "merge-1-x" }, { ...noId, id: "other" }, noId]) {
+        await expect(inbox.post({ ...post, session }), `${session} ${JSON.stringify("id" in post)}`).rejects.toThrow('only Klyro\'s clerk posts as "clerk"');
+      }
+    }
+    expect(await w.store.list()).toEqual([]);
+    expect(blindPick).not.toHaveBeenCalled();
+    expect((await inbox.post({ ...noId, id: "merge-1-x", session: "clerk" }, { clerk: true })).created).toBe(true);
+    expect((await inbox.post({ ...noId, id: "merge-2-x" })).decision.posted.id).toBe("merge-2-x");
+  });
+
   it("posts a decision whose id starts with accept- only with the clerk's option, in any case", async () => {
     const w = await world();
     const inbox = new Inbox({
@@ -512,6 +536,15 @@ describe("an unsigned answer to an ask-first decision", () => {
     };
     return { paths, store, inbox, klyro, log: () => events.read(track) };
   }
+
+  it("is not asked in the clerk's name from the command line", async () => {
+    const w = await answerWorld("false");
+    const file = join(dirname(w.paths.configFile), "posted.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(sampleDecision({ id: "merge-1-x", session: "Clerk" })));
+    await expect(w.klyro("decision", "post", "--file", file)).rejects.toThrow('only Klyro\'s clerk posts as "clerk"');
+    expect((await w.store.list()).map((d) => d.posted.id)).toEqual(["deploy"]);
+  });
 
   it("is taken with requireSignature off, and leaves a gate-skipped event beside the answer's", async () => {
     const w = await answerWorld("false");

@@ -346,6 +346,10 @@ export const decisionViewSchema = z
       .array(related)
       .optional()
       .meta({ description: "What this decision links to. GET /decisions always sets it; the answer routes leave it out." }),
+    settings: z
+      .array(z.strictObject({ key: z.string(), track: z.string().optional() }))
+      .optional()
+      .meta({ description: "The settings that can change when Klyro asks this, each with its track for a track's switch. Only GET /decisions sets it, for a decision that has any; over Tailscale only while remote.full is on." }),
   })
   .meta({ id: "DecisionView" });
 export const answeredSchema = decisionViewSchema

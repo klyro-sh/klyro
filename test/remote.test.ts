@@ -232,6 +232,15 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/v1/now", { body: {} })).status).toBe(405);
   });
 
+  it("serves no decision's settings, since this page has no Settings view", async () => {
+    const r = await remote();
+    await r.inbox.post(sampleTrustDecision(), { clerk: true });
+    await r.inbox.post(sampleDecision({ id: "message", askFirst: "message-people" }));
+    const { decisions } = (await r.call("/api/v1/decisions")).json() as { decisions: object[] };
+    expect(decisions).toHaveLength(2);
+    for (const d of decisions) expect(d).not.toHaveProperty("settings");
+  });
+
   it("links each decision it serves to GitHub only, and never to a trust decision's folder", async () => {
     const r = await remote();
     await r.inbox.post(sampleTrustDecision(), { clerk: true });

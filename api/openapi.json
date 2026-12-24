@@ -3274,6 +3274,25 @@
               "$ref": "#/components/schemas/RelatedLink"
             }
           },
+          "settings": {
+            "description": "The settings that can change when Klyro asks this, each with its track for a track's switch. Only GET /decisions sets it, for a decision that has any; over Tailscale only while remote.full is on.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
+            }
+          },
           "told": {
             "type": "boolean"
           },
@@ -3657,6 +3676,9 @@
                 "enum": [
                   "access"
                 ]
+              },
+              "setting": {
+                "type": "string"
               },
               "label": {
                 "type": "string"
@@ -4170,6 +4192,25 @@
             "type": "array",
             "items": {
               "$ref": "#/components/schemas/RelatedLink"
+            }
+          },
+          "settings": {
+            "description": "The settings that can change when Klyro asks this, each with its track for a track's switch. Only GET /decisions sets it, for a decision that has any; over Tailscale only while remote.full is on.",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "key": {
+                  "type": "string"
+                },
+                "track": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "key"
+              ],
+              "additionalProperties": false
             }
           }
         },

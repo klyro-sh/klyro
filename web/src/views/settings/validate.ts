@@ -1,4 +1,4 @@
-import { CLOCK_TIME, isLocalAddress, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "../../../../src/patterns.js";
+import { CLOCK_TIME, isLocalAddress, isRepoName, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "../../../../src/patterns.js";
 import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
@@ -67,6 +67,11 @@ export function invalidList(setting: string, value: string): string | undefined 
   // POST /api/admin/sign and POST /api/admin/config take a value of at most 4000 characters (src/web/schemas-admin.ts).
   if (value.length > 4000) return "At most 4000 characters in all.";
   if ((setting === "sensitivePaths" || setting === "gates.sensitiveExcept") && (JSON.parse(value) as unknown[]).length > 200) return "At most 200 entries.";
+  if (setting === "gates.folderTrust") {
+    const repos = JSON.parse(value) as unknown[];
+    if (repos.length > 100) return "At most 100 repositories.";
+    if (new Set(repos).size !== repos.length) return "Lists a repository twice.";
+  }
   return undefined;
 }
 
@@ -85,6 +90,8 @@ export function invalidItem(setting: string, item: string): string | undefined {
       return item.startsWith("/") && !item.split("/").includes("..") ? undefined : "Must be an absolute folder path such as /Users/me/.cache/tool, with no .. in it.";
     case "github.acceptedBypass":
       return REPO_NAME.test(item) ? undefined : "Must be owner/repo.";
+    case "gates.folderTrust":
+      return isRepoName(item) && item === item.toLowerCase() ? undefined : "Must be owner/repo in lower case.";
     case "sensitivePaths":
       return item !== "" && item.length <= 200 && !/^\.{0,2}\//.test(item) ? undefined : "Must be relative to the repo's top folder, such as deploy/**, and at most 200 characters.";
     case "gates.sensitiveExcept":
