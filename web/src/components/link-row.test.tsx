@@ -110,3 +110,17 @@ describe("LinkRow", () => {
     expect(container.querySelector(".k-link-unsafe")?.textContent).toBe(`${xss} link is not safe`);
   });
 });
+
+describe("a stacked LinkRow", () => {
+  it("has the class that puts the value under the label, on a link and on an unsafe address, and only when asked", () => {
+    const { container } = render(
+      <>
+        <LinkRow stacked label="A" value="1" to="/board" className="own" />
+        <LinkRow stacked label="B" value="2" to="javascript:alert(1)" />
+        <LinkRow label="C" value="3" to="/board" />
+      </>,
+    );
+    expect([...container.children].map((row) => row.className)).toEqual(["k-link-row k-link-row-stacked own", "k-link-unsafe k-link-row-stacked", "k-link-row"]);
+    expect(container.querySelector("[stacked]")).toBeNull();
+  });
+});

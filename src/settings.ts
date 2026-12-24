@@ -1,12 +1,14 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { getConfigValue, type KlyroConfig, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
+import { Refusal } from "./refusal.js";
 import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
+import { DEFAULT_RUNTIME_ID } from "./runtimes/types.js";
 import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
@@ -33,19 +35,31 @@ export type ChangeSource = "page" | "cli" | "remote";
 export class SettingsService {
   constructor(private readonly deps: SettingsDeps) {}
 
-  /** Sets one config key; returns the value now in use and the command it ran. */
-  async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string }> {
+  /**
+   * Sets one config key; returns the value now in use and the command it ran.
+   * `removed` is true when the change removed a runtime (`runtimes.<id>` set to
+   * null), which leaves no value. A page adds a runtime but never replaces one.
+   */
+  async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string; removed: boolean }> {
     const lock = { clock: this.deps.clock, waitMs: 30_000, retryMs: 50 };
     const next = await withLock(`${this.deps.configFile}.lock`, lock, async () => {
-      const { raw } = await loadConfig(this.deps.configFile);
+      const { raw, config } = await loadConfig(this.deps.configFile);
       const changed = setConfigValue(raw, key, value);
+      // Under the lock, so of two adds of one id only the first is written.
+      const id = runtimeOfKey(key);
+      if (by !== "cli" && id !== undefined && hasRuntime(config, id) && hasRuntime(parseConfig(changed), id)) {
+        throw new Refusal(`a runtime with the id ${id} is configured already, so nothing changed; change its settings, or remove it first`);
+      }
       await saveConfig(this.deps.configFile, changed);
       return changed;
     });
     // The CLI accepts any key; the command is logged as typed.
     const command = changeCommand({ kind: "config", key: key as never, value });
     await this.log(by, command);
-    return { value: getConfigValue(parseConfig(next), key), command };
+    const config = parseConfig(next);
+    const id = runtimeOfKey(key);
+    if (id !== undefined && !hasRuntime(config, id)) return { value: undefined, command, removed: true };
+    return { value: getConfigValue(config, key), command, removed: false };
   }
 
   async setSwitch(track: string, name: string, value: string, by: ChangeSource): Promise<{ switches: TrackSwitches; command: string }> {
@@ -213,6 +227,17 @@ export class SettingsService {
     const entry: SettingsLogEntry = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...(note !== undefined ? { note } : {}) };
     await appendFile(this.deps.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
   }
+}
+
+/** The id of a key that names a whole runtime, `runtimes.<id>`. */
+function runtimeOfKey(key: string): string | undefined {
+  const [group, id, ...rest] = key.split(".");
+  return group === "runtimes" && rest.length === 0 ? id : undefined;
+}
+
+/** Whether the config has a runtime of this id; the built-in one needs no entry. */
+function hasRuntime(config: KlyroConfig, id: string): boolean {
+  return id === DEFAULT_RUNTIME_ID || Object.hasOwn(config.runtimes, id);
 }
 
 function isRoleKey(key: string): key is RoleKey {

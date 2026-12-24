@@ -1636,7 +1636,7 @@ describe("Settings admin", () => {
     render(<App />);
     const button = await screen.findByTitle("klyro remote keys remove phonekey1234");
     await act(async () => fireEvent.click(button));
-    expect(confirm).toHaveBeenCalledExactlyOnceWith("Remove phone? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.");
+    expect(confirm).toHaveBeenCalledExactlyOnceWith("Remove phone? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.");
     for (const line of lines) expect(await screen.findByText(line, { exact: false })).toBeTruthy();
   });
 });

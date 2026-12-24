@@ -184,6 +184,7 @@ export const CODEX_SCREEN: ScreenReader = {
     return menu?.kind === "ordinary" ? [...menu.options] : [];
   },
   typedText: (screen) => (read(screen).empty ? undefined : UNREAD),
+  boxFound: (screen) => read(screen).boxAt !== -1,
   boxShowsMenu: (screen) => read(screen).menu !== undefined,
   peek,
   permissionPrompt: (bottom) => PERMISSION_TITLE.test(plainScreen(bottom)),

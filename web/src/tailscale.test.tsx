@@ -12,7 +12,7 @@ import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { AREAS, inConfigSection } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
-import { CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
+import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -260,6 +260,7 @@ describe("what stays on the Mac", () => {
     // A row that is not there would otherwise be passed over below.
     expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
     expect(rows.filter(({ key }) => configStaysOnMac(key)).map(({ key }) => key)).toEqual([
+      "defaultRuntime",
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",
@@ -320,6 +321,38 @@ describe("what stays on the Mac", () => {
     expect(kept.filter((key) => /^(remote|identity)\./.test(key))).toEqual([]);
   });
 
+  it.each([true, false])("shows every runtime's rows with no control, form or Remove (a passkey on the Mac: %s)", async (registered) => {
+    const local = { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:8080/v1" };
+    const view = configView({ runtimes: JSON.stringify({ second: { kind: "claude-code", plugin: false }, desk: { kind: "local-pi", local } }) }, registered);
+    const field = (key: string, type: ConfigField["type"], value: unknown): ConfigField => ({ key, group: "runtimes", type, nullable: false, value: JSON.stringify(value), set: true, signed: true });
+    const own = [field("runtimes.second.command", "string", "/opt/claude"), field("runtimes.second.permissionMode", "string", "plan"), field("runtimes.second.plugin", "boolean", false), field("runtimes.desk.local", "object", local)];
+    serve(registered, { ...view, fields: [...view.fields, ...own] });
+    await open("/settings?section=safety");
+    const shown = { "runtimes.second.command": "/opt/claude", "runtimes.second.permissionMode": "plan", "runtimes.second.plugin": "Off", "runtimes.desk.local": "tiny", defaultRuntime: "claude-code" };
+    for (const [key, text] of Object.entries(shown)) {
+      expect(controls(rowOf(key)), key).toBe(0);
+      expect(rowOf(key).textContent, key).toContain(SENTENCE);
+      expect(rowOf(key).querySelector(".setting-value")?.textContent, key).toContain(text);
+    }
+    expect(document.querySelectorAll(".setting-runtime")).toHaveLength(3);
+    expect(document.querySelector("form.setting-form")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove the runtime/, hidden: true })).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it("changes the blind pick's model with the device's own passkey", async () => {
+    const view = configView({}, true);
+    serve(true, { ...view, fields: [...view.fields, BLIND_PICK_MODEL] });
+    await open("/settings?section=roles");
+    await waitFor(() => expect(rowsOf(BLIND_PICK_MODEL.key)).toHaveLength(1));
+    await save(settingLabel(BLIND_PICK_MODEL.key), "opus", ".setting-row");
+    const change = { key: BLIND_PICK_MODEL.key, value: "opus" };
+    expect(sent()).toEqual([
+      { path: "/api/sign/challenge", body: { action: { kind: "settings", change: { kind: "config", ...change } } } },
+      { path: "/api/admin/config", body: { ...change, assertion: ASSERTION } },
+    ]);
+  });
+
   it("keeps every control on the localhost page", async () => {
     serve(true, everyKey(true));
     routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
@@ -344,6 +377,31 @@ describe("what stays on the Mac", () => {
     expect(within(mac).getByText(SENTENCE)).toBeTruthy();
     expect(mac.textContent).toContain(registered ? `Klyro's Mac has a passkey, since ${new Date("2026-12-14T10:00:00Z").toLocaleString()}.` : "Klyro's Mac has no passkey.");
     expect(mac.textContent).not.toContain("klyro passkey remove");
+  });
+
+  it("shows the kind of the Mac's passkey and of each device's, and explains a classical one with no control this page lacks", async () => {
+    const view = remoteView(true);
+    const [phone] = view.keys;
+    if (phone === undefined) throw new Error("no key");
+    routes["GET /api/admin/remote"] = {
+      ...view,
+      passkey: { ...view.passkey, keyKind: { algorithm: "ES256", quantumSafe: false } },
+      keys: [{ ...phone, keyKind: { algorithm: "ES256", quantumSafe: false } }, { ...phone, id: "tabletkey12345", label: "tablet", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }],
+    } satisfies RemoteView;
+    await open("/settings?section=access");
+    const mac = card("Passkey");
+    expect(mac.textContent).toContain("classical, ES256");
+    expect(mac.textContent).toContain("do it on Klyro's Mac");
+    expect(controls(mac)).toBe(0);
+    const devices = card("Remote access");
+    for (const words of ["classical, ES256", "quantum-safe, ML-DSA-44", "a new code from Access on Klyro's Mac"]) expect(devices.textContent).toContain(words);
+    for (const words of ["use Replace", "a new code from here"]) expect(mac.textContent + (devices.textContent ?? "")).not.toContain(words);
+
+    confirm.mockReturnValue(false);
+    await click(within(devices).getAllByRole("button", { name: "Remove", hidden: true })[0] as HTMLElement);
+    expect(confirm).toHaveBeenCalledOnce();
+    for (const words of ["The device is signed out", "the MCP clients its passkey approved lose their access"]) expect(confirm.mock.calls[0]?.[0]).toContain(words);
+    expect(sent()).toEqual([]);
   });
 
   it.each([true, false])("shows the rows of remote access and sign-in without a control, and no notice in Access (a passkey on the Mac: %s)", async (registered) => {

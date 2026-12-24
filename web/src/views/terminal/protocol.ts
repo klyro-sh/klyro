@@ -77,14 +77,20 @@ export function chooseSession(rows: readonly SessionRow[], asked: string | undef
 
 export type SessionDot = "good" | "warn" | "bad" | "idle";
 
+const ended = (state: string | undefined) => state === "exited" || state === "gone";
+
+/** Whether the session has ended, by tmux or by the session watch. */
+export function sessionEnded(row: SessionRow): boolean {
+  return ended(row.state) || ended(row.activity?.state);
+}
+
 /** What a session does, in words, and its dot: the Sessions page's row and header. The server's `detail` is not in it. */
 export function sessionState(row: SessionRow, now: number): { words: string; dot: SessionDot } {
   const doing = row.activity?.state;
   const since = Date.parse(row.activity?.since ?? "");
   const time = Number.isNaN(since) ? undefined : duration(now - since);
   const lasting = (words: string) => (time === undefined ? words : `${words}, for ${time}`);
-  const ended = (state: string | undefined) => state === "exited" || state === "gone";
-  if (ended(row.state) || ended(doing)) return { words: "Ended", dot: "idle" };
+  if (sessionEnded(row)) return { words: "Ended", dot: "idle" };
   switch (doing) {
     case "working":
       // No time: its `since` is the last sign of life, not the start of the work.

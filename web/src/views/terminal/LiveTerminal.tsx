@@ -10,6 +10,7 @@ import { Button } from "../../components";
 import { askIdentity, storedToken } from "../../session";
 import { onThemeChange } from "../../theme";
 import { MIN_COLS } from "./min-cols";
+import { keyBytes, type SessionKey, SessionKeys } from "./SessionKeys";
 import { backoff, chunks, forwardable, openLink, PHONE_QUERY, SCREEN_POLL_MS, screenPath, serverError, terminalUrl } from "./protocol";
 
 type Link =
@@ -24,27 +25,33 @@ function drawn(screen: string): string {
 }
 
 /**
- * One session's terminal. On the localhost page it streams the session over
- * a WebSocket and types into it while it has focus; until the stream comes,
- * and while it is away, it shows the screen read every second. The
- * Tailscale page never loads it: it shows ScreenView instead.
+ * One session's terminal. On the localhost page, and over Tailscale while
+ * `remote.full` is on, it streams the session over a WebSocket and types into
+ * it while it has focus; until the stream comes, and while it is away, it
+ * shows the screen read every second. The Tailscale page with `remote.full`
+ * off never shows it: it has ScreenView instead.
  */
 export function LiveTerminal({
   name,
   label = name,
   findRequest = 0,
+  keys = false,
 }: {
   name: string;
   /** What its lines call the session. */
   label?: string;
   /** Each new number above 0 opens the find field and moves the focus there. */
   findRequest?: number;
+  /** Shows the keys a phone's keyboard lacks under the status line; they type without the terminal's focus. */
+  keys?: boolean;
 }) {
   const box = useRef<HTMLDivElement>(null);
   const inner = useRef<HTMLDivElement>(null);
   const terminal = useRef<Terminal | undefined>(undefined);
   const search = useRef<SearchAddon | undefined>(undefined);
   const findInput = useRef<HTMLInputElement>(null);
+  /** Types one key over the open stream, and nothing while there is none. */
+  const pressKey = useRef<(key: SessionKey) => void>(() => {});
   const [focused, setFocused] = useState(false);
   const [link, setLink] = useState<Link>({ kind: "connecting" });
   const [finding, setFinding] = useState(false);
@@ -151,6 +158,7 @@ export function LiveTerminal({
       if (socket?.readyState !== WebSocket.OPEN || !streamed) return;
       for (const piece of chunks(bytes)) socket.send(piece);
     };
+    pressKey.current = (key) => send(encoder.encode(keyBytes(key, term.modes.applicationCursorKeysMode)));
     const dataSub = term.onData((data) => {
       if (forwardable(data, hasFocus)) send(encoder.encode(data));
     });
@@ -219,6 +227,7 @@ export function LiveTerminal({
 
     return () => {
       stopped = true;
+      pressKey.current = () => {};
       if (retry !== undefined) clearTimeout(retry);
       stopPolling();
       socket?.close();
@@ -284,6 +293,7 @@ export function LiveTerminal({
       <p className={`terminal-status${focused ? " typing" : ""}`} role="status">
         {statusText(label, focused, link)}
       </p>
+      {keys && <SessionKeys live={link.kind === "live"} onPress={(key) => pressKey.current(key)} />}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { type ComponentType, type ReactNode, useMemo, useState } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
@@ -41,8 +41,9 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
  * shows only what the server answered, never a default in place of a value the
  * page could not read. With `notices`, each group has its own notice of the
  * rows that need a passkey, for a section where only some groups are built so.
+ * `inPlace` gives what a group shows under its heading in place of its rows, by title.
  */
-export function ConfigGroups({ groups, config, notices = false }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean }) {
+export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean; inPlace?: Readonly<Record<string, ReactNode>> }) {
   const { view, error, save } = config;
   return (
     <>
@@ -53,21 +54,23 @@ export function ConfigGroups({ groups, config, notices = false }: { groups: read
           <div key={group.title} className="setting-list">
             <h3>{group.title}</h3>
             {notices && <SignedNotice groups={[group]} config={config} />}
-            {group.keys.map((key) => {
-              const field = view.fields.find((f) => f.key === key);
-              return field !== undefined && <ConfigFieldRow key={key} field={field} fields={view.fields} save={save} />;
-            })}
+            {inPlace[group.title] ??
+              group.keys.map((key) => {
+                const field = view.fields.find((f) => f.key === key);
+                return field !== undefined && <ConfigFieldRow key={key} field={field} fields={view.fields} save={save} />;
+              })}
           </div>
         ))}
     </>
   );
 }
 
-interface RowProps {
+export interface RowProps {
   field: ConfigField;
   /** The value in use and the default, as `klyro config set` takes them. */
   saved: string;
   fallback: string;
+  /** What the last change did, shown on the row. */
   result: SettingResult;
   save: (value: string) => Promise<void>;
 }
@@ -89,7 +92,8 @@ function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownO
   );
 }
 
-function ConfigFieldRow({ field, fields, save }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"] }) {
+/** The row of one field of the config view: by its type, or `as` another one; with no control where this page cannot change it. */
+export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"]; as?: ComponentType<RowProps> }) {
   const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
   const onMac = staysOnMac(field.key);
@@ -99,7 +103,7 @@ function ConfigFieldRow({ field, fields, save }: { field: ConfigField; fields: r
     const shown = { setting: field.key, value: valueText(field), changed };
     return onMac || only === undefined ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged setting={field.key} shown={only} fields={fields} />} />;
   }
-  const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
+  const Row = as ?? (field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow);
   return (
     <Row
       field={field}

@@ -1,7 +1,7 @@
 /**
  * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
- * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as is
- * `/authorize`, the page that approves an OAuth client) of the built web app in the installed Google Chrome, in both themes at 360,
+ * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as are
+ * `/authorize`, the page that approves an OAuth client, and `/inbox-empty`, the Inbox with nothing waiting) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -10,11 +10,12 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above. Last, it opens three sections
+ * page fails a check above, and Safety with the form that adds a runtime filled
+ * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways.
  *
@@ -42,6 +43,7 @@ import {
   CLOCK,
   FIXTURES,
   BOARD_FIXTURES,
+  INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
   LONG_REPO,
   OPEN_SESSION,
@@ -213,12 +215,14 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
+  "/settings/safety": "/settings?section=safety",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
   "/tailscale/session": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
+  "/inbox-empty": "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
 const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
@@ -247,6 +251,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
+  "/inbox-empty": INBOX_EMPTY_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -729,6 +734,39 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
 }
 
+/**
+ * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
+ * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, each
+ * Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function runtimeFormProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
+      await page.getByLabel("New runtime id").fill("n".repeat(32));
+      await page.getByLabel("New runtime kind").selectOption("local-pi");
+      await page.getByLabel("New runtime server").selectOption("openai-compatible");
+      await page.getByLabel("New runtime model").fill("m".repeat(160));
+      await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+      await settle(page);
+      await toEnd(page, 360);
+      const found: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      for (const selector of ["form.setting-form input", "form.setting-form select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      await page.evaluate(axeCore.source);
+      found.push(["axe", await page.evaluate(axeCheck)]);
+      // A form the page does not take as filled in would hide its command, the longest text here.
+      if (await page.getByRole("button", { name: "Add runtime" }).isDisabled()) found.push(["form", [{ selector: "form.setting-form", detail: "is not ready to send" }]]);
+      return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+    });
+    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${p.selector} ${p.detail}`);
+    console.log(`runtime-form /settings/safety ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
 
@@ -898,6 +936,43 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `inbox-empty`: /inbox with nothing waiting. At 360px the heading, the sentence and the link show, the picture has
+ * loaded and is 120px high, and the link and each row of "Moving without you" are THUMB high. Wider, the list has the
+ * whole width and the open item's column does not show. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/inbox-empty", theme, width, async (page) => {
+        const found: Problem[] = [];
+        if (width > 720) {
+          if (await page.locator(".inbox .k-list-detail-item").isVisible()) found.push({ selector: ".k-list-detail-item", detail: "the open item's column shows" });
+          const [list, room] = await Promise.all([".inbox .k-list-detail-list", ".inbox .k-list-detail"].map((selector) => page.locator(selector).boundingBox({ timeout: STEP_MS })));
+          const [own, whole] = [list?.width ?? 0, room?.width ?? 0];
+          if (whole === 0 || own < whole - 1) found.push({ selector: ".k-list-detail-list", detail: `width: ${own}px, under its container's ${whole}px` });
+          return found;
+        }
+        for (const selector of [".inbox-moving .k-link-row", ".inbox-shipped"]) found.push(...(await lowControls(page, selector)));
+        if (!(await page.getByRole("heading", { level: 1, name: "Nothing needs you" }).isVisible())) found.push({ selector: ".inbox h1", detail: "Nothing needs you does not show" });
+        if (!(await page.getByText("Klyro asks here when it needs you.", { exact: true }).isVisible())) found.push({ selector: ".inbox-nothing > p", detail: "the sentence does not show" });
+        if (!(await page.getByRole("link", { name: "See what shipped" }).isVisible())) found.push({ selector: ".inbox-shipped", detail: "the link does not show" });
+        const picture = await page.evaluate(() => {
+          const image = document.querySelector<HTMLImageElement>(".inbox-nothing > img");
+          return image === null ? undefined : { loaded: image.complete && image.naturalWidth > 0, height: image.getBoundingClientRect().height };
+        });
+        if (picture?.loaded !== true) found.push({ selector: ".inbox-nothing > img", detail: "the picture has not loaded" });
+        else if (Math.abs(picture.height - 120) > 0.5) found.push({ selector: ".inbox-nothing > img", detail: `height: ${picture.height}px, not 120px` });
+        return found;
+      });
+      for (const p of problems) lines.push(`/inbox-empty ${theme} ${width} inbox-empty ${p.selector} ${p.detail}`);
+      console.log(`inbox-empty /inbox-empty ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * `inbox-item`: the same for /inbox with the item that asks for a merge approval open: its main button shows and is as
  * wide as its container, the heading and Past answers do not show, and everything to tap is THUMB high.
  */
@@ -940,18 +1015,65 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The name of each of a phone's keys under the terminal. */
+const SESSION_KEYS = ["Esc", "Ctrl C", "Up", "Down", "Enter"] as const;
+
 /**
- * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
+ * The field that writes to the open session, and on a phone the keys and the terminal's height, in windows 800 and
+ * 500px high: each control shows, inside the page's width and THUMB high, the input's text is at least 16px, so iOS
+ * does not zoom, and the terminal's box is at most 45% of the window. At 1280px the input ends inside the window.
+ */
+async function writeProblems(page: Page, width: number): Promise<Problem[]> {
+  const problems: Problem[] = [];
+  const input = page.getByRole("textbox", { name: "Write to this session", exact: true });
+  if (width > 720) {
+    const box = (await input.count()) === 1 ? await input.boundingBox() : null;
+    if (box === null) return [{ selector: ".session-field input", detail: "does not show" }];
+    if (width === 1280 && box.y + box.height > HEIGHT) problems.push({ selector: ".session-field input", detail: `ends at ${box.y + box.height}px, below the window's ${HEIGHT}px` });
+    return problems;
+  }
+  const keys = page.getByRole("group", { name: "Keys for this session", exact: true });
+  const controls = [
+    ...SESSION_KEYS.map((name) => [name, keys.getByRole("button", { name, exact: true })] as const),
+    ["the input", input] as const,
+    ["Send", page.getByRole("button", { name: "Send", exact: true })] as const,
+  ];
+  for (const height of [800, 500]) {
+    await page.setViewportSize({ width, height });
+    await settle(page);
+    const at = `in a window ${height}px high`;
+    for (const [name, control] of controls) {
+      const box = (await control.count()) === 1 ? await control.boundingBox() : null;
+      if (box === null) problems.push({ selector: name, detail: `does not show ${at}` });
+      else {
+        if (box.height < THUMB) problems.push({ selector: name, detail: `height: ${box.height}px high, under ${THUMB}px, ${at}` });
+        if (box.x < 0 || box.x + box.width > width) problems.push({ selector: name, detail: `from ${box.x} to ${box.x + box.width}px, outside the page's ${width}px, ${at}` });
+      }
+    }
+    if ((await input.count()) === 1) {
+      const size = await input.evaluate((element) => Number.parseFloat(getComputedStyle(element).fontSize));
+      if (size < 16) problems.push({ selector: "the input", detail: `text of ${size}px, under 16px, ${at}` });
+    }
+    const terminal = await page.locator(".terminal-screen").boundingBox();
+    if (terminal === null || terminal.height > height * 0.45) problems.push({ selector: ".terminal-screen", detail: `${terminal?.height ?? 0}px high, not at most 45% of the window, ${at}` });
+  }
+  await page.setViewportSize({ width, height: HEIGHT });
+  return problems;
+}
+
+/**
+ * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
+ * is under 80 columns. The field and a phone's keys show only with `remote.full` on, where `writeProblems` checks
+ * them. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
  * cannot allowlist it.
  */
 async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
     for (const theme of THEMES) {
-      for (const width of [360, 768]) {
+      for (const width of WIDTHS) {
         const label = `${view} ${theme} ${width}`;
         const problems: Problem[] = [];
         const { context, page, errors } = await open(browser, theme, width);
@@ -993,6 +1115,8 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
           await short(".k-list-detail-back");
           await short(".session-tools a, .session-tools button");
+          if (view === SESSION_VIEWS.full) problems.push(...(await writeProblems(page, width)));
+          else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
           await page.getByRole("button", { name: "More", exact: true }).click();
           await page.getByRole("menu").waitFor({ timeout: STEP_MS });
           await layout("open");
@@ -1180,8 +1304,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens and the page that approves an OAuth client. `viewAddress` has the address the last three open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client and the Inbox with nothing waiting. `viewAddress` has the address the last four open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -1272,6 +1396,11 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    for (const l of await runtimeFormProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     for (const l of await boardOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
@@ -1288,6 +1417,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await inboxItemProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxEmptyProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

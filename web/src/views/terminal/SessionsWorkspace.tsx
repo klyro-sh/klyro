@@ -6,9 +6,11 @@ import { ago, read } from "../../api";
 import { Button, EmptyState, ErrorState, ListDetail, ListRow, LoadingState, Menu, type MenuItem, useChosen, useToast } from "../../components";
 import { useTrackNames } from "../../track-names";
 import { usePoll } from "../../usePoll";
+import { useNarrow } from "../../narrow";
 import { LiveTerminal } from "./LiveTerminal";
 import { ScreenView } from "./ScreenView";
-import { chooseSession, groupByTrack, paneLinks, PHONE_QUERY, sessionLabel, sessionState, sessionTitle, STORED_SESSION, workersLine } from "./protocol";
+import { SessionField } from "./SessionField";
+import { chooseSession, groupByTrack, paneLinks, PHONE_QUERY, sessionEnded, sessionLabel, sessionState, sessionTitle, STORED_SESSION, workersLine } from "./protocol";
 import "./terminal.css";
 
 function stored(): string | null {
@@ -71,6 +73,10 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
   const { nameOf } = useTrackNames();
   const { open, choose, close } = useOpenSession(data);
   const now = Date.now();
+  /** The last answer without an error, which decides whether the open session can be written to. */
+  const [listed, setListed] = useState<SessionsResponse | undefined>();
+  if (data !== undefined && data.error === undefined && data !== listed) setListed(data);
+  const known = listed?.sessions.find((r) => r.name === open);
 
   const list = (
     <>
@@ -103,7 +109,7 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
         list={list}
         listLabel="Sessions"
         detailLabel="Session"
-        detail={open !== undefined && <SessionPane key={open} name={open} rows={data?.sessions ?? []} now={now} remote={remote} />}
+        detail={open !== undefined && <SessionPane key={open} name={open} rows={data?.sessions ?? []} now={now} remote={remote} running={known !== undefined && !sessionEnded(known)} />}
         empty={<EmptyState title="Pick a session to see its terminal." />}
         onClose={close}
       />
@@ -111,16 +117,20 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
   );
 }
 
-/** The open session: its header over its terminal. */
-function SessionPane({ name, rows, now, remote }: { name: string; rows: readonly SessionRow[]; now: number; remote: boolean }) {
+/** The open session: its header over its terminal, then, while it is `running` and may be written to, the keys on a phone and the field. */
+function SessionPane({ name, rows, now, remote, running }: { name: string; rows: readonly SessionRow[]; now: number; remote: boolean; running: boolean }) {
+  const { canAct } = useActions();
+  const narrow = useNarrow();
   const names = useTrackNames();
   const [findRequest, setFindRequest] = useState(0);
   const row = rows.find((r) => r.name === name);
   const label = row === undefined ? name : sessionLabel(row, rows, names);
+  const writable = running && canAct && !remote;
   return (
     <div className="session-pane">
       <SessionHead name={name} row={row} now={now} onFind={remote ? undefined : () => setFindRequest((n) => n + 1)} />
-      {remote ? <ScreenView name={name} label={label} /> : <LiveTerminal name={name} label={label} findRequest={findRequest} />}
+      {remote ? <ScreenView name={name} label={label} /> : <LiveTerminal name={name} label={label} findRequest={findRequest} keys={writable && narrow} />}
+      {writable && <SessionField name={name} />}
     </div>
   );
 }

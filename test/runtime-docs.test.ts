@@ -68,7 +68,8 @@ function linkProblems(page: string, text: string): string[] {
 
 /** Every place a new kind is added, by the name the guide gives it, and its file. The help has no name of its own, so it goes by its path. */
 const REGISTRATION: Readonly<Record<string, string>> = {
-  RUNTIME_KINDS: "src/runtimes/types.ts",
+  RUNTIME_KINDS: "src/runtimes/choices.ts",
+  RUNTIME_PROGRAMS: "web/src/views/settings/validate.ts",
   RUNTIMES: "src/runtimes/index.ts",
   KnownRuntime: "src/runtimes/index.ts",
   INHERITED_ENV_BY_KIND: "src/runtimes/index.ts",

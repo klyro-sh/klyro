@@ -530,6 +530,66 @@ describe("config against the runtime catalog", () => {
     expect(JSON.parse(await readFile(paths.configFile, "utf8")).sessions.worker.runtime).toBeNull();
   });
 
+  describe("removing a runtime", () => {
+    const second = { kind: "claude-code", permissionMode: "plan" };
+    const raw = { timeZone: "UTC", runtimes: { first: { kind: "codex" }, second, last: { kind: "claude-code" } } };
+
+    it("deletes that entry and no other", () => {
+      expect(setConfigValue(raw, "runtimes.second", "null")).toEqual({ timeZone: "UTC", runtimes: { first: { kind: "codex" }, last: { kind: "claude-code" } } });
+      expect(raw.runtimes.second).toBe(second);
+    });
+
+    it.each(["other", "toString"])("refuses %s, which is not configured", (id) => {
+      for (const config of [raw, {}]) expect(configError(() => setConfigValue(config, `runtimes.${id}`, "null")).message).toContain(`runtimes.${id}: no runtime has this id`);
+    });
+
+    it("refuses claude-code, with an entry or without", () => {
+      for (const config of [{}, { runtimes: { "claude-code": { kind: "claude-code" } } }]) {
+        expect(configError(() => setConfigValue(config, "runtimes.claude-code", "null")).message).toContain("always exists");
+      }
+    });
+
+    it.each(["defaultRuntime", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`)])(
+      "refuses one that %s names",
+      (key) => {
+        const named = setConfigValue(raw, key, "second");
+        expect(configError(() => setConfigValue(named, "runtimes.second", "null")).message).toContain(`runtimes.second: still in use, so it was not removed; first pick another runtime in ${key}`);
+      },
+    );
+
+    it("names every setting that still uses it", () => {
+      const named = setConfigValue(setConfigValue(raw, "defaultRuntime", "second"), "sessions.worker.runtime", "second");
+      expect(configError(() => setConfigValue(named, "runtimes.second", "null")).message).toContain("first pick another runtime in defaultRuntime, sessions.worker.runtime");
+    });
+
+    it("still stores null for a setting under a runtime", () => {
+      expect(setConfigValue(raw, "runtimes.second.permissionMode", "null").runtimes).toEqual({ ...raw.runtimes, second: { kind: "claude-code", permissionMode: null } });
+    });
+
+    it("says so in a terminal, where setting an entry still replaces it", async () => {
+      const paths = await tempPaths();
+      await saveConfig(paths.configFile, raw);
+      const run = async (...args: string[]) => {
+        const out: string[] = [];
+        const program = buildProgram({
+          paths,
+          env: {},
+          out: (text) => void out.push(text),
+          fail: () => undefined,
+          run: async () => ({ code: 0, stdout: "", stderr: "" }),
+          interactive: async () => 0,
+          clock: new FakeClock(),
+        });
+        await program.parseAsync(["node", "klyro", "config", ...args]);
+        return out.join("");
+      };
+      expect(await run("set", "runtimes.second", '{"kind":"codex","command":"/opt/codex"}')).toBe('runtimes.second = {"kind":"codex","command":"/opt/codex"}\n');
+      expect(await run("set", "runtimes.second", "null")).toBe("runtimes.second is removed\n");
+      expect(JSON.parse(await run("get", "runtimes"))).toEqual({ first: { kind: "codex" }, last: { kind: "claude-code" } });
+      expect(await run("explain", "runtimes.any.plugin")).toContain("runtimes.any.plugin: any: Klyro plugin");
+    });
+  });
+
   it("keeps the file byte for byte when a save names a value the catalog refuses", async () => {
     const paths = await tempPaths();
     await saveConfig(paths.configFile, { sessions: { worker: { effort: "high" } } });

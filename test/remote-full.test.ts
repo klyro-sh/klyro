@@ -32,7 +32,7 @@ import { checkAccessToken } from "../src/web/oauth.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, SECURITY_HEADERS, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
-import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
+import { configCommand, REMOTE_SIGN_IN_RECOVERY, type RemoteKeyRow } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
@@ -801,6 +801,7 @@ const PHONE_CHANGES: Readonly<Record<string, (tablet: string) => PhoneChange>> =
   "a check": () => configChange("qualityGate.requiredScanners", "[]", '["gitleaks"]'),
   "a gate": () => configChange("gates.requireSignature", "false", "true"),
   "a plain key": () => configChange("inbox.port", "6790", "6791"),
+  "the blind pick's model": () => configChange("inbox.blindPickModel", "opus", "sonnet"),
   "a prompt": () => ({
     action: { kind: "prompt", role: "worker", text: "Be brief." },
     path: "/api/v1/roles/prompt",
@@ -859,6 +860,7 @@ describe("a change signed from a phone", () => {
     if (name === "a check") expect(config.qualityGate.requiredScanners).toEqual([]);
     if (name === "a gate") expect(config.gates.requireSignature).toBe(false);
     if (name === "a plain key") expect(config.inbox.port).toBe(6790);
+    if (name === "the blind pick's model") expect(config.inbox.blindPickModel).toBe("opus");
     if (name === "a prompt") expect(await readFile(join(r.dir, "prompts", "worker.md"), "utf8")).toBe("Be brief.\n");
     if (name === "remote-off") expect(config.remote.enabled).toBe(false);
     expect(r.adminCalls).toEqual(name === "uninstall" ? ["run uninstall"] : name === "remote-off" ? ["remoteOff"] : []);
@@ -976,6 +978,9 @@ describe("what stays on the Mac", () => {
     ["sessions.sandbox.writable", "[]"],
     ["sessions.network.allow", '["example.com"]'],
     ["runtimes", "{}"],
+    ["runtimes.claude-code", '{"kind":"claude-code"}'],
+    ["runtimes.new", '{"kind":"codex"}'],
+    ["runtimes.new", "null"],
     ["runtimes.claude-code.plugin", "false"],
     ["runtimes.claude-code.permissionMode", "plan"],
     ["runtimes.claude-code.command", "/opt/claude"],
@@ -986,6 +991,22 @@ describe("what stays on the Mac", () => {
     ["sessions.agentRuntimes.klyro-code-reviewer", "claude-code"],
     ["inbox.blindPickRuntime", "claude-code"],
   ] as const;
+
+  it("refuses to add, change and remove a configured second runtime, assertion or not", async () => {
+    const r = await signingRig();
+    const raw = JSON.parse(await readFile(r.configFile, "utf8")) as Record<string, unknown>;
+    await writeFile(r.configFile, JSON.stringify({ ...raw, runtimes: { second: { kind: "claude-code" } } }));
+    const before = await r.state();
+    for (const [key, value] of [["runtimes.third", '{"kind":"claude-code"}'], ["runtimes.second", "null"], ["runtimes.second.plugin", "false"], ["runtimes.second.command", "/opt/claude"]] as const) {
+      const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value } });
+      expect([asked.status, asked.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      for (const assertion of [undefined, r.phone.sign({ challenge: "abc" })]) {
+        const refused = await r.call("/api/v1/admin/config", { body: { key, value, ...(assertion !== undefined ? { assertion } : {}) } });
+        expect([refused.status, refused.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      }
+    }
+    expect(await r.state()).toEqual(before);
+  });
 
   it("is refused once the Mac has a passkey, assertion or not, and gets no challenge", async () => {
     const r = await signingRig();
@@ -1009,7 +1030,7 @@ describe("what stays on the Mac", () => {
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {
     const r = await signingRig();
     const before = await r.state();
-    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code", "runtimes.second.plugin"]) {
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code.kind", "runtimes.second.plugin"]) {
       const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
       expect(asked.status, `${key}: ${asked.body}`).toBe(400);
       const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });
@@ -1490,6 +1511,31 @@ describe("sign-in over Tailscale: signing in and registering", () => {
     const signedIn = await off.signIn(later.key);
     expect(signedIn.status, signedIn.body).toBe(200);
     expect(await off.now(signedIn.json().token)).toBe(200);
+  });
+
+  it("takes an ML-DSA-44 passkey from the code to a signed answer, and names each device passkey's algorithm", async () => {
+    const r = await signInRig({ full: true });
+    await r.registerPhone("tablet");
+    const { key, answer: registered } = await r.register(new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44"));
+    expect(registered.status, registered.body).toBe(200);
+    const first = registered.json().token as string;
+    expect((await r.call("/api/v1/signout", { body: {}, headers: r.bearer(first) })).status).toBe(200);
+    expect(await r.now(first)).toBe(401);
+    const again = await r.signIn(key);
+    expect(again.status, again.body).toBe(200);
+    const headers = r.bearer(again.json().token);
+
+    const { decision } = await r.inbox.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const answer = { chosen: "disk", note: "" };
+    expect((await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest }, headers })).status).toBe(409);
+    const challenge = await r.call("/api/v1/decisions/deploy/challenge", { body: answer, headers });
+    const signed = await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest, assertion: key.sign(challenge.json()) }, headers });
+    expect(signed.status, signed.body).toBe(200);
+
+    const view = await r.call("/api/v1/admin/remote", { headers });
+    expect((view.json().keys as RemoteKeyRow[]).map((k) => [k.label, k.keyKind?.algorithm, k.keyKind?.quantumSafe])).toEqual([["tablet", "ES256", false], ["phone", "ML-DSA-44", true]]);
+    const devices = await r.call("/api/v1/admin/devices", { headers });
+    expect(devices.json().devices).toMatchObject([{ label: "phone", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }]);
   });
 
   it.each([true, false])("keeps the passkey when the device cannot be recorded, and fails only while sign-in is on (%s)", async (signIn) => {

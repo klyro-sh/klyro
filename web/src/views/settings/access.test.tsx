@@ -261,6 +261,57 @@ describe("the rows that are only shown", () => {
   });
 });
 
+describe("the kind of each passkey", () => {
+  const ES256 = { keyKind: { algorithm: "ES256", quantumSafe: false } };
+  const ML_DSA = { keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } };
+  const keyRow = (id: string, kind: object) => ({ id, label: id, origin: "https://mac.example.ts.net", registeredAt: "2026-12-14T10:00:00Z", ...kind });
+  const show = (mac: object, ...keys: object[]) =>
+    open({ remote: { enabled: true, login: "o@example.com", passkey: { registered: true, ...mac }, keys: keys.map((kind, i) => keyRow(`device${i}`, kind)) } });
+  const text = (name: string) => part(name).textContent ?? "";
+  const times = (name: string, words: string) => text(name).split(words).length - 1;
+  const COST = ["stop counting as signed", "become ordinary facts"];
+  const EXPLAINED = "A classical key works as before";
+
+  it("is said in words on both cards, and a classical one is explained once on each, as no alert", async () => {
+    await show(ES256, ES256, ES256, {});
+    expect(text("Passkey")).toContain("classical, ES256");
+    expect(within(part("Remote access")).getAllByRole("cell", { name: "classical, ES256", hidden: true })).toHaveLength(2);
+    expect(within(part("Remote access")).getAllByRole("cell", { name: "algorithm not known", hidden: true })).toHaveLength(1);
+    for (const name of ["Passkey", "Remote access"]) {
+      expect(times(name, EXPLAINED), name).toBe(1);
+      for (const words of ["Most devices cannot make another kind yet", "nothing needs to be done now", "the new key may be classical again", ...COST]) expect(text(name), name).toContain(words);
+      expect(within(part(name)).queryByRole("alert", { hidden: true }), name).toBeNull();
+    }
+    expect(text("Passkey")).toContain("use Replace");
+    for (const words of ["Klyro's Mac at hand", "First remove the passkey", "register the device again with a new code", "signed out at once", "only with a new code", "MCP clients it approved lose their access", "does not replace its passkey"]) {
+      expect(text("Remote access")).toContain(words);
+    }
+  });
+
+  it.each([
+    ["quantum-safe", ML_DSA, "quantum-safe, ML-DSA-44"],
+    ["not known", {}, "algorithm not known"],
+  ])("has no explanation where every key is %s", async (_, kind, words) => {
+    await show(kind, kind, kind);
+    expect(text("Passkey")).toContain(words);
+    expect(times("Remote access", words)).toBe(2);
+    expect(document.body.textContent).not.toContain(EXPLAINED);
+    expect(text("Passkey") + text("Remote access")).not.toContain("classical");
+  });
+
+  it.each([
+    ["Passkey", "Replace", ["may be classical again", ...COST]],
+    ["Remote access", "Remove", ["The device is signed out", "MCP clients its passkey approved lose their access", ...COST]],
+  ] as const)("is part of what the %s card asks before %s, and a no sends nothing", async (name, action, words) => {
+    await show(ES256, ES256);
+    agree = false;
+    await click(button(part(name), action));
+    expect(confirm).toHaveBeenCalledOnce();
+    for (const word of words) expect(confirm.mock.calls[0]?.[0]).toContain(word);
+    expect(sent()).toEqual([]);
+  });
+});
+
 describe("the full portal", () => {
   it("asks once before it is turned on, sends nothing when declined, and is the page's only control for it", async () => {
     await open({ remote: { enabled: true, login: "o@example.com" } });
