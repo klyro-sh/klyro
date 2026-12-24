@@ -130,7 +130,7 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
   try {
     result = await runHelperAgent({ ...deps, config, signal }, { helper, session, runtime, prompt });
   } catch (error) {
-    // Nothing started. After a signal that is no refusal, so it leaves no record.
+    // runHelperAgent throws only with nothing started. After a signal that is no refusal, so it leaves no record.
     if (!signal.aborted) await record("refused");
     throw error;
   }

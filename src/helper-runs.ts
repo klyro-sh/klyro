@@ -36,7 +36,11 @@ const runSchema = z
     ref: z.string(),
     helper: z.enum(READ_ONLY_HELPERS),
     runtime: z.string().regex(RUNTIME_ID),
-    /** `failed`: the runtime gave an error. `stopped`: a signal ended a started run. `refused`: a check refused it, so nothing started. */
+    /**
+     * `failed`: the runtime gave an error. `stopped`: a signal ended a started
+     * run. `refused`: nothing started, since a check refused it or an error,
+     * such as a plugin that cannot be built, kept Klyro from preparing it.
+     */
     result: z.enum(["ok", "failed", "stopped", "refused"]),
   })
   .transform((run, ctx) => {

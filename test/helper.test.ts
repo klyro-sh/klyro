@@ -681,6 +681,12 @@ describe("the record of a klyro helper run", () => {
     }
   });
 
+  it("says failed, never refused, when the runtime throws once it was started", async () => {
+    const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => ({ ...resolveRuntime(config, id), runHelper: async () => { clock.advance(4_000); throw new Error("no cleanup"); } });
+    expect(await helper([HELPER, ...FILE], { from, over: { resolve } })).toMatchObject({ codes: [1], out: "", err: `klyro helper: ${HELPER} failed: no cleanup\n` });
+    expect(await recorded()).toEqual([line("failed", 4_000)]);
+  });
+
   it("says stopped for a run that a signal ended, once the killed run returns", async () => {
     let signalled = (): void => undefined;
     let end = (): void => undefined;
