@@ -6,7 +6,7 @@ import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
-import { AREAS, areaOf, settingHref } from "./areas";
+import { areaOf, AREAS, settingHref, SHOWN_ONLY } from "./areas";
 import { CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
@@ -93,7 +93,7 @@ describe("Settings rows", () => {
         expect(within(row!).getByText(`Default: ${help.default}`)).toBeTruthy();
         const scope = row!.dataset.scope;
         // These rows only show their value (access.test.tsx).
-        if (["remote.enabled", "remote.login", "providers.codeHost", "providers.repoCodeHosts"].includes(key)) continue;
+        if (SHOWN_ONLY.has(key)) continue;
         within(row!).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
       }
     }

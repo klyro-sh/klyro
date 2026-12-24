@@ -1,10 +1,21 @@
 import { SWITCHES } from "../../../../src/web/shared.js";
+import type { ConfigField } from "../../../../src/web/shared-admin.js";
 import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help.js";
 
-/** A heading in a section, and the keys under it. */
+/** A key whose row has no control on any page, and how its value is changed instead. */
+export interface ShownOnly {
+  readonly how: (fields: readonly ConfigField[]) => string;
+  /** The value for the `klyro config set` command the row ends with. */
+  readonly command?: string;
+  /** When the row is only shown; always, without it. */
+  readonly when?: (field: ConfigField) => boolean;
+}
+
+/** A heading in a section, the keys under it, and which of them are only shown. */
 export interface SettingGroup {
   readonly title: string;
   readonly keys: readonly string[];
+  readonly shown?: Readonly<Record<string, ShownOnly>>;
 }
 
 /** The Safety section's keys, in the groups it shows them in. */
@@ -29,16 +40,38 @@ export const FEEDBACK_GROUPS = [
   { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
 ] as const satisfies readonly SettingGroup[];
 
+const holds = (fields: readonly ConfigField[], key: string, value: string): boolean => fields.some((f) => f.key === key && f.value === value);
+
+/** Set up and turn off write these two together with the route in tailscale serve. */
+const REMOTE_SHOWN = {
+  "remote.enabled": {
+    how: (fields) =>
+      holds(fields, "remote.enabled", "true") && holds(fields, "remote.login", "null")
+        ? "Set up is not finished: no Tailscale login is recorded, so Klyro serves nothing over Tailscale. Press Set up under Remote access above."
+        : "Set up and Turn off, under Remote access above, change this together with the route in tailscale serve.",
+  },
+  "remote.login": { how: () => "Set up, under Remote access above, records the Tailscale login of Klyro's Mac. Turn off keeps it." },
+} as const satisfies Readonly<Record<string, ShownOnly>>;
+
+const PROVIDERS_SHOWN = {
+  "providers.codeHost": {
+    how: () => "There is only one choice today, so there is nothing to change.",
+    // A saved value that is not the one choice keeps its control, so that it can be reset.
+    when: ({ choices, value }) => choices?.length === 1 && value === JSON.stringify(choices[0]),
+  },
+  "providers.repoCodeHosts": { how: () => "Change the whole list in a terminal on Klyro's Mac:", command: '{"<owner/repo>":"<code host>"}' },
+} as const satisfies Readonly<Record<string, ShownOnly>>;
+
 /** The groups of Access, below its cards: remote access, and the two pages' own port and sign-in. */
 export const ACCESS_GROUPS = [
-  { title: "Remote access", keys: ["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort"] },
+  { title: "Remote access", keys: ["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort"], shown: REMOTE_SHOWN },
   { title: "This Mac", keys: ["inbox.port", "identity.signIn"] },
 ] as const satisfies readonly SettingGroup[];
 
 /** The groups of General built on the config view, below its other rows. */
 export const GENERAL_GROUPS = [
   { title: "Runner", keys: ["runner.intervalMinutes"] },
-  { title: "Providers", keys: ["providers.tracker", "providers.codeHost", "providers.repoCodeHosts"] },
+  { title: "Providers", keys: ["providers.tracker", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
 ] as const satisfies readonly SettingGroup[];
 
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
@@ -69,6 +102,17 @@ export const AREAS = [
   { id: "feedback", label: "Feedback", groups: FEEDBACK_GROUPS, keys: keysOf(FEEDBACK_GROUPS) },
   { id: "access", label: "Access", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
+
+/** Every key that has a row with no control, from the groups above. */
+export const SHOWN_ONLY: ReadonlyMap<string, ShownOnly> = new Map(
+  AREAS.flatMap((area): readonly SettingGroup[] => ("groups" in area ? area.groups : [])).flatMap((group) => Object.entries(group.shown ?? {})),
+);
+
+/** How a field's value is changed when its row has no control; undefined when it has one. */
+export function shownOnly(field: ConfigField): ShownOnly | undefined {
+  const shown = SHOWN_ONLY.get(field.key);
+  return shown?.when === undefined || shown.when(field) ? shown : undefined;
+}
 
 export type AreaId = (typeof AREAS)[number]["id"];
 

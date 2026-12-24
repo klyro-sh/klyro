@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Badge } from "../components";
+import { Badge, Table } from "../components";
 import { ago, api, apiOrNoAnswer, NoAnswerError } from "../api";
 import { useIdentity } from "../identity";
 import { createPasskey, registerPasskey } from "../passkey";
@@ -504,40 +504,39 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
               {remote.keys.length === 0 ? (
                 <p className="empty">No remote passkeys.</p>
               ) : (
-                <table className="table">
-                  <thead>
-                    <tr>
-                      <th>Device</th>
-                      <th>Page</th>
-                      <th>Registered</th>
-                      <th />
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {remote.keys.map((k) => {
-                      const action: AdminAction = { id: "remote-key-remove", key: k.id };
-                      return (
-                        <tr key={k.id}>
-                          <td>
-                            {k.label} <code className="command">{k.id.slice(0, 12)}</code>
-                          </td>
-                          <td>{k.origin}</td>
-                          <td>{ago(k.registeredAt)}</td>
-                          <td>
-                            <button
-                              type="button"
-                              className="secondary"
-                              title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
-                              onClick={() => void act(action, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
-                            >
-                              Remove
-                            </button>
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
+                <Table
+                  caption="Registered devices"
+                  captionHidden
+                  rows={remote.keys}
+                  rowKey={(k) => k.id}
+                  columns={[
+                    {
+                      key: "device",
+                      header: "Device",
+                      render: (k) => (
+                        <>
+                          {k.label} <code className="command">{k.id.slice(0, 12)}</code>
+                        </>
+                      ),
+                    },
+                    { key: "page", header: "Page", render: (k) => k.origin },
+                    { key: "registered", header: "Registered", render: (k) => ago(k.registeredAt) },
+                    {
+                      key: "remove",
+                      header: "Remove",
+                      render: (k) => (
+                        <button
+                          type="button"
+                          className="secondary"
+                          title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
+                          onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
+                        >
+                          Remove
+                        </button>
+                      ),
+                    },
+                  ]}
+                />
               )}
             </div>
           )}

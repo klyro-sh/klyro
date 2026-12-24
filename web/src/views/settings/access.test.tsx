@@ -8,6 +8,7 @@ import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
+import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
@@ -22,7 +23,6 @@ const RUNNER = "runner.intervalMinutes";
 const ACCESS = ["remote.enabled", "remote.login", FULL, PORT, HTTPS, "inbox.port", SIGN_IN];
 const GENERAL = [RUNNER, TRACKER, "providers.codeHost", "providers.repoCodeHosts"];
 const KEYS = [...ACCESS, ...GENERAL];
-const SHOWN = ["remote.enabled", "remote.login", "providers.codeHost", "providers.repoCodeHosts"];
 
 const remoteView = (more: Partial<RemoteView> = {}, registered = true): RemoteView => ({
   enabled: false,
@@ -187,7 +187,7 @@ describe("the rows", () => {
 describe("the rows that are only shown", () => {
   it("have no control, and say how the value is changed", async () => {
     await open({ values: { "providers.repoCodeHosts": '{"o/a":"github","o/b":"github"}' } });
-    for (const key of SHOWN) expect(controls(key), key).toBe(0);
+    for (const key of SHOWN_ONLY.keys()) expect(controls(key), key).toBe(0);
     expect(value("remote.enabled")).toBe("Off");
     expect(value("remote.login")).toBe("Not set");
     expect(value("providers.codeHost")).toBe("github");
@@ -207,6 +207,18 @@ describe("the rows that are only shown", () => {
     const view = configView();
     await open({ view: { ...view, fields: view.fields.map((f) => (f.key === "providers.codeHost" ? { ...f, choices: ["github", "other"] } : f)) } });
     expect([...rowOf("providers.codeHost").querySelectorAll("option")].map((o) => o.value)).toEqual(["github", "other"]);
+  });
+
+  it("keep the control of a saved code host that is not the one choice, so that it can be reset, and name it in the notice", async () => {
+    await open({ values: { "providers.codeHost": '"other"' }, passkey: false });
+    expect(button(rowOf("providers.codeHost"), `Reset ${settingLabel("providers.codeHost")} to default`)).toBeTruthy();
+    expect(part("General").querySelector("p.notice")?.textContent).toContain(settingLabel("providers.codeHost"));
+  });
+
+  it("are not every setting with one choice", async () => {
+    const view = configView();
+    await open({ path: "/settings", view: { ...view, fields: view.fields.map((f) => (f.key === TRACKER ? { ...f, choices: ["github"] } : f)) } });
+    expect(controls(TRACKER)).toBeGreaterThan(0);
   });
 
   it("say that set up is not finished while remote access is on with no login", async () => {

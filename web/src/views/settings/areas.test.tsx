@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
 import { configChangeSigned } from "../../../../src/web/shared-admin";
 import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
-import { AREAS, areaOf, inConfigSection, searchSettings, settingHref } from "./areas";
+import { ACCESS_GROUPS, areaOf, AREAS, GENERAL_GROUPS, inConfigSection, searchSettings, type SettingGroup, settingHref, SHOWN_ONLY } from "./areas";
 
 describe("settings areas", () => {
   const keys = AREAS.flatMap((area) => [...area.keys] as string[]);
@@ -80,6 +80,11 @@ describe("settings areas", () => {
     expect(keysOf("access")).toEqual(["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort", "inbox.port", "identity.signIn"]);
     expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.codeHost", "providers.repoCodeHosts"]);
     for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
+  });
+
+  it("only shows these four, each in the group that names it", () => {
+    expect([...SHOWN_ONLY.keys()]).toEqual(["providers.codeHost", "providers.repoCodeHosts", "remote.enabled", "remote.login"]);
+    for (const group of [...ACCESS_GROUPS, ...GENERAL_GROUPS] as readonly SettingGroup[]) for (const key of Object.keys(group.shown ?? {})) expect(group.keys).toContain(key);
   });
 
   it("puts no key in two areas", () => {

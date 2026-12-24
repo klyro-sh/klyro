@@ -1,9 +1,9 @@
-import { type ReactNode, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
-import type { SettingGroup } from "./areas";
+import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { useStaysOnMac } from "./on-mac";
 import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
@@ -25,7 +25,7 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
   const staysOnMac = useStaysOnMac();
   if (view?.passkey !== false) return null;
   // The server says which fields are signed; the page keeps no list of its own.
-  const signed = groups.flatMap((group) => group.keys).filter((key) => !staysOnMac(key) && view.fields.some((f) => f.key === key && f.signed && !shownOnly(f)));
+  const signed = groups.flatMap((group) => group.keys).filter((key) => !staysOnMac(key) && view.fields.some((f) => f.key === key && f.signed && shownOnly(f) === undefined));
   if (signed.length === 0) return null;
   const names = signed.map((key) => settingLabel(key)).join(", ");
   return (
@@ -74,49 +74,30 @@ interface RowProps {
 
 const NO_RESULT: SettingResult = { text: "", error: false };
 
-const REPO_HOSTS = "providers.repoCodeHosts";
-/** The keys no control here changes: set up and turn off write the first two together with the route in tailscale serve. */
-const SHOWN_ONLY: ReadonlySet<string> = new Set(["remote.enabled", "remote.login", REPO_HOSTS]);
-
-/** A choice the server gives one value for, which there is nothing to change to. */
-const oneChoice = ({ type, nullable, choices }: ConfigField): boolean => type === "enum" && !nullable && choices?.length === 1;
-
-/** Whether the row has no control on any page. */
-function shownOnly(field: ConfigField): boolean {
-  return SHOWN_ONLY.has(field.key) || oneChoice(field);
-}
-
 /** How the value of a row with no control is changed. */
-function HowChanged({ field: { key }, fields }: { field: ConfigField; fields: readonly ConfigField[] }) {
-  let how: ReactNode;
-  if (key === "remote.enabled") {
-    const is = (name: string, value: string) => fields.some((f) => f.key === name && f.value === value);
-    how =
-      is("remote.enabled", "true") && is("remote.login", "null")
-        ? "Set up is not finished: no Tailscale login is recorded, so Klyro serves nothing over Tailscale. Press Set up under Remote access above."
-        : "Set up and Turn off, under Remote access above, change this together with the route in tailscale serve.";
-  } else if (key === "remote.login") {
-    how = "Set up, under Remote access above, records the Tailscale login of Klyro's Mac. Turn off keeps it.";
-  } else if (key === REPO_HOSTS) {
-    how = (
-      <>
-        Change the whole list in a terminal on Klyro's Mac: <code>{configCommand(REPO_HOSTS, '{"<owner/repo>":"<code host>"}')}</code>
-      </>
-    );
-  } else {
-    how = "There is only one choice today, so there is nothing to change.";
-  }
-  return <p className="muted small setting-note">{how}</p>;
+function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownOnly; fields: readonly ConfigField[] }) {
+  return (
+    <p className="muted small setting-note">
+      {shown.how(fields)}
+      {shown.command !== undefined && (
+        <>
+          {" "}
+          <code>{configCommand(setting, shown.command)}</code>
+        </>
+      )}
+    </p>
+  );
 }
 
 function ConfigFieldRow({ field, fields, save }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"] }) {
   const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
   const onMac = staysOnMac(field.key);
-  if (onMac || shownOnly(field)) {
+  const only = shownOnly(field);
+  if (onMac || only !== undefined) {
     const changed = field.default === undefined ? field.set : asText(field.value) !== asText(field.default);
     const shown = { setting: field.key, value: valueText(field), changed };
-    return onMac ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged field={field} fields={fields} />} />;
+    return onMac || only === undefined ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged setting={field.key} shown={only} fields={fields} />} />;
   }
   const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
   return (
