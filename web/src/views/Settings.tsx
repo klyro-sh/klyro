@@ -12,6 +12,7 @@ import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin"
 import { Roles } from "./Roles";
 import { AREAS, areaOf, CONFIG_FILE, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
+import { DraftBar, Drafts, type SettingResult as Result, useResult } from "./settings/drafts";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";
@@ -22,11 +23,6 @@ import { ThemeRow } from "./ThemeRow";
 import "./settings/settings.css";
 
 export { useDraft };
-
-interface Result {
-  readonly text: string;
-  readonly error: boolean;
-}
 
 const FIND = "Find a setting";
 
@@ -62,7 +58,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
   // This page is the Tailscale origin, where every settings change needs a remote passkey's signature.
   const onTailscale = useActions().remote;
 
-  const apply = async (change: SettingsChange) => {
+  const apply = async (change: SettingsChange): Promise<Result> => {
     try {
       // A track switch set to a value that loosens a safety check is signed once a passkey is registered.
       // Over Tailscale the local passkey never signs (/api/admin/sign is not served there): a remote passkey signs every change.
@@ -70,11 +66,13 @@ export function Settings({ moved = false }: { moved?: boolean }) {
       const assertion = onTailscale || sign ? await signChange(change, onTailscale) : undefined;
       const response = await api<{ command: string; settings: SettingsView }>("/api/settings", { ...change, ...(assertion !== undefined ? { assertion } : {}) });
       setView(response.settings);
-      setResult({ text: `Ran: ${response.command}`, error: false });
+      return { text: `Ran: ${response.command}`, error: false };
     } catch (e) {
-      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
+      return { text: `Not changed: ${(e as Error).message}`, error: true };
     }
   };
+  // A track's switch says at the top of the page what it did; every other row says it itself.
+  const flip = async (change: SettingsChange) => setResult(await apply(change));
 
   // Every section stays mounted, so a draft survives a look at another section.
   const sections = view !== undefined && (
@@ -86,7 +84,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
         <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
       </div>
       <div hidden={section !== "tracks"}>
-        <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
+        <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} flip={flip} />
       </div>
       <div hidden={section !== "safety"}>
         <Safety config={config} />
@@ -102,46 +100,49 @@ export function Settings({ moved = false }: { moved?: boolean }) {
   );
 
   return (
-    <section className="view" ref={page}>
-      {alone && (
-        <Button variant="text" className="setting-back" onClick={back}>
-          Back
-        </Button>
-      )}
-      <div className="view-head">
-        <h1 ref={heading} tabIndex={-1}>
-          {alone ? SECTIONS.find((s) => s.id === section)?.label : "Settings"}
-        </h1>
-        {view !== undefined && !alone && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
-      </div>
-      <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
-        {result?.text ?? ""}
-      </p>
-      {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} />}
-      {view === undefined && polled.error === undefined && <LoadingState />}
-      {view !== undefined && (
-        <SettingLinks value={go}>
-          <p className="k-sr-only" role="status">
-            {searching && (hits.length === 1 ? "1 setting matches." : `${hits.length} settings match.`)}
-          </p>
-          {searching && <SearchResults hits={hits} go={go} />}
-          {listed && !searching && <SectionList go={go} />}
-          {/* Hidden, not unmounted, so drafts survive a search and a phone's list. The wrapper has no class: a display of its own would win over the attribute. */}
-          <div hidden={listed || searching}>
-            {/* Tabs shows only the chosen tab's panel. Every tab has the same element as its panel, so choosing another one takes no section off the page, and nor does a change of width. */}
-            <Tabs
-              label="Settings"
-              tabs={SECTIONS.map(({ id, label }) => ({ id, label, panel: sections }))}
-              listHidden={narrow}
-              selected={section ?? "general"}
-              onSelect={(id) => {
-                if (id !== section) open(sectionHref(id));
-              }}
-            />
-          </div>
-        </SettingLinks>
-      )}
-    </section>
+    <Drafts>
+      <section className="view" ref={page}>
+        {alone && (
+          <Button variant="text" className="setting-back" onClick={back}>
+            Back
+          </Button>
+        )}
+        <div className="view-head">
+          <h1 ref={heading} tabIndex={-1}>
+            {alone ? SECTIONS.find((s) => s.id === section)?.label : "Settings"}
+          </h1>
+          {view !== undefined && !alone && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
+        </div>
+        <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
+          {result?.text ?? ""}
+        </p>
+        {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} />}
+        {view === undefined && polled.error === undefined && <LoadingState />}
+        {view !== undefined && (
+          <SettingLinks value={go}>
+            <p className="k-sr-only" role="status">
+              {searching && (hits.length === 1 ? "1 setting matches." : `${hits.length} settings match.`)}
+            </p>
+            {searching && <SearchResults hits={hits} go={go} />}
+            {listed && !searching && <SectionList go={go} />}
+            {/* Hidden, not unmounted, so drafts survive a search and a phone's list. The wrapper has no class: a display of its own would win over the attribute. */}
+            <div hidden={listed || searching}>
+              {/* Tabs shows only the chosen tab's panel. Every tab has the same element as its panel, so choosing another one takes no section off the page, and nor does a change of width. */}
+              <Tabs
+                label="Settings"
+                tabs={SECTIONS.map(({ id, label }) => ({ id, label, panel: sections }))}
+                listHidden={narrow}
+                selected={section ?? "general"}
+                onSelect={(id) => {
+                  if (id !== section) open(sectionHref(id));
+                }}
+              />
+            </div>
+          </SettingLinks>
+        )}
+        <DraftBar heading={heading} />
+      </section>
+    </Drafts>
   );
 }
 
@@ -166,17 +167,20 @@ function SearchResults({ hits, go }: { hits: readonly string[]; go: (event: Mous
   );
 }
 
-export type Apply = (change: SettingsChange) => Promise<void>;
+/** Sends a change and says what came of it. */
+export type Apply = (change: SettingsChange) => Promise<Result>;
+/** Sends a track's switch, whose result the page's own status line says. */
+type Flip = (change: SettingsChange) => Promise<void>;
 export type Defaults = SettingsView["defaults"];
 
-function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply }) {
+function Tracks({ tracks, defaults, apply, flip }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply; flip: Flip }) {
   return (
     <section aria-labelledby="track-switches">
       <SectionHeading id="track-switches">Tracks</SectionHeading>
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
-        <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
+        <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} flip={flip} />
       ))}
     </section>
   );
@@ -236,6 +240,15 @@ function General({ settings, defaults, apply, config }: { settings: WebSettings;
   );
 }
 
+type Hours = NonNullable<WebSettings["awayHours"]>;
+
+/** Away hours as the bar writes them, from their JSON: "Off" or "22:00 to 07:00". */
+function hoursText(json: string): string {
+  if (json === "null") return "Off";
+  const { start, end } = JSON.parse(json) as Hours;
+  return `${start} to ${end}`;
+}
+
 function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHours"]; fallback: string; apply: Apply }) {
   const [on, setOn] = useState(current !== null);
   const [start, setStart] = useState(current?.start ?? "23:00");
@@ -253,10 +266,11 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
   }
   const value = on ? JSON.stringify({ start, end }) : "null";
   const error = invalid("awayHours", value, { nullable: true });
-  const change: SettingsChange = { kind: "config", key: "awayHours", value };
-  const reset = () => {
-    if (fallback === "null") return setOn(false);
-    const hours = JSON.parse(fallback) as { start: string; end: string };
+  const change = (hours: string): SettingsChange => ({ kind: "config", key: "awayHours", value: hours });
+  const [result, send] = useResult((hours) => apply(change(hours)));
+  const put = (json: string) => {
+    if (json === "null") return setOn(false);
+    const hours = JSON.parse(json) as Hours;
     setOn(true);
     setStart(hours.start);
     setEnd(hours.end);
@@ -269,18 +283,20 @@ function AwayHours({ current, fallback, apply }: { current: WebSettings["awayHou
       fallback={fallback}
       draft={value}
       error={error}
-      onReset={reset}
-      change={value !== saved ? changeCommand(change) : undefined}
-      onSave={() => {
-        if (error !== undefined || !confirmed("awayHours", value)) return;
-        void apply(change);
+      onReset={() => put(fallback)}
+      edit={{
+        command: changeCommand(change(value)),
+        say: hoursText,
+        onSave: async () => (error !== undefined || !confirmed("awayHours", value) ? undefined : send(value)),
+        onUndo: put,
       }}
+      result={result}
     >
-      {(describedBy) => (
+      {(describedBy, busy) => (
         <div className="setting-away">
-          <Toggle label="Away hours" labelHidden describedBy={describedBy} checked={on} onChange={setOn} />
-          <TextField label="Away from" type="time" value={start} disabled={!on} error={on ? invalidTime(start) : undefined} onChange={(e) => setStart(e.target.value)} />
-          <TextField label="Away until" type="time" value={end} disabled={!on} error={on ? invalidTime(end) : undefined} onChange={(e) => setEnd(e.target.value)} />
+          <Toggle label="Away hours" labelHidden describedBy={describedBy} checked={on} disabled={busy} onChange={setOn} />
+          <TextField label="Away from" type="time" value={start} disabled={busy || !on} error={on ? invalidTime(start) : undefined} onChange={(e) => setStart(e.target.value)} />
+          <TextField label="Away until" type="time" value={end} disabled={busy || !on} error={on ? invalidTime(end) : undefined} onChange={(e) => setEnd(e.target.value)} />
         </div>
       )}
     </SettingRow>
@@ -387,12 +403,12 @@ function looserText({ name, from }: LooserGate): string {
   return `looser than default, ${from === "gates" ? `from gates.${name}` : "set on this track"}`;
 }
 
-function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string; name: ToggleName; on: boolean; fallback: boolean; looser: LooserGate | undefined; apply: Apply }) {
+function SwitchRow({ track, name, on, fallback, looser, flip }: { track: string; name: ToggleName; on: boolean; fallback: boolean; looser: LooserGate | undefined; flip: Flip }) {
   const setting = `track.${name}`;
   // Changes that loosen a safety check ask once more before they run; the question is the catalogue's.
   const set = (value: string) => {
     if (!confirmed(setting, value, track)) return;
-    void apply({ kind: "switch", track, name, value });
+    void flip({ kind: "switch", track, name, value });
   };
   return (
     <SettingRow
@@ -405,14 +421,13 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
       command={changeCommand({ kind: "switch", track, name, value: String(!on) })}
       looser={looser === undefined ? undefined : looserText(looser)}
       onReset={() => set(String(fallback))}
-      onSave={() => undefined}
     >
       {(describedBy) => <Toggle label={settingLabel(setting, track)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => set(String(checked))} />}
     </SettingRow>
   );
 }
 
-function TrackDetails({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
+function TrackDetails({ track, switches, looser, defaults, open, apply, flip }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply; flip: Flip }) {
   const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
   const names = useTrackNames();
   return (
@@ -427,7 +442,7 @@ function TrackDetails({ track, switches, looser, defaults, open, apply }: { trac
           <div key={group.title} className="setting-list">
             <h3>{group.title}</h3>
             {group.items.map((name) => (
-              <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
+              <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} flip={flip} />
             ))}
             {group.readyFloor && (
               <DraftRow

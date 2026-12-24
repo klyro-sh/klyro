@@ -6,8 +6,9 @@ import { Badge, Button, Select, TextField } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { namesRuntime, settingHref } from "./areas";
 import { ConfigFieldRow, type RowProps } from "./ConfigSection";
+import { type SettingResult, useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
-import { confirmed, SettingLinks, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { confirmed, SettingLinks, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
 interface Runtime {
@@ -175,18 +176,13 @@ function localDraft(json: string): LocalDraft {
 }
 
 /** The server a `local-pi` runtime asks. It has no default, so no Reset. */
-function LocalRow({ field: { key }, saved, result, save }: RowProps) {
+function LocalRow({ field: { key }, saved, save }: RowProps) {
+  const [result, send] = useResult(save);
   const [json, setJson] = useDraft(JSON.stringify(localDraft(saved)));
-  const [saving, setSaving] = useState(false);
   const draft = JSON.parse(json) as LocalDraft;
   const before = JSON.stringify(localValue(localDraft(saved)));
   const value = JSON.stringify(localValue(draft));
-  const onSave = async () => {
-    if (saving || !confirmed(key, value)) return;
-    setSaving(true);
-    await save(value);
-    setSaving(false);
-  };
+  const error = isValid(draft) ? undefined : "The model or the address is not valid.";
   return (
     <SettingRow
       setting={key}
@@ -194,16 +190,18 @@ function LocalRow({ field: { key }, saved, result, save }: RowProps) {
       saved={before}
       fallback={undefined}
       draft={value}
-      error={isValid(draft) ? undefined : "The model or the address is not valid."}
+      error={error}
       onReset={() => undefined}
-      change={value !== before ? configCommand(key, value) : undefined}
-      onSave={() => void onSave()}
-      busy={saving}
+      edit={{
+        command: configCommand(key, value),
+        onSave: async () => (error !== undefined || !confirmed(key, value) ? undefined : send(value)),
+        onUndo: (of) => setJson(JSON.stringify(localDraft(of))),
+      }}
       result={result}
     >
-      {(describedBy) => (
+      {(describedBy, busy) => (
         <div className="setting-form" role="group" aria-label={settingLabel(key)} aria-describedby={describedBy}>
-          <LocalFields of={settingLabel(key)} draft={draft} onChange={(next) => setJson(JSON.stringify(next))} disabled={saving} />
+          <LocalFields of={settingLabel(key)} draft={draft} onChange={(next) => setJson(JSON.stringify(next))} disabled={busy} />
         </div>
       )}
     </SettingRow>

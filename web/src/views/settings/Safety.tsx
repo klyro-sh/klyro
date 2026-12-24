@@ -22,7 +22,7 @@ export function Safety({ config }: { config: ConfigSource }) {
       {onTailscale ? (
         <SignedNotice groups={SAFETY_GROUPS} config={config} />
       ) : (
-        view?.passkey === false && <p className="notice">A change here needs your passkey. Register one under Access, or run the command a row shows in a terminal.</p>
+        view?.passkey === false && <p className="notice">A change here needs your passkey. Register one under Access, or run the command the page shows in a terminal.</p>
       )}
       <ConfigGroups groups={SAFETY_GROUPS} config={config} inPlace={view === undefined ? {} : { [RUNTIMES_GROUP]: <Runtimes fields={view.fields} save={config.save} /> }} />
     </section>

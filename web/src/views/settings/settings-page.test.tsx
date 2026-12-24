@@ -11,6 +11,7 @@ import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_DEFAULTS }
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
+import { barCommand, saveLabel, saveOfLabel } from "./test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -108,8 +109,8 @@ describe("Settings rows", () => {
     const row = rowOf("Most workers at once");
     expect(within(row).getByText(CHANGED)).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "Reset Most workers at once to default" }));
-    expect(within(row).getByText("klyro config set maxWorkingSessions 3")).toBeTruthy();
-    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    expect(barCommand()).toBe("klyro config set maxWorkingSessions 3");
+    await saveLabel("Most workers at once");
     expect(posted("/api/settings")).toEqual([{ kind: "config", key: "maxWorkingSessions", value: "3" }]);
   });
 
@@ -157,7 +158,7 @@ describe("Settings rows", () => {
       fireEvent.change(screen.getByLabelText(label), { target: { value } });
       const row = rowOf(label);
       expect(within(row).getByText(message), `${label} ${value}`).toBeTruthy();
-      expect(within(row).queryByRole("button", { name: "Save", hidden: true }), `${label} ${value}`).toBeNull();
+      expect(saveOfLabel(label), `${label} ${value}`).toBeNull();
     }
     expect(sentBodies()).toEqual([]);
   });
@@ -170,7 +171,7 @@ describe("Settings rows", () => {
     fireEvent.change(screen.getByLabelText("Away from"), { target: { value: "25:00" } });
     const row = rowOf("Away hours");
     expect(within(row).getByText("Must be a 24-hour time such as 23:00.")).toBeTruthy();
-    expect(within(row).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(saveOfLabel("Away hours")).toBeNull();
   });
 
   it("marks only the away-hours field that is wrong", async () => {
@@ -181,7 +182,7 @@ describe("Settings rows", () => {
     fireEvent.change(screen.getByLabelText("Away until"), { target: { value: "" } });
     expect(screen.getByLabelText("Away until").getAttribute("aria-invalid")).toBe("true");
     expect(screen.getByLabelText("Away from").getAttribute("aria-invalid")).toBeNull();
-    expect(within(rowOf("Away hours")).queryByRole("button", { name: "Save" })).toBeNull();
+    expect(saveOfLabel("Away hours")).toBeNull();
   });
 
   it("saves an empty auto-compact point as null", async () => {
@@ -190,7 +191,7 @@ describe("Settings rows", () => {
     routes["POST /api/settings"] = () => ({ command: "klyro config set sessions.manager.autoCompactPercent null", settings: settingsView });
     render(<App />);
     fireEvent.change(await screen.findByLabelText("Manager auto-compact point"), { target: { value: "" } });
-    await act(async () => fireEvent.click(within(rowOf("Manager auto-compact point")).getByRole("button", { name: "Save" })));
+    await saveLabel("Manager auto-compact point");
     expect(posted("/api/settings")).toEqual([{ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" }]);
   });
 });
@@ -290,9 +291,9 @@ describe("Settings over Tailscale", () => {
     await screen.findByLabelText("Time zone");
     const row = rowOf("Time zone");
     fireEvent.click(within(row).getByRole("button", { name: "Reset Time zone to default" }));
-    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    await saveLabel("Time zone");
     expect(posted("/api/sign/challenge")).toEqual([{ action: { kind: "settings", change: { kind: "config", key: "timeZone", value: "UTC" } } }]);
-    expect(await screen.findByText(/^Not changed:/)).toBeTruthy();
+    expect(await screen.findByText(/^Not changed:/, { selector: ".setting-row .status" })).toBeTruthy();
     expect(posted("/api/settings")).toEqual([]);
     expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
   });
@@ -457,8 +458,8 @@ describe("Settings links and search", () => {
     const zone = screen.getByLabelText("Time zone");
     act(() => zone.focus());
     fireEvent.change(zone, { target: { value: "Europe/Sofia" } });
-    await act(async () => fireEvent.click(within(rowOf("Time zone")).getByRole("button", { name: "Save" })));
-    expect(await screen.findByText("Ran: klyro config set timeZone Europe/Sofia")).toBeTruthy();
+    await saveLabel("Time zone");
+    expect(await screen.findByText("Ran: klyro config set timeZone Europe/Sofia", { selector: "p.status" })).toBeTruthy();
     expect(posted("/api/settings")).toHaveLength(1);
     expect(scrolled).toHaveBeenCalledOnce();
     expect(focused()).not.toBe(first);

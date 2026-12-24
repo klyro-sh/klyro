@@ -5,9 +5,10 @@ import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
+import { type SettingResult, useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
 import { SectionHeading } from "./SectionHeading";
-import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
+import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
 
 /** A section of config rows, with a notice of the rows that need a passkey while none is registered. `headingHidden` is for one whose heading repeats its tab. */
@@ -33,7 +34,7 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
   return (
     <p className="notice">
       A change of these needs {remote ? "a" : "your"} passkey: {names}.{" "}
-      {remote ? "Register one on Klyro's Mac first." : "Register one under Access on the localhost page, or run the command a row shows in a terminal."}
+      {remote ? "Register one on Klyro's Mac first." : "Register one under Access on the localhost page, or run the command the page shows in a terminal."}
     </p>
   );
 }
@@ -72,12 +73,9 @@ export interface RowProps {
   /** The value in use and the default, as `klyro config set` takes them. */
   saved: string;
   fallback: string;
-  /** What the last change did, shown on the row. */
-  result: SettingResult;
-  save: (value: string) => Promise<void>;
+  /** Sends a value and says what came of it; the row shows that. */
+  save: (value: string) => Promise<SettingResult>;
 }
-
-const NO_RESULT: SettingResult = { text: "", error: false };
 
 /** How the value of a key with no control is changed. */
 export function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownOnly; fields: readonly ConfigField[] }) {
@@ -99,7 +97,6 @@ const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers
 
 /** The row of one field of the config view: by its type or its key, or `as` another one; with no control where this page cannot change it. */
 export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"]; as?: ComponentType<RowProps> }) {
-  const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
   const onMac = staysOnMac(field.key);
   const only = shownOnly(field);
@@ -114,12 +111,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
       field={field}
       saved={asText(field.value)}
       fallback={asText(field.default ?? field.value)}
-      result={result}
-      save={async (value) => {
-        // An old result must not stand beside a change that is still being signed.
-        setResult(NO_RESULT);
-        setResult(await save(field, value));
-      }}
+      save={(value) => save(field, value)}
     />
   );
 }
@@ -161,18 +153,19 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
 const looserText = ({ looser }: ConfigField): string | undefined => (looser === true ? "looser than default" : undefined);
 
 /** A switch that applies on click: it shows the saved value until the server has accepted another. */
-function ToggleRow({ field, saved, fallback, result, save }: RowProps) {
+function ToggleRow({ field, saved, fallback, save }: RowProps) {
   const { key } = field;
+  const [result, send] = useResult(save);
   const [saving, setSaving] = useState(false);
   const set = async (value: string) => {
     if (saving || !confirmed(key, value)) return;
     setSaving(true);
-    await save(value);
+    await send(value);
     setSaving(false);
   };
   const on = saved === "true";
   return (
-    <SettingRow setting={key} shape="switch" saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} looser={looserText(field)} result={result}>
+    <SettingRow setting={key} shape="switch" saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} looser={looserText(field)} result={result}>
       {(describedBy) => <Toggle label={settingLabel(key)} labelHidden describedBy={describedBy} checked={on} onChange={(checked) => void set(String(checked))} />}
     </SettingRow>
   );
@@ -190,7 +183,7 @@ function draftField({ type, nullable, min, max, choices = [] }: ConfigField): Dr
 }
 
 /** A choice, a number or a text, edited as a draft. */
-function FieldRow({ field, saved, fallback, result, save }: RowProps) {
+function FieldRow({ field, saved, fallback, save }: RowProps) {
   const { key, nullable } = field;
   return (
     <DraftRow
@@ -202,25 +195,18 @@ function FieldRow({ field, saved, fallback, result, save }: RowProps) {
       command={(value) => configCommand(key, value)}
       save={save}
       looser={looserText(field)}
-      result={result}
     />
   );
 }
 
 /** A list, edited as a draft and saved whole. */
-function ListRow({ field, saved, fallback, result, save }: RowProps) {
+function ListRow({ field, saved, fallback, save }: RowProps) {
   const { key, choices } = field;
+  const [result, send] = useResult(save);
   const [draft, setDraft] = useDraft(saved);
   // ListField places the focus when the array changes, so it changes only with the draft.
   const items = useMemo(() => JSON.parse(draft) as string[], [draft]);
-  const [saving, setSaving] = useState(false);
   const error = invalidList(key, draft);
-  const onSave = async () => {
-    if (!confirmed(key, draft)) return;
-    setSaving(true);
-    await save(draft);
-    setSaving(false);
-  };
   return (
     <SettingRow
       setting={key}
@@ -229,16 +215,12 @@ function ListRow({ field, saved, fallback, result, save }: RowProps) {
       fallback={fallback}
       draft={draft}
       error={error}
-      onReset={() => {
-        if (!saving) setDraft(fallback);
-      }}
-      change={draft !== saved ? configCommand(key, draft) : undefined}
-      onSave={() => void onSave()}
-      busy={saving}
+      onReset={() => setDraft(fallback)}
+      edit={{ command: configCommand(key, draft), onSave: async () => (error !== undefined || !confirmed(key, draft) ? undefined : send(draft)), onUndo: setDraft }}
       looser={looserText(field)}
       result={result}
     >
-      {(describedBy) => (
+      {(describedBy, busy) => (
         <ListField
           label={settingLabel(key)}
           labelHidden
@@ -248,7 +230,7 @@ function ListRow({ field, saved, fallback, result, save }: RowProps) {
           validate={(item) => invalidItem(key, item)}
           choices={choices?.map((value) => ({ value, label: `${value}: ${optionText(helpOf(key), value) ?? ""}` }))}
           error={error}
-          disabled={saving}
+          disabled={busy}
         />
       )}
     </SettingRow>

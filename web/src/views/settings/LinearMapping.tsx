@@ -2,6 +2,7 @@ import { useState } from "react";
 import { configCommand } from "../../../../src/web/shared-admin";
 import { TextField } from "../../components";
 import type { RowProps } from "./ConfigSection";
+import { useResult } from "./drafts";
 import { confirmed, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidMapping, MAPPING_FIELDS, type MappingDraft, type MappingField, mappingValue } from "./validate";
 
@@ -23,7 +24,8 @@ function mappingDraft(json: string): MappingDraft {
 }
 
 /** The Linear team mapping: four fields, saved and reset as one value of `providers.linear`. */
-export function LinearMappingRow({ field: { key }, saved, result, save }: RowProps) {
+export function LinearMappingRow({ field: { key }, saved, save }: RowProps) {
+  const [result, sent] = useResult(save);
   const before = mappingDraft(saved);
   const drafts = {
     workspace: useDraft(before.workspace),
@@ -31,41 +33,45 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
     team: useDraft(before.team),
     repo: useDraft(before.repo),
   };
-  const [saving, setSaving] = useState(false);
+  const [resetting, setResetting] = useState(false);
   const draft: MappingDraft = { workspace: drafts.workspace[0], prefix: drafts.prefix[0], team: drafts.team[0], repo: drafts.repo[0] };
   const errors = invalidMapping(draft);
   const label = settingLabel(key);
   const mapped = saved !== NONE;
   const value = JSON.stringify(mappingValue(draft));
   const empty = MAPPING_FIELDS.every((name) => draft[name] === "");
-  const clear = () => {
-    for (const name of MAPPING_FIELDS) drafts[name][1]("");
+  /** Puts a value in the fields, as `providers.linear` holds it. */
+  const put = (json: string) => {
+    const next = mappingDraft(json);
+    for (const name of MAPPING_FIELDS) drafts[name][1](next[name]);
   };
-  const send = async (next: string) => {
-    if (saving || !confirmed(key, next)) return;
-    setSaving(true);
+  const error = Object.keys(errors).length === 0 ? undefined : "The mapping is not valid.";
+  /** Reset of a saved mapping is sent at once. */
+  const remove = async () => {
+    if (resetting || !confirmed(key, NONE)) return;
+    setResetting(true);
     try {
-      await save(next);
+      await sent(NONE);
     } finally {
-      setSaving(false);
+      setResetting(false);
     }
   };
   return (
     <SettingRow
       setting={key}
       shape="parts"
-      saved={saved}
+      // As a draft is written, so that the two compare.
+      saved={mapped ? JSON.stringify(mappingValue(before)) : NONE}
       fallback={NONE}
       draft={empty ? NONE : value}
-      error={Object.keys(errors).length === 0 ? undefined : "The mapping is not valid."}
+      error={error}
       // Accepted, the saved value changes and the fields follow it; until then they keep what they hold.
-      onReset={() => (mapped ? void send(NONE) : clear())}
-      change={value !== JSON.stringify(mappingValue(before)) ? configCommand(key, value) : undefined}
-      onSave={() => void send(value)}
-      busy={saving}
+      onReset={() => (mapped ? void remove() : put(NONE))}
+      edit={{ command: configCommand(key, value), onSave: async () => (error !== undefined || !confirmed(key, value) ? undefined : sent(value)), onUndo: put }}
+      busy={resetting}
       result={result}
     >
-      {(describedBy) => (
+      {(describedBy, busy) => (
         <div className="setting-form" role="group" aria-label={label} aria-describedby={describedBy}>
           {MAPPING_FIELDS.map((name) => (
             <TextField
@@ -75,7 +81,7 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
               // An empty field is wrong once a saved one was emptied.
               error={draft[name] === "" && before[name] === "" ? undefined : errors[name]}
               value={draft[name]}
-              disabled={saving}
+              disabled={busy}
               autoComplete="off"
               onChange={(e) => drafts[name][1](e.target.value)}
             />

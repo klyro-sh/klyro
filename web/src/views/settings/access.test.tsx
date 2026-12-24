@@ -11,6 +11,7 @@ import { removePasskey, stubPasskey } from "../../test-passkey";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
+import { saveKey, saveOf } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -79,17 +80,16 @@ function rowOf(key: string): HTMLElement {
 }
 const controls = (key: string) => findRow(key)?.querySelectorAll("input, select, textarea, button, [role=switch]").length ?? 0;
 const value = (key: string) => rowOf(key).querySelector(".setting-value")?.textContent;
-const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status[role="status"]')?.textContent;
+const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status')?.textContent;
 const sent = () => calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
 const reads = (path: string) => calls.filter((c) => c.path === path && c.body === undefined).length;
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const field = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
-const saveOf = (key: string) => within(rowOf(key)).queryByRole("button", { name: "Save", hidden: true });
 const type = (key: string, text: string) => fireEvent.change(field(key), { target: { value: text } });
 async function change(key: string, text: string) {
   type(key, text);
-  await click(button(rowOf(key), "Save"));
+  await saveKey(key);
 }
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
 const part = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
@@ -468,11 +468,11 @@ describe("the runner and the tracker", () => {
       expect(rowOf(TRACKER).querySelector('[id$="-chosen"]')?.textContent).toBe(text);
     }
     agree = false;
-    await click(button(rowOf(TRACKER), "Save"));
+    await saveKey(TRACKER);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(TRACKER));
     expect(sent()).toEqual([]);
     agree = true;
-    await click(button(rowOf(TRACKER), "Save"));
+    await saveKey(TRACKER);
     expect(sent()).toEqual(signedAndPosted(TRACKER, "linear"));
   });
 

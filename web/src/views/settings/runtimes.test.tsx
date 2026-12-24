@@ -8,6 +8,7 @@ import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { settingLabel } from "./SettingRow";
+import { barCommand, saveKey, saveOf } from "./test-bar";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -120,11 +121,10 @@ const rowOf = (key: string) => {
   return row;
 };
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
-const saveOf = (key: string) => within(rowOf(key)).queryByRole("button", { name: "Save", hidden: true });
-const press = (key: string) => click(saveOf(key) as HTMLElement);
+const press = saveKey;
 const input = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
 const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
-const resultOf = (key: string) => rowOf(key).querySelector('p.status[role="status"]')?.textContent;
+const resultOf = (key: string) => rowOf(key).querySelector('p.status')?.textContent;
 const bodies = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 /** The two requests of one signed change. */
 const once = (key: string, value: string) => [
@@ -192,7 +192,7 @@ describe("the runtimes in Safety", () => {
     await press(key);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(bodies()).toEqual([]);
-    expect(within(rowOf(key)).getByText(configCommand(key, value))).toBeTruthy();
+    expect(barCommand()).toBe(configCommand(key, value));
     agree = true;
     await press(key);
     expect(bodies()).toEqual(once(key, value));

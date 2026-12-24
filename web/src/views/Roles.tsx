@@ -11,9 +11,10 @@ import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import type { ConfigSource } from "./Admin";
 import { ConfigFieldRow } from "./settings/ConfigSection";
+import type { SettingResult as Result } from "./settings/drafts";
 import { useStaysOnMac } from "./settings/on-mac";
 import { SectionHeading } from "./settings/SectionHeading";
-import { DraftRow, MacSettingRow, type SettingResult as Result, useDraft } from "./settings/SettingRow";
+import { DraftRow, MacSettingRow, useDraft } from "./settings/SettingRow";
 
 /**
  * The Roles section: one line per role that opens to its parameters, its effective
@@ -33,13 +34,13 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
     if (polled.data !== undefined) setView(polled.data);
   }, [polled.data]);
 
-  const setModel = async (change: Extract<RoleChange, { kind: "set" }>) => {
+  const setModel = async (change: Extract<RoleChange, { kind: "set" }>): Promise<Result> => {
     try {
       const response = await api<{ command: string; roles: RolesView }>("/api/roles", change);
       setView(response.roles);
-      setResult({ text: `Ran: ${response.command}`, error: false });
+      return { text: `Ran: ${response.command}`, error: false };
     } catch (e) {
-      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
+      return { text: `Not changed: ${(e as Error).message}`, error: true };
     }
   };
 
@@ -70,7 +71,6 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
       return { text: `Not changed: ${(e as Error).message}`, error: true };
     }
   };
-  const saveRuntime = async (key: string, value: string, passkey: boolean) => setResult(await changeRuntime(key, value, passkey));
 
   const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage } as const;
   const { runtimes } = settings;
@@ -109,7 +109,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                   configured={sessionValues[name].runtime}
                   fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
                   ids={runtimes.sessionIds}
-                  save={(key, value) => saveRuntime(key, value, view.passkey)}
+                  save={(key, value) => changeRuntime(key, value, view.passkey)}
                 />
               )}
               <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
@@ -127,7 +127,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
               configured={runtimes.blindPick}
               fallbackText={`Default (${runtimes.default})`}
               ids={runtimes.ids}
-              save={(key, value) => saveRuntime(key, value, view.passkey)}
+              save={(key, value) => changeRuntime(key, value, view.passkey)}
             />
             {blindPickModel !== undefined && <ConfigFieldRow field={blindPickModel} fields={config.view?.fields ?? []} save={config.save} />}
           </div>
@@ -147,7 +147,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                   configured={role.runtime}
                   fallbackText="In the session that calls it"
                   ids={runtimes.helperIds}
-                  save={(key, value) => saveRuntime(key, value, view?.passkey === true)}
+                  save={(key, value) => changeRuntime(key, value, view?.passkey === true)}
                 />
               )}
               <AgentModel role={role} save={setModel} />
@@ -175,11 +175,11 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
 
 /**
  * A session role's or a read-only helper's runtime, or the blind pick's: the empty option is the fallback and
- * sends "null". The key is signed, so Save goes through saveConfig, which signs
+ * sends "null". The key is signed, so the save goes through saveConfig, which signs
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
  * confirm first. The Tailscale page only shows it.
  */
-function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { setting: string; name?: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<void> }) {
+function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { setting: string; name?: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
   const staysOnMac = useStaysOnMac();
   if (staysOnMac(setting)) return <MacSettingRow setting={setting} name={name} value={configured ?? fallbackText} changed={configured !== null} />;
   return (
@@ -203,7 +203,6 @@ function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { se
 function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
   const setting = "defaultRuntime";
   const staysOnMac = useStaysOnMac();
-  const [result, setResult] = useState<Result>({ text: "", error: false });
   const runs = ids.includes(saved);
   const note = runs ? undefined : `${saved} runs no sessions, so no session can start on it. Pick another runtime.`;
   if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} note={note} />;
@@ -215,11 +214,7 @@ function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly 
       field={{ kind: "select", options: [...(runs ? [] : [{ value: saved, label: `${saved} (runs no sessions)` }]), ...ids.map((id) => ({ value: id, label: id }))] }}
       command={(value) => configCommand(setting, value)}
       note={note}
-      result={result}
-      save={async (value) => {
-        setResult({ text: "", error: false });
-        setResult(await save(setting, value));
-      }}
+      save={(value) => save(setting, value)}
     />
   );
 }
@@ -229,7 +224,7 @@ function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly 
  * runtime's own default (unsetModel). A runtime that takes a model outside its
  * list gets a text field, whose empty value, "null" in the row, is "default".
  */
-function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<RoleChange, { kind: "set" }>) => Promise<void> }) {
+function AgentModel({ role, save }: { role: RoleView; save: (change: Extract<RoleChange, { kind: "set" }>) => Promise<Result> }) {
   const change = (value: string): Extract<RoleChange, { kind: "set" }> => ({ kind: "set", role: role.name, key: "model", value: value === "null" ? "default" : value });
   const unset = unsetModel(role);
   const fallbackText = unset === null ? "Runtime's default" : `As shipped (${unset})`;
