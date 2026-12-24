@@ -194,7 +194,7 @@ export function Settings() {
     <section className="view" ref={page}>
       <div className="view-head">
         <h1>Settings</h1>
-        {view !== undefined && <TextField type="search" className="setting-search" label={FIND} placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
+        {view !== undefined && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
       </div>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}

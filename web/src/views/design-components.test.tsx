@@ -10,7 +10,7 @@ afterEach(cleanup);
 const STATES: Record<string, string[]> = {
   Button: ["default", "secondary", "danger", "text", "text danger", "small", "hover", "focus", "disabled", "loading"],
   IconButton: ["default", "small", "hover", "focus", "pressed", "disabled"],
-  TextField: ["default", "hint", "focus", "disabled", "error", "multiline"],
+  TextField: ["default", "hint", "focus", "disabled", "error", "label hidden", "multiline"],
   Select: ["default", "focus", "disabled", "error"],
   Checkbox: ["default", "checked", "focus", "disabled"],
   Toggle: ["default", "checked", "focus", "disabled"],

@@ -47,6 +47,20 @@ describe("Tabs", () => {
     expect(tab("General").hasAttribute("aria-controls")).toBe(false);
   });
 
+  it("keeps a panel element that tabs share mounted when the selected tab changes", () => {
+    const shared = <input aria-label="Draft" />;
+    const tabs = TABS.map((item) => ({ ...item, panel: shared }));
+    const at = (selected: string) => <Tabs label="Settings" tabs={tabs} selected={selected} onSelect={() => {}} />;
+    const { rerender } = render(at("general"));
+    const input = screen.getByLabelText("Draft") as HTMLInputElement;
+    fireEvent.change(input, { target: { value: "kept" } });
+    for (const id of ["tracks", "roles", "general"]) {
+      rerender(at(id));
+      expect(screen.getByLabelText("Draft")).toBe(input);
+      expect(input.value).toBe("kept");
+    }
+  });
+
   it("selects the next tab with ArrowRight, wrapping from the last to the first, and focuses it", () => {
     const onSelect = vi.fn();
     render(<Stateful start="roles" onSelect={onSelect} />);

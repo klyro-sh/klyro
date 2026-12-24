@@ -750,6 +750,7 @@ describe("Settings tabs", () => {
     await open("/settings");
     const find = screen.getByLabelText("Find a setting") as HTMLInputElement;
     expect(find.placeholder).toBe("Find a setting");
+    expect(find.labels?.[0]?.className).toBe("k-sr-only");
     const head = screen.getByRole("heading", { level: 1 }).parentElement!;
     expect(head.contains(find)).toBe(true);
     const status = head.nextElementSibling as HTMLElement;

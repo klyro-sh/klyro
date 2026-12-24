@@ -13,7 +13,7 @@ export type TabsProps = {
   className?: string | undefined;
 };
 
-/** Controlled tabs: arrow keys, Home and End select a tab and focus it. Only the selected panel renders. */
+/** Controlled tabs: arrow keys, Home and End select a tab and focus it. Only the selected panel renders, always in the same place: tabs that share one panel element keep it mounted, with its state and drafts. */
 export function Tabs({ label, tabs, selected, onSelect, className }: TabsProps) {
   const id = useId();
   const listRef = useRef<HTMLDivElement>(null);
