@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
-import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER } from "./patterns.js";
+import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
 import { PROVIDER_IDS, TRACKER_IDS, type TrackerId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
@@ -71,8 +71,7 @@ const agentRuntimes = z
   .strictObject(Object.fromEntries(READ_ONLY_HELPERS.map((name) => [name, runtimeIdSetting()])) as Record<ReadOnlyHelperName, ReturnType<typeof runtimeIdSetting>>)
   .prefault({});
 
-/** A runtime id, as `runtimes` keys one. */
-export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
+export { RUNTIME_ID };
 
 /**
  * A `runtimes.<id>` entry: a kind Klyro has and that kind's settings, each
@@ -723,11 +722,12 @@ export async function saveConfig(file: string, raw: RawConfig): Promise<void> {
  * Returns a copy of `raw` with the setting at a dotted key path set, after
  * checking that the result is valid. `value` is parsed as JSON when it parses,
  * otherwise it is taken as text, so `set maxWorkingSessions 4` and
- * `set timeZone Europe/Sofia` both work.
+ * `set timeZone Europe/Sofia` both work. `runtimes.<id>` set to null removes
+ * that runtime's entry.
  */
 export function setConfigValue(raw: RawConfig, keyPath: string, value: string): RawConfig {
   const keys = keyPath.split(".");
-  if (keys.some((key) => key === "" || key === "__proto__" || key === "constructor" || key === "prototype")) {
+  if (keys.some((key) => key === "" || RESERVED_KEYS.has(key))) {
     throw new ConfigError("config", `"${keyPath}" is not a valid key`);
   }
   const replaced = LEGACY_RUNTIME_KEYS[keyPath];
@@ -738,6 +738,7 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
     if (keys.length > 3 || (setting !== undefined && !Object.hasOwn(runtimeEntry.shape, setting))) {
       throw new ConfigError("config", `"${keyPath}" is not a setting`);
     }
+    if (setting === undefined && parseValue(value) === null) return withoutRuntime(raw, keys[1] as string);
   } else {
     // A key is a setting when the full config, defaults included, has it.
     getConfigValue(parseConfig({}), keyPath);
@@ -757,6 +758,17 @@ export function setConfigValue(raw: RawConfig, keyPath: string, value: string): 
   }
   node[keys.at(-1) as string] = parseValue(value);
   if (keys[0] === "runtimes") dropReplacedLegacyKeys(copy);
+  parseConfig(copy);
+  return copy;
+}
+
+/** A copy of `raw` without the runtime `id`, once the result is valid: a runtime still named somewhere is refused. */
+function withoutRuntime(raw: RawConfig, id: string): RawConfig {
+  if (id === DEFAULT_RUNTIME_ID) throw new ConfigError("config", `runtimes.${id}: this runtime always exists, so it cannot be removed; reset its settings instead`);
+  const copy = structuredClone(raw);
+  const { runtimes } = copy;
+  if (!isPlainObject(runtimes) || !Object.hasOwn(runtimes, id)) throw new ConfigError("config", `runtimes.${id}: no runtime has this id, so there is nothing to remove`);
+  delete runtimes[id];
   parseConfig(copy);
   return copy;
 }

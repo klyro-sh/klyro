@@ -1,4 +1,4 @@
-import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "./web/shared-settings-help.js";
+import { type SettingHelp, settingHelp, SETTINGS_HELP, type SettingsHelp } from "./web/shared-settings-help.js";
 
 /** The most keys `klyro config explain` suggests for an unknown key. */
 const SUGGESTIONS = 3;
@@ -13,13 +13,13 @@ const TAKES_EFFECT: Readonly<Record<SettingHelp["takesEffect"], string>> = {
 };
 
 /**
- * `klyro config explain <key>`'s text: the entry for a config key or a
- * `track.<name>` switch, or for an unknown key, `Unknown setting: <key>` and
+ * `klyro config explain <key>`'s text: the entry for a config key, a
+ * setting of any runtime or a `track.<name>` switch, or for an unknown key, `Unknown setting: <key>` and
  * up to three catalogue keys it may mean. The key is only looked up, never used
  * as a path or evaluated.
  */
 export function explainSetting(key: string, help: SettingsHelp = SETTINGS_HELP): { found: boolean; text: string } {
-  const entry = Object.hasOwn(help, key) ? help[key] : undefined;
+  const entry = settingHelp(key, help);
   if (entry === undefined) {
     const near = suggestSettings(key, Object.keys(help));
     const lines = [`Unknown setting: ${key}`];

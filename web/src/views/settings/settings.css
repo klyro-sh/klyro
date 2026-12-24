@@ -27,3 +27,10 @@
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
 /* All settings shows a read-only value as its JSON, which can be one long word. */
 .control > code { overflow-wrap: anywhere; }
+/* Safety's runtimes: each under its id, then the form that adds one. */
+.setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
+.setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
+.setting-remove { padding-top: var(--space-4); }
+.setting-remove .pending code, .setting-form .pending code { min-width: 0; overflow-wrap: anywhere; }
+.setting-form { display: grid; gap: var(--space-4); }
+form.setting-form > h4 { margin: var(--space-5) 0 0; }

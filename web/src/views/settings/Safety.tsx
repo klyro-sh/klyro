@@ -1,10 +1,11 @@
 import { useActions } from "../../action-dialog";
 import type { ConfigSource } from "../Admin";
-import { SAFETY_GROUPS } from "./areas";
+import { RUNTIMES_GROUP, SAFETY_GROUPS } from "./areas";
 import { ConfigGroups, SignedNotice } from "./ConfigSection";
+import { Runtimes } from "./Runtimes";
 
 /**
- * The settings that hold the sandbox, Claude Code and the merge checks. A change
+ * The settings that hold the sandbox, the AI runtimes and the merge checks. A change
  * asks the catalogue's question, if it has one for that value, and is signed with
  * the passkey. The Tailscale page shows what stays on the Mac without a control.
  */
@@ -15,14 +16,14 @@ export function Safety({ config }: { config: ConfigSource }) {
     <section aria-labelledby="safety">
       <h2 id="safety">Safety</h2>
       <p className="muted small setting-note">
-        The Claude Code settings here are those of the runtime <code>claude-code</code>. Another runtime has its own, set in All settings under <code>runtimes</code>.
+        Each AI runtime has its own settings under Runtimes, where you also add and remove one. Which runtime a role uses is under Sessions &amp; roles.
       </p>
       {onTailscale ? (
         <SignedNotice groups={SAFETY_GROUPS} config={config} />
       ) : (
         view?.passkey === false && <p className="notice">A change here needs your passkey. Register one under Access, or run the command a row shows in a terminal.</p>
       )}
-      <ConfigGroups groups={SAFETY_GROUPS} config={config} />
+      <ConfigGroups groups={SAFETY_GROUPS} config={config} inPlace={view === undefined ? {} : { [RUNTIMES_GROUP]: <Runtimes fields={view.fields} save={config.save} /> }} />
     </section>
   );
 }

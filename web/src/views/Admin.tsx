@@ -34,7 +34,7 @@ export interface ConfigSource {
   readonly error: string | undefined;
   readonly reload: () => Promise<void>;
   /** Changes one key and says what came of it; the view changes only once the server has accepted the change. */
-  readonly save: (field: ConfigField, value: string) => Promise<Result>;
+  readonly save: (field: Pick<ConfigField, "key" | "signed">, value: string) => Promise<Result>;
 }
 
 /** Loads the config view, and again when the config or the passkey changes. */
@@ -53,7 +53,7 @@ export function useConfig(): ConfigSource {
   const [saved, setSaved] = useState<{ after: number; view: ConfigView }>();
   const read = polled.data;
   const view = saved !== undefined && (read === undefined || read.after < saved.after) ? saved.view : read?.view;
-  const save = async (field: ConfigField, value: string): Promise<Result> => {
+  const save: ConfigSource["save"] = async (field, value) => {
     try {
       const answer = await saveConfig(field, value, view?.passkey === true, remote);
       setSaved({ after: ++answers.current, view: answer.config });
@@ -210,7 +210,7 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
   const hints = [
     field.type === "list" ? `one per line${field.choices !== undefined ? `; any of ${field.choices.join(", ")}` : ""}` : "",
     field.type === "object" ? "JSON" : "",
-    field.key === "runtimes" ? "the guard, the permission mode and the command of claude-code are under Safety, which also shows the values an old key sets" : "",
+    field.key === "runtimes" ? "each runtime's own settings are under Safety, which also adds and removes a runtime, and shows the values an old key sets for claude-code" : "",
     field.min !== undefined || field.max !== undefined ? `${field.min ?? ""}–${field.max ?? ""}` : "",
     field.default !== undefined ? `default ${field.default}` : "",
   ].filter((h) => h !== "");

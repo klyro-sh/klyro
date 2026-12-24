@@ -1,5 +1,6 @@
-import { CLOCK_TIME, REPO_NAME, REPO_NUMBER } from "../../../../src/patterns.js";
-import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, SETTINGS_HELP } from "../../../../src/web/shared-settings-help.js";
+import { CLOCK_TIME, isLocalAddress, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "../../../../src/patterns.js";
+import { type LocalServer, REC_MODEL } from "../../../../src/runtimes/choices.js";
+import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
 /** What a row knows of its setting's type; the catalogue does not say it. */
 export interface ValueKind {
@@ -19,7 +20,7 @@ export function invalid(setting: string, value: string, { nullable = false, frac
   if (setting === "qualityGate.semgrepConfig" && (value === "" || jsonValue(value) !== undefined)) return "Must be one ruleset, such as p/default.";
   if (setting === "github.checksApp.id") return invalidAppId(value);
   // An absolute path, or a name with no slash, no white space and no leading dash; the server itself takes any text.
-  if (setting === "runtimes.claude-code.command" && (!/^(\/|[^\s/-][^\s/]*$)/.test(value) || jsonValue(value) !== undefined)) {
+  if (runtimeSetting(setting)?.setting === "command" && (!/^(\/|[^\s/-][^\s/]*$)/.test(value) || jsonValue(value) !== undefined)) {
     return "Must be a name on PATH, such as claude, or an absolute path, such as /opt/claude.";
   }
   // POST /api/admin/config takes 4000 characters, and a path may need more than the 200 below.
@@ -29,7 +30,7 @@ export function invalid(setting: string, value: string, { nullable = false, frac
   }
   // POST /api/settings takes a value of at most 200 characters (settingsChange in src/web/schemas.ts).
   if (value.length > 200) return "At most 200 characters.";
-  const help = SETTINGS_HELP[setting];
+  const help = settingHelp(setting);
   if (help?.range !== undefined) {
     // The server reads the value as JSON: "05" is not a number there, "1e1" is 10.
     const n = jsonNumber(value);
@@ -55,7 +56,7 @@ export function invalid(setting: string, value: string, { nullable = false, frac
   if (setting === "selfImprovement.track") return REPO_NUMBER.test(value) ? undefined : "Must be owner/repo#number, such as klyro-sh/klyro#14.";
   // The server reads the value as JSON first, so 123 or true would be stored as a number or a boolean, not a name.
   // A model is a name of at least one character: "" would be stored as an empty name, which the server refuses.
-  if (setting.endsWith(".model") && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
+  if ((setting.endsWith(".model") || setting === "inbox.blindPickModel") && jsonValue(value) !== undefined && (typeof jsonValue(value) !== "string" || jsonValue(value) === "")) {
     return "Must be a model name, such as opus.";
   }
   return undefined;
@@ -93,6 +94,34 @@ export function invalidItem(setting: string, item: string): string | undefined {
     default:
       return undefined;
   }
+}
+
+/** The message for the id of a runtime to add; `taken` holds the ids that are configured. */
+export function invalidRuntimeId(id: string, taken: readonly string[] = []): string | undefined {
+  if (!RUNTIME_ID.test(id)) return "Must be a lowercase letter, then up to 31 lowercase letters, digits or -.";
+  if (RESERVED_KEYS.has(id)) return "This name cannot be an id. Pick another.";
+  return taken.includes(id) ? "A runtime has this id already. Pick another, or change that one's settings above." : undefined;
+}
+
+/** A local server as its fields hold it: the model and the address stay as typed while `rec`, which takes neither, is picked. */
+export interface LocalDraft {
+  readonly server: LocalServer;
+  readonly model: string;
+  readonly baseUrl: string;
+}
+
+/** The `local` value a draft stands for, in the order the server writes it. */
+export function localValue({ server, model, baseUrl }: LocalDraft): Readonly<Record<string, string>> {
+  return server === "rec" ? { server, model: REC_MODEL } : { server, model: model.trim(), baseUrl: baseUrl.trim() };
+}
+
+/** The messages for the model and the address of a local server the server would refuse. */
+export function invalidLocal({ server, model, baseUrl }: LocalDraft): { readonly model?: string; readonly baseUrl?: string } {
+  if (server === "rec") return {};
+  return {
+    ...(LOCAL_MODEL.test(model.trim()) ? {} : { model: "Must be a model name of letters, digits, ., _, :, / or -, at most 160 characters." }),
+    ...(isLocalAddress(baseUrl.trim()) ? {} : { baseUrl: "Must be an address on this machine, such as http://127.0.0.1:8080/v1." }),
+  };
 }
 
 /** The message for one time of day the server would refuse; undefined when it is fine. */

@@ -11,7 +11,7 @@ import { usePoll } from "../usePoll";
 import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref } from "./settings/areas";
+import { AREAS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
 import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
@@ -114,13 +114,26 @@ export function Settings() {
   const { section } = place;
   const page = useRef<HTMLElement>(null);
   useShownRow(page, place);
-  const hits = searchSettings(query);
   const polled = usePoll(() => api<SettingsView>("/api/settings"), 60_000, { on: ["config", "switches", "away"] });
   const [result, setResult] = useState<Result>();
   const [view, setView] = useState<SettingsView>();
   useEffect(() => setView(polled.data), [polled.data]);
   const [remote, setRemote, reloadRemote] = useRemote();
-  const config = useConfig();
+  const source = useConfig();
+  // The lists of runtimes in Sessions & roles come from GET /settings: they are read again as soon as a change here may alter them.
+  const config: ConfigSource = {
+    ...source,
+    save: async (field, value) => {
+      const done = await source.save(field, value);
+      if (!done.error && (field.key === "defaultRuntime" || field.key.split(".")[0] === "runtimes")) void polled.reload();
+      return done;
+    },
+  };
+  const hits = searchSettings(query, withRuntimes(source.view?.fields ?? []));
+  // A role's runtime decides what names a runtime in Safety, and what the rows of the roles offer.
+  const runtimeChanged = async () => {
+    await Promise.all([polled.reload(), source.reload()]);
+  };
   // This page is the Tailscale origin, where every settings change needs a remote passkey's signature.
   const onTailscale = useActions().remote;
 
@@ -171,7 +184,7 @@ export function Settings() {
                   <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} />
                 </div>
                 <div hidden={section !== "roles"}>
-                  <Roles settings={view.settings} defaults={view.defaults} apply={apply} />
+                  <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
                 </div>
                 <div hidden={section !== "tracks"}>
                   <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />

@@ -1,5 +1,5 @@
 import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
-import { type SettingHelp, SETTINGS_HELP, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
+import { type SettingHelp, settingHelp, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, type SelectOption, TextField } from "../../components";
 import { settingHref } from "./areas";
 import { OnMac } from "./on-mac";
@@ -17,9 +17,9 @@ const TAKES_EFFECT: Readonly<Record<SettingTakesEffect, string>> = {
   "remote-setup": "Applies the next time remote access is set up; if it is on, turn it off first.",
 };
 
-/** A catalogue entry; every key this page shows has one (areas.test.tsx checks it). */
+/** A setting's help; every key this page shows has one (areas.test.tsx checks it). */
 export function helpOf(key: string): SettingHelp {
-  const help = SETTINGS_HELP[key];
+  const help = settingHelp(key);
   if (help === undefined) throw new Error(`No help for the setting ${key}`);
   return help;
 }
@@ -49,7 +49,7 @@ export function optionText(help: SettingHelp, value: string): string | undefined
  * when the owner declines.
  */
 export function confirmed(key: string, value: string, scope?: string): boolean {
-  const ask = SETTINGS_HELP[key]?.confirm;
+  const ask = settingHelp(key)?.confirm;
   if (ask === undefined) return true;
   if (ask.value !== undefined) return String(ask.value) === value ? window.confirm(scope === undefined ? ask.text : `${scope}: ${ask.text}`) : true;
   return window.confirm(ask.text);
@@ -88,9 +88,9 @@ function useFocusAfterSave(busy: boolean) {
 export interface SettingRowProps {
   /** The catalogue key, such as "maxWorkingSessions" or "track.autoMerge". */
   setting: string;
-  /** The saved value and the default, both as the page sends them. */
+  /** The saved value and the default, both as the page sends them. A setting that has no default has no Reset either. */
   saved: string;
-  fallback: string;
+  fallback: string | undefined;
   draft: string;
   error?: string | undefined;
   onReset: () => void;
@@ -127,11 +127,13 @@ export function SettingRow({ setting, saved, fallback, draft, error, onReset, ch
         <span aria-hidden="true">·</span>
         <span>{TAKES_EFFECT[help.takesEffect]}</span>
         {command !== undefined && <code className="setting-command">{command}</code>}
-        {saved !== fallback && <Badge tone="accent">changed</Badge>}
+        {fallback !== undefined && saved !== fallback && <Badge tone="accent">changed</Badge>}
         {looser !== undefined && <Badge tone="warn">{looser}</Badge>}
-        <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
-          Reset
-        </Button>
+        {fallback !== undefined && (
+          <Button variant="secondary" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
+            Reset
+          </Button>
+        )}
         <RowLink setting={setting} scope={scope} />
       </div>
       {change !== undefined && error === undefined && (
@@ -252,10 +254,12 @@ export interface DraftRowProps {
   save: (value: string) => Promise<void>;
   /** What the last change did, for a row that shows it itself. */
   result?: SettingResult | undefined;
+  /** What the owner should know of the saved value, shown under the control. */
+  note?: string | undefined;
 }
 
 /** A row whose value is edited as a draft and sent with Save: a number, a text or a choice. */
-export function DraftRow({ setting, scope, saved, fallback, nullable = false, field, command, save, result }: DraftRowProps) {
+export function DraftRow({ setting, scope, saved, fallback, nullable = false, field, command, save, result, note }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
@@ -309,6 +313,7 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
       result={result}
     >
       {control}
+      {note !== undefined && <p className="muted small setting-note">{note}</p>}
     </SettingRow>
   );
 }

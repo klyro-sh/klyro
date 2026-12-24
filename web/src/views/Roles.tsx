@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
+import { DEFAULT_RUNTIME_ID } from "../../../src/runtimes/choices";
 import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
@@ -8,20 +9,18 @@ import { Badge, Button, Card, ErrorState, TextField } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
-import { useStaysOnMac } from "./settings/on-mac";
-import { DraftRow, MacSettingRow, useDraft } from "./settings/SettingRow";
-
-interface Result {
-  readonly text: string;
-  readonly error: boolean;
-}
+import type { ConfigSource } from "./Admin";
+import { ConfigFieldRow } from "./settings/ConfigSection";
+import { OnMac, useStaysOnMac } from "./settings/on-mac";
+import { DraftRow, MacSettingRow, type SettingResult as Result, ShownSettingRow, useDraft } from "./settings/SettingRow";
 
 /**
  * The Roles section: one card per role with its parameters, its effective
  * prompt (read-only) and the owner's additions. The shipped prompts live in
- * the repo and never change here; only the additions do.
+ * the repo and never change here; only the additions do. `changed` reads again
+ * what a role's runtime decides elsewhere on the page.
  */
-export function Roles({ settings, defaults, apply }: { settings: WebSettings; defaults: Defaults; apply: Apply }) {
+export function Roles({ settings, defaults, apply, config, changed }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource; changed: () => Promise<void> }) {
   // Read again when the config or a prompt file changes.
   const polled = usePoll(() => api<RolesView>("/api/roles"), 60_000, { on: ["config"] });
   const [view, setView] = useState<RolesView>();
@@ -60,17 +59,21 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
     }
   };
 
-  const saveRuntime = async (key: string, value: string, passkey: boolean) => {
+  const changeRuntime = async (key: string, value: string, passkey: boolean): Promise<Result> => {
     try {
       const answer = await saveConfig({ key, signed: configChangeSigned(key) }, value, passkey, remote);
-      setResult({ text: `Ran: ${answer.command}`, error: false });
+      void changed();
+      void polled.reload();
+      return { text: `Ran: ${answer.command}`, error: false };
     } catch (e) {
-      setResult({ text: `Not changed: ${(e as Error).message}`, error: true });
+      return { text: `Not changed: ${(e as Error).message}`, error: true };
     }
   };
+  const saveRuntime = async (key: string, value: string, passkey: boolean) => setResult(await changeRuntime(key, value, passkey));
 
   const sessionValues = { manager: settings.manager, worker: settings.worker, triage: settings.triage } as const;
   const { runtimes } = settings;
+  const blindPickModel = config.view?.fields?.find((f) => f.key === "inbox.blindPickModel");
   const byName = new Map((view?.roles ?? []).map((r) => [r.name, r]));
   return (
     <section aria-labelledby="roles">
@@ -84,6 +87,11 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
       </p>
       {error !== undefined && <ErrorState title="Could not load the prompts" message={error} />}
       <h3>Sessions</h3>
+      {view !== undefined && (
+        <div className="setting-list">
+          <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />
+        </div>
+      )}
       {(["manager", "worker", "triage"] as const).map((name) => {
         const role = byName.get(name);
         return (
@@ -123,6 +131,7 @@ export function Roles({ settings, defaults, apply }: { settings: WebSettings; de
                 ids={runtimes.ids}
                 save={(key, value) => saveRuntime(key, value, view.passkey)}
               />
+              {blindPickModel !== undefined && <ConfigFieldRow field={blindPickModel} fields={config.view?.fields ?? []} save={config.save} />}
             </div>
           </details>
         </Card>
@@ -186,6 +195,42 @@ function RuntimeRow({ setting, configured, fallbackText, ids, save }: { setting:
       field={{ kind: "select", options: [{ value: "", label: fallbackText }, ...ids.map((id) => ({ value: id, label: id }))] }}
       command={(value) => configCommand(setting, value)}
       save={(value) => save(setting, value)}
+    />
+  );
+}
+
+/**
+ * The runtime of every role that names none. It offers only runtimes that run sessions. The config also takes one that
+ * does not: such a saved value is shown with what is wrong with it, and stays until the owner picks another.
+ */
+function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
+  const setting = "defaultRuntime";
+  const staysOnMac = useStaysOnMac();
+  const [result, setResult] = useState<Result>({ text: "", error: false });
+  const runs = ids.includes(saved);
+  const note = runs ? undefined : `${saved} runs no sessions, so no session can start on it. Pick another runtime.`;
+  if (staysOnMac(setting)) {
+    const how = (
+      <>
+        {note !== undefined && <p className="muted small setting-note">{note}</p>}
+        <OnMac />
+      </>
+    );
+    return <ShownSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} how={how} />;
+  }
+  return (
+    <DraftRow
+      setting={setting}
+      saved={saved}
+      fallback={DEFAULT_RUNTIME_ID}
+      field={{ kind: "select", options: [...(runs ? [] : [{ value: saved, label: `${saved} (runs no sessions)` }]), ...ids.map((id) => ({ value: id, label: id }))] }}
+      command={(value) => configCommand(setting, value)}
+      note={note}
+      result={result}
+      save={async (value) => {
+        setResult({ text: "", error: false });
+        setResult(await save(setting, value));
+      }}
     />
   );
 }

@@ -1,0 +1,290 @@
+import { type MouseEvent, useContext, useRef, useState } from "react";
+import { DEFAULT_RUNTIME_ID, LOCAL_SERVERS, type LocalServer, REC_MODEL, RUNTIME_KINDS, RUNTIME_PROGRAMS, type RuntimeKind } from "../../../../src/runtimes/choices";
+import { type ConfigField, configChangeSigned, configCommand } from "../../../../src/web/shared-admin";
+import { RUNTIME_SETTINGS } from "../../../../src/web/shared-settings-help";
+import { Badge, Button, Select, TextField } from "../../components";
+import type { ConfigSource } from "../Admin";
+import { settingHref } from "./areas";
+import { ConfigFieldRow, type RowProps } from "./ConfigSection";
+import { useStaysOnMac } from "./on-mac";
+import { confirmed, SettingLinks, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { invalid, invalidLocal, invalidRuntimeId, type LocalDraft, localValue } from "./validate";
+
+interface Runtime {
+  readonly id: string;
+  readonly kind: RuntimeKind;
+}
+
+type Save = ConfigSource["save"];
+
+const NO_RESULT: SettingResult = { text: "", error: false };
+const isRecord = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === "object" && value !== null && !Array.isArray(value);
+
+/** The configured runtimes with their kinds, from the config view's `runtimes`: the built-in one first, which needs no entry, then the config's order. */
+function runtimesOf(fields: readonly ConfigField[]): readonly Runtime[] {
+  const value: unknown = JSON.parse(fields.find((f) => f.key === "runtimes")?.value ?? "{}");
+  const others = Object.entries(isRecord(value) ? value : {}).flatMap(([id, entry]): Runtime[] => {
+    const kind = isRecord(entry) ? RUNTIME_KINDS.find((known) => known === entry.kind) : undefined;
+    return kind === undefined || id === DEFAULT_RUNTIME_ID ? [] : [{ id, kind }];
+  });
+  return [{ id: DEFAULT_RUNTIME_ID, kind: "claude-code" }, ...others];
+}
+
+/** Whether a key's value is a runtime's id: the default, a role's, the blind pick's or a helper agent's. */
+export function namesRuntime(key: string): boolean {
+  return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
+}
+
+/** The Runtimes group of Safety: every configured runtime with its own settings, then the form that adds one. The Tailscale page only shows them. */
+export function Runtimes({ fields, save }: { fields: readonly ConfigField[]; save: Save }) {
+  const runtimes = runtimesOf(fields);
+  const onMac = useStaysOnMac()("runtimes");
+  const [removed, setRemoved] = useState(NO_RESULT);
+  const status = useRef<HTMLParagraphElement>(null);
+  return (
+    <>
+      {runtimes.map((runtime) => (
+        <RuntimeCard
+          key={runtime.id}
+          runtime={runtime}
+          fields={fields}
+          save={save}
+          onMac={onMac}
+          onRemoved={(result) => {
+            setRemoved(result);
+            // The button that had the focus is gone with its runtime.
+            status.current?.focus();
+          }}
+        />
+      ))}
+      {!onMac && (
+        <>
+          <p ref={status} className="status" role="status" tabIndex={-1}>
+            {removed.text}
+          </p>
+          <AddRuntime taken={runtimes.map(({ id }) => id)} save={save} onAdd={() => setRemoved(NO_RESULT)} />
+        </>
+      )}
+    </>
+  );
+}
+
+function RuntimeCard({ runtime: { id, kind }, fields, save, onMac, onRemoved }: { runtime: Runtime; fields: readonly ConfigField[]; save: Save; onMac: boolean; onRemoved: (result: SettingResult) => void }) {
+  const heading = `runtime-${id}`;
+  return (
+    <section className="setting-runtime" aria-labelledby={heading}>
+      <h4 id={heading}>
+        {id} <Badge>{kind}</Badge>
+      </h4>
+      {RUNTIME_SETTINGS.map((setting) => {
+        const field = fields.find((f) => f.key === `runtimes.${id}.${setting}`);
+        return field !== undefined && <ConfigFieldRow key={setting} field={field} fields={fields} save={save} {...(setting === "local" ? { as: LocalRow } : {})} />;
+      })}
+      {id === DEFAULT_RUNTIME_ID ? (
+        <p className="muted small setting-note">{id} always exists, so it cannot be removed.</p>
+      ) : (
+        !onMac && <RemoveRuntime id={id} kind={kind} fields={fields} save={save} onRemoved={onRemoved} />
+      )}
+    </section>
+  );
+}
+
+/** Removes a runtime, once nothing names it: until then it links to each row that does. */
+function RemoveRuntime({ id, kind, fields, save, onRemoved }: Runtime & { fields: readonly ConfigField[]; save: Save; onRemoved: (result: SettingResult) => void }) {
+  const go = useContext(SettingLinks);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(NO_RESULT);
+  const key = `runtimes.${id}`;
+  const users = fields.filter((f) => namesRuntime(f.key) && f.value === JSON.stringify(id)).map((f) => f.key);
+  const remove = async () => {
+    const asks = kind === "local-pi" ? " klyro local-ask can no longer call it." : "";
+    if (busy || users.length > 0 || !window.confirm(`Remove the runtime ${id}? Its settings are gone.${asks}`)) return;
+    setBusy(true);
+    setResult(NO_RESULT);
+    const done = await save({ key, signed: configChangeSigned(key) }, "null");
+    setBusy(false);
+    if (done.error) setResult(done);
+    else onRemoved(done);
+  };
+  return (
+    <div className="setting-remove">
+      {users.length > 0 && (
+        <>
+          <p className="muted small setting-note">In use, so it cannot be removed. Pick another runtime first in:</p>
+          <ul className="setting-value">
+            {users.map((user) => (
+              <li key={user}>
+                <a href={settingHref(user)} onClick={(e: MouseEvent<HTMLAnchorElement>) => go?.(e, settingHref(user))}>
+                  {settingLabel(user)}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <div className="pending">
+        <code>{configCommand(key, "null")}</code>
+        <Button variant="secondary" aria-label={`Remove the runtime ${id}`} disabled={users.length > 0} busy={busy} onClick={() => void remove()}>
+          Remove
+        </Button>
+      </div>
+      <p className={result.error ? "status error" : "status"} role="status">
+        {result.text}
+      </p>
+    </div>
+  );
+}
+
+const NEW_LOCAL: LocalDraft = { server: "rec", model: "", baseUrl: "" };
+
+/** The fields of a local server, in the form that adds one and in the row that changes it. An error shows once there is text to be wrong. */
+function LocalFields({ of, draft, onChange, disabled }: { of: string; draft: LocalDraft; onChange: (draft: LocalDraft) => void; disabled: boolean }) {
+  const errors = invalidLocal(draft);
+  return (
+    <>
+      <Select
+        label={`${of} server`}
+        options={LOCAL_SERVERS.map((value) => ({ value, label: value }))}
+        value={draft.server}
+        disabled={disabled}
+        onChange={(server) => onChange({ ...draft, server: server as LocalServer })}
+      />
+      {draft.server === "rec" ? (
+        <TextField label={`${of} model`} hint={`${REC_MODEL} is the only model of rec.`} value={REC_MODEL} readOnly />
+      ) : (
+        <>
+          <TextField label={`${of} model`} error={draft.model === "" ? undefined : errors.model} value={draft.model} disabled={disabled} onChange={(e) => onChange({ ...draft, model: e.target.value })} />
+          <TextField
+            label={`${of} address`}
+            hint="On this machine, such as http://127.0.0.1:8080/v1"
+            error={draft.baseUrl === "" ? undefined : errors.baseUrl}
+            value={draft.baseUrl}
+            disabled={disabled}
+            onChange={(e) => onChange({ ...draft, baseUrl: e.target.value })}
+          />
+        </>
+      )}
+    </>
+  );
+}
+
+const isValid = (draft: LocalDraft): boolean => Object.keys(invalidLocal(draft)).length === 0;
+
+/** A saved `local` value as its fields hold it. */
+function localDraft(json: string): LocalDraft {
+  const value: unknown = JSON.parse(json);
+  const saved = isRecord(value) ? value : {};
+  const text = (name: string) => (typeof saved[name] === "string" ? saved[name] : "");
+  const server = LOCAL_SERVERS.find((known) => known === saved.server) ?? "rec";
+  return { server, model: server === "rec" ? "" : text("model"), baseUrl: text("baseUrl") };
+}
+
+/** The server a `local-pi` runtime asks. It has no default, so no Reset. */
+function LocalRow({ field: { key }, saved, result, save }: RowProps) {
+  const [json, setJson] = useDraft(JSON.stringify(localDraft(saved)));
+  const [saving, setSaving] = useState(false);
+  const draft = JSON.parse(json) as LocalDraft;
+  const before = JSON.stringify(localValue(localDraft(saved)));
+  const value = JSON.stringify(localValue(draft));
+  const onSave = async () => {
+    if (saving || !confirmed(key, value)) return;
+    setSaving(true);
+    await save(value);
+    setSaving(false);
+  };
+  return (
+    <SettingRow
+      setting={key}
+      saved={before}
+      fallback={undefined}
+      draft={value}
+      error={isValid(draft) ? undefined : "The model or the address is not valid."}
+      onReset={() => undefined}
+      change={value !== before ? configCommand(key, value) : undefined}
+      onSave={() => void onSave()}
+      busy={saving}
+      result={result}
+    >
+      <div className="setting-form" role="group" aria-label={settingLabel(key)}>
+        <LocalFields of={settingLabel(key)} draft={draft} onChange={(next) => setJson(JSON.stringify(next))} disabled={saving} />
+      </div>
+    </SettingRow>
+  );
+}
+
+/** What adding a runtime means, asked once before it is sent. */
+function addQuestion(id: string, kind: RuntimeKind, program: string): string {
+  const until = "Nothing uses it until a role, a helper agent, the default runtime or the blind pick names it";
+  const local = kind === "local-pi" ? ", but klyro local-ask can call it at once" : "";
+  return `Klyro may then run the program ${program} as you, for the runtime ${id}. ${until}${local}. Add it?`;
+}
+
+/** The form that adds a runtime: an id, a kind and what that kind needs. The server decides; a refusal keeps what was typed. */
+function AddRuntime({ taken, save, onAdd }: { taken: readonly string[]; save: Save; onAdd: () => void }) {
+  const [idText, setId] = useState("");
+  const [kind, setKind] = useState<RuntimeKind>("claude-code");
+  const [commandText, setCommand] = useState("");
+  const [local, setLocal] = useState(NEW_LOCAL);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState(NO_RESULT);
+  const id = idText.trim();
+  const command = commandText.trim();
+  const key = `runtimes.${id}`;
+  const idError = invalidRuntimeId(id, taken);
+  // The check of a command's own row; empty leaves the kind's own program.
+  const commandError = command === "" ? undefined : invalid(`runtimes.${DEFAULT_RUNTIME_ID}.command`, command);
+  const ready = idError === undefined && (kind === "local-pi" ? isValid(local) : commandError === undefined);
+  const value = JSON.stringify(kind === "local-pi" ? { kind, local: localValue(local) } : { kind, ...(command !== "" ? { command } : {}) });
+  const program = kind === "local-pi" ? RUNTIME_PROGRAMS[local.server] : command !== "" ? command : RUNTIME_PROGRAMS[kind];
+  const add = async () => {
+    if (busy || !ready || !window.confirm(addQuestion(id, kind, program))) return;
+    setBusy(true);
+    setResult(NO_RESULT);
+    onAdd();
+    const done = await save({ key, signed: configChangeSigned(key) }, value);
+    setBusy(false);
+    setResult(done);
+    if (done.error) return;
+    setId("");
+    setKind("claude-code");
+    setCommand("");
+    setLocal(NEW_LOCAL);
+  };
+  return (
+    <form
+      className="setting-form"
+      aria-labelledby="add-runtime"
+      noValidate
+      onSubmit={(e) => {
+        e.preventDefault();
+        void add();
+      }}
+    >
+      <h4 id="add-runtime">Add a runtime</h4>
+      <TextField label="New runtime id" hint="Such as second or codex" error={id === "" ? undefined : idError} value={idText} disabled={busy} autoComplete="off" onChange={(e) => setId(e.target.value)} />
+      <Select label="New runtime kind" options={RUNTIME_KINDS.map((known) => ({ value: known, label: known }))} value={kind} disabled={busy} onChange={(next) => setKind(next as RuntimeKind)} />
+      {kind === "local-pi" ? (
+        <LocalFields of="New runtime" draft={local} onChange={setLocal} disabled={busy} />
+      ) : (
+        <TextField
+          label="New runtime command"
+          hint={`A name on PATH or an absolute path. Empty runs ${RUNTIME_PROGRAMS[kind]}.`}
+          error={commandError}
+          value={commandText}
+          disabled={busy}
+          autoComplete="off"
+          onChange={(e) => setCommand(e.target.value)}
+        />
+      )}
+      <div className="pending">
+        {ready && <code>{configCommand(key, value)}</code>}
+        <Button type="submit" disabled={!ready} busy={busy}>
+          Add runtime
+        </Button>
+      </div>
+      <p className={result.error ? "status error" : "status"} role="status">
+        {result.text}
+      </p>
+    </form>
+  );
+}

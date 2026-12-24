@@ -30,6 +30,7 @@ import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
+import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
@@ -704,8 +705,13 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   return { command, text: `Withdrew ${id}.` };
 }
 
-/** Refuses (400) a config key the All settings list does not have, a parent such as `sessions` included, or shows read-only. */
+/**
+ * Refuses (400) a config key the config view does not list, a parent such as `sessions` included, or shows read-only.
+ * `runtimes.<id>` passes for any valid id: the settings service only adds a new runtime or removes one through it.
+ */
 export function needListedKey(view: Pick<ConfigView, "fields">, key: string): void {
+  const [group, id = "", ...rest] = key.split(".");
+  if (group === "runtimes" && rest.length === 0 && RUNTIME_ID.test(id)) return;
   const field = view.fields.find((f) => f.key === key);
   if (field === undefined) throw new HttpError(400, `${key} is not a setting this page changes; pick one from the list`);
   if (field.readOnly !== undefined) throw new HttpError(400, `${key}: ${field.readOnly}`);
