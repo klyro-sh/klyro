@@ -41,14 +41,23 @@ Call each from the provider's own test file with a world that seeds tickets and 
 ./zuke test
 ```
 
-The code host suite covers every write of `CodeHost` and the reads that belong to them: the owner, the changes that close a ticket or come from a branch, one change, its files, checks, review threads and CI runs. It does not cover `readReview`, `changeVerdicts`, `findingThreads`, `branchProtection`, `changesClosingEach`, `defaultBranchCi`, `ciRunSource`, `ciArtifacts` and `downloadCiArtifact` yet. The cases of an optional method pass on a host that lacks it.
+The code host suite covers every method of `CodeHost`. The cases of an optional method pass on a host that lacks it.
 
 A code host's world must be able to lose the answer to the next write, which still takes effect, and to refuse the next write with a reason. A write that `CodeHost` says is sent once must then stand exactly once and fail with a `ChangeWriteUnconfirmedError`, or change nothing and fail with another error.
 
-The suite itself sets two rules that the interface's comments do not say:
+For the reads, the world must also be able to:
+
+- give a change a review decision, a history of reviews, conversation comments that somebody edited, and review threads with replies or with more comments than the host gives;
+- say that a reviewer is a bot, has no write access or has a deleted account, and that the host has more reviewers than one read takes;
+- name a repo's default branch, put rules on it, and make a part of those rules unreadable;
+- make the changes of one ticket unreadable;
+- for a host with the optional CI reads, put runs and artifacts in a repo, serve an artifact's bytes piece by piece, count the pieces taken, hold the rest back, and make a download fail before it starts, midway or with a refusal.
+
+The suite itself sets three rules that the interface's comments do not say:
 
 - The error of a refused write holds the reason the host gave.
 - A status description that is too long is cut to a beginning that ends with `…`, not refused.
+- `findingThreads` leaves out a thread that has more comments than the host gives, as a later comment could change what the thread says.
 
 ## Keep the boundaries
 

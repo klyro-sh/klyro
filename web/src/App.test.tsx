@@ -182,7 +182,7 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     render(<App remote />);
-    expect(await screen.findByRole("heading", { name: "Health" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "The one check passes" })).toBeTruthy();
     expect(navLinks()).toEqual(FULL_NAV);
   });
 
@@ -197,7 +197,7 @@ describe("over Tailscale with remote.full", () => {
     expect(main.children).toHaveLength(0);
     expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     await act(async () => answer({ decisions: [], passkey: false, remote: true, full: true }));
-    expect(await within(main).findByRole("heading", { name: "Health" })).toBeTruthy();
+    expect(await within(main).findByRole("heading", { name: "The one check passes" })).toBeTruthy();
   });
 
   it("follows the browser's back and forward with every view", async () => {
@@ -206,7 +206,7 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/health"] = health;
     routes["GET /api/settings"] = settingsView;
     render(<App remote />);
-    await screen.findByRole("heading", { name: "Health" });
+    await screen.findByRole("heading", { name: "The one check passes" });
     act(() => {
       history.pushState(null, "", "/settings");
       dispatchEvent(new PopStateEvent("popstate"));
@@ -332,7 +332,7 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/health"] = health;
     render(<App remote />);
-    await screen.findByRole("heading", { name: "Health" });
+    await screen.findByRole("heading", { name: "The one check passes" });
     expect(clickTakenOver(screen.getByRole("link", { name: "Sessions" }))).toBe(false);
     cleanup();
     at("/sessions");
@@ -345,7 +345,7 @@ describe("over Tailscale with remote.full", () => {
     cleanup();
     at("/system?tab=health");
     render(<App remote />);
-    await screen.findByRole("heading", { name: "Health" });
+    await screen.findByRole("heading", { name: "The one check passes" });
     expect(clickTakenOver(screen.getByRole("link", { name: "Shipped" }))).toBe(true);
   });
 
@@ -542,11 +542,11 @@ describe("addresses", () => {
   it("goes back from Updates to Health, two tabs of one path", async () => {
     at("/system?tab=health");
     render(<App />);
-    await waitFor(() => expect(tabHeading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("No checks ran"));
     await act(async () => fireEvent.click(screen.getByRole("tab", { name: "Updates" })));
     await waitFor(() => expect(tabHeading()).toBe("Klyro is up to date"));
     await pop("/system?tab=health");
-    await waitFor(() => expect(tabHeading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("No checks ran"));
     expect(current()).toEqual(["System"]);
   });
 
@@ -564,7 +564,7 @@ describe("addresses", () => {
     at("/shipped");
     render(<App />);
     await pop("/health");
-    await waitFor(() => expect(tabHeading()).toBe("Health"));
+    await waitFor(() => expect(tabHeading()).toBe("No checks ran"));
     await pop("/now");
     await waitFor(() => expect(heading()).toBe("Now"));
   });
@@ -581,7 +581,7 @@ describe("addresses", () => {
     expect(document.querySelector("main > *")).toBe(page);
   });
 
-  it("links Now to Health, Health to Updates, and an /updates fix to its new address", async () => {
+  it("links Now to Health, and an /updates fix to its new address", async () => {
     at("/board");
     routes["GET /api/health"] = {
       at: new Date().toISOString(),
@@ -595,8 +595,6 @@ describe("addresses", () => {
     at("/system?tab=health");
     render(<App />);
     expect((await screen.findByRole("link", { name: "Update on the Updates page" })).getAttribute("href")).toBe("/system?tab=updates");
-    const main = document.querySelector("main") as HTMLElement;
-    expect(within(main).getByRole("link", { name: "Updates" }).getAttribute("href")).toBe("/system?tab=updates");
   });
 });
 
@@ -2067,7 +2065,7 @@ describe("Health", () => {
     // What only the owner can do is a command to copy, with why.
     expect(screen.getByText("gh auth login")).toBeTruthy();
     expect(screen.getByText(/only you can do that/)).toBeTruthy();
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Start the triage now" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Run: Start the triage now" })));
     expect(calls.find((c) => c.path === "/api/health/run")?.body).toEqual({ action: "triage" });
     expect(await screen.findByText("triage: started klyro-triage for 2 entries")).toBeTruthy();
   });

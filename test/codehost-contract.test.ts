@@ -2,12 +2,24 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ChangeWriteUnconfirmedError, type CodeHost, type LinkedPull } from "../src/codehost/codehost.js";
+import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type LinkedPull, type ListedChange } from "../src/codehost/codehost.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type ChangeRef, type TicketRef } from "../src/refs.js";
-import { CODEHOST_CASES, codeHostContract, type CodeHostWorld, type SeedChange, type SeedCiRun } from "./codehost-contract.js";
-import { FakeGitHub, type FakePull } from "./fake-github.js";
+import {
+  type ArtifactSource,
+  CODEHOST_CASES,
+  codeHostContract,
+  type CodeHostWorld,
+  type DownloadFailure,
+  type SeedArtifact,
+  type SeedChange,
+  type SeedCiRun,
+  type SeedPastReview,
+  type SeedProtection,
+  type SeedRule,
+} from "./codehost-contract.js";
+import { FakeGitHub, type FakeProtection, type FakePull, type FakeReview, type FakeThreadComment } from "./fake-github.js";
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -46,9 +58,102 @@ async function skipWaits<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
+/** A served artifact: its source, as a case sees it, and the answer to its download. */
+interface Served {
+  readonly source: ArtifactSource;
+  answer(signal: AbortSignal | null | undefined): Response;
+}
+
+/** Serves an artifact's pieces one by one, each only once it is asked for. */
+function serve({ pieces, holdBack, fails }: SeedArtifact): Served {
+  let taken = 0;
+  let tellFirst = () => {};
+  const firstTaken = new Promise<void>((resolve) => {
+    tellFirst = resolve;
+  });
+  let release = () => {};
+  const rest = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  if (holdBack !== true) release();
+  return {
+    source: { firstTaken, taken: () => taken, release },
+    answer(signal) {
+      if (signal?.aborted === true) throw signal.reason;
+      if (fails?.how === "not-started") throw new TypeError(`fetch failed: ${fails.text}`);
+      if (fails?.how === "refused") return new Response(fails.text, { status: 403 });
+      let next = 0;
+      const body = new ReadableStream<Uint8Array>(
+        {
+          start: (controller) => signal?.addEventListener("abort", () => controller.error(signal.reason), { once: true }),
+          async pull(controller) {
+            if (next > 0) await rest;
+            if (signal?.aborted === true) return;
+            if (next > 0 && fails !== undefined) return controller.error(new Error(`terminated: ${fails.text}`));
+            const piece = pieces[next];
+            if (piece === undefined) return controller.close();
+            next += 1;
+            taken += 1;
+            controller.enqueue(piece);
+            tellFirst();
+          },
+        },
+        // Nothing is read ahead, so every piece taken is one the host asked for.
+        { highWaterMark: 0 },
+      );
+      return new Response(body);
+    },
+  };
+}
+
+/** What guards a branch as GitHub holds it: the second rule as classic protection, unless that cannot be read, and the others as rulesets. */
+function protection(branch: string, { rules, partUnreadable }: SeedProtection): FakeProtection {
+  const checksOf = (rule: SeedRule) => Array.from({ length: rule.checks ?? 0 }, (_, i) => ({ context: `check-${i + 1}` }));
+  const classic = partUnreadable === true ? undefined : rules[1];
+  return {
+    branch,
+    rulesets: rules
+      .filter((rule, i) => classic === undefined || i !== 1)
+      .map((rule, i) => ({
+        id: 31 + i,
+        name: `rules ${i + 1}`,
+        rules: [
+          ...(rule.needsChange ? [{ type: "pull_request", parameters: { required_approving_review_count: rule.approvals ?? 0 } }] : []),
+          ...(checksOf(rule).length > 0 ? [{ type: "required_status_checks", parameters: { required_status_checks: checksOf(rule) } }] : []),
+        ],
+        bypass_actors: rule.skippable === true ? [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }] : [],
+      })),
+    ...(partUnreadable === true ? { classic: "forbidden" as const } : {}),
+    ...(classic !== undefined
+      ? {
+          classic: {
+            ...(classic.needsChange ? { required_pull_request_reviews: { required_approving_review_count: classic.approvals ?? 0 } } : {}),
+            ...(checksOf(classic).length > 0 ? { required_status_checks: { strict: false, contexts: checksOf(classic).map((c) => c.context), checks: checksOf(classic) } } : {}),
+            enforce_admins: { enabled: classic.skippable !== true },
+          },
+        }
+      : {}),
+  };
+}
+
+const userType = (bot: boolean | undefined) => (bot === true ? "Bot" : "User");
+
+const pastReview = (r: SeedPastReview): FakeReview => ({ state: r.state, oid: r.commit, by: r.by, type: userType(r.bot), at: r.at });
+
+/** Builds a code host on the client; `plain` reads the addresses that GitHub redirects a download to. */
+type MakeHost = (client: GitHubClient, plain: typeof fetch) => CodeHost;
+
+const githubHost = (client: GitHubClient, plain: typeof fetch) => new GitHubCodeHost(client, undefined, plain);
+
 /** GitHubCodeHost (or what `make` builds on the same client) over FakeGitHub, through the real Octokit client. */
-function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHubCodeHost(c)): CodeHostWorld {
+function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
   const gh = new FakeGitHub();
+  const served = new Map<number, Served>();
+  const plain: typeof globalThis.fetch = async (input, init) => {
+    const artifact = served.get(Number(new URL(String(input)).pathname.slice(1)));
+    if (artifact === undefined) throw new Error(`no artifact at ${String(input)}`);
+    return artifact.answer(init?.signal);
+  };
   /** What happens to the next request that writes. */
   let fault: { readonly refuse?: string } | undefined;
   const fetch: typeof gh.fetch = async (input, init) => {
@@ -69,7 +174,7 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
     return pull;
   };
   return {
-    host: make(client),
+    host: make(client, plain),
     owner,
     seedTicket(key: string): TicketRef {
       gh.addIssue(key);
@@ -98,7 +203,12 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
         })),
         checks: CHECKS[c.checks ?? "none"],
         ...(c.lastCommitSha !== undefined ? { lastCommitOid: c.lastCommitSha } : {}),
-        reviews: (c.reviews ?? []).map((r) => ({ state: r.state, oid: r.commit, by: r.by, writer: r.writer ?? true })),
+        ...(c.lastCommitAt !== undefined ? { lastCommittedAt: c.lastCommitAt } : {}),
+        reviewDecision: c.decision === undefined || c.decision === "none" ? null : c.decision.toUpperCase(),
+        reviews: (c.reviews ?? []).map((r) => ({ state: r.state, oid: r.commit, by: r.by, writer: r.writer ?? true, type: userType(r.bot) })),
+        moreReviews: c.moreReviewers === "with-write-access",
+        moreReviewers: c.moreReviewers === "in-all",
+        reviewHistory: (c.history ?? []).map(pastReview),
         gate: "none",
         ...(c.fork === true ? { headRepo: "mallory/App" } : {}),
       });
@@ -128,7 +238,40 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
         ...(run.conclusion !== undefined ? { conclusion: run.conclusion } : {}),
         ...(run.branch !== undefined ? { headBranch: run.branch } : {}),
         ...(run.fork === true ? { headRepo: "mallory/App" } : {}),
+        ...(run.headRepoGone === true ? { headRepo: null } : {}),
       });
+    },
+    seedArtifact(_at, runId, artifact): ArtifactSource {
+      const { id, name, expired, pieces, fails } = artifact;
+      const file = serve(artifact);
+      served.set(id, file);
+      gh.artifacts.push({
+        runId,
+        id,
+        name,
+        size: pieces.reduce((sum, p) => sum + p.byteLength, 0),
+        expired: expired === true,
+        location: `https://artifacts.example/${id}?sig=${fails?.text ?? "none"}`,
+      });
+      return file.source;
+    },
+    setDefaultBranch(at, branch): void {
+      gh.defaultBranches.set(ticketRepo(at).toLowerCase(), branch);
+    },
+    protect(at, seed): void {
+      const repo = ticketRepo(at).toLowerCase();
+      gh.protections.set(repo, protection(gh.defaultBranches.get(repo) ?? "main", seed));
+    },
+    hideChangesOf(ticket): void {
+      gh.failBatched.set(formatTicketRef(ticket).toLowerCase(), "Resource not accessible");
+    },
+    addReview(change, review): void {
+      pullOf(change).reviewHistory?.push(pastReview(review));
+    },
+    addComment(change, { by, bot, text, at, edited }): void {
+      const comment = gh.addComment(formatChangeRef(change), text, by);
+      Object.assign(comment, { type: userType(bot) }, at !== undefined ? { at } : {});
+      if (edited !== undefined) Object.assign(comment, { editedBy: edited.by, editedByType: userType(edited.bot), editedAt: edited.at });
     },
     putBranch(at, branch): void {
       const repo = ticketRepo(at).toLowerCase();
@@ -144,10 +287,14 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
       pull.headChecks = checks.map((c) => ({ __typename: "CheckRun", name: c.name, ...CHECK_RUNS[c.state], detailsUrl: c.url === "" ? null : c.url }));
       pull.headChecksTotal = checks.length + (more === true ? 1 : 0);
     },
-    addThread(change, { text, by, resolved }): void {
-      const id = nextThread++;
+    addThread(change, { resolved, path, line, replies = [], moreComments, ...first }): void {
+      const id = nextThread;
       const pull = pullOf(change);
-      pull.threads = [...(pull.threads ?? []), { id: `PRRT_${id}`, resolved, comments: [{ id: String(id), author: by, body: text }] }];
+      const seeds = [first, ...replies];
+      // One more than the 100 GitHub gives in one read.
+      while (moreComments === true && seeds.length < 101) seeds.push({ text: "more", by: first.by });
+      const comments = seeds.map((c): FakeThreadComment => ({ id: String(nextThread++), author: c.by, type: userType(c.bot), body: c.text, ...(c.at !== undefined ? { at: c.at } : {}) }));
+      pull.threads = [...(pull.threads ?? []), { id: `PRRT_${id}`, resolved, comments, ...(path !== undefined ? { path } : {}), ...(line !== undefined ? { line } : {}) }];
     },
     reruns: () => gh.reruns,
     loseNextAnswer(): void {
@@ -160,12 +307,10 @@ function githubWorld(make: (client: GitHubClient) => CodeHost = (c) => new GitHu
   };
 }
 
-type MakeHost = (client: GitHubClient) => CodeHost;
-
 /** A GitHubCodeHost with `around` in place of one method; `call` runs the real one. */
 function wrapping(method: keyof CodeHost, around: (call: () => Promise<unknown>) => Promise<unknown>): MakeHost {
-  return (client) => {
-    const host = new GitHubCodeHost(client);
+  return (client, plain) => {
+    const host = githubHost(client, plain);
     const real = (host[method] as (...args: unknown[]) => Promise<unknown>).bind(host);
     Object.defineProperty(host, method, { value: (...args: unknown[]) => around(() => real(...args)) });
     return host;
@@ -264,8 +409,8 @@ function onFailure(kind: "lost" | "refused", instead: (call: () => Promise<unkno
 
 /** A GitHubCodeHost that notes in `called` each method called on it from outside. */
 function recording(called: Set<string>): MakeHost {
-  return (client) =>
-    new Proxy<CodeHost>(new GitHubCodeHost(client), {
+  return (client, plain) =>
+    new Proxy<CodeHost>(githubHost(client, plain), {
       get(target, name) {
         const value: unknown = Reflect.get(target, name, target);
         if (typeof value !== "function") return value;
@@ -276,6 +421,360 @@ function recording(called: Set<string>): MakeHost {
       },
     });
 }
+
+type Read<M extends keyof CodeHost> = NonNullable<CodeHost[M]> extends (...args: never[]) => Promise<infer R> ? R : never;
+
+/** A GitHubCodeHost that changes what one of its reads of a change gives. */
+function misreading<M extends "readReview" | "findingThreads" | "changeVerdicts">(
+  method: M,
+  change: (read: Read<M>, host: CodeHost, ref: ChangeRef) => Read<M> | Promise<Read<M>>,
+): MakeHost {
+  return (client, plain) => {
+    const host = githubHost(client, plain);
+    const real = host[method].bind(host) as (ref: ChangeRef) => Promise<Read<M>>;
+    Object.defineProperty(host, method, { value: async (ref: ChangeRef) => change(await real(ref), host, ref) });
+    return host;
+  };
+}
+
+/** `authorCommentedAt` from the comments `pick` chooses, given oldest first. */
+const commentedAt = (pick: (times: Array<{ author: string; at: string }>, author: string) => { at: string } | undefined) =>
+  misreading("readReview", async ({ authorCommentedAt: _authorCommentedAt, ...read }, host, ref) => {
+    const { comments, author } = await host.findingThreads(ref);
+    const picked = pick([...comments], author);
+    return { ...read, ...(picked !== undefined ? { authorCommentedAt: picked.at } : {}) };
+  });
+
+const everyAuthor = (bot: boolean) =>
+  misreading("findingThreads", (read) => ({
+    ...read,
+    changesReviews: read.changesReviews.map((r) => ({ ...r, bot })),
+    threads: read.threads.map((t) => ({ ...t, comments: t.comments.map((c) => ({ ...c, bot })) })),
+    comments: read.comments.map((c) => ({ ...c, bot })),
+  }));
+
+const REVIEW_MUTATIONS: readonly Mutation[] = [
+  {
+    broken: "readReview lists the author's own review",
+    make: misreading("readReview", (read) => ({ ...read, reviews: [...read.reviews, { id: "PRR_own", state: "COMMENTED", author: "Mallory", commit: "a".repeat(40) }] })),
+    fails: "readReview: every review but the author's, oldest first",
+  },
+  {
+    broken: "readReview leaves out reviews that only comment",
+    make: misreading("readReview", (read) => ({ ...read, reviews: read.reviews.filter((r) => r.state !== "COMMENTED") })),
+    fails: "readReview: every review but the author's, oldest first",
+  },
+  {
+    broken: "readReview lists the newest review first",
+    make: misreading("readReview", (read) => ({ ...read, reviews: [...read.reviews].reverse() })),
+    fails: "readReview: every review but the author's, oldest first",
+  },
+  {
+    broken: "readReview trusts checks on a stale head",
+    make: misreading("readReview", async (read, host, ref) => ({ ...read, checks: (await host.changeChecks(ref)).stale ? "success" : read.checks })),
+    fails: "readReview: stale head",
+  },
+  { broken: "readReview takes anybody's comment for the author's", make: commentedAt((comments) => comments.at(-1)), fails: "readReview: the author's newest comment" },
+  { broken: "readReview gives the author's oldest comment", make: commentedAt((comments, author) => comments.find((c) => c.author === author)), fails: "readReview: the author's newest comment" },
+  {
+    broken: "readReview gives new review ids on every read",
+    make: (client, plain) => {
+      let reads = 0;
+      return misreading("readReview", (read) => {
+        reads += 1;
+        return { ...read, reviews: read.reviews.map((r) => ({ ...r, id: `${r.id}_${reads}` })) };
+      })(client, plain);
+    },
+    fails: "readReview: a review keeps its id",
+  },
+  ...["findingThreads: threads", "findingThreads: conversation", "findingThreads: reviews that ask for changes"].flatMap((fails): Mutation[] => [
+    { broken: "findingThreads calls every author a bot", make: everyAuthor(true), fails },
+    { broken: "findingThreads calls no author a bot", make: everyAuthor(false), fails },
+  ]),
+  {
+    broken: "findingThreads takes a comment for a change request",
+    make: misreading("findingThreads", async (read, host, ref) => {
+      const comments = (await host.readReview(ref)).reviews.filter((r) => r.state === "COMMENTED");
+      return { ...read, changesReviews: [...read.changesReviews, ...comments.map((r) => ({ author: r.author, bot: false, commit: r.commit, at: r.submittedAt ?? "" }))] };
+    }),
+    fails: "findingThreads: reviews that ask for changes",
+  },
+  {
+    broken: "findingThreads gives the time of a commit that is not the head",
+    make: misreading("findingThreads", (read) => ({ headCommittedAt: "2026-12-01T10:01:00Z", ...read })),
+    fails: "findingThreads: stale head",
+  },
+  {
+    broken: "findingThreads gives a cut thread",
+    make: misreading("findingThreads", async (read, host, ref) => ({ ...read, threads: (await host.reviewThreads(ref)).threads })),
+    fails: "findingThreads: a thread with more comments than the host gives",
+  },
+  {
+    broken: "findingThreads leaves out who edited a comment",
+    make: misreading("findingThreads", (read) => ({ ...read, comments: read.comments.map(({ author, bot, body, at }) => ({ author, bot, body, at })) })),
+    fails: "findingThreads: conversation",
+  },
+  {
+    broken: "findingThreads gives other ids than reviewThreads",
+    make: misreading("findingThreads", (read) => ({ ...read, threads: read.threads.map((t) => ({ ...t, id: `${t.id}_2` })) })),
+    fails: "findingThreads: threads",
+  },
+];
+
+class LastRulesApprovals extends GitHubCodeHost {
+  constructor(private readonly api: GitHubClient) {
+    super(api);
+  }
+
+  override async branchProtection(owner: string, repo: string): ReturnType<CodeHost["branchProtection"]> {
+    const read = await super.branchProtection(owner, repo);
+    // The world serves the second rule as classic protection.
+    const { data } = await this.api.request("GET /repos/{owner}/{repo}/branches/{branch}/protection", { owner, repo, branch: read.branch });
+    return { ...read, approvals: data.required_pull_request_reviews?.required_approving_review_count ?? 0 };
+  }
+}
+
+function protectionRead(change: (read: Read<"branchProtection">) => Read<"branchProtection">): MakeHost {
+  return wrapping("branchProtection", async (call) => change((await call()) as Read<"branchProtection">));
+}
+
+/** Changes what `changesClosingEach` gives. */
+function closingEach(change: (results: Array<PromiseSettledResult<ListedChange[]>>) => Array<PromiseSettledResult<ListedChange[]>>): MakeHost {
+  return wrapping("changesClosingEach", async (call) => change((await call()) as Array<PromiseSettledResult<ListedChange[]>>));
+}
+
+const LIST_MUTATIONS: readonly Mutation[] = [
+  { broken: "branchProtection gives the approvals of the last rule", make: (c) => new LastRulesApprovals(c), fails: "branchProtection: the most approvals of two rules" },
+  { broken: "branchProtection names nobody who may skip a rule", make: protectionRead(({ bypass: _bypass, ...read }) => read), fails: "branchProtection: who may skip a rule" },
+  {
+    broken: "branchProtection does not mention the part it could not read",
+    make: protectionRead(({ classicUnreadable: _classicUnreadable, ...read }) => read),
+    fails: "branchProtection: a part that cannot be read",
+  },
+  {
+    broken: "branchProtection fails as a whole when a part cannot be read",
+    make: protectionRead((read) => {
+      if (read.classicUnreadable !== undefined) throw new Error(read.classicUnreadable);
+      return read;
+    }),
+    fails: "branchProtection: a part that cannot be read",
+  },
+  { broken: "changesClosingEach gives the results in another order", make: closingEach((results) => [...results].reverse()), fails: "changesClosingEach" },
+  {
+    broken: "changesClosingEach leaves out a ticket it could not read",
+    make: closingEach((results) => results.filter((r) => r.status === "fulfilled")),
+    fails: "changesClosingEach: a ticket that cannot be read",
+  },
+  {
+    broken: "changesClosingEach is rejected when one ticket cannot be read",
+    make: closingEach((results) => {
+      for (const r of results) if (r.status === "rejected") throw r.reason;
+      return results;
+    }),
+    fails: "changesClosingEach: a ticket that cannot be read",
+  },
+  {
+    broken: "changesClosingEach lists closed changes first",
+    make: closingEach((results) => results.map((r) => (r.status === "fulfilled" ? { ...r, value: [...r.value].reverse() } : r))),
+    fails: "changesClosingEach",
+  },
+];
+
+/** Gives the newest run on the default branch that `counts`, of any workflow and event. */
+function newestRun(counts: (run: { event: string; workflow_id: number }) => boolean): MakeHost {
+  return (client, plain) => {
+    const host = githubHost(client, plain);
+    host.defaultBranchCi = async () => {
+      const at = { owner: "Zed", repo: "App" };
+      const { data: info } = await client.rest.repos.get(at);
+      const { data } = await client.rest.actions.listWorkflowRunsForRepo({ ...at, per_page: 100 });
+      const run = data.workflow_runs.filter((r) => r.head_branch === info.default_branch && counts(r)).sort((a, b) => b.run_number - a.run_number)[0];
+      if (run === undefined) return undefined;
+      return { id: run.id, status: run.status ?? "", attempt: run.run_attempt ?? 1, url: run.html_url, jobs: [], branch: info.default_branch, headSha: run.head_sha };
+    };
+    return host;
+  };
+}
+
+/** Reads a run's artifacts with other rules than the interface's. */
+function artifactsRead(per: { name?: string; pages: "all" | "first" }, keep: (name: string) => boolean): MakeHost {
+  return (client, plain) => {
+    const host = githubHost(client, plain);
+    host.ciArtifacts = async (_at, runId) => {
+      const params = { owner: "Zed", repo: "App", run_id: runId, per_page: 100, ...(per.name !== undefined ? { name: per.name } : {}) };
+      const list = client.rest.actions.listWorkflowRunArtifacts;
+      const artifacts = per.pages === "all" ? await client.paginate(list, params) : (await list(params)).data.artifacts;
+      return artifacts.filter((a) => keep(a.name)).map((a) => ({ id: a.id, name: a.name, bytes: a.size_in_bytes, expired: a.expired }));
+    };
+    return host;
+  };
+}
+
+type DownloadArgs = Parameters<GitHubCodeHost["downloadCiArtifact"]>;
+
+/** A GitHubCodeHost whose download is `instead`; `real` runs its own. */
+function downloading(instead: (real: GitHubCodeHost["downloadCiArtifact"], ...args: DownloadArgs) => Promise<readonly Uint8Array[]>): MakeHost {
+  return (client, plain) => {
+    const host = githubHost(client, plain);
+    const real = host.downloadCiArtifact.bind(host);
+    host.downloadCiArtifact = (...args) => instead(real, ...args);
+    return host;
+  };
+}
+
+const GivesAnySize = downloading((real, at, id, { signal }) => real(at, id, { maxBytes: Number.POSITIVE_INFINITY, signal }));
+const ReadsAllFirst = downloading(async (real, at, id, { maxBytes, signal }) => {
+  const pieces = await real(at, id, { maxBytes: Number.POSITIVE_INFINITY, signal });
+  if (pieces.reduce((sum, p) => sum + p.byteLength, 0) > maxBytes) throw new ArtifactDownloadError("too large");
+  return pieces;
+});
+const IgnoresSignal = downloading((real, at, id, { maxBytes }) => real(at, id, { maxBytes, signal: new AbortController().signal }));
+
+/** A stream that hands on what `body` gives, and tells `onError` what broke it. */
+function watched(body: ReadableStream<Uint8Array>, onPiece: (piece: Uint8Array) => void, onError: (error: unknown) => void): ReadableStream<Uint8Array> {
+  const reader = body.getReader();
+  return new ReadableStream<Uint8Array>(
+    {
+      async pull(controller) {
+        try {
+          const next = await reader.read();
+          if (next.done) return controller.close();
+          onPiece(next.value);
+          controller.enqueue(next.value);
+        } catch (error) {
+          onError(error);
+          controller.error(error);
+        }
+      },
+      cancel: (reason) => reader.cancel(reason),
+    },
+    { highWaterMark: 0 },
+  );
+}
+
+const GivesWhatItRead: MakeHost = (client, plain) => {
+  const read: Uint8Array[] = [];
+  const host = githubHost(client, async (input, init) => {
+    const { body } = await plain(input, init);
+    return new Response(body === null ? null : watched(body, (piece) => read.push(piece), () => {}));
+  });
+  const real = host.downloadCiArtifact.bind(host);
+  host.downloadCiArtifact = (at, id, limits) =>
+    real(at, id, limits).catch((error: unknown) => {
+      if (limits.signal.aborted) return read;
+      throw error;
+    });
+  return host;
+};
+
+/** Its download error repeats what the host answered, or the error that broke the download. */
+const RepeatsTheHost: MakeHost = (client, plain) => {
+  let said = "";
+  const note = (error: unknown) => {
+    said = String(error);
+  };
+  const host = githubHost(client, async (input, init) => {
+    const response = await plain(input, init).catch((error: unknown) => {
+      note(error);
+      throw error;
+    });
+    if (response.status !== 200) note(await response.clone().text());
+    return response.body === null ? response : new Response(watched(response.body, () => {}, note), { status: response.status });
+  });
+  const real = host.downloadCiArtifact.bind(host);
+  host.downloadCiArtifact = (...args) =>
+    real(...args).catch((error: Error) => {
+      throw new ArtifactDownloadError(`${error.message}: ${said}`);
+    });
+  return host;
+};
+
+const DOWNLOAD_FAILURES: Record<DownloadFailure, string> = { refused: "refused", "not-started": "fails before the first byte", "broken-off": "breaks off midway" };
+
+const CI_MUTATIONS: readonly Mutation[] = [
+  { broken: "defaultBranchCi gives a pull request's run", make: newestRun((r) => r.workflow_id === 1), fails: "defaultBranchCi" },
+  { broken: "defaultBranchCi gives another workflow's run", make: newestRun((r) => r.event === "push"), fails: "defaultBranchCi" },
+  {
+    broken: "ciRunSource calls a fork's run the repo's own",
+    make: wrapping("ciRunSource", async (call) => {
+      const run = (await call()) as Read<"ciRunSource">;
+      return run === undefined ? undefined : { ...run, fromOwnRepo: true };
+    }),
+    fails: "ciRunSource",
+  },
+  {
+    broken: "ciArtifacts leaves out expired ones",
+    make: wrapping("ciArtifacts", async (call) => ((await call()) as Read<"ciArtifacts">).filter((a) => !a.expired)),
+    fails: "ciArtifacts",
+  },
+  { broken: "ciArtifacts ignores letter case", make: artifactsRead({ pages: "all" }, (name) => name.toLowerCase() === "report"), fails: "ciArtifacts" },
+  { broken: "ciArtifacts gives only the first 100", make: artifactsRead({ name: "report", pages: "first" }, () => true), fails: "ciArtifacts: 101 of one name" },
+  { broken: "downloadCiArtifact gives more than it may", make: GivesAnySize, fails: "downloadCiArtifact: one byte too many" },
+  { broken: "downloadCiArtifact reads all and then refuses", make: ReadsAllFirst, fails: "downloadCiArtifact: stops reading once over the limit" },
+  { broken: "downloadCiArtifact ignores the signal", make: IgnoresSignal, fails: "downloadCiArtifact: aborted before the call" },
+  { broken: "downloadCiArtifact ignores the signal", make: IgnoresSignal, fails: "downloadCiArtifact: aborted after the first piece" },
+  { broken: "downloadCiArtifact gives what it read before the abort", make: GivesWhatItRead, fails: "downloadCiArtifact: aborted after the first piece" },
+  ...Object.values(DOWNLOAD_FAILURES).map((name): Mutation => ({
+    broken: "downloadCiArtifact repeats the host's text",
+    make: RepeatsTheHost,
+    fails: `downloadCiArtifact: ${name}`,
+  })),
+];
+
+type Verdicts = Read<"changeVerdicts">;
+
+const verdicts = (change: (read: Verdicts) => Verdicts): MakeHost => misreading("changeVerdicts", change);
+
+/** Makes the verdicts of one standing count, and judges the head by them too. */
+const alsoCounting = (standing: Verdicts["reviews"][number]["standing"]): MakeHost =>
+  verdicts((read) => {
+    const reviews = read.reviews.map((r) => (r.standing === standing ? { ...r, standing: "counts" as const } : r));
+    return { ...read, reviews, approved: reviews.some((r) => r.standing === "counts" && r.verdict === "approved" && r.commit === read.headSha) };
+  });
+
+/** Judges the head by the counting reviews alone, with `rule`. */
+const approvedBy = (rule: (counting: Verdicts["reviews"], read: Verdicts) => boolean): MakeHost =>
+  verdicts((read) => ({ ...read, approved: rule(read.reviews.filter((r) => r.standing === "counts"), read) }));
+
+const VERDICT_MUTATIONS: readonly Mutation[] = [
+  { broken: "changeVerdicts counts a reviewer without write access", make: alsoCounting("no-write-access"), fails: "changeVerdicts: reviewers and their standing" },
+  { broken: "changeVerdicts counts a reviewer without write access", make: alsoCounting("no-write-access"), fails: "changeVerdicts: approved" },
+  { broken: "changeVerdicts counts the author's own verdict", make: alsoCounting("change-author"), fails: "changeVerdicts: reviewers and their standing" },
+  {
+    broken: "changeVerdicts takes an approval of another commit for one of the head",
+    make: approvedBy((counting, { decision }) => decision !== "review_required" && counting.some((r) => r.verdict === "approved") && !counting.some((r) => r.verdict === "changes_requested")),
+    fails: "changeVerdicts: approved",
+  },
+  {
+    broken: "changeVerdicts leaves the host's decision out of approved",
+    make: approvedBy((counting, { headSha }) => counting.some((r) => r.verdict === "approved" && r.commit === headSha) && !counting.some((r) => r.verdict === "changes_requested")),
+    fails: "changeVerdicts: approved",
+  },
+  {
+    broken: "changeVerdicts says not approved where it is not known",
+    make: verdicts((read) => ({ ...read, approved: read.approved ?? false })),
+    fails: "changeVerdicts: more reviewers with write access than one read takes",
+  },
+  ...["with write access", "in all"].map((which): Mutation => ({
+    broken: "changeVerdicts never says that reviewers are missing",
+    make: verdicts((read) => ({ ...read, truncated: false })),
+    fails: `changeVerdicts: more reviewers ${which} than one read takes`,
+  })),
+  {
+    broken: "changeVerdicts calls every reviewer a person",
+    make: verdicts((read) => ({ ...read, reviews: read.reviews.map((r) => ({ ...r, bot: false })) })),
+    fails: "changeVerdicts: reviewers and their standing",
+  },
+  {
+    broken: "changeVerdicts lists the reviewers in reverse order",
+    make: verdicts((read) => ({ ...read, reviews: [...read.reviews].reverse() })),
+    fails: "changeVerdicts: reviewers and their standing",
+  },
+];
+
+/** The optional methods of `CodeHost`, and the hooks of a world that belong to them. */
+const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact"] as const;
+const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "reruns"] as const;
 
 /** One broken host, and the case it fails. */
 interface Mutation {
@@ -356,8 +855,8 @@ describe("with the network off", () => {
     expect(() => fetch("https://api.github.com/")).toThrow("the code host contract reached the network");
   });
 
-  it("has at least 45 cases, with distinct names", () => {
-    expect(CODEHOST_CASES.length).toBeGreaterThanOrEqual(45);
+  it("has at least 91 cases, with distinct names", () => {
+    expect(CODEHOST_CASES.length).toBeGreaterThanOrEqual(91);
     expect(new Set(CODEHOST_CASES.map((c) => c.name)).size).toBe(CODEHOST_CASES.length);
   });
 
@@ -365,13 +864,29 @@ describe("with the network off", () => {
 
   it("every case resolves on a host without the optional methods, in a world without their hooks", async () => {
     for (const c of CODEHOST_CASES) {
-      const { seedCiRun: _seedCiRun, reruns: _reruns, ...world } = githubWorld((client) => {
-        const host = new GitHubCodeHost(client);
-        for (const method of ["ciJobs", "headRuns", "rerunFailedJobs", "rerunFailedJobsOnce"]) Object.defineProperty(host, method, { value: undefined });
+      const world = githubWorld((client, plain) => {
+        const host = githubHost(client, plain);
+        for (const method of OPTIONAL_METHODS) Object.defineProperty(host, method, { value: undefined });
         return host;
       });
+      for (const hook of OPTIONAL_HOOKS) delete world[hook];
       await expect(c.run(world), c.name).resolves.toBeUndefined();
     }
+  });
+
+  it("the GitHub world has every optional method and hook", () => {
+    /** The optional methods an interface declares, by its source. */
+    const optional = (path: string, name: string) => {
+      const body = new RegExp(`^export interface ${name} \\{\\n(.*?)^\\}`, "ms").exec(readFileSync(join(ROOT, path), "utf8"))?.[1] ?? "";
+      return [...body.matchAll(/^ {2}(\w+)\?(?=[(<])/gm)].map((m) => m[1] ?? "");
+    };
+    const world = githubWorld();
+    const methods = optional("src/codehost/codehost.ts", "CodeHost");
+    expect(methods.sort()).toEqual([...OPTIONAL_METHODS].sort());
+    for (const method of OPTIONAL_METHODS) expect(world.host[method], method).toBeTypeOf("function");
+    const hooks = optional("test/codehost-contract.ts", "CodeHostWorld");
+    expect(hooks.sort()).toEqual([...OPTIONAL_HOOKS, "skipWaits"].sort());
+    for (const hook of [...OPTIONAL_HOOKS, "skipWaits"] as const) expect(world[hook], hook).toBeTypeOf("function");
   });
 
   describe("a broken GitHubCodeHost fails its case", () => {
@@ -400,6 +915,10 @@ describe("with the network off", () => {
       { broken: "never says that checks are missing", make: checksRead((read) => ({ ...read, truncated: false })), fails: "changeChecks: more than it gives" },
       { broken: "lists another commit's runs", make: (c) => new OtherCommitsRuns(c), fails: "headRuns" },
       ...FAILURE_MUTATIONS,
+      ...REVIEW_MUTATIONS,
+      ...LIST_MUTATIONS,
+      ...CI_MUTATIONS,
+      ...VERDICT_MUTATIONS,
     ];
     for (const { broken, make, fails } of mutations) {
       it(`${broken}: "${fails}" fails`, async () => {
