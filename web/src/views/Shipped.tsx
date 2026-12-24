@@ -4,7 +4,8 @@ import { api } from "../api";
 import { ErrorState, FactList, type FactListProps, LinkRow, ListDetail, ListRow, LoadingState, Select, SidePanel, useChosen } from "../components";
 import { dayOf } from "../day";
 import { useNarrow } from "../narrow";
-import { type TrackNames, useTrackNames } from "../track-names";
+import { trackOptions } from "../track-choices";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import "./shipped.css";
 
@@ -133,7 +134,7 @@ export function Shipped() {
             className="shipped-filter"
             label="Track"
             value={track ?? ""}
-            options={[{ value: "", label: "All tracks" }, ...trackOptions(entries, track, names)]}
+            options={[{ value: "", label: "All tracks" }, ...trackOptions([...(track === undefined ? [] : [track]), ...entries.map((e) => e.item.track)], names)]}
             onChange={(value) => {
               setTrack(value === "" ? undefined : value);
               close();
@@ -161,16 +162,6 @@ export function Shipped() {
 }
 
 const mergedText = (count: number) => `${count === 0 ? "Nothing" : count} merged in 7 days`;
-
-/** The tracks with an item in the list, and the chosen one, by short name; tracks that share a name show their ref too. */
-function trackOptions(entries: readonly Entry[], chosen: string | undefined, { nameOf, withRef }: TrackNames): Array<{ value: string; label: string }> {
-  const refs = new Map(chosen === undefined ? [] : [[chosen.toLowerCase(), chosen]]);
-  for (const { item } of entries) if (!refs.has(item.track.toLowerCase())) refs.set(item.track.toLowerCase(), item.track);
-  const all = [...refs.values()];
-  return all
-    .map((ref) => ({ value: ref, label: all.some((other) => other !== ref && same(nameOf(other), nameOf(ref))) ? withRef(ref) : nameOf(ref) }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-}
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const timeOf = (at: string, timeZone: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone });

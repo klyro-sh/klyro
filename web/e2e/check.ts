@@ -51,6 +51,7 @@ import {
   TAILSCALE_FIXTURES,
   TAILSCALE_READ_FIXTURES,
   TAILSCALE_SIGN_IN_FIXTURES,
+  TRACK,
 } from "./fixtures.ts";
 import {
   axeCheck,
@@ -734,12 +735,50 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
 
+/** `page-scroll`, `escapes` and `axe` on the page as it is, scrolled to its end, each problem with the check's name. */
+async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
+  await toEnd(page, width);
+  const checks: Array<[string, Problem[]]> = [
+    ["page-scroll", await page.evaluate(pageScroll)],
+    ["escapes", await page.evaluate(escapes)],
+  ];
+  await page.evaluate(axeCore.source);
+  checks.push(["axe", await page.evaluate(axeCheck)]);
+  return checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+}
+
+/** The Board on a phone with no ticket open: everything to tap is THUMB high, with all tracks and with one picked, whose layout is checked too. */
+async function boardPhoneProblems(page: Page): Promise<Problem[]> {
+  const found: Problem[] = [];
+  const picker = page.locator(".now-picker select");
+  const stages = [".now-picker select", ".now-ticket", '[data-part="fewer"]', '[data-part="count"]', '[data-part="more-counted"]'];
+  // The track with a manager, so that "Open terminal" shows.
+  for (const [track, controls] of [["", [".now-aside .k-button"]], [TRACK, [".now-aside .k-button", ".now-issue-link", ".now-aside .session-terminal-link"]]] as const) {
+    try {
+      await picker.selectOption(track, { timeout: STEP_MS });
+      // "N more" goes once it has shown all, so its height is read first.
+      found.push(...(await lowControls(page, '[data-part="more"]')));
+      await page.locator('[data-part="more"]').first().click({ timeout: STEP_MS });
+      await page.locator('[data-part="count"]', { hasText: "done" }).click({ timeout: STEP_MS });
+    } catch {
+      found.push({ selector: ".now-phone", detail: `${track === "" ? "all tracks" : track}: cannot be picked, or has no "N more" or no count to open` });
+      return found;
+    }
+    await settle(page);
+    for (const selector of [...stages, ...controls]) found.push(...(await lowControls(page, selector)));
+  }
+  found.push(...(await layoutProblems(page, 360)));
+  // Only with all tracks do the three buttons show, which the open ticket must cover.
+  await picker.selectOption("", { timeout: STEP_MS });
+  return found;
+}
+
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. Before it opens, a row's five columns stand side by side at 1280px, and at 360px everything to tap on
- * the board is THUMB high, the options' menu included. At 360px the ticket is a screen of its own, with its link to the
- * Inbox, Change and its own link, all THUMB high, and no row shows. No ticket opens by itself, so the view's own check sees only the board. Not in
- * CHECKS, so known-issues.json cannot allowlist it.
+ * at each width. Before it opens, a row's five columns stand side by side at 1280px, and at 360px the phone's layout is
+ * checked (`boardPhoneProblems`). At 360px the ticket is a screen of its own, with its link to the Inbox, Change and its
+ * own link, all THUMB high, and neither the picker, a stage nor the page's buttons show. No ticket opens by itself, so
+ * the view's own check sees only the board. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function boardOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -748,12 +787,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
         const found: Problem[] = width >= 1280 ? await page.evaluate(boardColumns) : [];
-        if (phone) {
-          for (const selector of [".now-ticket", ".now-track-tools > .session-terminal-link", ".now-track-tools .k-menu-root > .k-button", ".now-more .k-button", "button.now-count", ".now-tools .k-button"]) found.push(...(await lowControls(page, selector)));
-          await page.getByRole("button", { name: /^Options for / }).first().click({ timeout: STEP_MS });
-          found.push(...(await lowControls(page, ".now-track-tools .k-menu-item")));
-          await page.keyboard.press("Escape");
-        }
+        if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
         try {
           await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });
@@ -765,21 +799,15 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         if (phone) {
           const wanted = { "Answer in the Inbox": panel.getByRole("link", { name: "Answer in the Inbox", exact: true }), Change: panel.getByRole("button", { name: "Change", exact: true }), "the ticket's link": panel.getByRole("link", { name: /^Ticket and brief/ }) };
           for (const [name, control] of Object.entries(wanted)) if (!(await control.isVisible())) found.push({ selector: ".k-side-panel", detail: `${name} does not show` });
-          for (const selector of [".now > .view-head h1", ".now-board-headed"]) {
+          const buttons = ["Run runner", "Run clerk", "Add a track"].map((name) => `.now-aside .k-button:text-is("${name}")`);
+          for (const selector of [".now > .view-head h1", ".now-picker", ".now-phone .now-stage", ...buttons]) {
             const covered = page.locator(selector).first();
             if ((await covered.count()) === 0) found.push({ selector, detail: "is not on the page" });
             else if (await covered.isVisible()) found.push({ selector, detail: "still shows over the open ticket" });
           }
           for (const selector of [".k-list-detail-back", ".now-actions .k-button", ".now-status", ".now-status button", ".k-side-panel .k-link-row", ".now-missing"]) found.push(...(await lowControls(page, selector)));
         }
-        await toEnd(page, width);
-        const checks: Array<[string, Problem[]]> = [
-          ["page-scroll", await page.evaluate(pageScroll)],
-          ["escapes", await page.evaluate(escapes)],
-        ];
-        await page.evaluate(axeCore.source);
-        checks.push(["axe", await page.evaluate(axeCheck)]);
-        return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+        return [...found, ...(await layoutProblems(page, width))];
       });
       for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
       console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);

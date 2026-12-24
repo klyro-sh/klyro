@@ -1,7 +1,7 @@
 // The Board's stages (views/now/stages.ts): where each card of a track stands, in what order, and what the counts say.
 import { describe, expect, it } from "vitest";
 import type { NeedItem, NowView, ShippedItem, ShippedView, TicketCard, TicketStatusName, TrackBoard } from "../../src/web/shared";
-import { lastMerged, shownAfter, type StageId, stagesOf, trusted, unknownStages } from "./views/now/stages";
+import { lastMerged, phoneStagesOf, shownAfter, type StageId, stagesOf, trusted, unknownStages } from "./views/now/stages";
 
 const card = (n: number, extra: Partial<TicketCard> = {}): TicketCard => ({ ref: `o/r#${n}`, title: `T${n}`, url: "u", askBeforeMerge: false, blocked: false, urgent: false, ...extra });
 const board = (columns: Partial<TrackBoard["columns"]>, extra: Partial<TrackBoard> = {}): TrackBoard => ({
@@ -111,7 +111,67 @@ describe("lastMerged", () => {
     timeZone: "UTC", total: 4,
   };
   it("is the newest item of the track that was not closed without a merge", () => expect(lastMerged(shipped, "o/r#1")).toBe("1"));
+  it("is the newest over several tracks, and unknown when one of them could not be read", () => {
+    expect(lastMerged(shipped, "o/r#1", "o/r#5")).toBe("2");
+    expect(lastMerged({ ...shipped, unread: ["O/R#1"] }, "o/r#5", "o/r#1")).toBeUndefined();
+  });
   it("is unknown without an answer, without an item, and for a track whose events could not be read", () => {
     expect([lastMerged(undefined, "o/r#1"), lastMerged({} as ShippedView, "o/r#1"), lastMerged(shipped, "o/r#9"), lastMerged({ ...shipped, unread: ["O/R#1"] }, "o/r#1")]).toEqual([undefined, undefined, undefined, undefined]);
+  });
+});
+
+describe("a phone's stages", () => {
+  const blocked = { blocked: true, blockers };
+  const phone = (boards: readonly TrackBoard[], needs: readonly NeedItem[] = []) => phoneStagesOf(boards, needs);
+  const at = (stages: ReturnType<typeof phone>) => stages.flatMap((s) => [...s.cards.map(() => s.id as string), ...s.counted.map(() => `${s.id} count`)]);
+
+  it.each<readonly [string, TicketStatusName, Partial<TicketCard>, string]>([
+    ["new", "new", {}, "next"],
+    ["new, blocked", "new", { blockers }, "next count"],
+    ["ready", "ready", {}, "next"],
+    ["ready, blocked", "ready", blocked, "next count"],
+    ["working", "working", {}, "building"],
+    ["working, blocked", "working", blocked, "building"],
+    ["in review", "review", {}, "review"],
+    ["in review, blocked", "review", blocked, "review"],
+    ["held", "held", {}, "held"],
+    ["held, blocked", "held", blocked, "held"],
+    ["done", "done", {}, "shipped count"],
+    ["done, blocked", "done", blocked, "shipped count"],
+  ])("%s: stands once, and in the first stage alone when it needs the owner", (_name, status, extra, wanted) => {
+    const boards = [board({ [status]: [card(2, extra)] })];
+    expect(at(phone(boards))).toEqual([wanted]);
+    expect(at(phone(boards, [need(2)]))).toEqual(["needs"]);
+  });
+
+  it("stand in the page's order, without those that have no card and no count", () => {
+    const all = board({ new: [card(2)], ready: [card(3)], working: [card(4)], review: [card(5)], held: [card(6)], done: [card(7)] });
+    expect(phone([all], [need(2)]).map((s) => s.name)).toEqual(["Needs you", "Building", "In review", "Up next", "On hold", "Shipped"]);
+    expect(phone([board({ ready: [card(3, blocked)] })]).map((s) => [s.id, s.cards.length, s.count])).toEqual([["next", 0, "1 blocked"]]);
+    expect(phone([board({})])).toEqual([]);
+  });
+
+  it("have the longest waiting first, from any column, and those without a time last", () => {
+    const times = [undefined, "2026-12-10T09:00:00Z", "2026-12-10T11:00:00Z", "2026-12-10T08:00:00Z", undefined, "2026-12-10T10:00:00Z", "2026-12-10T07:00:00Z"];
+    const needs = times.map((since, i) => ({ ...need(i + 2), ...(since === undefined ? {} : { since }) }));
+    const [first, ...rest] = phone([board({ new: [card(2)], ready: [card(3, blocked)], working: [card(4)], review: [card(5)] }), board({ held: [card(6)], done: [card(7), card(8, { urgent: true })] }, { ref: "o/r#5" })], needs);
+    expect(numbers(first!.cards)).toEqual([8, 5, 3, 7, 4, 2, 6]);
+    expect(shownAfter(first!, 0)).toBe(7);
+    // A done one is counted, but is not listed behind its count.
+    expect(rest.map((s) => [s.id, s.count, s.counted.length])).toEqual([["shipped", "2 done", 0]]);
+  });
+
+  it("order the cards over all tracks together", () => {
+    const busy = board({ ready: Array.from({ length: 10 }, (_, i) => card(i + 10)), new: [card(30), card(31, blocked)], working: [card(40), card(41, { askBeforeMerge: true })], done: [card(50), card(51)] });
+    const other = board(
+      { ready: [card(20), card(21, { urgent: true }), card(22, blocked)], new: [card(32, { urgent: true }), card(33, { ...blocked, urgent: true })], working: [card(42, { problem: "p" }), card(43, { urgent: true })], done: [card(52), card(53, { urgent: true }), card(54)] },
+      { ref: "o/r#5" },
+    );
+    const stages = phone([busy, other]);
+    const by = (id: StageId) => stages.find((s) => s.id === id)!;
+    expect(numbers(by("next").cards)).toEqual([21, 32, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 30]);
+    expect([by("next").count, numbers(by("next").counted)]).toEqual(["3 blocked", [33, 22, 31]]);
+    expect(numbers(by("building").cards)).toEqual([43, 42, 41, 40]);
+    expect([by("shipped").count, numbers(by("shipped").counted)]).toEqual(["5 done", [53, 51, 50, 54, 52]]);
   });
 });

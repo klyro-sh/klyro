@@ -47,7 +47,7 @@ export const LONG_TITLE =
   "Make the settings page explain every switch it shows, with the command it runs, the default it falls back to, and what changes for the owner";
 
 const REF = "klyro-sh/klyro#167";
-const TRACK = "klyro-sh/klyro#147";
+export const TRACK = "klyro-sh/klyro#147";
 const LONG_URL = `https://github.com/${LONG_REPO}/issues/4242`;
 
 function card(ref: string, title: string, url: string): TicketCard {
