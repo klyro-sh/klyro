@@ -3,13 +3,13 @@ import { request } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { Signer } from "../src/decisions/passkey.js";
+import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
 import { loadConfig, parseConfig } from "../src/config.js";
 import { IdentityStore } from "../src/identity/store.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
-import { SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
+import { NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { WebSocket } from "ws";
 import { SoftAuthenticator } from "./soft-authenticator.js";
@@ -18,12 +18,18 @@ import { serve } from "./serve-inbox.js";
 
 /** Told of each Tailscale listener `klyro inbox serve` starts here, with the port it picked: a recorded route on port 0 lets it take a free one. */
 const listener = vi.hoisted(() => ({ starting: (_port: Promise<number>): void => {} }));
+/** The built web app `klyro inbox serve` serves here; unset, the server's own default. */
+const pages = vi.hoisted((): { uiDir?: string } => ({}));
+vi.mock("../src/web/server.js", async (original) => {
+  const actual = await original<typeof import("../src/web/server.js")>();
+  return { ...actual, startInboxServer: (deps: Parameters<typeof actual.startInboxServer>[0]) => actual.startInboxServer({ ...pages, ...deps }) };
+});
 vi.mock("../src/web/remote.js", async (original) => {
   const actual = await original<typeof import("../src/web/remote.js")>();
   return {
     ...actual,
     startRemoteServer: (deps: Parameters<typeof actual.startRemoteServer>[0]) => {
-      const server = actual.startRemoteServer(deps);
+      const server = actual.startRemoteServer({ ...pages, ...deps });
       listener.starting(server.then(({ port }) => port));
       return server;
     },
@@ -34,6 +40,9 @@ const HOST = "mac.tail1234.ts.net";
 /** What `tailscale whois --json` answers for the owner's own device. */
 const WHOIS = JSON.stringify({ Node: { Tags: [] }, UserProfile: { LoginName: "owner@example.com" } });
 const SIGN_IN_ON = JSON.stringify({ timeZone: "UTC", identity: { signIn: true } });
+const SIGN_IN_OFF = JSON.stringify({ timeZone: "UTC", identity: { signIn: false } });
+/** A config that does not name sign-in, which leaves it at its default. */
+const NO_IDENTITY = JSON.stringify({ timeZone: "UTC" });
 
 /** The server with sign-in on; `passkey` registers one as if it was there before, with no device record. */
 async function gated(options: Parameters<typeof serve>[0] & { passkey?: boolean } = {}) {
@@ -130,7 +139,7 @@ describe("sign-in on the localhost page: the gate", () => {
   });
 
   it("asks for nothing while sign-in is off, and has no sign-in to offer", async () => {
-    const s = await gated({ config: JSON.stringify({ timeZone: "UTC" }) });
+    const s = await gated({ config: SIGN_IN_OFF });
     expect(await s.now()).toBe(200);
     expect((await s.api("/api/v1/signin/options", {})).status).toBe(409);
     expect((await s.api("/api/v1/signin", { assertion: {} })).status).toBe(409);
@@ -270,7 +279,7 @@ describe("sign-in on the localhost page: registering the passkey", () => {
   });
 
   it("refuses options issued before sign-in was turned on, and saves nothing", async () => {
-    const s = await gated({ passkey: false, config: JSON.stringify({ timeZone: "UTC" }) });
+    const s = await gated({ passkey: false, config: SIGN_IN_OFF });
     const options = await s.api("/api/v1/passkey/options", {});
     expect(options.status).toBe(200);
     await s.setConfig({ identity: { signIn: true } });
@@ -280,7 +289,7 @@ describe("sign-in on the localhost page: registering the passkey", () => {
   });
 
   it("refuses a response with nothing in it, with sign-in on and off", async () => {
-    for (const config of [SIGN_IN_ON, JSON.stringify({ timeZone: "UTC" })]) {
+    for (const config of [SIGN_IN_ON, SIGN_IN_OFF]) {
       const s = await gated({ passkey: false, config });
       expect((await s.api("/api/v1/passkey/register", { response: {} })).status, config).toBe(403);
       expect([await s.passkeyFile(), await s.stored("devices"), await s.stored("sessions")]).toEqual([undefined, 0, 0]);
@@ -288,7 +297,7 @@ describe("sign-in on the localhost page: registering the passkey", () => {
   });
 
   it("refuses a registration with an empty response, with sign-in on and off", async () => {
-    for (const config of [SIGN_IN_ON, JSON.stringify({ timeZone: "UTC" })]) {
+    for (const config of [SIGN_IN_ON, SIGN_IN_OFF]) {
       const s = await gated({ passkey: false, config });
       expect((await s.api("/api/v1/passkey/register", { response: { response: {} } })).status, config).toBe(403);
       expect([await s.passkeyFile(), await s.stored("devices"), await s.stored("sessions")]).toEqual([undefined, 0, 0]);
@@ -336,9 +345,53 @@ describe("sign-in on the localhost page: registering the passkey", () => {
   });
 });
 
+describe("sign-in on the localhost page: on by default", () => {
+  const defaults = [["a config without identity", NO_IDENTITY], ["no config file", null]] as const;
+
+  it.each(defaults)("refuses the API and the event stream without a token, with %s", async (_name, config) => {
+    const s = await gated({ config, feed: true });
+    expect(await s.now()).toBe(401);
+    const events = await fetch(`${s.origin}/api/v1/events`, { headers: { "X-Klyro": "1" } });
+    expect(events.status).toBe(401);
+    await events.body?.cancel();
+  });
+
+  it.each(defaults)("signs in a passkey registered before only with a code, and records no device until then, with %s", async (_name, config) => {
+    const s = await gated({ config });
+    // The passkey is there before this start, as it is when an update restarts the inbox.
+    await s.restart();
+    expect((await s.api("/api/v1/identity")).body).toMatchObject({ signIn: true, passkey: true, signedIn: false });
+    expect(await s.stored("devices")).toBe(0);
+    expect(await s.signIn()).toMatchObject({ status: 403, body: { error: NEEDS_CODE } });
+    expect(await s.stored("devices")).toBe(0);
+    expect(await s.now(s.bearer(await s.token()))).toBe(200);
+    expect(await s.stored("devices")).toBe(1);
+  });
+
+  it.each(defaults)("registers a first passkey only with a code, and signs it in, with %s", async (_name, config) => {
+    const s = await gated({ config, passkey: false });
+    expect(await s.api("/api/v1/passkey/options", {})).toMatchObject({ status: 403, body: { error: NEEDS_CODE } });
+    const options = await s.api("/api/v1/passkey/options", { code: await s.code() });
+    const registered = await s.api("/api/v1/passkey/register", { response: s.key.register(options.body as { challenge: string }) });
+    expect(registered.status).toBe(200);
+    expect(await s.now(s.bearer(registered.body.token as string))).toBe(200);
+  });
+
+  it("stays off while the config says false, and comes on within 5 seconds once that is gone", async () => {
+    const changes: Array<(s: Awaited<ReturnType<typeof gated>>) => Promise<void>> = [(s) => rm(s.configFile), (s) => s.setConfig({})];
+    for (const change of changes) {
+      const s = await gated({ config: SIGN_IN_OFF });
+      expect(await s.now()).toBe(200);
+      await change(s);
+      s.clock.advance(5_000);
+      expect(await s.now()).toBe(401);
+    }
+  });
+});
+
 describe("sign-in on the localhost page: reading identity.signIn", () => {
   it("follows the config within 5 seconds, and at once when the clock went back", async () => {
-    const s = await gated({ config: JSON.stringify({ timeZone: "UTC" }) });
+    const s = await gated({ config: SIGN_IN_OFF });
     expect(await s.now()).toBe(200);
     await s.setConfig({ identity: { signIn: true } });
     s.clock.advance(4_999);
@@ -393,7 +446,7 @@ describe("sign-in on the localhost page: reading identity.signIn", () => {
     expect(await (await gated({ config: "{" })).now()).toBe(401);
     const rejects: SignInConfig = { signInOn: async () => Promise.reject(new Error("no")) };
     expect(await (await gated({ signInConfig: rejects })).now()).toBe(401);
-    expect(await (await gated({ config: null })).now()).toBe(200);
+    expect(await (await gated({ config: null })).now()).toBe(401);
   });
 
   it("does not turn off when a config that never read is deleted", async () => {
@@ -450,20 +503,25 @@ describe("klyro inbox serve with identity.signIn on", () => {
     await program.parseAsync(["node", "klyro", "inbox", "serve", "--port", "0"]);
     expect(ran).toBe(true);
   }
+  /** How a terminal whose first message has no token ends: its close code and what it was sent. */
+  const terminalWithoutToken = async (port: number, headers: Record<string, string>) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/sessions/klyro-worker-x/terminal`, { headers });
+    const messages: string[] = [];
+    ws.on("message", (data) => messages.push(Buffer.from(data as Buffer).toString()));
+    ws.on("open", () => ws.send(JSON.stringify({ cols: 80, rows: 24 })));
+    const closed = await new Promise<number>((resolve, reject) => {
+      ws.on("close", resolve);
+      ws.on("error", reject);
+    });
+    return [closed, messages.map((m) => JSON.parse(m) as unknown)];
+  };
+  const REFUSED = [1008, [{ error: "not signed in, or no such session" }]];
   const nowStatus = async (port: number) => (await fetch(`http://localhost:${port}/api/v1/now`, { headers: { "X-Klyro": "1" } })).status;
 
   it("refuses the API and a session's terminal without a token", async () => {
     await serving(async ({ port }) => {
       expect(await nowStatus(port)).toBe(401);
-      const ws = new WebSocket(`ws://127.0.0.1:${port}/api/v1/sessions/klyro-worker-x/terminal`, { headers: { Host: `localhost:${port}`, Origin: `http://localhost:${port}` } });
-      const messages: string[] = [];
-      ws.on("message", (data) => messages.push(Buffer.from(data as Buffer).toString()));
-      ws.on("open", () => ws.send(JSON.stringify({ cols: 80, rows: 24 })));
-      const closed = await new Promise<number>((resolve, reject) => {
-        ws.on("close", resolve);
-        ws.on("error", reject);
-      });
-      expect([closed, messages.map((m) => JSON.parse(m) as unknown)]).toEqual([1008, [{ error: "not signed in, or no such session" }]]);
+      expect(await terminalWithoutToken(port, { Host: `localhost:${port}`, Origin: `http://localhost:${port}` })).toEqual(REFUSED);
     });
   });
 
@@ -487,6 +545,62 @@ describe("klyro inbox serve with identity.signIn on", () => {
       expect(answer.result.structuredContent).toEqual({ tracks: [] });
       await vi.waitFor(async () => expect((await clients.list())[0]?.lastSeenAt).toBeDefined());
     });
+  });
+
+  it("asks for a sign-in on both listeners with a config that does not name it, the full portal on, and still serves both pages' files", async () => {
+    const device = { Host: `${HOST}:8443`, "X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "owner@example.com", Origin: `https://${HOST}:8443` };
+    const get = (port: number, path: string, headers: Record<string, string>) =>
+      new Promise<{ status: number; body: string }>((resolve, reject) => {
+        const req = request({ host: "127.0.0.1", port, path, headers }, (res) => {
+          let body = "";
+          res.on("data", (c) => (body += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body }));
+        });
+        req.on("error", reject);
+        req.end();
+      });
+    try {
+      await serving(
+        async ({ port, remote }) => {
+          const local = { Host: `localhost:${port}`, Origin: `http://localhost:${port}` };
+          for (const [at, headers] of [[port, local], [await remote, device]] as const) {
+            // /admin/config is served to a device only with the full portal on.
+            for (const path of ["/api/v1/now", "/api/v1/admin/config"]) {
+              expect(await get(at, path, { ...headers, "X-Klyro": "1" }), `${headers.Host} ${path}`).toEqual({ status: 401, body: expect.stringContaining("sign in first") });
+            }
+            expect(await terminalWithoutToken(at, headers), headers.Host).toEqual(REFUSED);
+            expect(await get(at, "/board", headers), headers.Host).toEqual({ status: 200, body: "<!doctype html>app" });
+            expect(await get(at, "/assets/app-1a2b.js", headers), headers.Host).toEqual({ status: 200, body: "console.log(1)" });
+          }
+        },
+        async (paths) => {
+          pages.uiDir = join(paths.stateDir, "ui");
+          await mkdir(join(pages.uiDir, "assets"), { recursive: true });
+          await writeFile(join(pages.uiDir, "index.html"), "<!doctype html>app");
+          await writeFile(join(pages.uiDir, "assets", "app-1a2b.js"), "console.log(1)");
+          await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", remote: { enabled: true, login: "owner@example.com", full: true } }));
+          await writeFile(join(paths.stateDir, "remote-serve.json"), JSON.stringify({ host: HOST, port: 8443, backend: "http://127.0.0.1:0", adopted: false, addedAt: "2026-12-10T10:00:00.000Z" }));
+        },
+      );
+    } finally {
+      delete pages.uiDir;
+    }
+  });
+
+  it("records no device at its start for a passkey registered before", async () => {
+    await serving(
+      async ({ port, paths }) => {
+        const view = await fetch(`http://localhost:${port}/api/v1/identity`, { headers: { "X-Klyro": "1" } });
+        expect(await view.json()).toMatchObject({ signIn: true, passkey: true, signedIn: false });
+        await expect(readFile(join(paths.stateDir, "identity", "devices.json"), "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+      },
+      async (paths) => {
+        await writeFile(paths.configFile, NO_IDENTITY);
+        const origin = "http://localhost:6767";
+        const signer = new Signer({ passkeys: new PasskeyStore(join(paths.stateDir, "passkey.json")), clock: new FakeClock(), origin });
+        await signer.register(new SoftAuthenticator(origin).register(await signer.registrationOptions()) as never);
+      },
+    );
   });
 
   it("stays on when config.json is deleted before the first request", async () => {

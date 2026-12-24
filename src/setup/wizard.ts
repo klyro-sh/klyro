@@ -31,6 +31,8 @@ export interface Captured {
 export interface WizardState {
   settings(): Promise<{ readonly timeZone: string; readonly maxWorkingSessions: number; readonly inboxPort: number; readonly remoteEnabled: boolean }>;
   passkeyRegistered(): Promise<boolean>;
+  /** Whether the page asks for a sign-in (`identity.signIn`); true when the config cannot be read, as the server decides. */
+  signInOn(): Promise<boolean>;
   /** Whether every scheduled job is installed. */
   jobsInstalled(): Promise<boolean>;
   /** The tracks this machine runs, as owner/repo#n. */
@@ -343,13 +345,21 @@ async function doctorStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
 
 async function passkeyStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   const { io } = deps;
+  const signIn = await deps.state.signInOn();
   if (await deps.state.passkeyRegistered()) {
     io.say("A passkey is registered.");
+    if (signIn) io.say("Its first sign-in on the page may need a one-time code: run `klyro identity code` in a terminal when the page asks for one.");
     return { outcome: "done", detail: "registered" };
   }
   const url = (await deps.klyro(["inbox", "url"])).stdout.trim();
   io.say(`Risky answers (a merge, say) are signed with your passkey. Register one on the inbox page: ${url}`);
   if (!(await deps.state.jobsInstalled())) io.say("The page is served by the inbox job; install the jobs first, or run `klyro inbox serve` in another terminal.");
+  if (signIn) {
+    io.say("The page asks for a one-time code before it registers your first passkey.");
+    // The code goes straight to the owner's terminal; the wizard never sees it.
+    const printed = (await io.confirm("Print one now with `klyro identity code`?", true)) && (await deps.klyroInteractive(["identity", "code"])) === 0;
+    if (!printed) io.say("Run `klyro identity code` in another terminal when the page asks for the code.");
+  }
   const opener = deps.platform === "darwin" ? "open" : "xdg-open";
   if (url !== "" && (await io.confirm("Open the page in your browser?", true))) await deps.run(opener, [url]);
   for (;;) {

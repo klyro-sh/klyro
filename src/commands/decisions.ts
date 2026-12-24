@@ -222,8 +222,6 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const codes = identityCodes(deps);
       // One for both listeners, so a client's counts outlive a restart of the Tailscale one.
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
-      // Read before the server answers: a config.json deleted after this start cannot turn sign-in off.
-      await signIn.signInOn();
       const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so

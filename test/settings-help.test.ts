@@ -256,6 +256,14 @@ describe("settings help catalogue", () => {
     expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "test/helpers.ts" }))).toEqual(["timeZone: source test/helpers.ts is not a file under src/"]);
   });
 
+  it("gives identity.signIn as on by default, and asks before a change either way", () => {
+    const help = entry("identity.signIn");
+    expect(help.default).toMatch(/^true\b/);
+    expect(help.confirm).toBeDefined();
+    expect(help.confirm).not.toHaveProperty("value");
+    for (const part of ["any local program", "over Tailscale", "without a sign-in", "klyro identity code"]) expect(help.confirm?.text).toContain(part);
+  });
+
   it("says what gates.acceptResults gives up before it is changed", () => {
     expect(SETTINGS_HELP["gates.acceptResults"]).toMatchObject({ risk: "high", takesEffect: "now", related: ["gates.autoMerge", "gates.requireSignature"] });
     expect(SETTINGS_HELP["gates.acceptResults"]?.confirm).toEqual({

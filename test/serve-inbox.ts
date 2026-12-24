@@ -59,7 +59,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
   }
   const clock = new FakeClock();
   const configFile = join(dir, "config.json");
-  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC" }));
+  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
   const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(configFile));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   for (const [name, value] of Object.entries(options.switches ?? {})) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
