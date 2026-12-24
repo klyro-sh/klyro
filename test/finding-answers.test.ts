@@ -113,6 +113,13 @@ describe("lostAskAgain", () => {
     expect(lostAskAgain([fix, older, newer], FINDING, fix)).toBe(newer);
   });
 
+  it("names none when the owner withdrew the newest one", () => {
+    const lost = asked({ tag: TAGS[1], posted: 2, withdrawn: "clerk", facts: [reason] });
+    const takenBack = asked({ tag: TAGS[2], posted: 3, withdrawn: "owner", facts: [reason] });
+    expect(lostAskAgain([fix, lost, takenBack], FINDING, fix)).toBeUndefined();
+    expect(lostAskAgain([takenBack, lost, fix], FINDING, fix)).toBeUndefined();
+  });
+
   it.each<[string, Asked]>([
     ["the owner withdrew", { withdrawn: "owner", facts: [reason] }],
     ["is still open", { facts: [reason] }],

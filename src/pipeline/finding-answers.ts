@@ -108,10 +108,14 @@ export function askedAgainLead(decisionId: string): string {
 /**
  * The newest question that was asked again about `answer` with
  * `klyro decision ask-again`, and that the clerk withdrew unanswered because
- * the PR got a new head. One the owner withdrew, or one the clerk asked
- * itself because the severity rose, is not one.
+ * the PR got a new head. Only the newest one asked again counts: when the
+ * owner withdrew it, an older one is not named either. One the clerk asked
+ * itself because the severity rose is not one.
  */
 export function lostAskAgain(decisions: readonly Decision[], finding: FindingKey, answer: Decision): Decision | undefined {
   const lead = askedAgainLead(answer.posted.id);
-  return questionsAbout(decisions, finding).findLast((d) => d.withdrawn?.by === "clerk" && d.answer === undefined && d.posted.evidence[1]?.fact.startsWith(lead) === true);
+  const last = questionsAbout(decisions, finding)
+    .filter((d) => d.posted.evidence[1]?.fact.startsWith(lead) === true)
+    .reduce<Decision | undefined>((newest, d) => (newest === undefined || d.postedAt >= newest.postedAt ? d : newest), undefined);
+  return last?.withdrawn?.by === "clerk" && last.answer === undefined ? last : undefined;
 }

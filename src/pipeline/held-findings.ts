@@ -297,9 +297,9 @@ function stateFacts(state: ReviewerState, stored: StateFinding): Pick<HeldFindin
   return { reviewer: state.reviewer, stateBy: state.by, ...(stored.rationale !== undefined ? { rationale: stored.rationale } : {}) };
 }
 
-/** The newest of `states` with a mention that stores `id`, with that stored finding. */
-function stateOf(states: readonly ReviewerState[], id: string): { state: ReviewerState & { mention: string }; stored: StateFinding } | undefined {
-  const state = newest(states.filter((s) => s.mention !== undefined && s.findings.some((f) => f.id === id)));
+/** The newest of `states` with a mention, `mention` when given, that stores `id`, with that stored finding. */
+function stateOf(states: readonly ReviewerState[], id: string, mention?: string): { state: ReviewerState & { mention: string }; stored: StateFinding } | undefined {
+  const state = newest(states.filter((s) => s.mention !== undefined && (mention === undefined || s.mention === mention) && s.findings.some((f) => f.id === id)));
   const stored = state?.findings.find((f) => f.id === id);
   if (state?.mention === undefined || stored === undefined) return undefined;
   return { state: { ...state, mention: state.mention }, stored };
@@ -321,32 +321,39 @@ export interface FindingStateFacts {
 /**
  * The finding as the newest reviewer state with a mention stores it, among
  * states whose Bot has a changes-requested review on the PR (on any head: an
- * accept answered on an older head still acts), or undefined. Pure.
+ * accept answered on an older head still acts), or undefined. With `mention`,
+ * only that reviewer's. Pure.
  */
-export function findingStateFor(read: FindingThreadsRead, findingId: string): FindingStateFacts | undefined {
+export function findingStateFor(read: FindingThreadsRead, findingId: string, mention?: string): FindingStateFacts | undefined {
   const reviewers = reviewerStates(read).filter((s) => requestedChanges(read, s.by));
-  const picked = stateOf(reviewers, findingId);
+  const picked = stateOf(reviewers, findingId, mention);
   if (picked === undefined) return undefined;
   const { state, stored } = picked;
   return { mention: state.mention, severity: stored.severity, ...(stored.path !== undefined ? { path: stored.path } : {}), newestOutcome: stored.status };
 }
 
-/** The finding's thread, or else its newest reviewer state: what the act steps read. Pure. */
-export function findingLookup(read: FindingThreadsRead, findingId: string): FindingThreadFacts | FindingStateFacts | undefined {
-  return findingThreadFor(read, findingId) ?? findingStateFor(read, findingId);
+/**
+ * The finding's thread, or else its newest reviewer state: what the act steps
+ * read. Two reviewers can use one id, so the one of `mention` comes first;
+ * another's counts only when that reviewer has none, as when the thread names
+ * another reviewer since. Pure.
+ */
+export function findingLookup(read: FindingThreadsRead, findingId: string, mention?: string): FindingThreadFacts | FindingStateFacts | undefined {
+  const own = findingThreadFor(read, findingId, mention) ?? findingStateFor(read, findingId, mention);
+  return own ?? (mention !== undefined ? findingLookup(read, findingId) : undefined);
 }
 
 /**
  * The thread of one finding, by rules 1 and 2 only: the accept step reads it
  * when the finding may no longer be held. A `fixed` outcome no longer counts
  * once the newest state by the root's login, in a newer comment, stores the
- * finding upheld: the newest outcome is then `upheld`. Pure; undefined when no
- * thread has it.
+ * finding upheld: the newest outcome is then `upheld`. With `mention`, only
+ * that reviewer's thread. Pure; undefined when no thread has it.
  */
-export function findingThreadFor(read: FindingThreadsRead, findingId: string): FindingThreadFacts | undefined {
+export function findingThreadFor(read: FindingThreadsRead, findingId: string, mention?: string): FindingThreadFacts | undefined {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
-    if (root === undefined || root.id !== findingId) continue;
+    if (root === undefined || root.id !== findingId || (mention !== undefined && root.mention !== mention)) continue;
     const outcome = newest(outcomesOf(root, thread.comments));
     const upheld = outcome?.kind === "fixed" ? rootUpheldState(reviewerStates(read), root) : undefined;
     const cameBack = upheld !== undefined && !settledDespite(outcome, upheld.state);
@@ -606,17 +613,17 @@ export class HeldFindings {
       const finding = findingOf(decision);
       if (finding === undefined) continue;
       const newest = newestAnswer(questions, finding) ?? decision;
-      if (newest.posted.id !== decision.posted.id) await this.settleOlder(pull, decision, finding.findingId, newest);
+      if (newest.posted.id !== decision.posted.id) await this.settleOlder(pull, decision, finding, newest);
       else if (decision.acted !== undefined) await this.finish(ticket, pull, decision, finding, decision.acted, workerName);
       else await this.actOnNewest(ticket, pull, decision, finding, decision.answer.chosen, workerName);
     }
   }
 
   /** An answer a newer one replaced: nothing is posted or sent for it. One not acted on is withdrawn once the newer one is signed. */
-  private async settleOlder(pull: LinkedPull, decision: Decision, findingId: string, newest: Decision): Promise<void> {
+  private async settleOlder(pull: LinkedPull, decision: Decision, finding: FindingKey, newest: Decision): Promise<void> {
     const id = decision.posted.id;
     if (decision.acted !== undefined) {
-      if (decision.acted.chosen === "accept") await this.recordPosted(pull, id, findingId);
+      if (decision.acted.chosen === "accept") await this.recordPosted(pull, id, finding);
       return;
     }
     if (!(await this.signed(newest))) {
@@ -657,7 +664,7 @@ export class HeldFindings {
       await inbox.store.acted(id, "accept");
       await this.accept(ticket, pull, decision, finding, this.run.now());
     } else if (chosen === "fix") {
-      await this.firstFix(ticket, pull, id, finding.findingId, workerName);
+      await this.firstFix(ticket, pull, id, finding, workerName);
     } else {
       this.run.note(`${id}: the answer "${safeText(chosen)}" is not one Klyro acts on`);
     }
@@ -670,15 +677,15 @@ export class HeldFindings {
     const { findingId } = finding;
     const acceptKey = `finding-accept:${id}`;
     if (state.sent[acceptKey] !== undefined && state.sent[`finding-record:${id}`] !== undefined) return;
-    if (this.run.now() - actedAt > SENT_RETENTION_MS) return this.acceptRetentionOver(ticket, pull, id, findingId, actedAt);
-    if (state.sent[acceptKey] !== undefined) return this.recordPosted(pull, id, findingId);
+    if (this.run.now() - actedAt > SENT_RETENTION_MS) return this.acceptRetentionOver(ticket, pull, id, finding, actedAt);
+    if (state.sent[acceptKey] !== undefined) return this.recordPosted(pull, id, finding);
     if (this.dry) return;
     if (!(await this.signed(decision))) {
       this.run.note(`${id}: the signature of the "accept" no longer verifies; nothing posted`);
       return;
     }
     const pr = formatChangeRef(pull.ref);
-    const read = await this.lookup(pull, findingId, `the accept for ${id}`);
+    const read = await this.lookup(pull, finding, `the accept for ${id}`);
     const comment = this.deps.pulls.comment;
     if (read === undefined || comment === undefined) return;
     const { thread } = read;
@@ -707,11 +714,11 @@ export class HeldFindings {
   }
 
   /** The finding as the PR's review threads and states have it now; undefined, with a note, when they cannot be read. */
-  private async lookup(pull: LinkedPull, findingId: string, what: string): Promise<{ thread: ReturnType<typeof findingLookup> } | undefined> {
+  private async lookup(pull: LinkedPull, finding: FindingKey, what: string): Promise<{ thread: ReturnType<typeof findingLookup> } | undefined> {
     const findingThreads = this.deps.pulls.findingThreads;
     if (findingThreads === undefined) return undefined;
     try {
-      return { thread: findingLookup(await findingThreads(pull.ref), findingId) };
+      return { thread: findingLookup(await findingThreads(pull.ref), finding.findingId, finding.mention) };
     } catch (error) {
       this.run.note(`${formatChangeRef(pull.ref)}: review threads could not be read (${errorReason(error)}); ${what} is tried next run`);
       return undefined;
@@ -719,11 +726,11 @@ export class HeldFindings {
   }
 
   /** Records in the PR body an accept already posted, also one a newer answer replaced since. Posts nothing. */
-  private async recordPosted(pull: LinkedPull, id: string, findingId: string): Promise<void> {
+  private async recordPosted(pull: LinkedPull, id: string, finding: FindingKey): Promise<void> {
     const { sent } = this.run.state;
     if (this.dry || sent[`finding-accept:${id}`] === undefined || sent[`finding-record:${id}`] !== undefined) return;
-    const read = await this.lookup(pull, findingId, `the accept for ${id}`);
-    if (read !== undefined) await this.record(pull, id, findingId, read.thread);
+    const read = await this.lookup(pull, finding, `the accept for ${id}`);
+    if (read !== undefined) await this.record(pull, id, finding.findingId, read.thread);
   }
 
   /** Writes the accept's line in the PR body, once. */
@@ -752,7 +759,7 @@ export class HeldFindings {
    * decides from the PR body and the thread alone, and raises the accept to
    * the owner when either shows it unfinished.
    */
-  private async acceptRetentionOver(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number): Promise<void> {
+  private async acceptRetentionOver(ticket: string, pull: LinkedPull, id: string, finding: FindingKey, actedAt: number): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const { findingThreads, body } = this.deps.pulls;
     if (findingThreads === undefined) return;
@@ -760,7 +767,7 @@ export class HeldFindings {
     let thread;
     try {
       current = await body(pull.ref);
-      thread = findingLookup(await findingThreads(pull.ref), findingId);
+      thread = findingLookup(await findingThreads(pull.ref), finding.findingId, finding.mention);
     } catch (error) {
       this.run.note(`${pr}: could not check the accept for ${id} (${errorReason(error)}); checked next run`);
       return;
@@ -776,16 +783,17 @@ export class HeldFindings {
       state: FINDING_ACTION_FAILED,
       since: actedAt,
       at: now,
-      text: findingStuckText(pr, id, findingId),
+      text: findingStuckText(pr, id, finding.findingId),
     };
   }
 
   /** A signed "fix" not yet acted on: mark it and message the worker, unless the finding is already settled. */
-  private async firstFix(ticket: string, pull: LinkedPull, id: string, findingId: string, workerName: string | undefined): Promise<void> {
+  private async firstFix(ticket: string, pull: LinkedPull, id: string, finding: FindingKey, workerName: string | undefined): Promise<void> {
+    const { findingId } = finding;
     const inbox = this.deps.inbox;
     if (inbox === undefined) return;
     const pr = formatChangeRef(pull.ref);
-    const read = await this.lookup(pull, findingId, `the fix for ${id}`);
+    const read = await this.lookup(pull, finding, `the fix for ${id}`);
     if (read === undefined) return;
     const { thread } = read;
     const fixKey = `finding-fix:${id}`;

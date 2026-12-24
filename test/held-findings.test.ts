@@ -1423,6 +1423,21 @@ describe("a finding the owner answered with fix", () => {
       [Q2, "@other-bee", "open"],
     ]);
     expect((await w.stands()).map((e) => e.detail.includes(Q1))).toEqual([true]);
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(`${Q1}-2`).replace("@klyro-worker-bee", "@other-bee")]);
+  });
+
+  it.each(["accept", "fix"])("acts on a signed %s about the second reviewer's finding when the first one's, with the same id, is settled", async (chosen) => {
+    const w = await world();
+    const body = rootBody().replace("@klyro-worker-bee", "@other-bee");
+    w.push(HEAD);
+    const settled = thread([root(), contest(1), outcome("accepted", 2)]);
+    w.t.read = { ...w.t.read, threads: [settled, thread([root({ body }), contest(1), outcome("upheld", 2)], { id: "PRRT_kwDO2" })] };
+    await w.next();
+    expect(signedMention((await w.store.get(Q1)).posted)).toBe("@other-bee");
+    await w.answer(Q1, chosen);
+    await w.next();
+    expect(w.t.comments).toEqual(chosen === "accept" ? [ACCEPT_COMMAND(Q1).replace("@klyro-worker-bee", "@other-bee")] : []);
+    expect(w.t.sent.map((s) => s.text)).toEqual(chosen === "fix" ? [expect.stringContaining(`the owner wants AI review finding ${ID}`)] : []);
   });
 
   it.each([["high", true], ["unknown", true], ["medium", false], ["low", false]])("answered at medium and now %s: asked again is %s", async (severity, asks) => {
