@@ -33,6 +33,27 @@ it("refuses every session member but the policy with one clear sentence", async 
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });
 
+/** Whether the capability gate would let a session start that no permission profile holds. */
+function startsUnheld(runtime: Pick<ReturnType<typeof codex>, "capabilities" | "launchArgs">): boolean {
+  if (!runtime.capabilities.has("pre-tool-hook")) return false;
+  const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: null };
+  try {
+    return !runtime.launchArgs(launch).includes("--profile");
+  } catch {
+    return true;
+  }
+}
+
+it("does not declare pre-tool-hook before a launch passes the profile that holds the file rules", () => {
+  const runtime = codex();
+  expect(startsUnheld(runtime)).toBe(false);
+  // What the check is for: `file-deny-rules` is declared, so `pre-tool-hook` alone would open the gate.
+  const opened = { capabilities: new Set([...runtime.capabilities, "pre-tool-hook" as const]), launchArgs: runtime.launchArgs };
+  expect(startsUnheld(opened)).toBe(true);
+  expect(startsUnheld({ ...opened, launchArgs: () => ["codex"] })).toBe(true);
+  expect(startsUnheld({ ...opened, launchArgs: () => ["codex", "--profile", "klyro-0"] })).toBe(false);
+});
+
 it("gives the blind pick nothing that reads files, runs commands, reaches the network or starts agents", async () => {
   let seen: { args: readonly string[]; env: unknown; files: string[]; cwd: string } | undefined;
   await codex().ask(async (_, args, options) => {
