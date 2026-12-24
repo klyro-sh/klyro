@@ -396,7 +396,18 @@ export const updates = {
 export const health = {
   at: AT,
   checks: [
-    { name: "Scheduled jobs", status: "ok", detail: "installed" },
+    { name: "git", status: "ok", detail: "git version 2.54.0" },
+    { name: "tmux", status: "ok", detail: "tmux 3.8a" },
+    { name: "jobs", status: "ok", detail: "runner, clerk, inbox, daily scheduled" },
+    { name: "disk", status: "ok", detail: `28 worktrees left; kept: ${LONG_BRANCH}`, fixes: [{ kind: "action", action: "janitor-dry-run", label: "Preview a clean-up", command: "klyro janitor run --dry-run" }] },
+    {
+      name: "branch protection",
+      status: "warn",
+      detail: `${LONG_REPO}: admins can bypass it`,
+      fixes: [
+        { kind: "setting", key: "github.acceptedBypass", value: JSON.stringify([LONG_REPO]), add: true, label: "Keep the bypass", command: `klyro config set github.acceptedBypass '["${LONG_REPO}"]'`, why: "Nothing changes on GitHub." },
+      ],
+    },
     {
       name: LONG_TITLE,
       status: "fail",
