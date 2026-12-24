@@ -29,6 +29,7 @@ import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
 const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
 /** AT and EARLIER as the friction log writes a time: UTC, with no zone. */
 const LOG_AT = "2026-12-14 09:30:00";
@@ -271,7 +272,6 @@ const inboxDecisions = {
 
 const shippedTrack = { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" } as const;
 const shippedTicket = { kind: "ticket", label: REF, href: "https://github.com/klyro-sh/klyro/issues/167" } as const;
-/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
 
 export const shipped = {
   days: [
