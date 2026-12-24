@@ -282,6 +282,13 @@ describe("the files of earlier launches", () => {
     expect(await configs()).toEqual(all);
   });
 
+  it("give a warning that shows a control character in a path as text", async () => {
+    await record("bro\u001bken", SECRET);
+    const { warnings } = await prepare();
+    expect(warnings).toHaveLength(1);
+    expect(warnings[0]).toContain(join("sessions", "bro\\u001bken", "launch.json"));
+  });
+
   it("give a warning when one cannot be removed, and the start goes on", async () => {
     files.stuck = join(codexHome, `${OLD}.config.toml`);
     expect(await prepare()).toEqual({ warnings: [`Klyro could not remove ${files.stuck}, the settings file of an earlier Codex session (EPERM)`] });

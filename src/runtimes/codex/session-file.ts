@@ -6,7 +6,7 @@ import { z } from "zod";
 import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "../../fsutil.js";
 import { codexHomeDir } from "../../paths.js";
 import { Refusal } from "../../refusal.js";
-import { bothNames } from "../../sessions/credential-files.js";
+import { realName } from "../../sessions/credential-files.js";
 import { safeText, shellQuote } from "../../text.js";
 import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
@@ -23,7 +23,7 @@ import { tomlString } from "./toml.js";
  */
 
 /** The variables a session needs. The state folder's real name, which is the same before and after a start makes anything in it. */
-export const codexSessionEnv = (stateDir: string): Readonly<Record<string, string>> => ({ CODEX_HOME: codexHomeDir(bothNames(stateDir).at(-1) ?? stateDir) });
+export const codexSessionEnv = (stateDir: string): Readonly<Record<string, string>> => ({ CODEX_HOME: codexHomeDir(realName(stateDir)) });
 
 /** The runtime's `prepareSession`. Each refusal comes before the session's file is written. */
 export async function prepareCodexSession(command: string, input: SessionPrepareInput): Promise<{ readonly warnings: readonly string[] }> {
@@ -47,7 +47,7 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
     warnings: [
       ...profile.leftOut.map((folder) => `sessions.sandbox.writable: ${folder} is a link or below one, so a session on Codex cannot write there`),
       ...(await removeOldFiles(home, join(place.realStateDir, "sessions"), id)),
-    ],
+    ].map(safeText),
   };
 }
 
