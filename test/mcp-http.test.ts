@@ -119,10 +119,15 @@ async function world(services: Partial<McpServices> = {}) {
     });
     return { req, answer };
   };
-  const raw = (method: string, path: string, headers: Headers = {}, body?: string) => {
+  /** Sends one request; whatever the answer is, no cache keeps it, no other page may read it and it opens no session. */
+  const raw = async (method: string, path: string, headers: Headers = {}, body?: string) => {
     const { req, answer } = start(method, path, headers);
     req.end(body);
-    return answer;
+    const got = await answer;
+    const what = `${method} ${path} ${got.status}`;
+    expect(Object.keys(got.headers).filter((h) => h.startsWith("access-control-")), what).toEqual([]);
+    expect([got.headers["cache-control"], got.headers["mcp-session-id"]], what).toEqual(["no-store", undefined]);
+    return got;
   };
   const headersOf = (token: string | undefined, more: Headers = {}): Headers => ({ "Content-Type": "application/json", Accept: ACCEPT, ...(token !== undefined ? { Authorization: `Bearer ${token}` } : {}), ...more });
   const post = (token: string | undefined, message: unknown, more: Headers = {}, path = "/mcp") => raw("POST", path, headersOf(token, more), typeof message === "string" ? message : JSON.stringify(message));
@@ -291,11 +296,7 @@ describe("the checks before a call", () => {
       ["a charset", await w.raw("POST", "/mcp", { ...good, "Content-Type": "application/json; charset=utf-8" }, list), 200],
       ["the metadata", await w.raw("GET", METADATA), 200],
     ];
-    for (const [what, answer, status] of cases) {
-      expect(answer.status, what).toBe(status);
-      expect(Object.keys(answer.headers).filter((h) => h.startsWith("access-control-")), what).toEqual([]);
-      expect([answer.headers["cache-control"], answer.headers["mcp-session-id"]], what).toEqual(["no-store", undefined]);
-    }
+    for (const [what, answer, status] of cases) expect(answer.status, what).toBe(status);
     for (const [method, path, allow] of [["GET", "/mcp", "POST"], ["DELETE", "/mcp", "POST"], ["PUT", "/mcp", "POST"], ["POST", METADATA, "GET"]] as const) {
       const answer = await w.raw(method, path, good);
       expect([answer.status, answer.headers.allow], `${method} ${path}`).toEqual([405, allow]);
@@ -313,6 +314,8 @@ describe("the checks before a call", () => {
     expect((await w.call(token, "tracks_list")).status).toBe(404);
     expect((await w.raw("GET", "/mcp")).status).toBe(404);
     expect((await w.raw("GET", METADATA)).status).toBe(404);
+    // A foreign origin is refused before that.
+    for (const [method, path] of [["POST", "/mcp"], ["GET", METADATA]] as const) expect((await w.raw(method, path, { Origin: "http://localhost:1" })).status, path).toBe(403);
     w.signIn.on = true;
     expect((await w.call(token, "tracks_list")).status).toBe(200);
   });
@@ -447,6 +450,10 @@ describe("limits", () => {
     await vi.waitFor(() => expect(calls).toBe(16));
     const full = await w.post(one.token, w.rpc("tools/list"));
     expect([full.status, full.headers["retry-after"]]).toEqual([429, "1"]);
+    // Before the content type and the size, so that waiting bodies are limited too; after the token.
+    const large = "x".repeat(64 * 1024 + 1);
+    expect((await w.post(one.token, large, { "Content-Type": "text/plain" })).status).toBe(429);
+    expect((await w.post("fake-test-token", large)).status).toBe(401);
     expect((await w.post(other.token, w.rpc("tools/list"))).status).toBe(200);
     const [left, ...rest] = running;
     left?.answer.catch(() => {});
