@@ -1538,6 +1538,7 @@ describe("what moves without the owner", () => {
     expect(heading.nextElementSibling).toBe(movingList());
     expect(main().getByRole("list", { name: "Moving without you" })).toBe(movingList());
     expect(movingList()?.parentElement?.lastElementChild).toBe(movingList());
+    expect(movingLinks().every((link) => link.classList.contains("k-link-row-stacked"))).toBe(true);
     expect(moving()).toEqual([
       ["Ticket 1", "In review, sturdy"],
       ["Ticket 2", "In review, sturdy"],

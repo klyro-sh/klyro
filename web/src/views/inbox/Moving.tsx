@@ -16,7 +16,7 @@ export function Moving({ tickets }: { tickets: readonly MovingTicket[] }) {
       <ul className="inbox-moving" aria-labelledby={headingId}>
         {tickets.map(({ ref, title, url, state, track }) => (
           <li key={ref}>
-            <LinkRow label={title} value={`${state}, ${nameOf(track)}`} to={all ? `/board?ticket=${encodeURIComponent(ref)}` : url} />
+            <LinkRow stacked label={title} value={`${state}, ${nameOf(track)}`} to={all ? `/board?ticket=${encodeURIComponent(ref)}` : url} />
           </li>
         ))}
       </ul>

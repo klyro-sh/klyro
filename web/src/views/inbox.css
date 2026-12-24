@@ -7,10 +7,8 @@
 
 .inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
 
-/* What moves without the owner: the value under the label, since the column can be about 200px wide. */
+/* What moves without the owner. */
 .inbox-moving { list-style: none; margin: 0; padding: 0; }
-.inbox-moving > li > * { flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); }
-.inbox-moving .k-link-row-value { text-align: left; }
 
 /* Nothing needs the owner. */
 .inbox-nothing { display: grid; justify-items: start; gap: var(--space-4); margin-bottom: var(--space-5); }
