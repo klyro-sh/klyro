@@ -94,7 +94,8 @@ function rulePath(rule: { readonly kind: "read" | "edit"; readonly path: string 
     const file = rule.path.slice(clones.length);
     // A read rule would have to be `deny`, and there is none for a clone.
     if (rule.kind !== "edit" || !CLONE_PROTECTED.includes(file)) throw refusal();
-    path = `${place.clone}/.git/${file.replace(/^worktrees\/\*\//, `worktrees/${basename(place.gitDir)}/`)}`;
+    // A function, since `replace` reads a `$` in a text as a pattern of its own.
+    path = `${place.clone}/.git/${file.replace(/^worktrees\/\*\//, () => `worktrees/${basename(place.gitDir)}/`)}`;
   }
   const plain = plainPath(path.endsWith("/**") ? path.slice(0, -3) : path, place.home);
   if (plain === undefined) throw refusal();

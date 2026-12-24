@@ -215,6 +215,13 @@ describe("the rules", () => {
     expect(entry(text, "/srv/dotfiles/ssh/config")).toBeUndefined();
   });
 
+  it.each(["a$$b", "a$&b", "a$'b"])("close the worktree's own files under the id %s, letter by letter", (id) => {
+    const gitDir = `${CLONE}/.git/worktrees/${id}`;
+    const { text } = profile({ place: { gitDir } });
+    expect(entry(text, gitDir)).toBe("write");
+    for (const file of ["config.worktree", "gitdir", "commondir"]) expect(entry(text, `${gitDir}/${file}`), file).toBe("read");
+  });
+
   it("give the same text in the opposite order", () => {
     const made = policy();
     expect(profile({ policy: { ...made, rules: [...(made.rules ?? [])].reverse() } }).text).toBe(profile().text);
