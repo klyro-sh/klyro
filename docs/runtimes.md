@@ -22,7 +22,7 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 
 Klyro gives a session its command line and one settings file. A runtime whose CLI needs more has two optional members:
 
-- `sessionEnv(stateDir)` gives the variables its sessions need. Klyro sets them for tmux and stores them in the launch record, so they may hold no secret. A restore compares them with the record, so the value must be the same for a first start and a later check, whatever a start created in the state folder. A name that starts with `KLYRO_`, or is `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start fail.
+- `sessionEnv(stateDir)` gives the variables its sessions need. Klyro sets them for tmux and stores them in the launch record, so they may hold no secret. A restore compares them with the record, so the value must be the same for a first start and a later check, whatever a start created in the state folder. A name that starts with `KLYRO_`, or is `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start fail, and so does one that is not letters, digits and `_`, or that starts with a digit.
 - `prepareSession(input)` writes what the session reads at its start, such as a config file. Klyro calls it right before each first start, resume and restart, with the launch command line (never a resumed one), the role, the folder, the parsed settings file, the state and home folders, the `PATH` the session gets, and Klyro's Node and `dist/bin.js`. It may run again for a session that has run before, so it writes the same files over. It returns `{ warnings }`, which Klyro shows the owner, and throws with a text for the owner when the session may not start. Then nothing starts, and a restart does not stop the running session.
 
 On a resume and a restart the settings come only from bytes whose hash matches the launch record, so a changed settings file never reaches `prepareSession`.
@@ -143,7 +143,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
 | `confined helper` | A runtime with `helper-confinement` has `runHelper` and `helperIsolation`; the prompt is in no argument, a failing CLI gives an error and a failed check, and nothing stays in the state folder. |
 | `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
-| `session environment` | `sessionEnv`, where the runtime has it, gives the same variables again, also before anything exists in the state folder, and takes over none of Klyro's. |
+| `session environment` | `sessionEnv`, where the runtime has it, gives the same variables again, also before anything exists in the state folder, names each with letters, digits and `_`, and takes over none of Klyro's. |
 | `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
 
 The suite does not check:

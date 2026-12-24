@@ -557,6 +557,7 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
         await mkdir(join(stateDir, "sessions"), { recursive: true });
         expect(sessionEnv(stateDir), "the same variables again").toEqual(first);
         for (const [name, value] of Object.entries(first)) {
+          expect(name, "a variable name").toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
           expect(name, "a variable that is not Klyro's").not.toMatch(/^(KLYRO_.*|PATH|HOME|COMPOSE_PROJECT_NAME)$/);
           expect(typeof value, name).toBe("string");
         }

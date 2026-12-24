@@ -389,6 +389,11 @@ const BROKEN: readonly Broken[] = [
     broken: "sessionEnv depends on what a start created",
     make: (r) => ({ ...r, sessionEnv: (stateDir) => ({ MADE_UP: String(existsSync(stateDir)) }) }),
   },
+  {
+    fails: "session environment",
+    broken: "sessionEnv hides PATH in a longer name",
+    make: (r) => ({ ...r, sessionEnv: () => ({ "PATH=/x:": "x" }) }),
+  },
   ...["KLYRO_ROLE", "PATH", "HOME", "COMPOSE_PROJECT_NAME"].map((name): Broken => ({
     fails: "session environment",
     broken: `sessionEnv takes over ${name}`,

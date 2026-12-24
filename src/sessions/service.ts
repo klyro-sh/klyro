@@ -1049,9 +1049,14 @@ function hadTurn(activity: { readonly event: string; readonly at: string } | und
 /** The variables Klyro sets for every session, or that a session takes from the owner's environment. */
 const KLYRO_VARIABLES: ReadonlySet<string> = new Set(["PATH", "HOME", "COMPOSE_PROJECT_NAME"]);
 
-/** The variables a runtime's sessions need (`sessionEnv`). Throws when one would take over a variable of Klyro's. */
+/** A variable name tmux's `-e NAME=value` passes as it is: with a `=` in it, the name would end early and could be one of Klyro's. */
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The variables a runtime's sessions need (`sessionEnv`). Throws on a name that is not a variable's, or that would take over one of Klyro's. */
 function runtimeSessionEnv(runtime: KnownRuntime, stateDir: string): Readonly<Record<string, string>> {
   const env = runtime.sessionEnv?.(stateDir) ?? {};
+  const malformed = Object.keys(env).filter((name) => !VARIABLE_NAME.test(name));
+  if (malformed.length > 0) throw new SessionError(`the runtime ${runtime.id} names ${malformed.map((name) => JSON.stringify(name)).join(", ")} for a session, which is not a variable name; this is a bug in the runtime`);
   const taken = Object.keys(env).filter((name) => name.startsWith("KLYRO_") || KLYRO_VARIABLES.has(name));
   if (taken.length > 0) throw new SessionError(`the runtime ${runtime.id} may not set ${taken.join(", ")} for a session: Klyro sets it; this is a bug in the runtime`);
   return env;

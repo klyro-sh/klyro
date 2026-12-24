@@ -79,7 +79,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
    * the launch record, so they may hold no secret. A later check compares them
    * with that record, so the value is the same for the same `stateDir`,
    * whatever a start created there. A name that starts with `KLYRO_`, or is
-   * `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start throw.
+   * `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start throw, and so
+   * does one that is not letters, digits and `_`, or that starts with a digit.
    */
   sessionEnv?(stateDir: string): Readonly<Record<string, string>>;
   /**

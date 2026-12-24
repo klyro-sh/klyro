@@ -295,6 +295,14 @@ describe("a first start on a runtime with sessionEnv and prepareSession", () => 
     expect(w.workspaces.removed).toEqual([]);
   });
 
+  it.each(["PATH=/x:", "", "A\nB", "1A", "A-B"])("refuses a runtime that names %j, and starts nothing", async (name) => {
+    const w = await made(async () => ({ warnings: [] }), { [name]: "x" });
+    await expect(w.svc.startWorker(ticket)).rejects.toThrow(`the runtime made names ${JSON.stringify(name)} for a session, which is not a variable name`);
+    expect(w.tmux.sessions.size).toBe(0);
+    expect(existsSync(launchRecordFile(w.stateDir, W))).toBe(false);
+    expect(await w.svc.list()).toEqual([]);
+  });
+
   it.each(["KLYRO_ROLE", "PATH", "HOME", "COMPOSE_PROJECT_NAME"])("refuses a runtime that sets %s, and starts nothing", async (name) => {
     const prepare = vi.fn(async () => ({ warnings: [] }));
     const w = await made(prepare, { MADE_UP_HOME: "/made/up", [name]: "x" });
