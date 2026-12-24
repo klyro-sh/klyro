@@ -631,11 +631,11 @@ The plan of klyro-sh/klyro#446. Nothing in this section is built but the address
 | Place | Address | Answers | Holds | Old addresses that redirect |
 | --- | --- | --- | --- | --- |
 | Inbox | `/inbox` | What needs me? | Built (see "Web UI") | `/`, `/decisions` |
-| Board | `/board` | Where does each track stand? | Built (see "Web UI") | `/now` |
+| Board | `/board` | Where does each track stand? | Built (see "Web UI"), but for its phone screen: a track picker and merged stages, and the options as buttons | `/now` |
 | Sessions | `/sessions` | What is each session doing? | Built (see "Web UI"), but for a message field and keys for a phone | none |
 | Settings | `/settings` | How should it behave? | Settings | none |
 
-The pages are klyro-sh/klyro#611 (Sessions: writing to a session) and klyro-sh/klyro#461 (Settings).
+The pages are klyro-sh/klyro#657 (the Board on a phone), klyro-sh/klyro#611 (Sessions: writing to a session) and klyro-sh/klyro#461 (Settings).
 
 **2. On a phone (planned, not built).** The redesign changes no route's remote rule. The tickets in point 1 build each page for a phone too, and klyro-sh/klyro#463 checks the whole portal on one. The web app stays the portal in a phone's browser, and the planned Flutter app is a separate client of `/api/v1`.
 
