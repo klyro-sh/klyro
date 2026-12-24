@@ -74,7 +74,7 @@ export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("github.checksApp.id", "integer", "null", { nullable: true, max: Number.MAX_SAFE_INTEGER }),
 ];
 
-/** The raw record All settings keeps for a second runtime. */
+/** The raw record of the other runtimes, whose key has no row. */
 const RUNTIMES = signed("runtimes", "object", "{}", { group: "general" });
 
 const unsigned = (key: string, type: ConfigField["type"], value: string, more: Partial<ConfigField> = {}): ConfigField => signed(key, type, value, { signed: false, ...more });
@@ -131,21 +131,43 @@ export const ACCESS_FIELDS: readonly ConfigField[] = [
 export const GENERAL_FIELDS: readonly ConfigField[] = [
   unsigned("runner.intervalMinutes", "integer", "15", { min: 5, max: 60 }),
   signed("providers.tracker", "enum", '"github"', { choices: ["github", "linear"] }),
+  signed("providers.linear", "object", "null", { nullable: true }),
   signed("providers.codeHost", "enum", '"github"', { choices: ["github"] }),
   signed("providers.repoCodeHosts", "object", "{}"),
 ];
 
-/** A key that is in All settings too and needs no passkey to exist. */
+/** A key whose row reads the page's own settings, not the config view. */
 const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general", min: 1, max: 20 });
 
 /** The blind pick's model, a row of Sessions & roles built on the config view; it needs no passkey to exist. */
 export const BLIND_PICK_MODEL: ConfigField = unsigned("inbox.blindPickModel", "string", "null", { nullable: true });
 
-/** A config answer with the key of every row built on the config view and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
+/** A value given as JSON; one that is not JSON as text. */
+function valueOf(json: string): unknown {
+  try {
+    return JSON.parse(json) as unknown;
+  } catch {
+    return json;
+  }
+}
+
+/** The text of a config file that holds these values, given as JSON by dotted key. */
+function fileOf(values: Readonly<Record<string, string>>): string {
+  const file: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    const path = key.split(".");
+    let node = file;
+    for (const name of path.slice(0, -1)) node = (node[name] ??= {}) as Record<string, unknown>;
+    node[path.at(-1) ?? key] = valueOf(value);
+  }
+  return JSON.stringify(file, null, 2);
+}
+
+/** A config answer with the key of every row built on the config view and two keys more; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
   const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, ...ACCESS_FIELDS, ...GENERAL_FIELDS, WORKERS].map((f) => {
     const value = values[f.key];
     return value === undefined ? f : { ...f, value, set: true };
   });
-  return { configFile: "/c", stateDir: "/s", passkey, fields };
+  return { configFile: "/c", stateDir: "/s", passkey, fields, file: fileOf(values) };
 }

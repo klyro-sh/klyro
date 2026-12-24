@@ -215,7 +215,7 @@ const configField = z
   })
   .meta({ id: "ConfigField" });
 export const configViewSchema = z
-  .strictObject({ configFile: z.string(), stateDir: z.string(), fields: z.array(configField), passkey: z.boolean() })
+  .strictObject({ configFile: z.string(), stateDir: z.string(), fields: z.array(configField), file: z.string().meta({ description: "The config file as the server parsed it, as formatted JSON; {} with no file." }), passkey: z.boolean() })
   .meta({ id: "ConfigView" });
 /** One config key; a key that weakens a safety check carries an assertion once a passkey is registered. */
 export const configSetBody = z

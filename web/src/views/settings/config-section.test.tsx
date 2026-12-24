@@ -142,7 +142,7 @@ describe("the sections", () => {
       "Housekeeping",
       "Feedback",
       "Access",
-      "All settings",
+      "Config file",
       "Recent changes",
     ]);
   });
@@ -161,27 +161,14 @@ describe("the sections", () => {
     }
   });
 
-  it("leave All settings every key that no section built on the config view shows", async () => {
-    const stays = [
-      "defaultRuntime", "runtimes", "inbox.blindPickModel", "providers.linear", "maxWorkingSessions", "sessions.worker.model",
-    ];
-    const view = configView();
-    const have = new Set(view.fields.map((f) => f.key));
-    const extra = stays.filter((key) => !have.has(key)).map((key): ConfigField => ({ key, group: "x", type: "string", nullable: false, value: '"x"', default: '"x"', set: false, signed: false }));
-    await open("/settings?section=advanced", { ...view, fields: [...view.fields, ...extra] });
-    expect([...part("All settings").querySelectorAll("[id^='config-']")].map((e) => e.id.slice("config-".length)).sort()).toEqual([...stays].sort());
-    const intro = part("All settings").querySelector("h2 + p")?.textContent;
-    for (const name of ["Safety", "Housekeeping", "Feedback", "Access", "Runner", "Providers", "General"]) expect(intro).toContain(name);
-  });
-
-  it("leaves a runtime's single settings out of All settings, and gives no key two rows elsewhere", async () => {
+  it("give no key two rows, a second runtime's setting among them", async () => {
     const view = configView({ runtimes: '{"second":{"kind":"codex"}}' });
     const command: ConfigField = { key: "runtimes.second.command", group: "runtimes", type: "string", nullable: false, value: '"codex"', default: '"codex"', set: false, signed: true };
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, command] });
-    const shown = [...part("All settings").querySelectorAll("[id^='config-']")].map((e) => e.id.slice("config-".length));
-    expect(shown.filter((key) => key.startsWith("runtimes"))).toEqual(["runtimes"]);
     const rows = [...document.querySelectorAll<HTMLElement>("[data-setting]:not([data-scope])")].map((row) => row.dataset.setting);
     expect(rows).toContain(command.key);
+    expect(rows).toContain("providers.linear");
+    expect(rows).not.toContain("runtimes");
     expect(rows.filter((key, i) => rows.indexOf(key) !== i)).toEqual([]);
   });
 
@@ -410,18 +397,12 @@ describe("over Tailscale with the full portal on", () => {
     expect(resultOf("janitor.enabled")?.textContent).toMatch(/^Ran: /);
   });
 
-  it("sends what a change in All settings sends once one is, and shows the refusal on the row", async () => {
+  it("asks this device's passkey once one is, and shows the refusal on the row", async () => {
     const refusal = "this page has no passkey of yours; enroll one first";
     routes["POST /api/sign/challenge"] = fail(403, refusal);
     await openRemote(true);
-    const workers = document.getElementById("config-maxWorkingSessions") as HTMLInputElement;
-    fireEvent.change(workers, { target: { value: "7" } });
-    await click(within(workers.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
-    const paths = sentBodies().map((c) => c.path);
-    expect(paths).toEqual(["/api/sign/challenge"]);
-    calls.length = 0;
     await click(field("janitor.enabled"));
-    expect(sentBodies().map((c) => c.path)).toEqual(paths);
+    expect(sentBodies().map((c) => c.path)).toEqual(["/api/sign/challenge"]);
     expect(resultOf("janitor.enabled")?.textContent).toBe(`Not changed: ${refusal}`);
     expect(field("janitor.enabled").checked).toBe(true);
   });

@@ -203,7 +203,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
-  // ---- admin: Health, Improve, Memory, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
+  // ---- admin: Health, Improve, Memory, and the config rows, Config file, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
   { id: "postHealthAction", method: "POST", path: "/health/run", summary: "Run one maintenance action: the same code as its klyro command; uninstall is signed once a passkey is registered", body: healthActionBody, response: healthActionResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getHealthJobs", method: "GET", path: "/health/jobs", summary: "The last `klyro install` or `uninstall` the page started, and its output", response: jobsRunSchema, remote: "local-only" },
@@ -254,8 +254,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
     response: memoryRulingResultSchema,
     remote: "local-only",
   },
-  { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, and where the config and state live", response: configViewSchema, remote: "local-only" },
-  { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
+  { id: "getConfig", method: "GET", path: "/admin/config", summary: "Every config key with its type, value and default, the config file's own content, and where the config and state live", response: configViewSchema, remote: "local-only" },
+  { id: "postConfig", method: "POST", path: "/admin/config", summary: "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first", body: configSetBody, response: configSetResult, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
   { id: "postAdminChallenge", method: "POST", path: "/admin/sign", summary: "Passkey options to sign one admin action, config key or track switch on this page", body: adminChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
   { id: "postAdminAction", method: "POST", path: "/admin/action", summary: "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered", body: adminActionBody, response: adminResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },

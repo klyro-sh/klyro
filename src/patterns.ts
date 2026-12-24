@@ -15,6 +15,10 @@ export function isRepoName(text: string): boolean {
 export const REPO_NUMBER = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/;
 /** A 24-hour time as HH:MM. */
 export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** A Linear team's prefix: the part of an issue's id before the dash. */
+export const LINEAR_PREFIX = /^[A-Z][A-Z0-9]*$/;
+/** A UUID of a known version and variant, or the empty or the full one, as zod's `z.uuid()` takes them. */
+export const UUID = /^(?:[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|0{8}-0{4}-0{4}-0{4}-0{12}|f{8}-f{4}-f{4}-f{4}-f{12})$/;
 /** A runtime id, as `runtimes` keys one. */
 export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
 /** Names no part of a config key may be, since every object has them. */

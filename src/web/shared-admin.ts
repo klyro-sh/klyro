@@ -1,6 +1,6 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve,
- * and the Settings page's All settings, Passkey and Remote access sections.
+ * and the Settings page's config rows, Config file, Passkey and Remote access sections.
  * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
  * so the browser bundle can use it.
  */
@@ -55,7 +55,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 export type CheckFix =
   | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to All settings when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to Config file when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {
@@ -281,11 +281,11 @@ export interface MemoryView {
 /** How many open findings the Improve page lists; `klyro finding list` prints them all. */
 export const FINDINGS_SHOWN = 200;
 
-// ---- All settings ----
+// ---- The config keys and the config file ----
 
 export type ConfigFieldType = "boolean" | "integer" | "number" | "string" | "enum" | "list" | "object";
 
-/** One key of the config schema, as the All settings section edits it. */
+/** One key of the config schema, as a row of the Settings page edits it. */
 export interface ConfigField {
   readonly key: string;
   /** The schema's top-level group, such as "sessions" or "janitor"; "general" for the top-level keys. */
@@ -314,6 +314,8 @@ export interface ConfigView {
   readonly configFile: string;
   readonly stateDir: string;
   readonly fields: readonly ConfigField[];
+  /** The config file as the server parsed it, as formatted JSON; `{}` with no file. */
+  readonly file: string;
   /** Changes that need a signature need one now: a passkey is registered. */
   readonly passkey: boolean;
 }
@@ -537,7 +539,7 @@ export function adminCommand(action: Exclude<AdminAction, { readonly id: "passke
   }
 }
 
-/** The command for an All settings change; a value is quoted only when the shell needs it. */
+/** The command for a change of a config key; a value is quoted only when the shell needs it. */
 export function configCommand(key: string, value: string): string {
   const quote = (word: string) => (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word) ? word : `'${word.replaceAll("'", `'\\''`)}'`);
   return ["klyro", "config", "set", key, value].map(quote).join(" ");

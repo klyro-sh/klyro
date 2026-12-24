@@ -586,6 +586,8 @@ describe("config against the runtime catalog", () => {
       expect(await run("set", "runtimes.second", '{"kind":"codex","command":"/opt/codex"}')).toBe('runtimes.second = {"kind":"codex","command":"/opt/codex"}\n');
       expect(await run("set", "runtimes.second", "null")).toBe("runtimes.second is removed\n");
       expect(JSON.parse(await run("get", "runtimes"))).toEqual({ first: { kind: "codex" }, last: { kind: "claude-code" } });
+      expect(await run("set", "runtimes", '{"whole":{"kind":"codex"},"claude-code":{"kind":"claude-code","plugin":false}}')).toMatch(/^runtimes = /);
+      expect(JSON.parse(await run("get", "runtimes"))).toEqual({ whole: { kind: "codex" }, "claude-code": { kind: "claude-code", plugin: false } });
       expect(await run("explain", "runtimes.any.plugin")).toContain("runtimes.any.plugin: any: Klyro plugin");
     });
   });

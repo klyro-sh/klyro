@@ -8,8 +8,8 @@ import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/settings.js";
-import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime } from "../web/src/views/settings/areas.js";
-import { invalid, invalidItem, invalidList, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, localValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
+import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime, WITHOUT_ROW } from "../web/src/views/settings/areas.js";
+import { invalid, invalidItem, invalidList, invalidLocal, invalidMapping, invalidRuntimeId, LOCAL_SERVERS, localValue, mappingValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
 
@@ -208,6 +208,34 @@ describe("the checks of the sections built on the config view", () => {
   });
 });
 
+describe("the check of the Linear mapping", () => {
+  const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };
+  const samples = {
+    workspace: { good: ["acme", "acme-2", "4you"], bad: ["", "42", "Acme", "a b", "a_b", "<img src=x>"] },
+    prefix: { good: ["APP", "A2"], bad: ["", "app", "2A", "A-B"] },
+    team: {
+      good: ["22222222-2222-7222-a222-222222222222", "ABCDEF01-1111-4111-8111-111111111111", "00000000-0000-0000-0000-000000000000", "ffffffff-ffff-ffff-ffff-ffffffffffff"],
+      bad: ["", "APP", "11111111-1111-0111-8111-111111111111", "11111111-1111-4111-7111-111111111111", "FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", "11111111111141118111111111111111"],
+    },
+    repo: { good: ["my-org/my.repo_1", "O/R", "o_x/r"], bad: ["", "o", "o/r/s", "o/..", "o/.", "../o", "o/r#1", "o r/x"] },
+  };
+
+  it.each(Object.entries(samples))("refuses exactly what the server refuses for %s", (name, { good, bad }) => {
+    for (const text of [...good, ...bad]) {
+      const draft = { ...MAPPING, [name]: text };
+      expect(Object.keys(invalidMapping(draft)), text).toEqual(good.includes(text) ? [] : [name]);
+      // As typed, and as the page sends it.
+      for (const value of [draft, mappingValue(draft)]) expect(stores("providers.linear", JSON.stringify(value)), text).toBe(good.includes(text));
+    }
+  });
+
+  it("sends the four values as the server stores them", () => {
+    const sent = JSON.stringify(mappingValue({ ...MAPPING, workspace: " acme ", repo: "O/R" }));
+    expect(sent).toBe(JSON.stringify(MAPPING));
+    expect(JSON.stringify(getConfigValue(parseConfig(setConfigValue({}, "providers.linear", sent)), "providers.linear"))).toBe(sent);
+  });
+});
+
 describe("the checks of the runtimes", () => {
   const adds = (id: string, entry: object) => stores(`runtimes.${id}`, JSON.stringify(entry));
 
@@ -277,10 +305,9 @@ describe("the checks of the runtimes", () => {
 
 describe("the Settings page's areas", () => {
   // Here and not in areas.test.tsx: the server's field list needs node, which the web app's tests are typed without.
-  it("hold every key the server lists but these, so a new setting needs a place", () => {
-    expect([...FIELDS.keys()].filter((key) => areaOf(key) === undefined).sort()).toEqual(
-      ["runtimes", "providers.linear"].sort(),
-    );
+  it("hold every key the server lists but those listed without a row, so a new setting needs a place", () => {
+    expect([...FIELDS.keys()].filter((key) => areaOf(key) === undefined).sort()).toEqual(Object.keys(WITHOUT_ROW).sort());
+    expect(Object.keys(WITHOUT_ROW)).toEqual(["runtimes"]);
   });
 });
 

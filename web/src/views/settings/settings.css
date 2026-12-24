@@ -25,8 +25,9 @@
 .k-field.setting-search { max-width: 24rem; margin-bottom: var(--space-6); }
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
-/* All settings shows a read-only value as its JSON, which can be one long word. */
-.control > code { overflow-wrap: anywhere; }
+/* Config file: the file's own line breaks, and a long value wraps. */
+.setting-file { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
+.setting-paths code { min-width: 0; overflow-wrap: anywhere; }
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }

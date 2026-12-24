@@ -718,6 +718,7 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
 
 /**
  * Refuses (400) a config key the config view does not list, a parent such as `sessions` included, or shows read-only.
+ * `runtimes` whole is read-only there, since setting it would replace every runtime in one write.
  * `runtimes.<id>` passes for any valid id: the settings service only adds a new runtime or removes one through it.
  */
 export function needListedKey(view: Pick<ConfigView, "fields">, key: string): void {
@@ -732,8 +733,8 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
 
 /**
- * The admin routes: Health, Improve, and the All settings, Passkey and
- * Remote access sections of Settings. All are local-only or local-always.
+ * The admin routes: Health, Improve, and the config rows, Config file, Passkey
+ * and Remote access sections of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
  */

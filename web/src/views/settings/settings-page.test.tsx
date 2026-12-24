@@ -555,15 +555,23 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("opens All settings for a result with no area, and focuses its section link", async () => {
+  it("opens Config file for a result with no area, and focuses its section link", async () => {
     await open("/settings");
     type("runtimes");
     const link = within(results()).getByRole("link", { name: settingLabel("runtimes") });
     expect(link.getAttribute("href")).toBe("/settings?section=advanced");
-    expect(within(link.closest("li")!).getByText("All settings")).toBeTruthy();
+    expect(within(link.closest("li")!).getByText("Config file")).toBeTruthy();
     fireEvent.click(link);
-    expect(section()).toBe("All settings");
-    expect(focused()).toBe(sectionLink("All settings"));
+    expect(section()).toBe("Config file");
+    expect(focused()).toBe(sectionLink("Config file"));
+  });
+
+  it("opens General at the Linear mapping's own address, and focuses its row", async () => {
+    routes["GET /api/admin/config"] = configView();
+    await open(settingHref("providers.linear"));
+    expect(section()).toBe("General");
+    await waitFor(() => expect(focused()).toBe(screen.getByLabelText("Linear team mapping workspace")));
+    changedNothing();
   });
 
   it("focuses the section link for a track setting when there is no track", async () => {

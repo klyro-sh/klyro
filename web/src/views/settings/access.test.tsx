@@ -21,7 +21,8 @@ const SIGN_IN = "identity.signIn";
 const TRACKER = "providers.tracker";
 const RUNNER = "runner.intervalMinutes";
 const ACCESS = ["remote.enabled", "remote.login", FULL, PORT, HTTPS, "inbox.port", SIGN_IN];
-const GENERAL = [RUNNER, TRACKER, "providers.codeHost", "providers.repoCodeHosts"];
+const LINEAR = "providers.linear";
+const GENERAL = [RUNNER, TRACKER, LINEAR, "providers.codeHost", "providers.repoCodeHosts"];
 const KEYS = [...ACCESS, ...GENERAL];
 
 const remoteView = (more: Partial<RemoteView> = {}, registered = true): RemoteView => ({
@@ -500,28 +501,12 @@ describe("the passkey notice", () => {
   it("names only the rows with a control that need a passkey", async () => {
     await open({ passkey: false });
     expect(named("Access settings")).toEqual([PORT, HTTPS, SIGN_IN].map((key) => settingLabel(key)));
-    expect(named("General")).toEqual([settingLabel(TRACKER)]);
+    expect(named("General")).toEqual([TRACKER, LINEAR].map((key) => settingLabel(key)));
     expect(part("General").querySelector("p.notice")?.closest(".setting-list")?.querySelector("h3")?.textContent).toBe("Providers");
   });
 
   it("is not there once a passkey is registered", async () => {
     await open();
     for (const name of ["Access settings", "General"]) expect(part(name).querySelector("p.notice")).toBeNull();
-  });
-});
-
-describe("All settings", () => {
-  it("still edits the Linear mapping", async () => {
-    const view = configView();
-    const mapping = '{"workspace":"w"}';
-    await open({
-      path: "/settings?section=advanced",
-      view: { ...view, fields: [...view.fields, { key: "providers.linear", group: "providers", type: "object", nullable: true, value: "null", default: "null", set: false, signed: true }] },
-    });
-    const input = document.getElementById("config-providers.linear") as HTMLInputElement;
-    fireEvent.change(input, { target: { value: mapping } });
-    await click(button(input.closest(".row") as HTMLElement, "Save"));
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(question("providers.linear"));
-    expect(sent()).toEqual(signedAndPosted("providers.linear", mapping));
   });
 });

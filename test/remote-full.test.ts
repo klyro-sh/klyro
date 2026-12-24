@@ -151,7 +151,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
     rule: (...args: Parameters<AdminService["rule"]>) => rulings.rule(...args),
     config: async (passkey: boolean) => {
       const { config, raw } = await loadConfig(configFile);
-      return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
+      return { configFile, stateDir: dir, fields: configFields(config, raw), file: JSON.stringify(raw, null, 2), passkey };
     },
     // The real Remote access view, read from the test config.
     remote: (localUrl: string) =>
@@ -982,7 +982,6 @@ describe("what stays on the Mac", () => {
     ["sessions.sandbox.whenUnavailable", "run"],
     ["sessions.sandbox.writable", "[]"],
     ["sessions.network.allow", '["example.com"]'],
-    ["runtimes", "{}"],
     ["runtimes.claude-code", '{"kind":"claude-code"}'],
     ["runtimes.new", '{"kind":"codex"}'],
     ["runtimes.new", "null"],
@@ -1030,6 +1029,22 @@ describe("what stays on the Mac", () => {
     }
     for (const id of ["remote-setup", "passkey-replace", "remote-enroll"]) expect((await r.challenge({ kind: "admin", action: { id } })).status, id).toBe(400);
     expect(await r.state()).toEqual(before);
+  });
+
+  it("never sets runtimes whole, and shows the same config file as the Mac's page", async () => {
+    const r = await signingRig();
+    const raw = JSON.parse(await readFile(r.configFile, "utf8")) as Record<string, unknown>;
+    await writeFile(r.configFile, JSON.stringify({ ...raw, runtimes: { second: { kind: "claude-code" } } }));
+    const before = await r.state();
+    const change = { key: "runtimes", value: "{}" };
+    expect((await r.challenge({ kind: "settings", change: { kind: "config", ...change } })).status).toBe(400);
+    for (const assertion of [undefined, r.phone.sign({ challenge: "abc" })]) {
+      expect((await r.call("/api/v1/admin/config", { body: { ...change, ...(assertion !== undefined ? { assertion } : {}) } })).status).toBe(400);
+    }
+    expect(await r.state()).toEqual(before);
+    const phone = (await r.call("/api/v1/admin/config")).json().file;
+    expect(JSON.parse(phone)).toEqual({ ...raw, runtimes: { second: { kind: "claude-code" } } });
+    expect((await r.call("/api/v1/admin/config", { port: r.local.port })).json().file).toBe(phone);
   });
 
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {

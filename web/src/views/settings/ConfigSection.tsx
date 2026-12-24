@@ -4,6 +4,7 @@ import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
+import { LinearMappingRow } from "./LinearMapping";
 import { useStaysOnMac } from "./on-mac";
 import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
@@ -77,8 +78,8 @@ export interface RowProps {
 
 const NO_RESULT: SettingResult = { text: "", error: false };
 
-/** How the value of a row with no control is changed. */
-function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownOnly; fields: readonly ConfigField[] }) {
+/** How the value of a key with no control is changed. */
+export function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownOnly; fields: readonly ConfigField[] }) {
   return (
     <p className="muted small setting-note">
       {shown.how(fields)}
@@ -92,7 +93,10 @@ function HowChanged({ setting, shown, fields }: { setting: string; shown: ShownO
   );
 }
 
-/** The row of one field of the config view: by its type, or `as` another one; with no control where this page cannot change it. */
+/** The keys whose value has fields of its own. */
+const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers.linear": LinearMappingRow };
+
+/** The row of one field of the config view: by its type or its key, or `as` another one; with no control where this page cannot change it. */
 export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"]; as?: ComponentType<RowProps> }) {
   const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
@@ -103,7 +107,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
     const shown = { setting: field.key, value: valueText(field), changed };
     return onMac || only === undefined ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged setting={field.key} shown={only} fields={fields} />} />;
   }
-  const Row = as ?? (field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow);
+  const Row = as ?? OWN_ROWS[field.key] ?? (field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow);
   return (
     <Row
       field={field}

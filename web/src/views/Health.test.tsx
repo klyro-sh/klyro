@@ -219,14 +219,16 @@ describe.each(["fail", "warn", "ok"] as const)("the fixes of a check with status
   it("links to the setting a fix names, with its command, and changes nothing", async () => {
     const signIn: CheckFix = { kind: "page", page: "/settings", setting: "identity.signIn", label: "Open sign-in", command: "klyro config set identity.signIn true" };
     const linear: CheckFix = { kind: "page", page: "/settings", setting: "providers.linear", label: "Open Linear", command: "klyro config explain providers.linear" };
-    await open(withFixes(status, signIn, linear));
+    const runtimes: CheckFix = { kind: "page", page: "/settings", setting: "runtimes", label: "Open runtimes", command: "klyro config explain runtimes" };
+    await open(withFixes(status, signIn, linear, runtimes));
     const item = itemOf("disk");
     expect(primaryOf(item)).toBeUndefined();
     const link = within(item).getByRole("link", { name: "Open sign-in", hidden: true });
     expect(link.getAttribute("href")).toBe("/settings?setting=identity.signIn");
     expect(link.parentElement?.querySelector("code")?.textContent).toBe(signIn.command);
+    expect(within(item).getByRole("link", { name: "Open Linear", hidden: true }).getAttribute("href")).toBe("/settings?setting=providers.linear");
     // A key with no row of its own.
-    expect(within(item).getByRole("link", { name: "Open Linear", hidden: true }).getAttribute("href")).toBe("/settings?section=advanced");
+    expect(within(item).getByRole("link", { name: "Open runtimes", hidden: true }).getAttribute("href")).toBe("/settings?section=advanced");
     await click(link);
     expect(sent()).toEqual([]);
   });

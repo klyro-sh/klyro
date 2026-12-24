@@ -608,7 +608,7 @@ async function tokenLine(deps: DoctorDeps, host: GitHubCodeHost, repo: string): 
 /** Each provider's own reachable and signed-in check, one per `TrackerId`, so a new provider cannot compile without one. */
 const PROVIDER_CHECKS: Readonly<Record<TrackerId, (deps: DoctorDeps, config: KlyroConfig) => Promise<CheckResult>>> = {
   github: checkGitHub,
-  linear: (deps, config) => guard("linear", () => checkLinear(linearSetup(deps.paths, config.providers), deps.linearFetch)),
+  linear: (deps, config) => guard("linear", () => checkLinear(linearSetup(deps.paths, config.providers), settingLink("providers.linear"), deps.linearFetch)),
 };
 
 /** Names the tracker, the default code host and the providers in use; the defaults when the config cannot be read. */

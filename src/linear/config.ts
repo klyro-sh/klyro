@@ -5,6 +5,7 @@ import type { KlyroConfig } from "../config.js";
 import { isNotFound } from "../fsutil.js";
 import { parseRepoName } from "../github/refs.js";
 import type { KlyroPaths } from "../paths.js";
+import { LINEAR_PREFIX, UUID } from "../patterns.js";
 import { WORKSPACE } from "./refs.js";
 
 /** What providers.linear holds, for messages. */
@@ -20,8 +21,8 @@ function isLowercaseRepo(value: string): boolean {
 
 export const mappingSchema = z.strictObject({
   workspace: z.string().regex(WORKSPACE, "must be the workspace's URL name, in lowercase and not only digits"),
-  prefix: z.string().regex(/^[A-Z][A-Z0-9]*$/),
-  team: z.uuid(),
+  prefix: z.string().regex(LINEAR_PREFIX),
+  team: z.string().regex(UUID, "Invalid UUID"),
   repo: z.string().toLowerCase().refine(isLowercaseRepo, "Use a lowercase GitHub owner/repo"),
 });
 

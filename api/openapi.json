@@ -2508,7 +2508,7 @@
     "/admin/config": {
       "get": {
         "operationId": "getConfig",
-        "summary": "Every config key with its type, value and default, and where the config and state live",
+        "summary": "Every config key with its type, value and default, the config file's own content, and where the config and state live",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
@@ -2536,7 +2536,7 @@
       },
       "post": {
         "operationId": "postConfig",
-        "summary": "Set one config key; signed once a passkey is registered, and a key that weakens a safety check needs one registered first",
+        "summary": "Set one config key, but not a parent such as sessions or runtimes; signed once a passkey is registered, and a key that weakens a safety check needs one registered first",
         "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -3888,6 +3888,10 @@
               "$ref": "#/components/schemas/ConfigField"
             }
           },
+          "file": {
+            "type": "string",
+            "description": "The config file as the server parsed it, as formatted JSON; {} with no file."
+          },
           "passkey": {
             "type": "boolean"
           }
@@ -3896,6 +3900,7 @@
           "configFile",
           "stateDir",
           "fields",
+          "file",
           "passkey"
         ],
         "additionalProperties": false

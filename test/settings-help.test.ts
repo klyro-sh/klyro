@@ -325,7 +325,12 @@ describe("settings help catalogue", () => {
   });
 
   it("says where the mapping that Linear needs is set", () => {
-    expect(entry("providers.tracker").when).toMatch(/providers\.linear in All settings/);
+    expect(entry("providers.tracker").when).toMatch(/providers\.linear, under Providers in General/);
+  });
+
+  it("names no section the Settings page does not have", () => {
+    expect(JSON.stringify(SETTINGS_HELP)).not.toMatch(/all settings/i);
+    expect(entry("runtimes").when).toMatch(/Safety.*klyro config set runtimes in a terminal/);
   });
 
   it("says what gates.acceptResults gives up before it is changed", () => {

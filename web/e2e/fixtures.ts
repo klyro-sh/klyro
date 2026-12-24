@@ -709,6 +709,9 @@ export const memory = {
   ],
 } satisfies MemoryView;
 
+/** A Linear mapping with a long value in each field that takes one. */
+const LONG_MAPPING = { workspace: `acme-${"workspace-".repeat(8)}one`, prefix: "PREFIX".repeat(10), team: "11111111-1111-4111-8111-111111111111", repo: LONG_REPO.toLowerCase() };
+
 export const config = {
   configFile: "~/.config/klyro/config.json",
   stateDir: "~/.local/state/klyro",
@@ -812,6 +815,7 @@ export const config = {
     { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "true", set: true, signed: true },
     { key: "runner.intervalMinutes", group: "runner", type: "integer", nullable: false, min: 5, max: 60, value: "15", default: "15", set: false, signed: false },
     { key: "providers.tracker", group: "providers", type: "enum", nullable: false, choices: ["github", "linear"], value: '"github"', default: '"github"', set: false, signed: true },
+    { key: "providers.linear", group: "providers", type: "object", nullable: true, value: JSON.stringify(LONG_MAPPING), default: "null", set: true, signed: true },
     { key: "providers.codeHost", group: "providers", type: "enum", nullable: false, choices: ["github"], value: '"github"', default: '"github"', set: false, signed: true },
     { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "github", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
     {
@@ -826,6 +830,7 @@ export const config = {
       readOnly: LONG_TITLE,
     },
   ],
+  file: JSON.stringify({ version: 1, sensitivePaths: ["deploy/**"], sessions: { sandbox: { writable: [`/Users/me/.cache/${TOKEN}`] } }, runtimes: { second: { kind: "claude-code", command: LONG_COMMAND } }, providers: { linear: LONG_MAPPING } }, null, 2),
   passkey: true,
 } satisfies ConfigView;
 
