@@ -592,7 +592,7 @@ describe("a button without the page's own rules", () => {
     expect(declsFor(await readFile(join(WEB_SRC, "components", "components.css"), "utf8"), ".k-tab")["border-radius"]).toBe("var(--radius-sm)");
   });
 
-  /** Each raw button in a source whose classes have no focus outline of their own in `css`, as its first line. */
+  /** Each raw button in a source with no class that sets the font, the cursor, the least height and the focus outline in `css`, as its first line. */
   const bareButtons = (source: string, css: string): string[] =>
     source
       .split(/(?=<button\b)/)
@@ -600,7 +600,10 @@ describe("a button without the page's own rules", () => {
       .filter((tag) => {
         const names = /className=(?:"([^"]*)"|\{([^}]*)\})/.exec(tag.slice(0, tag.indexOf("</button>") + 1 || undefined));
         const classes = (names?.[1] ?? names?.[2] ?? "").match(/[a-z][\w-]*/g) ?? [];
-        return !classes.some((c) => declsFor(css, `.${c}:focus-visible`).outline !== undefined);
+        return !classes.some((c) => {
+          const own = declsFor(css, `.${c}`);
+          return [own.font, own.cursor, own["min-height"], declsFor(css, `.${c}:focus-visible`).outline].every((value) => value !== undefined);
+        });
       })
       .map((tag) => tag.split("\n")[0] ?? "");
   /** The classes styles.css had for the old dialog, buttons and tables, where a source still gives one to an element. */
@@ -609,7 +612,7 @@ describe("a button without the page's own rules", () => {
       ((m[1] ?? m[2] ?? "").match(/[a-z][\w-]*/g) ?? []).filter((c) => ["dialog", "dialog-buttons", "secondary", "small-button", "narrow", "attach", "table"].includes(c)),
     );
 
-  it("finds no raw button in a view without its own focus outline, and no class that is gone", async () => {
+  it("finds no raw button in a view without its own font, cursor, height and focus outline, and no class that is gone", async () => {
     const css = (await Promise.all((await filesUnder(WEB_SRC, ".css")).map((f) => readFile(f, "utf8")))).join("\n");
     const sources = (await filesUnder(WEB_SRC, ".tsx")).filter((f) => !f.endsWith(".test.tsx"));
     let raw = 0;
@@ -625,8 +628,9 @@ describe("a button without the page's own rules", () => {
     expect(raw).toBeGreaterThan(0);
   });
 
-  it("names a raw button with no class or one without an outline, and a class that is gone", () => {
-    const css = ".a:focus-visible { outline: 2px solid var(--accent); }\n.b { color: var(--text); }";
+  it("names a raw button with no class or one that sets too little, and a class that is gone", () => {
+    const outline = "{ outline: 2px solid var(--accent); }";
+    const css = `.a { font: inherit; cursor: pointer; min-height: 1px; }\n.a:focus-visible ${outline}\n.b { font: inherit; cursor: pointer; }\n.b:focus-visible ${outline}\n.c { font: inherit; cursor: pointer; min-height: 1px; }`;
     expect(bareButtons('<button className="a">1</button>\n<button type="button">2</button>\n<button className={x ? "b" : "b c"}>3</button>', css)).toEqual([
       '<button type="button">2</button>',
       '<button className={x ? "b" : "b c"}>3</button>',
