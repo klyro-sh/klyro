@@ -146,8 +146,3 @@ async function readSent(file: string): Promise<string[]> {
   });
   return text.split("\n").filter((line) => line !== "");
 }
-
-/** Why a question to the owner is refused while away; the session decides or posts a decision instead. */
-export const AWAY_ASK_REASON =
-  "The owner is away. Do not ask in chat. When the evidence decides it, decide, and report the choice in one line with its evidence. " +
-  "Otherwise post the question to the decision inbox (load `klyro:decision-brief`, then `klyro decision post`) and keep working on what does not depend on it.";

@@ -1,8 +1,8 @@
 import { readFile } from "node:fs/promises";
 import { type Command, Option } from "commander";
-import { AWAY_ASK_REASON, wasSentByKlyro } from "../away.js";
+import { wasSentByKlyro } from "../away.js";
 import { systemClock } from "../clock.js";
-import { INBOX_ASK_REASON } from "../plugin/chat-question.js";
+import { questionReason } from "../plugin/chat-question.js";
 import { runActivityHook } from "../plugin/activity-hook.js";
 import { carryOnLauncher, resumeWaitLauncher, runStopFailureHook } from "../plugin/stop-failure-hook.js";
 import { compactWaitPending, deleteWait, isCompactPrompt, updateWait, waitLock } from "../sessions/wait.js";
@@ -294,12 +294,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const adapter = adapterOf(options.runtime);
       const askReason = async () => {
         if (hookEvent(adapter, "ask", "tool-call", await io.stdin()) === undefined) return failsClosed(options.runtime) ? CHECK_FAILED_REASON : undefined;
-        // The owner never answers a worker in its own chat: the manager does.
-        if (deps.env.KLYRO_ROLE === "worker") return WORKER_ASK_REASON;
-        const state = await awayMode(deps)
-          .state()
-          .catch(() => ({ away: false }));
-        return state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON;
+        return questionReason(deps.env.KLYRO_ROLE, () => awayMode(deps).state());
       };
       // Both adapters read any input as a question, so an unreadable one is refused too.
       const reason = await askReason().catch((error: unknown) => {
@@ -338,6 +333,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
   const guardTexts: Readonly<Record<string, string>> = {
     "guard-bash": "Refuse Bash commands a Klyro session must not run",
     "guard-file": "Refuse file tool calls on credentials, Klyro's secrets, or a .env file outside the session's folder",
+    "guard-tool": "Refuse every tool call a Klyro session must not make, on a runtime that sends all of them to one hook",
     "guard-helper": "Refuse a helper process's reads outside its session's folder, of credentials, or that cannot be checked",
   };
   for (const name of GUARD_HOOKS) {
@@ -346,7 +342,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       .description(guardTexts[name] ?? "")
       .addOption(runtimeOption())
       .action(async (options: { runtime: string }) => {
-        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir, { kind: options.runtime });
+        const output = await runGuardHook(name, deps.env, await io.stdin(), deps.paths.stateDir, deps.paths.configDir, { kind: options.runtime, away: () => awayMode(deps).state() });
         if (output !== "") print(output);
       });
   }
@@ -359,11 +355,6 @@ const REVIEW_DETAIL: Record<BriefReview, string> = {
   stale: ": it changed after its review",
   untrusted: ": the issue was last edited by someone other than the owner",
 };
-
-/** Why a worker's AskUserQuestion is refused: the manager answers workers. */
-export const WORKER_ASK_REASON =
-  "A worker never asks in chat: nobody watches it. Ask your manager with `klyro worker ask '<question, what you checked, your recommendation>'`, " +
-  "then keep working on what does not depend on the answer, or end your turn. The answer arrives as a message in this session.";
 
 /** The hook adapter of a runtime kind; throws for one without hooks. */
 function adapterOf(kind: string): HookAdapter {

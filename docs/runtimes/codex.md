@@ -89,7 +89,7 @@ Restore the two `inbox` values you noted, or remove the keys if they were not th
 
 ## How it is built
 
-The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe, the isolation checks, the rendering of the security policy, the hook adapter, the screen reader, the reader of Codex's session files, and a session's command line and settings file. Codex still runs no sessions: no hook of Klyro's is registered with it, so a session role bound to it is refused with `it lacks pre-tool-hook`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
+The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe, the isolation checks, the rendering of the security policy, the hook adapter, the screen reader, the reader of Codex's session files, and a session's command line, settings file, hooks and server. Codex still runs no sessions: no real Codex has run Klyro's hooks yet, so a session role bound to it is refused with `it lacks pre-tool-hook`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
 
 The reader of session files, `src/runtimes/codex/transcripts.ts`, is written from Codex's source at 0.180.0 too, and has not been tried on files of a running Codex. It is there for sessions to come: today Klyro starts none on Codex, so no report changes. It opens only files under `sessions` in the folder below, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so their token use stays unknown.
 
@@ -108,6 +108,13 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 - Codex reads the repository's `AGENTS.md`, or `CLAUDE.md` where there is none.
 - The effort levels are `low`, `medium`, `high` and `xhigh`. `autoCompactPercent` has no effect: Codex uses its own limit.
 - Codex asks whether you trust the folder of a new worktree, and can ask again after a restore. You answer in the session's own window.
+
+**What checks each step.** The settings file also registers Klyro's hooks and one server. No session runs on Codex yet, and no real Codex has run either.
+
+- Codex asks Klyro before every tool call it has a hook for. Klyro checks shell commands and patches as on Claude Code, sends a question to the manager or the inbox, and refuses every tool it does not know, such as Codex's own tools for threads and worktrees. When the check fails or takes over 30 seconds, the call is refused.
+- The commands a worker runs with your sign-in, such as `gh pr view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
+- Codex runs a hook only when you trust it. The file gives that trust to Klyro's five hooks, by a hash of each, and to no other. If a later Codex computes the hash in another way, it asks about the hooks at the start, and the session waits and runs nothing.
+- Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The sandbox still holds the commands.
 
 **What a worker's commands may touch.** Klyro can turn its security policy into a Codex permission profile for one worker (`src/runtimes/codex/session-profile.ts`), but no session runs on Codex yet. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on the list. Compared with a worker on Claude Code:
 

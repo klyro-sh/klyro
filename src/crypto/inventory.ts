@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, the trust in a Codex hook.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -82,6 +82,7 @@ export const CRYPTO_INVENTORY = [
       "src/pipeline/trust.ts",
       "src/quality/scenario.ts",
       "src/runtimes/claude-code/plugin.ts",
+      "src/runtimes/codex/session-hooks.ts",
       "src/sessions/activity.ts",
       "src/sessions/service.ts",
       "src/tickets/brief.ts",

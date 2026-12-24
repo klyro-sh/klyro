@@ -115,3 +115,27 @@ ignore_default_excludes = false
 
 [shell_environment_policy.set]
 PATH = "<plugin>/bin:/opt/bin:/bin"
+
+[hooks]
+PreToolUse = [{ hooks = [{ type = "command", command = "'/opt/node' '/opt/klyro/dist/bin.js' hook guard-tool --runtime codex", timeout = 30, onFailure = "block" }] }]
+SessionStart = [{ hooks = [{ type = "command", command = "'/opt/node' '/opt/klyro/dist/bin.js' hook session-start --runtime codex", timeout = 30, onFailure = "block", additionalContextLimit = 0 }] }]
+UserPromptSubmit = [{ hooks = [{ type = "command", command = "'/opt/node' '/opt/klyro/dist/bin.js' hook prompt --runtime codex", timeout = 30 }] }]
+Stop = [{ hooks = [{ type = "command", command = "'/opt/node' '/opt/klyro/dist/bin.js' hook stop --runtime codex", timeout = 30 }] }]
+SessionEnd = [{ hooks = [{ type = "command", command = "'/opt/node' '/opt/klyro/dist/bin.js' hook session-end --runtime codex", timeout = 3 }] }]
+
+[hooks.state]
+"<base>/state/codex-home/klyro-0123456789abcdef.config.toml:pre_tool_use:0:0".trusted_hash = "sha256:be862748c85256885c3cea668ea72d9893b23fec09e143a90710ae30b6cb5428"
+"<base>/state/codex-home/klyro-0123456789abcdef.config.toml:session_start:0:0".trusted_hash = "sha256:65c023b84c9ddb5346a1fb3a5d9129d81f0fd285ef129b44da64536837dc40b7"
+"<base>/state/codex-home/klyro-0123456789abcdef.config.toml:user_prompt_submit:0:0".trusted_hash = "sha256:470b859ac036bfc3fff809bd749a9f9f8001b98a30576e01499a7561e20cbc69"
+"<base>/state/codex-home/klyro-0123456789abcdef.config.toml:stop:0:0".trusted_hash = "sha256:70338d8aa075465c467ffbc67d9f0ddc7d636fb8b83dce8a8e7d0e5d268c0a53"
+"<base>/state/codex-home/klyro-0123456789abcdef.config.toml:session_end:0:0".trusted_hash = "sha256:2a683ab6b6bfca48f21a7c6f20d0c595c4b1a12743e0d2b50c022370c84a5540"
+
+[mcp_servers.klyro]
+command = "/opt/node"
+args = ["/opt/klyro/dist/bin.js", "outside-commands"]
+env_vars = ["KLYRO_SESSION", "KLYRO_ROLE", "KLYRO_REF", "KLYRO_ROOT", "KLYRO_TRACK", "KLYRO_NODE"]
+required = true
+startup_timeout_sec = 30
+enabled_tools = ["run"]
+default_tools_approval_mode = "approve"
+tool_timeout_sec = 43200

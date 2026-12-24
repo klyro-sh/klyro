@@ -5,7 +5,8 @@ import { configFileIn, credentialFilesFile, type Env } from "../paths.js";
 import { insideRoot, proveInWorktree, type ProveInWorktree } from "../quality/journal.js";
 import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-adapters.js";
 import type { HookAdapter } from "../runtimes/types.js";
-import { NO_HOOK_KIND } from "./hook-arguments.js";
+import { questionReason } from "./chat-question.js";
+import { EVERY_TOOL_HOOK, NO_HOOK_KIND } from "./hook-arguments.js";
 import type { Realpath } from "./helper-guard.js";
 import { type GuardContext, ghCallCounts, ghReadCount, guardBash, guardFile } from "./hooks.js";
 
@@ -27,7 +28,7 @@ export const loadBudgetGuard: BudgetLoader = async () => {
   return { readBudget, budgetLow: guard.budgetLow, guardPercent: guard.guardPercent, noteOnce: guard.noteOnce, guardLogLine: guard.guardLogLine, resetTime: guard.resetTime };
 };
 
-/** What a caller of runGuardHook may set; only `kind` is for more than tests. */
+/** What a caller of runGuardHook may set; only `kind` and `away` are for more than tests. */
 export interface GuardHookOptions {
   /** The runtime kind that sent the call; Claude Code's when unset. */
   readonly kind?: string;
@@ -36,10 +37,18 @@ export interface GuardHookOptions {
   readonly now?: () => number;
   readonly loadBudget?: BudgetLoader;
   readonly realpath?: Realpath;
+  /** Whether the owner is away, for the words that refuse a question. The caller reads it: the guard loads no config. Not away when unset. */
+  readonly away?: () => Promise<{ readonly away: boolean }>;
 }
 
 /** Why a call is refused when its check failed, on a kind that fails closed. Never the error's message, which can quote the call. */
 export const CHECK_FAILED_REASON = "this call could not be checked, so it is refused. If it happens again, run `klyro doctor` or tell your manager.";
+
+/** Why `guard-tool` refuses a tool it does not know. */
+export const UNKNOWN_TOOL_REASON = "this tool is not part of a Klyro session, so it is refused. Work with the shell, the patch tool and the tool `run` of the server `klyro`.";
+
+/** Why `guard-tool` refuses a worker's shell call that `klyro outside-commands` takes. */
+export const RUN_TOOL_REASON = "this command has no sign-in in the shell. Give the same text to the tool `run` of the server `klyro`, which runs it outside the sandbox.";
 
 /**
  * The hook's stdout: a deny decision as JSON, or "" when the call may run.
@@ -51,7 +60,10 @@ export const CHECK_FAILED_REASON = "this call could not be checked, so it is ref
  * A Klyro session's gh read is refused while the owner's budget is below the
  * budget guard's share (src/github/budget-guard.ts); that step runs only after
  * guardBash allowed the call, and any error in it allows the call.
- * `guard-helper` fails closed on every kind (helperReply).
+ * `guard-helper` fails closed on every kind (helperReply). `guard-tool` is the
+ * one hook for every tool of a kind that fails closed: it makes the checks of
+ * `guard-bash`, `guard-file` or `ask`, by the tool the adapter read, and
+ * refuses a tool it does not know. Claude Code has no such hook, so it throws.
  */
 export async function runGuardHook(
   hook: string,
@@ -61,14 +73,14 @@ export async function runGuardHook(
   configDir: string,
   options: GuardHookOptions = {},
 ): Promise<string> {
-  const { now = Date.now, loadBudget = loadBudgetGuard, realpath, kind = DEFAULT_HOOK_KIND } = options;
+  const { now = Date.now, loadBudget = loadBudgetGuard, realpath, kind = DEFAULT_HOOK_KIND, away = async () => ({ away: false }) } = options;
   const adapter = options.adapter ?? hookAdapter(kind);
-  if (adapter === undefined) throw new Error(NO_HOOK_KIND);
   const closed = failsClosed(kind);
+  if (adapter === undefined || (hook === EVERY_TOOL_HOOK && !closed)) throw new Error(NO_HOOK_KIND);
   if (hook === "guard-helper") return helperReply(adapter, closed, env, stdin, stateDir, configDir, realpath);
   let reason: string | undefined;
   try {
-    reason = await callReason(adapter, closed, hook, env, stdin, stateDir, configDir, now, loadBudget);
+    reason = await callReason(adapter, closed, hook, env, stdin, stateDir, configDir, now, loadBudget, away);
   } catch (error) {
     if (!closed) throw error;
     reason = CHECK_FAILED_REASON;
@@ -76,7 +88,7 @@ export async function runGuardHook(
   return adapter.reply(hook, reason === undefined ? { kind: "none" } : { kind: "deny", reason });
 }
 
-/** Why `guard-bash` or `guard-file` refuses the call on stdin, or undefined when it may run. `closed` refuses what cannot be read. */
+/** Why `guard-bash`, `guard-file` or `guard-tool` refuses the call on stdin, or undefined when it may run. `closed` refuses what cannot be read. */
 async function callReason(
   adapter: HookAdapter,
   closed: boolean,
@@ -87,10 +99,14 @@ async function callReason(
   configDir: string,
   now: () => number,
   loadBudget: BudgetLoader,
+  away: NonNullable<GuardHookOptions["away"]>,
 ): Promise<string | undefined> {
   const event = adapter.event(hook, stdin);
   if (event?.kind !== "tool-call") return closed ? CHECK_FAILED_REASON : undefined;
   if (event.unreadable !== undefined) return `this call cannot be checked: ${event.unreadable}.`;
+  if (event.tool === "allowed") return undefined;
+  if (event.tool === "unknown") return UNKNOWN_TOOL_REASON;
+  if (event.tool === "ask-user") return questionReason(env.KLYRO_ROLE, away);
   // On a kind that fails open, a record that cannot be read refuses nothing, so the guard's other rules still run.
   const files = await recordedFiles(stateDir).catch((error: unknown) => {
     if (closed) throw error;
@@ -105,8 +121,10 @@ async function callReason(
       event.outsideSandbox
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
         : await shellCallReason(command, env, context, { stateDir, configDir, now, loadBudget });
+    // Last, so every other reason wins. Loaded only here: a hook of Claude Code never needs it.
+    if (reason === undefined && hook === EVERY_TOOL_HOOK && env.KLYRO_ROLE === "worker" && (await import("./listed-commands.js")).isListedCommand(command)) reason = RUN_TOOL_REASON;
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
-  } else if (event.tool === "read" || event.tool === "write") {
+  } else {
     const paths = [event.path, ...(event.morePaths ?? [])].filter((path): path is string => path !== undefined && path !== "");
     for (const path of paths) {
       reason = guardFile(path, context);

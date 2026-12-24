@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -6,6 +7,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { codexLaunchArgs } from "../src/runtimes/codex/argv.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { codexSessionEnv, prepareCodexSession } from "../src/runtimes/codex/session-file.js";
+import { hookIdentity, trustedHash } from "../src/runtimes/codex/session-hooks.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { renderCodexSessionSettings } from "../src/runtimes/codex/session-settings.js";
 import type { SessionPrepareInput } from "../src/runtimes/types.js";
@@ -16,7 +18,7 @@ import { buildSecurityPolicy, ownMcpAddresses, settingsFile } from "../src/sessi
 import { launchRecordFile, SessionService, type TmuxHost } from "../src/sessions/service.js";
 import type { NewSessionOptions } from "../src/sessions/tmux.js";
 import { FakeClock, tempDir } from "./helpers.js";
-import { readToml } from "./toml.js";
+import { readToml, type TomlValue } from "./toml.js";
 
 /** What a session on Codex reads at its start (klyro-sh/klyro#630). Codex is not installed: only texts and files are looked at. */
 
@@ -46,6 +48,8 @@ const ID = "klyro-0123456789abcdef";
 const OLD = "klyro-00000000000000aa";
 const PLUGIN_BIN = join(import.meta.dirname, "..", "plugin", "bin");
 const SECRET = "made-up-content";
+const NODE = "/opt/node";
+const BIN = "/opt/klyro/dist/bin.js";
 
 let base: string;
 let state: string;
@@ -94,10 +98,33 @@ const argv = (id = ID) =>
   codexLaunchArgs("codex", { name: "klyro-worker-octo-app-12", model: null, effort: null, settingsFile: "/s.json", pluginDir: null, appendSystemPrompt: null }, id);
 
 const prepare = (over: Partial<SessionPrepareInput> = {}, command = "codex") =>
-  prepareCodexSession(command, { argv: argv(), role: "worker", cwd: worktree, settings: policy(), stateDir: state, home, path: "/opt/bin:/bin", node: undefined, bin: undefined, ...over });
+  prepareCodexSession(command, { argv: argv(), role: "worker", cwd: worktree, settings: policy(), stateDir: state, home, path: "/opt/bin:/bin", node: NODE, bin: BIN, ...over });
 
 const written = (id = ID) => readFile(join(codexHome, `${id}.config.toml`), "utf8");
 const configs = async () => (await readdir(codexHome).catch(() => [])).filter((name) => /^klyro-/.test(name)).sort();
+
+/** The events of the hooks, as the file and as a trust key names them, in the file's order. */
+const EVENTS = { PreToolUse: "pre_tool_use", SessionStart: "session_start", UserPromptSubmit: "user_prompt_submit", Stop: "stop", SessionEnd: "session_end" };
+
+/** The one hook of each event in a settings file's text. */
+function hooksIn(text: string): Record<string, { type: string; command: string; timeout: number; onFailure?: "block"; additionalContextLimit?: number }> {
+  const groups = Object.entries(Object.fromEntries(readToml(text).get("hooks") ?? [])) as [string, TomlValue][];
+  return Object.fromEntries(groups.map(([event, value]) => {
+    const [group, ...others] = value as unknown as { hooks: { type: string; command: string; timeout: number }[] }[];
+    expect(others).toEqual([]);
+    expect(Object.keys(group ?? {}), event).toEqual(["hooks"]);
+    expect(group?.hooks, event).toHaveLength(1);
+    return [event, group!.hooks[0]!];
+  }));
+}
+
+/** Codex's rules for the trust of the hooks in a settings file at `file`. */
+function expectTrust(text: string, file: string): void {
+  const hooks = hooksIn(text);
+  const trust = Object.fromEntries(readToml(text).get("hooks.state") ?? []);
+  expect(Object.keys(hooks)).toEqual(Object.keys(EVENTS));
+  expect(trust).toEqual(Object.fromEntries(Object.entries(EVENTS).map(([event, label]) => [`${JSON.stringify(`${file}:${label}:0:0`)}.trusted_hash`, trustedHash(hookIdentity(label, hooks[event]!))])));
+}
 
 describe("the settings file", () => {
   it("is the fixture's, owner-only, and the same again for the same command line", async () => {
@@ -130,6 +157,43 @@ describe("the settings file", () => {
     expect(Object.fromEntries(tables.get("shell_environment_policy.set") ?? [])).toEqual({ PATH: `${PLUGIN_BIN}:/opt/bin:/bin` });
   });
 
+  it("registers five hooks and trusts exactly these", async () => {
+    await prepare();
+    const text = await written();
+    const command = (name: string) => `'${NODE}' '${BIN}' hook ${name} --runtime codex`;
+    expect(hooksIn(text)).toEqual({
+      PreToolUse: { type: "command", command: command("guard-tool"), timeout: 30, onFailure: "block" },
+      SessionStart: { type: "command", command: command("session-start"), timeout: 30, onFailure: "block", additionalContextLimit: 0 },
+      UserPromptSubmit: { type: "command", command: command("prompt"), timeout: 30 },
+      Stop: { type: "command", command: command("stop"), timeout: 30 },
+      SessionEnd: { type: "command", command: command("session-end"), timeout: 3 },
+    });
+    expectTrust(text, join(codexHome, `${ID}.config.toml`));
+    expect(text.match(/trusted_hash/g)).toHaveLength(5);
+    expect([...readToml(text).keys()].slice(-3)).toEqual(["hooks", "hooks.state", "mcp_servers.klyro"]);
+  });
+
+  it("registers one server, with one tool", async () => {
+    await prepare();
+    expect(Object.fromEntries(readToml(await written()).get("mcp_servers.klyro") ?? [])).toEqual({
+      command: NODE, args: [BIN, "outside-commands"], env_vars: ["KLYRO_SESSION", "KLYRO_ROLE", "KLYRO_REF", "KLYRO_ROOT", "KLYRO_TRACK", "KLYRO_NODE"],
+      required: true, startup_timeout_sec: 30, enabled_tools: ["run"], default_tools_approval_mode: "approve", tool_timeout_sec: 43_200,
+    });
+  });
+
+  it("gives a shell Klyro's own program and arguments, whatever their paths hold", async () => {
+    // A real /bin/sh on purpose: only it says how the quoting is read.
+    const node = await put(join(base, "it's a \"$HOME\" `node`; exit"), '#!/bin/sh\nprintf "%s\\n" "$0" "$@"\n');
+    await chmod(node, 0o700);
+    const bin = join(base, "kly'ro $(x)", "bin.js");
+    await prepare({ node, bin });
+    const text = await written();
+    const { PreToolUse } = hooksIn(text);
+    expect(execFileSync("/bin/sh", ["-c", PreToolUse?.command ?? ""], { encoding: "utf8" })).toBe([node, bin, "hook", "guard-tool", "--runtime", "codex", ""].join("\n"));
+    expect(readToml(text).get("mcp_servers.klyro")?.get("command")).toBe(node);
+    expectTrust(text, join(codexHome, `${ID}.config.toml`));
+  });
+
   it("names a writable folder that is a link in a warning, and leaves it out", async () => {
     await mkdir(join(base, "elsewhere"));
     await symlink(join(base, "elsewhere"), join(base, "linked"));
@@ -146,6 +210,8 @@ describe("the settings file", () => {
     await prepare({ stateDir: given, cwd: join(given, "worktrees", "octo", "app", "12"), settings: policy({ stateDir: given, realPaths: { [given]: state } }) });
     expect(readToml(await written()).get(`permissions.${ID}.filesystem`)?.get(gitDir)).toBe("write");
     expect(codexSessionEnv(given)).toEqual({ CODEX_HOME: codexHome });
+    // `codexHome` is below the real name, not the given one.
+    expectTrust(await written(), join(codexHome, `${ID}.config.toml`));
   });
 });
 
@@ -213,6 +279,11 @@ describe("it refuses, and writes no settings file, for", () => {
 
   it("a missing PATH, before it changes the home folder", async () => {
     for (const path of [undefined, ""]) expect(await refusal({ path })).toContain("no PATH");
+    expect(await readdir(codexHome)).toEqual(["auth.json"]);
+  });
+
+  it.each(["node", "bin"] as const)("a missing path of Klyro's own %s, without which no guard would run", async (name) => {
+    for (const path of [undefined, ""]) expect(await refusal({ [name]: path })).toContain("would run without its guard");
     expect(await readdir(codexHome)).toEqual(["auth.json"]);
   });
 
@@ -326,11 +397,13 @@ it("a worker starts and is restored through the session service, with the capabi
     clock,
     env: { PATH: "/opt/bin:/bin", KLYRO_STATE_DIR: state },
     home,
+    node: NODE,
+    roles: { configDir: join(base, "config"), bin: BIN },
     warn: (message) => void warned.push(message),
     resolveRuntime: () => runtime,
     sandbox: { configDir: join(base, "config"), support: async () => ({ ok: true, detail: "ok" }) },
   });
-  await service.startWorker(ticket, { prompt: "-go" });
+  await service.startWorker(ticket, { prompt: "-go", track: parseTicketRef("octo/app#1") });
 
   const [first] = started;
   const id = first?.command[first.command.indexOf("--profile") + 1] ?? "";
@@ -339,6 +412,10 @@ it("a worker starts and is restored through the session service, with the capabi
   expect(JSON.parse(await readFile(launchRecordFile(state, name), "utf8"))).toMatchObject({ runtime: "cx", argv: launch });
   const text = await written(id);
   expect(readToml(text).get("")?.get("default_permissions")).toBe(id);
+  // Every variable this launch sets for Klyro reaches the server, a new one too.
+  const own = Object.keys(first?.env ?? {}).filter((variable) => variable.startsWith("KLYRO_"));
+  expect(own).toEqual(expect.arrayContaining(["KLYRO_TRACK", "KLYRO_NODE"]));
+  expect([...(readToml(text).get("mcp_servers.klyro")?.get("env_vars") as string[])].sort()).toEqual(own.sort());
 
   // The session is gone, and its settings file was changed meanwhile.
   live = [];

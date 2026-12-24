@@ -12,6 +12,7 @@ import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
 import { prepareCodexHome } from "./home.js";
 import { PROFILE_NAME } from "./sandbox.js";
+import { sessionHooksText } from "./session-hooks.js";
 import { type SessionPlace, sessionProfile } from "./session-profile.js";
 import { codexSessionSettingsSchema, NEEDS_SANDBOX } from "./session-settings.js";
 import { tomlString } from "./toml.js";
@@ -32,8 +33,9 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   if (input.role !== "worker" || settings.data.role !== "worker" || settings.data.sandbox === null) throw new Refusal(NEEDS_SANDBOX);
   const id = launchProfileName(input.argv);
   if (id === undefined) throw new Refusal("The session's command line is not one Klyro builds for Codex. Start the session again");
-  const { path } = input;
+  const { path, node, bin } = input;
   if (!path) throw new Refusal("Klyro's own environment has no PATH, so a session on Codex would find no programs. Set PATH, then start the session again");
+  if (!node || !bin) throw new Refusal("Klyro does not know its own Node or `dist/bin.js` here, so a session on Codex would run without its guard. Start the session with the `klyro` command");
 
   const place = await orCode("find the session's folders", () => sessionPlace(input));
   await refuseProjectConfig(place);
@@ -41,7 +43,10 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   await requireSignIn(home, command);
 
   const profile = await orCode("write the session's Codex permission profile", async () => sessionProfile(settings.data, place, { name: id }));
-  await orCode("write the session's Codex settings file", () => writeFileAtomic(join(home, fileName(id)), sessionFileText(profile.text, path), PRIVATE_FILE_MODE));
+  // `home` is below the state folder's real path, and Codex's trust in a hook names the file by it.
+  const file = join(home, fileName(id));
+  const text = `${sessionFileText(profile.text, path)}\n${sessionHooksText({ file, node, bin })}`;
+  await orCode("write the session's Codex settings file", () => writeFileAtomic(file, text, PRIVATE_FILE_MODE));
 
   return {
     warnings: [
@@ -155,7 +160,7 @@ notice.hide_rate_limit_model_nudge = true
 notice.hide_gov_cloud_guidance = true
 `;
 
-/** The whole file. `profile` starts with a key at the root too, so it comes before every other table. */
+/** The file but for the hooks and the server. `profile` starts with a key at the root too, so it comes before every other table. */
 const sessionFileText = (profile: string, path: string) => `${ROOT_KEYS}
 ${profile}
 [shell_environment_policy]

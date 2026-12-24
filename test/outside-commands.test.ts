@@ -13,10 +13,11 @@ import { parseConfig } from "../src/config.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { appendBudget, BUDGET_DIR } from "../src/github/budget.js";
 import {
-  createOutsideCommands, KeptOutput, NOT_LISTED_REASON, type OutsideCommands, type OutsideCommandsDeps, programStarter, readListedCommand, type StartOptions, type StartProgram, TOO_LONG_REASON, TOO_MANY_REASON,
+  createOutsideCommands, KeptOutput, type OutsideCommands, type OutsideCommandsDeps, programStarter, type StartOptions, type StartProgram, TOO_LONG_REASON, TOO_MANY_REASON,
 } from "../src/outside-commands.js";
 import { credentialFilesFile } from "../src/paths.js";
 import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
+import { NOT_LISTED_REASON, readListedCommand } from "../src/plugin/listed-commands.js";
 import { guardBash, LENGTH_REASON, PLAIN_CALL_REASON, PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
