@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -213,7 +213,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       // One feed for both pages: it reads the files only while a client listens.
       const feed = new LiveFeed({ store: box.store, registry: trackRegistry(deps.paths), events: eventBus(deps), clock, watch: feedWatch(deps), log: print });
       const signIn = signInConfig(deps);
-      const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), log: print });
+      // One for both pages and for streams and terminals alike, so one timer looks after all that is open.
+      const open = openSessions(deps, { signInConfig: signIn, log: print });
+      const terminal = sessionTerminals(deps, { signInOn: () => signIn.signInOn(), openSessions: open, log: print });
       const away = awayControl(deps);
       const priority = ticketPriority(deps, views);
       const admin = createAdminService(deps, views, passkeys);
@@ -222,7 +224,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const codes = identityCodes(deps);
       // One for both listeners, so a client's counts outlive a restart of the Tailscale one.
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, mcp, log: print, onAnswered });
+      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
@@ -241,10 +243,11 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             updates,
             remoteKeys,
             enrollment: enrollmentStore(deps),
-            // The same three as the localhost page, so one cached reader decides for both.
+            // The same four as the localhost page, so one cached reader decides for both.
             identity,
             identityCodes: codes,
             signInConfig: signIn,
+            openSessions: open,
             mcp,
             feed,
             terminal,

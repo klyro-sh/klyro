@@ -14,8 +14,9 @@ import { SettingsService } from "../src/settings.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { rolesView } from "../src/roles.js";
 import { WebViews } from "../src/web/views.js";
-import { LiveFeed } from "../src/web/feed.js";
-import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
+import { LiveFeed, type LiveFeedDeps } from "../src/web/feed.js";
+import { type InboxServerDeps, type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
+import { OpenSessions, type OpenSessionsDeps } from "../src/web/open-sessions.js";
 import { McpHttp } from "../src/web/mcp.js";
 import type { McpServices } from "../src/mcp/server.js";
 import { type AdminService, configFields } from "../src/web/admin.js";
@@ -45,8 +46,25 @@ export function mcpOver(at: { readonly dir: string; readonly clock: FakeClock; r
   });
 }
 
+/** What watches the open streams and terminals, with a timer the test turns: `turn` runs it once and waits, `timers` counts those running. */
+export function watched(deps: Omit<OpenSessionsDeps, "every">) {
+  const running = new Map<() => void, number>();
+  const openSessions = new OpenSessions({
+    ...deps,
+    every: (ms, fn) => {
+      running.set(fn, ms);
+      return () => void running.delete(fn);
+    },
+  });
+  const turn = async () => {
+    for (const fn of [...running.keys()]) fn();
+    await openSessions.look();
+  };
+  return { openSessions, turn, timers: () => [...running.values()] };
+}
+
 /** The localhost page's server over a folder of its own, closed after the test. */
-export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; mcp?: Partial<McpServices>; log?: (line: string) => void } = {}) {
+export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; mcp?: Partial<McpServices>; terminal?: (open: OpenSessions) => NonNullable<InboxServerDeps["terminal"]>; feedDeps?: Partial<LiveFeedDeps>; log?: (line: string) => void } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -93,7 +111,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     settings,
     clock,
   });
-  const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {} }) : undefined;
+  const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {}, ...options.feedDeps }) : undefined;
   const identity = new IdentityStore(dir, clock);
   stores.push(identity);
   const mcp = options.mcp === undefined ? undefined : mcpOver({ dir, clock, registry, inbox }, options.mcp);
@@ -106,7 +124,11 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
     },
   } as unknown as AdminService;
+  const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
+  const open = watched({ identity, signInConfig: signIn, clock });
   const start = (port: number) => startInboxServer({
+    openSessions: open.openSessions,
+    ...(options.terminal !== undefined ? { terminal: options.terminal(open.openSessions) } : {}),
     inbox,
     passkeys,
     clock,
@@ -120,7 +142,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     ...(feed !== undefined ? { feed } : {}),
     identity,
     identityCodes: codes,
-    signInConfig: options.signInConfig ?? signInConfig({ paths: { configFile }, clock }),
+    signInConfig: signIn,
     ...(mcp !== undefined ? { mcp } : {}),
     ...(options.admin === true ? { admin } : {}),
     ...(options.log !== undefined ? { log: options.log } : {}),
@@ -141,5 +163,5 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     });
     return { status: response.status, body: (await response.json().catch(() => ({}))) as Record<string, unknown>, headers: response.headers };
   };
-  return { server, restart, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity, clock, codes };
+  return { server, restart, origin, api, inbox, events, dir, configFile, configDir, passkeys, identity, clock, codes, feed, open };
 }

@@ -30,6 +30,7 @@ import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
 import { createTrackService, findingStore, klyroFiles, trackRegistry } from "../src/context.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
@@ -146,6 +147,7 @@ async function local(options: { actions?: boolean; real?: PortalActions; world?:
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     ...(options.actions !== false ? { actions, away } : {}),
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
   });
@@ -294,6 +296,7 @@ async function remote(options: { world?: PriorityWorld; full?: boolean } = {}) {
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     away,
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
     ...(opened !== undefined ? { full: opened.fullRemote, listedConfig: opened.listedConfig } : {}),

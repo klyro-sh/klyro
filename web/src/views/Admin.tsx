@@ -12,6 +12,7 @@ import { PasskeyNotice } from "./PasskeyNotice";
 import { type SectionId, useDraft } from "./Settings";
 import { ACCESS_GROUPS, inConfigSection } from "./settings/areas";
 import { ConfigSection } from "./settings/ConfigSection";
+import { Devices } from "./settings/Devices";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
@@ -103,6 +104,7 @@ export function AdminSections({
       </div>
       <div hidden={section !== "access"}>
         <SignOut />
+        <Devices shown={section === "access"} passkey={remote?.passkey.registered} />
         <PasskeySection remote={remote} reload={passkeyChanged} />
         <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
         <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
@@ -479,7 +481,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
           </div>
           {remote.enabled && (
             <div className="card">
-              <h3>Devices</h3>
+              <h3>Device passkeys</h3>
               <p className="muted small">
                 A device registers its own passkey on the Tailscale page with a one-time code from {onTailscale ? "Access on Klyro's Mac" : "here"}. The code works once, for ten minutes, and needs {onTailscale ? "the Mac's" : "your"} passkey.
               </p>

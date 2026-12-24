@@ -1,10 +1,11 @@
 import { z } from "zod";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
-import { relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
+import { deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
   type ConfigView,
+  type DevicesView,
   HEALTH_ACTIONS,
   type HealthView,
   type ImproveView,
@@ -250,6 +251,8 @@ export const adminActionSchema = z
     z.strictObject({ id: z.literal("passkey-replace") }),
     z.strictObject({ id: z.literal("remote-enroll") }),
     uninstallAction,
+    deviceRevokeAction,
+    signOutEverywhereAction,
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, or a track switch. */
@@ -269,6 +272,26 @@ export const adminActionBody = z
 export const adminResultSchema = z
   .strictObject({ command: z.string(), lines: z.array(z.string()), remote: remoteViewSchema })
   .meta({ id: "AdminResult" });
+/** The devices signed in to either page. No token, hash, credential id, public key or address is in it. */
+export const devicesSchema = z
+  .strictObject({
+    devices: z.array(
+      z.strictObject({
+        id: z.string(),
+        kind: z.enum(["local-browser", "remote-browser"]).describe("The page it is for: the localhost page or the Tailscale page"),
+        label: z.string(),
+        enrolledAt: iso,
+        lastSeenAt: iso,
+        sessions: z.number().int().describe("How many live sessions it has"),
+        current: z.boolean().describe("Whether this request came from it"),
+      }),
+    ),
+  })
+  .meta({ id: "Devices" });
+/** Revoke one device or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
+export const devicesBody = z
+  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
+  .meta({ id: "DevicesRequest" });
 export const enrollResultSchema = z
   .strictObject({ command: z.string(), code: z.string(), expires: iso, url: z.string(), remote: remoteViewSchema })
   .meta({ id: "EnrollResult" });
@@ -294,6 +317,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,
+  Assert<Matches<z.infer<typeof devicesSchema>, DevicesView>>,
   // The Health page's cause list is the clerk's own.
   Assert<Matches<(typeof STALL_FIX_CAUSES)[number], (typeof STALL_CAUSES)[number]>>,
 ];

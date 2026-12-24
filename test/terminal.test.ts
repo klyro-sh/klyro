@@ -22,8 +22,10 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { screenSchema } from "../src/web/schemas-terminal.js";
+import { LiveFeed } from "../src/web/feed.js";
 import { LOCAL_PAGE_CSP, refuseUpgrade, type RunningInboxServer, SECURITY_HEADERS, startInboxServer } from "../src/web/server.js";
 import { HELLO_TIMEOUT_MS, MAX_INPUT_BYTES, MAX_TERMINALS, SessionTerminals, type SessionTerminalsDeps } from "../src/web/terminal.js";
+import { watched } from "./serve-inbox.js";
 import { WebViews } from "../src/web/views.js";
 import type { Peer } from "../src/remote/tailscale.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
@@ -97,6 +99,9 @@ class FakeTmux {
 
   readonly spawn: ControlSpawn = (program, args) => {
     this.spawned.push({ program, args });
+    // Its own, so that the end of one process is not told to the one started last.
+    let data: (chunk: Buffer) => void = () => {};
+    let exit: (code: number | null, stderr: string) => void = () => {};
     const proc: ControlProcess = {
       write: (line) => {
         this.lines.push(line);
@@ -106,18 +111,18 @@ class FakeTmux {
         this.ended++;
         if (this.silent) return;
         setImmediate(() => {
-          this.send("%exit\n");
-          this.exit(0, "");
+          data(Buffer.from("%exit\n"));
+          exit(0, "");
         });
       },
       kill: () => {
         this.killed++;
       },
       onData: (listener) => {
-        this.data = listener;
+        data = this.data = listener;
       },
       onExit: (listener) => {
-        this.exit = listener;
+        exit = this.exit = listener;
       },
     };
     setImmediate(() => {
@@ -256,7 +261,7 @@ afterEach(async () => {
   for (const s of remoteServers.splice(0)) await s.close();
 });
 
-type SetupOptions = Partial<Pick<SessionTerminalsDeps, "maxBuffered" | "log" | "registry" | "signInOn" | "authorize">>;
+type SetupOptions = Partial<Pick<SessionTerminalsDeps, "maxBuffered" | "log" | "registry" | "signInOn" | "authorize">> & { readonly openSignIn?: () => Promise<boolean> };
 
 async function setup(options: SetupOptions = {}) {
   const dir = await tempDir();
@@ -269,7 +274,13 @@ async function setup(options: SetupOptions = {}) {
   const tmux = new FakeTmux();
   const timers: Array<() => void> = [];
   const delays: number[] = [];
+  // Off unless a test says, as the servers below have it; what is open is then never held against a session.
+  const signInConfig = { signInOn: options.openSignIn ?? (async () => false) };
+  /** The store what is open is held against. */
+  const watching = new IdentityStore(dir, clock);
+  const open = watched({ identity: watching, signInConfig, clock });
   const terminal = new SessionTerminals({
+    openSessions: open.openSessions,
     registry: options.registry ?? sessions,
     signInOn: options.signInOn ?? (async () => false),
     authorize:
@@ -326,7 +337,7 @@ async function setup(options: SetupOptions = {}) {
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
   await writeFile(join(uiDir, "index.html"), "<!doctype html>app");
-  return { dir, clock, terminal, tmux, runs, timers, delays, inbox, passkeys, remoteKeys, settings, views, uiDir };
+  return { dir, clock, terminal, tmux, runs, timers, delays, inbox, passkeys, remoteKeys, settings, views, uiDir, open, watching };
 }
 
 /** The localhost server's sign-in wiring, with sign-in off. */
@@ -340,7 +351,7 @@ function signInOff(dir: string, clock: FakeClock) {
 
 async function local(options: SetupOptions = {}) {
   const s = await setup(options);
-  const server = await startInboxServer({ ...signInOff(s.dir, s.clock), inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+  const server = await startInboxServer({ ...signInOff(s.dir, s.clock), openSessions: s.open.openSessions, inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
   inboxServers.push(server);
   const origin = `http://localhost:${server.port}`;
   return { ...s, server, origin };
@@ -857,14 +868,16 @@ describe("gated web terminal", () => {
       const clock = new FakeClock();
       await new SessionRegistry(join(paths.stateDir, "sessions.json")).put({ name: SESSION, role: "worker", ref: "o/r#2", cwd: paths.stateDir, startedAt: "2026-12-10T10:00:00.000Z" });
       const tmux = new FakeTmux();
+      const { openSessions } = watched({ identity: new IdentityStore(paths.stateDir, clock), signInConfig: { signInOn: async () => true }, clock });
       const terminal = sessionTerminals(
         { env: {}, paths, clock, run: async () => ({ code: 0, stdout: "", stderr: "" }) },
-        { signInOn: async () => true, spawn: tmux.spawn, after: () => () => {} },
+        { signInOn: async () => true, openSessions, spawn: tmux.spawn, after: () => () => {} },
       );
       const s = await setup();
       const identity = new IdentityStore(paths.stateDir, clock);
       const server = await startInboxServer({
         inbox: s.inbox, passkeys: s.passkeys, clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal,
+        openSessions,
         identity,
         identityCodes: identityCodes({ paths, clock }),
         signInConfig: { signInOn: async () => true },
@@ -957,6 +970,191 @@ describe("session screen route", () => {
   });
 });
 
+describe("a web terminal and its sign-in session", () => {
+  const PASSKEY = { credentialId: "fake-credential", publicKey: Buffer.from("a10326", "hex").toString("base64url") };
+  const keys = (tmux: FakeTmux) => tmux.lines.filter((l) => l.startsWith("send-keys"));
+  const until = async (done: () => boolean) => {
+    for (let i = 0; i < 2_000 && !done(); i++) await tick();
+  };
+
+  /** The localhost page with sign-in on, and a terminal open for a token of its own. */
+  async function signedIn(options: { signIn?: () => Promise<boolean> } = {}) {
+    const signInOn = options.signIn ?? (async () => true);
+    let identity: IdentityStore | undefined;
+    const s = await setup({ signInOn, openSignIn: signInOn, authorize: async (token, host) => (await identity?.check(token, `http://${host}`)) !== undefined });
+    const store = new IdentityStore(s.dir, s.clock);
+    identity = store;
+    const feed = new LiveFeed({ store: { list: async () => [] }, registry: { list: async () => [] }, events: { read: async () => [] }, clock: s.clock, every: () => () => {} });
+    const server = await startInboxServer({ feed, ...signInOff(s.dir, s.clock), signInConfig: { signInOn }, openSessions: s.open.openSessions, inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+    inboxServers.push(server);
+    const origin = `http://localhost:${server.port}`;
+    const device = await store.addDevice({ kind: "local-browser", label: "Safari", ...PASSKEY });
+    const token = async () => (await store.startSession(device.id, origin)).token;
+    const dial = () => open(server.port, `/api/v1/sessions/${SESSION}/terminal`, { Host: `localhost:${server.port}`, Origin: origin });
+    const attach = async (withToken?: string) => {
+      const t = await dial();
+      t.ws.send(hello(withToken));
+      await t.next(1);
+      return t;
+    };
+    const post = (path: string, bearer: string) => fetch(`${origin}/api/v1${path}`, { method: "POST", headers: { "X-Klyro": "1", Origin: origin, "Content-Type": "application/json", Authorization: `Bearer ${bearer}` }, body: "{}" });
+    return { ...s, origin: () => origin, port: server.port, store, device, token, dial, attach, post };
+  }
+  type Rig = Awaited<ReturnType<typeof signedIn>>;
+  const causes: Array<[string, (s: Rig, token: string) => Promise<unknown>]> = [
+    ["a sign-out by another process", (s, token) => s.store.endSession(token)],
+    ["signing out everywhere", (s) => s.store.endAllSessions()],
+    ["a revoke", (s) => s.store.revokeDevice(s.device.id)],
+    ["the passkey's removal", (s) => s.store.removeForCredential(PASSKEY.credentialId)],
+    ["a reset", (s) => s.store.reset()],
+    ["12 hours without keys", async (s) => s.clock.advance(12 * 60 * 60_000)],
+    ["a sessions file that does not parse", (s) => writeFile(join(s.dir, "identity", "sessions.json"), "{")],
+    ["a devices file that does not parse", (s) => writeFile(join(s.dir, "identity", "devices.json"), "{")],
+  ];
+
+  it.each(causes)("closes it at the next look after %s, with a refused sign-in's code and text", async (_name, cause) => {
+    const s = await signedIn();
+    const token = await s.token();
+    const t = await s.attach(token);
+    await s.open.turn();
+    expect(t.ws.readyState).toBe(WebSocket.OPEN);
+    await cause(s, token);
+    await s.open.turn();
+    expect(await t.closed).toBe(1008);
+    expect(JSON.parse(t.messages.at(-1)?.text ?? "{}")).toEqual({ error: "not signed in, or no such session" });
+    expect(s.tmux.ended).toBe(1);
+    expect(s.open.timers()).toEqual([]);
+  });
+
+  it("closes it at once after a sign-out on the page, and leaves another session's open", async () => {
+    const s = await signedIn();
+    const [mine, others] = [await s.token(), await s.token()];
+    const t = await s.attach(mine);
+    const other = await s.attach(others);
+    expect((await s.post("/signout", mine)).status).toBe(200);
+    expect(await t.closed).toBe(1008);
+    expect(other.ws.readyState).toBe(WebSocket.OPEN);
+    other.ws.close();
+    await other.closed;
+    await until(() => s.open.timers().length === 0);
+    expect(s.open.timers()).toEqual([]);
+  });
+
+  it("lets go of tmux and the place, takes no key and is cut, whatever a client that ignores the close does", async () => {
+    const s = await signedIn();
+    const token = await s.token();
+    const all: Opened[] = [];
+    const accepted = nextServerSocket(s.port);
+    for (let i = 0; i < MAX_TERMINALS; i++) all.push(await s.attach(token));
+    const connection = await accepted;
+    await expect(s.dial()).rejects.toMatchObject({ status: 503 });
+    // It hears nothing, so it answers no close and goes on typing.
+    const deaf = all[0]!;
+    deaf.ws.pause();
+    const before = s.timers.length;
+    await s.store.endSession(token);
+    await s.open.turn();
+    expect(s.tmux.ended).toBe(MAX_TERMINALS);
+    const next = await s.attach(await s.token());
+    const typed = keys(s.tmux).length;
+    deaf.ws.send(Buffer.from("rm\r"), { binary: true });
+    deaf.ws.send(hello(token));
+    for (let i = 0; i < 50; i++) await tick();
+    expect(keys(s.tmux)).toHaveLength(typed);
+    expect(s.tmux.spawned).toHaveLength(MAX_TERMINALS + 1);
+    expect(s.delays).toContain(2_000);
+    expect(s.timers.length).toBeGreaterThan(before);
+    expect(connection.destroyed).toBe(false);
+    for (const run of [...s.timers]) run();
+    // The server cut it: the client has read nothing yet.
+    expect(connection.destroyed).toBe(true);
+    deaf.ws.resume();
+    await deaf.closed;
+    next.ws.close();
+  });
+
+  it("closes one opened with sign-in off once sign-in is on or nobody can say, but not one that sent a live token", async () => {
+    for (const later of [async () => true, async () => Promise.reject(new Error("no"))]) {
+      let signIn: () => Promise<boolean> = async () => false;
+      const s = await signedIn({ signIn: () => signIn() });
+      const none = await s.attach();
+      const live = await s.attach(await s.token());
+      await s.open.turn();
+      expect(none.ws.readyState).toBe(WebSocket.OPEN);
+      signIn = later;
+      await s.open.turn();
+      expect(await none.closed).toBe(1008);
+      expect(live.ws.readyState).toBe(WebSocket.OPEN);
+      live.ws.close();
+    }
+  });
+
+  it("keeps the session with the keys typed, and not by staying open", async () => {
+    const s = await signedIn();
+    const token = await s.token();
+    const t = await s.attach(token);
+    const seen = async () => Date.parse((await s.store.live([{ token, origin: s.origin() }]))[0]?.lastSeenAt ?? "");
+    for (let hour = 0; hour < 24; hour += 8) {
+      s.clock.advance(8 * 60 * 60_000);
+      await s.open.turn();
+      const typed = keys(s.tmux).length;
+      t.ws.send(Buffer.from("a"), { binary: true });
+      await until(() => keys(s.tmux).length > typed);
+      // The fake clock moves on when something sleeps on it, so within the minute, not at the same moment.
+      while (!(s.clock.now() - (await seen()) < 60_000)) await tick();
+    }
+    expect(t.ws.readyState).toBe(WebSocket.OPEN);
+    s.clock.advance(12 * 60 * 60_000);
+    await s.open.turn();
+    expect(await t.closed).toBe(1008);
+  });
+
+  it("reads each file once a look, and none for a key but for the one use a minute", async () => {
+    const s = await signedIn();
+    const reads: string[] = [];
+    // The one place the store reads each file.
+    const files = s.watching as unknown as Record<"readSessions" | "readDevices", () => Promise<unknown>>;
+    for (const name of ["readSessions", "readDevices"] as const) {
+      const read = files[name].bind(s.watching);
+      files[name] = () => (reads.push(name), read());
+    }
+    const check = s.watching.check.bind(s.watching);
+    let used: Promise<unknown> = Promise.resolve();
+    s.watching.check = (...args) => {
+      reads.push("check");
+      const answer = check(...args);
+      used = answer;
+      return answer;
+    };
+    const open_ = [await s.attach(await s.token()), await s.attach(await s.token()), await s.attach(await s.token())];
+    const leave = new AbortController();
+    for (let i = 0; i < 2; i++) {
+      const stream = await fetch(`${s.origin()}/api/v1/events`, { headers: { "X-Klyro": "1", Authorization: `Bearer ${await s.token()}` }, signal: leave.signal });
+      expect(stream.status).toBe(200);
+    }
+    expect(s.open.openSessions.size).toBe(5);
+    expect(s.open.timers()).toHaveLength(1);
+    await s.open.openSessions.look();
+    reads.length = 0;
+    await s.open.openSessions.look();
+    expect(reads).toEqual(["readSessions", "readDevices"]);
+    reads.length = 0;
+    s.clock.advance(60_000);
+    for (let i = 0; i < 100; i++) {
+      open_[0]?.ws.send(Buffer.from("a"), { binary: true });
+      s.clock.advance(500);
+    }
+    await until(() => keys(s.tmux).length === 100);
+    expect(keys(s.tmux)).toHaveLength(100);
+    await used;
+    // The use reads each file to check the session, and the sessions once more under the lock to write it.
+    expect(reads).toEqual(["check", "readSessions", "readDevices", "readSessions"]);
+    leave.abort();
+    for (const t of open_) t.ws.close();
+    await Promise.all(open_.map((t) => t.closed));
+  });
+});
+
 describe("web terminal over Tailscale", () => {
   const HOST = "mac.tail1234.ts.net";
   async function remote(options: { full?: boolean; peer?: Peer; whois?: () => Promise<Peer>; log?: (line: string) => void; terminal?: SetupOptions; signInOn?: () => Promise<boolean> } = {}) {
@@ -964,7 +1162,7 @@ describe("web terminal over Tailscale", () => {
     // With remote.full on, the localhost server runs beside it and hands over its handlers of the local-only routes.
     let localServer: RunningInboxServer | undefined;
     if (options.full === true) {
-      localServer = await startInboxServer({ ...signInOff(s.dir, s.clock), inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+      localServer = await startInboxServer({ ...signInOff(s.dir, s.clock), openSessions: s.open.openSessions, inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
       inboxServers.push(localServer);
     }
     const httpsPort = options.full === true ? 8443 : 443;
@@ -982,7 +1180,7 @@ describe("web terminal over Tailscale", () => {
       settings: s.settings,
       remoteKeys: s.remoteKeys,
       enrollment: new EnrollmentStore(join(s.dir, "remote-enroll.json"), s.clock),
-      ...signInOff(s.dir, s.clock),
+      ...signInOff(s.dir, s.clock), openSessions: s.open.openSessions,
       ...(options.signInOn !== undefined ? { signInConfig: { signInOn: options.signInOn } } : {}),
       terminal: s.terminal,
       clock: s.clock,
@@ -1078,6 +1276,36 @@ describe("web terminal over Tailscale", () => {
       await t.next(1);
       expect(t.messages[0]?.text).toContain("old 2");
       expect(tmux.spawned).toHaveLength(1);
+      t.ws.close();
+    }
+  });
+
+  it("with remote.full, closes a terminal whose session ended, held to the address it was issued to", async () => {
+    const page = `https://${HOST}:8443`;
+    const causes: Array<(store: IdentityStore, token: string, dir: string, clock: FakeClock, device: string) => Promise<unknown>> = [
+      (store, token) => store.endSession(token),
+      (store) => store.endAllSessions(),
+      (store) => store.removeForCredential("fake-credential"),
+      (store) => store.reset(),
+      (_store, _token, dir) => writeFile(join(dir, "identity", "sessions.json"), "{"),
+      (_store, _token, dir) => writeFile(join(dir, "identity", "devices.json"), "{"),
+      (store, _token, _dir, _clock, device) => store.revokeDevice(device),
+      async (_store, _token, _dir, clock) => clock.advance(12 * 60 * 60_000),
+    ];
+    for (const cause of causes) {
+      const s = await remote({ full: true, signInOn: async () => true, terminal: { openSignIn: async () => true } });
+      const store = new IdentityStore(s.dir, s.clock);
+      const device = await store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "fake-credential", publicKey: Buffer.from("a10326", "hex").toString("base64url") });
+      const { token } = await store.startSession(device.id, page, "100.64.0.9");
+      const t = await open(s.server.port, `/api/v1/sessions/${SESSION}/terminal`, { ...s.headers, Origin: page });
+      t.ws.send(hello(token));
+      await t.next(1);
+      await s.open.turn();
+      expect(t.ws.readyState).toBe(WebSocket.OPEN);
+      await cause(store, token, s.dir, s.clock, device.id);
+      await s.open.turn();
+      expect(await t.closed).toBe(1008);
+      expect(s.tmux.ended).toBe(1);
       t.ws.close();
     }
   });

@@ -21,6 +21,7 @@ import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, Ht
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
+import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
@@ -56,6 +57,7 @@ import type {
   adminActionBody,
   adminChallengeBody,
   configSetBody,
+  devicesBody,
   healthActionBody,
   memoryForgetBody,
   memoryForgetChallengeBody,
@@ -63,9 +65,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { addBrowser, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, SECURITY_HEADERS, type SignInConfig };
 
@@ -116,6 +118,8 @@ export interface InboxServerDeps {
   readonly identityCodes: Pick<EnrollmentStore, "take">;
   /** Whether the page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
   readonly signInConfig: SignInConfig;
+  /** The streams and terminals open on both pages, which end with their session. One for both listeners. */
+  readonly openSessions: OpenSessions;
   /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
   readonly mcp?: McpHttp;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
@@ -129,8 +133,8 @@ export interface InboxServerDeps {
 export interface RunningInboxServer {
   readonly port: number;
   readonly url: string;
-  /** Makes the handlers of the local-only routes for a Tailscale listener while `remote.full` is on (fullRemoteHandlers), with that listener's own signer. */
-  readonly fullRemote: (remote: Signer) => Handlers;
+  /** Makes the handlers of the local-only routes for a Tailscale listener while `remote.full` is on (fullRemoteHandlers), with that listener's own signer and sign-in page. */
+  readonly fullRemote: (remote: Signer, page: SignInPage) => Handlers;
   /** The config keys `POST /admin/config` takes, for the Tailscale listener's challenges. */
   readonly listedConfig: () => Promise<Pick<ConfigView, "fields">>;
   close(): Promise<void>;
@@ -148,7 +152,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   let mcpEndpoint: McpEndpoint | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
     if (signer === undefined || authServer === undefined || mcpEndpoint === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer, authServer, mcpEndpoint }).catch((error: unknown) => {
+    handle(req, res, { ...deps, port, signer, page: localPage({ ...deps, port }), authServer, mcpEndpoint }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -183,7 +187,7 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   return {
     port,
     url: `http://localhost:${port}/inbox`,
-    fullRemote: (remote) => fullRemoteHandlers({ ...deps, port, signer: local }, remote),
+    fullRemote: (remote, page) => fullRemoteHandlers({ ...deps, port, signer: local, page }, remote),
     listedConfig: async () => {
       if (deps.admin === undefined) throw new HttpError(404, "not found");
       return deps.admin.config(false);
@@ -235,6 +239,8 @@ async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | 
 
 export interface Handling extends InboxServerDeps {
   readonly signer: Signer;
+  /** The sign-in page of the listener these handlers answer on: the list of devices knows by it the one that asks. */
+  readonly page: SignInPage;
 }
 
 interface LocalHandling extends Handling {
@@ -287,7 +293,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, localPage(deps)))) return send(res, 401, { error: "sign in first" });
+  if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, deps.page))) return send(res, 401, { error: "sign in first" });
   try {
     return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() });
   } catch (error) {
@@ -375,9 +381,12 @@ function localMode(deps: Handling): HandlerMode {
   };
 }
 
+/** The admin actions a phone may sign: each only takes access away or stops something. */
+const PHONE_ACTIONS: ReadonlySet<string> = new Set(["remote-off", "remote-key-remove", "uninstall", "device-revoke", "sign-out-everywhere"]);
+
 /** Whether an action is made only on the localhost page once the Mac has a passkey, whatever signs it (SPEC "Remote signing"). */
 function staysOnMac(action: SignedAction): boolean {
-  if (action.kind === "admin") return action.action.id !== "remote-off" && action.action.id !== "remote-key-remove" && action.action.id !== "uninstall";
+  if (action.kind === "admin") return !PHONE_ACTIONS.has(action.action.id);
   return action.kind === "settings" && action.change.kind === "config" && configStaysOnMac(String(action.change.key));
 }
 
@@ -445,7 +454,8 @@ const FULL_REMOTE_IDS: readonly string[] = API_ROUTES.filter((r) => r.remote ===
  * listener with `remote.full` on: changes are recorded `by: "remote"`, and
  * once the Mac has a passkey, what it guards needs one signed with `remote`,
  * that listener's signer, or stays on the Mac (remoteMode). Every other route
- * keeps the Tailscale listener's own handler.
+ * keeps the Tailscale listener's own handler. `deps.page` is that listener's
+ * sign-in page.
  */
 export function fullRemoteHandlers(deps: Handling, remote: Signer): Handlers {
   const all = localHandlers(deps, remoteMode(deps, remote));
@@ -489,7 +499,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
     },
     getEvents: async ({ req, res }) => {
       if (deps.feed === undefined) throw new HttpError(404, "not found");
-      await deps.feed.serve(req, res);
+      await deps.feed.serve(req, res, (end) => deps.openSessions.open(claimOf(req, page), end));
       return STREAMED;
     },
     getOpenApi: async ({ res }) => {
@@ -746,7 +756,29 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
     await signed(action, assertion, what);
   };
+  const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
+    const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
+    return {
+      devices: rows.map(({ device, sessions, current }) => ({ id: device.id, kind: device.kind, label: device.label, enrolledAt: device.enrolledAt, lastSeenAt: device.lastSeenAt, sessions, current })),
+    };
+  };
   return {
+    getDevices: async ({ req }) => devicesView(req),
+    // Both actions only take access away, so they are signed as removing a device's passkey is.
+    postDevices: async ({ req, body }) => {
+      const { action, assertion } = body as z.infer<typeof devicesBody>;
+      const what = deviceActionText(action);
+      await signed({ kind: "admin", action }, assertion, what);
+      try {
+        if (action.id === "sign-out-everywhere") await deps.identity.endAllSessions();
+        else if (!(await deps.identity.revokeDevice(action.device))) throw new Refusal(`no device has the id ${action.device}; it may be revoked already`);
+      } finally {
+        await deps.openSessions.look();
+      }
+      // It is done: a log that cannot be written must not read as a refusal.
+      await deps.settings.record(mode.by, `the Access page: ${what} (no CLI command)`).catch((error: unknown) => deps.log?.(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      return devicesView(req);
+    },
     getHealth: async ({ query }) => admin.health(query.get("refresh") === "1"),
     postHealthAction: async ({ body }) => {
       const { action, assertion } = body as z.infer<typeof healthActionBody>;
@@ -845,7 +877,8 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       if (action.id === "remote-setup") lines = await refused(() => admin.remoteSetup(action.httpsPort));
       else if (action.id === "remote-off") lines = await refused(() => admin.remoteOff(mode.by));
       else {
-        lines = await refused(() => admin.removeRemoteKey(action.key));
+        // Also when it failed: the passkey may be gone while a file beside it could not be changed.
+        lines = await refused(() => admin.removeRemoteKey(action.key)).finally(() => deps.openSessions.look());
         if (mode.by === "remote") await deps.settings.record(mode.by, command);
       }
       return { command, lines, remote: await admin.remote(localUrl) };

@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { type IncomingMessage, request, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -9,9 +9,11 @@ import { loadConfig, parseConfig } from "../src/config.js";
 import { IdentityStore } from "../src/identity/store.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
+import { MAX_LISTENERS } from "../src/web/feed.js";
 import { NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { WebSocket } from "ws";
+import { EventEmitter } from "node:events";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
@@ -649,5 +651,278 @@ describe("klyro inbox serve with identity.signIn on", () => {
         await writeFile(join(paths.stateDir, "remote-serve.json"), JSON.stringify(route));
       },
     );
+  });
+});
+
+const post = (action: unknown, assertion?: unknown) => ({ action, ...(assertion !== undefined ? { assertion } : {}) });
+const EVERYWHERE = { id: "sign-out-everywhere" };
+
+/** A page with two browsers signed in: this one with the Mac's passkey, and another device with a session of its own. */
+async function devicesRig(options: Parameters<typeof gated>[0] = {}) {
+  const s = await gated({ feed: true, ...options });
+  const mine = await s.token();
+  const own = (await s.identity.devices())[0]!;
+  const publicKey = (await s.passkeys.read())?.publicKey ?? "";
+  const other = await s.identity.addDevice({ kind: "remote-browser", label: "<b>phone</b>", credentialId: "fake-credential", publicKey });
+  const others = (await s.identity.startSession(other.id, s.origin)).token;
+  const auth = s.bearer(mine);
+  const sign = async (action: unknown) => s.key.sign((await s.api("/api/v1/admin/sign", { action: { kind: "admin", action } }, auth)).body as { challenge: string });
+  const act = (action: unknown, assertion?: unknown) => s.api("/api/v1/admin/devices", post(action, assertion), auth);
+  const log = async () => (await readFile(join(s.dir, "settings.log"), "utf8").catch(() => "")).split("\n").filter((l) => l !== "").map((l) => JSON.parse(l) as { by: string; command: string });
+  const files = () => Promise.all(["devices", "sessions"].map((n) => readFile(join(s.dir, "identity", `${n}.json`), "utf8")));
+  return { ...s, mine, own, other, others, auth, sign, act, log, files };
+}
+
+describe("the signed-in devices", () => {
+  it("lists each with its live sessions, marks the caller's, and tells no secret", async () => {
+    const s = await devicesRig();
+    const list = await s.api("/api/v1/admin/devices", undefined, s.auth);
+    const at = expect.any(String);
+    expect(list).toMatchObject({ status: 200 });
+    expect(list.body).toEqual({
+      devices: [
+        { id: s.own.id, kind: "local-browser", label: "localhost browser", enrolledAt: at, lastSeenAt: at, sessions: 1, current: true },
+        { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false },
+      ],
+    });
+    const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;
+    for (const secret of [s.mine, s.others, s.key.id, "fake-credential", ...sessions.map((x) => x.hash)]) expect(JSON.stringify(list.body)).not.toContain(secret);
+    s.clock.advance(12 * 60 * 60_000);
+    const again = (await s.signIn()).body.token as string;
+    expect(((await s.api("/api/v1/admin/devices", undefined, s.bearer(again))).body.devices as Array<{ sessions: number }>).map((d) => d.sessions)).toEqual([1, 0]);
+  });
+
+  it("revokes another browser at once, which signs in again only with a code", async () => {
+    const s = await devicesRig();
+    expect(await s.now(s.bearer(s.others))).toBe(200);
+    const revoke = { id: "device-revoke", device: s.other.id };
+    const answer = await s.act(revoke, await s.sign(revoke));
+    expect(answer.status).toBe(200);
+    expect((answer.body.devices as Array<{ id: string }>).map((d) => d.id)).toEqual([s.own.id]);
+    expect([await s.now(s.bearer(s.others)), await s.now(s.auth)]).toEqual([401, 200]);
+
+    const self = { id: "device-revoke", device: s.own.id };
+    const last = await s.act(self, await s.sign(self));
+    expect(last).toMatchObject({ status: 200, body: { devices: [] } });
+    expect(await s.now(s.auth)).toBe(401);
+    expect(await s.signIn()).toMatchObject({ status: 403, body: { error: NEEDS_CODE } });
+    expect((await s.signIn(await s.code())).status).toBe(200);
+    expect(await s.log()).toEqual([
+      expect.objectContaining({ by: "page", command: `the Access page: revoking device ${s.other.id.slice(0, 8)} (no CLI command)` }),
+      expect.objectContaining({ by: "page", command: `the Access page: revoking device ${s.own.id.slice(0, 8)} (no CLI command)` }),
+    ]);
+  });
+
+  it("signs out everywhere, the caller too, and the passkey signs in again with no code", async () => {
+    const s = await devicesRig();
+    const answer = await s.act(EVERYWHERE, await s.sign(EVERYWHERE));
+    expect(answer.status).toBe(200);
+    expect((answer.body.devices as Array<{ sessions: number; current: boolean }>).map((d) => [d.sessions, d.current])).toEqual([[0, false], [0, false]]);
+    expect([await s.now(s.auth), await s.now(s.bearer(s.others))]).toEqual([401, 401]);
+    expect((await s.signIn()).status).toBe(200);
+    expect(await s.log()).toEqual([expect.objectContaining({ command: "the Access page: signing out everywhere (no CLI command)" })]);
+  });
+
+  it("changes nothing without a signature over exactly the action, with one used before, or for an unknown id", async () => {
+    const s = await devicesRig();
+    const own = { id: "device-revoke", device: s.own.id };
+    const other = { id: "device-revoke", device: s.other.id };
+    const unknown = { id: "device-revoke", device: "00000000-0000-0000-0000-000000000000" };
+    const before = await s.files();
+    for (const action of [other, EVERYWHERE]) {
+      expect((await s.act(action)).status).toBe(403);
+      for (const signed of [own, action === other ? EVERYWHERE : other, { id: "remote-key-remove", key: s.own.id }]) expect((await s.act(action, await s.sign(signed))).status, JSON.stringify([action, signed])).toBe(403);
+    }
+    const missing = await s.act(unknown, await s.sign(unknown));
+    expect([missing.status, missing.body.error]).toEqual([409, expect.stringContaining("no device has the id")]);
+    expect((await s.act({ id: "remote-off" })).status).toBe(400);
+    expect(await s.files()).toEqual(before);
+    expect(await s.log()).toEqual([]);
+    const once = await s.sign(EVERYWHERE);
+    expect((await s.act(EVERYWHERE, once)).status).toBe(200);
+    const back = (await s.signIn()).body.token as string;
+    expect((await s.api("/api/v1/admin/devices", post(EVERYWHERE, once), s.bearer(back))).status).toBe(403);
+    expect(await s.now(s.bearer(back))).toBe(200);
+    expect(await s.log()).toHaveLength(1);
+  });
+});
+
+describe("an open event stream", () => {
+  interface Stream {
+    readonly status: number;
+    /** Whether the server ended the answer; `cut` once the connection is gone. */
+    readonly ended: () => boolean;
+    readonly cut: Promise<void>;
+    readonly leave: () => void;
+  }
+  /** Opens the stream; one that is `deaf` never reads what comes. */
+  const listen = (port: number, token?: string, deaf = false) =>
+    new Promise<Stream>((resolve, reject) => {
+      const headers = { Host: `localhost:${port}`, "X-Klyro": "1", ...(token !== undefined ? { Authorization: `Bearer ${token}` } : {}) };
+      // A connection of its own: a pooled one may be the one a stream before it was just ended on.
+      const req = request({ host: "127.0.0.1", port, path: "/api/v1/events", headers, agent: false }, (res) => {
+        let over = false;
+        const cut = new Promise<void>((done) => res.socket.once("close", () => done()));
+        res.on("end", () => (over = true));
+        res.on("error", () => {});
+        if (!deaf) res.resume();
+        resolve({ status: res.statusCode ?? 0, ended: () => over, cut, leave: () => req.destroy() });
+      });
+      req.on("error", reject);
+      req.end();
+    });
+  const settle = async (done: () => boolean) => {
+    for (let i = 0; i < 2_000 && !done(); i++) await new Promise((r) => setImmediate(r));
+  };
+
+  type Rig = Awaited<ReturnType<typeof devicesRig>>;
+  const outside = (s: Rig) => new IdentityStore(s.dir, s.clock);
+  /** What ends this browser's session through the page's own server: at once. */
+  const here: Array<[string, (s: Rig) => Promise<unknown>]> = [
+    ["a sign-out", (s) => s.api("/api/v1/signout", {}, s.auth)],
+    ["signing out everywhere", async (s) => s.act(EVERYWHERE, await s.sign(EVERYWHERE))],
+    ["a revoke", async (s) => s.act({ id: "device-revoke", device: s.own.id }, await s.sign({ id: "device-revoke", device: s.own.id }))],
+  ];
+  /** The same by another process, by time, or by files nobody can read: at the next look. */
+  const elsewhere: Array<[string, (s: Rig) => Promise<unknown>]> = [
+    ["a sign-out by another process", (s) => outside(s).endSession(s.mine)],
+    ["a revoke by another process", (s) => outside(s).revokeDevice(s.own.id)],
+    ["the passkey's removal", async (s) => (await s.passkeys.remove(), await outside(s).removeForCredential(s.key.id))],
+  ];
+  /** These end every session. */
+  const all: Array<[string, (s: Rig) => Promise<unknown>]> = [
+    ["a reset", (s) => outside(s).reset()],
+    ["12 hours without use", async (s) => s.clock.advance(12 * 60 * 60_000)],
+    ["a sessions file that does not parse", (s) => writeFile(join(s.dir, "identity", "sessions.json"), "{")],
+    ["a devices file that does not parse", (s) => writeFile(join(s.dir, "identity", "devices.json"), "{")],
+  ];
+
+  it.each(here)("ends at once after %s", async (name, cause) => {
+    const s = await devicesRig();
+    const [mine, others] = [await listen(s.server.port, s.mine), await listen(s.server.port, s.others)];
+    expect([mine.status, others.status]).toEqual([200, 200]);
+    await cause(s);
+    // No look of the timer ran.
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(true);
+    await mine.cut;
+    const everywhere = name === "signing out everywhere";
+    if (everywhere) await settle(others.ended);
+    expect(others.ended()).toBe(everywhere);
+    others.leave();
+  });
+
+  it.each([...elsewhere, ...all])("ends at the next look after %s, with the feed's own poll held", async (name, cause) => {
+    let release: () => void = () => {};
+    const held = new Promise<void>((r) => (release = r));
+    const s = await devicesRig({ feedDeps: { registry: { list: async () => (await held, []) } } });
+    const [mine, others] = [await listen(s.server.port, s.mine), await listen(s.server.port, s.others)];
+    expect(s.open.timers()).toHaveLength(1);
+    expect(s.open.timers()[0]).toBeLessThan(5_000);
+    await s.open.turn();
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(false);
+    await cause(s);
+    await s.open.turn();
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(true);
+    const every = all.some(([n]) => n === name);
+    if (every) await settle(others.ended);
+    expect(others.ended()).toBe(every);
+    others.leave();
+    await others.cut;
+    await settle(() => s.open.timers().length === 0);
+    expect(s.open.timers()).toEqual([]);
+    release();
+  });
+
+  it("does not keep its session alive, and ends 7 days after the sign-in however much it is used", async () => {
+    const s = await devicesRig();
+    const mine = await listen(s.server.port, s.mine);
+    for (let hour = 0; hour < 7 * 24; hour += 8) {
+      expect(await s.now(s.auth), `${hour}`).toBe(200);
+      await s.open.turn();
+      expect(mine.ended()).toBe(false);
+      s.clock.advance(8 * 60 * 60_000);
+    }
+    await s.open.turn();
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(true);
+  });
+
+  it("stays open through a reset while sign-in is off, and ends within 10 seconds of sign-in turned on, or once nobody can say", async () => {
+    const off = await gated({ feed: true, config: SIGN_IN_OFF });
+    const stream = await listen(off.server.port);
+    await off.identity.reset();
+    await off.open.turn();
+    await settle(stream.ended);
+    expect(stream.ended()).toBe(false);
+    await off.setConfig({ identity: { signIn: true } });
+    off.clock.advance(4_000);
+    await off.open.turn();
+    off.clock.advance(4_000);
+    await off.open.turn();
+    await settle(stream.ended);
+    expect(stream.ended()).toBe(true);
+
+    let fails = false;
+    const unsure = await gated({ feed: true, signInConfig: { signInOn: async () => { if (fails) throw new Error("no"); return false; } } });
+    const open = await listen(unsure.server.port);
+    await unsure.open.turn();
+    fails = true;
+    await unsure.open.turn();
+    await settle(open.ended);
+    expect(open.ended()).toBe(true);
+  });
+
+  it("frees its place at once, and is cut when its client reads nothing and keeps the connection", async () => {
+    const cuts: Array<() => void> = [];
+    const s = await devicesRig({ feedDeps: { after: (_ms, fn) => (cuts.push(fn), () => {}) } });
+    const deaf = await Promise.all(Array.from({ length: MAX_LISTENERS }, () => listen(s.server.port, s.mine, true)));
+    expect((await listen(s.server.port, s.others)).status).toBe(503);
+    await s.api("/api/v1/signout", {}, s.auth);
+    const next = await listen(s.server.port, s.others);
+    expect(next.status).toBe(200);
+    expect(cuts).toHaveLength(MAX_LISTENERS);
+    for (const cut of cuts) cut();
+    await Promise.all(deaf.map((d) => d.cut));
+    expect(next.ended()).toBe(false);
+    next.leave();
+  });
+
+  it("ends when the sessions cannot be asked about, and goes on looking after that", async () => {
+    const s = await devicesRig();
+    const mine = await listen(s.server.port, s.mine);
+    await s.open.turn();
+    vi.spyOn(s.identity, "live").mockRejectedValueOnce(new Error("no"));
+    // The second look waits for the one that fails.
+    await Promise.all([s.open.openSessions.look(), s.open.openSessions.look()]);
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(true);
+    const others = await listen(s.server.port, s.others);
+    await s.open.turn();
+    expect(others.ended()).toBe(false);
+    await outside(s).endSession(s.others);
+    await s.open.turn();
+    await settle(others.ended);
+    expect(others.ended()).toBe(true);
+  });
+
+  it("destroys the connection when what was sent never leaves", async () => {
+    const cuts: Array<() => void> = [];
+    const s = await devicesRig({ feedDeps: { after: (_ms, fn) => (cuts.push(fn), () => {}) } });
+    // A full connection: the end is written and never finishes.
+    const socket = Object.assign(new EventEmitter(), { destroyed: false, destroySoon: vi.fn(), destroy: vi.fn() });
+    const res = Object.assign(new EventEmitter(), { socket, writeHead: vi.fn(), write: vi.fn(), end: vi.fn() });
+    const req = Object.assign(new EventEmitter(), { headers: {} });
+    let end: () => void = () => {};
+    const served = s.feed?.serve(req as unknown as IncomingMessage, res as unknown as ServerResponse, (fn) => ((end = fn), { used: () => {}, release: () => {} }));
+    end();
+    await served;
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(socket.destroy).not.toHaveBeenCalled();
+    expect(cuts).toHaveLength(1);
+    cuts[0]?.();
+    expect(socket.destroy).toHaveBeenCalledTimes(1);
   });
 });

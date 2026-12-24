@@ -42,7 +42,7 @@ import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
 
 const SIGN_IN_OWNER_ONLY = "Only the owner changes sign-in to Klyro's web app, in a terminal or on the Settings page; a Klyro session never does.";
-const OPEN_STREAMS_STAY = "Streams and terminals already open stay open until `klyro inbox serve` restarts.";
+const OPEN_STREAMS_END = "Streams and terminals already open without a sign-in end within seconds.";
 
 function packageVersion(): string {
   const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -174,7 +174,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       deps.out("Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.\n");
       deps.out("If none is registered, register the first one on the page with a code from klyro identity code.\n");
       deps.out("Only if the registered one is not yours, turn sign-in off again: klyro config set identity.signIn false. Then remove that passkey: klyro passkey remove.\n");
-      deps.out(`${OPEN_STREAMS_STAY}\n`);
+      deps.out(`${OPEN_STREAMS_END}\n`);
     });
 
   registerTrackCommands(program, deps, { out: deps.out, fail: deps.fail });

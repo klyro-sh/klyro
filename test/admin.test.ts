@@ -13,6 +13,7 @@ import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
 import { clerkStateStore } from "../src/context.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
@@ -143,6 +144,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     identityCodes: new EnrollmentStore(join(stateDir, "identity", "enroll.json"), clock),
     // Off whatever the config holds: some tests here break the file on purpose, which turns the real reader on.
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(dir, clock), signInConfig: { signInOn: async () => false }, clock }),
   };
   const server = await startInboxServer(serverDeps);
   servers.push(server);
@@ -173,7 +175,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getDevices", "postDevices"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -1002,8 +1004,30 @@ describe("remote access", () => {
       const action = { id: "remote-key-remove", key: start };
       return s.api("/api/admin/action", { action, assertion: await s.sign(key, { kind: "admin", action }) });
     };
-    return { identity, origin, phone, tablet, page, localId: local.id, remove };
+    return { key, identity, origin, phone, tablet, page, localId: local.id, remove };
   }
+
+  it("signs a revoke and signing out everywhere, each for itself only", async () => {
+    const s = await serve();
+    const d = await signedInDevices(s);
+    const key = d.key;
+    const device = (await d.identity.devices())[0]?.id ?? "";
+    const actions = [{ id: "device-revoke", device }, { id: "sign-out-everywhere" }];
+    const others = [{ id: "remote-key-remove", key: device }, { id: "remote-key-remove", key: "phonekey123456" }];
+    for (const action of actions) {
+      for (const signed of [...others, ...actions.filter((a) => a !== action)]) {
+        const refused = await s.api("/api/admin/devices", { action, assertion: await s.sign(key, { kind: "admin", action: signed }) });
+        expect(refused.status, JSON.stringify([action, signed])).toBe(403);
+      }
+    }
+    expect(await d.identity.devices()).toHaveLength(3);
+    for (const action of actions) {
+      const done = await s.api("/api/admin/devices", { action, assertion: await s.sign(key, { kind: "admin", action }) });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+    }
+    expect((await d.identity.devices()).map((x) => x.credentialId)).toEqual(["tabletkey12345", d.localId]);
+    expect(await d.identity.check(d.tablet.token, d.origin)).toBeUndefined();
+  });
 
   it("removes a device key's sign-in with it, and leaves every other device's", async () => {
     const s = await serve();

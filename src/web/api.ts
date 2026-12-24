@@ -73,6 +73,8 @@ import {
   configSetBody,
   configSetResult,
   configViewSchema,
+  devicesBody,
+  devicesSchema,
   enrollResultSchema,
   healthActionResultSchema,
   healthActionBody,
@@ -257,6 +259,8 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getRemote", method: "GET", path: "/admin/remote", summary: "Remote access, its addresses, the remote passkeys and the local passkey", response: remoteViewSchema, remote: "local-only" },
   { id: "postAdminChallenge", method: "POST", path: "/admin/sign", summary: "Passkey options to sign one admin action, config key or track switch on this page", body: adminChallengeBody, response: webauthnOptionsSchema, remote: "local-always" },
   { id: "postAdminAction", method: "POST", path: "/admin/action", summary: "Set up or turn off remote access, or remove a remote passkey; signed once a passkey is registered", body: adminActionBody, response: adminResultSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
+  { id: "getDevices", method: "GET", path: "/admin/devices", summary: "The devices signed in to either page: when each was added and last seen, its live sessions, and which one asks", response: devicesSchema, remote: "local-only" },
+  { id: "postDevices", method: "POST", path: "/admin/devices", summary: "Revoke one device, or sign out everywhere, and answer the new list; signed once a passkey is registered; 409 for a device that is not there", body: devicesBody, response: devicesSchema, remote: "local-only", remoteNote: PHONE_SIGNED },
   { id: "postPasskeyReplace", method: "POST", path: "/admin/passkey/replace", summary: "Options to register a new passkey in place of the current one, which signs this first", body: signedBody, response: passkeyReplaceResult, remote: "local-always" },
   { id: "postRemoteEnroll", method: "POST", path: "/admin/remote/enroll", summary: "A one-time code that lets one device register a passkey on the Tailscale page; signed with the passkey", body: signedBody, response: enrollResultSchema, remote: "local-always" },
 ];

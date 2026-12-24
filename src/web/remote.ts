@@ -17,13 +17,13 @@ import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, loggedAddress } from "./oauth.js";
-import { addBrowser, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
+import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl, TicketPriority } from "./actions.js";
-import { adminCommand, type ConfigView, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
+import { adminCommand, type ConfigView, deviceActionText, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { withDecisionRelated, type WebViews } from "./views.js";
@@ -42,6 +42,7 @@ function signedWhat(action: SignedAction): string {
     case "prompt":
       return "changing a role's prompt";
     case "admin":
+      if (action.action.id === "device-revoke" || action.action.id === "sign-out-everywhere") return deviceActionText(action.action);
       return action.action.id === "passkey-replace" ? "replacing the passkey" : adminCommand(action.action);
   }
 }
@@ -69,6 +70,8 @@ export interface RemoteServerDeps {
   readonly identityCodes: InboxServerDeps["identityCodes"];
   /** Whether this page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
   readonly signInConfig: InboxServerDeps["signInConfig"];
+  /** The streams and terminals open on both pages, the localhost page's too. */
+  readonly openSessions: InboxServerDeps["openSessions"];
   /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
   readonly mcp?: McpHttp;
   readonly feed?: LiveFeed;
@@ -76,11 +79,11 @@ export interface RemoteServerDeps {
   readonly terminal?: Pick<SessionTerminals, "screen" | "attach">;
   /**
    * Makes the inbox server's handlers of the local-only routes (its
-   * `fullRemote`) with this listener's signer, present only while
+   * `fullRemote`) with this listener's signer and sign-in page, present only while
    * `remote.full` is on: the listener then serves every route but the
    * local-always ones, the whole app, and the terminal's WebSocket.
    */
-  readonly full?: (signer: Signer) => Handlers;
+  readonly full?: (signer: Signer, page: SignInPage) => Handlers;
   /** The inbox server's `listedConfig`: with `full`, a config key gets a challenge only from this list. Absent, it gets none. */
   readonly listedConfig?: () => Promise<Pick<ConfigView, "fields">>;
   /** Away mode; absent, its routes answer 404. */
@@ -136,10 +139,10 @@ export interface RunningRemoteServer {
 export async function startRemoteServer(deps: RemoteServerDeps): Promise<RunningRemoteServer> {
   const origin = serveOrigin(deps.host, deps.httpsPort);
   const signer = new Signer({ clock: deps.clock, origin, remoteKeys: deps.remoteKeys, passkeys: deps.inbox.passkeys });
-  const opened = deps.full?.(signer);
+  const page = remotePage(deps, origin);
+  const opened = deps.full?.(signer, page);
   const full = opened !== undefined;
   const side = full ? "remote-full" : "remote";
-  const page = remotePage(deps, origin);
   const authServer = new AuthorizationServer(deps, signer, page);
   const mcpEndpoint = new McpEndpoint(deps, page);
   const handlers = { ...remoteHandlers(deps, signer, opened, page), ...authServer.handlers(), ...opened };
@@ -201,7 +204,10 @@ export async function startRemoteServer(deps: RemoteServerDeps): Promise<Running
     if (req.headers.origin !== origin) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     if (deps.terminal === undefined) return refuseUpgrade(socket, 404, "not found");
     const gated = await signInNeeded(deps);
-    await deps.terminal.attach(req, socket, head, origin, { gate: gated ? (token) => liveToken(token, req, deps, page) : undefined });
+    await deps.terminal.attach(req, socket, head, origin, {
+      gate: gated ? (token) => liveToken(token, req, deps, page) : undefined,
+      claim: (token) => claimWith(token, req, page),
+    });
   };
   if (full) {
     // The same checks as every request, then the ts.net page's own Origin (a browser cannot send X-Klyro on a WebSocket).
@@ -355,7 +361,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
     },
     getEvents: async ({ req, res }) => {
       if (deps.feed === undefined) throw new HttpError(404, "not found");
-      await deps.feed.serve(req, res);
+      await deps.feed.serve(req, res, (end) => deps.openSessions.open(claimOf(req, page), end));
       return STREAMED;
     },
     getOpenApi: async ({ res }) => {
@@ -467,6 +473,6 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       await recordRegisteredBrowser(deps, page, id);
       return { registered: true };
     },
-    ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, signer }, page),
+    ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, openSessions: deps.openSessions, signer }, page),
   };
 }
