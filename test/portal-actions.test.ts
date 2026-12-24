@@ -20,6 +20,7 @@ import { awayControl, type AwayControl, type PortalActions, portalActions, ticke
 import { API_ROUTES, matchRoute, type RouteContext } from "../src/web/api.js";
 import { actionResultSchema, awayResultSchema, awaySchema } from "../src/web/schemas-actions.js";
 import { startRemoteServer, type RunningRemoteServer } from "../src/web/remote.js";
+import { type AdminDeps, AdminService } from "../src/web/admin.js";
 import { actionHandlers, parse, type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import type { AwayView } from "../src/web/shared-actions.js";
@@ -133,7 +134,7 @@ interface PriorityWorld {
   readonly priority: TicketPriority;
 }
 
-async function local(options: { actions?: boolean; real?: PortalActions; world?: PriorityWorld } = {}) {
+async function local(options: { actions?: boolean; real?: PortalActions; world?: PriorityWorld; admin?: AdminService } = {}) {
   const b = { ...(await base()), ...options.world };
   const fake = fakeActions();
   const actions = options.real ?? fake.actions;
@@ -152,6 +153,7 @@ async function local(options: { actions?: boolean; real?: PortalActions; world?:
     openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     ...(options.actions !== false ? { actions, away } : {}),
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
+    ...(options.admin !== undefined ? { admin: options.admin } : {}),
   });
   closing.push(server);
   const origin = `http://localhost:${server.port}`;
@@ -498,7 +500,8 @@ describe("the real owner actions, on a fake GitHub", () => {
       w.gh.issue("o/r#2").labels = ["klyro:review"];
       w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
       await trackRegistry(w.paths).setSwitch(parseTicketRef("o/r#1"), "requireSignature", requireSignature);
-      const s = await local({ real: w.actions });
+      // POST /admin/sign is there only with an admin service, and asks nothing of it.
+      const s = await local({ real: w.actions, admin: new AdminService({} as unknown as AdminDeps) });
       const mac = new SoftAuthenticator(`http://localhost:${s.server.port}`);
       const register = async () => {
         const options = await s.api("/api/v1/passkey/options", {});

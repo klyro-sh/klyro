@@ -5,7 +5,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, signedOnPage } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, isMergeQuestion } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
@@ -163,7 +163,7 @@ export class Inbox {
    * and cannot be read counts as one, so a broken file never lets a page's answer through unsigned.
    */
   private async macPasskeyFor(decisions: readonly Decision[]): Promise<boolean> {
-    if (!decisions.some(signedOnPage)) return false;
+    if (!decisions.some(isMergeQuestion)) return false;
     try {
       return (await this.deps.passkeys.read()) !== undefined;
     } catch {
@@ -180,7 +180,16 @@ export class Inbox {
     const required = needsSignature(decision, signatureGate(decision, tracks).on);
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys);
     const settled = decision.status === "answered" && (!required || signature.state === "signed");
-    return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && signedOnPage(decision)), signature, settled };
+    return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && isMergeQuestion(decision)), signature, settled };
+  }
+
+  /** Refuses a page's answer to a merge question that carries no signature, or comes from a Tailscale page with no passkey of its own. */
+  private async refuseUnsignedMerge(id: string, request: AnswerRequest, signer: Signer | undefined): Promise<void> {
+    const remote = request.by === "remote";
+    if (remote && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
+    if (request.assertion !== undefined && signer !== undefined) return;
+    const needs = remote ? "this page needs the signature of a passkey registered for it" : "the page needs your passkey's signature";
+    throw new DecisionError(`${id} is a merge question; an answer from ${needs}`);
   }
 
   /**
@@ -196,12 +205,11 @@ export class Inbox {
     const note = request.note?.trim() ?? "";
     const gate = signatureGate(decision, await this.deps.registry.list());
     const required = needsSignature(decision, gate.on);
-    const mergeOnPage = request.by !== "cli" && signedOnPage(decision) && (await this.macPasskeyFor([decision]));
+    const mergeOnPage = request.by !== "cli" && isMergeQuestion(decision) && (await this.macPasskeyFor([decision]));
+    if (mergeOnPage) await this.refuseUnsignedMerge(id, request, signer);
     let signature;
     if (required || mergeOnPage) {
-      if (mergeOnPage && request.by === "remote" && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
       if (request.assertion === undefined || signer === undefined) {
-        if (!required) throw new DecisionError(`${id} is a merge question; an answer from ${request.by === "remote" ? "this page needs the signature of a passkey registered for it" : "the page needs your passkey's signature"}`);
         throw new DecisionError(
           request.by === "remote"
             ? `${id} asks before "${decision.posted.askFirst}"; sign the answer with a passkey registered for this page`

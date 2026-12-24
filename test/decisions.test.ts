@@ -5,7 +5,7 @@ import { repoTrustDecisionId, repoTrustQuestion } from "../src/pipeline/repo-tru
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems, signedOnPage } from "../src/decisions/model.js";
+import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems, isMergeQuestion } from "../src/decisions/model.js";
 import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
@@ -726,7 +726,7 @@ describe("an answer to a merge question", () => {
 
   it("goes by the id's prefix alone, in any letter case", () => {
     const named = (id: string) => ({ posted: { id } }) as unknown as Decision;
-    expect(["merge-1-x", "Merge-1-x", "MERGE-x", "merges-1", "x-merge-1", "finding-1"].map((id) => signedOnPage(named(id)))).toEqual([true, true, true, false, false, false]);
+    expect(["merge-1-x", "Merge-1-x", "MERGE-x", "merges-1", "x-merge-1", "finding-1"].map((id) => isMergeQuestion(named(id)))).toEqual([true, true, true, false, false, false]);
   });
 
   it("is taken unsigned from a terminal, with its gate-skipped event", async () => {
