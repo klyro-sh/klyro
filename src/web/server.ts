@@ -25,7 +25,7 @@ import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
-import { withDecisionRelated, type WebViews } from "./views.js";
+import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -492,7 +492,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await deps.inbox.viewsOf(shown);
-      return { decisions: withDecisionRelated(views.reverse()), passkey: await deps.signer.registered() };
+      return { decisions: withDecisionSettings(withDecisionRelated(views.reverse())), passkey: await deps.signer.registered() };
     },
     getSessions: async () => {
       const { rows, ...rest } = await deps.views.sessionRows();

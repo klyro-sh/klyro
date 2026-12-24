@@ -152,8 +152,12 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
   return value === "null" ? "Not set" : asText(value);
 }
 
+/** The badge of a gate the server says is looser than its default. */
+const looserText = ({ looser }: ConfigField): string | undefined => (looser === true ? "looser than default" : undefined);
+
 /** A switch that applies on click: it shows the saved value until the server has accepted another. */
-function ToggleRow({ field: { key }, saved, fallback, result, save }: RowProps) {
+function ToggleRow({ field, saved, fallback, result, save }: RowProps) {
+  const { key } = field;
   const [saving, setSaving] = useState(false);
   const set = async (value: string) => {
     if (saving || !confirmed(key, value)) return;
@@ -163,7 +167,7 @@ function ToggleRow({ field: { key }, saved, fallback, result, save }: RowProps) 
   };
   const on = saved === "true";
   return (
-    <SettingRow setting={key} saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} result={result}>
+    <SettingRow setting={key} saved={saved} fallback={fallback} draft={saved} command={configCommand(key, String(!on))} onReset={() => void set(fallback)} onSave={() => undefined} looser={looserText(field)} result={result}>
       <Toggle label={settingLabel(key)} hint={optionText(helpOf(key), saved)} checked={on} onChange={(checked) => void set(String(checked))} />
     </SettingRow>
   );
@@ -192,13 +196,15 @@ function FieldRow({ field, saved, fallback, result, save }: RowProps) {
       field={draftField(field)}
       command={(value) => configCommand(key, value)}
       save={save}
+      looser={looserText(field)}
       result={result}
     />
   );
 }
 
 /** A list, edited as a draft and saved whole. */
-function ListRow({ field: { key, choices }, saved, fallback, result, save }: RowProps) {
+function ListRow({ field, saved, fallback, result, save }: RowProps) {
+  const { key, choices } = field;
   const [draft, setDraft] = useDraft(saved);
   // ListField places the focus when the array changes, so it changes only with the draft.
   const items = useMemo(() => JSON.parse(draft) as string[], [draft]);
@@ -223,6 +229,7 @@ function ListRow({ field: { key, choices }, saved, fallback, result, save }: Row
       change={draft !== saved ? configCommand(key, draft) : undefined}
       onSave={() => void onSave()}
       busy={saving}
+      looser={looserText(field)}
       result={result}
     >
       <ListField

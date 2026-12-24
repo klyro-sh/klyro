@@ -5,7 +5,7 @@ import { ConfigGroups, SignedNotice } from "./ConfigSection";
 import { Runtimes } from "./Runtimes";
 
 /**
- * The settings that hold the sandbox, the AI runtimes and the merge checks. A change
+ * The settings that hold the sandbox, the AI runtimes, what Klyro asks the owner first and the merge checks. A change
  * asks the catalogue's question, if it has one for that value, and is signed with
  * the passkey. The Tailscale page shows what stays on the Mac without a control.
  */

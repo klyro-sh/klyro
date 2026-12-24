@@ -41,6 +41,11 @@
 .inbox-actions > .session-terminal-link { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; }
 .inbox-select { min-height: var(--control-height); }
 
+.inbox-settings { margin: var(--space-6) 0; }
+.inbox-settings > p { margin: 0; }
+.inbox-settings > ul { list-style: none; margin: 0; padding: 0; }
+.inbox-settings a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); overflow-wrap: anywhere; }
+
 .inbox-checked { list-style: none; margin: 0 0 var(--space-6); padding: 0; }
 .inbox-checked > li { border-top: 1px solid var(--line); padding: var(--space-4) 0; }
 .inbox-decision > .k-facts { margin: var(--space-6) 0; }

@@ -1,10 +1,12 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
+import type { DecisionSetting, DecisionViewJson, NeedItem } from "../../../../src/web/shared";
+import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { useActions } from "../../action-dialog";
 import { Button, FactList, type FactListProps, TextField } from "../../components";
 import { groupOf, kindOf } from "../../decision-groups";
 import { RelatedBar } from "../../related";
 import { useTrackNames } from "../../track-names";
+import { settingHref } from "../settings/areas";
 import { EntryExtras } from "./NeedDetail";
 
 /** What became of an answer, for a status line. */
@@ -171,6 +173,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
           {select.selected && nextButton}
         </div>
       )}
+      <Settings settings={view.settings} />
       <Checked view={view} />
       {entry !== undefined && <EntryExtras entry={entry} />}
       <FactList facts={factsOf(view)} />
@@ -247,6 +250,31 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
         </li>
       ))}
     </ul>
+  );
+}
+
+/** The gates that let a track's managers decide, and nobody else. */
+const MANAGER_GATES: readonly string[] = ["gates.messagePeople", "gates.breakingChanges"];
+
+/** Links to the settings that can change when Klyro asks this. A key with no help in this page's catalogue is left out. */
+function Settings({ settings = [] }: { settings: readonly DecisionSetting[] | undefined }) {
+  const known = settings.flatMap(({ key, track }) => {
+    const title = settingHelp(key)?.title;
+    return title === undefined ? [] : [{ key, track, title }];
+  });
+  if (known.length === 0) return null;
+  return (
+    <div className="inbox-settings">
+      <p>{known.length === 1 ? "This setting" : "These settings"} can change when Klyro asks this:</p>
+      <ul>
+        {known.map(({ key, track, title }) => (
+          <li key={key}>
+            <a href={settingHref(key, track)}>{track === undefined ? title : `${title} (${track})`}</a>
+          </li>
+        ))}
+      </ul>
+      {known.some(({ key }) => MANAGER_GATES.includes(key)) && <p className="muted">It covers a track's managers only: a worker and the triage always ask.</p>}
+    </div>
   );
 }
 

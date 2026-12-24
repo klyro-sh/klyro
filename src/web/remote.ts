@@ -26,7 +26,7 @@ import type { AwayControl, TicketPriority } from "./actions.js";
 import { adminCommand, type ConfigView, deviceActionText, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
-import { withDecisionRelated, type WebViews } from "./views.js";
+import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 
 /** What a challenge is for, in a refusal's text. */
 function signedWhat(action: SignedAction): string {
@@ -353,7 +353,9 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await deps.inbox.viewsOf(shown);
-      return { decisions: withDecisionRelated(views.reverse()), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
+      const related = withDecisionRelated(views.reverse());
+      // Without the full portal this page is served no Settings view to link to.
+      return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
     },
     getSessions: async () => {
       const { rows, ...rest } = await deps.views.sessionRows();

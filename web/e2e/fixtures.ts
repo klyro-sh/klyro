@@ -337,9 +337,12 @@ export const decisions = {
 } satisfies DecisionsResponse;
 
 const longOpen = decision("track-147-pin-age", LONG_TITLE, "open");
+/** The other open one, with two settings behind it. */
+const settingsOpen = { ...longOpen, settings: [{ key: "track.autoMerge", track: TRACK }, { key: "gates.sensitiveExcept" }] } as const;
 /** The older of the two open ones, so it opens by itself on a wide window, and `inbox-open` opens it on a phone. */
 const trustOpen = {
   ...longOpen,
+  settings: [{ key: "gates.folderTrust" }],
   decision: {
     ...longOpen.decision,
     postedAt: DAY_BEFORE,
@@ -368,7 +371,7 @@ const trustOpen = {
 
 /** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. */
 const inboxDecisions = {
-  decisions: [longOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  decisions: [settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
   passkey: true,
 } satisfies DecisionsResponse;
 
@@ -561,6 +564,12 @@ export const health = {
   checks: [
     { name: "git", status: "ok", detail: "git version 2.54.0" },
     { name: "tmux", status: "ok", detail: "tmux 3.8a" },
+    {
+      name: "identity",
+      status: "warn",
+      detail: "sign-in off: local programs get in without a sign-in",
+      fixes: [{ kind: "page", page: "/settings", setting: "identity.signIn", label: 'Open "Passkey sign-in" in Settings', command: "klyro config set identity.signIn true" }],
+    },
     { name: "jobs", status: "ok", detail: "runner, clerk, inbox, daily scheduled" },
     { name: "disk", status: "ok", detail: `28 worktrees left; kept: ${LONG_BRANCH}`, fixes: [{ kind: "action", action: "janitor-dry-run", label: "Preview a clean-up", command: "klyro janitor run --dry-run" }] },
     {
@@ -706,6 +715,13 @@ export const config = {
   fields: [
     { key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "2", set: true, signed: false },
     { key: "sensitivePaths", group: "general", type: "list", nullable: false, value: '["deploy/**"]', default: "[]", set: true, signed: true },
+    { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true, looser: true },
+    { key: "gates.holdNewDependencies", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "gates.requireSignature", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.messagePeople", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"decide"', default: '"ask"', set: true, signed: true, looser: true },
+    { key: "gates.breakingChanges", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.folderTrust", group: "gates", type: "list", nullable: false, value: JSON.stringify([LONG_REPO.toLowerCase()]), default: "[]", set: true, signed: true, looser: true },
     { key: "sessions.sandbox.enabled", group: "sessions", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "sessions.sandbox.whenUnavailable", group: "sessions", type: "enum", nullable: false, choices: ["refuse", "guard-only"], value: '"refuse"', default: '"refuse"', set: false, signed: true },
     { key: "sessions.sandbox.writable", group: "sessions", type: "list", nullable: false, value: JSON.stringify([`/Users/me/.cache/${TOKEN}`]), default: "[]", set: true, signed: true },

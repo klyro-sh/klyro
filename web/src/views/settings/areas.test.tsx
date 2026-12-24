@@ -22,7 +22,7 @@ describe("settings areas", () => {
     expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
   });
 
-  it("holds exactly the thirteen signed keys of Safety", () => {
+  it("holds exactly the twenty signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
       "sessions.sandbox.enabled",
@@ -32,6 +32,13 @@ describe("settings areas", () => {
       "runtimes.claude-code.plugin",
       "runtimes.claude-code.permissionMode",
       "runtimes.claude-code.command",
+      "gates.autoMerge",
+      "gates.holdNewDependencies",
+      "gates.requireSignature",
+      "gates.acceptResults",
+      "gates.messagePeople",
+      "gates.breakingChanges",
+      "gates.folderTrust",
       "qualityGate.requiredScanners",
       "qualityGate.semgrepConfig",
       "github.checksApp.id",
@@ -40,6 +47,7 @@ describe("settings areas", () => {
       "github.acceptedBypass",
     ]);
     expect(safety.filter((key) => !configChangeSigned(key))).toEqual([]);
+    for (const key of safety) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
   it("holds exactly the nineteen keys of Housekeeping and the five of Feedback, five of them signed", () => {

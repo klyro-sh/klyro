@@ -252,6 +252,8 @@ export interface DraftRowProps {
   command: (value: string) => string;
   /** Sends the value; called only once it is valid and confirmed. Save stays off until it settles. */
   save: (value: string) => Promise<void>;
+  /** For a gate looser than its default: the badge that says so. */
+  looser?: string | undefined;
   /** What the last change did, for a row that shows it itself. */
   result?: SettingResult | undefined;
   /** What the owner should know of the saved value, shown under the control. */
@@ -259,7 +261,7 @@ export interface DraftRowProps {
 }
 
 /** A row whose value is edited as a draft and sent with Save: a number, a text or a choice. */
-export function DraftRow({ setting, scope, saved, fallback, nullable = false, field, command, save, result, note }: DraftRowProps) {
+export function DraftRow({ setting, scope, saved, fallback, nullable = false, field, command, save, looser, result, note }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
@@ -310,6 +312,7 @@ export function DraftRow({ setting, scope, saved, fallback, nullable = false, fi
       change={value !== saved ? command(value) : undefined}
       onSave={() => void onSave()}
       busy={saving}
+      looser={looser}
       result={result}
     >
       {control}

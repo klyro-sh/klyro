@@ -54,7 +54,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 export type CheckFix =
   | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to All settings when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {

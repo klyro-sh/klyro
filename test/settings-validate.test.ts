@@ -79,6 +79,7 @@ describe("the Safety section's checks", () => {
     "sessions.network.allow": { good: ["example.com", "*.example.com", "a.b:8080", "localhost"], bad: ["", "https://example.com", "a b", "*.*.com", "a.com/x", "a.com:", "*"] },
     "github.acceptedBypass": { good: ["o/r", "my-org/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/"] },
     sensitivePaths: { good: ["deploy/**", "**/*.pem", ".github/x", "..x/y", "x".repeat(200)], bad: ["", "/etc", "./a", "../a", "x".repeat(201)] },
+    "gates.folderTrust": { good: ["o/r", "my-org/my.repo_1"], bad: ["", "O/r", "o/R", "o", "o/r/s", "o/.", "o/..", "o_x/r", "o/r#1", "/r", "o/"] },
     "gates.sensitiveExcept": {
       good: ["src/plugin/**", ".github/**", "o/r:build.ts", "my-org/my.repo_1:.github/**", "o/r", "x".repeat(200)],
       bad: ["", "/etc", "./a", "../a", "o/r:", "o/r:/etc", "o/r:./a", "o/r:../a", "x".repeat(201)],
@@ -136,6 +137,10 @@ describe("the Safety section's checks", () => {
     const entries = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `d${i}`));
     for (const n of [200, 201]) expect(invalidList("sensitivePaths", entries(n)) === undefined, String(n)).toBe(stores("sensitivePaths", entries(n)));
     expect(invalidList("sensitivePaths", entries(201))).toBe("At most 200 entries.");
+    const repos = (n: number) => JSON.stringify(Array.from({ length: n }, (_, i) => `o/r${i}`));
+    for (const value of [repos(0), repos(100), repos(101), '["o/r","o/r"]', '["o/r","o/s"]']) expect(invalidList("gates.folderTrust", value) === undefined, value).toBe(stores("gates.folderTrust", value));
+    expect(invalidList("gates.folderTrust", repos(101))).toBe("At most 100 repositories.");
+    expect(invalidList("gates.folderTrust", '["o/r","o/r"]')).toBe("Lists a repository twice.");
   });
 });
 
@@ -274,17 +279,7 @@ describe("the Settings page's areas", () => {
   // Here and not in areas.test.tsx: the server's field list needs node, which the web app's tests are typed without.
   it("hold every key the server lists but these, so a new setting needs a place", () => {
     expect([...FIELDS.keys()].filter((key) => areaOf(key) === undefined).sort()).toEqual(
-      [
-        "runtimes",
-        "providers.linear",
-        "gates.autoMerge",
-        "gates.holdNewDependencies",
-        "gates.requireSignature",
-        "gates.acceptResults",
-        "gates.messagePeople",
-        "gates.breakingChanges",
-        "gates.folderTrust",
-      ].sort(),
+      ["runtimes", "providers.linear"].sort(),
     );
   });
 });

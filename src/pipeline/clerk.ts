@@ -1613,7 +1613,7 @@ export class TrackRun {
       this.act(`ask in the inbox whether to merge ${pr}`);
       try {
         if (!this.dry) {
-          const post = await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { fresh: askAgain });
+          const post = await inbox.post(this.mergeQuestion(ticket, pull, base, files, scenarioPassed, risk), { clerk: true, fresh: askAgain });
           decision = post.decision;
           question = post.created || decision.posted.id === base ? decision.posted.id : undefined;
         }

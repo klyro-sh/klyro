@@ -53,6 +53,13 @@ const signed = (key: string, type: ConfigField["type"], value: string, more: Par
 /** The Safety section's keys at their defaults, as GET /api/admin/config sends them. */
 export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("sensitivePaths", "list", "[]", { group: "general" }),
+  signed("gates.autoMerge", "boolean", "false"),
+  signed("gates.holdNewDependencies", "boolean", "true"),
+  signed("gates.requireSignature", "boolean", "true"),
+  signed("gates.acceptResults", "enum", '"ask"', { choices: ["ask", "auto"] }),
+  signed("gates.messagePeople", "enum", '"ask"', { choices: ["ask", "decide"] }),
+  signed("gates.breakingChanges", "enum", '"ask"', { choices: ["ask", "decide"] }),
+  signed("gates.folderTrust", "list", "[]"),
   signed("gates.sensitiveExcept", "list", "[]"),
   signed("sessions.sandbox.enabled", "boolean", "true"),
   signed("sessions.sandbox.whenUnavailable", "enum", '"refuse"', { choices: ["refuse", "guard-only"] }),

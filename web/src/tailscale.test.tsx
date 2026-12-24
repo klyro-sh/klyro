@@ -353,6 +353,34 @@ describe("what stays on the Mac", () => {
     ]);
   });
 
+  it("changes a gate with the device's own passkey", async () => {
+    serve(true);
+    await open("/settings?section=safety");
+    const key = "gates.autoMerge";
+    await waitFor(() => expect(rowsOf(key)).toHaveLength(1));
+    await act(async () => void fireEvent.click(screen.getByLabelText(settingLabel(key))));
+    expect(confirm).toHaveBeenCalledOnce();
+    expect(sent()).toEqual([
+      { path: "/api/sign/challenge", body: { action: { kind: "settings", change: { kind: "config", key, value: "true" } } } },
+      { path: "/api/admin/config", body: { key, value: "true", assertion: ASSERTION } },
+    ]);
+  });
+
+  it("opens a Health check's link to the sign-in setting at a row that says where it changes", async () => {
+    serve(true);
+    const key = "identity.signIn";
+    const fix = { kind: "page", page: "/settings", setting: key, label: "Open sign-in", command: "klyro config set identity.signIn true" } as const;
+    routes["GET /api/health"] = { ...healthView(true), checks: [...healthView(true).checks, { name: "identity", status: "warn", detail: "sign-in off", fixes: [fix] }] };
+    await open("/system?tab=health");
+    const href = (await screen.findByRole("link", { name: "Open sign-in" })).getAttribute("href") ?? "";
+    cleanup();
+    await open(href);
+    await waitFor(() => expect(rowsOf(key)).toHaveLength(1));
+    expect(controls(rowOf(key))).toBe(0);
+    expect(rowOf(key).textContent).toContain(SENTENCE);
+    expect(sent()).toEqual([]);
+  });
+
   it("keeps every control on the localhost page", async () => {
     serve(true, everyKey(true));
     routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
@@ -456,7 +484,7 @@ describe("the passkey notice", () => {
     await open("/settings?section=safety");
     const named = (name: string) => notice(name)?.split(": ")[1]?.split(". ")[0]?.split(", ");
     expect(named("Safety")).toEqual(
-      labels(["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
+      labels(["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust", "qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"]),
     );
     expect(named("Housekeeping")).toEqual(["Disposable ignored files", "Auto update"]);
     expect(named("Feedback")).toEqual(labels(["selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"]));

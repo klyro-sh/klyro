@@ -12,7 +12,7 @@
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
- * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
+ * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
@@ -912,7 +912,8 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
       }
       if (!(await item.getByRole("heading", { name: "What Klyro checked" }).isVisible())) found.push({ selector: ".inbox-decision", detail: "What Klyro checked does not show" });
       for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open decision" });
-      for (const selector of [".k-list-detail-back", ".inbox-decision button", ".inbox-select"]) found.push(...(await lowControls(page, selector)));
+      if ((await item.locator(".inbox-settings a").count()) === 0) found.push({ selector: ".inbox-settings", detail: "the decision links to no setting" });
+      for (const selector of [".k-list-detail-back", ".inbox-decision button", ".inbox-select", ".inbox-settings a"]) found.push(...(await lowControls(page, selector)));
       const narrow = await page.evaluate(() =>
         [...document.querySelectorAll<HTMLElement>("button[data-option]")].flatMap((b) => {
           const [own, room] = [b.getBoundingClientRect().width, b.parentElement?.getBoundingClientRect().width ?? 0];
@@ -1187,6 +1188,36 @@ async function improveOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `health-links`: /system?tab=health at 360px must have a check that links to a setting, each such link THUMB high, and
+ * must not scroll sideways or let anything past its edge. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function healthLinkProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const view = "/system?tab=health";
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, view, theme, 360, async (page) => {
+      const found: Problem[] = [];
+      try {
+        await page.locator(".health-setting").first().waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".health-setting", detail: "no check links to a setting" });
+      }
+      await settle(page);
+      found.push(...(await lowControls(page, ".health-setting")));
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`${view} ${theme} 360 health-links ${p.selector} ${p.detail}`);
+    console.log(`health-links ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -1427,6 +1458,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await sessionOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await healthLinkProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

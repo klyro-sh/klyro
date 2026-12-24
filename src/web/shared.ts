@@ -465,6 +465,12 @@ export interface DecisionJson {
   readonly withdrawn?: { readonly reason: string; readonly at: string; readonly by?: "clerk" | undefined };
 }
 
+/** A setting that can change when Klyro asks a question: its key in the catalogue and, for a track's switch, the track. */
+export interface DecisionSetting {
+  readonly key: string;
+  readonly track?: string | undefined;
+}
+
 export interface DecisionViewJson {
   readonly decision: DecisionJson;
   readonly needsSignature: boolean;
@@ -472,6 +478,8 @@ export interface DecisionViewJson {
   readonly settled: boolean;
   /** What this decision links to; GET /decisions always sets it. */
   readonly related?: readonly RelatedLink[];
+  /** The settings that can change when Klyro asks this; GET /decisions sets it where there are any and the page is served Settings. */
+  readonly settings?: readonly DecisionSetting[] | undefined;
 }
 
 export interface DecisionsResponse {

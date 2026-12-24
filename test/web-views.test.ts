@@ -23,7 +23,7 @@ import { trackToJson } from "../src/github/ref-json.js";
 import type { ReadCache } from "../src/tracker/tracker.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema, waitingSchema } from "../src/web/schemas.js";
-import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated } from "../src/web/views.js";
+import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated, withDecisionSettings } from "../src/web/views.js";
 import { movedPage } from "../src/web/pages.js";
 import { activityText, changeCommand, shellQuote, type NeedItem, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
@@ -2116,6 +2116,31 @@ describe("Needs you: what each item is called", () => {
   const mergeQuestion = (extra: Record<string, unknown> = {}) => sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?", ...extra });
   const trustQuestion = (extra: Record<string, unknown> = {}) => sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: iso(0) }, ...extra });
   const signed = { by: "page", signature: { credentialId: "k", nonce: "n", assertion: {} } } as const;
+
+  it("gives a decision the settings that can change when Klyro asks it, by what it is and never by its text", async () => {
+    const w = await world();
+    const clerk = (id: string, askFirst: string) => sampleDecision({ id, session: "clerk", kind: "approval", ticket: "o/r#4", askFirst });
+    const text = { question: "Change gates.acceptResults, gates.folderTrust and autoMerge?", why: "gates.messagePeople asks." };
+    const posts: ReadonlyArray<readonly [Record<string, unknown>, unknown]> = [
+      [mergeQuestion({ track: "x/y#8" }), [{ key: "track.autoMerge", track: "x/y#8" }, { key: "gates.sensitiveExcept" }]],
+      [clerk("accept-4-x", "merge"), [{ key: "gates.acceptResults" }]],
+      [sampleDecision({ id: "message", askFirst: "message-people" }), [{ key: "gates.messagePeople" }]],
+      [sampleDecision({ id: "breaking", askFirst: "breaking-changes" }), [{ key: "gates.breakingChanges" }]],
+      [trustQuestion(), [{ key: "gates.folderTrust" }]],
+      [trustQuestion({ id: "trust-m-1", trust: { session: "klyro-manager-o-r-1", role: "manager", folder: "/work/o/r", startedAt: iso(0) } }), undefined],
+      [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
+      [clerk("finding-4-x", "merge"), undefined],
+      [clerk("close-track-1-x", "merge"), undefined],
+      ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
+      [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
+      [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],
+      [sampleDecision({ id: "plain", ...text }), undefined],
+    ];
+    for (const [post] of posts) await w.store.post(post);
+    const views = withDecisionSettings((await w.store.list()).map((decision) => ({ decision })));
+    expect(Object.fromEntries(views.map((v) => [v.decision.posted.id, v.settings]))).toEqual(Object.fromEntries(posts.map(([post, settings]) => [post.id, settings])));
+    for (const view of views) expect("settings" in view).toBe(view.settings !== undefined);
+  });
 
   it("names a decision by its kind, with its question as the title and its own id", async () => {
     const w = await world();

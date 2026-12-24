@@ -385,6 +385,19 @@ describe("the page's full-mode signal", () => {
     expect("full" in (await off.call("/api/v1/decisions", { port: off.local.port })).json()).toBe(false);
   });
 
+  it("serves a decision's settings as the localhost page does", async () => {
+    const on = await serve({ full: true });
+    await on.inbox.post(sampleTrustDecision(), { clerk: true });
+    await on.inbox.post(sampleDecision({ id: "message", askFirst: "message-people" }));
+    const settings = async (options?: { port: number }) => {
+      const { decisions } = (await on.call("/api/v1/decisions", options)).json() as { decisions: { decision: { posted: { id: string } }; settings?: unknown }[] };
+      return Object.fromEntries(decisions.map((d) => [d.decision.posted.id, d.settings]));
+    };
+    const remote = await settings();
+    expect(remote).toMatchObject({ "trust-w-1": [{ key: "gates.folderTrust" }], message: [{ key: "gates.messagePeople" }] });
+    expect(await settings({ port: on.local.port })).toEqual(remote);
+  });
+
   it("answers full on the localhost GET /admin/remote from the config's remote.full", async () => {
     const r = await serve();
     expect((await r.call("/api/v1/admin/remote", { port: r.local.port })).json().full).toBe(false);
