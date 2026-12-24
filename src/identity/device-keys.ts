@@ -33,12 +33,12 @@ const keySchema = z
     /** ECDSA on P-256 with SHA-256. Recorded so that another algorithm can replace it. */
     algorithm: z.literal("ES256"),
     /** SPKI, base64url; `readDevicePublicKey` has the exact form. */
-    publicKey: z.string(),
+    publicKey: z.string().refine((publicKey) => readDevicePublicKey(publicKey) !== undefined, { abort: true }),
     registeredAt: z.iso.datetime(),
     /** The highest counter a signature of this key was accepted with. */
     counter: z.int().min(FIRST_COUNTER),
   })
-  .refine((key) => readDevicePublicKey(key.publicKey)?.id === key.id);
+  .refine((key) => readDevicePublicKey(key.publicKey)?.id === key.id, { path: ["id"] });
 export type DeviceKey = z.infer<typeof keySchema>;
 
 const unique = (values: readonly string[]) => new Set(values).size === values.length;
@@ -101,7 +101,7 @@ export class DeviceKeyStore {
         counter: FIRST_COUNTER,
       };
       const text = fileText([...keys, key]);
-      if (parse(text) === undefined) throw new Refusal("that app key's id, origin, label or public key is not valid");
+      if (parse(text) === undefined) throw new Refusal(`that app key cannot be saved; not valid: ${wrongFields(key)}`);
       if (!(await approved())) throw new Refusal("that app is not approved");
       await writeFileAtomic(this.file, text);
       return key;
@@ -166,6 +166,12 @@ export class DeviceKeyStore {
 
 function fileText(keys: readonly DeviceKey[]): string {
   return `${JSON.stringify({ version: 1, keys }, null, 2)}\n`;
+}
+
+/** The names of the fields that keep a key from being saved, for the owner. */
+function wrongFields(key: DeviceKey): string {
+  const names = keySchema.safeParse(key).error?.issues.map((issue) => String(issue.path[0])) ?? [];
+  return [...new Set(names)].join(", ") || "the file as a whole";
 }
 
 /** The file's keys, or undefined when any part of it is not as it should be. */

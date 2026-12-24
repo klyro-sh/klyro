@@ -242,7 +242,12 @@ describe("DeviceKeyStore", () => {
       { id: good.id.toUpperCase() },
       { publicKey: `${good.publicKey}==` },
     ];
-    for (const change of bad) await expect(store.add({ ...good, ...change }, yes), JSON.stringify(change)).rejects.toThrow(Refusal);
+    for (const change of bad) {
+      const error = await store.add({ ...good, ...change }, yes).then(() => undefined, (e: unknown) => e);
+      expect(error, JSON.stringify(change)).toBeInstanceOf(Refusal);
+      expect((error as Error).message).toBe(`that app key cannot be saved; not valid: ${Object.keys(change).join(", ")}`);
+    }
+    await expect(store.add({ ...good, label: "", origin: "" }, yes)).rejects.toThrow("not valid: origin, label");
     expect(await readFile(file, "utf8")).toBe(before);
     await store.add({ ...good, label: "x".repeat(80) }, yes);
     await store.add({ ...newKey("client-3"), label: "😀".repeat(40) }, yes);
