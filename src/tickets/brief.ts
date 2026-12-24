@@ -206,6 +206,28 @@ export function extractBrief(body: string): ExtractedBrief {
   return { kind: "found", text: inner.slice(first + 1).join("\n").trim(), reviewed };
 }
 
+/** A body without its brief: whether one was left out, and whether its end marker was missing. */
+export interface BodyWithoutBrief {
+  readonly briefLeftOut: "no" | "yes" | "no-end-marker";
+  readonly text: string;
+}
+
+/**
+ * The body without its brief block, markers included, found as `extractBrief`
+ * finds it, and without blank lines at the start and end of what remains.
+ * Without an end marker everything from the start marker on is left out: any
+ * of it may be brief. A body with no block is given as it is.
+ */
+export function withoutBrief(body: string): BodyWithoutBrief {
+  const lines = body.split(/\r?\n/);
+  const block = findBlock(lines);
+  if (block === undefined) return { briefLeftOut: "no", text: body };
+  const rest = [...lines.slice(0, block.start), ...(block.end === undefined ? [] : lines.slice(block.end + 1))];
+  const hasText = (line: string) => line.trim() !== "";
+  const text = rest.slice(Math.max(0, rest.findIndex(hasText)), rest.findLastIndex(hasText) + 1).join("\n");
+  return { briefLeftOut: block.end === undefined ? "no-end-marker" : "yes", text };
+}
+
 /**
  * The sha256 of the brief as Klyro writes it into `ref`; a review record
  * names it, and the issue body keeps it. The issue is part of the input, so

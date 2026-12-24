@@ -1,7 +1,7 @@
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { expect, it, onTestFinished } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { mappingSchema } from "../src/linear/config.js";
 import { linearRef } from "../src/linear/refs.js";
 import { operations } from "../src/linear/operations.js";
@@ -38,7 +38,7 @@ async function world() {
   const dir = await mkdtemp(join(tmpdir(), "linear-contract-"));
   onTestFinished(() => rm(dir, { recursive: true, force: true }));
   const issues = new Map<string, ReturnType<typeof issue>>();
-  const comments: Array<{ id: string; url: string; body: string; createdAt: string; user: { id: string }; editedAt: string | null; issueId: string }> = [];
+  const comments: Array<{ id: string; url: string; body: string; createdAt: string; user: { id: string; displayName: string } | null; botActor: { name: string | null } | null; externalUser: { displayName: string } | null; editedAt: string | null; issueId: string }> = [];
   const teamLabels = [marks.track];
   const createdLabels: string[] = [];
   const updates: unknown[] = [];
@@ -57,12 +57,16 @@ async function world() {
   }
   function addComment(issueId: string, login: string, body: string) {
     const id = String(comments.length + 1);
-    const row = { issueId, id, url: "https://linear.app/example/comment/" + id, body, user: { id: login }, editedAt: null, createdAt: time() };
+    const row: (typeof comments)[number] = { issueId, id, url: "https://linear.app/example/comment/" + id, body, user: { id: login, displayName: login }, botActor: null, externalUser: null, editedAt: null, createdAt: time() };
     comments.push(row);
     return row;
   }
+  const sent: string[] = [];
+  /** What the read of a conversation answers for the cursor it was asked for, in place of the comments above. */
+  const pages: { answer?: (after: string | null) => Response } = {};
   const request: typeof fetch = async (_, options) => {
-    const { query, variables: { id, input, filter } } = JSON.parse(String(options?.body));
+    const { query, variables: { id, input, filter, after } } = JSON.parse(String(options?.body));
+    sent.push(query);
     const ok = (data: unknown) => Response.json({ data });
     const row = issues.get(id)!;
     switch (query) {
@@ -97,11 +101,13 @@ async function world() {
         return ok({ issues: page([...issues.values()].filter(i => i.creator.id === filter.creator.id.eq && i.createdAt >= filter.createdAt.gte)) });
       case operations.createComment.query: return ok({ commentCreate: { success: true, comment: addComment(input.issueId, owner, input.body) } });
       case operations.comments.query: return ok({ issue: { comments: page(comments.filter(c => c.issueId === id)) } });
+      case operations.conversation.query:
+        return pages.answer?.(after) ?? ok({ issue: { comments: page(comments.filter(c => c.issueId === id).reverse()) } });
       default: throw new Error("Unexpected operation");
     }
   };
   return {
-    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates,
+    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
@@ -185,4 +191,69 @@ it("asks Linear once who owns the key, and again after a failed read", async () 
   expect(await Promise.all([tracker.owner(), tracker.owner()])).toEqual([owner, owner]);
   expect(await tracker.owner()).toBe(owner);
   expect(asked).toBe(2);
+});
+
+describe("the read of a Linear conversation", () => {
+  const AT = "2026-03-01T00:00:00.000Z";
+  const said = (id: string, fields: Record<string, unknown> = {}) => ({
+    id, url: `https://linear.app/example/comment/${id}`, body: `text ${id}`, createdAt: AT, user: { displayName: "alice" }, botActor: null, externalUser: null, ...fields,
+  });
+  const answer = (nodes: unknown[], endCursor: string | null = null) => Response.json({ data: { issue: { comments: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } } } } });
+  async function reading(pagesOf: (after: string | null) => Response) {
+    const w = await world();
+    const ref = w.seed("Zed/App#100", { title: "T", body: "B" });
+    w.pages.answer = pagesOf;
+    return { ...w, ref, read: () => w.tracker.readConversation(ref) };
+  }
+
+  it("gives two pages that come newest first back oldest first", async () => {
+    const at = (minute: number) => ({ createdAt: `2026-03-01T00:0${minute}:00.000Z` });
+    const w = await reading((after) => (after === null ? answer([said("d", at(4)), said("c", at(3))], "next") : answer([said("b", at(2)), said("a", at(1))])));
+    expect((await w.read()).comments.map((c) => c.id)).toEqual(["a", "b", "c", "d"]);
+    expect(w.sent.filter((query) => query === operations.conversation.query)).toHaveLength(2);
+  });
+
+  it("keeps comments of one time oldest first, also across pages", async () => {
+    const w = await reading((after) => (after === null ? answer([said("c"), said("b")], "next") : answer([said("a")])));
+    expect((await w.read()).comments.map((c) => c.id)).toEqual(["a", "b", "c"]);
+  });
+
+  it.each<[string, Record<string, unknown>, string, boolean]>([
+    ["a user", { user: { displayName: "alice" } }, "alice", false],
+    ["a bot", { user: null, botActor: { name: "Helper" } }, "Helper", true],
+    ["a bot that acts for a user", { botActor: { name: "Helper" } }, "Helper", true],
+    ["a bot without a name", { user: null, botActor: { name: null } }, "", true],
+    ["an external user", { user: null, externalUser: { displayName: "carol" } }, "carol (external)", false],
+    ["an external user with the owner's name", { user: null, externalUser: { displayName: owner } }, `${owner} (external)`, false],
+    ["nobody", { user: null }, "", false],
+  ])("names %s as the author", async (_, fields, author, bot) => {
+    const { comments } = await (await reading(() => answer([said("a", fields)]))).read();
+    expect(comments).toEqual([{ id: "a", author, bot, at: AT, url: "https://linear.app/example/comment/a", body: "text a", hidden: false }]);
+  });
+
+  it("drops a link that is not https", async () => {
+    const w = await reading(() => answer([said("b", { url: "http://linear.app/x" }), said("a", { url: "javascript:alert(1)" })]));
+    expect((await w.read()).comments.map((c) => c.url)).toEqual(["", ""]);
+  });
+
+  it.each<[string, () => Response, string]>([
+    ["fails", () => new Response("", { status: 500 }), "Linear HTTP 500"],
+    ["holds an error beside its data", () => Response.json({ data: { issue: { comments: page([]) } }, errors: [{ message: "x" }] }), "partial data"],
+    ["has another shape", () => Response.json({ data: { issue: { comments: { nodes: [] } } } }), "partial data"],
+    ["lacks a comment", () => answer([null]), "partial data"],
+    ["has a comment without a text", () => answer([said("a", { body: undefined })]), "partial data"],
+    ["gives the cursor it was asked for", () => answer([said("a")], "next"), "broken page cursor"],
+  ])("rejects when the second page %s", async (_, second, message) => {
+    const w = await reading((after) => (after === null ? answer([said("b")], "next") : second()));
+    await expect(w.read()).rejects.toThrow(message);
+  });
+
+  it("leaves the read of a result with the operation it had", async () => {
+    const w = await world();
+    const ref = w.seed("Zed/App#100");
+    await w.tracker.readResult(ref);
+    expect(w.sent.at(-1)?.replace(/\s+/g, " ")).toBe(
+      "query Results($id: String!, $after: String) { issue(id: $id) { comments(first: 50, after: $after) { nodes { id url body createdAt editedAt user { id } } pageInfo { hasNextPage endCursor } } } }",
+    );
+  });
 });

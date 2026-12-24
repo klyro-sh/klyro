@@ -5,7 +5,7 @@ import { RESULT_MARKER } from "../src/tickets/brief.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { marksFor } from "../src/tracker/marks.js";
 import { createTrackers } from "../src/tracker/registry.js";
-import type { ResultComment, SetStatusOptions, TicketBrief } from "../src/tracker/tracker.js";
+import type { ResultComment, SetStatusOptions, TicketBrief, TicketConversation } from "../src/tracker/tracker.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeTracker } from "./fake-tracker.js";
 import { TRACKER_CASES, trackerContract, type SeedTicket, type TrackerWorld } from "./tracker-contract.js";
@@ -92,10 +92,18 @@ class IgnoresResultEditor extends FakeTracker {
   }
 }
 
+/** Gives the newest comment first. */
+class NewestCommentFirst extends FakeTracker {
+  override async readConversation(ref: TicketRef): Promise<TicketConversation> {
+    const read = await super.readConversation(ref);
+    return { ...read, comments: [...read.comments].reverse() };
+  }
+}
+
 describe("the tracker contract", () => {
-  it("has 15 cases with distinct names", () => {
-    expect(TRACKER_CASES).toHaveLength(15);
-    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(15);
+  it("has 16 cases with distinct names", () => {
+    expect(TRACKER_CASES).toHaveLength(16);
+    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(16);
   });
 });
 
@@ -117,6 +125,7 @@ describe("with the network off", () => {
     const mutations: Array<{ broken: string; make: () => FakeTracker; fails: string }> = [
       { broken: "readResult takes any author's result", make: () => new AnyAuthorResult(), fails: "result comment" },
       { broken: "setStatus ignores from", make: () => new IgnoresFrom(), fails: "status from guard" },
+      { broken: "readConversation gives the newest first", make: () => new NewestCommentFirst(), fails: "conversation" },
       { broken: "readBrief always names the owner", make: () => new OwnerAlwaysEditor(), fails: "body and editor" },
       { broken: "readResult ignores the last editor", make: () => new IgnoresResultEditor(), fails: "result comment" },
     ];

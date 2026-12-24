@@ -4,7 +4,7 @@ import type { TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { readStatus } from "./labels.js";
-import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
   closeIssue,
@@ -13,6 +13,7 @@ import {
   createTicket,
   fetchIssueBrief,
   fetchIssueBriefs,
+  fetchIssueConversation,
   fetchIssueText,
   fetchResultComment,
   fetchTicket,
@@ -65,6 +66,10 @@ export class GitHubTracker implements Tracker {
   async readText(ref: TicketRef): Promise<TicketText> {
     const { labels, ...text } = await fetchIssueText(this.client, ref);
     return { ...text, status: readStatus(labels, text.closed) };
+  }
+
+  readConversation(ref: TicketRef): Promise<TicketConversation> {
+    return fetchIssueConversation(this.client, ref);
   }
 
   async readBrief(ref: TicketRef): Promise<TicketBrief> {

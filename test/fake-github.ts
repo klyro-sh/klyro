@@ -44,9 +44,9 @@ export interface FakeComment {
   /** Its last editor's type and the time of the edit, for the findings read (`KlyroFindingThreads`). */
   editedByType?: "User" | "Bot";
   editedAt?: string;
-  /** Its author's account is deleted, for the comments read (`KlyroChangeComments`). */
+  /** Its author's account is deleted, for the comments reads (`KlyroChangeComments`, `KlyroIssueConversation`). */
   authorGone?: boolean;
-  /** GitHub hides it, for the same read. */
+  /** GitHub hides it, for the same reads. */
   hidden?: boolean;
 }
 
@@ -508,6 +508,17 @@ export class FakeGitHub {
         },
       });
     }
+    if (operation === "KlyroIssueConversation") {
+      const unknown = graphqlNames(body.query).filter((name) => !ISSUE_CONVERSATION_NAMES.has(name));
+      if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'Issue'` })) });
+      // A pull request's number is no issue here, though the fake keeps its conversation as one.
+      const isPull = this.pulls.some((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (issue === undefined || isPull) return json(200, {
+        data: { repository: { issue: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "issue"], message: `Could not resolve to an Issue with the number of ${v.number}.` }],
+      });
+      return json(200, { data: { repository: { issue: { title: issue.title, body: issue.body, state: issue.state, comments: this.commentsPage(issue, v.after) } } } });
+    }
     if (operation === "KlyroTicket") {
       if (issue === undefined) return json(200, {
         data: { repository: { issue: null } },
@@ -704,9 +715,9 @@ export class FakeGitHub {
     });
   }
 
-  /** One page of 100 conversation comments after a cursor. */
-  private commentsPage(pull: FakePull, after: unknown): Record<string, unknown> {
-    const all = this.issues.get(`${pull.owner}/${pull.repo}#${pull.number}`.toLowerCase())?.comments ?? [];
+  /** One page of 100 conversation comments of a pull request or an issue after a cursor. */
+  private commentsPage(on: Pick<FakePull, "owner" | "repo" | "number">, after: unknown): Record<string, unknown> {
+    const all = this.issues.get(`${on.owner}/${on.repo}#${on.number}`.toLowerCase())?.comments ?? [];
     return pageAfter(all, after, (c) => ({
       fullDatabaseId: String(c.id),
       author: c.authorGone === true ? null : { __typename: c.type ?? "User", login: c.author },
@@ -1386,6 +1397,13 @@ const CHANGE_COMMENTS_NAMES = new Set([
   "query", "KlyroChangeComments", "owner", "repo", "number", "after", "String", "Int", "name",
   "repository", "pullRequest", "state", "comments", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
   "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized",
+]);
+
+/** The names a KlyroIssueConversation query may use, as GitHub's Issue and IssueComment types have them. */
+const ISSUE_CONVERSATION_NAMES = new Set([
+  "query", "KlyroIssueConversation", "owner", "repo", "number", "after", "String", "Int", "name",
+  "repository", "issue", "title", "body", "state", "comments", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
+  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "isMinimized",
 ]);
 
 /** The names a KlyroChangeReviewTexts query may use, as GitHub's PullRequest and PullRequestReview types have them. */

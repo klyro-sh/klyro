@@ -45,6 +45,8 @@ Call each from the provider's own test file with a world that seeds tickets and 
 
 The code host suite covers every method of `CodeHost`. The cases of an optional method pass on a host that lacks it.
 
+A tracker's world must be able to put a comment on a ticket as another account, which `readConversation` then gives under that account's name.
+
 A code host's world must be able to lose the answer to the next write, which still takes effect, and to refuse the next write with a reason. A write that `CodeHost` says is sent once must then stand exactly once and fail with a `ChangeWriteUnconfirmedError`, or change nothing and fail with another error.
 
 For the reads, the world must also be able to:

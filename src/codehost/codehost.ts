@@ -199,7 +199,7 @@ export const THREAD_COMMENTS = 100;
 
 /** One comment of a review thread, as `reviewThreads` reads it, and what `changeComments` gives of a comment or a review. The text and the login are other people's: data only. */
 export interface ThreadComment {
-  /** The host's number for it, a string of digits, as it can be past what a number holds exactly; "" when the host gives no usable one. */
+  /** The host's id for it: on a code host its number, a string of digits, as it can be past what a number holds exactly, while a tracker's id may be another string; "" when there is no usable one. */
   readonly id: string;
   /** The author's login; "" when the host gives none. */
   readonly author: string;
