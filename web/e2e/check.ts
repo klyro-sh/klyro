@@ -1297,6 +1297,22 @@ async function actionDialogProblems(browser: Browser, shoot: boolean): Promise<s
           await page.getByRole("menuitem", { name: "Send a message", exact: true }).click();
           problems.push(...(await sendDialogProblems(page, width)));
           if (shoot) await page.screenshot({ path: join(OUT_DIR, `action-dialog-${theme}-${width}.png`), animations: "disabled", caret: "hide", scale: "css" });
+          // TEMPORARY: breaks the dialog after its picture, to see each check fire in Chrome. Reverted in the next commit.
+          for (const [what, css] of [
+            ["wide title", ".k-dialog-title { white-space: nowrap; }"],
+            ["past the window", ".k-dialog { width: 2000px !important; max-width: none !important; }"],
+            ["low button", ".k-dialog .k-button { min-height: 0 !important; padding: 0 !important; }"],
+            ["pale text", ".k-dialog p { color: var(--line) !important; }"],
+          ] as const) {
+            const handle = await page.evaluateHandle((text) => {
+              const sheet = new CSSStyleSheet();
+              sheet.replaceSync(text);
+              document.adoptedStyleSheets = [sheet];
+            }, css);
+            await handle.dispose();
+            const fired = await sendDialogProblems(page, width);
+            problems.push({ selector: "TEMPORARY", detail: `${what}: ${fired.map((p) => `${p.selector} ${p.detail}`).join(" | ") || "nothing fired"}` });
+          }
         }
         problems.push(...errors.map((detail) => ({ selector: "page", detail })));
         for (const p of problems) lines.push(`${label} action-dialog ${p.selector} ${p.detail}`);
