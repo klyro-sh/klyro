@@ -409,7 +409,8 @@ export function dispositionText(f: Finding): string {
     case "declined":
       return `Declined: ${inline(d.reason, 400)}`;
     case "deferred":
-      return `Deferred to ${typeof d.issue === "number" ? `#${d.issue}` : d.issue}: ${inline(d.reason, 400)}`;
+      // A Linear id stands in a code span, so that a mention does not attach the PR to that issue.
+      return `Deferred to ${typeof d.issue === "number" ? `#${d.issue}` : `\`${d.issue}\``}: ${inline(d.reason, 400)}`;
     case "rotated":
       return `Secret rotated: ${inline(d.reason, 400)}`;
   }

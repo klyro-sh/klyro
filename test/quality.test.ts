@@ -530,8 +530,8 @@ describe("findings files", () => {
     expect(parseFindings(JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [REVIEW_FINDING, REVIEW_FINDING] })).problems.join("")).toContain("R1 is used twice");
   });
 
-  it("shows a deferral to a GitHub number or a Linear id, in the PR body and in the annotation", () => {
-    for (const [issue, shown] of [[45, "#45"], ["ABC-12", "ABC-12"], ["abc-12", "ABC-12"], [`A${"b".repeat(19)}-1234567890123456`, `A${"B".repeat(19)}-1234567890123456`]] as const) {
+  it("shows a deferral to a GitHub number or a Linear id in a code span, in the PR body and in the annotation", () => {
+    for (const [issue, shown] of [[45, "#45"], ["ABC-12", "`ABC-12`"], ["abc-12", "`ABC-12`"], [`A${"b".repeat(19)}-1234567890123456`, `\`A${"B".repeat(19)}-1234567890123456\``]] as const) {
       const file = findings([deferredTo(issue)]);
       const block = renderBlock({ kind: "review", file, settlement: settle({ kind: "review", file, requiredScanners: [], history: [] }), head: HEAD });
       const text = `Deferred to ${shown}: Needs its own ticket, see the brief.`;
@@ -585,7 +585,7 @@ describe("findings files", () => {
     const ticket = parseTicketRef("linear:acme:o/r:ABC-7");
     const file = findings([deferredTo("ABC-12")]);
     const block = renderBlock({ kind: "review", file, settlement: settle({ kind: "review", file, requiredScanners: [], history: [] }), head: HEAD });
-    expect(block).toContain("Deferred to ABC-12");
+    expect(block).toContain("Deferred to `ABC-12`: ");
     expect(trackerClosings(block, ticket)).toEqual([]);
     expect(trackerLinks(block, ticket)).toEqual([]);
     expect(trackerClosings(`${block}\n\nFixes ABC-12\n`, ticket)).toEqual(["ABC-12"]);
