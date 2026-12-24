@@ -140,7 +140,7 @@ const places: readonly Place[] = [
   { place: "Now's track heading", view: "/board", at: () => lane().querySelector("header a"), title: `${REF} ${TITLE}` },
   { place: "Sessions' group heading", view: "/sessions", at: () => screen.getByRole("heading", { level: 2 }) },
   { place: "Shipped's track", view: "/shipped", at: () => document.querySelector(".shipped-track") },
-  { place: "a decision's line", view: "/inbox", at: () => document.querySelector(".decision-meta > span") },
+  { place: "a decision's line", view: "/inbox", at: () => document.querySelector(".inbox-track") },
   { place: "Settings' track card", view: "/settings?section=tracks", at: () => screen.getByRole("region", { name: `Track ${REF}` }).querySelector("summary strong") },
   { place: "a Related bar's track link", view: "/board", routes: { "GET /api/now": now(false, [link]) }, at: () => within(related()).getByRole("link") },
 ];

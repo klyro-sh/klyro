@@ -9,3 +9,9 @@ export function groupOf(view: DecisionViewJson): "open" | "answered" | "past" {
   if (d.status === "withdrawn" || d.acted !== undefined) return "past";
   return view.settled ? "answered" : "open";
 }
+
+/** What a decision asks for, in the words of src/web/needs.ts. It is a word on the page and decides nothing. */
+export function kindOf({ decision: { posted } }: DecisionViewJson): "Folder trust" | "Merge" | "Decision" {
+  if (posted.askFirst === "trust-folder" || posted.id.startsWith("repo-trust-")) return "Folder trust";
+  return posted.session === "clerk" && posted.id.startsWith("merge-") ? "Merge" : "Decision";
+}

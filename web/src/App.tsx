@@ -14,8 +14,8 @@ import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES,
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
 import { Authorize } from "./views/Authorize";
-import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
+import { Inbox } from "./views/Inbox";
 import { Memory } from "./views/Memory";
 import { More } from "./views/More";
 import { Now } from "./views/Now";
@@ -270,7 +270,7 @@ function Page({ remote }: { remote: boolean }) {
                 <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
                 <main>
                   {known && path === "/board" && <Now />}
-                  {known && path === "/inbox" && <Decisions />}
+                  {known && path === "/inbox" && <Inbox />}
                   {known && path === "/shipped" && <Shipped />}
                   {known && path === "/settings" && <Settings />}
                   {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}

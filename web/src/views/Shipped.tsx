@@ -1,8 +1,9 @@
-import { type ReactNode, useEffect, useId, useReducer, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useReducer, useState } from "react";
 import { duration, type RelatedLink, type ShippedDetails, type ShippedItem, type ShippedView } from "../../../src/web/shared";
 import { api } from "../api";
 import { ErrorState, FactList, type FactListProps, LinkRow, ListDetail, ListRow, LoadingState, Select, SidePanel, useChosen } from "../components";
 import { dayOf } from "../day";
+import { useNarrow } from "../narrow";
 import { type TrackNames, useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import "./shipped.css";
@@ -33,15 +34,6 @@ function entriesOf(data: ShippedView | undefined): Entry[] {
       return { item, id: free(ids, ref ?? dated, item.at), key: free(keys, dated, item.at) };
     }),
   );
-}
-
-const NARROW = "(max-width: 720px)";
-const narrowNow = () => typeof matchMedia !== "function" || matchMedia(NARROW).matches;
-function onNarrow(changed: () => void): () => void {
-  if (typeof matchMedia !== "function") return () => {};
-  const query = matchMedia(NARROW);
-  query.addEventListener("change", changed);
-  return () => query.removeEventListener("change", changed);
 }
 
 /** Draws the page again each minute, so that "Today" does not outlive its day while no event comes. */
@@ -93,7 +85,7 @@ function keep(kept: Kept, { id, entries, loaded, narrow }: Seen): Kept {
 function useOpenItem(entries: readonly Entry[], loaded: boolean) {
   const chosen = useChosen("item");
   const id = chosen.id;
-  const narrow = useSyncExternalStore(onNarrow, narrowNow);
+  const narrow = useNarrow();
   const [stored, setKept] = useState<Kept>({ auto: undefined, held: undefined });
   // Set while rendering, so that no frame shows the old item. It settles in one pass: `keep` gives its own answer back.
   const kept = keep(stored, { id, entries, loaded, narrow });

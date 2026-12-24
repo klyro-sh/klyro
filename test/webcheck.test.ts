@@ -6,6 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { oauthRequestSchema } from "../src/web/schemas.js";
+import type { DecisionsResponse } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
@@ -132,6 +133,12 @@ describe("webcheck's API answers", () => {
       for (const [path, body] of Object.entries(FIXTURES)) expect(check.apiAnswer(view, "GET", path), path).toEqual({ status: 200, body });
     }
     expect(FIXTURES["/api/identity"]).toMatchObject({ signIn: false });
+  });
+
+  it("answers /inbox from the shared fixtures but for decisions of its own: two open, one of them a trust decision, and one answered", () => {
+    for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => p !== "/api/decisions")) expect(check.apiAnswer("/inbox", "GET", path), path).toEqual({ status: 200, body });
+    const { decisions } = check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse;
+    expect(decisions.map((v) => [v.decision.status, v.decision.posted.askFirst])).toEqual([["open", undefined], ["answered", undefined], ["open", "trust-folder"]]);
   });
 
   it("answers only /api/identity on /signin: signed out, no passkey, with the server's own texts", () => {

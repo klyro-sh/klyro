@@ -96,7 +96,7 @@ const statusText = () => screen.queryAllByRole("status").map((s) => s.textConten
 const nav = () => screen.queryByRole("navigation", { name: "Views" });
 const links = () => within(nav() as HTMLElement).getAllByRole("link");
 const primaries = () => screen.getAllByRole("button").filter((b) => !/k-button-(secondary|danger|text)/.test(b.className)).map((b) => b.textContent);
-const inbox = () => screen.findByRole("heading", { name: "Decisions" });
+const inbox = () => screen.findByRole("heading", { level: 1, name: /decision waits for you$|^Inbox$/ });
 
 /** The page with the sign-in screen up. */
 async function signedOut(): Promise<void> {
@@ -423,7 +423,7 @@ describe("when remote.full cannot be read", () => {
   };
   const noViews = () => {
     expect(nav()).toBeNull();
-    expect(screen.queryByRole("heading", { name: "Decisions" })).toBeNull();
+    expect(screen.queryByRole("heading", { level: 1, name: /decision waits for you$|^Inbox$/ })).toBeNull();
   };
 
   it.each<[string, IdentityView | undefined]>([

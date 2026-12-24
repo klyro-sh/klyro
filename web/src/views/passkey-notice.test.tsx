@@ -58,7 +58,7 @@ const open = async (path: string, remote = false) => {
 
 const PAGES = [
   ["Settings, Access", "/settings?section=access"],
-  ["Decisions", "/inbox"],
+  ["Inbox", "/inbox"],
 ] as const;
 
 describe("with sign-in on and no passkey", () => {
@@ -70,7 +70,7 @@ describe("with sign-in on and no passkey", () => {
     expect(screen.queryByText(/need one\./)).toBeNull();
   });
 
-  it("links from Decisions to Settings, Access, where Sign out is", async () => {
+  it("links from the Inbox to Settings, Access, where Sign out is", async () => {
     await open("/inbox");
     expect(notices()[0]?.querySelector("a")?.getAttribute("href")).toBe("/settings?section=access");
     cleanup();
@@ -98,7 +98,7 @@ describe("with sign-in off and no passkey", () => {
 });
 
 describe("over Tailscale", () => {
-  it("Decisions sends the typed enrollment code, and shows no notice", async () => {
+  it("the Inbox sends the typed enrollment code, and shows no notice", async () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
     await open("/inbox", true);
     expect(notices()).toEqual([]);
