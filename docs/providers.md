@@ -50,6 +50,7 @@ A code host's world must be able to lose the answer to the next write, which sti
 For the reads, the world must also be able to:
 
 - give a change a review decision, a history of reviews, conversation comments that somebody edited, and review threads with replies or with more comments than the host gives;
+- hide a conversation comment or a review, and give a review a text;
 - say that a reviewer is a bot, has no write access or has a deleted account, and that the host has more reviewers than one read takes;
 - name a repo's default branch, put rules on it, and make a part of those rules unreadable;
 - make the changes of one ticket unreadable;

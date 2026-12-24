@@ -197,7 +197,7 @@ export interface FindingThreadsRead {
 /** How many comments of one thread `reviewThreads` gives: its first ones. */
 export const THREAD_COMMENTS = 100;
 
-/** One comment of a review thread, as `reviewThreads` reads it. The text and the login are other people's: data only. */
+/** One comment of a review thread, as `reviewThreads` reads it, and what `changeComments` gives of a comment or a review. The text and the login are other people's: data only. */
 export interface ThreadComment {
   /** The host's number for it, a string of digits, as it can be past what a number holds exactly; "" when the host gives no usable one. */
   readonly id: string;
@@ -230,6 +230,27 @@ export interface ChangeThread {
 export interface ChangeThreadsRead {
   readonly state: LinkedPull["state"];
   readonly threads: readonly ChangeThread[];
+}
+
+/** One comment of a change's conversation, as `changeComments` reads it. */
+export interface ConversationComment extends ThreadComment {
+  /** The host hides it from a reader of the change, as an outdated or off-topic one. */
+  readonly hidden: boolean;
+}
+
+/** A submitted review with its text, as `changeComments` reads it; `at` is when it was submitted. */
+export interface ReviewText extends ConversationComment {
+  /** The host's word for it, lowercased, such as `commented` or `changes_requested`. */
+  readonly state: string;
+}
+
+/** A change's state, and what its conversation says outside the review threads. */
+export interface ChangeCommentsRead {
+  readonly state: LinkedPull["state"];
+  /** Every comment, oldest first. */
+  readonly comments: readonly ConversationComment[];
+  /** Every submitted review whose text is more than white space, oldest first. */
+  readonly reviews: readonly ReviewText[];
 }
 
 export type HeadChecks = "success" | "failure" | "pending" | "none";
@@ -508,6 +529,8 @@ export interface CodeHost {
   findingThreads(change: ChangeRef): Promise<FindingThreadsRead>;
   /** The change's state and all its review threads, resolved ones too, read fresh. Fails as a whole when a part of the read does. */
   reviewThreads(change: ChangeRef): Promise<ChangeThreadsRead>;
+  /** The change's state, all its conversation comments and the text of all its submitted reviews, hidden ones too, read fresh. Fails as a whole when a part of the read does. */
+  changeComments(change: ChangeRef): Promise<ChangeCommentsRead>;
   /**
    * Replies in the review thread whose first comment is `commentId`, with one
    * request that is never repeated after a failure, and gives the reply's

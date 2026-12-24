@@ -75,6 +75,10 @@ export interface SeedPastReview {
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
   commit: string;
   at: string;
+  /** Its text; none by default. */
+  text?: string | undefined;
+  /** The host hides it; false by default. */
+  hidden?: boolean | undefined;
 }
 
 /** A change a world puts in place, as another account or an earlier run would have left it. */
@@ -213,6 +217,8 @@ export interface SeedComment {
 /** A comment in a change's conversation; nobody edited it by default. */
 export interface SeedConversationComment extends SeedComment {
   edited?: { by: string; bot: boolean; at: string } | undefined;
+  /** The host hides it; false by default. */
+  hidden?: boolean | undefined;
 }
 
 /** A review thread with its first comment. */
@@ -924,6 +930,62 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       ];
       expect(comments).toEqual(expected);
       for (const field of ["editedAt", "editedBy", "editedByBot"]) expect(comments[1]).not.toHaveProperty(field);
+    },
+  },
+  {
+    name: "changeComments: nothing said",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      for (const [i, state] of (["open", "closed", "merged"] as const).entries()) {
+        const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], state });
+        expect(await world.host.changeComments(change)).toEqual({ state, comments: [], reviews: [] });
+      }
+    },
+  },
+  {
+    name: "changeComments: conversation",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+      const c111 = world.seedChange("Zed/App#111", { closes: [t100] });
+      world.addComment(c110, { by: "review-bee", bot: true, text: "summary\n\n- one", at: at(1) });
+      world.addComment(c110, { by: "rita", text: "off topic", at: at(2), hidden: true });
+      world.addComment(c110, { by: "sam", text: "plain", at: at(3) });
+      world.addComment(c111, { by: "sam", text: "elsewhere", at: at(4) });
+      world.addThread(c110, { text: "in a thread", by: "rita", resolved: false });
+      const { comments, reviews } = await world.host.changeComments(c110);
+      const said = { id: expect.stringMatching(/^[1-9][0-9]*$/), url: expect.stringMatching(/^https:\/\//) };
+      expect(comments).toEqual([
+        { ...said, author: "review-bee", bot: true, body: "summary\n\n- one", at: at(1), hidden: false },
+        { ...said, author: "rita", bot: false, body: "off topic", at: at(2), hidden: true },
+        { ...said, author: "sam", bot: false, body: "plain", at: at(3), hidden: false },
+      ]);
+      expect(new Set(comments.map((c) => c.id)).size).toBe(3);
+      expect(reviews).toEqual([]);
+    },
+  },
+  {
+    name: "changeComments: reviews with and without a text",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        history: [
+          { by: "review-bee", bot: true, state: "CHANGES_REQUESTED", commit: B, at: at(1), text: "Two findings." },
+          { by: "rita", state: "COMMENTED", commit: H, at: at(2) },
+          { by: "rita", state: "COMMENTED", commit: H, at: at(3), text: " \n\t" },
+          { by: "sam", state: "COMMENTED", commit: H, at: at(4), text: "Old.", hidden: true },
+        ],
+      });
+      world.addReview(c110, { by: "rita", state: "APPROVED", commit: H, at: at(5), text: " Good.\n" });
+      const { comments, reviews } = await world.host.changeComments(c110);
+      const said = { id: expect.stringMatching(/^[1-9][0-9]*$/), url: expect.stringMatching(/^https:\/\//) };
+      expect(reviews).toEqual([
+        { ...said, author: "review-bee", bot: true, state: "changes_requested", body: "Two findings.", at: at(1), hidden: false },
+        { ...said, author: "sam", bot: false, state: "commented", body: "Old.", at: at(4), hidden: true },
+        { ...said, author: "rita", bot: false, state: "approved", body: " Good.\n", at: at(5), hidden: false },
+      ]);
+      expect(comments).toEqual([]);
     },
   },
 ];

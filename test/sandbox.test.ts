@@ -347,12 +347,12 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
-  it("runs only the five reads and seven writes of klyro change outside the sandbox, each by name", () => {
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *", "klyro change threads *", "klyro change reply *", "klyro change resolve *", "klyro change reviews *"]);
+  it("runs only the six reads and seven writes of klyro change outside the sandbox, each by name", () => {
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *", "klyro change threads *", "klyro change reply *", "klyro change resolve *", "klyro change reviews *", "klyro change comments *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));
     const denied = (command: string) =>
       WORKER_DENY.some((pattern) => new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command));
-    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10", "klyro change rerun", "klyro change rerun o/r#10", "klyro change comment", "klyro change comment --body-file b.md", "klyro change threads o/r#10 --all", "klyro change reply PRRT_a --body-file b.md", "klyro change resolve PRRT_a", "klyro change reviews o/r#10", "klyro change reviews o/r#10 --json"]) {
+    for (const listed of ["klyro change view o/r#10", "klyro change checks o/r#10", "klyro change list o/r#2", "klyro change open --title x --body-file b.md", "klyro change edit", "klyro change edit --title x --body-file b.md", "klyro change ready", "klyro change ready o/r#10", "klyro change rerun", "klyro change rerun o/r#10", "klyro change comment", "klyro change comment --body-file b.md", "klyro change threads o/r#10 --all", "klyro change reply PRRT_a --body-file b.md", "klyro change resolve PRRT_a", "klyro change reviews o/r#10", "klyro change reviews o/r#10 --json", "klyro change comments o/r#10", "klyro change comments o/r#10 --json"]) {
       expect(outside(listed), listed).toBe(true);
       expect(denied(listed), listed).toBe(false);
     }

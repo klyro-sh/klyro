@@ -21,6 +21,7 @@ import {
   BranchNotFoundError,
   type ChangeCheck,
   type ChangeChecks,
+  type ChangeCommentsRead,
   type ChangeEdit,
   type ChangeRead,
   type ChangeThread,
@@ -101,6 +102,13 @@ interface FakeComment {
   readonly at: string;
   readonly url: string;
   readonly edited?: { readonly by: string; readonly bot: boolean; readonly at: string };
+  readonly hidden: boolean;
+}
+
+interface FakePastReview extends SeedPastReview {
+  readonly id: string;
+  /** Its number, a string of digits. */
+  readonly number: string;
 }
 
 interface FakeThread {
@@ -137,7 +145,7 @@ interface FakeChange {
   readonly verdicts: readonly FakeVerdict[];
   readonly moreReviewers: SeedChange["moreReviewers"];
   readonly decision: ReviewDecision;
-  readonly history: Array<SeedPastReview & { readonly id: string }>;
+  readonly history: FakePastReview[];
   readonly comments: FakeComment[];
   readonly threads: FakeThread[];
 }
@@ -537,6 +545,26 @@ export class FakeCodeHost implements CodeHost {
     };
   }
 
+  async changeComments(ref: ChangeRef): Promise<ChangeCommentsRead> {
+    const { state, comments, history } = this.get(ref);
+    return {
+      state,
+      comments: comments.map(({ id, author, bot, at, url, body, hidden }) => ({ id, author, bot, at, url, body, hidden })),
+      reviews: history
+        .filter((r) => (r.text ?? "").trim() !== "")
+        .map((r) => ({
+          id: r.number,
+          author: r.by,
+          bot: r.bot ?? false,
+          at: r.at,
+          url: `${changeUrl(ref)}#review-${r.number}`,
+          body: r.text ?? "",
+          hidden: r.hidden ?? false,
+          state: r.state.toLowerCase(),
+        })),
+    };
+  }
+
   /** Where several rules guard the branch, the most approvals and the most status checks of one rule count. */
   async branchProtection(owner: string, repo: string): Promise<BranchProtection> {
     const name = `${owner}/${repo}`;
@@ -845,13 +873,14 @@ export class FakeCodeHost implements CodeHost {
     };
   }
 
-  private pastReview(review: SeedPastReview): SeedPastReview & { readonly id: string } {
-    return { ...review, id: `review-${this.nextId++}` };
+  private pastReview(review: SeedPastReview): FakePastReview {
+    const number = String(this.nextId++);
+    return { ...review, id: `review-${number}`, number };
   }
 
-  private newComment(ref: ChangeRef, { text, by, bot = false, at = this.now, edited }: SeedComment & Pick<SeedConversationComment, "edited">): FakeComment {
+  private newComment(ref: ChangeRef, { text, by, bot = false, at = this.now, edited, hidden = false }: SeedComment & Pick<SeedConversationComment, "edited" | "hidden">): FakeComment {
     const id = String(this.nextId++);
-    return { id, author: by, bot, body: text, at, url: `${changeUrl(ref)}#comment-${id}`, ...(edited !== undefined ? { edited: { ...edited } } : {}) };
+    return { id, author: by, bot, body: text, at, url: `${changeUrl(ref)}#comment-${id}`, hidden, ...(edited !== undefined ? { edited: { ...edited } } : {}) };
   }
 
   /** A new attempt: the failed and cancelled jobs wait for a runner again, and the others stay. */

@@ -136,8 +136,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // No `*`: it needs no arguments, and `klyro track add|remove|set|name` stay denied.
   "klyro track list",
   // Read a change, its head's checks, the changes that close a ticket, a
-  // change's review threads and its reviewers' verdicts with the owner's token,
-  // which the sandbox hides, and open, edit, mark ready, re-run the failed CI
+  // change's review threads, its reviewers' verdicts and its comments with the
+  // owner's token, which the sandbox hides, and open, edit, mark ready, re-run the failed CI
   // of, comment on, and reply in and resolve the review threads of the worker's
   // own change: `open`, `edit`, `ready`, `rerun`, `comment`, `reply` and
   // `resolve` take the ticket and branch from the session's record and check the
@@ -163,6 +163,9 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   "klyro change resolve *",
   // Takes a ref, as the other reads do; it changes nothing, and escapes the logins it prints.
   "klyro change reviews *",
+  // Takes a ref too; it changes nothing, and marks and escapes the comments and review texts it prints.
+  // "klyro change comment *" does not cover it: that pattern's text before the * ends in a space.
+  "klyro change comments *",
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",
