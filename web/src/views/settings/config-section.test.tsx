@@ -175,6 +175,17 @@ describe("the sections", () => {
     for (const name of ["Safety", "Housekeeping", "Feedback", "Access", "Runner", "Providers", "General"]) expect(intro).toContain(name);
   });
 
+  it("leaves a runtime's single settings out of All settings, and gives no key two rows elsewhere", async () => {
+    const view = configView({ runtimes: '{"second":{"kind":"codex"}}' });
+    const command: ConfigField = { key: "runtimes.second.command", group: "runtimes", type: "string", nullable: false, value: '"codex"', default: '"codex"', set: false, signed: true };
+    await open("/settings?section=advanced", { ...view, fields: [...view.fields, command] });
+    const shown = [...part("All settings").querySelectorAll("[id^='config-']")].map((e) => e.id.slice("config-".length));
+    expect(shown.filter((key) => key.startsWith("runtimes"))).toEqual(["runtimes"]);
+    const rows = [...document.querySelectorAll<HTMLElement>("[data-setting]:not([data-scope])")].map((row) => row.dataset.setting);
+    expect(rows).toContain(command.key);
+    expect(rows.filter((key, i) => rows.indexOf(key) !== i)).toEqual([]);
+  });
+
   it("show a saved value as text, never as markup", async () => {
     await open(undefined, configView({ [FOLDER]: '"/<img src=x>"', [DISPOSABLE]: '["<img src=x>"]' }));
     expect(field(FOLDER).value).toBe("/<img src=x>");
