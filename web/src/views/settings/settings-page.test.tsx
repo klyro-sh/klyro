@@ -343,10 +343,10 @@ describe("Settings links and search", () => {
     await screen.findByLabelText("klyro-lookup Model");
     await screen.findByLabelText("Session sandbox");
   }
-  const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
-  const sectionLink = (name: string) => within(screen.getByRole("navigation", { name: "Settings sections", hidden: true })).getByRole("link", { name, hidden: true });
+  const section = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
+  const sectionTab = (name: string) => within(screen.getByRole("tablist", { name: "Settings", hidden: true })).getByRole("tab", { name, hidden: true });
   const focused = () => document.activeElement;
-  const search = () => screen.getByLabelText("Search settings") as HTMLInputElement;
+  const search = () => screen.getByLabelText("Find a setting") as HTMLInputElement;
   const type = (value: string) => fireEvent.change(search(), { target: { value } });
   const results = () => screen.getByRole("region", { name: "Search results" });
   const changedNothing = () => {
@@ -377,7 +377,7 @@ describe("Settings links and search", () => {
   it("opens the closed card a setting is in", async () => {
     await open("/settings?setting=sessions.worker.model");
     const input = screen.getByLabelText("Worker model");
-    expect(section()).toBe("Sessions & roles");
+    expect(section()).toBe("Roles");
     expect(input.closest("details")!.open).toBe(true);
     expect(screen.getByLabelText("Manager model").closest("details")!.open).toBe(false);
     expect(focused()).toBe(input);
@@ -417,7 +417,7 @@ describe("Settings links and search", () => {
       at("/settings?setting=sessions.agents&in=klyro-lookup");
       render(<App />);
       await screen.findByLabelText("Most workers at once");
-      expect(section()).toBe("Sessions & roles");
+      expect(section()).toBe("Roles");
       return async () => {
         answer(rolesView);
         return screen.findByLabelText("klyro-lookup Model");
@@ -437,7 +437,7 @@ describe("Settings links and search", () => {
       ["a pointer press", () => fireEvent.pointerDown(document.body)],
       ["a key press", () => fireEvent.keyDown(document.body)],
       ["the wheel", () => fireEvent.wheel(document.body)],
-      ["another section", () => fireEvent.click(sectionLink("General"))],
+      ["another section", () => fireEvent.click(sectionTab("General"))],
     ])("leaves the focus alone after %s", async (_, ownerActs) => {
       const release = await openHeld();
       ownerActs();
@@ -526,7 +526,7 @@ describe("Settings links and search", () => {
 
   it("follows the address back to the setting", async () => {
     await open("/settings?setting=track.autoMerge");
-    fireEvent.click(sectionLink("General"));
+    fireEvent.click(sectionTab("General"));
     expect(section()).toBe("General");
     expect(location.search).toBe("?section=general");
     act(() => (focused() as HTMLElement).blur());
@@ -543,7 +543,7 @@ describe("Settings links and search", () => {
     const link = within(results()).getByRole("link", { name: "Auto merge" });
     expect(link.getAttribute("href")).toBe("/settings?setting=track.autoMerge");
     expect(within(link.closest("li")!).getByText("Tracks")).toBeTruthy();
-    const wrapper = document.querySelector(".settings-layout")!.parentElement!;
+    const wrapper = document.querySelector(".k-tabs")!.parentElement!;
     expect(wrapper.hasAttribute("hidden")).toBe(true);
     expect(wrapper.className).toBe("");
     fireEvent.click(link);
@@ -555,7 +555,7 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("opens Config file for a result with no area, and focuses its section link", async () => {
+  it("opens Config file for a result with no area, and focuses its tab", async () => {
     await open("/settings");
     type("runtimes");
     const link = within(results()).getByRole("link", { name: settingLabel("runtimes") });
@@ -563,7 +563,7 @@ describe("Settings links and search", () => {
     expect(within(link.closest("li")!).getByText("Config file")).toBeTruthy();
     fireEvent.click(link);
     expect(section()).toBe("Config file");
-    expect(focused()).toBe(sectionLink("Config file"));
+    expect(focused()).toBe(sectionTab("Config file"));
   });
 
   it("opens General at the Linear mapping's own address, and focuses its row", async () => {
@@ -574,13 +574,13 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("focuses the section link for a track setting when there is no track", async () => {
+  it("focuses the chosen tab for a track setting when there is no track", async () => {
     routes["GET /api/settings"] = { ...settingsView, tracks: [] };
     await open("/settings");
     type("merge");
     fireEvent.click(within(results()).getByRole("link", { name: "Auto merge" }));
     expect(section()).toBe("Tracks");
-    expect(focused()).toBe(sectionLink("Tracks"));
+    expect(focused()).toBe(sectionTab("Tracks"));
   });
 
   it("says how many settings match", async () => {
@@ -610,5 +610,168 @@ describe("Settings links and search", () => {
     type("");
     expect((screen.getByLabelText("Time zone") as HTMLInputElement).value).toBe("Europe/So");
     expect(sentBodies()).toEqual([]);
+  });
+});
+
+describe("Settings tabs", () => {
+  const TABS = [
+    ["General", "general"],
+    ["Roles", "roles"],
+    ["Tracks", "tracks"],
+    ["Safety", "safety"],
+    ["Housekeeping", "housekeeping"],
+    ["Access", "access"],
+    ["Config file", "advanced"],
+    ["History", "history"],
+  ] as const;
+  let confirm: ReturnType<typeof vi.fn>;
+
+  beforeEach(() => {
+    confirm = vi.fn(() => false);
+    vi.stubGlobal("confirm", confirm);
+    Object.defineProperty(Element.prototype, "scrollIntoView", { value: vi.fn(), configurable: true, writable: true });
+    routes["GET /api/settings"] = settingsView;
+    routes["GET /api/roles"] = rolesView;
+    routes["GET /api/admin/config"] = configView();
+    routes["GET /api/admin/remote"] = remoteView(true);
+  });
+  afterEach(() => Reflect.deleteProperty(Element.prototype, "scrollIntoView"));
+
+  async function open(path: string) {
+    at(path);
+    render(<App />);
+    await screen.findByLabelText("klyro-lookup Model");
+    await screen.findByLabelText("Session sandbox");
+    await screen.findByRole("heading", { name: "Remote access", level: 2, hidden: true });
+  }
+  const list = () => screen.getByRole("tablist", { name: "Settings" });
+  const tab = (name: string) => within(list()).getByRole("tab", { name });
+  const press = (key: string) => fireEvent.keyDown(document.activeElement!, { key });
+  /** The browser's Back, as the page sees it: the address is the old one again, then popstate. */
+  const back = (path: string) => {
+    history.replaceState(null, "", path);
+    act(() => void dispatchEvent(new PopStateEvent("popstate")));
+  };
+  const visible = () => [...document.querySelectorAll<HTMLElement>(".settings-body > div")].filter((div) => !div.hidden);
+  /** The one tab that is chosen, and the one section that shows. */
+  const expectOpen = (name: string) => {
+    expect(within(list()).getAllByRole("tab", { selected: true }).map((t) => t.textContent)).toEqual([name]);
+    expect(visible()).toHaveLength(1);
+    // Access has a heading per card, and none that repeats its tab.
+    expect(within(visible()[0]!).getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toContain(name === "Access" ? "Passkey" : name);
+  };
+  const changedNothing = () => {
+    expect(sentBodies()).toEqual([]);
+    expect(confirm).not.toHaveBeenCalled();
+  };
+
+  it.each(TABS)("shows the eight tabs in order, and %s at ?section=%s", async (name, id) => {
+    await open(`/settings?section=${id}`);
+    expect(within(list()).getAllByRole("tab").map((t) => t.textContent)).toEqual(TABS.map(([label]) => label));
+    expectOpen(name);
+    changedNothing();
+  });
+
+  it("follows a click, the arrow keys, Home, End and Back, with an entry in the history for each choice", async () => {
+    await open("/settings");
+    const pushed = vi.spyOn(history, "pushState");
+    fireEvent.click(tab("Safety"));
+    expectOpen("Safety");
+    act(() => tab("Safety").focus());
+    for (const [key, name, id] of [
+      ["ArrowRight", "Housekeeping", "housekeeping"],
+      ["ArrowLeft", "Safety", "safety"],
+      ["End", "History", "history"],
+      ["ArrowRight", "General", "general"],
+      ["End", "History", "history"],
+      ["Home", "General", "general"],
+    ] as const) {
+      press(key);
+      expectOpen(name);
+      expect(location.pathname + location.search).toBe(`/settings?section=${id}`);
+      expect(document.activeElement).toBe(tab(name));
+    }
+    expect(pushed.mock.calls.map((call) => call[2])).toEqual(["safety", "housekeeping", "safety", "history", "general", "history", "general"].map((id) => `/settings?section=${id}`));
+    back("/settings?section=history");
+    expectOpen("History");
+    changedNothing();
+  });
+
+  it.each(["/settings", "/settings?section=general", "/settings?section=nope", "/settings?setting=timeZone"])("adds no entry for the tab that is open at %s, and keeps the address", async (path) => {
+    await open(path);
+    const pushed = vi.spyOn(history, "pushState");
+    fireEvent.click(tab("General"));
+    expect(pushed).not.toHaveBeenCalled();
+    expect(location.pathname + location.search).toBe(path);
+    expectOpen("General");
+  });
+
+  it("keeps a draft and its field through every move, and sends and asks nothing", async () => {
+    await open("/settings");
+    const zone = screen.getByLabelText("Time zone") as HTMLInputElement;
+    fireEvent.change(zone, { target: { value: "Europe/So" } });
+    const kept = () => {
+      expect(screen.getByLabelText("Time zone")).toBe(zone);
+      expect(zone.value).toBe("Europe/So");
+      changedNothing();
+    };
+    fireEvent.click(tab("Tracks"));
+    kept();
+    act(() => tab("Tracks").focus());
+    press("ArrowRight");
+    expectOpen("Safety");
+    kept();
+    back("/settings");
+    expectOpen("General");
+    kept();
+    const search = screen.getByLabelText("Find a setting");
+    fireEvent.change(search, { target: { value: "auto merge" } });
+    kept();
+    fireEvent.click(within(screen.getByRole("region", { name: "Search results" })).getAllByRole("link", { name: "Auto merge" })[0]!);
+    expectOpen("Tracks");
+    kept();
+    back("/settings?setting=track.autoMerge");
+    kept();
+  });
+
+  it("shows each heading that repeats its tab to a screen reader only, and those of Access to everyone", async () => {
+    await open("/settings");
+    const names = new Set<string>(TABS.map(([name]) => name));
+    const headings = [...document.querySelectorAll<HTMLElement>(".settings-body h2")];
+    expect(headings.filter((h) => h.classList.contains("k-sr-only")).map((h) => h.textContent)).toEqual(["General", "Roles", "Tracks", "Safety", "Housekeeping", "Config file", "History"]);
+    const others = headings.filter((h) => !h.classList.contains("k-sr-only")).map((h) => h.textContent ?? "");
+    expect(others).toEqual(expect.arrayContaining(["Passkey", "Remote access", "Access settings"]));
+    expect(others.filter((name) => names.has(name))).toEqual([]);
+  });
+
+  it("has the search in the heading's line, then the status line, then the tabs", async () => {
+    await open("/settings");
+    const find = screen.getByLabelText("Find a setting") as HTMLInputElement;
+    expect(find.placeholder).toBe("Find a setting");
+    const head = screen.getByRole("heading", { level: 1 }).parentElement!;
+    expect(head.contains(find)).toBe(true);
+    const status = head.nextElementSibling as HTMLElement;
+    expect([status.getAttribute("role"), status.textContent]).toEqual(["status", ""]);
+    expect(status.compareDocumentPosition(list()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  });
+
+  it("waits for the first answer with the search and the tabs, not with the heading and the status line", async () => {
+    routes["GET /api/settings"] = fail(500, "config.json is broken");
+    at("/settings");
+    render(<App />);
+    expect(await screen.findByText("config.json is broken")).toBeTruthy();
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" }).parentElement!.nextElementSibling?.getAttribute("role")).toBe("status");
+    expect(screen.queryByLabelText("Find a setting")).toBeNull();
+    expect(screen.queryByRole("tablist")).toBeNull();
+  });
+
+  it("names Housekeeping, not Feedback, beside a result of the daily triage", async () => {
+    await open("/settings");
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "selfImprovement" } });
+    const names = within(screen.getByRole("region", { name: "Search results" }))
+      .getAllByRole("listitem")
+      .map((li) => li.querySelector(".muted")?.textContent);
+    expect(names.length).toBeGreaterThan(0);
+    expect(new Set(names)).toEqual(new Set(["Housekeeping"]));
   });
 });

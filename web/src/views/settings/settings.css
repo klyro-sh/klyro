@@ -21,8 +21,13 @@
 /* A list's whole command is one long word to the browser: it must not push the row past the page's edge. */
 .setting-row .pending code { min-width: 0; overflow-wrap: anywhere; }
 .setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
-/* Both classes: .k-field sets margin 0, and components.css loads after this file. */
-.k-field.setting-search { max-width: 24rem; margin-bottom: var(--space-6); }
+/* Both classes: .k-field sets the width, .k-label the display, and components.css loads after this file. */
+.k-field.setting-search { flex: 0 1 18rem; }
+/* Read out, not shown: the placeholder says the same. TextField takes no class for its label, so these are .k-sr-only's declarations. */
+.k-field.setting-search > .k-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 720px) {
+  .k-field.setting-search { flex-basis: 100%; }
+}
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
 /* A value longer than its field shows that it is cut. */

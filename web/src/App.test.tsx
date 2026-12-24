@@ -569,7 +569,7 @@ describe("addresses", () => {
     at("/settings");
     render(<App />);
     await waitFor(() => expect(heading()).toBe("Settings"));
-    const access = await screen.findByRole("link", { name: "Access" });
+    const access = await screen.findByRole("tab", { name: "Access" });
     const page = document.querySelector("main > *");
     await act(async () => fireEvent.click(access));
     expect(location.search).toBe("?section=access");
@@ -625,18 +625,18 @@ describe("Settings", () => {
     at("/settings?section=nonsense");
     routes["GET /api/settings"] = settingsView;
     render(<App />);
-    const nav = within(await screen.findByRole("navigation", { name: "Settings sections" }));
+    const tabs = within(await screen.findByRole("tablist", { name: "Settings" }));
     expect(screen.getByRole("heading", { name: "General" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "Tracks" })).toBeNull();
     fireEvent.change(screen.getByLabelText("Time zone"), { target: { value: "Europe/London" } });
 
-    fireEvent.click(nav.getByRole("link", { name: "Tracks" }));
+    fireEvent.click(tabs.getByRole("tab", { name: "Tracks" }));
     expect(location.search).toBe("?section=tracks");
-    expect(nav.getByRole("link", { name: "Tracks" }).getAttribute("aria-current")).toBe("page");
+    expect(tabs.getByRole("tab", { name: "Tracks" }).getAttribute("aria-selected")).toBe("true");
     expect(screen.getByRole("heading", { name: "Tracks" })).toBeTruthy();
     expect(screen.queryByRole("heading", { name: "General" })).toBeNull();
 
-    fireEvent.click(nav.getByRole("link", { name: "General" }));
+    fireEvent.click(tabs.getByRole("tab", { name: "General" }));
     expect((screen.getByLabelText("Time zone") as HTMLInputElement).value).toBe("Europe/London");
   });
 

@@ -105,8 +105,8 @@ describe("the System page", () => {
 describe("a click on the place that is open", () => {
   it("goes back to the link's own address with one entry, which the view follows, then only scrolls to the top", async () => {
     await show("/settings?section=roles");
-    const section = async () => (await screen.findByRole("navigation", { name: "Settings sections" })).querySelector('[aria-current="page"]')?.textContent;
-    expect(await section()).toBe("Sessions & roles");
+    const section = async () => within(await screen.findByRole("tablist", { name: "Settings" })).getByRole("tab", { selected: true }).textContent;
+    expect(await section()).toBe("Roles");
     const before = history.length;
     expect(await click(link("Settings"))).toBe(true);
     expect([address(), history.length, await section()]).toEqual(["/settings", before + 1, "General"]);

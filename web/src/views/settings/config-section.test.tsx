@@ -13,7 +13,7 @@ import { configView, SETTINGS_VIEW } from "./test-defaults";
 configure({ asyncUtilTimeout: 3_000 });
 
 const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
-const KEYS = [...keysOf("housekeeping"), ...keysOf("feedback")];
+const KEYS = keysOf("housekeeping");
 const DISPOSABLE = "janitor.disposableIgnored";
 const FOLDER = "snapshots.dir";
 const AUTO = "updates.auto";
@@ -78,7 +78,7 @@ function rowOf(key: string): HTMLElement {
   if (row === null) throw new Error(`no row for ${key}`);
   return row;
 }
-const part = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
+const part = () => screen.getByRole("heading", { level: 2, name: "Housekeeping", hidden: true }).closest("section") as HTMLElement;
 const sentBodies = () => calls.filter((c) => c.body !== undefined);
 const sentTo = (path: string) => calls.filter((c) => c.path === path && c.body !== undefined).map((c) => c.body);
 const reads = () => calls.filter((c) => c.path === "/api/admin/config" && c.body === undefined).length;
@@ -101,8 +101,8 @@ function add(key: string, item: string) {
   fireEvent.click(button(key, "Add"));
 }
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
-const sectionLink = (name: string) => within(screen.getByRole("navigation", { name: "Settings sections", hidden: true })).getByRole("link", { name, hidden: true });
-const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
+const sectionTab = (name: string) => within(screen.getByRole("tablist", { name: "Settings", hidden: true })).getByRole("tab", { name, hidden: true });
+const section = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 
 /** Holds a route's answers back; the function it returns sends one, to the oldest request that waits. */
 function hold(route: string) {
@@ -119,11 +119,8 @@ async function open(path = "/settings?section=housekeeping", view?: ConfigView) 
   return page;
 }
 
-const SECTIONS = [
-  ["Housekeeping", "housekeeping", ["Janitor", "Memory digest", "Snapshots", "Updates", "Stalled sessions", "GitHub reads"]],
-  ["Feedback", "feedback", ["Daily triage"]],
-] as const;
-const notice = (name: string) => part(name).querySelector("p.notice")?.textContent;
+const GROUPS = ["Janitor", "Memory digest", "Snapshots", "Updates", "Stalled sessions", "GitHub reads", "Daily triage"];
+const notice = () => part().querySelector("p.notice")?.textContent;
 const sent = () => sentBodies().map(({ path, body }) => [path, body]);
 /** Opens the page with no passkey registered. */
 const openUnsigned = (values: Record<string, string> = {}) => {
@@ -131,28 +128,13 @@ const openUnsigned = (values: Record<string, string> = {}) => {
   return open(undefined, configView(values, false));
 };
 
-describe("the sections", () => {
-  it("come between Safety and Access in the menu", async () => {
-    await open();
-    expect([...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent)).toEqual([
-      "General",
-      "Sessions & roles",
-      "Tracks",
-      "Safety",
-      "Housekeeping",
-      "Feedback",
-      "Access",
-      "Config file",
-      "Recent changes",
-    ]);
-  });
-
-  it.each(SECTIONS)("%s shows its groups and a row per key, with its help, default, Reset and Link", async (name, id, groups) => {
+describe("the Housekeeping section", () => {
+  it.each(["housekeeping", "feedback"])("shows its groups and a row per key at ?section=%s, with its help, default, Reset and Link", async (id) => {
     await open(`/settings?section=${id}`);
-    expect(section()).toBe(name);
-    expect([...part(name).querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(groups);
-    expect([...part(name).querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(keysOf(id));
-    for (const key of keysOf(id)) {
+    expect(section()).toBe("Housekeeping");
+    expect([...part().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(GROUPS);
+    expect([...part().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
+    for (const key of KEYS) {
       const help = SETTINGS_HELP[key]!;
       expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
       expect(within(rowOf(key)).getByText(`Default: ${help.default}`)).toBeTruthy();
@@ -161,7 +143,7 @@ describe("the sections", () => {
     }
   });
 
-  it("give no key two rows, a second runtime's setting among them", async () => {
+  it("gives no key two rows, a second runtime's setting among them", async () => {
     const view = configView({ runtimes: '{"second":{"kind":"codex"}}' });
     const command: ConfigField = { key: "runtimes.second.command", group: "runtimes", type: "string", nullable: false, value: '"codex"', default: '"codex"', set: false, signed: true };
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, command] });
@@ -172,7 +154,7 @@ describe("the sections", () => {
     expect(rows.filter((key, i) => rows.indexOf(key) !== i)).toEqual([]);
   });
 
-  it("show a saved value as text, never as markup", async () => {
+  it("shows a saved value as text, never as markup", async () => {
     await open(undefined, configView({ [FOLDER]: '"/<img src=x>"', [DISPOSABLE]: '["<img src=x>"]' }));
     expect(field(FOLDER).value).toBe("/<img src=x>");
     expect(rowOf(DISPOSABLE).querySelector(".k-list-text")?.textContent).toBe("<img src=x>");
@@ -186,10 +168,8 @@ describe("reading the config", () => {
     at("/settings?section=housekeeping");
     render(<App />);
     await screen.findByRole("heading", { name: "Housekeeping" });
-    for (const [name] of SECTIONS) {
-      expect(within(part(name)).getByText("Loading…")).toBeTruthy();
-      expect(part(name).querySelector("input, select, button")).toBeNull();
-    }
+    expect(within(part()).getByText("Loading…")).toBeTruthy();
+    expect(part().querySelector("input, select, button")).toBeNull();
     await answer(configView());
     expect(KEYS.filter((key) => findRow(key) === null)).toEqual([]);
     expect(reads()).toBe(1);
@@ -197,13 +177,11 @@ describe("reading the config", () => {
 
   it("shows the error and no control when the read fails", async () => {
     routes["GET /api/admin/config"] = fail(500, "config.json is broken");
-    at("/settings?section=feedback");
+    at("/settings?section=housekeeping");
     render(<App />);
-    await screen.findByRole("heading", { name: "Feedback" });
-    for (const [name] of SECTIONS) {
-      expect(await within(part(name)).findByText("config.json is broken")).toBeTruthy();
-      expect(part(name).querySelector("input, select, button")).toBeNull();
-    }
+    await screen.findByRole("heading", { name: "Housekeeping" });
+    expect(await within(part()).findByText("config.json is broken")).toBeTruthy();
+    expect(part().querySelector("input, select, button")).toBeNull();
   });
 
   it("gives a key the answer does not hold no row", async () => {
@@ -214,28 +192,27 @@ describe("reading the config", () => {
 });
 
 describe("the passkey notice", () => {
-  /** The titles of a section's rows its notice names. */
-  const named = (name: string, id: string) => keysOf(id).map((key) => settingLabel(key)).filter((title) => notice(name)?.includes(title));
+  /** The rows the one notice names: the list alone, so no title is found inside another's. */
+  const named = () => notice()?.split(": ")[1]?.split(". ")[0]?.split(", ");
 
   it("names exactly the rows that need one while none is registered", async () => {
     await openUnsigned();
-    // The list alone, so no title is found inside another's.
-    const list = (name: string) => notice(name)?.split(": ")[1]?.split(". ")[0]?.split(", ");
-    expect(list("Housekeeping")).toEqual(["Disposable ignored files", "Auto update"]);
-    expect(list("Feedback")).toEqual([FIXES, REPO, TRACK].map((key) => settingLabel(key)));
-    for (const [name] of SECTIONS) for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice(name)).toContain(text);
+    expect(part().querySelectorAll("p.notice")).toHaveLength(1);
+    expect(named()).toEqual([DISPOSABLE, AUTO, FIXES, REPO, TRACK].map((key) => settingLabel(key)));
+    expect(named()?.slice(0, 2)).toEqual(["Disposable ignored files", "Auto update"]);
+    for (const text of ["passkey", "Access on the localhost page", "terminal"]) expect(notice()).toContain(text);
   });
 
   it("follows the server's signed fields", async () => {
     const view = configView({}, false);
     routes["GET /api/admin/remote"] = remoteView(false);
     await open(undefined, { ...view, fields: view.fields.map((f) => (f.key === "janitor.docker" ? { ...f, signed: true } : f)) });
-    expect(named("Housekeeping", "housekeeping")).toContain("Docker cleanup");
+    expect(named()).toContain("Docker cleanup");
   });
 
   it("is not there once a passkey is registered", async () => {
     await open();
-    for (const [name] of SECTIONS) expect(notice(name)).toBeUndefined();
+    expect(notice()).toBeUndefined();
   });
 });
 
@@ -341,8 +318,8 @@ describe("saving", () => {
     expect(saveOf("snapshots.keepDays")?.disabled).toBe(false);
   });
 
-  it("updates one section from a save in the other", async () => {
-    await open("/settings?section=feedback");
+  it("updates the other rows from a save", async () => {
+    await open();
     routes["POST /api/admin/config"] = { command: "x", config: configView({ "selfImprovement.enabled": "false", "snapshots.keepDays": "99" }) };
     await click(field("selfImprovement.enabled"));
     expect(field("selfImprovement.enabled").checked).toBe(false);
@@ -391,7 +368,7 @@ describe("over Tailscale with the full portal on", () => {
 
   it("changes a key without an assertion while no passkey is registered", async () => {
     await openRemote(false);
-    for (const [name] of SECTIONS) expect(part(name).textContent).not.toContain("change only on the localhost page");
+    expect(part().textContent).not.toContain("change only on the localhost page");
     await click(field("janitor.enabled"));
     expect(sent()).toEqual([["/api/admin/config", { key: "janitor.enabled", value: "false" }]]);
     expect(resultOf("janitor.enabled")?.textContent).toMatch(/^Ran: /);
@@ -419,7 +396,7 @@ describe("links, search and drafts", () => {
 
   it("finds the janitor by search, with its section beside it", async () => {
     await open("/settings");
-    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "janitor" } });
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "janitor" } });
     const link = within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Janitor" });
     expect(within(link.closest("li") as HTMLElement).getByText("Housekeeping")).toBeTruthy();
   });
@@ -427,10 +404,10 @@ describe("links, search and drafts", () => {
   it("keeps a draft through another section and a search", async () => {
     await open();
     type("snapshots.keepDays", "30");
-    await click(sectionLink("Feedback"));
-    expect(section()).toBe("Feedback");
-    await click(sectionLink("Housekeeping"));
-    for (const query of ["merge", ""]) fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: query } });
+    await click(sectionTab("Access"));
+    expect(section()).toBe("Access");
+    await click(sectionTab("Housekeeping"));
+    for (const query of ["merge", ""]) fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } });
     expect(field("snapshots.keepDays").value).toBe("30");
     expect(saveOf("snapshots.keepDays")).not.toBeNull();
     expect(sentBodies()).toEqual([]);

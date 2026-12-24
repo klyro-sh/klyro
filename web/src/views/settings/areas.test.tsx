@@ -17,7 +17,7 @@ describe("settings areas", () => {
     }
   });
 
-  it("puts the runtime of each read-only helper in Sessions & roles", () => {
+  it("puts the runtime of each read-only helper in Roles", () => {
     expect(keys.filter((key) => key.startsWith("sessions.agentRuntimes."))).toEqual(["brief-reviewer", "code-reviewer", "premise-checker", "security-reviewer"].map((name) => `sessions.agentRuntimes.klyro-${name}`));
     expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
   });
@@ -50,7 +50,7 @@ describe("settings areas", () => {
     for (const key of safety) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("holds exactly the nineteen keys of Housekeeping and the five of Feedback, five of them signed", () => {
+  it("holds exactly the twenty-four keys of Housekeeping, the daily triage's last, five of them signed", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("housekeeping")).toEqual([
       "janitor.enabled",
@@ -72,9 +72,13 @@ describe("settings areas", () => {
       "watchdog.stopAfter",
       "github.budgetGuardPercent",
       "github.searchSpacingMs",
+      "selfImprovement.enabled",
+      "selfImprovement.triageStopAfter",
+      "selfImprovement.fixes",
+      "selfImprovement.repo",
+      "selfImprovement.track",
     ]);
-    expect(keysOf("feedback")).toEqual(["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"]);
-    expect([...keysOf("housekeeping"), ...keysOf("feedback")].filter(configChangeSigned)).toEqual([
+    expect(keysOf("housekeeping").filter(configChangeSigned)).toEqual([
       "janitor.disposableIgnored",
       "updates.auto",
       "selfImprovement.fixes",
@@ -104,7 +108,7 @@ describe("settings areas", () => {
     expect(areaOf("maxWorkingSessions")).toBe("general");
     expect(areaOf("sessions.agents")).toBe("roles");
     expect(areaOf("janitor.enabled")).toBe("housekeeping");
-    expect(areaOf("selfImprovement.track")).toBe("feedback");
+    expect(areaOf("selfImprovement.track")).toBe("housekeeping");
     expect(areaOf("inbox.port")).toBe("access");
     for (const key of ["runtimes", "runtimes.second", "runtimes.second.kind", "runtimes.Bad.plugin", "runtimes.second.plugin.x"]) expect(areaOf(key), key).toBeUndefined();
     for (const setting of ["plugin", "permissionMode", "command", "local"]) {

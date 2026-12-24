@@ -105,10 +105,6 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   unsigned("watchdog.stopAfter", "integer", "2", { min: 1, max: 10 }),
   unsigned("github.budgetGuardPercent", "integer", "20", { min: 0, max: 50 }),
   unsigned("github.searchSpacingMs", "integer", "2000", { min: 0, max: 60000 }),
-];
-
-/** The Feedback section's keys at their defaults. */
-export const FEEDBACK_FIELDS: readonly ConfigField[] = [
   unsigned("selfImprovement.enabled", "boolean", "true"),
   unsigned("selfImprovement.triageStopAfter", "integer", "3", { min: 0, max: 30 }),
   signed("selfImprovement.fixes", "enum", '"issues"', { choices: ["issues", "prs"] }),
@@ -139,7 +135,7 @@ export const GENERAL_FIELDS: readonly ConfigField[] = [
 /** A key whose row reads the page's own settings, not the config view. */
 const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general", min: 1, max: 20 });
 
-/** The blind pick's model, a row of Sessions & roles built on the config view; it needs no passkey to exist. */
+/** The blind pick's model, a row of Roles built on the config view; it needs no passkey to exist. */
 export const BLIND_PICK_MODEL: ConfigField = unsigned("inbox.blindPickModel", "string", "null", { nullable: true });
 
 /** A value given as JSON; one that is not JSON as text. */
@@ -165,7 +161,7 @@ function fileOf(values: Readonly<Record<string, string>>): string {
 
 /** A config answer with the key of every row built on the config view and two keys more; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
-  const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, ...ACCESS_FIELDS, ...GENERAL_FIELDS, WORKERS].map((f) => {
+  const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...ACCESS_FIELDS, ...GENERAL_FIELDS, WORKERS].map((f) => {
     const value = values[f.key];
     return value === undefined ? f : { ...f, value, set: true };
   });

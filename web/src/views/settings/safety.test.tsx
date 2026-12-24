@@ -120,8 +120,8 @@ function add(key: string, item: string) {
 }
 const items = (key: string) => [...rowOf(key).querySelectorAll(".k-list-text")].map((e) => e.textContent);
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
-const sectionLink = (name: string) => within(screen.getByRole("navigation", { name: "Settings sections", hidden: true })).getByRole("link", { name, hidden: true });
-const section = () => document.querySelector('nav.settings-nav a[aria-current="page"]')?.textContent;
+const sectionTab = (name: string) => within(screen.getByRole("tablist", { name: "Settings", hidden: true })).getByRole("tab", { name, hidden: true });
+const section = () => document.querySelector('[role="tab"][aria-selected="true"]')?.textContent;
 
 /** Holds a route's answers back; the function it returns sends one, to the oldest request that waits. */
 function hold(route: string) {
@@ -145,8 +145,8 @@ describe("the Safety section", () => {
   it("comes after Tracks and before Housekeeping, with a row per key", async () => {
     await open();
     expect(section()).toBe("Safety");
-    const names = [...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent);
-    expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Feedback", "Access"]);
+    const names = [...document.querySelectorAll('[role="tab"]')].map((a) => a.textContent);
+    expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "What Klyro asks you first", "Before a merge"]);
     for (const key of KEYS) {
@@ -162,7 +162,7 @@ describe("the Safety section", () => {
   it("says where a runtime is added, removed and picked for a role", async () => {
     await open();
     const note = safety().querySelector("h2 + p") as HTMLElement;
-    for (const text of ["Runtimes", "add and remove", "Sessions & roles"]) expect(note.textContent).toContain(text);
+    for (const text of ["Runtimes", "add and remove", "Roles"]) expect(note.textContent).toContain(text);
   });
 
   it("shows the guard off, and changed, when that is the value in use", async () => {
@@ -442,8 +442,8 @@ describe("the focus after a save", () => {
   /** Leaves the focus on nothing, as a browser does when the focused button is disabled; happy-dom keeps it there and will not blur it. */
   const loseFocus = () => {
     act(() => {
-      screen.getByLabelText("Search settings").focus();
-      screen.getByLabelText("Search settings").blur();
+      screen.getByLabelText("Find a setting").focus();
+      screen.getByLabelText("Find a setting").blur();
     });
     expect(document.activeElement).toBe(document.body);
   };
@@ -648,7 +648,7 @@ describe("a change that is refused", () => {
       return {};
     };
     await open(undefined, configView({}, false));
-    await click(sectionLink("Access"));
+    await click(sectionTab("Access"));
     await click(await screen.findByRole("button", { name: "Register a passkey" }));
     await waitFor(() => expect(safety().querySelector("p.notice")).toBeNull());
   });
@@ -714,14 +714,14 @@ describe("links, search and drafts", () => {
 
   it("finds the guard by search", async () => {
     await open("/settings");
-    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "guard" } });
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "guard" } });
     const link = within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Klyro plugin" });
     expect(within(link.closest("li") as HTMLElement).getByText("Safety")).toBeTruthy();
   });
 
   it("finds the sandbox by search and focuses its switch", async () => {
     await open("/settings");
-    fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: "sandbox" } });
+    fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: "sandbox" } });
     const link = within(screen.getByRole("region", { name: "Search results" })).getByRole("link", { name: "Session sandbox" });
     expect(within(link.closest("li") as HTMLElement).getByText("Safety")).toBeTruthy();
     fireEvent.click(link);
@@ -746,9 +746,9 @@ describe("links, search and drafts", () => {
   it("keeps a list draft until that key's saved value changes", async () => {
     await open();
     add(HOSTS, "a.example");
-    await click(sectionLink("General"));
-    await click(sectionLink("Safety"));
-    for (const query of ["merge", ""]) fireEvent.change(screen.getByLabelText("Search settings"), { target: { value: query } });
+    await click(sectionTab("General"));
+    await click(sectionTab("Safety"));
+    for (const query of ["merge", ""]) fireEvent.change(screen.getByLabelText("Find a setting"), { target: { value: query } });
     const before = reads();
     // New objects with the same values, and another key changed.
     routes["GET /api/admin/config"] = configView({ [PATHS]: '["deploy/**"]' });

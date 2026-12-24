@@ -3,7 +3,7 @@ import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView,
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, TextField, Toggle } from "../components";
+import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
@@ -11,7 +11,7 @@ import { usePoll } from "../usePoll";
 import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref, withRuntimes } from "./settings/areas";
+import { AREAS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
 import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
@@ -28,13 +28,18 @@ interface Result {
 /** The section a key with no row leads to. */
 const CONFIG_FILE = "Config file";
 
-/** The page shows one section at a time, named in its address (`?section=`, or by the setting `?setting=` names). */
+/** The page shows one section at a time, under its tab, named in its address (`?section=`, or by the setting `?setting=` names). */
 export const SECTIONS = [
   ...AREAS.map(({ id, label }) => ({ id, label })),
   { id: "advanced", label: CONFIG_FILE },
-  { id: "history", label: "Recent changes" },
+  { id: "history", label: "History" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
+
+/** The id of a section that is gone, and the one that holds its rows now: an old link still opens them. */
+const FORMER_SECTIONS: ReadonlyMap<string, SectionId> = new Map([["feedback", "housekeeping"]]);
+
+const sectionHref = (id: string) => `/settings?section=${id}`;
 
 /** Where the page is. Each read of the address makes a new object, so opening the same address again shows its row again. */
 interface Place {
@@ -51,7 +56,8 @@ function readPlace(followed: boolean): Place {
   const setting = params.get("setting") ?? undefined;
   const area = setting === undefined ? undefined : areaOf(setting);
   if (area !== undefined) return { section: area, setting, scope: params.get("in") ?? undefined, followed };
-  return { section: SECTIONS.find((s) => s.id === params.get("section"))?.id ?? "general", followed };
+  const named = params.get("section") ?? "";
+  return { section: FORMER_SECTIONS.get(named) ?? SECTIONS.find((s) => s.id === named)?.id ?? "general", followed };
 }
 
 /** The page's place, from its address, and the search that hides it; going anywhere clears the search. */
@@ -67,14 +73,17 @@ function usePlace() {
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
-  const go = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
+  const open = (href: string) => {
     if (location.pathname + location.search !== href) history.pushState(null, "", href);
     setPlace(readPlace(searching));
     setQuery("");
   };
-  return { place, query, setQuery, searching, go };
+  const go = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
+    event.preventDefault();
+    open(href);
+  };
+  return { place, query, setQuery, searching, open, go };
 }
 
 /** Opens, scrolls to and focuses the row a place names; false while the page has no such row. It never changes the setting. */
@@ -97,7 +106,7 @@ function useShownRow(page: RefObject<HTMLElement | null>, place: Place): void {
   useEffect(() => {
     const root = page.current;
     if (root === null || (place.setting !== undefined && showRow(root, place))) return;
-    if (place.followed) root.querySelector<HTMLElement>("nav.settings-nav a[aria-current=page]")?.focus();
+    if (place.followed) root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
     if (place.setting === undefined) return;
     const observer = new MutationObserver(() => {
       if (showRow(root, place)) stop();
@@ -112,8 +121,10 @@ function useShownRow(page: RefObject<HTMLElement | null>, place: Place): void {
   }, [page, place]);
 }
 
+const FIND = "Find a setting";
+
 export function Settings() {
-  const { place, query, setQuery, searching, go } = usePlace();
+  const { place, query, setQuery, searching, open, go } = usePlace();
   const { section } = place;
   const page = useRef<HTMLElement>(null);
   useShownRow(page, place);
@@ -123,7 +134,7 @@ export function Settings() {
   useEffect(() => setView(polled.data), [polled.data]);
   const [remote, setRemote, reloadRemote] = useRemote();
   const source = useConfig();
-  // The lists of runtimes in Sessions & roles come from GET /settings: they are read again as soon as a change here may alter them.
+  // The lists of runtimes in Roles come from GET /settings: they are read again as soon as a change here may alter them.
   const config: ConfigSource = {
     ...source,
     save: async (field, value) => {
@@ -154,10 +165,36 @@ export function Settings() {
     }
   };
 
+  // Every section stays mounted, so a draft survives a look at another section.
+  const sections = view !== undefined && (
+    <div className="settings-body">
+      <div hidden={section !== "general"}>
+        <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} />
+      </div>
+      <div hidden={section !== "roles"}>
+        <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
+      </div>
+      <div hidden={section !== "tracks"}>
+        <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
+      </div>
+      <div hidden={section !== "safety"}>
+        <Safety config={config} />
+      </div>
+      <div hidden={section !== "housekeeping"}>
+        <ConfigSection id="housekeeping" title="Housekeeping" headingHidden groups={HOUSEKEEPING_GROUPS} config={config} />
+      </div>
+      <AdminSections section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
+      <div hidden={section !== "history"}>
+        <History log={view.log} />
+      </div>
+    </div>
+  );
+
   return (
     <section className="view" ref={page}>
       <div className="view-head">
         <h1>Settings</h1>
+        {view !== undefined && <TextField type="search" className="setting-search" label={FIND} placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
       </div>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
@@ -166,47 +203,21 @@ export function Settings() {
       {view === undefined && polled.error === undefined && <LoadingState />}
       {view !== undefined && (
         <SettingLinks value={go}>
-          <TextField type="search" className="setting-search" label="Search settings" value={query} onChange={(e) => setQuery(e.target.value)} />
           <p className="k-sr-only" role="status">
             {searching && (hits.length === 1 ? "1 setting matches." : `${hits.length} settings match.`)}
           </p>
           {searching && <SearchResults hits={hits} go={go} />}
-          {/* Hidden, not unmounted, so drafts survive a search. The wrapper is hidden because the layout's own display would win over the attribute. */}
+          {/* Hidden, not unmounted, so drafts survive a search. The wrapper has no class: a display of its own would win over the attribute. */}
           <div hidden={searching}>
-            <div className="settings-layout">
-              <nav className="settings-nav" aria-label="Settings sections">
-                {SECTIONS.map((s) => (
-                  <a key={s.id} href={`/settings?section=${s.id}`} aria-current={s.id === section ? "page" : undefined} onClick={(e) => go(e, `/settings?section=${s.id}`)}>
-                    {s.label}
-                  </a>
-                ))}
-              </nav>
-              {/* Every section stays mounted, so a draft survives a look at another section. */}
-              <div className="settings-body">
-                <div hidden={section !== "general"}>
-                  <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} />
-                </div>
-                <div hidden={section !== "roles"}>
-                  <Roles settings={view.settings} defaults={view.defaults} apply={apply} config={config} changed={runtimeChanged} />
-                </div>
-                <div hidden={section !== "tracks"}>
-                  <Tracks tracks={view.tracks} defaults={view.defaults} apply={apply} />
-                </div>
-                <div hidden={section !== "safety"}>
-                  <Safety config={config} />
-                </div>
-                <div hidden={section !== "housekeeping"}>
-                  <ConfigSection id="housekeeping" title="Housekeeping" groups={HOUSEKEEPING_GROUPS} config={config} />
-                </div>
-                <div hidden={section !== "feedback"}>
-                  <ConfigSection id="feedback" title="Feedback" groups={FEEDBACK_GROUPS} config={config} />
-                </div>
-                <AdminSections section={section} config={config} remote={remote} setRemote={setRemote} reload={reloadRemote} />
-                <div hidden={section !== "history"}>
-                  <History log={view.log} />
-                </div>
-              </div>
-            </div>
+            {/* Tabs shows only the chosen tab's panel. Every tab has the same element as its panel, so choosing another one takes no section off the page. */}
+            <Tabs
+              label="Settings"
+              tabs={SECTIONS.map(({ id, label }) => ({ id, label, panel: sections }))}
+              selected={section}
+              onSelect={(id) => {
+                if (id !== section) open(sectionHref(id));
+              }}
+            />
           </div>
         </SettingLinks>
       )}
@@ -241,7 +252,9 @@ export type Defaults = SettingsView["defaults"];
 function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply }) {
   return (
     <section aria-labelledby="track-switches">
-      <h2 id="track-switches">Tracks</h2>
+      <h2 id="track-switches" className="k-sr-only">
+        Tracks
+      </h2>
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
@@ -254,7 +267,9 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
 function History({ log }: { log: SettingsView["log"] }) {
   return (
     <section aria-labelledby="changes">
-      <h2 id="changes">Recent changes</h2>
+      <h2 id="changes" className="k-sr-only">
+        History
+      </h2>
       {log.length === 0 ? (
         <EmptyState title="No changes yet." />
       ) : (
@@ -293,7 +308,9 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
 function General({ settings, defaults, apply, config }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource }) {
   return (
     <section aria-labelledby="general">
-      <h2 id="general">General</h2>
+      <h2 id="general" className="k-sr-only">
+        General
+      </h2>
       <Appearance />
       <div className="setting-list">
         <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />

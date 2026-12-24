@@ -33,7 +33,7 @@ export const SAFETY_GROUPS = [
   { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const satisfies readonly SettingGroup[];
 
-/** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own. */
+/** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own, and what the daily triage does with logged friction. */
 export const HOUSEKEEPING_GROUPS = [
   { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb"] },
   { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
@@ -41,10 +41,6 @@ export const HOUSEKEEPING_GROUPS = [
   { title: "Updates", keys: ["updates.auto", "updates.intervalMinutes"] },
   { title: "Stalled sessions", keys: ["watchdog.autoFix", "watchdog.thresholdMinutes", "watchdog.capPerHour", "watchdog.stopAfter"] },
   { title: "GitHub reads", keys: ["github.budgetGuardPercent", "github.searchSpacingMs"] },
-] as const satisfies readonly SettingGroup[];
-
-/** The Feedback section's keys: what the daily triage does with logged friction. */
-export const FEEDBACK_GROUPS = [
   { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
 ] as const satisfies readonly SettingGroup[];
 
@@ -93,7 +89,7 @@ export const AREAS = [
   { id: "general", label: "General", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
   {
     id: "roles",
-    label: "Sessions & roles",
+    label: "Roles",
     keys: [
       "defaultRuntime",
       ...(["manager", "worker", "triage"] as const).flatMap((role) => ["model", "effort", "autoCompactPercent", "remoteControl"].map((name) => `sessions.${role}.${name}`)),
@@ -109,7 +105,6 @@ export const AREAS = [
   { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
   { id: "safety", label: "Safety", groups: SAFETY_GROUPS, keys: keysOf(SAFETY_GROUPS) },
   { id: "housekeeping", label: "Housekeeping", groups: HOUSEKEEPING_GROUPS, keys: keysOf(HOUSEKEEPING_GROUPS) },
-  { id: "feedback", label: "Feedback", groups: FEEDBACK_GROUPS, keys: keysOf(FEEDBACK_GROUPS) },
   { id: "access", label: "Access", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
 

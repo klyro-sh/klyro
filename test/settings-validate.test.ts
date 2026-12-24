@@ -8,7 +8,7 @@ import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/settings.js";
-import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime, WITHOUT_ROW } from "../web/src/views/settings/areas.js";
+import { ACCESS_GROUPS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime, WITHOUT_ROW } from "../web/src/views/settings/areas.js";
 import { invalid, invalidItem, invalidList, invalidLocal, invalidMapping, invalidRuntimeId, LOCAL_SERVERS, localValue, mappingValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
@@ -154,7 +154,7 @@ describe("the checks of the sections built on the config view", () => {
     "github.checksApp.id": { good: ["null"], bad: [] },
     ...Object.fromEntries(["manager", "worker", "triage"].map((role) => [`sessions.${role}.autoCompactPercent`, { good: ["null"], bad: ["1.5"] }])),
   };
-  const numbers = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS, ...ACCESS_GROUPS, ...GENERAL_GROUPS]
+  const numbers = [...HOUSEKEEPING_GROUPS, ...ACCESS_GROUPS, ...GENERAL_GROUPS]
     .flatMap((group): readonly string[] => group.keys)
     .filter((key) => SETTINGS_HELP[key]?.range !== undefined && FIELDS.get(key)?.type === "integer");
 
@@ -188,7 +188,7 @@ describe("the checks of the sections built on the config view", () => {
   });
 
   it("have a control for every key: the server lists none of them as an object", () => {
-    const keys = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS].flatMap((group): readonly string[] => group.keys);
+    const keys = HOUSEKEEPING_GROUPS.flatMap((group): readonly string[] => group.keys);
     expect(keys).toHaveLength(24);
     expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
   });

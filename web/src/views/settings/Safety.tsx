@@ -14,9 +14,11 @@ export function Safety({ config }: { config: ConfigSource }) {
   const onTailscale = useActions().remote;
   return (
     <section aria-labelledby="safety">
-      <h2 id="safety">Safety</h2>
+      <h2 id="safety" className="k-sr-only">
+        Safety
+      </h2>
       <p className="muted small setting-note">
-        Each AI runtime has its own settings under Runtimes, where you also add and remove one. Which runtime a role uses is under Sessions &amp; roles.
+        Each AI runtime has its own settings under Runtimes, where you also add and remove one. Which runtime a role uses is under Roles.
       </p>
       {onTailscale ? (
         <SignedNotice groups={SAFETY_GROUPS} config={config} />

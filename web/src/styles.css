@@ -109,11 +109,6 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 .role details { margin: var(--space-4) 0; }
 .role details summary { color: var(--accent); }
 
-.settings-layout { display: grid; grid-template-columns: 13rem minmax(0, 1fr); gap: var(--space-8); align-items: start; }
-.settings-nav { position: sticky; top: 1rem; display: grid; gap: var(--space-1); }
-.settings-nav a { color: var(--muted); text-decoration: none; padding: var(--space-3) var(--space-5); border-radius: var(--radius-sm); }
-.settings-nav a:hover { color: var(--text); background: var(--panel); }
-.settings-nav a[aria-current="page"] { color: var(--accent); background: var(--accent-soft); font-weight: var(--weight-strong); }
 .settings-body > div > section:first-child > h2 { margin-top: var(--space-2); }
 .settings-body details.card { padding: var(--space-5) var(--space-7); margin-bottom: var(--space-4); }
 .settings-body details.card > summary strong + span { margin-left: var(--space-4); }
@@ -123,8 +118,6 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 /* The view beside the sidebar has little room, so these stack well before a phone's width. */
 @media (max-width: 960px) {
   .row { grid-template-columns: 1fr; gap: var(--space-2); }
-  .settings-layout { grid-template-columns: minmax(0, 1fr); gap: var(--space-6); }
-  .settings-nav { position: static; display: flex; flex-wrap: wrap; }
 }
 
 .log { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
