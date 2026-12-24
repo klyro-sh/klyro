@@ -133,8 +133,8 @@ async function saveMapping() {
 const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, route: "/api/admin/config", body: { key, value } });
 const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
 
-const removeDevice = () => click(button(card("Remote access"), "Remove"));
-const turnOff = () => click(button(within(card("Remote access")).getByText("klyro remote off").parentElement as HTMLElement, "Turn off"));
+const removeDevice = () => click(button(card("Remote access"), "Remove phone (phonekey1234)"));
+const turnOff = () => click(button(card("Remote access"), "Turn off"));
 
 /** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */
 const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
@@ -432,7 +432,7 @@ describe("what stays on the Mac", () => {
     for (const words of ["use Replace", "a new code from here"]) expect(mac.textContent + (devices.textContent ?? "")).not.toContain(words);
 
     confirm.mockReturnValue(false);
-    await click(within(devices).getAllByRole("button", { name: "Remove", hidden: true })[0] as HTMLElement);
+    await click(within(devices).getAllByRole("button", { name: /^Remove /, hidden: true })[0] as HTMLElement);
     expect(confirm).toHaveBeenCalledOnce();
     for (const words of ["The device is signed out", "the MCP clients its passkey approved lose their access"]) expect(confirm.mock.calls[0]?.[0]).toContain(words);
     expect(sent()).toEqual([]);

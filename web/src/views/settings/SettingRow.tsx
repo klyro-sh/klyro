@@ -89,11 +89,12 @@ function useFocusAfterSave(busy: boolean) {
   return { row, fromSave };
 }
 
-/** A line the owner sees without a press: `warn` stands out. */
-interface Line {
+/** A line the owner sees without a press: `warn` stands out, and `error` says that something is wrong. */
+export interface Line {
   readonly key: string;
   readonly text: ReactNode;
   readonly warn?: boolean;
+  readonly error?: boolean;
 }
 
 /** The lines a value gives a row, in their order. */
@@ -106,19 +107,23 @@ function linesOf({ chosen, changed, looser, note }: { chosen?: string | undefine
   ];
 }
 
-/** A row's text and the ids of its sentence and lines, which describe its control. */
-function rowText(id: string, name: string, sentence: string, lines: readonly Line[]): { readonly text: ReactNode; readonly describedBy: string } {
+const lineClass = ({ warn, error }: Line) => `setting-line${warn === true ? " setting-looser" : ""}${error === true ? " setting-error" : ""}`;
+
+/** A row's text and the ids of its sentence, if it has one, and its lines, which describe its control. */
+export function rowText(id: string, name: ReactNode, sentence: ReactNode, lines: readonly Line[]): { readonly text: ReactNode; readonly describedBy: string } {
   return {
-    describedBy: [`${id}-what`, ...lines.map(({ key }) => `${id}-${key}`)].join(" "),
+    describedBy: [...(sentence === undefined ? [] : [`${id}-what`]), ...lines.map(({ key }) => `${id}-${key}`)].join(" "),
     text: (
       <div className="setting-text">
         <p className="setting-name">{name}</p>
-        <p id={`${id}-what`} className="setting-help">
-          {sentence}
-        </p>
-        {lines.map(({ key, text, warn }) => (
-          <p key={key} id={`${id}-${key}`} className={warn === true ? "setting-line setting-looser" : "setting-line"}>
-            {text}
+        {sentence !== undefined && (
+          <p id={`${id}-what`} className="setting-help">
+            {sentence}
+          </p>
+        )}
+        {lines.map((line) => (
+          <p key={line.key} id={`${id}-${line.key}`} className={lineClass(line)}>
+            {line.text}
           </p>
         ))}
       </div>
@@ -129,33 +134,49 @@ function rowText(id: string, name: string, sentence: string, lines: readonly Lin
 /** A choice as More names it: a switch's two as the page shows them, another's as the command takes it. */
 const choiceName = (value: string) => (value === "true" ? "On" : value === "false" ? "Off" : value);
 
-/** What is one press away: the rest of the help, its choices, range and default, when a change applies, and `children`. */
-function More({ help, about, children }: { help: SettingHelp; about: string; children?: ReactNode }) {
-  const rest = splitHelp(help.what)[1];
-  const range = rangeText(help);
+/** What is one press away, under "More"; a screen reader hears what it is about. */
+export function RowMore({ about, children }: { about: string; children: ReactNode }) {
   return (
     <details className="setting-more">
       <summary>
         More<span className="k-sr-only"> about {about}</span>
       </summary>
-      <div className="setting-about">
-        {rest !== "" && <p>{rest}</p>}
-        <p>{help.when}</p>
-        {help.options !== undefined && (
-          <ul>
-            {help.options.map(({ value, text }) => (
-              <li key={value}>
-                <strong>{choiceName(value)}</strong>: {text}
-              </li>
-            ))}
-          </ul>
-        )}
-        {range !== undefined && <p>Range: {range}</p>}
-        <p>Default: {help.default}</p>
-        <p>{TAKES_EFFECT[help.takesEffect]}</p>
-        {children}
-      </div>
+      <div className="setting-about">{children}</div>
     </details>
+  );
+}
+
+/** The command a press on a row's control runs, as More shows it before it runs. */
+export function PressRuns({ command }: { command: string }) {
+  return (
+    <p>
+      A press runs <code>{command}</code>
+    </p>
+  );
+}
+
+/** What a setting's More holds: the rest of the help, its choices, range and default, when a change applies, and `children`. */
+function More({ help, about, children }: { help: SettingHelp; about: string; children?: ReactNode }) {
+  const rest = splitHelp(help.what)[1];
+  const range = rangeText(help);
+  return (
+    <RowMore about={about}>
+      {rest !== "" && <p>{rest}</p>}
+      <p>{help.when}</p>
+      {help.options !== undefined && (
+        <ul>
+          {help.options.map(({ value, text }) => (
+            <li key={value}>
+              <strong>{choiceName(value)}</strong>: {text}
+            </li>
+          ))}
+        </ul>
+      )}
+      {range !== undefined && <p>Range: {range}</p>}
+      <p>Default: {help.default}</p>
+      <p>{TAKES_EFFECT[help.takesEffect]}</p>
+      {children}
+    </RowMore>
   );
 }
 
@@ -248,11 +269,7 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
         </p>
       )}
       <More help={help} about={label}>
-        {command !== undefined && (
-          <p>
-            A press runs <code>{command}</code>
-          </p>
-        )}
+        {command !== undefined && <PressRuns command={command} />}
         <div className="setting-actions">
           {fallback !== undefined && (
             <Button variant="text" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>

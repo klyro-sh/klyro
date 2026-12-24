@@ -1616,7 +1616,7 @@ describe("Settings admin", () => {
     routes["POST /api/admin/sign"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const button = await screen.findByTitle("klyro remote keys remove phonekey1234");
+    const button = await screen.findByRole("button", { name: "Remove phone (phonekey1234)" });
     await act(async () => fireEvent.click(button));
     // This browser has no passkeys: the action is never sent unsigned.
     expect(calls.some((c) => c.path === "/api/admin/action")).toBe(false);
@@ -1632,7 +1632,7 @@ describe("Settings admin", () => {
     const confirm = vi.fn((_question?: string) => true);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const button = await screen.findByTitle("klyro remote keys remove phonekey1234");
+    const button = await screen.findByRole("button", { name: "Remove phone (phonekey1234)" });
     await act(async () => fireEvent.click(button));
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Remove phone? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.");
     for (const line of lines) expect(await screen.findByText(line, { exact: false })).toBeTruthy();
