@@ -61,8 +61,6 @@
 .setting-history > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
 .setting-history > li + li { border-top: 1px solid var(--line); }
 .setting-note { overflow-wrap: anywhere; }
-/* A list's whole command is one long word to the browser: it must not push the row past the page's edge. */
-.setting-row .pending code { min-width: 0; overflow-wrap: anywhere; }
 .setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
 /* Both classes: .k-field sets the width, and components.css loads after this file. */
 .k-field.setting-search { flex: 0 1 18rem; }
@@ -86,6 +84,13 @@
 .setting-sections { border-bottom: 1px solid var(--line); }
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
+/* The bar with the one Save, over the page's end; drafts.tsx sets its bottom above a phone's navigation. */
+.setting-bar { position: sticky; bottom: 0; z-index: var(--z-sticky); display: grid; margin-top: var(--space-6); border-radius: var(--radius); background: var(--accent-soft); }
+.setting-bar > .setting-bar-ran { margin: 0; padding: var(--space-5) var(--space-6) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.setting-bar-list > summary { width: fit-content; min-height: var(--control-height); align-content: center; cursor: pointer; font-size: var(--text-sm); }
+.setting-bar-list > ul { max-height: 40vh; overflow-y: auto; margin: 0; padding: 0; list-style: none; }
+.setting-bar-list .k-button { max-width: 100%; text-align: left; overflow-wrap: anywhere; }
+.setting-bar-list .k-button[aria-current="true"] { font-weight: var(--weight-strong); }
 /* A value longer than its field shows that it is cut. */
 .setting-form input { text-overflow: ellipsis; }
 /* Config file: the file's own line breaks, and a long value wraps. */
