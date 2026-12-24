@@ -39,6 +39,8 @@ function signedWhat(action: SignedAction): string {
       return "turning away mode on or off";
     case "ticket-priority":
       return "changing a ticket's priority";
+    case "approve-merge":
+      return "approving a merge";
     case "prompt":
       return "changing a role's prompt";
     case "admin":
@@ -457,7 +459,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       let { action } = body as z.infer<typeof signChallengeBody>;
       if (opened === undefined) {
         // Only what this page signs with remote.full off: the body's schema takes more.
-        if (action.kind === "admin" || action.kind === "prompt") throw new HttpError(400, "this page signs that only with remote.full on");
+        if (action.kind === "admin" || action.kind === "prompt" || action.kind === "approve-merge") throw new HttpError(400, "this page signs that only with remote.full on");
         if (action.kind === "settings") parse(settingsChange, action.change);
       } else if (action.kind === "settings" && action.change.kind === "config") {
         // The list POST /admin/config checks, so a challenge is made only for a key it takes.
@@ -466,8 +468,8 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       }
       // The text /roles/prompt checks the signature against: line ends changed and trimmed.
       if (action.kind === "prompt") action = { ...action, text: checkAdditions(action.text) };
-      // The ref /tickets/priority checks the signature against, also when the issue came as a URL.
-      if (action.kind === "ticket-priority") action = { ...action, issue: formatTicketRef(parseTicketRef(action.issue)) };
+      // The ref /tickets/priority and /tickets/approve-merge check the signature against, also when the issue came as a URL.
+      if (action.kind === "ticket-priority" || action.kind === "approve-merge") action = { ...action, issue: formatTicketRef(parseTicketRef(action.issue)) };
       await phoneMaySign(signer, action, signedWhat(action));
       return signer.actionOptions(action);
     },

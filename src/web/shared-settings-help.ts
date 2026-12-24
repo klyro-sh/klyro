@@ -289,7 +289,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.requireSignature": {
     title: "Passkey for ask-first answers on every track",
-    what: "An answer to an ask-first decision, a merge included, needs your passkey signature, on every track that does not set its own requireSignature switch. Each answer taken without one is recorded.",
+    what: "An answer to an ask-first decision, a merge included, needs your passkey signature, on every track that does not set its own requireSignature switch. Each answer taken without one is recorded. A merge approved in the web app is signed also with this off, once the Mac has a passkey.",
     when: "Leave it on. Turn it off only when no track has anything at stake.",
     default: "true: ask-first answers need your passkey.",
     options: onOff("Ask-first answers need your passkey, unless the track says otherwise.", "Any answer counts, signed or not, unless the track says otherwise."),
@@ -1074,7 +1074,7 @@ export const SWITCH_HELP: Readonly<Record<SwitchKey, SettingHelp>> = {
   },
   requireSignature: {
     title: "Passkey for ask-first answers",
-    what: "An answer to an ask-first decision on this track, a merge included, needs your passkey signature.",
+    what: "An answer to an ask-first decision on this track, a merge included, needs your passkey signature. A merge approved in the web app is signed also with this off, once the Mac has a passkey.",
     when: "Leave it on. Turn it off only on a track with nothing at stake.",
     default: "true: ask-first answers need your passkey.",
     options: onOff("Ask-first answers need your passkey.", "Any answer counts, signed or not."),

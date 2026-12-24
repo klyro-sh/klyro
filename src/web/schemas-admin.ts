@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
+import { approveMergeAction } from "./schemas-actions.js";
 import { deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
@@ -289,12 +290,13 @@ export const adminActionSchema = z
     signOutEverywhereAction,
   ])
   .meta({ id: "AdminAction" });
-/** What the local page asks to sign: an admin action, a config key, or a track switch. */
+/** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
 export const adminChallengeBody = z
   .strictObject({
     action: z.discriminatedUnion("kind", [
       z.strictObject({ kind: z.literal("admin"), action: adminActionSchema }),
       z.strictObject({ kind: z.literal("config"), key: z.string().min(1).max(100), value: z.string().max(4000) }),
+      approveMergeAction,
       z.strictObject({ kind: z.literal("switch"), track: z.string().max(300), name: z.string().max(40), value: z.string().max(20) }),
     ]),
   })

@@ -20,6 +20,7 @@ import { awayControl, type AwayControl, type PortalActions, portalActions, ticke
 import { API_ROUTES, matchRoute, type RouteContext } from "../src/web/api.js";
 import { actionResultSchema, awayResultSchema, awaySchema } from "../src/web/schemas-actions.js";
 import { startRemoteServer, type RunningRemoteServer } from "../src/web/remote.js";
+import { type AdminDeps, AdminService } from "../src/web/admin.js";
 import { actionHandlers, parse, type RunningInboxServer, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
 import type { AwayView } from "../src/web/shared-actions.js";
@@ -133,7 +134,7 @@ interface PriorityWorld {
   readonly priority: TicketPriority;
 }
 
-async function local(options: { actions?: boolean; real?: PortalActions; world?: PriorityWorld } = {}) {
+async function local(options: { actions?: boolean; real?: PortalActions; world?: PriorityWorld; admin?: AdminService } = {}) {
   const b = { ...(await base()), ...options.world };
   const fake = fakeActions();
   const actions = options.real ?? fake.actions;
@@ -152,6 +153,7 @@ async function local(options: { actions?: boolean; real?: PortalActions; world?:
     openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     ...(options.actions !== false ? { actions, away } : {}),
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
+    ...(options.admin !== undefined ? { admin: options.admin } : {}),
   });
   closing.push(server);
   const origin = `http://localhost:${server.port}`;
@@ -170,9 +172,10 @@ describe("owner actions on the localhost page", () => {
   it("runs each action through its service and answers with the command it stands for", async () => {
     // The handlers alone: the server's header, origin and JSON rules have their own tests below.
     const { actions, seen } = fakeActions();
-    const handlers = actionHandlers(actions, async () => {
+    const none = async () => {
       throw new Error("no handler");
-    });
+    };
+    const handlers = actionHandlers(actions, none, async () => {});
     const call = async (path: string, body: unknown) => {
       const match = matchRoute("POST", path.replace(/^\/api(\/v1)?/, ""));
       const route = match.route;
@@ -467,7 +470,7 @@ describe("the real owner actions, on a fake GitHub", () => {
     const runner = fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running on /tmp/tmux-501/default" } : undefined));
     const actions = portalActions({ env: { GITHUB_TOKEN: "t" }, paths, run: runner.run, clock: new FakeClock(), github: { fetch: gh.fetch, throttle: false } });
     await actions.addTrack("o/r#1");
-    return { gh, actions, runner };
+    return { gh, actions, runner, paths };
   }
 
   it("answers 409 to a message for a session with a typed line in its input box, and types nothing", async () => {
@@ -485,6 +488,73 @@ describe("the real owner actions, on a fake GitHub", () => {
     await expect(actions.approveMerge("o/r#2")).rejects.toThrow(Refusal);
     await expect(actions.approveMerge("o/r#2")).rejects.toThrow(/requires signed merge approvals/);
     expect(gh.merges).toEqual([]);
+  });
+
+  describe("approving a merge on the localhost page", () => {
+    const PATH = "/api/v1/tickets/approve-merge";
+    const URL_OF_2 = "https://github.com/o/r/issues/2";
+
+    /** The real action behind the page, on a ticket in review with an open PR; its track requires signatures or not. */
+    async function approving(requireSignature: "true" | "false") {
+      const w = await real();
+      w.gh.issue("o/r#2").labels = ["klyro:review"];
+      w.gh.addPull("o/r#10", { closes: ["o/r#2"] });
+      await trackRegistry(w.paths).setSwitch(parseTicketRef("o/r#1"), "requireSignature", requireSignature);
+      // POST /admin/sign is there only with an admin service, and asks nothing of it.
+      const s = await local({ real: w.actions, admin: new AdminService({} as unknown as AdminDeps) });
+      const mac = new SoftAuthenticator(`http://localhost:${s.server.port}`);
+      const register = async () => {
+        const options = await s.api("/api/v1/passkey/options", {});
+        expect((await s.api("/api/v1/passkey/register", { response: mac.register(options.body as never) })).status).toBe(200);
+      };
+      const sign = async (action: unknown) => {
+        const asked = await s.api("/api/v1/admin/sign", { action });
+        expect(asked.status).toBe(200);
+        return mac.sign(asked.body as never);
+      };
+      const approvals = async () => Object.keys((JSON.parse(await readFile(join(w.paths.stateDir, "clerk.json"), "utf8").catch(() => "{}")) as { approvals?: object }).approvals ?? {});
+      return { ...w, ...s, register, sign, approvals };
+    }
+    const action = (issue: string) => ({ kind: "approve-merge", issue });
+
+    it("takes none, one over something else, an old one and a used one for nothing, and approves on the right one", async () => {
+      const w = await approving("false");
+      await w.register();
+      const requests = w.gh.requests.length;
+      const refused = async (assertion?: unknown) => {
+        expect((await w.api(PATH, { issue: "o/r#2", ...(assertion !== undefined ? { assertion } : {}) })).status).toBe(403);
+        expect(await w.approvals()).toEqual([]);
+        expect(w.gh.requests.length).toBe(requests);
+      };
+      await refused();
+      await refused(await w.sign(action("o/r#3")));
+      await refused(await w.sign({ kind: "admin", action: { id: "remote-off" } }));
+      const old = await w.sign(action("o/r#2"));
+      w.clock.advance(120_001);
+      await refused(old);
+
+      // Asked with the issue's URL, sent with its ref.
+      const assertion = await w.sign(action(URL_OF_2));
+      expect(await w.api(PATH, { issue: "o/r#2", assertion })).toMatchObject({ status: 200, body: { command: "klyro ticket approve-merge o/r#2" } });
+      const approved = await w.approvals();
+      expect(approved).toHaveLength(1);
+      expect((await w.api(PATH, { issue: "o/r#2", assertion })).status).toBe(403);
+      expect(await w.approvals()).toEqual(approved);
+    });
+
+    it("needs no signature while the Mac has no passkey", async () => {
+      const w = await approving("false");
+      expect((await w.api(PATH, { issue: "o/r#2" })).status).toBe(200);
+      expect(await w.approvals()).toHaveLength(1);
+    });
+
+    it("is refused with a right signature too on a track that requires signatures", async () => {
+      const w = await approving("true");
+      await w.register();
+      const answer = await w.api(PATH, { issue: "o/r#2", assertion: await w.sign(action("o/r#2")) });
+      expect([answer.status, answer.body.error]).toEqual([409, expect.stringContaining("requires signed merge approvals")]);
+      expect(await w.approvals()).toEqual([]);
+    });
   });
 
   it("refuses to set an unreviewed ticket ready, and a status that does not exist", async () => {

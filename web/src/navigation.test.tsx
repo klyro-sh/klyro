@@ -25,6 +25,7 @@ const decision = (id: string, answered = false): DecisionViewJson => ({
     posted: { id, track: "o/r#1", session: "m", question: `${id}?`, why: "w", evidence: [], options: [{ id: "x", label: "X", effect: "e", example: "e" }], recommended: "x", recommendedBecause: "b", meanwhile: "m", important: false },
   },
   needsSignature: false,
+  signOnPage: false,
   signature: { state: "unsigned" },
   settled: answered,
 });

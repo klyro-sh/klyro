@@ -16,7 +16,7 @@ function answeredView(view: DecisionViewJson, given: { readonly chosen: string; 
   return {
     ...view,
     decision: { ...view.decision, status: "answered", answer: { ...given, by: "page" } },
-    signature: view.needsSignature ? { state: "signed" } : view.signature,
+    signature: view.signOnPage ? { state: "signed" } : view.signature,
     settled: true,
   };
 }

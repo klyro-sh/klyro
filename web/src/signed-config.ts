@@ -8,6 +8,7 @@ export type SignRequest =
   | { readonly kind: "admin"; readonly action: AdminAction }
   | { readonly kind: "config"; readonly key: string; readonly value: string }
   | { readonly kind: "switch"; readonly track: string; readonly name: string; readonly value: string }
+  | { readonly kind: "approve-merge"; readonly issue: string }
   | { readonly kind: "prompt"; readonly role: string; readonly text: string };
 
 /** Asks the server for the challenge over one change: the localhost page's own routes, or the one route a phone has. */
@@ -23,6 +24,16 @@ function challenge(request: SignRequest, remote: boolean): Promise<unknown> {
  */
 export async function signChange(request: SignRequest, remote: boolean): Promise<unknown> {
   return signWithPasskey(await challenge(request, remote));
+}
+
+/**
+ * Whether the Mac has a passkey, on either page: `passkey` of the decisions and of the identity is this page's own.
+ * An answer without it is an error, never "no passkey".
+ */
+export async function macPasskey(): Promise<boolean> {
+  const { passkey } = await api<Partial<ConfigView>>("/api/admin/config");
+  if (typeof passkey !== "boolean") throw new Error("the answer was not Klyro's");
+  return passkey;
 }
 
 /** Changes one config key as `klyro config set` does. `passkey` is whether the Mac has one, on either page. */
