@@ -3,7 +3,6 @@ import { z } from "zod";
 import type { Clock } from "../clock.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import { APP_REDIRECT_URI, type OAuthClientKind } from "../web/shared.js";
 import { fileExists, hashToken, IDENTITY_LOCK, newToken, readStore, sameHash, TOKEN } from "./common.js";
 
 /**
@@ -18,14 +17,6 @@ import { fileExists, hashToken, IDENTITY_LOCK, newToken, readStore, sameHash, TO
 /** What an OAuth client may be granted: for an MCP client the MCP read tools, and the two that record a finding or a friction entry; for the mobile app the API's read routes. */
 export const CLIENT_SCOPES = ["read", "records"] as const;
 export type OAuthScope = (typeof CLIENT_SCOPES)[number];
-
-/** The most a client of each kind gets. */
-export const KIND_SCOPES: Readonly<Record<OAuthClientKind, readonly OAuthScope[]>> = { app: ["read"], mcp: CLIENT_SCOPES };
-
-/** What a client is. Only its registered address decides, never what else it sent, and the kind is not stored. */
-export function clientKind(client: { readonly redirectUris: readonly string[] }): OAuthClientKind {
-  return client.redirectUris.length === 1 && client.redirectUris[0] === APP_REDIRECT_URI ? "app" : "mcp";
-}
 
 export const ACCESS_TOKEN_MS = 60 * 60_000;
 export const REFRESH_TOKEN_MS = 30 * 24 * 60 * 60_000;

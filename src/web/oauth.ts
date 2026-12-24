@@ -3,13 +3,13 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { assertionOf, type ClientApproval, SignatureError, type Signer } from "../decisions/passkey.js";
 import { hashToken, newToken, sameHash } from "../identity/common.js";
-import { ACCESS_TOKEN_MS, CLIENT_SCOPES, clientKind, type IssuedTokens, KIND_SCOPES, MAX_APPROVED, type OAuthClient, type OAuthScope } from "../identity/oauth.js";
+import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, type OAuthClient, type OAuthScope } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { API_PREFIX, type Handlers, HttpError, type RouteContext, SECURITY_HEADERS } from "./api.js";
 import type { oauthAnswerBody, oauthQueryBody, oauthRequestSchema } from "./schemas.js";
-import { APP_REDIRECT_URI, type OAuthClientKind } from "./shared.js";
+import { APP_REDIRECT_URI, clientKind, CODE_MS, type OAuthClientKind } from "./shared.js";
 import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded } from "./signin.js";
 
 /**
@@ -20,7 +20,10 @@ import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded
  * those make a code. All of it works only while `identity.signIn` is on.
  */
 const MAX_OAUTH_BODY = 16 * 1024;
-const CODE_MS = 60_000;
+
+/** The most a client of each kind gets. */
+const KIND_SCOPES: Readonly<Record<OAuthClientKind, readonly OAuthScope[]>> = { app: ["read"], mcp: CLIENT_SCOPES };
+
 /** How long a used code is remembered, so that a second use ends the tokens it gave. */
 const USED_CODE_MS = 60 * 60_000;
 const MAX_URI = 500;

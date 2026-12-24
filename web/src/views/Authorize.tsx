@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import { APP_REDIRECT_URI, type OAuthClientKind, type OAuthRequestView, type OAuthScopeName } from "../../../src/web/shared";
+import { APP_REDIRECT_URI, CODE_MS, type OAuthClientKind, type OAuthRequestView, type OAuthScopeName } from "../../../src/web/shared";
 import { ApiError, ago, apiOrNoAnswer, NoAnswerError } from "../api";
 import { CommandText } from "../command-text";
 import { Button, Card, ErrorState, LoadingState } from "../components";
@@ -11,9 +11,6 @@ import "./authorize.css";
 
 /** How long a button that answers is off after it appears and after the page comes back, so a click meant for something else does nothing. */
 const HOLD_MS = 1_000;
-
-/** How long a code counts (CODE_MS in src/web/oauth.ts): after it, the address that holds one opens nothing useful. */
-const CODE_MS = 60_000;
 
 const NOT_REACHED = "Klyro's server cannot be reached. Check that klyro inbox serve runs, then try again.";
 const REFUSED = "Klyro refused the request, and it is not clear that a sign-in is needed. Check that klyro inbox serve runs on Klyro's machine, then try again.";

@@ -620,11 +620,19 @@ export interface SessionScreen {
 /** What an OAuth client may be approved for (CLIENT_SCOPES in src/identity/oauth.ts). */
 export type OAuthScopeName = "read" | "records";
 
-/** The one address of the Klyro mobile app: the server takes a client that registers exactly it as the app (clientKind in src/identity/oauth.ts), and the approval page opens no other private scheme. */
+/** The one address of the Klyro mobile app: the server takes a client that registers exactly it as the app (clientKind), and the approval page opens no other private scheme. */
 export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
 
 /** What an OAuth client is: the mobile app, or any other client, which is an MCP client. */
 export type OAuthClientKind = "app" | "mcp";
+
+/** What a client is. Only its registered address decides, never what else it sent, and the kind is not stored. */
+export function clientKind(client: { readonly redirectUris: readonly string[] }): OAuthClientKind {
+  return client.redirectUris.length === 1 && client.redirectUris[0] === APP_REDIRECT_URI ? "app" : "mcp";
+}
+
+/** How long an OAuth code counts. The approval page offers the app's address, which holds one, no longer than this. */
+export const CODE_MS = 60_000;
 
 /** An OAuth client's authorization request, as `POST /oauth/request` answers it. The client's own texts are escaped, and prove nothing. */
 export interface OAuthRequestView {
