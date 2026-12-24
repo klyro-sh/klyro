@@ -44,6 +44,7 @@ export const UNREADABLE_REASON = "this call cannot be read exactly. Write its ar
 export const TOO_LONG_REASON = `this call is longer than ${MAX_COMMAND_CHARACTERS} characters. Put the long text in a file in your worktree and pass the file.`;
 export const TOO_MANY_REASON = `${MAX_RUNNING} commands are running already; wait until one ends, then try again.`;
 const ENDING_REASON = "the server is ending, so nothing was started.";
+const CANCELLED_REASON = "the call was cancelled, so nothing was started.";
 
 // ------------------------------------------------------------------ the text
 
@@ -310,7 +311,8 @@ export async function createOutsideCommands(deps: OutsideCommandsDeps): Promise<
     try {
       const plan = await planOf(deps, budget, command);
       // Nothing is awaited from here to the start, so a cancelled call or an ending server starts nothing.
-      if (ending || signal.aborted) throw new Refusal(ENDING_REASON);
+      if (ending) throw new Refusal(ENDING_REASON);
+      if (signal.aborted) throw new Refusal(CANCELLED_REASON);
       recordGhCalls(command, { KLYRO_SESSION: deps.env.KLYRO_SESSION }, deps.stateDir, deps.now);
       const kept = new KeptOutput();
       const program = start(plan.file, plan.args, { cwd: plan.cwd, env: plan.env, output: (chunk) => kept.add(chunk) });
