@@ -38,9 +38,9 @@ function useOpenSession(data: SessionsResponse | undefined) {
   const { id, choose, close } = useChosen("session");
   const [byItself, setByItself] = useState<string | undefined>();
   const decided = useRef(false);
-  /** The session open at the last render: it stays open when it leaves the list. */
-  const last = useRef<string | undefined>(undefined);
-  const open = id === undefined ? byItself : last.current === id ? id : chooseSession(data?.sessions ?? [], id, null);
+  /** The session that opened last: while the address names it, it stays open when it leaves the list. */
+  const [opened, setOpened] = useState<string | undefined>();
+  const open = id === undefined ? byItself : opened === id ? id : chooseSession(data?.sessions ?? [], id, null);
 
   useEffect(() => {
     if (decided.current || data === undefined || data.error !== undefined) return;
@@ -54,7 +54,7 @@ function useOpenSession(data: SessionsResponse | undefined) {
   }, [id]);
 
   useEffect(() => {
-    last.current = open;
+    setOpened(open);
     if (open !== undefined) remember(open);
   }, [open]);
 
