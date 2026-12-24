@@ -14,6 +14,7 @@ import {
   type SetStatusOptions,
   StatusConflictError,
   type TicketBrief,
+  type TicketConversation,
   TicketNotFoundError,
   type TicketText,
   type TicketWithParent,
@@ -143,6 +144,16 @@ export class FakeTracker implements Tracker {
   async readText(ref: TicketRef): Promise<TicketText> {
     const ticket = this.get(ref);
     return { title: ticket.title, body: ticket.body, closed: ticket.closed, status: this.status(ticket) };
+  }
+
+  async readConversation(ref: TicketRef): Promise<TicketConversation> {
+    const { title, body, closed, comments } = this.get(ref);
+    return {
+      title,
+      body,
+      closed,
+      comments: comments.map((c) => ({ id: String(c.id), author: c.author, bot: false, at: this.now, url: c.url, body: c.body, hidden: false })),
+    };
   }
 
   async readBrief(ref: TicketRef): Promise<TicketBrief> {

@@ -31,6 +31,15 @@ const commentSchema = withId.extend({
   editedAt: z.iso.datetime().nullable(),
   user: withId.nullable(),
 });
+/** A comment with its author's name: a bot's, a workspace user's or that of someone outside, such as in a synced Slack thread. */
+const conversationCommentSchema = withId.extend({
+  url: z.string(),
+  body: z.string(),
+  createdAt: z.iso.datetime(),
+  user: z.object({ displayName: z.string() }).nullable(),
+  botActor: z.object({ name: z.string().nullable() }).nullable(),
+  externalUser: z.object({ displayName: z.string() }).nullable(),
+});
 
 const viewerSchema = z.object({ organization: z.object({ urlKey: z.string() }) });
 /** An issue as the reads of its attachments name it. */
@@ -43,6 +52,9 @@ export type LinearIssue = z.infer<typeof issueSchema>;
 export type LinearTicketIssue = z.infer<typeof ticketIssueSchema>;
 /** An issue with its brief and who wrote it. */
 export type LinearIssueDetail = z.infer<typeof issueDetailSchema>;
+
+/** A comment with its author, as the read of a whole conversation gives it. */
+export type LinearConversationComment = z.infer<typeof conversationCommentSchema>;
 
 /** What an update may change on an issue. */
 export interface IssueChange {
@@ -108,6 +120,17 @@ export const operations = {
     z.object({ issue: z.object({ comments: pageOf(commentSchema) }) }),
     `query Results($id: String!, $after: String) {
       issue(id: $id) { comments(first: 50, after: $after) { nodes { id url body createdAt editedAt user { id } } ${PAGE_INFO} } }
+    }`,
+  ),
+  /** Newest first, as Linear lists them. */
+  conversation: operation<PageById>()(
+    z.object({ issue: z.object({ comments: pageOf(conversationCommentSchema) }) }),
+    `query Conversation($id: String!, $after: String) {
+      issue(id: $id) {
+        comments(first: 50, after: $after) {
+          nodes { id url body createdAt user { displayName } botActor { name } externalUser { displayName } } ${PAGE_INFO}
+        }
+      }
     }`,
   ),
   issuesSince: operation<{ filter: object; after: string | null }>()(

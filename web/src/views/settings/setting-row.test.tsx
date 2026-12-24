@@ -7,6 +7,7 @@ import { RUNTIME_SETTINGS, settingHelp, SETTINGS_HELP } from "../../../../src/we
 import { App } from "../../App";
 import { at } from "../../test-fetch";
 import { settingLabel, splitHelp } from "./SettingRow";
+import { saveKey } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 import { configView, helperRoles, SETTINGS_DEFAULTS, SETTINGS_VIEW as NO_TRACK } from "./test-defaults";
 import { APPLIES, CHANGED, describedBy, moreOf, outside } from "./test-row";
@@ -119,7 +120,7 @@ describe("a pending change", () => {
   it.each([
     ["github.checksApp.id", "safety", "12345", []],
     ["inbox.port", "access", "7000", [APPLIES.restart]],
-  ] as const)("of %s shows its warning beside Save, and only then", async (key, section, draft, applies) => {
+  ] as const)("of %s shows its warning beside Undo, and only then", async (key, section, draft, applies) => {
     await server.open(`/settings?section=${section}`);
     const texts = [SETTINGS_HELP[key]!.when, ...applies];
     for (const text of texts) expect(outside(rowOf(key))).not.toContain(text);
@@ -136,7 +137,7 @@ describe("a pending change", () => {
     await click(within(rowOf(WORKERS)).getByRole("button", { name: "Increase Most workers at once" }));
     expect(field.value).toBe("4");
     expect(posted()).toEqual([]);
-    await click(within(rowOf(WORKERS)).getByRole("button", { name: "Save" }));
+    await saveKey(WORKERS);
     expect(posted().filter((c) => c.path === "/api/settings").map((c) => c.body)).toMatchObject([{ kind: "config", key: WORKERS, value: "4" }]);
   });
 });

@@ -1,7 +1,9 @@
-import { createContext, type MouseEvent, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, type MouseEvent, type ReactNode, useContext, useId, useRef, useState } from "react";
 import { type SettingHelp, settingHelp, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Button, NumberField, Select, type SelectOption, TextField } from "../../components";
 import { settingHref } from "./areas";
+import type { SettingResult } from "./bar-state";
+import { type Edit, useJoined, useResult } from "./drafts";
 import { OnMac } from "./on-mac";
 import { invalid } from "./validate";
 
@@ -57,36 +59,6 @@ export function confirmed(key: string, value: string, scope?: string): boolean {
   if (ask === undefined) return true;
   if (ask.value !== undefined) return String(ask.value) === value ? window.confirm(scope === undefined ? ask.text : `${scope}: ${ask.text}`) : true;
   return window.confirm(ask.text);
-}
-
-/** What a row's last change did, shown on the row itself. */
-export interface SettingResult {
-  readonly text: string;
-  readonly error: boolean;
-}
-
-/** Where the focus goes in a row: its first enabled field, else its first enabled button. */
-export function firstControl(row: HTMLElement): HTMLElement | null {
-  return row.querySelector<HTMLElement>(["input", "select", "textarea"].map((tag) => `${tag}:not([disabled])`).join()) ?? row.querySelector<HTMLElement>("button:not([disabled])");
-}
-
-/**
- * Gives the focus back after a save. A busy Save is disabled, so it can lose the
- * focus: once the save settles, focus that was on Save and is now on nothing goes
- * to Save again, or to the row's first control when Save is gone.
- */
-function useFocusAfterSave(busy: boolean) {
-  const row = useRef<HTMLDivElement>(null);
-  const fromSave = useRef(false);
-  const wasBusy = useRef(false);
-  useEffect(() => {
-    const settled = wasBusy.current && !busy;
-    wasBusy.current = busy;
-    if (!settled || !fromSave.current || row.current === null) return;
-    if (document.activeElement !== null && document.activeElement !== document.body) return;
-    (row.current.querySelector<HTMLElement>(".pending button") ?? firstControl(row.current))?.focus();
-  }, [busy]);
-  return { row, fromSave };
 }
 
 /** A line the owner sees without a press: `warn` stands out, and `error` says that something is wrong. */
@@ -198,10 +170,9 @@ export interface SettingRowProps {
   draft: string;
   error?: string | undefined;
   onReset: () => void;
-  /** The command the pending change runs; none while the draft equals the saved value. */
-  change?: string | undefined;
-  onSave: () => void;
-  /** True while a save is under way: Save is off, so a second click cannot send it again. */
+  /** What a row whose draft waits for the page's Save gives the bar; none for a control that applies on click, such as a switch. */
+  edit?: Edit | undefined;
+  /** True while the row itself sends something, such as a Reset that is sent at once: it cannot be saved or undone then. */
   busy?: boolean | undefined;
   /** The track ref or the helper agent's name, for a row that belongs to one. */
   scope?: string | undefined;
@@ -217,22 +188,26 @@ export interface SettingRowProps {
   unit?: string | undefined;
   /** What the last change did. A row that passes one, even with no text, always holds its status line, so a new text is announced. */
   result?: SettingResult | undefined;
-  /** The control, labelled settingLabel(setting, scope) and described by the ids it is given: the row's sentence, its lines and the unit. */
-  children: (describedBy: string) => ReactNode;
+  /** The control, labelled settingLabel(setting, scope) and described by the ids it is given: the row's sentence, its lines and the unit. It is off while the row is `busy`. */
+  children: (describedBy: string, busy: boolean) => ReactNode;
 }
 
 /**
- * One setting: its name and what it does at the left with what the owner must see, its control at the right, and Save
- * with the change's warning once it is changed. The rest of its help, its default, Reset and Link are under More, which
+ * One setting: its name and what it does at the left with what the owner must see, its control at the right, and Undo
+ * with the change's warning once it is changed: the page's bar has the Save (drafts.tsx). The rest of its help, its default, Reset and Link are under More, which
  * comes last: the focus goes to the first control in the row.
  */
-export function SettingRow({ setting, name, shape, saved, fallback, draft, error, onReset, change, onSave, busy = false, scope, command, looser, chosen, note, unit, result, children }: SettingRowProps) {
+export function SettingRow({ setting, name, shape, saved, fallback, draft, error, onReset, edit, busy: sending = false, scope, command, looser, chosen, note, unit, result, children }: SettingRowProps) {
   const id = useId();
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
-  const { row, fromSave } = useFocusAfterSave(busy);
+  const row = useRef<HTMLDivElement>(null);
+  const { base, pending, saving, wrote, undo } = useJoined(row, { label, saved, draft, error, busy: sending, edit });
+  const silent = saving || result === wrote;
+  const resultClass = result?.error ? "status error" : "status";
+  const busy = sending || saving;
   const applies = help.takesEffect === "now" ? undefined : TAKES_EFFECT[help.takesEffect];
-  const lines = linesOf({ chosen, changed: fallback !== undefined && saved !== fallback, looser, note });
+  const lines = linesOf({ chosen, changed: fallback !== undefined && base !== fallback, looser, note });
   // A switch has no Save to say it beside.
   if (command !== undefined && applies !== undefined) lines.push({ key: "applies", text: applies });
   const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], lines);
@@ -240,39 +215,34 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
     <div ref={row} className={`setting-row setting-row-${shape}`} data-setting={setting} data-scope={scope}>
       {text}
       <div className="setting-control">
-        {children(unit === undefined ? describedBy : `${describedBy} ${id}-unit`)}
+        {children(unit === undefined ? describedBy : `${describedBy} ${id}-unit`, busy)}
         {unit !== undefined && (
           <span id={`${id}-unit`} className="setting-unit">
             {unit}
           </span>
         )}
       </div>
-      {change !== undefined && error === undefined && (
+      {pending && (
         <div className="pending">
           <p>{help.when}</p>
           {applies !== undefined && <p>{applies}</p>}
-          <code>{change}</code>
-          <Button
-            busy={busy}
-            onClick={(e) => {
-              fromSave.current = document.activeElement === e.currentTarget;
-              onSave();
-            }}
-          >
-            Save
+          <Button variant="text" aria-label={`Undo ${label}`} disabled={busy} onClick={undo}>
+            Undo
           </Button>
         </div>
       )}
+      {/* The bar says what its own save did, so the row only shows it. The live region stays, or a later result would not be read. */}
+      {result !== undefined && silent && <p className={resultClass}>{result.text}</p>}
       {result !== undefined && (
-        <p className={result.error ? "status error" : "status"} role="status">
-          {result.text}
+        <p className={silent ? "status" : resultClass} role="status">
+          {silent ? "" : result.text}
         </p>
       )}
       <More help={help} about={label}>
         {command !== undefined && <PressRuns command={command} />}
         <div className="setting-actions">
           {fallback !== undefined && (
-            <Button variant="text" size="sm" aria-label={`Reset ${label} to default`} disabled={saved === fallback && draft === fallback} onClick={onReset}>
+            <Button variant="text" size="sm" aria-label={`Reset ${label} to default`} disabled={busy || (base === fallback && draft === fallback)} onClick={onReset}>
               Reset
             </Button>
           )}
@@ -390,7 +360,6 @@ export function useDraft(current: string): [string, (value: string) => void] {
   return [draft, setDraft];
 }
 
-
 export type DraftField =
   | { readonly kind: "number"; readonly placeholder?: string | undefined; /** "any" takes a fraction; the default is whole steps. */ readonly step?: "any" | undefined }
   | { readonly kind: "text"; readonly placeholder?: string | undefined }
@@ -409,42 +378,40 @@ export interface DraftRowProps {
   field: DraftField;
   /** The command a value runs, shown before it is saved. */
   command: (value: string) => string;
-  /** Sends the value; called only once it is valid and confirmed. Save stays off until it settles. */
-  save: (value: string) => Promise<void>;
+  /** Sends the value and says what came of it; called only once it is valid and confirmed. */
+  save: (value: string) => Promise<SettingResult>;
   /** For a gate looser than its default: the text that says so. */
   looser?: string | undefined;
-  /** What the last change did, for a row that shows it itself. */
-  result?: SettingResult | undefined;
   /** What the owner should know of the saved value. */
   note?: string | undefined;
+  /** Keeps the line of the result while it is empty, as every row of the config does. Without it the row has none, and no gap for it, until its first save. */
+  keepsLine?: boolean | undefined;
 }
 
-/** A row whose value is edited as a draft and sent with Save: a number, a text or a choice. */
-export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, result, note }: DraftRowProps) {
+/** A row whose value is edited as a draft and sent with the page's Save: a number, a text or a choice. It shows what its last change did. */
+export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, note, keepsLine = false }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
   const value = nullable && draft.trim() === "" ? "null" : draft.trim();
   const error = invalid(setting, value, { nullable, fraction: field.kind === "number" && field.step === "any" });
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
-  const [saving, setSaving] = useState(false);
-  const onSave = async () => {
-    if (error !== undefined || !confirmed(setting, value, scope)) return;
-    setSaving(true);
-    try {
-      await save(value);
-    } finally {
-      setSaving(false);
-    }
-  };
+  const [result, send] = useResult(save);
   const shared = { label, labelHidden: true, error };
   const placeholder = field.kind === "select" ? undefined : field.placeholder;
-  const control = (describedBy: string): ReactNode => {
-    if (field.kind === "select") return <Select {...shared} describedBy={describedBy} options={field.options} value={draft} onChange={setDraft} />;
+  /** A value as the control shows it: the text of its option, or what an empty field shows. */
+  const say = (of: string): string => {
+    const text = shown(of);
+    if (field.kind === "select") return field.options.find((option) => option.value === text)?.label ?? text;
+    return text === "" ? (placeholder ?? "Not set") : text;
+  };
+  const control = (describedBy: string, disabled: boolean): ReactNode => {
+    const own = { ...shared, describedBy, disabled };
+    if (field.kind === "select") return <Select {...own} options={field.options} value={draft} onChange={setDraft} />;
     const range = { min: help.range?.min, max: help.range?.max };
-    if (field.kind === "number" && field.step === undefined) return <NumberField {...shared} {...range} describedBy={describedBy} placeholder={placeholder} value={draft} onChange={setDraft} />;
+    if (field.kind === "number" && field.step === undefined) return <NumberField {...own} {...range} placeholder={placeholder} value={draft} onChange={setDraft} />;
     const type = field.kind === "number" ? { type: "number", step: field.step, ...range } : {};
-    return <TextField {...shared} {...type} describedBy={describedBy} placeholder={placeholder} value={draft} onChange={(e) => setDraft(e.target.value)} />;
+    return <TextField {...own} {...type} placeholder={placeholder} value={draft} onChange={(e) => setDraft(e.target.value)} />;
   };
   // The default's text stands for a choice that means the default and has none of its own.
   const chosen = field.kind !== "select" ? undefined : (optionText(help, value) ?? (value === "null" || value === fallback ? help.default : undefined));
@@ -460,14 +427,17 @@ export function DraftRow({ setting, name, scope, saved, fallback, nullable = fal
       draft={value}
       error={error}
       onReset={() => setDraft(shown(fallback))}
-      change={value !== saved ? command(value) : undefined}
-      onSave={() => void onSave()}
-      busy={saving}
+      edit={{
+        command: command(value),
+        say,
+        onSave: async () => (error !== undefined || !confirmed(setting, value, scope) ? undefined : send(value)),
+        onUndo: (of) => setDraft(shown(of)),
+      }}
       looser={looser}
       chosen={chosen}
       note={note}
       unit={field.kind === "number" ? help.units : undefined}
-      result={result}
+      result={keepsLine || result.text !== "" ? result : undefined}
     >
       {control}
     </SettingRow>

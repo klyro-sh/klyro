@@ -37,6 +37,8 @@ export interface PhoneItem {
   readonly back?: string;
   /** Every `details` this finds in the open item is opened with a tap, and the item is then measured again; none is a problem. */
   readonly details?: string;
+  /** What is changed in the open item by touch and, once it is measured so, undone again. */
+  readonly changes?: { readonly make: (page: Page) => Promise<void>; readonly undo: (page: Page) => Promise<void> };
 }
 
 /** What a place or a tab must show before it is checked, and what is opened there. */
@@ -74,6 +76,29 @@ const section = (id: string, name: string, details?: string): PhoneItem => ({
 });
 /** What a section holds one press away: its tracks or roles, and More of each row. */
 const SECTION_DETAILS = ".settings-body > div:not([hidden]) details";
+
+const BAR = ".setting-bar";
+
+/** Two unsaved changes in General, for the bar that has the one Save. */
+const TWO_CHANGES: NonNullable<PhoneItem["changes"]> = {
+  make: (page) =>
+    step(BAR, "two changes in General do not show in the bar", async () => {
+      await page.getByRole("button", { name: "Increase Most workers at once", exact: true }).tap({ timeout: STEP_MS });
+      const zone = page.getByLabel("Time zone", { exact: true });
+      await zone.tap({ timeout: STEP_MS });
+      await zone.fill("Europe/London", { timeout: STEP_MS });
+      await page.locator(`${BAR} summary:text-is("All 2 changes")`).tap({ timeout: STEP_MS });
+      await page.locator(`${BAR} li button`).nth(1).waitFor({ timeout: STEP_MS });
+    }),
+  undo: (page) =>
+    step(BAR, "the two changes in General cannot be undone", async () => {
+      // One in the bar, the other in its row.
+      await page.locator(BAR).getByRole("button", { name: "Undo", exact: true }).tap({ timeout: STEP_MS });
+      await page.locator(`${BAR} li`).first().waitFor({ state: "detached", timeout: STEP_MS });
+      await page.getByRole("button", { name: "Undo Most workers at once", exact: true }).tap({ timeout: STEP_MS });
+      await page.locator(BAR).waitFor({ state: "detached", timeout: STEP_MS });
+    }),
+};
 
 /** The places in the order the run goes through them. */
 export const PHONE_PLACES: readonly PhonePlace[] = [
@@ -120,7 +145,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
     content: [LAST_SECTION],
     search: { field: ".setting-search input", word: "merge", shows: ".setting-results a" },
     items: [
-      section("general", "General", SECTION_DETAILS),
+      { ...section("general", "General", SECTION_DETAILS), changes: TWO_CHANGES },
       section("roles", "Roles", SECTION_DETAILS),
       section("tracks", "Tracks", SECTION_DETAILS),
       section("safety", "Safety", SECTION_DETAILS),
@@ -378,6 +403,11 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
       if (item.details !== undefined) {
         await openDetails(page, item.details, item.name);
         await check(`with ${item.name} and everything in it open`);
+      }
+      if (item.changes !== undefined) {
+        await item.changes.make(page);
+        await check(`with ${item.name} and unsaved changes`);
+        await item.changes.undo(page);
       }
       if (item.back === undefined) {
         await closeItem(page, item);

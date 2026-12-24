@@ -311,11 +311,12 @@ describe("the Settings page's areas", () => {
   });
 });
 
-describe("a settings row's styles", () => {
-  const css = readFileSync(join(import.meta.dirname, "../web/src/views/settings/settings.css"), "utf8");
+describe("the styles of a settings row and the bar that saves", () => {
+  // The bar's command is in SaveBar, whose rules are the components'.
+  const css = ["views/settings/settings.css", "components/components.css"].map((file) => readFileSync(join(import.meta.dirname, "../web/src", file), "utf8")).join("\n");
   const rules = new Map([...css.matchAll(/^([^{}/]+?) \{([^}]*)\}/gm)].map(([, selector = "", body = ""]) => [selector, body]));
 
-  it.each([".setting-row .pending code", ".setting-row .status"])("breaks long words in %s", (selector) => {
+  it.each([".k-save-text", ".setting-bar > .setting-bar-ran", ".setting-bar-list .k-button", ".setting-row .status"])("breaks long words in %s", (selector) => {
     expect(rules.get(selector)).toContain("overflow-wrap: anywhere;");
   });
 });
