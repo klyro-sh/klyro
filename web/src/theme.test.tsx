@@ -5,7 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubOs } from "./test-media";
 import { App } from "./App";
 import { appliedTheme, getTheme, onThemeChange, setTheme } from "./theme";
-import { Appearance } from "./views/Appearance";
+import { ThemeRow } from "./views/ThemeRow";
+import { describedBy } from "./views/settings/test-row";
 
 // xterm.js needs a real browser's layout; the header is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
@@ -30,20 +31,21 @@ afterEach(() => {
 
 const logoSrc = () => screen.getByRole("img", { name: "Klyro" }).getAttribute("src") ?? "";
 
-describe("the Appearance setting", () => {
-  const radio = (name: string) => screen.getByRole("radio", { name }) as HTMLInputElement;
+describe("the Theme setting", () => {
+  const theme = () => screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
+  const choose = (value: string) => fireEvent.change(theme(), { target: { value } });
 
   it("applies and keeps Dark, and System removes the attribute", () => {
     stubOs(false);
-    render(<Appearance />);
-    expect(radio("System").checked).toBe(true);
+    render(<ThemeRow />);
+    expect(theme().value).toBe("system");
 
-    fireEvent.click(radio("Dark"));
+    choose("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("klyro.theme")).toBe("dark");
-    expect(radio("Dark").checked).toBe(true);
+    expect(theme().value).toBe("dark");
 
-    fireEvent.click(radio("System"));
+    choose("system");
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(localStorage.getItem("klyro.theme")).toBe("system");
   });
@@ -53,10 +55,10 @@ describe("the Appearance setting", () => {
     localStorage.setItem("klyro.theme", "light");
     // What web/public/theme.js does before first paint.
     document.documentElement.dataset.theme = "light";
-    render(<Appearance />);
-    expect(radio("Light").checked).toBe(true);
+    render(<ThemeRow />);
+    expect(theme().value).toBe("light");
     act(() => setTheme("dark"));
-    expect(radio("Dark").checked).toBe(true);
+    expect(theme().value).toBe("dark");
   });
 
   // A junk or unreadable stored value is theme.js's to ignore (test/design.test.ts); here the page only follows data-theme.
@@ -70,20 +72,24 @@ describe("the Appearance setting", () => {
       },
     });
     stubOs(false);
-    render(<Appearance />);
-    expect(radio("System").checked).toBe(true);
-    fireEvent.click(radio("Dark"));
+    render(<ThemeRow />);
+    expect(theme().value).toBe("system");
+    choose("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(getTheme()).toBe("dark");
-    expect(radio("Dark").checked).toBe(true);
+    expect(theme().value).toBe("dark");
   });
 
-  it("offers System, Light and Dark in a Theme radio group, with the hint", () => {
-    render(<Appearance />);
-    const group = screen.getByRole("radiogroup", { name: "Theme" });
-    expect(within(group).getAllByRole("radio").map((r) => r.parentElement?.textContent)).toEqual(["System", "Light", "Dark"]);
-    expect(screen.getByText("Applies to this browser only. System follows your device's light or dark setting.")).toBeTruthy();
-    expect(group.getAttribute("aria-describedby")).toBe("appearance-hint");
+  it("offers System, Light and Dark in a row like a setting's, described by the hint", () => {
+    const { container } = render(<ThemeRow />);
+    expect([...theme().options].map((o) => o.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(describedBy(theme())).toEqual(["Applies to this browser only. System follows your device's light or dark setting."]);
+    const row = container.querySelector(".setting-row.setting-row-field")!;
+    expect(row.querySelector(".setting-name")?.textContent).toBe("Theme");
+    expect(row.querySelector("label")?.className).toContain("k-sr-only");
+    // No key of the config: no address, no More, no Link.
+    expect(row.hasAttribute("data-setting")).toBe(false);
+    expect(row.querySelector("details, a, button")).toBeNull();
   });
 
   it("the header has no theme control", () => {

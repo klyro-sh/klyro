@@ -394,7 +394,7 @@ describe("over Tailscale with remote.full", () => {
       render(<App remote />);
       const additions = await screen.findByLabelText("manager additions");
       fireEvent.change(additions, { target: { value: "Be brief." } });
-      const card = (additions as HTMLElement).closest(".k-card") as HTMLElement;
+      const card = (additions as HTMLElement).closest(".setting-role") as HTMLElement;
       await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
       expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);
@@ -450,7 +450,7 @@ describe("over Tailscale with remote.full", () => {
     expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
   });
 
-  it("changes the theme from Appearance in this browser only, with no request and no signature", async () => {
+  it("changes the theme from General in this browser only, with no request and no signature", async () => {
     // Node's own localStorage, off without --localstorage-file, hides happy-dom's.
     const kept = new Map<string, string>();
     vi.stubGlobal("localStorage", { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => kept.set(k, v) });
@@ -459,10 +459,10 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/settings"] = settingsView;
     try {
       render(<App remote />);
-      const group = await screen.findByRole("radiogroup", { name: "Theme" });
+      const theme = await screen.findByRole("combobox", { name: "Theme" });
       const field = screen.getByLabelText("Most workers at once");
-      expect(group.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-      await act(async () => fireEvent.click(within(group).getByRole("radio", { name: "Dark" })));
+      expect(theme.compareDocumentPosition(field) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      await act(async () => fireEvent.change(theme, { target: { value: "dark" } }));
       expect(document.documentElement.dataset.theme).toBe("dark");
       expect(calls.some((c) => c.path === "/api/sign/challenge")).toBe(false);
       expect(calls.some((c) => c.body !== undefined)).toBe(false);
@@ -859,7 +859,7 @@ describe("Settings roles", () => {
     expect(screen.getByLabelText("Triage model")).toBeTruthy();
     fireEvent.change(additions, { target: { value: "Prefer small commits. Rebase often." } });
     expect(screen.getByText("klyro role prompt worker --file <file>")).toBeTruthy();
-    const card = additions.closest(".k-card") as HTMLElement;
+    const card = additions.closest(".setting-role") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save additions" })));
     expect(confirm).toHaveBeenCalledOnce();
     expect(calls.find((c) => c.path === "/api/roles/prompt")?.body).toEqual({ role: "worker", text: "Prefer small commits. Rebase often." });
@@ -877,14 +877,14 @@ describe("Settings roles", () => {
     const model = await screen.findByLabelText("klyro-lookup Model");
     fireEvent.change(model, { target: { value: "sonnet" } });
     expect(screen.getByText("klyro role set klyro-lookup model sonnet")).toBeTruthy();
-    const card = model.closest(".k-card") as HTMLElement;
+    const card = model.closest(".setting-role") as HTMLElement;
     await act(async () => fireEvent.click(within(card).getByRole("button", { name: "Save" })));
     expect(calls.find((c) => c.path === "/api/roles" && c.body !== undefined)?.body).toEqual({ kind: "set", role: "klyro-lookup", key: "model", value: "sonnet" });
     expect(await screen.findByText("Ran: klyro role set klyro-lookup model sonnet")).toBeTruthy();
 
     // This browser has no passkeys: nothing is sent.
     fireEvent.change(screen.getByLabelText("manager additions"), { target: { value: "Be brief." } });
-    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".k-card") as HTMLElement;
+    const manager = (screen.getByLabelText("manager additions") as HTMLElement).closest(".setting-role") as HTMLElement;
     await act(async () => fireEvent.click(within(manager).getByRole("button", { name: "Save additions" })));
     expect(await screen.findByText(/^Not changed: .*passkeys/)).toBeTruthy();
     expect(calls.some((c) => c.path === "/api/roles/prompt")).toBe(false);

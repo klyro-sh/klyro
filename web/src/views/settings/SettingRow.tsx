@@ -345,6 +345,20 @@ export function KeySettingRow({ setting, how }: { setting: string; how: ReactNod
 }
 
 /**
+ * A choice of the page's own that is no key of the config, such as the theme: it looks as a setting's row with a field,
+ * with no help, no address and nothing to save. `children` gets the id of its sentence, which describes the control.
+ */
+export function PageRow({ name, sentence, children }: { name: string; sentence: string; children: (describedBy: string) => ReactNode }) {
+  const { text, describedBy } = rowText(useId(), name, sentence, []);
+  return (
+    <div className="setting-row setting-row-field">
+      {text}
+      <div className="setting-control">{children(describedBy)}</div>
+    </div>
+  );
+}
+
+/**
  * A field's draft, reset to the saved value only when that value changes.
  * The reset happens during render, not in an effect: an effect can run after the
  * owner has already typed, and would wipe the draft back to the saved value.

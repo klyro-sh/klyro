@@ -22,8 +22,8 @@ const FIELD_TEXT = 16;
 /** How long one step of the run may take. */
 const STEP_MS = 5_000;
 
-/** The sections of Settings where `thumb` measures only Back, and `field-text` does not run: klyro-sh/klyro#682 makes the rest of each high enough and turns them on. */
-const NOT_MEASURED: ReadonlySet<string> = new Set(["roles", "tracks", "access", "advanced", "history"]);
+/** The sections of Settings where `thumb` measures only Back, and `field-text` does not run: klyro-sh/klyro#686 makes the rest of it high enough and turns them on. */
+const NOT_MEASURED: ReadonlySet<string> = new Set(["access"]);
 
 /** Something the run opens in a place's list with a tap, and closes with Back. */
 export interface PhoneItem {
@@ -69,7 +69,7 @@ const sectionRow = (id: string) => `.setting-sections > .k-link-row[href="/setti
 const LAST_SECTION = sectionRow("history");
 const SECTION_BACK = ".setting-back";
 
-/** A section of Settings, opened from the list; `details` are those of its rows. */
+/** A section of Settings, opened from the list; `details` are those in it. */
 const section = (id: string, name: string, details?: string): PhoneItem => ({
   name: `the section ${name}`,
   row: sectionRow(id),
@@ -78,7 +78,7 @@ const section = (id: string, name: string, details?: string): PhoneItem => ({
   section: id,
   ...(details === undefined ? {} : { details }),
 });
-/** What a section's rows hold one press away. */
+/** What a section holds one press away: its tracks or roles, and More of each row. */
 const SECTION_DETAILS = ".settings-body > div:not([hidden]) details";
 
 /** The places in the order the run goes through them. */
@@ -124,7 +124,15 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
     path: "/settings",
     content: [LAST_SECTION],
     search: { field: ".setting-search input", word: "merge", shows: ".setting-results a" },
-    items: [section("general", "General", SECTION_DETAILS), section("safety", "Safety", SECTION_DETAILS), section("housekeeping", "Housekeeping", SECTION_DETAILS), section("history", "History")],
+    items: [
+      section("general", "General", SECTION_DETAILS),
+      section("roles", "Roles", SECTION_DETAILS),
+      section("tracks", "Tracks", SECTION_DETAILS),
+      section("safety", "Safety", SECTION_DETAILS),
+      section("housekeeping", "Housekeeping", SECTION_DETAILS),
+      section("advanced", "Config file", SECTION_DETAILS),
+      section("history", "History"),
+    ],
   },
 ];
 

@@ -37,11 +37,16 @@
 .setting-away { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-5); }
 .setting-away > .k-field { width: auto; }
 .setting-tools { display: flex; flex-wrap: wrap; gap: var(--space-3); align-items: baseline; margin: var(--space-4) 0; }
-.setting-prompt { display: grid; gap: var(--space-3); margin-top: var(--space-4); }
-.setting-track, .setting-role { margin-bottom: var(--space-4); }
-.setting-track > details > summary, .setting-role > details > summary, .setting-role > details > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
-.setting-track > details > summary > * { min-width: 0; overflow-wrap: anywhere; }
-.setting-role > details > details { margin: var(--space-4) 0; }
+.setting-prompt { display: grid; gap: var(--space-3); margin: var(--space-4) 0 var(--space-6); }
+/* A track, a role or a helper agent: a line that opens to its rows. */
+.setting-track, .setting-role { border-bottom: 1px solid var(--line); }
+.setting-track > summary, .setting-role > summary, .setting-role > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--control-height); padding: var(--space-3) 0; }
+.setting-track > summary > *, .setting-role > summary > * { min-width: 0; overflow-wrap: anywhere; }
+.setting-role > details { margin: var(--space-4) 0; }
+/* History: an entry per line, as long as it is. */
+.setting-history { margin: 0; padding: 0; list-style: none; }
+.setting-history > li { display: grid; gap: var(--space-1); padding: var(--space-4) 0; font-size: var(--text-sm); overflow-wrap: anywhere; }
+.setting-history > li + li { border-top: 1px solid var(--line); }
 .setting-note { overflow-wrap: anywhere; }
 /* A list's whole command is one long word to the browser: it must not push the row past the page's edge. */
 .setting-row .pending code { min-width: 0; overflow-wrap: anywhere; }
@@ -71,8 +76,7 @@
 /* A value longer than its field shows that it is cut. */
 .setting-form input { text-overflow: ellipsis; }
 /* Config file: the file's own line breaks, and a long value wraps. */
-.setting-file { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
-.setting-paths code { min-width: 0; overflow-wrap: anywhere; }
+.setting-file { margin: var(--space-6) 0; white-space: pre-wrap; overflow-wrap: anywhere; font-family: var(--font-mono); font-size: var(--text-sm); }
 /* Safety's runtimes: each under its id, then the form that adds one. */
 .setting-runtime { padding-bottom: var(--space-5); border-bottom: 1px solid var(--line); }
 .setting-runtime > h4 { margin: var(--space-5) 0 0; overflow-wrap: anywhere; }
