@@ -363,6 +363,21 @@ describe("a save that does not go through", () => {
     expect(document.activeElement).toBe(barButton("Save"));
   });
 
+  it("does not say an earlier result again after a declined question", async () => {
+    stubPasskey();
+    await open("/settings?section=housekeeping");
+    const live = () => rowOf(REPO).querySelector('p[role="status"]')?.textContent;
+    type(REPO, "o/r");
+    await save();
+    expect(resultOf(REPO)?.textContent).toMatch(/^Ran: /);
+    expect(live()).toBe("");
+    type(REPO, "o/other");
+    server.agree = false;
+    await save();
+    expect(barLine()).toContain("to o/other");
+    expect(live()).toBe("");
+  });
+
   it.each(["a cancelled prompt", "a refusal"])("keeps the draft after %s, says why in the bar and the row, and lets the other be saved", async (how) => {
     const passkey = stubPasskey();
     await open();

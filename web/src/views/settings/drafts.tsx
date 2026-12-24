@@ -262,7 +262,8 @@ export function useJoined(row: RefObject<HTMLElement | null>, { label, saved, dr
 
   const save = async () => {
     const done = await edit?.onSave();
-    setWrote(done);
+    // A declined question leaves the row with the result it had.
+    if (done !== undefined) setWrote(done);
     // A value the page has read meanwhile is newer than this one.
     if (done?.error === false) setAt((now) => (now.saved === saved ? { saved, base: draft } : now));
     return done;
