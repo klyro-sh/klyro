@@ -377,7 +377,7 @@ export function fontMissing(): Problem[] {
   return out;
 }
 
-/** `link-underline`: the pull request's link in the text of a stuck review, open on the Inbox, has no underline, or is not there. */
+/** `link-underline`: the pull request's link in the text of a failed merge question, open on the Inbox, has no underline, or is not there. */
 export function textLinkUnderline(): Problem[] {
   const selector = "p.inbox-need-head a";
   const link = document.querySelector(selector);

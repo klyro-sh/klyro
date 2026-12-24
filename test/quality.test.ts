@@ -10,6 +10,7 @@ import {
   type CheckKind,
   defuseMarkers,
   type FindingsFile,
+  followUpProblems,
   historyProblems,
   inline,
   isTestPath,
@@ -34,6 +35,8 @@ import {
   suppressions,
 } from "../src/quality/scan.js";
 import { type CheckedRepo, openChecked } from "../src/quality/checked.js";
+import { checkRunOutput } from "../src/quality/check-run.js";
+import { trackerClosings, trackerLinks } from "../src/tracker/closings.js";
 import { cutQualitySection, hasRollbackSection } from "../src/quality/pr-body.js";
 import { type ProofPlan, type ProofResult, renderProofBlock } from "../src/quality/proof.js";
 import { hiddenFromStatus, noRepoEnv, openWorktree, type OpenWorktree, safeGitEnv } from "../src/sessions/safe-git.js";
@@ -491,6 +494,11 @@ const REVIEW_FINDING = {
   disposition: { kind: "fixed", commit: FIX.slice(0, 7) },
 };
 
+/** The finding deferred to `issue`, changed by `over`. */
+function deferredTo(issue: unknown, over: Record<string, unknown> = {}, reason = "Needs its own ticket, see the brief.") {
+  return { ...REVIEW_FINDING, ...over, disposition: { kind: "deferred", reason, issue } };
+}
+
 function findings(list: unknown[], reviewedHead = HEAD): FindingsFile {
   const parsed = parseFindings(JSON.stringify({ version: 1, reviewedHead, findings: list }));
   if (parsed.file === undefined) throw new Error(parsed.problems.join("\n"));
@@ -520,6 +528,67 @@ describe("findings files", () => {
     expect(parseFindings("{").problems[0]).toMatch(/not valid JSON/);
     // Repeated ids are checked once every finding parses.
     expect(parseFindings(JSON.stringify({ version: 1, reviewedHead: HEAD, findings: [REVIEW_FINDING, REVIEW_FINDING] })).problems.join("")).toContain("R1 is used twice");
+  });
+
+  it("shows a deferral to a GitHub number or a Linear id in a code span, in the PR body and in the annotation", () => {
+    for (const [issue, shown] of [[45, "#45"], ["ABC-12", "`ABC-12`"], ["abc-12", "`ABC-12`"], [`A${"b".repeat(19)}-1234567890123456`, `\`A${"B".repeat(19)}-1234567890123456\``]] as const) {
+      const file = findings([deferredTo(issue)]);
+      const block = renderBlock({ kind: "review", file, settlement: settle({ kind: "review", file, requiredScanners: [], history: [] }), head: HEAD });
+      const text = `Deferred to ${shown}: Needs its own ticket, see the brief.`;
+      expect(block).toContain(text);
+      expect(checkRunOutput("review", block, file.findings).annotations[0]?.message).toContain(text);
+    }
+  });
+
+  it("refuses a follow-up that is neither a number nor an id, without printing it, beside the file's other problems", () => {
+    const refused = ["@ABC-12", "[ABC-12](x)", "ABC-12-3", "ABC-12\n", "\u017fBC-12", `${"A".repeat(21)}-1`, `ABC-${"1".repeat(17)}`, "12", "#12", "ABC-0", "ABC-012", "ABC 12", "-12", "https://linear.app/acme/issue/ABC-12", "", 0, -1, 1.5, null, undefined];
+    const message = "✖ must be a GitHub issue's number or a Linear issue's id such as ABC-12";
+    const { file, problems } = parseFindings(JSON.stringify({ version: 1, reviewedHead: "x", findings: refused.map((issue, i) => deferredTo(issue, { id: `R${i}` })) }));
+    expect(file).toBeUndefined();
+    // Whole text: one line and its path per value, so no refused value is in it.
+    expect(problems.join("\n").split("\n")).toEqual(["✖ must be a full 40-character commit sha", "  → at reviewedHead", ...refused.flatMap((_, i) => [message, `  → at findings[${i}].disposition.issue`])]);
+  });
+
+  it("checks a Linear follow-up against the ticket, and takes a number for either tracker", () => {
+    const problems = (ticket: string, finding: unknown) => followUpProblems(findings([finding]), parseTicketRef(ticket));
+    const linear = "linear:acme:o/r:ABC-7";
+    expect(problems(linear, deferredTo("ABC-12"))).toEqual([]);
+    for (const ticket of [linear, "o/r#2"]) expect(problems(ticket, deferredTo(45))).toEqual([]);
+    for (const id of ["XYZ-12", "ABCD-12", "AB-12"]) expect(problems(linear, deferredTo(id))).toEqual([expect.stringMatching(/^R1: .*own Linear team/)]);
+    for (const id of ["ABC-7", "abc-7"]) expect(problems(linear, deferredTo(id))).toEqual([expect.stringMatching(/^R1: ABC-7 is the ticket itself/)]);
+    expect(problems("o/r#2", deferredTo("ABC-12"))).toEqual([expect.stringMatching(/^R1: .*give the number of the follow-up's GitHub issue/)]);
+  });
+
+  it("refuses a title or a reason that would close the follow-up when the PR merges", () => {
+    const problems = (over: Record<string, unknown>, reason?: string) => followUpProblems(findings([deferredTo("ABC-12", over, reason)]), parseTicketRef("linear:acme:o/r:ABC-7"));
+    const reword = [expect.stringMatching(/^R1: .*would close ABC-12.*reword it/)];
+    expect(problems({}, "We fix ABC-12 in its own PR.")).toEqual(reword);
+    expect(problems({ title: "We fix ABC-12 in its own PR." })).toEqual(reword);
+    // Closing only as the PR body shows it: a zero-width space becomes a space, and the title's backtick ends the reason's code span.
+    expect(problems({ title: "Fixes\u200bABC-12 later" })).toEqual(reword);
+    expect(problems({ title: "A stray ` mark" }, "The words ` Fixes ABC-12 ` are quoted.")).toEqual(reword);
+    expect(problems({}, "Out of scope here, see ABC-12.")).toEqual([]);
+  });
+
+  it("refuses a title or a reason that would link the PR to the follow-up", () => {
+    const problems = (over: Record<string, unknown>, reason?: string) => followUpProblems(findings([deferredTo("ABC-12", over, reason)]), parseTicketRef("linear:acme:o/r:ABC-7"));
+    const reword = [expect.stringMatching(/^R1: .*would link the PR to ABC-12.*reword it/)];
+    for (const words of ["Part of", "Linear issue", "Related to ABC-9 and", "Relates to", "ref", "Refs:", "References", "Contributes to", "Toward", "Towards"]) {
+      expect(problems({}, `${words} ABC-12`), words).toEqual(reword);
+      expect(problems({ title: `${words} ABC-12` }), words).toEqual(reword);
+    }
+    expect(problems({ title: "A stray ` mark" }, "The words ` Part of ABC-12 ` are quoted.")).toEqual(reword);
+    for (const reason of ["Out of scope here, see ABC-12.", "Part of ABC-9, not of this one.", "It says `part of ABC-12` in code."]) expect(problems({}, reason), reason).toEqual([]);
+  });
+
+  it("does not close the follow-up by the words of the deferral itself, or link the PR to it", () => {
+    const ticket = parseTicketRef("linear:acme:o/r:ABC-7");
+    const file = findings([deferredTo("ABC-12")]);
+    const block = renderBlock({ kind: "review", file, settlement: settle({ kind: "review", file, requiredScanners: [], history: [] }), head: HEAD });
+    expect(block).toContain("Deferred to `ABC-12`: ");
+    expect(trackerClosings(block, ticket)).toEqual([]);
+    expect(trackerLinks(block, ticket)).toEqual([]);
+    expect(trackerClosings(`${block}\n\nFixes ABC-12\n`, ticket)).toEqual(["ABC-12"]);
   });
 
   it("passes security when every finding is settled; a missing optional scanner is a gap written down", () => {
@@ -1364,6 +1433,38 @@ describe("klyro check report", () => {
     const behind = await world({ localHead: "b".repeat(40) });
     await expect(behind.report("review", await behind.file([]))).rejects.toThrow(/push or pull first/);
     expect(behind.gh.statuses).toEqual([]);
+  });
+
+  it("refuses a Linear follow-up that does not fit the ticket before it asks the host or git anything", async () => {
+    const linear = await world({ env: { KLYRO_REF: "linear:acme:o/r:ABC-7" } });
+    const github = await world();
+    for (const kind of ["security", "review"]) {
+      for (const [w, list, expected] of [
+        [linear, [deferredTo("XYZ-12"), deferredTo("abc-7", { id: "R2" })], [/^R1: XYZ-12 /m, /^R2: ABC-7 is the ticket itself/m]],
+        [linear, [deferredTo("ABCD-12")], [/^R1: ABCD-12 /m]],
+        [linear, [deferredTo("ABC-12", {}, "We fix ABC-12 in its own PR.")], [/^R1: .*reword it/m]],
+        [linear, [deferredTo("ABC-12", {}, "Part of ABC-12")], [/^R1: .*would link the PR to ABC-12/m]],
+        [github, [deferredTo("ABC-12")], [/^R1: .*give the number of the follow-up's GitHub issue/m]],
+      ] as const) {
+        const result = await w.report(kind, await w.file([...list]));
+        expect(result.failed).toBe(true);
+        expect(result.output).toContain(`defers findings to follow-ups that do not fit ${w === linear ? "linear:acme:o/r:ABC-7" : "o/r#2"}; nothing was reported:`);
+        expect(result.output).not.toContain("is not a valid findings file");
+        for (const text of expected) expect(result.output).toMatch(text);
+        expect(w.gh.requests).toEqual([]);
+        expect(w.gh.statuses).toEqual([]);
+        expect(w.calls).toEqual([]);
+      }
+    }
+  });
+
+  it("lets a fitting Linear follow-up past the check, up to the first request to the host", async () => {
+    const w = await world({ env: { KLYRO_REF: "linear:acme:o/r:ABC-7" } });
+    const path = await w.file([deferredTo("ABC-12")]);
+    // Past the check it signs in to the host; it stops at the Linear settings, which this world has none of.
+    await expect(w.report("review", path)).rejects.toThrow(/Linear tickets need providers\.tracker/);
+    expect(w.gh.requests.length).toBeGreaterThan(0);
+    expect(w.printed()).toBe("");
   });
 
   it("takes a security or review report only from a worktree of Klyro's clone, and fetches the base from GitHub's own URL", async () => {

@@ -46,7 +46,7 @@ export interface NeedItem {
   readonly command?: string;
   /** Buttons that deal with it on the page. */
   readonly actions?: readonly OwnerAction[];
-  /** Set on the clerk's review-stuck and failed-question items only; `text` is then `before + ref + after`, a space, and the reason joined by spaces. */
+  /** Set on the clerk's failed-question items only; `text` is then `before + ref + after`, a space, and the reason joined by spaces. */
   readonly parts?: NeedParts;
   /** What this item links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];

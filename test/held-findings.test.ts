@@ -9,7 +9,7 @@ import { PasskeyStore } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { fetchFindingThreads, postPullComment } from "../src/github/pulls.js";
-import { Clerk } from "../src/pipeline/clerk.js";
+import { Clerk, ESCALATE_MS, REVIEW_STUCK_MS } from "../src/pipeline/clerk.js";
 import {
   acceptedFindingLine,
   findingHeadTag,
@@ -799,7 +799,7 @@ async function world() {
     await store.answer(id, { chosen, by: "page" });
     return id;
   };
-  return { t, clock, store, state, questions, answered, answeredState, run: () => clerk().run() };
+  return { t, clock, store, events, state, questions, answered, answeredState, run: () => clerk().run() };
 }
 
 const ACCEPT_COMMAND = (id: string) => `@klyro-worker-bee accept ${ID} accepted as intended by the owner in Klyro decision ${id}`;
@@ -936,6 +936,62 @@ describe("the clerk and held findings", () => {
     quiet.t.pulls = [pullOf({ reviewDecision: "approved" })];
     await quiet.run();
     expect(quiet.t.reads).toBe(0);
+  });
+
+  describe("and a PR stuck in review", () => {
+    /** The green, gated PR nobody works on, with no manager. */
+    const waits = async () => {
+      const w = await world();
+      w.t.worker = false;
+      const passed = (context: string) => ({ context, state: "success" as const, creator: "owner", description: "" });
+      w.t.pulls = [pullOf({ statuses: ["klyro/security", "klyro/review", "klyro/proof"].map(passed) })];
+      const stuck = async () => (await w.events.read(parseTicketRef(TRACK))).filter((e) => e.type === "review-stuck").length;
+      const raised = async () => Object.keys((await w.state.read()).escalated).filter((k) => k.includes("review-stuck")).length;
+      const after = async (ms: number) => {
+        w.clock.advance(ms);
+        const report = await w.run();
+        return { report, now: [await stuck(), await raised()] };
+      };
+      return { w, after };
+    };
+
+    it("does not count as waiting while the owner has a question on its head, and starts the wait over once the owner answers 'fix'", async () => {
+      const { w, after } = await waits();
+      await after(0);
+      expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+      expect((await after(REVIEW_STUCK_MS)).now).toEqual([0, 0]);
+      expect((await after(5 * ESCALATE_MS)).now).toEqual([0, 0]);
+      await w.store.answer(findingQuestionId(PR, ID, HEAD), { chosen: "fix", by: "page" });
+      expect((await after(0)).now).toEqual([0, 0]);
+      expect(w.t.sent).toEqual([]);
+      expect((await after(REVIEW_STUCK_MS - 1)).now).toEqual([0, 0]);
+      expect((await after(1)).now).toEqual([1, 1]);
+    });
+
+    it("does not wait for a question about another head that is still open", async () => {
+      const { w, after } = await waits();
+      await after(0);
+      w.store.withdraw = async () => {
+        throw new Error("locked");
+      };
+      w.t.fail.threads = 100;
+      w.t.pulls = w.t.pulls.map((p) => ({ ...p, headSha: NEW_HEAD }));
+      await after(0);
+      expect((await after(REVIEW_STUCK_MS)).now).toEqual([1, 1]);
+      expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
+    });
+
+    it("counts a failed read as no question, with a note", async () => {
+      const { w, after } = await waits();
+      await after(0);
+      w.store.list = async () => {
+        throw new Error("EACCES");
+      };
+      await after(0);
+      const { report, now } = await after(REVIEW_STUCK_MS);
+      expect(now).toEqual([1, 1]);
+      expect(report.notes.join("\n")).toContain("held-finding questions could not be read (EACCES)");
+    });
   });
 
   it("posts nothing when the thread read fails, with a note", async () => {

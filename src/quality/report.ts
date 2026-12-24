@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
+import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
+import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
@@ -16,10 +18,27 @@ export const CHECK_CONTEXT: Readonly<Record<CheckKind, string>> = { security: "k
 export const sha = z.string().regex(/^[0-9a-f]{40}$/, "must be a full 40-character commit sha");
 const reason = z.string().trim().min(10, "give the reason and its evidence").max(1000);
 
+const FOLLOW_UP = "must be a GitHub issue's number or a Linear issue's id such as ABC-12";
+/**
+ * The follow-up of a deferred finding: a GitHub issue's number, or a Linear
+ * issue's id in capitals. Each check carries the message, since a union's own
+ * shows only when the value has no option's type.
+ */
+const followUp = z.union(
+  [
+    z.number(FOLLOW_UP).int(FOLLOW_UP).positive(FOLLOW_UP),
+    z
+      .string(FOLLOW_UP)
+      .regex(/^[A-Za-z][A-Za-z0-9]{0,19}-[1-9][0-9]{0,15}$/, FOLLOW_UP)
+      .transform((id) => id.toUpperCase()),
+  ],
+  FOLLOW_UP,
+);
+
 const dispositionSchema = z.discriminatedUnion("kind", [
   z.strictObject({ kind: z.literal("fixed"), commit: z.string().regex(/^[0-9a-f]{7,40}$/, "must be a commit sha") }),
   z.strictObject({ kind: z.literal("declined"), reason }),
-  z.strictObject({ kind: z.literal("deferred"), reason, issue: z.number().int().positive() }),
+  z.strictObject({ kind: z.literal("deferred"), reason, issue: followUp }),
   /** A leaked secret: revoked and replaced; the reason says where. */
   z.strictObject({ kind: z.literal("rotated"), reason }),
 ]);
@@ -89,6 +108,30 @@ export function parseFindings(text: string): { file?: FindingsFile; problems: st
   const result = findingsFileSchema.safeParse(raw);
   if (!result.success) return { problems: [schemaProblems(result.error)] };
   return { file: result.data, problems: [] };
+}
+
+/**
+ * What is wrong with the Linear ids a file's findings are deferred to, for
+ * the ticket the report is for: an id is another issue of the ticket's own
+ * team, and nothing the PR body would say about the finding closes it or links
+ * the PR to it: the clerk does not merge a PR linked to a second issue. A
+ * number is not checked.
+ */
+export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[] {
+  const own = ticketShortId(ticket);
+  const team = followUpPrefix(ticket);
+  return file.findings.flatMap((f) => {
+    if (f.disposition.kind !== "deferred" || typeof f.disposition.issue === "number") return [];
+    const id = f.disposition.issue;
+    if (team === undefined) return [`${f.id}: ${id} is a Linear issue's id, but the ticket is not on Linear; give the number of the follow-up's GitHub issue`];
+    if (!id.startsWith(team)) return [`${f.id}: ${id} is not an issue of the ticket's own Linear team, whose ids start with ${team}`];
+    if (id === own) return [`${f.id}: ${id} is the ticket itself; name the follow-up it is deferred to`];
+    // The whole line too: a backtick in one field can end a code span that hides a closing word in another.
+    const texts = [inline(f.title, 200), dispositionText(f), findingLine(f)];
+    const names = (read: typeof trackerClosings) => texts.some((text) => read(text, ticket)?.includes(id) === true);
+    if (names(trackerLinks)) return [`${f.id}: its title or reason would link the PR to ${id}, and the clerk does not merge a PR linked to a second issue; reword it without a linking word such as "part of" or "related to" before the id`];
+    return names(trackerClosings) ? [`${f.id}: its title or reason would close ${id} when the PR merges; reword it without a closing word such as "fix" before the id`] : [];
+  });
 }
 
 export interface Settlement {
@@ -345,13 +388,16 @@ export function renderBlock(input: { kind: FindingsKind; file: FindingsFile; set
   }
   for (const problem of settlement.problems) lines.push(`- Open: ${inline(problem, 300)}`);
   if (file.findings.length === 0) lines.push(kind === "security" ? "No security findings after the verify pass." : "No review findings after the verify pass.");
-  for (const f of file.findings) {
-    const where = inline(`${f.file}${f.line !== undefined ? `:${f.line}` : ""}`, 300).replaceAll("`", "");
-    const source = f.source === "scanner" ? ` (${f.tool} ${inline(f.rule ?? "", 80)})` : f.verdict !== undefined ? ` (${f.verdict})` : "";
-    lines.push(`- **${f.id}** ${f.severity}, \`${where}\`${source}: ${inline(f.title, 200)} ${dispositionText(f)}`);
-  }
+  for (const f of file.findings) lines.push(findingLine(f));
   // Last, over the whole block: a scanner's detail is not cleaned field by field, and backtick removal or two adjacent fields can still form a marker.
   return defuseMarkers(lines.join("\n"));
+}
+
+/** A finding's line in the block, with its markers taken out as the block's are. */
+function findingLine(f: Finding): string {
+  const where = inline(`${f.file}${f.line !== undefined ? `:${f.line}` : ""}`, 300).replaceAll("`", "");
+  const source = f.source === "scanner" ? ` (${f.tool} ${inline(f.rule ?? "", 80)})` : f.verdict !== undefined ? ` (${f.verdict})` : "";
+  return defuseMarkers(`- **${f.id}** ${f.severity}, \`${where}\`${source}: ${inline(f.title, 200)} ${dispositionText(f)}`);
 }
 
 export function dispositionText(f: Finding): string {
@@ -362,7 +408,8 @@ export function dispositionText(f: Finding): string {
     case "declined":
       return `Declined: ${inline(d.reason, 400)}`;
     case "deferred":
-      return `Deferred to #${d.issue}: ${inline(d.reason, 400)}`;
+      // A Linear id stands in a code span, so that a mention does not attach the PR to that issue.
+      return `Deferred to ${typeof d.issue === "number" ? `#${d.issue}` : `\`${d.issue}\``}: ${inline(d.reason, 400)}`;
     case "rotated":
       return `Secret rotated: ${inline(d.reason, 400)}`;
   }

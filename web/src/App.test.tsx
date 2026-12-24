@@ -1445,7 +1445,7 @@ describe("Health", () => {
 
   it("shows a stalls check's detail as text, never as markup", async () => {
     at("/system?tab=health");
-    const detail = "1 stalled session(s): klyro-worker-o-r-2 (o/r#2): idle with nothing Klyro can name for 15 min; last lines: <img src=x onerror=1>";
+    const detail = "1 stalled: klyro-worker-o-r-2 (o/r#2): idle with nothing Klyro can name for 15 min; last lines: <img src=x onerror=1>";
     routes["GET /api/health"] = { ...health, checks: [{ name: "stalls", status: "warn", detail }] };
     routes["GET /api/health/jobs"] = {};
     const { container } = render(<App />);
