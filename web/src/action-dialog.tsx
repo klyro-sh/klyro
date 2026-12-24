@@ -1,5 +1,6 @@
-import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
+import { createContext, type ReactNode, useContext, useEffect, useState } from "react";
 import { type ActionRequest, type ActionResult, actionCommand } from "../../src/web/shared-actions";
+import { Button, Checkbox, Dialog, NumberField, Select, TextField } from "./components";
 import { changed } from "./live";
 import { type Failed, nothingDone, runAction } from "./run-action";
 import { macPasskey } from "./signed-config";
@@ -82,7 +83,6 @@ interface Outcome {
 }
 
 function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boolean; onClose: () => void }) {
-  const id = useId();
   const [values, setValues] = useState<Values>(() => Object.fromEntries((spec.fields ?? []).map((f) => [f.name, f.initial ?? (f.type === "checkbox" ? false : "")])));
   const [preview, setPreview] = useState<Outcome>();
   const [outcome, setOutcome] = useState<Outcome>();
@@ -107,19 +107,6 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     }
   };
 
-  // A modal <dialog>: the browser keeps focus inside it, and Escape cancels it.
-  const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
-    const dialog = ref.current;
-    const before = document.activeElement instanceof HTMLElement ? document.activeElement : undefined;
-    if (dialog !== null) {
-      if (typeof dialog.showModal === "function" && !dialog.open) dialog.showModal();
-      else dialog.setAttribute("open", "");
-      dialog.querySelector<HTMLElement>("input, textarea, select, button")?.focus();
-    }
-    return () => before?.focus();
-  }, []);
-
   useEffect(() => {
     if (spec.preview !== undefined) void run(spec.preview, setPreview);
     else if (spec.auto === true && request !== undefined) void run(request, setOutcome);
@@ -137,22 +124,24 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   };
 
   return (
-    <dialog
-      ref={ref}
-      className="dialog"
-      aria-labelledby={`${id}-title`}
-      onCancel={(e) => {
-        e.preventDefault();
-        onClose();
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Escape") {
-          e.preventDefault();
-          onClose();
-        }
-      }}
+    <Dialog
+      open
+      title={spec.title}
+      onClose={onClose}
+      className="action-dialog"
+      actions={
+        <>
+          {(outcome === undefined || request?.kind === "session-peek") && (
+            <Button disabled={busy || request === undefined || checking} onClick={() => void go()}>
+              {busy ? "Running…" : outcome === undefined ? spec.runLabel : "Again"}
+            </Button>
+          )}
+          <Button variant="secondary" onClick={onClose}>
+            {outcome === undefined ? "Cancel" : "Close"}
+          </Button>
+        </>
+      }
     >
-      <h2 id={`${id}-title`}>{spec.title}</h2>
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
       {outcome === undefined && passkey === true && <p>{spec.signed?.note}</p>}
@@ -160,40 +149,30 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       {outcome === undefined && (spec.auto !== true || request === undefined) && (
         <>
           {(spec.fields ?? []).map((field) => (
-            <FieldInput key={field.name} id={`${id}-${field.name}`} field={field} value={values[field.name]} onChange={(v) => setValues({ ...values, [field.name]: v })} />
+            <FieldInput key={field.name} field={field} value={values[field.name]} onChange={(v) => setValues({ ...values, [field.name]: v })} />
           ))}
-          {command !== undefined && (
-            <p className="small">
-              Runs: <code>{command}</code>
-            </p>
-          )}
+          {command !== undefined && <CommandLine verb="Runs" command={command} />}
         </>
       )}
       {outcome !== undefined && <Shown outcome={outcome} label="Result" />}
       {outcome?.result !== undefined && spec.after?.(outcome.result)}
-      <div className="dialog-buttons">
-        {(outcome === undefined || request?.kind === "session-peek") && (
-          <button type="button" disabled={busy || request === undefined || checking} onClick={() => void go()}>
-            {busy ? "Running…" : outcome === undefined ? spec.runLabel : "Again"}
-          </button>
-        )}
-        <button type="button" className="secondary" onClick={onClose}>
-          {outcome === undefined ? "Cancel" : "Close"}
-        </button>
-      </div>
-    </dialog>
+    </Dialog>
+  );
+}
+
+function CommandLine({ verb, command }: { verb: "Runs" | "Ran"; command: string }) {
+  return (
+    <p className="small">
+      {verb}: <code>{command}</code>
+    </p>
   );
 }
 
 function Shown({ outcome, label }: { outcome: Outcome; label: string }) {
   if (outcome.error !== undefined) {
     return (
-      <div className="result" aria-label={label}>
-        {outcome.command !== undefined && (
-          <p className="small">
-            Ran: <code>{outcome.command}</code>
-          </p>
-        )}
+      <div className="action-result" aria-label={label}>
+        {outcome.command !== undefined && <CommandLine verb="Ran" command={outcome.command} />}
         <p className="status error">{`${label}: ${outcome.error}`}</p>
       </div>
     );
@@ -201,12 +180,8 @@ function Shown({ outcome, label }: { outcome: Outcome; label: string }) {
   const r = outcome.result;
   if (r === undefined) return null;
   return (
-    <div className="result" aria-label={label}>
-      {r.command !== undefined && (
-        <p className="small">
-          Ran: <code>{r.command}</code>
-        </p>
-      )}
+    <div className="action-result" aria-label={label}>
+      {r.command !== undefined && <CommandLine verb="Ran" command={r.command} />}
       <p>{r.text}</p>
       {r.lines !== undefined && r.lines.length > 0 && <pre className="screen">{r.lines.join("\n")}</pre>}
       {r.screen !== undefined && <pre className="screen">{r.screen}</pre>}
@@ -214,46 +189,20 @@ function Shown({ outcome, label }: { outcome: Outcome; label: string }) {
   );
 }
 
-function FieldInput({ id, field, value, onChange }: { id: string; field: Field; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void }) {
+function FieldInput({ field, value, onChange }: { field: Field; value: string | number | boolean | undefined; onChange: (v: string | number | boolean) => void }) {
+  const { label } = field;
+  const text = String(value ?? "");
   switch (field.type) {
     case "checkbox":
-      return (
-        <label className="toggle" htmlFor={id}>
-          <input id={id} type="checkbox" checked={value === true} onChange={(e) => onChange(e.target.checked)} /> {field.label}
-        </label>
-      );
+      return <Checkbox label={label} checked={value === true} onChange={onChange} />;
     case "select":
-      return (
-        <p>
-          <label htmlFor={id}>{field.label}</label>{" "}
-          <select id={id} value={String(value)} onChange={(e) => onChange(e.target.value)}>
-            {field.options.map((o) => (
-              <option key={o} value={o}>
-                {o === "" ? "Choose…" : o}
-              </option>
-            ))}
-          </select>
-        </p>
-      );
+      return <Select label={label} options={field.options.map((o) => ({ value: o, label: o === "" ? "Choose…" : o }))} value={text} onChange={onChange} />;
     case "number":
-      return (
-        <p>
-          <label htmlFor={id}>{field.label}</label>{" "}
-          <input id={id} className="narrow" type="number" min={field.min} max={field.max} value={String(value)} onChange={(e) => onChange(e.target.value === "" ? "" : Number(e.target.value))} />
-        </p>
-      );
+      // An empty field stays empty, so `build` gives no request.
+      return <NumberField label={label} min={field.min} max={field.max} value={text} onChange={(v) => onChange(v === "" ? "" : Number(v))} />;
     case "textarea":
-      return (
-        <p>
-          <label htmlFor={id}>{field.label}</label>
-          <textarea id={id} value={String(value ?? "")} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
-        </p>
-      );
+      return <TextField multiline label={label} value={text} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
     case "text":
-      return (
-        <p>
-          <label htmlFor={id}>{field.label}</label> <input id={id} type="text" value={String(value ?? "")} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />
-        </p>
-      );
+      return <TextField label={label} type="text" value={text} placeholder={field.placeholder} onChange={(e) => onChange(e.target.value)} />;
   }
 }

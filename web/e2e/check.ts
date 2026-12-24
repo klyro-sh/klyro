@@ -11,7 +11,7 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
+ * (`sessionOpenProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
@@ -64,6 +64,7 @@ import {
   controlBeside,
   controlHeights,
   controlHeightToken,
+  dialogProblems,
   escapes,
   boardColumns,
   fontMissing,
@@ -1158,6 +1159,31 @@ async function writeProblems(page: Page, width: number): Promise<Problem[]> {
 }
 
 /**
+ * Opens the session of `view` over Tailscale, its terminal's WebSocket answered with one screen, and gives the widths
+ * the terminal asks for, a list that grows as it does; undefined when the session does not show.
+ */
+async function showSession(context: BrowserContext, page: Page, view: string, label: string): Promise<unknown[] | undefined> {
+  const cols: unknown[] = [];
+  await page.routeWebSocket(/\/terminal$/, (ws) => {
+    ws.onMessage((message) => {
+      if (typeof message !== "string") return;
+      cols.push((JSON.parse(message) as { cols?: unknown }).cols);
+      if (cols.length === 1) ws.send(Buffer.from(sessionScreen.screen.replaceAll("\n", "\r\n")));
+    });
+  });
+  await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
+  // The read-only screen is read every second, so the network is never idle for sure.
+  await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "load" });
+  const shown = view === SESSION_VIEWS.full ? page.getByText(/^Click the terminal to type into /) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
+  try {
+    await shown.waitFor({ timeout: STEP_MS });
+    return cols;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
  * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
@@ -1174,21 +1200,8 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         const problems: Problem[] = [];
         const { context, page, errors } = await open(browser, theme, width);
         try {
-          const cols: unknown[] = [];
-          await page.routeWebSocket(/\/terminal$/, (ws) => {
-            ws.onMessage((message) => {
-              if (typeof message !== "string") return;
-              cols.push((JSON.parse(message) as { cols?: unknown }).cols);
-              if (cols.length === 1) ws.send(Buffer.from(sessionScreen.screen.replaceAll("\n", "\r\n")));
-            });
-          });
-          await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
-          // The read-only screen is read every second, so the network is never idle for sure.
-          await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "load" });
-          const shown = view === SESSION_VIEWS.full ? page.getByText(/^Click the terminal to type into /) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
-          try {
-            await shown.waitFor({ timeout: STEP_MS });
-          } catch {
+          const cols = await showSession(context, page, view, label);
+          if (cols === undefined) {
             lines.push(`${label} session-open .terminal no session opened`);
             console.log(`session-open ${label}: failed`);
             continue;
@@ -1231,6 +1244,65 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         } finally {
           await context.close();
         }
+      }
+    }
+  }
+  return lines;
+}
+
+/** What a thumb must hit in the open dialog. */
+const DIALOG_CONTROLS = "dialog[open] :is(button, input, select, textarea)";
+
+/** The open Send a message dialog of `page`: as it opens, then with a long message, whose command is one long word. */
+async function sendDialogProblems(page: Page, width: number): Promise<Problem[]> {
+  const dialog = page.getByRole("dialog", { name: `Send a message to ${OPEN_SESSION}`, exact: true });
+  try {
+    await dialog.waitFor({ timeout: STEP_MS });
+  } catch {
+    return [{ selector: "dialog", detail: "Send a message did not open" }];
+  }
+  await settle(page);
+  const found = await page.evaluate(dialogProblems);
+  const field = dialog.getByLabel("Message", { exact: true });
+  if (!(await field.evaluate((element) => element === document.activeElement))) found.push({ selector: "textarea", detail: "does not have the focus" });
+  await field.fill(LONG_REPO.repeat(3));
+  await settle(page);
+  found.push(...(await page.evaluate(dialogProblems)));
+  if (width <= 720) found.push(...(await lowControls(page, DIALOG_CONTROLS)));
+  await page.evaluate(axeCore.source);
+  found.push(...(await page.evaluate(axeCheck)).map((p) => ({ selector: p.selector, detail: `axe: ${p.detail}` })));
+  return found;
+}
+
+/**
+ * `action-dialog`: Send a message, opened from More of the open session, on a phone and at 1280px: the dialog stays inside the
+ * window, does not scroll sideways, has its field focused, sends nothing, breaks no axe rule, and on a phone a thumb hits each
+ * control. With `shoot` its picture goes to OUT_DIR, with no baseline. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function actionDialogProblems(browser: Browser, shoot: boolean): Promise<string[]> {
+  const lines: string[] = [];
+  const view = SESSION_VIEWS.full;
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const label = `${view} ${theme} ${width}`;
+      const { context, page, errors } = await open(browser, theme, width);
+      try {
+        const problems: Problem[] = [];
+        if ((await showSession(context, page, view, label)) === undefined) problems.push({ selector: ".terminal", detail: "no session opened" });
+        else {
+          page.on("request", (request) => {
+            if (request.method() !== "GET") problems.push({ selector: "dialog", detail: `sent ${request.method()} ${new URL(request.url()).pathname}` });
+          });
+          await page.getByRole("button", { name: "More", exact: true }).click();
+          await page.getByRole("menuitem", { name: "Send a message", exact: true }).click();
+          problems.push(...(await sendDialogProblems(page, width)));
+          if (shoot) await page.screenshot({ path: join(OUT_DIR, `action-dialog-${theme}-${width}.png`), animations: "disabled", caret: "hide", scale: "css" });
+        }
+        problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+        for (const p of problems) lines.push(`${label} action-dialog ${p.selector} ${p.detail}`);
+        console.log(`action-dialog ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+      } finally {
+        await context.close();
       }
     }
   }
@@ -1406,11 +1478,12 @@ async function selfTest(browser: Browser): Promise<string[]> {
     });
     for (const rule of rules) if (!broken.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: navigation ${rule} did not fire at ${width}`);
   }
-  // The self-test page has no Archivo, no link in a text and a setting with its control under its name, so each of these must report it.
+  // The self-test page has no Archivo, no link in a text, no open dialog and a setting with its control under its name, so each of these must report it.
   const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
     font: await page.evaluate(fontMissing),
     "link-underline": await page.evaluate(textLinkUnderline),
     "control-beside": await page.evaluate(controlBeside, "timeZone"),
+    "action-dialog": await page.evaluate(dialogProblems),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
   // Nor has it the code reviewer's runtime select.
@@ -1613,6 +1686,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await sessionOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await actionDialogProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
     }

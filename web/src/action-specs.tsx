@@ -3,6 +3,7 @@ import { TICKET_STATUSES } from "../../src/web/shared";
 import { blockersText } from "../../src/tickets/priority-text";
 import { actionCommand, terminalLink } from "../../src/web/shared-actions";
 import type { ActionSpec } from "./action-dialog";
+import { Button } from "./components";
 import { NOT_APPROVED, NOT_CONFIRMED } from "./run-action";
 
 /** Says how to answer a first start's trust prompt, with the way there. */
@@ -23,12 +24,11 @@ function AttachLine({ session }: { session: string }) {
   const command = actionCommand({ kind: "session-attach", session });
   const [copied, setCopied] = useState(false);
   return (
-    <p className="small attach">
+    <p className="small">
       Or in a terminal: <code>{command}</code>{" "}
       {typeof navigator !== "undefined" && navigator.clipboard !== undefined && (
-        <button
-          type="button"
-          className="secondary small-button"
+        <Button
+          variant="secondary"
           onClick={() =>
             void navigator.clipboard.writeText(command).then(
               () => setCopied(true),
@@ -37,7 +37,7 @@ function AttachLine({ session }: { session: string }) {
           }
         >
           {copied ? "Copied" : "Copy"}
-        </button>
+        </Button>
       )}
     </p>
   );

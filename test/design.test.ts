@@ -582,6 +582,90 @@ describe("what a thumb hits and what iOS does not zoom into, up to 720px", () =>
   });
 });
 
+describe("a button without the page's own rules", () => {
+  it("has no rule for a bare button in styles.css, so a ticket's card and a tab set what they need", async () => {
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    expect(rules(styles).flatMap((r) => r.selectors).filter((s) => /^button\b/.test(s))).toEqual([]);
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    expect(declsFor(now, ".now-ticket")).toMatchObject({ font: "inherit", cursor: "pointer", "min-height": "var(--control-height)" });
+    expect(declsFor(now, ".now-ticket:focus-visible")).toEqual({ outline: "2px solid var(--accent)", "outline-offset": "2px" });
+    expect(declsFor(await readFile(join(WEB_SRC, "components", "components.css"), "utf8"), ".k-tab")["border-radius"]).toBe("var(--radius-sm)");
+  });
+
+  /** Where the text from `from` first has one of `ends` outside every pair of braces, or its end. */
+  const endOf = (text: string, from: number, ends: string): number => {
+    let depth = 0;
+    for (let i = from; i < text.length; i++) {
+      const c = text[i] ?? "";
+      if (depth === 0 && ends.includes(c)) return i;
+      depth += c === "{" ? 1 : c === "}" ? -1 : 0;
+    }
+    return text.length;
+  };
+  /** The class lists each className in `text` can give, one per string in it; of a template, its text outside ${}. */
+  const classLists = (text: string): string[][] =>
+    [...text.matchAll(/\bclassName=/g)].flatMap((m) => {
+      const from = m.index + m[0].length;
+      const value = text[from] === "{" ? text.slice(from, endOf(text, from, " \n>/")) : (/^"[^"]*"/.exec(text.slice(from))?.[0] ?? "");
+      const plain = value.replace(/`([^`]*)`/g, (_, inner: string) => `"${inner.replace(/\$\{[^}]*\}/g, " ")}"`);
+      return [...plain.matchAll(/"([^"]*)"/g)].map((s) => (s[1] ?? "").split(/\s+/).filter((c) => c !== ""));
+    });
+  /** Each raw button's opening tag in a source where some class list, or no class, leaves the font, the cursor, the least height or the focus outline unset in `css`. */
+  const bareButtons = (source: string, css: string): string[] => {
+    const styled = (c: string) => {
+      const own = declsFor(css, `.${c}`);
+      return [own.font, own.cursor, own["min-height"], declsFor(css, `.${c}:focus-visible`).outline].every((value) => value !== undefined);
+    };
+    return [...source.matchAll(/<button\b/g)]
+      .map((m) => source.slice(m.index, endOf(source, m.index, ">") + 1))
+      .filter((tag) => {
+        const lists = classLists(tag);
+        return lists.length === 0 || !lists.every((list) => list.some(styled));
+      });
+  };
+  const REMOVED = ["dialog", "dialog-buttons", "secondary", "small-button", "narrow", "attach", "table"];
+  /** The classes styles.css had for the old dialog, buttons and tables, where a source still gives one to an element. */
+  const removedClasses = (source: string): string[] => classLists(source).flat().filter((c) => REMOVED.includes(c));
+
+  it("finds no raw button in a view without its own font, cursor, height and focus outline, and no class that is gone", async () => {
+    const css = (await Promise.all((await filesUnder(WEB_SRC, ".css")).map((f) => readFile(f, "utf8")))).join("\n");
+    const sources = (await filesUnder(WEB_SRC, ".tsx")).filter((f) => !f.endsWith(".test.tsx"));
+    let raw = 0;
+    for (const file of sources) {
+      const source = await readFile(file, "utf8");
+      expect(removedClasses(source), file).toEqual([]);
+      // The components' own buttons take their classes from code; rule 7 of docs/design.md covers those.
+      if (file.includes(join("web", "src", "components"))) continue;
+      raw += source.split("<button").length - 1;
+      expect(bareButtons(source, css), file).toEqual([]);
+    }
+    // The Board's cards: with none found, the check above proves nothing.
+    expect(raw).toBeGreaterThan(0);
+  });
+
+  it("names a raw button with no class or one that sets too little, and a class that is gone", () => {
+    const outline = "{ outline: 2px solid var(--accent); }";
+    const css = `.a { font: inherit; cursor: pointer; min-height: 1px; }\n.a:focus-visible ${outline}\n.b { font: inherit; cursor: pointer; }\n.b:focus-visible ${outline}\n.c { font: inherit; cursor: pointer; min-height: 1px; }`;
+    const bare = [
+      '<button type="button">',
+      '<button className="b">',
+      '<button className="c">',
+      // Only one of its two looks is styled.
+      '<button className={x ? "a" : "b"}>',
+      '<button onClick={() => { if (n > 1) go(); }}>',
+      '<button className={`b ${x ? "y" : "z"} d`}>',
+    ];
+    for (const tag of bare) expect(bareButtons(`${tag}<span className="a">1</span></button>`, css)).toEqual([tag]);
+    for (const tag of ['<button className="a b">', '<button className={x ? "a" : "a b"}>', '<button onClick={() => n > 1} className={`b ${x ? "y" : "z"} a`}>']) expect(bareButtons(`${tag}1</button>`, css)).toEqual([]);
+    expect(removedClasses('<p className="small attach"><i className={y ? "narrow" : "wide"} /><b className={`${n} table`} /><b className="action-dialog k-table" /></p>')).toEqual(["attach", "narrow", "table"]);
+  });
+
+  it("wraps a dialog's long words, its title's too", async () => {
+    const css = await readFile(join(WEB_SRC, "components", "components.css"), "utf8");
+    expect(declsFor(css, ".k-dialog")["overflow-wrap"]).toBe("anywhere");
+  });
+});
+
 describe("the navigation", async () => {
   const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
   const wide = styles.slice(0, styles.indexOf("@media"));

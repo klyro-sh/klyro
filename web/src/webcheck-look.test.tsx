@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardColumns, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -87,7 +87,7 @@ describe("controlHeights", () => {
     layOut(
       [
         `<button ${box}>a</button><button class="k-button" ${box}>b</button>`,
-        `<button class="k-button k-button-sm" ${box}>c</button><button class="small-button" ${box}>d</button>`,
+        `<button class="k-button k-button-sm" ${box}>c</button><button class="k-button k-button-sm" ${box}>d</button>`,
         `<button class="k-icon-button" ${box}>e</button><button class="k-icon-button k-icon-button-sm" ${box}>f</button>`,
         `<input type="checkbox" class="k-toggle" ${box}><input type="checkbox" ${box}><input type="radio" class="k-checkbox" ${box}>`,
         `<input ${box}><input type="number" ${box}><input type="time" ${box}><select ${box}></select>`,
@@ -292,6 +292,30 @@ describe("session-open's own checks", () => {
     most = 300;
     expect(stuckSideways("#box")).toEqual([]);
     expect(left).toBe(0);
+  });
+});
+
+describe("dialogProblems", () => {
+  const page = (box: string, scrollWidth = 0) => {
+    vi.stubGlobal("innerWidth", 360);
+    vi.stubGlobal("innerHeight", 900);
+    layOut(`<dialog open data-box="${box}"></dialog>`);
+    Object.defineProperty(document.querySelector("dialog"), "scrollWidth", { value: scrollWidth });
+    return dialogProblems().map((p) => p.detail);
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("passes a dialog inside the window", () => {
+    expect(page("0,100,360,400")).toEqual([]);
+  });
+
+  it("finds one past an edge, one that scrolls sideways, and none open", () => {
+    expect(page("10,100,360,400")).toEqual(["from 10,100 to 370,500, outside the window of 360x900"]);
+    expect(page("0,600,360,400")).toHaveLength(1);
+    expect(page("-1,100,360,400")).toHaveLength(1);
+    expect(page("0,100,360,400", 500)).toEqual(["scrolls sideways: scrollWidth 500 > clientWidth 0"]);
+    layOut("<dialog></dialog>");
+    expect(dialogProblems().map((p) => p.detail)).toEqual(["missing"]);
   });
 });
 
