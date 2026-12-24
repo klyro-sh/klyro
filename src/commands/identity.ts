@@ -5,6 +5,7 @@ import { MIN_ID_PREFIX, type OAuthClient } from "../identity/oauth.js";
 import { Refusal } from "../refusal.js";
 import { refuseInSession } from "../owner-only.js";
 import { safeText } from "../text.js";
+import { clientKind } from "../web/shared.js";
 import type { CommandIo } from "./tracks.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
@@ -13,6 +14,9 @@ const SIGN_IN_OFF = "Sign-in is off, so no client can connect: `klyro config set
 
 /** The name a client chose, which nobody checked, or that it chose none. */
 const nameOf = (client: OAuthClient): string => (client.name === undefined ? "(no name)" : `"${safeText(client.name)}"`);
+
+/** What the client is by its registered address, which any program can register. */
+const kindOf = (client: OAuthClient): string => (clientKind(client) === "app" ? "mobile app" : "MCP client");
 
 /**
  * `klyro identity …`: the owner's way into passkey sign-in (SPEC "Identity").
@@ -67,9 +71,9 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
       const approved = all.filter((c) => c.approval !== undefined);
       const waiting = all.filter((c) => c.approval === undefined);
       print(approved.length === 0 ? "No approved clients." : "Approved clients:");
-      for (const c of approved) print(`  ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}  ${c.approval?.scopes.join(" ")}  approved ${c.approval?.at}  ${c.lastSeenAt === undefined ? "never seen" : `last seen ${c.lastSeenAt}`}`);
+      for (const c of approved) print(`  ${c.id}  ${nameOf(c)}  ${kindOf(c)}  ${safeText(c.origin)}  ${c.approval?.scopes.join(" ")}  approved ${c.approval?.at}  ${c.lastSeenAt === undefined ? "never seen" : `last seen ${c.lastSeenAt}`}`);
       if (waiting.length > 0) print("Waiting for your approval:");
-      for (const c of waiting) print(`  ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}  registered ${c.registeredAt}`);
+      for (const c of waiting) print(`  ${c.id}  ${nameOf(c)}  ${kindOf(c)}  ${safeText(c.origin)}  registered ${c.registeredAt}`);
       if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);
     });
 

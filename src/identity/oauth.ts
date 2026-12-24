@@ -14,7 +14,7 @@ import { fileExists, hashToken, IDENTITY_LOCK, newToken, readStore, sameHash, TO
  * `IdentityStore` holds this store as `clients`, so a reset or a removed
  * passkey reaches both.
  */
-/** What an OAuth client may be granted: the MCP read tools, and the two that record a finding or a friction entry. */
+/** What an OAuth client may be granted: for an MCP client the MCP read tools, and the two that record a finding or a friction entry; for the mobile app the API's read routes. */
 export const CLIENT_SCOPES = ["read", "records"] as const;
 export type OAuthScope = (typeof CLIENT_SCOPES)[number];
 
@@ -61,7 +61,7 @@ const clientSchema = z.strictObject({
   /** Absent while the client waits. `credentialId` is the passkey that signed exactly these scopes. */
   approval: z.strictObject({ at: time, scopes, credentialId: z.string().min(1) }).optional(),
   family: familySchema.optional(),
-  /** When the client last used an access token at the MCP endpoint, written at most once a minute (`noteSeen`). */
+  /** When the client last used an access token, at the MCP endpoint or as the mobile app at the API, written at most once a minute (`noteSeen`). */
   lastSeenAt: time.optional(),
 });
 export type OAuthClient = z.infer<typeof clientSchema>;

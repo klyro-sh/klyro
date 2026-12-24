@@ -260,6 +260,21 @@ describe("registration", () => {
     expect(await w.stored()).toHaveLength(taken.length);
   });
 
+  it("refuses the mobile app's address on this page, which the app never reaches", async () => {
+    const w = await world();
+    for (const redirect_uris of [["sh.klyro.app:/oauth/callback"], ["sh.klyro.app:/oauth/callback", CALLBACK]]) {
+      const answer = await w.register({ redirect_uris });
+      expect([answer.status, answer.body.error]).toEqual([400, "invalid_redirect_uri"]);
+    }
+    // Nor does one stored for this page get a request read, or a token of its own resource read the API.
+    const client = await w.identity.clients.register({ origin: w.origin, redirectUris: ["sh.klyro.app:/oauth/callback"] });
+    if ("retryAfter" in client) throw new Error("no place for a client");
+    expect((await w.page("request", { query: w.query(client.id, { redirect_uri: "sh.klyro.app:/oauth/callback" }) })).status).toBe(400);
+    await w.identity.clients.confirm(client, { credentialId: w.passkey.id, registered: async () => true, scopes: ["read"] });
+    const tokens = await w.identity.clients.startFamily(client.id, w.origin, { family: "fake-test-family", resource: `${w.origin}/api/v1`, scopes: ["read"] });
+    expect((await w.api("/api/v1/now", undefined, { Authorization: `Bearer ${tokens?.accessToken}` })).status).toBe(401);
+  });
+
   it("makes a public client with a cut name, and stores no secret, link or unknown field", async () => {
     const w = await world();
     const answer = await w.register({

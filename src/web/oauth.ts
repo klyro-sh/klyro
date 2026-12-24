@@ -7,19 +7,23 @@ import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, type O
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
-import { type Handlers, HttpError, type RouteContext, SECURITY_HEADERS } from "./api.js";
+import { API_PREFIX, type Handlers, HttpError, type RouteContext, SECURITY_HEADERS } from "./api.js";
 import type { oauthAnswerBody, oauthQueryBody, oauthRequestSchema } from "./schemas.js";
-import { type SignInConfig, type SignInPage, signedIn, signInNeeded } from "./signin.js";
+import { APP_REDIRECT_URI, type AppScope, clientKind, CODE_MS, type OAuthClientKind } from "./shared.js";
+import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded } from "./signin.js";
 
 /**
- * Klyro's OAuth 2.1 authorization server for MCP clients (SPEC "Identity"),
- * one per listener and bound to its page's origin, which is the issuer. A
+ * Klyro's OAuth 2.1 authorization server for MCP clients and, on the Tailscale
+ * page, the mobile app (SPEC "Identity"), one per listener and bound to its page's origin, which is the issuer. A
  * client calls the metadata, registration, token and revocation endpoints
  * itself. The owner's signed-in page calls the three API routes, and only
  * those make a code. All of it works only while `identity.signIn` is on.
  */
 const MAX_OAUTH_BODY = 16 * 1024;
-const CODE_MS = 60_000;
+
+/** The most a client of each kind gets. */
+const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read"], mcp: CLIENT_SCOPES };
+
 /** How long a used code is remembered, so that a second use ends the tokens it gave. */
 const USED_CODE_MS = 60 * 60_000;
 const MAX_URI = 500;
@@ -47,7 +51,7 @@ export const invalidRequest = (message: string, status = 400, headers: Readonly<
 export const notFound = () => invalidRequest("not found", 404);
 const invalidClient = () => new OAuthError(401, "invalid_client", "this client is not approved here; register it and ask the owner to approve it");
 const invalidGrant = () => new OAuthError(400, "invalid_grant", "the code or token does not count, or not for this request");
-const invalidTarget = () => new OAuthError(400, "invalid_target", "tokens are given only for this server's own resource");
+const invalidTarget = () => new OAuthError(400, "invalid_target", "tokens are given only for this client's own resource");
 
 export interface OAuthDeps {
   readonly identity: Pick<IdentityStore, "check" | "clients">;
@@ -63,6 +67,8 @@ interface IssuedCode {
   readonly client: string;
   readonly redirectUri: string;
   readonly challenge: string;
+  /** What its tokens are for: the resource of the client's kind. */
+  readonly resource: string;
   readonly scopes: readonly OAuthScope[];
   usedAt?: number;
   /** The name of the token family it gave. */
@@ -77,6 +83,7 @@ interface AuthorizationRequest {
   readonly client: OAuthClient;
   readonly redirectUri: string;
   readonly challenge: string;
+  readonly resource: string;
   readonly state?: string | undefined;
   readonly scopes: readonly OAuthScope[];
 }
@@ -109,6 +116,20 @@ export async function checkAccessToken(
   }
 }
 
+/** What the tokens of a client of this kind are for, on the page at `origin`. */
+function resourceOf(kind: OAuthClientKind, origin: string): string {
+  return `${origin}${kind === "app" ? API_PREFIX : "/mcp"}`;
+}
+
+/** Whether the mobile app may register on this page: it reaches Klyro only over Tailscale. */
+const takesApp = (page: SignInPage): boolean => page.kind === "remote-browser";
+
+/** The mobile app whose live access token for this page's API the request carries; undefined for any other token or none. Which routes it opens is the caller's to check. */
+export async function checkAppRequest(req: IncomingMessage, deps: Parameters<typeof checkAccessToken>[0], page: SignInPage): ReturnType<typeof checkAccessToken> {
+  const token = bearerToken(req);
+  return token === undefined || !takesApp(page) ? undefined : checkAccessToken(deps, token, resourceOf("app", page.origin));
+}
+
 /**
  * The checks every endpoint a client calls makes first, in this order. These
  * requests carry no `X-Klyro` and no session, so the Host, Origin and sign-in
@@ -125,7 +146,6 @@ export async function checkClientRequest(req: IncomingMessage, deps: Pick<OAuthD
 export class AuthorizationServer {
   private codes: IssuedCode[] = [];
   private readonly origin: string;
-  private readonly resource: string;
   private readonly endpoints: ReadonlyMap<string, Endpoint>;
 
   constructor(
@@ -134,7 +154,6 @@ export class AuthorizationServer {
     private readonly page: SignInPage,
   ) {
     this.origin = page.origin;
-    this.resource = `${page.origin}/mcp`;
     const form = "application/x-www-form-urlencoded";
     this.endpoints = new Map<string, Endpoint>([
       ["/.well-known/oauth-authorization-server", { method: "GET", answer: () => ({ status: 200, body: this.metadata() }) }],
@@ -228,13 +247,14 @@ export class AuthorizationServer {
 
   private approval(request: AuthorizationRequest): ClientApproval {
     const { id, name, redirectUris } = request.client;
-    return { clientId: id, name, redirectUris, resource: this.resource, query: request.query, scopes: heldScopes(request) };
+    return { clientId: id, name, redirectUris, resource: request.resource, query: request.query, scopes: heldScopes(request) };
   }
 
   private describe(request: AuthorizationRequest): z.infer<typeof oauthRequestSchema> {
     const { client, redirectUri, scopes } = request;
     const { host, hostname } = new URL(redirectUri);
     return {
+      kind: clientKind(client),
       client: {
         id: client.id,
         ...(client.name !== undefined ? { name: safeText(client.name) } : {}),
@@ -259,7 +279,8 @@ export class AuthorizationServer {
     if (client === undefined) throw refuse("no such client is registered on this page; a client waits at most 24 hours, so register it again");
     const redirectUri = parameters.get("redirect_uri");
     if (redirectUri === undefined) throw refuse("it names no redirect_uri");
-    const problem = redirectUriProblem(redirectUri, this.origin);
+    const kind = clientKind(client);
+    const problem = kind === "app" && redirectUri === APP_REDIRECT_URI && takesApp(this.page) ? undefined : redirectUriProblem(redirectUri, this.origin);
     if (problem !== undefined) throw refuse(`its redirect_uri ${problem}`);
     if (!client.redirectUris.some((registered) => sameRedirectUri(registered, redirectUri))) throw refuse("its redirect_uri is not one the client registered");
     if (parameters.get("response_type") !== "code") throw refuse("its response_type must be code");
@@ -267,12 +288,12 @@ export class AuthorizationServer {
     if (parameters.get("code_challenge_method") !== "S256" || !CHALLENGE.test(challenge)) throw refuse("it needs a code_challenge of 43 characters with the method S256");
     const state = parameters.get("state");
     if (state !== undefined && state.length > MAX_STATE) throw refuse(`its state is longer than ${MAX_STATE} characters`);
-    const resource = parameters.get("resource");
-    if (resource !== undefined && resource !== this.resource) throw refuse(`its resource must be ${this.resource}`);
+    const resource = resourceOf(kind, this.origin);
+    if ((parameters.get("resource") ?? resource) !== resource) throw refuse(`its resource must be ${resource}`);
     const asked = scopeList(parameters.get("scope"));
-    const scopes = CLIENT_SCOPES.filter((s) => asked === undefined || asked.includes(s));
-    if (scopes.length === 0) throw refuse(`it asks for none of the scopes a client can have: ${CLIENT_SCOPES.join(", ")}`);
-    return { query, client, redirectUri, challenge, state, scopes };
+    const scopes = KIND_SCOPES[kind].filter((s) => asked === undefined || asked.includes(s));
+    if (scopes.length === 0) throw refuse(`it asks for none of the scopes a client can have: ${KIND_SCOPES[kind].join(", ")}`);
+    return { query, client, redirectUri, challenge, resource, state, scopes };
   }
 
   /** The redirect URI as the client sent it, its own query kept, with the answer added. */
@@ -291,6 +312,7 @@ export class AuthorizationServer {
       client: request.client.id,
       redirectUri: request.redirectUri,
       challenge: request.challenge,
+      resource: request.resource,
       scopes: request.scopes,
       queue: Promise.resolve(),
     });
@@ -320,7 +342,7 @@ export class AuthorizationServer {
   }
 
   private async register(text: string): Promise<{ status: number; body: unknown }> {
-    const { name, redirectUris } = clientMetadata(text, this.origin);
+    const { name, redirectUris } = clientMetadata(text, this.page);
     const client = await this.deps.identity.clients.register({ origin: this.origin, name, redirectUris });
     if ("retryAfter" in client) {
       throw new OAuthError(429, "temporarily_unavailable", "too many clients wait for approval; try again later", { "Retry-After": String(client.retryAfter) });
@@ -373,10 +395,10 @@ export class AuthorizationServer {
     const redirectUri = parameters.get("redirect_uri");
     const proven = VERIFIER.test(verifier) && Buffer.from(hashToken(verifier), "hex").toString("base64url") === code.challenge;
     if (now >= code.expires || code.client !== clientId || !proven || (redirectUri !== undefined && redirectUri !== code.redirectUri)) throw invalidGrant();
-    if ((parameters.get("resource") ?? this.resource) !== this.resource) throw invalidTarget();
+    if ((parameters.get("resource") ?? code.resource) !== code.resource) throw invalidTarget();
     // Named before the save, so a second use ends the family even when this answer is lost.
     code.family = newToken();
-    const issued = await clients.startFamily(clientId, this.origin, { family: code.family, resource: this.resource, scopes: code.scopes });
+    const issued = await clients.startFamily(clientId, this.origin, { family: code.family, resource: code.resource, scopes: code.scopes });
     if (issued === undefined) throw invalidClient();
     return issued;
   }
@@ -501,7 +523,7 @@ function needed(parameters: ReadonlyMap<string, string>, name: string): string {
 }
 
 /** What Klyro keeps of a registration (RFC 7591): the name and the redirect URIs. Everything else is checked or ignored, never stored or fetched. */
-function clientMetadata(text: string, origin: string): { readonly name?: string | undefined; readonly redirectUris: string[] } {
+function clientMetadata(text: string, page: SignInPage): { readonly name?: string | undefined; readonly redirectUris: string[] } {
   const refuse = (message: string) => new OAuthError(400, "invalid_client_metadata", message);
   let json: unknown;
   try {
@@ -513,8 +535,10 @@ function clientMetadata(text: string, origin: string): { readonly name?: string 
   const sent = new Map(Object.entries(json).filter(([, value]) => value !== ""));
   const uris: unknown = sent.get("redirect_uris");
   if (!Array.isArray(uris) || uris.length === 0 || uris.length > MAX_URIS) throw refuse(`redirect_uris must list 1 to ${MAX_URIS} addresses`);
+  // The app's address counts only alone and as exactly this text; anywhere else it is a private scheme like any other.
+  const app = takesApp(page) && uris.length === 1 && uris[0] === APP_REDIRECT_URI;
   const redirectUris = uris.map((uri: unknown) => {
-    const problem = typeof uri === "string" ? redirectUriProblem(uri, origin) : "must be text";
+    const problem = app ? undefined : typeof uri === "string" ? redirectUriProblem(uri, page.origin) : "must be text";
     if (problem !== undefined) throw new OAuthError(400, "invalid_redirect_uri", `a redirect URI ${problem}`);
     return uri as string;
   });
