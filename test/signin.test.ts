@@ -2,6 +2,7 @@ import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { type IncomingMessage, request, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { ActivityLog } from "../src/activity-log.js";
 import { buildProgram } from "../src/cli.js";
 import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
@@ -23,15 +24,21 @@ import { sampleDecision } from "./decision-fixtures.js";
 const listener = vi.hoisted(() => ({ starting: (_port: Promise<number>): void => {} }));
 /** The built web app `klyro inbox serve` serves here; unset, the server's own default. */
 const pages = vi.hoisted((): { uiDir?: string } => ({}));
+/** The activity log each server `klyro inbox serve` starts here was given. */
+const activityOf = vi.hoisted((): { local?: unknown; remote?: unknown } => ({}));
 vi.mock("../src/web/server.js", async (original) => {
   const actual = await original<typeof import("../src/web/server.js")>();
-  return { ...actual, startInboxServer: (deps: Parameters<typeof actual.startInboxServer>[0]) => actual.startInboxServer({ ...pages, ...deps }) };
+  return { ...actual, startInboxServer: (deps: Parameters<typeof actual.startInboxServer>[0]) => {
+    activityOf.local = deps.activity;
+    return actual.startInboxServer({ ...pages, ...deps });
+  } };
 });
 vi.mock("../src/web/remote.js", async (original) => {
   const actual = await original<typeof import("../src/web/remote.js")>();
   return {
     ...actual,
     startRemoteServer: (deps: Parameters<typeof actual.startRemoteServer>[0]) => {
+      activityOf.remote = deps.activity;
       const server = actual.startRemoteServer({ ...pages, ...deps });
       listener.starting(server.then(({ port }) => port));
       return server;
@@ -600,7 +607,11 @@ describe("klyro inbox serve with identity.signIn on", () => {
       await serving(
         async ({ port, remote }) => {
           const local = { Host: `localhost:${port}`, Origin: `http://localhost:${port}` };
-          for (const [at, headers] of [[port, local], [await remote, device]] as const) {
+          const remotePort = await remote;
+          // One activity log for both.
+          expect(activityOf.local).toBeInstanceOf(ActivityLog);
+          expect(activityOf.remote).toBe(activityOf.local);
+          for (const [at, headers] of [[port, local], [remotePort, device]] as const) {
             // /admin/config is served to a device only with the full portal on.
             for (const path of ["/api/v1/now", "/api/v1/admin/config"]) {
               expect(await get(at, path, { ...headers, "X-Klyro": "1" }), `${headers.Host} ${path}`).toEqual({ status: 401, body: expect.stringContaining("sign in first") });

@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash, randomBytes } from "node:crypto";
 import { readFile, rm } from "node:fs/promises";
 import {
@@ -452,6 +453,15 @@ export interface SignerDeps {
   readonly remoteKeys?: RemoteKeyStore;
 }
 
+/** The request being answered, and whether a passkey signed what it asks for. */
+const signedRequest = new AsyncLocalStorage<{ signed: boolean }>();
+
+/** Runs `fn`, whose argument says whether a `Signer` has accepted a signature over a change within this very run; one running beside it does not count. */
+export function noticeSignature<T>(fn: (signed: () => boolean) => Promise<T>): Promise<T> {
+  const request = { signed: false };
+  return signedRequest.run(request, () => fn(() => request.signed));
+}
+
 /**
  * Issues and checks challenges for one page origin. Challenges live only in
  * this process, expire after two minutes, and are good for one use.
@@ -703,8 +713,7 @@ export class Signer {
         if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
       }
       const key = await this.keyFor(assertion);
-      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-      await this.saveCounter(key, verified.newCounter);
+      await this.accept(assertion, challenge, key);
       return { credentialId: key.id, nonce: issued.nonce, assertion: assertion as unknown as Record<string, unknown>, batch: list };
     });
   }
@@ -733,8 +742,7 @@ export class Signer {
       const issued = this.take(challenge, "action");
       if (issued.kind !== "action" || issued.action !== canonicalAction(action)) throw new SignatureError("the signature is for another change");
       const key = await this.keyFor(assertion);
-      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-      await this.saveCounter(key, verified.newCounter);
+      await this.accept(assertion, challenge, key);
       return { credentialId: key.id };
     });
   }
@@ -755,10 +763,17 @@ export class Signer {
       const issued = this.take(challenge, "client-approval");
       if (issued.kind !== "client-approval" || issued.content !== canonicalJson(approvalContent(this.deps.origin, approval))) throw new SignatureError("the signature is for another client or request");
       const key = await this.keyFor(assertion);
-      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-      await this.saveCounter(key, verified.newCounter);
+      await this.accept(assertion, challenge, key);
       return { credentialId: key.id };
     });
+  }
+
+  /** Checks an assertion that signs a change, saves its counter, and marks the request it came with as signed (`noticeSignature`). A sign-in signs no change, so it does not come here. */
+  private async accept(assertion: AuthenticationResponseJSON, challenge: string, key: SigningKey): Promise<void> {
+    const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
+    await this.saveCounter(key, verified.newCounter);
+    const request = signedRequest.getStore();
+    if (request !== undefined) request.signed = true;
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -794,8 +809,7 @@ export class Signer {
     if (issued.digest !== decision.digest) throw new SignatureError(`${decision.posted.id} changed while you were signing; read it again`);
     if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
     const key = await this.keyFor(assertion);
-    const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-    await this.saveCounter(key, verified.newCounter);
+    await this.accept(assertion, challenge, key);
     return { credentialId: key.id, nonce: issued.nonce, assertion: assertion as unknown as Record<string, unknown> };
   }
 
@@ -824,8 +838,7 @@ export class Signer {
       const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "prompt");
       if (issued.kind !== "prompt" || issued.role !== role || issued.text !== text) throw new SignatureError("the signature is for another change");
-      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-      await this.saveCounter(key, verified.newCounter);
+      await this.accept(assertion, challenge, key);
     });
     this.queue = next.catch(() => undefined);
     return next;
@@ -894,8 +907,7 @@ export class Signer {
       // The challenge is rebuilt from the issued nonce, so a signature over any other nonce is refused too.
       if (Buffer.from(challengeOf(Buffer.from(issued.nonce, "base64url"))).toString("base64url") !== challenge) throw new SignatureError("the signature is for another ruling");
       const key = await this.keyFor(assertion);
-      const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
-      await this.saveCounter(key, verified.newCounter);
+      await this.accept(assertion, challenge, key);
       return { credentialId: key.id, nonce: issued.nonce, assertion: assertion as unknown as Record<string, unknown> };
     });
   }

@@ -34,6 +34,8 @@ import { TailscaleError } from "../remote/tailscale.js";
 import { EnrollmentError, type EnrollmentStore } from "../decisions/remote-keys.js";
 import { RUNTIME_ID } from "../patterns.js";
 import { ServeConfigError } from "../remote/serve.js";
+import type { ActivityLog } from "../activity-log.js";
+import { type Recording, recorded } from "./activity.js";
 import type { AwayControl, PortalActions, TicketPriority } from "./actions.js";
 import type {
   awayBody,
@@ -124,6 +126,8 @@ export interface InboxServerDeps {
   readonly openSessions: OpenSessions;
   /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
   readonly mcp?: McpHttp;
+  /** Who made each change on the page, one for both listeners; absent, no line is written. */
+  readonly activity?: Pick<ActivityLog, "append">;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -226,7 +230,7 @@ export function close(server: Server): Promise<void> {
  * other: owner rulings then verify against whatever keys recall can read.
  */
 async function syncOwnerKeys(deps: Pick<InboxServerDeps, "passkeys" | "inbox" | "log">): Promise<void> {
-  const log = deps.log ?? ((line: string) => process.stderr.write(`${line}\n`));
+  const log = deps.log ?? toStandardError;
   const sync = async (what: string, run: () => Promise<string | undefined>) => {
     try {
       const line = await run();
@@ -297,20 +301,30 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   if (origin !== undefined && origin !== `http://${localhost}`) return send(res, 403, { error: "requests from other pages are refused" });
   if ((await signInNeeded(deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, deps, deps.page))) return send(res, 401, { error: "sign in first" });
   try {
-    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() });
+    return await dispatch(req, res, url, { ...localHandlers(deps, localMode(deps)), ...deps.authServer.handlers() }, "local", recordingOf(deps, deps.page));
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
   }
 }
 
+/** What `dispatch` records a listener's changes with. */
+export function recordingOf(deps: Pick<InboxServerDeps, "identity" | "signInConfig" | "log"> & { readonly activity?: InboxServerDeps["activity"] | undefined }, page: SignInPage): Recording {
+  return { log: deps.activity, page, identity: deps.identity, signInConfig: deps.signInConfig, report: deps.log ?? toStandardError };
+}
+
+function toStandardError(line: string): void {
+  process.stderr.write(`${line}\n`);
+}
+
 /**
  * Runs one API request through the route table: the route's method, its
  * Origin and JSON rules for a POST, its body schema, then its handler.
  * Both servers use it, with their own handlers. A remote side refuses the
- * routes it does not serve (servesRoute) before anything else.
+ * routes it does not serve (servesRoute) before anything else. It is the one
+ * place that writes the activity log (`recorded` in activity.ts).
  */
-export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide = "local"): Promise<void> {
+export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide, recording: Recording): Promise<void> {
   const method = req.method ?? "GET";
   const path = apiPath(url.pathname);
   const match = path === undefined ? ({ status: 404 } as const) : matchRoute(method, path);
@@ -320,7 +334,6 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
     return send(res, match.route === undefined && match.status === 405 ? 405 : 404, { error: match.route === undefined && match.status === 405 ? "method not allowed" : "not found" });
   }
   const route = match.route;
-  const fail = (status: number, message: string) => send(res, status, { error: side !== "local" ? withoutPaths(message) : message });
   try {
     let body: unknown;
     if (route.method === "POST") {
@@ -328,23 +341,28 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "send JSON" });
       body = parse(route.body as z.ZodType, await readJson(req));
     }
-    const result = await handler({ req, res, params: match.params, query: url.searchParams, body });
+    const context = { req, res, params: match.params, query: url.searchParams, body };
+    // An error answered with a status below 500 is a refusal: nothing was changed.
+    const result = await recorded(recording, route.id, context, () => handler(context), (error) => (errorAnswer(error)?.status ?? 500) < 500);
     if (result === STREAMED) return;
     return send(res, route.status ?? 200, result);
   } catch (error) {
-    if (error instanceof HttpError) return fail(error.status, error.message);
-    if (error instanceof SignatureError) return fail(403, error.message);
-    if (
-      error instanceof DecisionError ||
-      error instanceof UpdateRefused ||
-      error instanceof Refusal
-    ) {
-      return fail(409, error.message);
-    }
-    if (error instanceof InvalidRequest) return fail(400, error.message);
-    if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof RoleError) return fail(400, error.message.replace(/^[^:]*config: /, ""));
-    throw error;
+    const answer = errorAnswer(error);
+    if (answer === undefined) throw error;
+    return send(res, answer.status, { error: side !== "local" ? withoutPaths(answer.message) : answer.message });
   }
+}
+
+/** How `dispatch` answers an error it knows; any other is the listener's to answer. */
+function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
+  if (error instanceof HttpError) return { status: error.status, message: error.message };
+  if (error instanceof SignatureError) return { status: 403, message: error.message };
+  if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
+  if (error instanceof InvalidRequest) return { status: 400, message: error.message };
+  if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof RoleError) {
+    return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
+  }
+  return undefined;
 }
 
 /** A WebAuthn assertion as the request bodies' schemas give it. */

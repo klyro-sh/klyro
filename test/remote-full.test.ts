@@ -29,6 +29,7 @@ import { type AdminDeps, AdminService, configFields, type MemoryQuery } from "..
 import { API_ROUTES } from "../src/web/api.js";
 import { LiveFeed } from "../src/web/feed.js";
 import { checkAccessToken } from "../src/web/oauth.js";
+import { ActivityLog } from "../src/activity-log.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { type RunningInboxServer, SECURITY_HEADERS, type SignInConfig, startInboxServer } from "../src/web/server.js";
 import { actionCommand } from "../src/web/shared-actions.js";
@@ -65,7 +66,7 @@ afterEach(async () => {
  * serve` runs them; with `full`, the listener gets the localhost server's
  * handlers of the local-only routes, as with `remote.full` on.
  */
-async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean } = {}) {
+async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; signInConfig?: SignInConfig; httpsPort?: number; terminal?: boolean; activity?: false } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   await mkdir(uiDir, { recursive: true });
@@ -114,6 +115,12 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
       if (session === "pathy") throw new Refusal("cannot read /Users/someone/.local/state/klyro/sessions.json");
       return answer("sendSession", [session, text], actionCommand({ kind: "session-send", session, text }));
     },
+    stopSession: (session: string) => answer("stopSession", [session], actionCommand({ kind: "session-stop", session, keepWorktree: false, force: false })),
+    peekSession: (session: string) => answer("peekSession", [session], "klyro session peek"),
+    addTrack: (issue: string) => answer("addTrack", [issue], actionCommand({ kind: "track-add", issue })),
+    // Not in `seen`: an empty body runs them.
+    runRunner: async () => ({ command: "klyro runner", text: "ran" }),
+    runClerk: async () => ({ command: "klyro clerk", text: "ran" }),
     setTicketStatus: (issue: string, status: string) => answer("setTicketStatus", [issue, status], actionCommand({ kind: "ticket-status", issue, status })),
   } as unknown as PortalActions;
   const adminCalls: string[] = [];
@@ -193,7 +200,10 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const feed = new LiveFeed({ store: inbox.store, registry, events, clock });
   const open = watched({ identity, signInConfig: signIn, clock });
   const { openSessions } = open;
-  const startLocal = () => startInboxServer({ openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
+  // One for both listeners, as in `klyro inbox serve`.
+  const activity = new ActivityLog({ stateDir: dir, clock });
+  const recording = options.activity === false ? {} : { activity };
+  const startLocal = () => startInboxServer({ ...recording, openSessions, log: (line) => void localLog.push(line), inbox, passkeys, clock, port: 0, views, settings, roles, actions, admin, uiDir, identity, identityCodes: codes, signInConfig: signIn });
   const local = await startLocal();
   servers.push(local);
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
@@ -205,6 +215,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   if (options.terminal === true) await sessions.put({ name: "klyro-worker-x", role: "worker", ref: "o/r#2", cwd: dir, startedAt: "2026-12-10T10:00:00.000Z" });
   const terminal = new SessionTerminals({ registry: sessions, run: async () => ({ code: 0, stdout: "$\n", stderr: "" }), env: {}, clock, signInOn: async () => true, authorize: async () => false, openSessions });
   const listenRemote = () => startRemoteServer({
+    ...recording,
     ...(options.terminal === true ? { terminal } : {}),
     mcp,
     inbox,
@@ -298,7 +309,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const logged = async () => (await settings.recent()).reverse().map(({ by, command }) => ({ by, command }));
   const config = async () => JSON.parse(await readFile(configFile, "utf8")) as Record<string, any>;
   const log = async () => (await settings.recent())[0];
-  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes, open };
+  return { dir, local, server, admin, call, inbox, seen, started, adminCalls, localLog, startLocal, registerLocal, registerPhone, challenge, state, logged, restart, remoteLog, uninstall, clock, remoteKeys, passkeys, config, log, configFile, enrollment, identity, codes, open, activity };
 }
 
 /** A request each route accepts far enough to show whether the listener served it. */
@@ -2322,5 +2333,262 @@ describe("the signed-in devices over Tailscale", () => {
     await r.open.turn();
     expect((await stream).status).toBe(200);
     expect(r.open.timers()).toEqual([]);
+  });
+});
+
+describe("the activity log", () => {
+  /** Both pages signed in, with a passkey on the Mac and a phone's: `mac` and `phone` post on their page with their token. */
+  async function activityRig(options: { macPasskey?: boolean } = {}) {
+    const r = await signInRig({ full: true });
+    const phoneKey = await r.registerPhone();
+    const phoneAuth = r.bearer(await r.tokenOf(phoneKey));
+    const port = r.local.port;
+    // The localhost page's session starts with its passkey; without `macPasskey` that passkey is then removed, and the session kept.
+    const macKey = await r.registerLocal();
+    const options_ = await r.call("/api/v1/signin/options", { port, body: {} });
+    const signedIn = await r.call("/api/v1/signin", { port, body: { assertion: macKey.sign(options_.json()), code: await r.identityCode() } });
+    expect(signedIn.status, signedIn.body).toBe(200);
+    const macAuth = r.bearer(signedIn.json().token);
+    if (options.macPasskey === false) await r.passkeys.remove();
+    const devices = await r.identity.devices();
+    const macDevice = devices.find((d) => d.kind === "local-browser")?.id;
+    const phoneDevice = devices.find((d) => d.kind === "remote-browser")?.id;
+    expect([typeof macDevice, typeof phoneDevice]).toEqual(["string", "string"]);
+    const mac = (path: string, body: unknown) => r.call(`/api/v1${path}`, { port, body, headers: macAuth });
+    const phone = (path: string, body: unknown) => r.call(`/api/v1${path}`, { body, headers: phoneAuth });
+    /** The phone's assertion over `action`. */
+    const phoneSigns = async (action: unknown) => {
+      const issued = await phone("/sign/challenge", { action });
+      expect(issued.status, issued.body).toBe(200);
+      return phoneKey.sign(issued.json());
+    };
+    /** The Mac's assertion over an admin action or a config change. */
+    const macSigns = async (action: unknown) => {
+      const issued = await mac("/admin/sign", { action });
+      expect(issued.status, issued.body).toBe(200);
+      return macKey.sign(issued.json());
+    };
+    /** The lines since the last call, oldest first, without their time. */
+    let read = 0;
+    const lines = async () => {
+      const all = (await r.activity.read(1_000)).reverse().map(({ at: _at, ...rest }) => rest);
+      return all.splice(read, (read = all.length));
+    };
+    const macLine = (action: string, subject: string | undefined, signed: boolean, ok = true) => ({ actor: { client: "local-browser", device: macDevice }, signed, action, ...(subject !== undefined ? { subject } : {}), ok });
+    const phoneLine = (action: string, subject: string | undefined, signed: boolean, ok = true) => ({ actor: { client: "remote-browser", device: phoneDevice }, signed, action, ...(subject !== undefined ? { subject } : {}), ok });
+    return { ...r, macKey, phoneKey, mac, phone, phoneSigns, macSigns, lines, macLine, phoneLine, macDevice, phoneDevice };
+  }
+  type Rig = Awaited<ReturnType<typeof activityRig>>;
+  const ASK_FIRST = { askFirst: "production", kind: "approval" };
+  const digestOf = async (r: Rig, id: string) => (await r.inbox.store.get(id)).digest;
+
+  it("names the browser and the device of each action on the localhost page", async () => {
+    const r = await activityRig({ macPasskey: false });
+    await r.inbox.post(sampleDecision({ id: "cache" }));
+    const steps: Array<[string, unknown, string, string]> = [
+      ["/sessions/stop", { session: "klyro-worker-x" }, "postSessionStop", "klyro-worker-x"],
+      ["/tickets/status", { issue: "https://github.com/o/r/issues/2?x=1", status: "held" }, "postTicketStatus", "o/r#2"],
+      ["/tracks/add", { issue: "o/r#9" }, "postTrackAdd", "o/r#9"],
+      ["/admin/config", { key: "inbox.blindPickModel", value: "opus" }, "postConfig", "inbox.blindPickModel"],
+      ["/decisions/cache/answer", { chosen: "disk", note: "", digest: await digestOf(r, "cache") }, "postDecisionAnswer", "cache"],
+    ];
+    for (const [path, body, action, subject] of steps) {
+      const done = await r.mac(path, body);
+      expect(done.status, done.body).toBe(200);
+      expect(await r.lines(), path).toEqual([r.macLine(action, subject, false)]);
+    }
+  });
+
+  it("names each decision of a batch, signed, on the localhost page", async () => {
+    const r = await activityRig();
+    const entries = [];
+    for (const id of ["trust-w-1", "trust-w-2"]) {
+      await r.inbox.post(sampleTrustDecision({ id }), { clerk: true });
+      entries.push({ id, digest: await digestOf(r, id) });
+    }
+    const issued = await r.mac("/decision-batch/challenge", { entries, chosen: "trust" });
+    expect(issued.status, issued.body).toBe(200);
+    const done = await r.mac("/decision-batch/answer", { entries, chosen: "trust", assertion: r.macKey.sign(issued.json()) });
+    expect(done.status, done.body).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postDecisionBatchAnswer", "trust-w-1 trust-w-2", true)]);
+  });
+
+  it("names the phone over Tailscale, and takes no device from a body", async () => {
+    const r = await activityRig();
+    expect((await r.phone("/sessions/stop", { session: "klyro-worker-x" })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.phoneLine("postSessionStop", "klyro-worker-x", false)]);
+    expect((await r.phone("/sessions/stop", { session: "klyro-worker-x", device: r.macDevice })).status).toBe(400);
+    expect(await r.lines()).toEqual([]);
+    // The one body that may name a device: it is the subject, and the caller stays the caller.
+    const action = { id: "device-revoke", device: r.macDevice };
+    expect((await r.phone("/admin/devices", { action, assertion: await r.phoneSigns({ kind: "admin", action }) })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.phoneLine("postDevices", `device-revoke ${r.macDevice}`, true)]);
+  });
+
+  it("names no device while sign-in is off, whatever token the request carries", async () => {
+    const r = await activityRig();
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
+    r.clock.advance(5_000);
+    expect((await r.mac("/sessions/stop", { session: "w" })).status).toBe(200);
+    expect((await r.phone("/sessions/stop", { session: "w" })).status).toBe(200);
+    expect((await r.lines()).map((l) => l.actor)).toEqual([
+      { client: "local-browser", device: null },
+      { client: "remote-browser", device: null },
+    ]);
+  });
+
+  it.each(["device-revoke", "sign-out-everywhere"])("still names the caller's device for its own %s", async (id) => {
+    const r = await activityRig();
+    const action = id === "device-revoke" ? { id, device: r.macDevice } : { id };
+    const done = await r.mac("/admin/devices", { action, assertion: await r.macSigns({ kind: "admin", action }) });
+    expect(done.status, done.body).toBe(200);
+    expect((await r.mac("/sessions/stop", { session: "w" })).status).toBe(401);
+    expect(await r.lines()).toEqual([r.macLine("postDevices", id === "device-revoke" ? `${id} ${r.macDevice}` : id, true)]);
+  });
+
+  it("says signed for each kind of change a passkey signed", async () => {
+    const r = await activityRig();
+    const signed = async (path: string, body: object, assertion: unknown, action: string, subject: string) => {
+      const done = await r.phone(path, { ...body, assertion });
+      expect(done.status, done.body).toBe(200);
+      expect(await r.lines(), action).toEqual([r.phoneLine(action, subject, true)]);
+    };
+    const change = { kind: "switch", track: "o/r#1", name: "readyFloor", value: "3" };
+    await signed("/settings", change, await r.phoneSigns({ kind: "settings", change }), "postSettings", "o/r#1 readyFloor");
+    await signed("/roles/prompt", { role: "worker", text: "Be brief." }, await r.phoneSigns({ kind: "prompt", role: "worker", text: "Be brief." }), "postPrompt", "worker");
+
+    await r.inbox.post(sampleDecision({ id: "prod", ...ASK_FIRST }));
+    const answer = { chosen: "disk", note: "" };
+    const asked = await r.phone("/decisions/prod/challenge", answer);
+    await signed("/decisions/prod/answer", { ...answer, digest: await digestOf(r, "prod") }, r.phoneKey.sign(asked.json()), "postDecisionAnswer", "prod");
+
+    await r.inbox.post(sampleTrustDecision({ id: "trust-w-1" }), { clerk: true });
+    const batch = { entries: [{ id: "trust-w-1", digest: await digestOf(r, "trust-w-1") }], chosen: "trust" };
+    const together = await r.phone("/decision-batch/challenge", batch);
+    await signed("/decision-batch/answer", batch, r.phoneKey.sign(together.json()), "postDecisionBatchAnswer", "trust-w-1");
+
+    const ruling = (await r.phone("/memory/ruling/challenge", { repo: "o/r", text: "Run ./zuke" })).json();
+    await signed("/memory/ruling", ruling.ruling, r.phoneKey.sign(ruling.options), "postMemoryRuling", `o/r ${ruling.ruling.id}`);
+    const retire = (await r.phone("/memory/forget/challenge", { repo: "o/r", id: ruling.ruling.id, reason: "stale" })).json();
+    await signed("/memory/forget", retire.retire, r.phoneKey.sign(retire.options), "postMemoryForget", `o/r ${ruling.ruling.id}`);
+
+    // The localhost page's own prompt check is another one.
+    const prompt = { role: "worker", text: "Be kind." };
+    const local = await r.mac("/roles/prompt/challenge", prompt);
+    expect((await r.mac("/roles/prompt", { ...prompt, assertion: r.macKey.sign(local.json()) })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postPrompt", "worker", true)]);
+  });
+
+  it("says signed for an OAuth client's approval, names the client alone, and leaves no line for a denial", async () => {
+    const w = await oauthRig();
+    const id = await w.client();
+    const q = `${w.query(id)}&state=secret-state`;
+    expect((await w.page("answer", { query: q, approve: false })).status).toBe(200);
+    expect(await w.activity.read(10)).toEqual([]);
+    expect((await w.approve(w.first, q)).status).toBe(200);
+    expect(await w.activity.read(10)).toMatchObject([{ actor: { client: "remote-browser" }, signed: true, action: "postOAuthAnswer", subject: id, ok: true }]);
+    expect(await readFile(w.activity.file, "utf8")).not.toContain("secret-state");
+  });
+
+  it("says unsigned where nobody checked the assertion, and keeps two requests at once apart", async () => {
+    const r = await activityRig();
+    for (const id of ["plain", "plain-2"]) await r.inbox.post(sampleDecision({ id }));
+    await r.inbox.post(sampleDecision({ id: "prod", ...ASK_FIRST }));
+    const answer = { chosen: "disk", note: "" };
+    const assertionFor = async (id: string) => r.phoneKey.sign((await r.phone(`/decisions/${id}/challenge`, answer)).json());
+    // This answer needs no signature, so the one sent is not looked at.
+    expect((await r.phone("/decisions/plain/answer", { ...answer, digest: await digestOf(r, "plain"), assertion: await assertionFor("plain") })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.phoneLine("postDecisionAnswer", "plain", false)]);
+
+    const assertion = await assertionFor("prod");
+    const digests = [await digestOf(r, "prod"), await digestOf(r, "plain-2")];
+    const both = await Promise.all([
+      r.phone("/decisions/prod/answer", { ...answer, digest: digests[0], assertion }),
+      r.phone("/decisions/plain-2/answer", { ...answer, digest: digests[1] }),
+      r.phone("/sessions/stop", { session: "w" }),
+    ]);
+    expect(both.map((b) => b.status)).toEqual([200, 200, 200]);
+    const lines = await r.lines();
+    expect(lines.length).toBe(3);
+    expect(lines).toEqual(expect.arrayContaining([r.phoneLine("postDecisionAnswer", "prod", true), r.phoneLine("postDecisionAnswer", "plain-2", false), r.phoneLine("postSessionStop", "w", false)]));
+  });
+
+  it("says unsigned for a settings change on the localhost page with no passkey, sent with an assertion or not", async () => {
+    const r = await activityRig({ macPasskey: false });
+    const change = { kind: "switch", track: "o/r#1", name: "readyFloor", value: "3" };
+    expect((await r.mac("/settings", change)).status).toBe(200);
+    expect((await r.mac("/settings", { ...change, assertion: { id: "x" } })).status).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postSettings", "o/r#1 readyFloor", false), r.macLine("postSettings", "o/r#1 readyFloor", false)]);
+  });
+
+  it("writes no line for a refusal, or for a request that changes nothing", async () => {
+    const r = await activityRig();
+    const refused: Array<[string, unknown, number]> = [
+      ["/admin/config", { key: "gates.autoMerge", value: "true" }, 403],
+      ["/admin/config", { key: "gates.autoMerge", value: "true", assertion: await r.macSigns({ kind: "config", key: "gates.autoMerge", value: "false" }) }, 403],
+      ["/sessions/stop", {}, 400],
+      ["/admin/config", { key: "sessions", value: "{}" }, 400],
+      ["/sessions/send", { session: "pathy", text: "hi" }, 409],
+      ["/decisions/nope/withdraw", { reason: "x" }, 409],
+    ];
+    for (const [path, body, status] of refused) expect((await r.mac(path, body)).status, path).toBe(status);
+    for (const [path, body] of [["/sessions/peek", { session: "w" }], ["/jobs/runner", { peek: true }], ["/jobs/clerk", { dryRun: true }]] as const) {
+      expect((await r.mac(path, body)).status, path).toBe(200);
+    }
+    expect(await r.lines()).toEqual([]);
+    expect((await r.mac("/jobs/runner", {})).status).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postRunner", undefined, false)]);
+  });
+
+  it("writes ok false for a health action that failed, and for a change saved before its answer failed", async () => {
+    const r = await activityRig({ macPasskey: false });
+    r.uninstall.ok = false;
+    const failed = await r.mac("/health/run", { action: "uninstall" });
+    expect([failed.status, failed.json().ok]).toEqual([200, false]);
+    expect(await r.lines()).toEqual([r.macLine("postHealthAction", "uninstall", false, false)]);
+
+    const config = r.admin.config.bind(r.admin);
+    vi.spyOn(r.admin, "config").mockImplementationOnce(config).mockRejectedValueOnce(new Error("the view failed"));
+    const saved = await r.mac("/admin/config", { key: "inbox.blindPickModel", value: "opus" });
+    expect([saved.status, saved.json()]).toEqual([500, { error: "the view failed" }]);
+    expect((await r.config()).inbox.blindPickModel).toBe("opus");
+    expect(await r.lines()).toEqual([r.macLine("postConfig", "inbox.blindPickModel", false, false)]);
+  });
+
+  it.each(["a file that cannot be written", "a lock another process holds"])("changes no answer with %s, and says so once in Klyro's log", async (why) => {
+    const r = await activityRig();
+    const normal = await r.mac("/sessions/send", { session: "w", text: "private words" });
+    const written = (await r.activity.read(10)).length;
+    if (why.startsWith("a lock")) await writeFile(`${r.activity.file}.lock`, "1\n");
+    else {
+      await rm(r.activity.file);
+      await mkdir(r.activity.file);
+    }
+    const [mac, phone] = [await r.mac("/sessions/send", { session: "w", text: "private words" }), await r.phone("/sessions/send", { session: "w", text: "private words" })];
+    for (const answer of [mac, phone]) expect([answer.status, answer.body]).toEqual([200, normal.body]);
+    expect(r.seen.length).toBe(3);
+    for (const log of [r.localLog, r.remoteLog]) {
+      const about = log.filter((line) => line.startsWith("The activity log has no line for one change made in the web app: "));
+      expect(about.length).toBe(1);
+      expect(log.join("\n")).not.toContain("private words");
+    }
+    if (why.startsWith("a lock")) expect((await r.activity.read(10)).length).toBe(written);
+  });
+
+  it("leaves settings.log and a decision's file as they were", async () => {
+    const run = async (activity: { activity?: false }) => {
+      const r = await serve({ full: true, ...activity });
+      const port = r.local.port;
+      await r.inbox.post(sampleDecision({ id: "cache" }));
+      const { digest } = await r.inbox.store.get("cache");
+      expect((await r.call("/api/v1/decisions/cache/answer", { port, body: { chosen: "disk", note: "yes", digest } })).status).toBe(200);
+      expect((await r.call("/api/v1/admin/config", { port, body: { key: "inbox.blindPickModel", value: "opus" } })).status).toBe(200);
+      expect((await r.activity.read(10)).length).toBe(activity.activity === false ? 0 : 2);
+      return [JSON.parse(await readFile(join(r.dir, "settings.log"), "utf8")), JSON.parse(await readFile(join(r.dir, "decisions", "cache.json"), "utf8"))];
+    };
+    const [settings, decision] = await run({});
+    expect([settings, decision]).toEqual(await run({ activity: false }));
+    expect(settings).toEqual({ at: expect.any(String), by: "page", command: "klyro config set inbox.blindPickModel opus" });
+    expect(decision.answer).toEqual({ at: expect.any(String), by: "page", chosen: "disk", note: "yes" });
   });
 });

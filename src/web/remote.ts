@@ -18,7 +18,7 @@ import { type answerBody, type batchAnswerBody, type batchChallengeBody, type ch
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
@@ -103,6 +103,8 @@ export interface RemoteServerDeps {
   /** Tests stand in for the tailnet range check. */
   readonly isTailnet?: (ip: string) => boolean;
   readonly uiDir?: string;
+  /** Who made each change on the page, the localhost page's too; absent, no line is written. */
+  readonly activity?: InboxServerDeps["activity"];
   /** Where failures are written on Klyro's machine. */
   readonly log?: (line: string) => void;
 }
@@ -329,7 +331,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
     void h.deps.identity.clients.noteSeen(app.id, app.lastSeenAt);
   }
   try {
-    return await dispatch(req, res, url, h.handlers, h.side);
+    return await dispatch(req, res, url, h.handlers, h.side, recordingOf(h.deps, h.page));
   } catch (error) {
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;

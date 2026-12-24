@@ -1,0 +1,137 @@
+import { describe, expect, it } from "vitest";
+import type { ActivityLog } from "../src/activity-log.js";
+import { RECORDED_ROUTES, recorded, type Recording, UNRECORDED_ROUTES } from "../src/web/activity.js";
+import { API_ROUTES, type RouteContext } from "../src/web/api.js";
+import { ActivityLog as RealLog } from "../src/activity-log.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+/** Stands in every free text field and value: none of it may reach a line. */
+const M = "MARKER-do-not-log";
+const ASSERTION = { id: M, response: { signature: M } };
+const URL_OF = (n: number) => `https://github.com/o/r/issues/${n}?token=${M}#${M}`;
+const DEVICE = "0b9f7c1e-1111-4222-8333-444455556666";
+
+interface Sample {
+  readonly body: unknown;
+  readonly params?: Record<string, string>;
+  /** Undefined: the line names no subject. */
+  readonly subject: string | undefined;
+}
+
+/** One request per recorded route, more where a route takes several kinds. */
+const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
+  postDecisionAnswer: [{ params: { id: "cache-1" }, body: { chosen: M, note: M, digest: M, assertion: ASSERTION }, subject: "cache-1" }],
+  postDecisionWithdraw: [{ params: { id: "cache-1" }, body: { reason: M }, subject: "cache-1" }],
+  postDecisionBatchAnswer: [{ body: { entries: [{ id: "trust-a", digest: M }, { id: "trust-b", digest: M }], chosen: M, assertion: ASSERTION }, subject: "trust-a trust-b" }],
+  postSettings: [
+    { body: { kind: "config", key: "timeZone", value: M, assertion: ASSERTION }, subject: "timeZone" },
+    { body: { kind: "switch", track: URL_OF(1), name: "autoMerge", value: M, assertion: ASSERTION }, subject: "o/r#1 autoMerge" },
+  ],
+  postConfig: [{ body: { key: "gates.autoMerge", value: M, assertion: ASSERTION }, subject: "gates.autoMerge" }],
+  postRoleSet: [{ body: { kind: "set", role: "worker", key: "model", value: M }, subject: "worker model" }],
+  postPrompt: [{ body: { role: "worker", text: M, assertion: ASSERTION }, subject: "worker" }],
+  postTrackAdd: [{ body: { issue: URL_OF(9) }, subject: "o/r#9" }],
+  postTrackRemove: [{ body: { issue: URL_OF(9) }, subject: "o/r#9" }],
+  postTrackName: [{ body: { issue: URL_OF(9), name: M }, subject: "o/r#9" }],
+  postTicketStatus: [{ body: { issue: URL_OF(2), status: M }, subject: "o/r#2" }],
+  postTicketClaim: [{ body: { issue: URL_OF(2) }, subject: "o/r#2" }],
+  postTicketApproveMerge: [{ body: { issue: URL_OF(2) }, subject: "o/r#2" }],
+  postTicketPriority: [{ body: { issue: URL_OF(2), on: true, assertion: ASSERTION }, subject: "o/r#2" }],
+  postSessionStart: [{ body: { role: "worker", issue: URL_OF(2), track: URL_OF(1) }, subject: "worker o/r#2" }],
+  postSessionStop: [{ body: { session: "klyro-worker-x", keepWorktree: false, force: true }, subject: "klyro-worker-x" }],
+  postSessionSend: [{ body: { session: "klyro-worker-x", text: M }, subject: "klyro-worker-x" }],
+  postSessionChoose: [{ body: { session: "klyro-worker-x", option: 7 }, subject: "klyro-worker-x" }],
+  postFindingPromote: [{ body: { id: "N-abc123", track: URL_OF(1) }, subject: "N-abc123 o/r#1" }],
+  postFindingDismiss: [{ body: { id: "N-abc123", reason: M }, subject: "N-abc123" }],
+  postMemoryForget: [{ body: { repo: "o/r", id: "M-abc123", reason: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
+  postMemoryRuling: [{ body: { repo: "o/r", id: "M-abc123", text: M, at: M, assertion: ASSERTION }, subject: "o/r M-abc123" }],
+  postAdminAction: [
+    { body: { action: { id: "remote-setup", httpsPort: 8443 }, assertion: ASSERTION }, subject: "remote-setup" },
+    { body: { action: { id: "remote-off" }, assertion: ASSERTION }, subject: "remote-off" },
+    { body: { action: { id: "remote-key-remove", key: `abcdefgh${M}` }, assertion: ASSERTION }, subject: "remote-key-remove abcdefgh" },
+  ],
+  postDevices: [
+    { body: { action: { id: "device-revoke", device: DEVICE }, assertion: ASSERTION }, subject: `device-revoke ${DEVICE}` },
+    { body: { action: { id: "sign-out-everywhere" }, assertion: ASSERTION }, subject: "sign-out-everywhere" },
+  ],
+  postHealthAction: [{ body: { action: "uninstall", assertion: ASSERTION }, subject: "uninstall" }],
+  postOAuthAnswer: [{ body: { query: `response_type=code&client_id=client-1&state=${M}&scope=${M}&redirect_uri=${M}`, approve: true, assertion: ASSERTION }, subject: "client-1" }],
+  postRunner: [{ body: { peek: false }, subject: undefined }],
+  postClerk: [{ body: { dryRun: false }, subject: undefined }],
+  postAway: [{ body: { on: true, assertion: ASSERTION }, subject: undefined }],
+  postUpdatesRun: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postPasskeyReplace: [{ body: { assertion: ASSERTION }, subject: undefined }],
+  postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
+};
+
+/** Runs one request through `recorded` with a real log, sign-in off, and gives its lines. */
+async function linesOf(action: string, sample: { body: unknown; params?: Record<string, string> }, log?: Pick<ActivityLog, "append">) {
+  const real = new RealLog({ stateDir: await tempDir(), clock: new FakeClock() });
+  const reported: string[] = [];
+  const recording: Recording = {
+    log: log ?? real,
+    page: { kind: "local-browser" } as Recording["page"],
+    identity: { live: async () => [] },
+    signInConfig: { signInOn: async () => false },
+    report: (line) => void reported.push(line),
+  };
+  const context = { params: sample.params ?? {}, body: sample.body, req: { headers: {} }, query: new URLSearchParams() } as unknown as RouteContext;
+  const answer = await recorded(recording, action, context, async () => ({ done: true }), () => true);
+  expect(answer).toEqual({ done: true });
+  return { entries: await real.read(10), reported };
+}
+
+describe("the recorded actions", () => {
+  it("lists every POST route in exactly one of the two lists, and nothing else", () => {
+    const posts = API_ROUTES.filter((r) => r.method === "POST").map((r) => r.id);
+    const listed = [...Object.keys(RECORDED_ROUTES), ...UNRECORDED_ROUTES];
+    expect(new Set(listed).size).toBe(listed.length);
+    expect([...listed].sort()).toEqual([...posts].sort());
+  });
+
+  it("has a sample of each recorded route here", () => {
+    expect(Object.keys(SAMPLES).sort()).toEqual(Object.keys(RECORDED_ROUTES).sort());
+  });
+
+  it.each(Object.entries(SAMPLES))("names what %s was done to, and nothing the request says besides", async (action, samples) => {
+    for (const sample of samples) {
+      const { entries } = await linesOf(action, sample);
+      expect(entries).toEqual([
+        { at: "2026-12-10T12:00:00.000Z", actor: { client: "local-browser", device: null }, signed: false, action, ...(sample.subject !== undefined ? { subject: sample.subject } : {}), ok: true },
+      ]);
+      expect(JSON.stringify(entries)).not.toContain(M);
+    }
+  });
+
+  it("writes no line for an unrecorded route, or a request that changes nothing", async () => {
+    for (const action of UNRECORDED_ROUTES) expect((await linesOf(action, { body: {} })).entries, action).toEqual([]);
+    expect((await linesOf("postRunner", { body: { peek: true } })).entries).toEqual([]);
+    expect((await linesOf("postClerk", { body: { dryRun: true } })).entries).toEqual([]);
+    expect((await linesOf("postOAuthAnswer", { body: { query: "client_id=c", approve: false } })).entries).toEqual([]);
+  });
+
+  it("writes whole ids of a long batch, then how many are left out", async () => {
+    const ids = Array.from({ length: 20 }, (_, i) => `trust-klyro-worker-o-r-${String(i).padStart(2, "0")}-abcdef`);
+    const { entries } = await linesOf("postDecisionBatchAnswer", { body: { entries: ids.map((id) => ({ id, digest: M })), chosen: M } });
+    const subject = entries[0]?.subject ?? "";
+    expect(subject.length).toBeLessThanOrEqual(200);
+    const [, listed = "", more = ""] = /^(.*) \+(\d+) more$/.exec(subject) ?? [];
+    const kept = listed.split(" ");
+    expect(kept).toEqual(ids.slice(0, kept.length));
+    expect(kept.length + Number(more)).toBe(20);
+    // One more would not have fitted.
+    expect(`${ids.slice(0, kept.length + 1).join(" ")} +${19 - kept.length} more`.length).toBeGreaterThan(200);
+  });
+
+  it("writes the line without a subject when it cannot be found, and leaves the action done", async () => {
+    const { entries, reported } = await linesOf("postTicketStatus", { body: { issue: "not a ref" } });
+    expect(entries).toMatchObject([{ action: "postTicketStatus", ok: true }]);
+    expect(entries[0]).not.toHaveProperty("subject");
+    expect(reported).toEqual([]);
+  });
+
+  it("answers as usual when the line cannot be written, and says so without the request", async () => {
+    const { reported } = await linesOf("postSessionSend", { body: { session: "klyro-worker-x", text: M } }, { append: async () => Promise.reject(new Error("no space left on device")) });
+    expect(reported).toEqual(["The activity log has no line for one change made in the web app: no space left on device"]);
+  });
+});
