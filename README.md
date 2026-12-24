@@ -237,7 +237,7 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 
 | View | What it shows |
 | --- | --- |
-| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options. Each ticket opens beside the board with where it stands, its actions and its links. |
+| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options; on a phone, a track picker and the stages under each other. Each ticket opens beside the board with where it stands, its actions and its links. |
 | **Inbox** | Everything that needs you, beside the open one: questions, merges to approve, stuck sessions, sign-ins and failed setup checks. Answer or act there, and sign with your passkey when a decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |

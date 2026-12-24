@@ -1,4 +1,4 @@
-/* The Board: a row per track with its stages, and the open ticket. Classes start now-. */
+/* The Board: a row per track with its stages, a phone's stages over all tracks, and the open ticket. Classes start now-. */
 .now-tools { flex-wrap: wrap; }
 /* The rows follow the width the list has, which an open ticket makes smaller. */
 .now-tracks { container-type: inline-size; }
@@ -34,6 +34,16 @@
 .now-ticket-state { color: var(--muted); }
 .now-ticket-needs > .now-ticket-state { color: var(--text); font-weight: var(--weight-strong); }
 
+/* A phone: the track picker, the stages under each other, and the options as buttons. */
+.now-phone { overflow-wrap: anywhere; }
+.now-phone h2 { margin: var(--space-6) 0 var(--space-3); }
+.now-number { color: var(--muted); font-weight: normal; }
+.now-aside > p, .now-aside .now-unread > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.now-aside .k-button { width: 100%; margin-top: var(--space-4); }
+.now-aside > .k-error-state { margin: var(--space-4) 0 0; }
+.now-aside .now-issue-link, .now-aside .session-terminal-link { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.now-aside .session-terminal-link { display: flex; justify-content: center; margin-top: var(--space-4); }
+
 /* The line on a ticket that is not on the board takes no room while it says nothing. */
 .now-said { margin: var(--space-4) 0; }
 .now-said:empty { margin: 0; }
@@ -49,9 +59,6 @@
 .now-missing { display: flex; align-items: center; min-height: var(--control-height); margin: 0; border-top: 1px solid var(--line); }
 
 @media (max-width: 720px) {
-  /* Everything to tap is as high as a control. */
-  .now-track-tools > .session-terminal-link { display: inline-flex; align-items: center; min-height: var(--control-height); }
-  .now-track-tools .k-menu-root > .k-button, .now-track-tools .k-menu-item { min-height: var(--control-height); }
   /* The open ticket is a screen of its own. */
   .now-open > .view-head { display: none; }
   .now-actions > li, .now-actions .k-button { width: 100%; }

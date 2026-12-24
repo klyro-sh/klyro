@@ -1,5 +1,6 @@
 // Which tickets of a track stand in which stage of the Board, in what order, and what its counts say. Without React.
 import { type NeedItem, type NowView, type ShippedView, TICKET_STATUSES, type TicketCard, type TicketStatusName, type TrackBoard } from "../../../../src/web/shared";
+import { byTime } from "../../by-time";
 import { entryFor, type Place, sameRef } from "./ticket-state";
 
 /** A stage shows this many cards at first, and always all that need the owner. */
@@ -13,7 +14,8 @@ export interface StageCard {
   readonly entry: NeedItem | undefined;
 }
 
-export type StageId = "next" | "building" | "review" | "shipped";
+/** "needs" and "held" are a phone's only. */
+export type StageId = "needs" | "next" | "building" | "review" | "held" | "shipped";
 
 export interface Stage {
   readonly id: StageId;
@@ -50,9 +52,13 @@ function inOrder(cards: readonly StageCard[], look: (card: TicketCard) => number
   );
 }
 
+/** A track's cards of one column, each with what asks the owner about it. */
+const columnOf = (board: TrackBoard, status: TicketStatusName, needsYou: readonly NeedItem[]): readonly StageCard[] =>
+  board.columns[status].map((card) => ({ place: { card, status, board }, entry: entryFor(needsYou, card.ref) }));
+
 /** The four stages of a track, in the order they are shown. */
 export function stagesOf(board: TrackBoard, needsYou: readonly NeedItem[]): readonly Stage[] {
-  const column = (status: TicketStatusName): readonly StageCard[] => board.columns[status].map((card) => ({ place: { card, status, board }, entry: entryFor(needsYou, card.ref) }));
+  const column = (status: TicketStatusName) => columnOf(board, status, needsYou);
   const waiting = [...column("ready"), ...column("new")];
   const behind = (c: StageCard) => isBlocked(c) && !needsOwner(c);
   const blocked = waiting.filter(behind);
@@ -68,6 +74,30 @@ export function stagesOf(board: TrackBoard, needsYou: readonly NeedItem[]): read
     { id: "review", name: "In review", cards: inOrder([...column("review"), ...held.filter(needsOwner)], needsLook), count: undefined, counted: [] },
     { id: "shipped", name: "Shipped", cards: inOrder(done.filter(needsOwner)), count: done.length > 0 ? `${done.length} done` : undefined, counted: inOrder(done.filter((c) => !needsOwner(c))) },
   ];
+}
+
+/**
+ * A phone's stages, over all of `boards` together, without those that have no card and no count. What needs the owner
+ * stands in the first stage alone, whatever its column.
+ */
+export function phoneStagesOf(boards: readonly TrackBoard[], needsYou: readonly NeedItem[]): readonly Stage[] {
+  const all = (status: TicketStatusName) => boards.flatMap((board) => columnOf(board, status, needsYou));
+  const others = (status: TicketStatusName) => all(status).filter((c) => !needsOwner(c));
+  const asking = boards.flatMap((board) => TICKET_STATUSES.flatMap((status) => columnOf(board, status, needsYou))).filter(needsOwner);
+  // Every ready one stands before any new one, also behind the count.
+  const waiting = [...others("ready"), ...others("new")];
+  const blocked = waiting.filter(isBlocked);
+  const done = boards.flatMap((board) => [...columnOf(board, "done", needsYou)].reverse());
+  const uncounted = { count: undefined, counted: [] };
+  const stages: readonly Stage[] = [
+    { id: "needs", name: "Needs you", cards: asking.sort((a, b) => byTime(a.entry?.since, b.entry?.since)), ...uncounted },
+    { id: "building", name: "Building", cards: inOrder(others("working"), needsLook), ...uncounted },
+    { id: "review", name: "In review", cards: inOrder(others("review"), needsLook), ...uncounted },
+    { id: "next", name: "Up next", cards: inOrder(waiting.filter((c) => !isBlocked(c))), count: blocked.length > 0 ? `${blocked.length} blocked` : undefined, counted: inOrder(blocked) },
+    { id: "held", name: "On hold", cards: inOrder(others("held")), ...uncounted },
+    { id: "shipped", name: "Shipped", cards: [], count: done.length > 0 ? `${done.length} done` : undefined, counted: inOrder(done.filter((c) => !needsOwner(c))) },
+  ];
+  return stages.filter((stage) => stage.cards.length > 0 || stage.count !== undefined);
 }
 
 /** How many cards of a stage show after `presses` of "N more". */
@@ -100,9 +130,10 @@ export function trusted(view: NowView): NowView {
   };
 }
 
-/** When a track last merged something, from the Shipped page's answer; undefined when that does not say. */
-export function lastMerged(shipped: ShippedView | undefined, track: string): string | undefined {
-  if (shipped?.unread?.some((ref) => sameRef(ref, track))) return undefined;
+/** When any of these tracks last merged something, from the Shipped page's answer; undefined when that does not say, or could not read one of them. */
+export function lastMerged(shipped: ShippedView | undefined, ...tracks: readonly string[]): string | undefined {
+  const among = (ref: string) => tracks.some((track) => sameRef(ref, track));
+  if (shipped?.unread?.some(among)) return undefined;
   // The server sends the newest first.
-  return (shipped?.days ?? []).flatMap((day) => day.items).find((item) => item.closed !== true && sameRef(item.track, track))?.at;
+  return (shipped?.days ?? []).flatMap((day) => day.items).find((item) => item.closed !== true && among(item.track))?.at;
 }
