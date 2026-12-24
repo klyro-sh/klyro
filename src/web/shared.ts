@@ -46,6 +46,26 @@ export interface NeedItem {
   readonly parts?: NeedParts;
   /** What this item links to; the Now view always sets it. */
   readonly related?: readonly RelatedLink[];
+  /** `<type>:<subject>`, unique within one answer and the same in the next while the thing stands, except that items which would share one get `~2`, `~3` by their order, so those can shift when an earlier one goes; a decision's own id on an item of kind `decision`. The Now view always sets it. */
+  readonly id?: string;
+  /** The kind in words, such as "Merge". The Now view always sets it. */
+  readonly label?: string;
+  /** One plain sentence: the decision's question, or fixed words with the ticket's title or the track's name. The Now view always sets it. */
+  readonly title?: string;
+  /** The registered track it is about, as `owner/repo#n`. */
+  readonly track?: string;
+  /** The ticket it is about. */
+  readonly ticket?: string;
+  /** When it began (ISO time), only where Klyro knows it. */
+  readonly since?: string;
+  /** The decision that asks the owner the same thing, only while it waits for them; never on an item of kind `decision`. */
+  readonly decision?: string;
+}
+
+/** How many things wait for the owner: the Now view's items that name no `decision`. */
+export interface WaitingView {
+  readonly at: string;
+  readonly waiting: number;
 }
 
 /** One thing a ticket, session, decision, finding, Needs-you item, shipped item or changelog entry links to, such as a failed CI run, or why that link is missing. */
@@ -265,8 +285,8 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
-  /** The configured runtime ids, `claude-code` first; `sessionIds`, those a session role may run on; the default runtime; and the blind pick's own runtime (null: the default). */
-  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
+  /** The configured runtime ids, `claude-code` first; `sessionIds`, those a session role may run on; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
+  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
 export interface SettingsLogEntry {
@@ -288,6 +308,8 @@ export interface RoleView {
   readonly autoCompactPercent?: number | null;
   /** Sessions only. */
   readonly remoteControl?: RemoteControl;
+  /** Agents that can be bound to a runtime: the id each is bound to, or null when it runs in the session that calls it. Absent on every other role. */
+  readonly runtime?: string | null;
   /** Agents: the model its shipped file names. */
   readonly shippedModel?: string;
   /** Agents: the tools its file allows, shown and never editable. */
@@ -304,6 +326,17 @@ export interface RolesView {
   readonly maxAdditions: number;
   /** A prompt change needs the passkey once one is registered. */
   readonly passkey: boolean;
+}
+
+/**
+ * The model a helper agent runs with while the owner sets none: its file's, or
+ * null for the default of the runtime it is bound to, when that runtime does
+ * not list its file's model (src/helper.ts `runHelperAgent`).
+ */
+export function unsetModel(role: Pick<RoleView, "runtime" | "shippedModel" | "choices">): string | null {
+  const shipped = role.shippedModel ?? "default";
+  const bound = role.runtime !== undefined && role.runtime !== null;
+  return bound && !role.choices.models.includes(shipped) ? null : shipped;
 }
 
 /** What `klyro role set` changes; a helper agent has only a model. */

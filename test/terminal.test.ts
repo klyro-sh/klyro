@@ -972,6 +972,7 @@ describe("web terminal over Tailscale", () => {
       inbox: s.inbox,
       views: {
         now: async () => ({ at: "2026-12-10T12:00:00.000Z", needsYou: [], tracks: [], sessions: [], health: [] }),
+        waiting: async () => ({ at: "2026-12-10T12:00:00.000Z", waiting: 0 }),
         shipped: async () => ({ days: [], timeZone: "UTC", total: 0 }),
         trackNames: async () => ({ names: [{ ref: "o/r#1", name: "portal", set: false }] }),
         shippedDetails: async (pr) => ({ pr: pr ?? "", track: "o/r#1", mergedAt: "2026-12-10T11:00:00.000Z" }),

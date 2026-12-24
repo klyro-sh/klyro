@@ -17,6 +17,11 @@ describe("settings areas", () => {
     }
   });
 
+  it("puts the runtime of each read-only helper in Sessions & roles", () => {
+    expect(keys.filter((key) => key.startsWith("sessions.agentRuntimes."))).toEqual(["brief-reviewer", "code-reviewer", "premise-checker", "security-reviewer"].map((name) => `sessions.agentRuntimes.klyro-${name}`));
+    expect(areaOf("sessions.agentRuntimes.klyro-code-reviewer")).toBe("roles");
+  });
+
   it("holds exactly the thirteen signed keys of Safety", () => {
     const safety: readonly string[] = AREAS.find((area) => area.id === "safety")?.keys ?? [];
     expect(safety).toEqual([
@@ -94,6 +99,7 @@ describe("settingHref", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");
+    expect(settingHref("sessions.agentRuntimes.klyro-code-reviewer")).toBe("/settings?setting=sessions.agentRuntimes.klyro-code-reviewer");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
     expect(settingHref("janitor.enabled")).toBe("/settings?setting=janitor.enabled");
     expect(settingHref("inbox.port")).toBe("/settings?section=advanced");

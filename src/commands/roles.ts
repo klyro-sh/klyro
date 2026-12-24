@@ -4,7 +4,15 @@ import { loadConfig, parseConfig } from "../config.js";
 import { type ContextDeps, settingsService } from "../context.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { checkRole, effectivePrompt, isSessionRole, readAdditions, RoleError, rolesView, rulesAppendix, shippedPrompt, SMALL_WORKER } from "../roles.js";
+import { type RoleView, unsetModel } from "../web/shared.js";
 import type { CommandIo } from "./tracks.js";
+
+/** The model `klyro role list` names while the owner set none. */
+function unsetModelText(role: RoleView): string {
+  if (role.kind === "session") return "default";
+  const model = unsetModel(role);
+  return model === null ? "runtime's default" : `${model} (shipped)`;
+}
 
 /** `klyro role …`: each role's settings and the owner's prompt additions (SPEC "Roles"). */
 export function registerRoleCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
@@ -19,12 +27,13 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
       const { config } = await loadConfig(deps.paths.configFile);
       const view = await rolesView({ pluginDir: plugin, configDir: deps.paths.configDir, config, passkey: false });
       for (const r of view.roles) {
-        const model = r.model ?? (r.kind === "agent" ? `${r.shippedModel ?? "default"} (shipped)` : "default");
+        const runtime = typeof r.runtime === "string" ? `  runtime ${r.runtime}` : "";
+        const model = r.model ?? unsetModelText(r);
         const effort = r.kind === "session" ? `  effort ${r.effort ?? "default"}` : "";
         const compact = r.autoCompactPercent === undefined ? "" : `  auto-compact ${r.autoCompactPercent === null ? "claude-default" : `${r.autoCompactPercent}%`}`;
         const remote = r.remoteControl === undefined ? "" : `  remote-control ${r.remoteControl}`;
         const additions = r.additions === "" ? "no additions" : `additions ${r.additions.length} characters`;
-        print(`${r.name}  ${r.kind}  model ${model}${effort}${compact}${remote}  ${additions}`);
+        print(`${r.name}  ${r.kind}${runtime}  model ${model}${effort}${compact}${remote}  ${additions}`);
         if (r.name === "worker") {
           const small = config.sessions.worker.small;
           print(`${SMALL_WORKER}  variant  model ${small.model ?? "worker's"}  effort ${small.effort ?? "worker's"}`);

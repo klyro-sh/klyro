@@ -1,5 +1,5 @@
 import type { Env } from "../paths.js";
-import { CLAUDE_CODE_HOOKS } from "../runtimes/claude-code/hooks.js";
+import { DEFAULT_HOOK_KIND, hookAdapter } from "../runtimes/hook-adapters.js";
 import type { HookEvent } from "../runtimes/types.js";
 import { type ActivityInput, recordActivity } from "../sessions/activity.js";
 import { clearFailures } from "../sessions/failures.js";
@@ -31,22 +31,26 @@ export function hookActivity(event: HookEvent): ActivityInput | undefined {
 /**
  * Records one activity hook for the Klyro session in `env`, and returns what
  * the hook prints: "" but for a manager's turn that ends on a question in
- * chat, which goes on once so the question reaches the inbox. Never fails: a
- * hook must not break the session.
+ * chat, which goes on once so the question reaches the inbox. `kind` is the
+ * runtime kind that sent the call; one without an adapter records nothing.
+ * Never fails: a hook must not break the session.
  */
-export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock): Promise<string> {
+export async function runActivityHook(hook: string, env: Env, stdin: string, stateDir: string, clock: Clock, options: { readonly kind?: string | undefined } = {}): Promise<string> {
+  const { kind = DEFAULT_HOOK_KIND } = options;
   const now = clock.now();
   const session = env.KLYRO_SESSION;
   if (session === undefined || session === "") return "";
+  const adapter = hookAdapter(kind);
+  if (adapter === undefined) return "";
   // Unreadable input still records the event.
-  const event = ACTIVITY_HOOKS.has(hook) ? CLAUDE_CODE_HOOKS.event(hook, stdin) : undefined;
+  const event = ACTIVITY_HOOKS.has(hook) ? adapter.event(hook, stdin) : undefined;
   const activity = event !== undefined ? hookActivity(event) : undefined;
   if (activity === undefined) return "";
   // Not recorded as a turn's end, since the turn goes on; at most once a turn, so it always ends.
   if (event?.kind === "stop" && env.KLYRO_ROLE === "manager" && event.continued !== true && asksInChat(event.lastMessage ?? "")) {
     // Counted for the scorecard: what the extra turns cost against what they brought.
     await import("../chat-questions.js").then(({ recordSentBack }) => recordSentBack(stateDir, { at: now, session })).catch(() => {});
-    return CLAUDE_CODE_HOOKS.reply("stop", { kind: "go-on", reason: CHAT_QUESTION_REASON });
+    return adapter.reply("stop", { kind: "go-on", reason: CHAT_QUESTION_REASON });
   }
   try {
     await recordActivity(stateDir, session, activity, now);

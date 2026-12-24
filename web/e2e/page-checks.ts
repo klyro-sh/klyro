@@ -114,6 +114,8 @@ export function overlap(): Problem[] {
     const r = el.getBoundingClientRect();
     if (style.visibility === "hidden" || style.display === "none" || r.width === 0 || r.height === 0) continue;
     if (el.closest("[hidden], [inert]") !== null) continue;
+    // What a closed <details> holds keeps its boxes, over what follows it, though nobody sees it.
+    if (!el.checkVisibility()) continue;
     items.push({ el, r });
   }
   const out: Problem[] = [];

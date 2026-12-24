@@ -78,6 +78,16 @@ async function gated(options: Parameters<typeof serve>[0] & { passkey?: boolean 
 const wrong = "AAAAA-AAAAA";
 
 describe("sign-in on the localhost page: the gate", () => {
+  it("answers the count of what waits as GET /now is answered: with X-Klyro and a token, and nothing but the time and the number", async () => {
+    const s = await gated();
+    const auth = s.bearer(await s.token());
+    expect((await s.api("/api/v1/now/waiting")).status).toBe(401);
+    expect((await fetch(`${s.origin}/api/v1/now/waiting`, { headers: auth })).status).toBe(403);
+    const answer = await s.api("/api/v1/now/waiting", undefined, auth);
+    expect([answer.status, answer.body]).toEqual([200, { at: expect.any(String), waiting: expect.any(Number) }]);
+    expect((await s.api("/api/v1/now", undefined, auth)).body.needsYou).toHaveLength(answer.body.waiting as number);
+  });
+
   it("answers 401 without a token on every route but the five open ones", async () => {
     const s = await gated();
     const open = ["getIdentity", "postSignInOptions", "postSignIn", "postPasskeyOptions", "postPasskeyRegister"];

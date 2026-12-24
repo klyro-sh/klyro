@@ -7,7 +7,7 @@ import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { AREAS, areaOf, settingHref } from "./areas";
-import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
+import { CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 
@@ -40,7 +40,7 @@ const settingsView: SettingsView = {
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
     worker: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: SWITCHES, looser: [] }],
   log: [],
@@ -79,7 +79,7 @@ describe("Settings rows", () => {
   it("gives every key of General, Sessions & roles, Tracks and Safety a row with its help, default and Reset", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
-    routes["GET /api/roles"] = rolesView;
+    routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, ...helperRoles()] };
     routes["GET /api/admin/config"] = configView();
     render(<App />);
     await screen.findByLabelText("klyro-lookup Model");

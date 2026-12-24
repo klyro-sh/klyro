@@ -18,15 +18,17 @@ import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from 
 import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { type TrackView, trackKey } from "../src/tracks/service.js";
+import { trackKey, type TrackView } from "../src/tracks/service.js";
 import { trackToJson } from "../src/github/ref-json.js";
 import type { ReadCache } from "../src/tracker/tracker.js";
 import { buildOpenApi } from "../src/web/api.js";
-import { nowSchema, sessionsSchema, shippedSchema } from "../src/web/schemas.js";
-import { HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated } from "../src/web/views.js";
+import { nowSchema, sessionsSchema, shippedSchema, waitingSchema } from "../src/web/schemas.js";
+import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated } from "../src/web/views.js";
 import { movedPage } from "../src/web/pages.js";
-import { activityText, changeCommand, shellQuote, type NeedParts, type TicketCard } from "../src/web/shared.js";
+import { activityText, changeCommand, shellQuote, type NeedItem, type NeedParts, type TicketCard } from "../src/web/shared.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
+import { uniqueIds } from "../src/web/needs.js";
+import type { Decision } from "../src/decisions/model.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -69,7 +71,15 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
   };
 }
 
-async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>; config?: Record<string, unknown>; cache?: Pick<ReadCache, "peek"> } = {}) {
+async function world(
+  options: {
+    titles?: Readonly<Record<string, string>>;
+    reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
+    config?: Record<string, unknown>;
+    /** In place of the cache `titles` makes. */
+    cache?: Pick<ReadCache, "peek">;
+  } = {},
+) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(join(dir, "config.json")));
@@ -78,6 +88,8 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   const events = new EventBus({ dir: join(dir, "events"), clock, waitForChange: async () => {} });
   const store = new DecisionStore({ dir: join(dir, "decisions"), clock });
   const settings = new SettingsService({ configFile: join(dir, "config.json"), registry, logFile: join(dir, "settings.log"), clock });
+  /** The kept read of a track, by its cache key. */
+  const titleOf = (key: string) => Object.entries(options.titles ?? {}).flatMap(([ref, title]) => (key === trackKey(parseTicketRef(ref)) ? [{ title }] : []))[0];
   let reads = 0;
   let doctorRuns = 0;
   let escalated: RaisedItem[] = [];
@@ -94,8 +106,9 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
   let eventsFail = false;
   let configFails = false;
   let sessionsFail = false;
-  let settled = false;
-  let next: () => TrackView = () =>
+  let settled: (d: Decision) => boolean = () => false;
+  let doctorFails = false;
+  let next: () => TrackView | Promise<TrackView> = () =>
     trackView([ticket(2, "ready", { blockedBy: [{ ref: parseTicketRef("o/r#3"), closed: false }] }), ticket(4, "held"), ticket(5, "review", { statusProblem: "two status labels" }), ticket(6, "done")]);
   let sessions: SessionView[] = [session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust")];
   const views = new WebViews({
@@ -112,9 +125,10 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
         return sessions;
       },
     }),
-    ...(options.cache !== undefined ? { cache: options.cache } : {}),
     store,
-    settled: async () => settled,
+    settled: async (d) => settled(d),
+    ...(options.titles !== undefined ? { cache: { peek: async <T>(key: string) => titleOf(key) as T | undefined } } : {}),
+    ...(options.cache !== undefined ? { cache: options.cache } : {}),
     events: {
       read: async (track, after) => {
         if (eventsFail) throw new Error("events could not be read");
@@ -124,6 +138,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     },
     doctor: async () => {
       doctorRuns += 1;
+      if (doctorFails) throw new Error("the checks could not start");
       return [
         { name: "config", status: "ok", detail: "valid" },
         { name: "jobs", status: "warn", detail: "clerk not scheduled; run `klyro install`" },
@@ -147,7 +162,9 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     ...(options.reviewDetail !== undefined ? { reviewDetail: options.reviewDetail } : {}),
   });
   return {
-    setSettled: (value: boolean) => (settled = value),
+    setSettled: (value: boolean) => (settled = () => value),
+    setSettledBy: (fn: (d: Decision) => boolean) => (settled = fn),
+    failDoctor: (on = true) => (doctorFails = on),
     setEscalations: (e: RaisedItem[]) => (escalated = e),
     setTickets: (t: ClerkState["tickets"]) => (tickets = t),
     setStalls: (fn: () => readonly StallEntry[]) => (stalled = fn),
@@ -180,7 +197,7 @@ async function world(options: { reviewDetail?: (pr: ChangeRef) => Promise<Review
     registry,
     reads: () => reads,
     doctorRuns: () => doctorRuns,
-    setNext: (fn: () => TrackView) => (next = fn),
+    setNext: (fn: () => TrackView | Promise<TrackView>) => (next = fn),
     setSessions: (s: SessionView[]) => (sessions = s),
   };
 }
@@ -214,6 +231,11 @@ describe("Now view", () => {
       {
         kind: "session",
         text: "klyro-manager-o-r-1: manager on o/r#1, stalled 20 min, no known cause",
+        id: "session:klyro-manager-o-r-1",
+        label: "Stalled manager",
+        title: "Get the manager of o/r#1 going again?",
+        track: "o/r#1",
+        since: new Date(since).toISOString(),
         actions: [
           { id: "peek", label: "Peek", session: "klyro-manager-o-r-1", role: "manager" },
           { id: "open-terminal", label: "Open terminal", session: "klyro-manager-o-r-1", role: "manager" },
@@ -467,6 +489,12 @@ describe("Now view", () => {
       {
         kind: "session",
         text: "o/r#7: worker stalled 40 min: an account or billing problem; only you can fix it. Open its terminal, fix the login if it asks for one, and tell it to carry on.",
+        id: "session:klyro-worker-o-r-7",
+        label: "Stalled worker",
+        title: "Get the worker on o/r#7 going again?",
+        track: "o/r#1",
+        ticket: "o/r#7",
+        since: new Date(since).toISOString(),
         actions: [
           { id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7", role: "worker" },
           { id: "peek", label: "Peek", session: "klyro-worker-o-r-7", role: "worker" },
@@ -505,6 +533,11 @@ describe("Now view", () => {
       {
         kind: "ticket",
         text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The merge question for o/r#2 could not be posted to the inbox (x). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.",
+        id: "merge-question:o/r#10",
+        label: "Merge",
+        title: "Klyro could not ask you to merge Ticket 2",
+        track: "o/r#1",
+        ticket: "o/r#2",
         link: "https://github.com/o/r/pull/10",
         parts: {
           before: "Ticket 2 (r#2): PR ",
@@ -547,6 +580,12 @@ describe("Now view", () => {
       {
         kind: "ticket",
         text: "Ticket 2 (r#2): PR r#10, raised 25 min ago. The PR's review could not be read (no GitHub reader). Open the PR to accept a finding, or tell the track's manager what the worker should do.",
+        id: "review:o/r#10",
+        label: "Stuck review",
+        title: "Get the review of Ticket 2 going again?",
+        track: "o/r#1",
+        ticket: "o/r#2",
+        since: new Date(0).toISOString(),
         link: "https://github.com/o/r/pull/10",
         parts: {
           before: "Ticket 2 (r#2): PR ",
@@ -802,13 +841,30 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null });
   });
 
   it("offers a one-shot runtime to the blind pick and to no session role", async () => {
     const w = await world({ config: { runtimes: { desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { runtimes } = (await w.views.settings()).settings;
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
+  });
+
+  it("offers a read-only helper exactly the configured runtimes a config that binds it loads with", async () => {
+    const runtimesConfig = { second: { kind: "claude-code" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } }, cx: { kind: "codex" } };
+    const { ids, helperIds } = (await (await world({ config: { runtimes: runtimesConfig } })).views.settings()).settings.runtimes;
+    expect(ids).toEqual(["claude-code", "second", "desk", "cx"]);
+    const loads = (id: string) => {
+      try {
+        parseConfig({ runtimes: runtimesConfig, sessions: { agentRuntimes: { "klyro-code-reviewer": id } } });
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    expect(helperIds).toEqual(ids.filter(loads));
+    expect(helperIds).toEqual(expect.arrayContaining(["claude-code", "second"]));
+    expect(helperIds).not.toContain("desk");
   });
 
   it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
@@ -854,6 +910,12 @@ describe("Now view: held tickets", () => {
         kind: "held",
         text: "o/r#4 waits for your merge approval: Ticket 4",
         link: "/inbox?id=merge-4",
+        id: "held:o/r#4",
+        label: "Merge",
+        title: "Merge Ticket 4?",
+        track: "o/r#1",
+        ticket: "o/r#4",
+        decision: "merge-4",
         related: [
           { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" },
           { kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" },
@@ -2036,5 +2098,528 @@ describe("the Sessions page's titles and worker count", () => {
     const broken = await world();
     broken.failSessions();
     expect(await broken.views.sessionRows()).toEqual({ rows: [], error: "tmux could not be read" });
+  });
+});
+
+describe("Needs you: what each item is called", () => {
+  const TRACK = parseTicketRef("o/r#1");
+  const triage = (state: SessionView["state"], activity?: SessionView["activity"]): SessionView => ({ ...session("klyro-triage", "triage", "friction", state), ...(activity !== undefined ? { activity } : {}) });
+  const about = ({ id, label, title, track, ticket, since, decision }: NeedItem) => JSON.parse(JSON.stringify({ id, label, title, track, ticket, since, decision })) as Partial<NeedItem>;
+  const abouts = async (w: Awaited<ReturnType<typeof world>>) => {
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    return now.needsYou.map(about);
+  };
+  const find = async (w: Awaited<ReturnType<typeof world>>, id: string) => (await abouts(w)).filter((n) => n.id === id);
+  const iso = (ms: number) => new Date(ms).toISOString();
+  const REPO_TRUST = { kind: "approval", session: "clerk", ticket: undefined, askFirst: "loosen-access", repoTrust: { repo: "o/r", expiresAt: "2027-01-10T12:00:00.000Z" } };
+  const mergeQuestion = (extra: Record<string, unknown> = {}) => sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge", question: "Merge o/r#9 for o/r#4?", ...extra });
+  const trustQuestion = (extra: Record<string, unknown> = {}) => sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: iso(0) }, ...extra });
+  const signed = { by: "page", signature: { credentialId: "k", nonce: "n", assertion: {} } } as const;
+
+  it("names a decision by its kind, with its question as the title and its own id", async () => {
+    const w = await world();
+    await w.store.post(sampleDecision({ id: "cache", ticket: "https://github.com/o/r/issues/2" }));
+    await w.store.post(mergeQuestion());
+    await w.store.post(trustQuestion());
+    await w.store.post(sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST, question: "Trust new worker folders of o/r?" }));
+    await w.store.post(sampleDecision({ id: "merge-look", question: "Merge the two caches?", track: "x/y#8" }));
+    const since = iso(w.clock.now());
+    const got = (await abouts(w)).filter((n) => !n.id?.includes(":"));
+    expect(got).toHaveLength(5);
+    expect(got).toEqual(
+      expect.arrayContaining([
+        { id: "cache", label: "Decision", title: "Which cache should the CLI use?", track: "o/r#1", ticket: "o/r#2", since },
+        { id: "merge-4", label: "Merge", title: "Merge o/r#9 for o/r#4?", track: "o/r#1", ticket: "o/r#4", since },
+        { id: "trust-w-1", label: "Folder trust", title: "Trust the folder of the worker for o/r#2?", track: "o/r#1", ticket: "o/r#2", since },
+        { id: "repo-trust-0123456789abcdef", label: "Folder trust", title: "Trust new worker folders of o/r?", track: "o/r#1", since },
+        // On a track that is not registered: no `track`. Only the clerk's own question is a Merge.
+        { id: "merge-look", label: "Decision", title: "Merge the two caches?", ticket: "o/r#2", since },
+      ]),
+    );
+  });
+
+  it("sends a question of 300 characters whole, with its control characters escaped", async () => {
+    const w = await world();
+    const question = `${"q".repeat(299)}?`;
+    await w.store.post(sampleDecision({ id: "long", question }));
+    await w.store.post(sampleDecision({ id: "odd", question: "Which\u202e one?" }));
+    expect((await find(w, "long"))[0]?.title).toBe(question);
+    expect((await find(w, "odd"))[0]?.title).toBe("Which\\u202e one?");
+  });
+
+  it("lists a decision whose answer still lacks its signature, or whose check fails, and no settled, withdrawn or acted-on one", async () => {
+    const w = await world();
+    for (const id of ["unsigned", "broken", "settled", "acted", "withdrawn"]) await w.store.post(sampleDecision({ id, askFirst: "merge" }));
+    for (const id of ["unsigned", "broken", "settled", "acted"]) await w.store.answer(id, { chosen: "disk", ...signed });
+    await w.store.acted("acted", "disk");
+    await w.store.withdraw("withdrawn", "no longer needed");
+    w.setSettledBy((d) => {
+      if (d.posted.id === "broken") throw new Error("passkey.json could not be read");
+      return d.posted.id === "settled";
+    });
+    const now = await w.views.now();
+    expect(now.needsYou.filter((n) => n.kind === "decision").map((n) => n.id).sort()).toEqual(["broken", "unsigned"]);
+    expect(now.needsYou.some((n) => n.id === "ticket:o/r#5")).toBe(true);
+    expect(now.tracks).toHaveLength(1);
+  });
+
+  it("checks no signature of an answer that never needs one, which is settled as it is", async () => {
+    const w = await world();
+    const checked: string[] = [];
+    for (const id of ["plain", "risky"]) await w.store.post(sampleDecision({ id, ...(id === "risky" ? { askFirst: "production" } : {}) }));
+    for (const id of ["plain", "risky"]) await w.store.answer(id, { chosen: "disk", ...signed });
+    w.setSettledBy((d) => {
+      checked.push(d.posted.id);
+      return false;
+    });
+    expect((await w.views.now()).needsYou.filter((n) => n.kind === "decision").map((n) => n.id)).toEqual(["risky"]);
+    expect(checked).toEqual(["risky"]);
+  });
+
+  it("names the sign-in item once for every session, since the first of them stopped", async () => {
+    const w = await world();
+    const activity = (since: number) => ({ state: "stalled" as const, since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" as const } });
+    const first = w.clock.now() - 9 * 60_000;
+    w.setSessions([{ ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity: activity(first + 60_000) }, triage("running", activity(first))]);
+    expect(await find(w, "sign-in:sessions")).toEqual([{ id: "sign-in:sessions", label: "Sign-in", title: "Sign in again?", since: iso(first) }]);
+    // The manager's own check adds no second item.
+    expect(await find(w, "manager:o/r#1")).toEqual([]);
+  });
+
+  describe("what the clerk raised about a PR", () => {
+    const finding = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ track: "o/r#1", ticket: "O/R#2", session: "clerk", state: "finding-action-failed", since: 60_000, at: 90_000, text: findingStuckText("O/r#10", "finding-abc", "abc"), ...extra });
+    const failed = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ ...finding(), state: "merge-question-failed", text: failedQuestionText("O/r#10", "o/r#2", "/Users/x: EACCES"), reason: "/Users/x: EACCES", ...extra });
+    const stuck = (extra: Partial<RaisedItem> = {}): RaisedItem => ({ ...finding(), state: "review-stuck", text: "O/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)", ...extra });
+    const refs = { track: "o/r#1", ticket: "O/R#2" };
+
+    it("names a finding, a failed merge question and a stuck review by the PR and the ticket's title", async () => {
+      const w = await world();
+      w.setEscalations([finding(), failed(), stuck()]);
+      const got = [
+        { id: "finding:o/r#10", label: "Finding", title: "Klyro could not accept a finding on Ticket 2", ...refs, since: iso(60_000) },
+        { id: "merge-question:o/r#10", label: "Merge", title: "Klyro could not ask you to merge Ticket 2", ...refs },
+        { id: "review:o/r#10", label: "Stuck review", title: "Get the review of Ticket 2 going again?", ...refs, since: iso(60_000) },
+      ];
+      const raised = async () => (await abouts(w)).filter((n) => n.id?.endsWith("#10"));
+      expect(await raised()).toEqual(got);
+      // Written again by a later run: the same start, or none.
+      w.clock.advance(60_000);
+      w.setEscalations([finding({ at: 150_000 }), failed({ since: 150_000, at: 150_000 }), stuck({ at: 150_000 })]);
+      expect(await raised()).toEqual(got);
+    });
+
+    it("uses the ref of a ticket no board has, and the track where no PR or ticket reads", async () => {
+      const w = await world();
+      await w.registry.setName(TRACK, "Portal");
+      w.setEscalations([
+        finding({ ticket: "o/r#77" }),
+        finding({ ticket: undefined, text: "no pr" }),
+        failed({ ticket: "nonsense", text: "no pr" }),
+        stuck({ ticket: undefined, track: "x/Y#3", text: "no pr" }),
+      ]);
+      const got = (await abouts(w)).filter((n) => /^(finding|merge-question|review):/.test(n.id ?? ""));
+      expect(got).toEqual([
+        { id: "finding:o/r#10", label: "Finding", title: "Klyro could not accept a finding on o/r#77", track: "o/r#1", ticket: "o/r#77", since: iso(60_000) },
+        { id: "finding:o/r#1", label: "Finding", title: "Klyro could not accept a finding on a ticket on Portal", track: "o/r#1", since: iso(60_000) },
+        { id: "merge-question:o/r#1", label: "Merge", title: "Klyro could not ask you to merge a ticket on Portal", track: "o/r#1" },
+        { id: "review:x/y#3", label: "Stuck review", title: "Get the review of a ticket on x/Y#3 going again?", since: iso(60_000) },
+      ]);
+    });
+
+    it("gives two items about one PR different ids, the same in a later answer", async () => {
+      const w = await world();
+      w.setEscalations([finding(), finding({ text: findingStuckText("o/r#10", "finding-def", "def") }), finding({ text: findingStuckText("o/r#10", "finding-ghi", "ghi") }), stuck()]);
+      const ids = async () => (await w.views.now()).needsYou.map((n) => n.id);
+      const first = await ids();
+      expect(first.filter((id) => id?.startsWith("finding:"))).toEqual(["finding:o/r#10", "finding:o/r#10~2", "finding:o/r#10~3"]);
+      expect(new Set(first).size).toBe(first.length);
+      w.clock.advance(5 * 60_000);
+      expect(await ids()).toEqual(first);
+    });
+  });
+
+  it("never gives out an id twice, also when one looks like a second one", () => {
+    const item = (id: string) => ({ kind: "health" as const, text: id, id, label: "x", title: "x" });
+    expect(uniqueIds(["a", "a~2", "a", "a"].map(item)).map((n) => n.id)).toEqual(["a", "a~2", "a~3", "a~4"]);
+  });
+
+  it("names a stuck worker by its ticket, and a stalled manager and triage by their role", async () => {
+    const w = await world({ titles: { "o/r#1": "Cache work" } });
+    const since = w.clock.now() - 20 * 60_000;
+    const worker = { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "running", "o/r#1"), activity: { state: "quiet" as const, since } };
+    const manager = { ...session("klyro-manager-o-r-1", "manager", "o/r#1", "running"), activity: { state: "idle" as const, since } };
+    w.setSessions([worker, manager, triage("running", { state: "quiet", since })]);
+    w.setEscalations([{ track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "quiet", since, at: since, text: "o/r#2: worker quiet" }]);
+    w.setStalls(() => [{ cause: "unclassified", ownerOnly: false, track: "o/r#1", session: "klyro-manager-o-r-1", role: "manager", since: since + 60_000, fixes: 0, health: { at: since } }]);
+    const name = (await w.views.trackNames()).names[0]?.name;
+    expect(name).not.toBe("o/r#1");
+    expect((await abouts(w)).filter((n) => n.id?.startsWith("session:"))).toEqual([
+      { id: "session:klyro-worker-o-r-2", label: "Stalled worker", title: "Get the worker on Ticket 2 going again?", track: "o/r#1", ticket: "o/r#2", since: iso(since) },
+      { id: "session:klyro-manager-o-r-1", label: "Stalled manager", title: `Get the manager of ${name} going again?`, track: "o/r#1", since: iso(since + 60_000) },
+      { id: "session:klyro-triage", label: "Stalled triage", title: "Get the daily triage going again?", since: iso(since) },
+    ]);
+  });
+
+  it("names the clerk's record, an unread track, a broken ticket, setup checks and the manager's check", async () => {
+    const w = await world();
+    await w.registry.setName(TRACK, "Portal");
+    w.failMergeHolds();
+    w.setStallCheck(true);
+    w.setStalls(() => {
+      throw new Error("clerk.json could not be read");
+    });
+    w.setSessions([]);
+    w.setExtraChecks([{ name: "gh", status: "fail", detail: "/Users/x/.config: not signed in" }, { name: GITHUB_BUDGET_CHECK, status: "warn", detail: "low" }]);
+    await w.views.now();
+    w.setNext(() => {
+      throw new Error("bad gateway at /Users/x");
+    });
+    w.views.dropBoard(TRACK);
+    expect(await abouts(w)).toEqual([
+      { id: "clerk:record", label: "Klyro", title: "Klyro cannot read the clerk's record" },
+      { id: "track:o/r#1", label: "Track", title: "Klyro cannot read Portal", track: "o/r#1" },
+      { id: "ticket:o/r#5", label: "Ticket", title: "Fix the status of Ticket 5?", track: "o/r#1", ticket: "o/r#5" },
+      { id: "check:stalls", label: "Setup check", title: 'Fix the setup check "stalls"?' },
+      { id: "check:gh", label: "Setup check", title: 'Fix the setup check "gh"?' },
+      { id: `check:${GITHUB_BUDGET_CHECK}`, label: "Setup check", title: `Fix the setup check "${GITHUB_BUDGET_CHECK}"?` },
+      { id: "manager:o/r#1", label: "Manager", title: "Look at the manager of Portal?", track: "o/r#1" },
+    ]);
+  });
+
+  it("gives a manager's check a start only when the manager's activity is why it warns", async () => {
+    const w = await world();
+    const since = w.clock.now() - 60_000;
+    const manager = (state: SessionView["state"], activity: "quiet" | "working"): SessionView => ({ ...session("klyro-manager-o-r-1", "manager", "o/r#1", state), activity: { state: activity, since } });
+    const check = async () => (await find(w, "manager:o/r#1"))[0];
+    w.setSessions([manager("running", "quiet")]);
+    expect((await check())?.since).toBe(iso(since));
+    w.setSessions([manager("needs-attention", "working")]);
+    expect(await check()).toEqual({ id: "manager:o/r#1", label: "Manager", title: "Look at the manager of o/r#1?", track: "o/r#1" });
+    w.setSessions([manager("exited", "quiet")]);
+    expect(await check()).not.toHaveProperty("since");
+  });
+
+  it("escapes a ticket's title and sends markup in one unchanged, as text", async () => {
+    const w = await world();
+    w.setNext(() => trackView([ticket(5, "review", { title: "Bad\nline\u001b[2J <img src=x>", statusProblem: "two status labels" })]));
+    expect((await find(w, "ticket:o/r#5"))[0]?.title).toBe("Fix the status of Bad\\u000aline\\u001b[2J <img src=x>?");
+  });
+
+  describe("a held ticket's decision", () => {
+    const heldWorld = async () => {
+      const w = await world();
+      w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }]]);
+      return { w, held: async () => find(w, "held:o/r#4") };
+    };
+    const HELD = { id: "held:o/r#4", label: "Merge", title: "Merge Ticket 4?", track: "o/r#1", ticket: "o/r#4" };
+
+    it("is its merge question while that waits, and the item goes once it is settled, withdrawn or acted on", async () => {
+      const { w, held } = await heldWorld();
+      await w.store.post(mergeQuestion());
+      expect(await held()).toEqual([{ ...HELD, decision: "merge-4" }]);
+      await w.store.answer("merge-4", { chosen: "disk", ...signed });
+      expect(await held()).toEqual([{ ...HELD, decision: "merge-4" }]);
+      w.setSettledBy(() => {
+        throw new Error("passkey.json could not be read");
+      });
+      expect(await held()).toEqual([{ ...HELD, decision: "merge-4" }]);
+      w.setSettled(true);
+      expect(await held()).toEqual([]);
+      w.setSettled(false);
+      await w.store.acted("merge-4", "disk");
+      expect(await held()).toEqual([]);
+      const other = await heldWorld();
+      await other.w.store.post(mergeQuestion());
+      await other.w.store.withdraw("merge-4", "stale");
+      expect(await other.held()).toEqual([]);
+    });
+
+    it("is absent when no question is recorded or it is not in the store, and an unsigned approval of the head ends the item", async () => {
+      const { w, held } = await heldWorld();
+      expect(await held()).toEqual([HELD]);
+      w.setMergeHolds([["o/r#4", { pr: "o/r#9" }]]);
+      expect(await held()).toEqual([HELD]);
+      await w.registry.setSwitch(TRACK, "requireSignature", "false");
+      w.setMergeHolds([["o/r#4", { pr: "o/r#9", approved: true }]]);
+      expect(await held()).toEqual([]);
+    });
+  });
+
+  describe("a session at its folder-trust prompt", () => {
+    const TRUST = { id: "trust:klyro-worker-o-r-7", label: "Folder trust", title: "Trust the folder of the worker on o/r#7?", ticket: "o/r#7" };
+
+    it("names its trust question while that waits, and not after", async () => {
+      const w = await world();
+      const item = async () => find(w, TRUST.id);
+      expect(await item()).toEqual([TRUST]);
+      await w.store.post(trustQuestion());
+      expect(await item()).toEqual([{ ...TRUST, decision: "trust-w-1" }]);
+      await w.store.answer("trust-w-1", { chosen: "trust", ...signed });
+      expect(await item()).toEqual([{ ...TRUST, decision: "trust-w-1" }]);
+      w.setSettled(true);
+      expect(await item()).toEqual([TRUST]);
+      w.setSettled(false);
+      await w.store.acted("trust-w-1", "trust");
+      expect(await item()).toEqual([TRUST]);
+      await w.store.post(trustQuestion({ id: "trust-w-2" }));
+      await w.store.withdraw("trust-w-2", "restarted");
+      expect(await item()).toEqual([TRUST]);
+    });
+
+    it("does not name a question about an earlier run of the session, or about another session", async () => {
+      const w = await world();
+      await w.store.post(trustQuestion({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: iso(1000) } }));
+      await w.store.post(trustQuestion({ id: "trust-w-2", trust: { session: "klyro-worker-o-r-8", role: "worker", folder: "/work/o/r/8", startedAt: iso(0) } }));
+      const now = await w.views.now();
+      const item = now.needsYou.find((n) => n.id === TRUST.id);
+      expect(item).toBeDefined();
+      expect(item).not.toHaveProperty("decision");
+      // The words keep today's match, by the session's name.
+      expect(item?.text).toContain("asks in Decisions");
+    });
+
+    it("is one item for a manager, with and without an open question, and has its own title for the triage", async () => {
+      const w = await world();
+      const since = w.clock.now() - 60_000;
+      w.setSessions([{ ...session("klyro-manager-o-r-1", "manager", "o/r#1", "needs-trust"), activity: { state: "waiting-permission", since } }, triage("needs-trust")]);
+      const manager = { id: "trust:klyro-manager-o-r-1", label: "Folder trust", title: "Trust the folder of the manager of o/r#1?", track: "o/r#1", since: iso(since) };
+      const sessions = async () => (await abouts(w)).filter((n) => /^(trust|manager|session):/.test(n.id ?? ""));
+      const other = { id: "trust:klyro-triage", label: "Folder trust", title: "Trust the folder of the daily triage?" };
+      expect(await sessions()).toEqual([manager, other]);
+      await w.store.post(trustQuestion({ trust: { session: "klyro-manager-o-r-1", role: "manager", folder: "/work", startedAt: iso(0) } }));
+      expect(await sessions()).toEqual([{ ...manager, decision: "trust-w-1" }, other]);
+      // Its check still shows with the health checks.
+      expect((await w.views.now()).health.find((h) => h.name === "manager o/r#1")?.status).toBe("warn");
+    });
+  });
+});
+
+describe("GET /now/waiting: the count", () => {
+  const TRACK = parseTicketRef("o/r#1");
+  const countWorld = async (options: Parameters<typeof world>[0] = {}) => {
+    const w = await world(options);
+    return { ...w, count: async () => waitingSchema.parse(await w.views.waiting()).waiting };
+  };
+  const shownRows = async (w: Awaited<ReturnType<typeof world>>) => (await w.views.now()).needsYou.filter((n) => n.decision === undefined).length;
+  /** A track read the test ends by hand; `started` resolves once a view or a count asked for it. */
+  const heldRead = () => {
+    let end: (view: TrackView) => void = () => {};
+    let start: () => void = () => {};
+    const result = new Promise<TrackView>((resolve) => (end = resolve));
+    const started = new Promise<void>((resolve) => (start = resolve));
+    const read = () => {
+      start();
+      return result;
+    };
+    return { read, end, started };
+  };
+  const broken = (count: number) => trackView(Array.from({ length: count }, (_, i) => ticket(i + 20, "review", { statusProblem: "two status labels" })));
+
+  it("counts the items that name no decision, with one item of every type at once", async () => {
+    let reviews = 0;
+    const w = await countWorld({ reviewDetail: async () => ((reviews += 1), Promise.reject(new Error("down"))) });
+    const since = w.clock.now() - 60_000;
+    const login = { state: "stalled" as const, since, detail: "a login problem", failure: { retries: 0, runAt: since, ownerOnly: true, error: "authentication_failed" as const } };
+    w.setTickets({ "o/r#8": { track: "o/r#1", status: "working", closed: false, ciPending: false } });
+    w.setSessions([
+      { ...session("klyro-worker-o-r-8", "worker", "o/r#8", "running", "o/r#1"), activity: login },
+      { ...session("klyro-worker-o-r-2", "worker", "o/r#2", "running"), activity: { state: "quiet", since } },
+      session("klyro-worker-o-r-7", "worker", "o/r#7", "needs-trust"),
+      session("klyro-worker-o-r-9", "worker", "o/r#9", "needs-trust"),
+    ]);
+    const clerk = (state: string, text: string): RaisedItem => ({ track: "o/r#1", ticket: "o/r#2", session: "clerk", state, since, at: since, text, reason: "x" });
+    w.setEscalations([
+      clerk("finding-action-failed", findingStuckText("o/r#10", "finding-abc", "abc")),
+      clerk("merge-question-failed", failedQuestionText("o/r#10", "o/r#2", "x")),
+      clerk("review-stuck", "o/r#10: o/r#2 waits in review with no approval on aaaaaaa (review required)"),
+      { track: "o/r#1", ticket: "o/r#2", session: "klyro-worker-o-r-2", state: "quiet", since, at: since, text: "o/r#2: worker quiet" },
+    ]);
+    w.setExtraChecks([{ name: "gh", status: "fail", detail: "x" }]);
+    w.setMergeHolds([["o/r#4", { pr: "o/r#9", question: "merge-4" }], ["o/r#11", { pr: "o/r#12" }]]);
+    w.setNext(() => trackView([ticket(4, "held"), ticket(11, "held"), ticket(5, "review", { statusProblem: "two status labels" })]));
+    await w.store.post(sampleDecision({ id: "merge-4", session: "clerk", kind: "approval", ticket: "o/r#4", pr: "o/r#9", askFirst: "merge" }));
+    await w.store.post(sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work", startedAt: new Date(0).toISOString() } }));
+    await w.registry.add(parseTicketRef("o/r#90"), new Date(0));
+    const count = await w.count();
+    expect(reviews).toBe(0);
+    const { needsYou } = await w.views.now();
+    expect(reviews).toBe(1);
+    const types = new Set(needsYou.map((n) => (n.kind === "decision" ? "decision" : n.id?.split(":")[0])));
+    expect([...types].sort()).toEqual(["check", "decision", "finding", "held", "manager", "merge-question", "review", "session", "sign-in", "ticket", "trust"]);
+    expect(needsYou.filter((n) => n.decision !== undefined).map((n) => n.id).sort()).toEqual(expect.arrayContaining(["held:o/r#4", "trust:klyro-worker-o-r-7"]));
+    expect(count).toBe(needsYou.filter((n) => n.decision === undefined).length);
+    // The two that need something unreadable.
+    w.failMergeHolds();
+    w.setNext(() => {
+      throw new Error("bad gateway");
+    });
+    for (const n of [1, 90]) w.views.dropBoard(parseTicketRef(`o/r#${n}`));
+    const failed = await w.count();
+    const after = (await w.views.now()).needsYou;
+    expect(after.map((n) => n.id)).toEqual(expect.arrayContaining(["clerk:record", "track:o/r#1"]));
+    expect(failed).toBe(after.filter((n) => n.decision === undefined).length);
+  });
+
+  it("is 0 when nothing waits, and answers the time", async () => {
+    const w = await countWorld();
+    w.setNext(() => trackView([ticket(2, "ready")]));
+    w.setSessions([session("klyro-manager-o-r-1", "manager", "o/r#1", "running")]);
+    expect(await w.views.waiting()).toEqual({ at: new Date(w.clock.now()).toISOString(), waiting: 0 });
+    expect(await shownRows(w)).toBe(0);
+  });
+
+  it("takes tracks and checks from copies under ten minutes old, while a view reads them after one and five", async () => {
+    const w = await countWorld();
+    await w.views.now();
+    w.clock.advance(9 * 60_000);
+    // Decisions are never kept.
+    const before = await w.count();
+    await w.store.post(sampleDecision({ id: "cache" }));
+    expect(await w.count()).toBe(before + 1);
+    expect([w.reads(), w.doctorRuns()]).toEqual([1, 1]);
+    w.clock.advance(COUNT_TTL_MS - 9 * 60_000);
+    await w.count();
+    expect([w.reads(), w.doctorRuns()]).toEqual([2, 2]);
+    // What the count read serves the next view too.
+    await w.views.now();
+    expect([w.reads(), w.doctorRuns()]).toEqual([2, 2]);
+    w.clock.advance(TRACK_TTL_MS);
+    await w.views.now();
+    expect([w.reads(), w.doctorRuns()]).toEqual([3, 2]);
+    w.clock.advance(HEALTH_TTL_MS - TRACK_TTL_MS);
+    await w.views.now();
+    expect([w.reads(), w.doctorRuns()]).toEqual([4, 3]);
+  });
+
+  it("tries a track and the checks that failed again after one minute, not before, while a view runs the checks at once", async () => {
+    const w = await countWorld();
+    w.failDoctor();
+    w.setNext(() => {
+      throw new Error("bad gateway");
+    });
+    const failed = await w.count();
+    w.clock.advance(COUNT_RETRY_MS - 1);
+    expect(await w.count()).toBe(failed);
+    expect([w.reads(), w.doctorRuns()]).toEqual([1, 1]);
+    w.clock.advance(1);
+    await w.count();
+    expect([w.reads(), w.doctorRuns()]).toEqual([2, 2]);
+    await w.views.now();
+    expect([w.reads(), w.doctorRuns()]).toEqual([2, 3]);
+    // One good run ends it.
+    w.failDoctor(false);
+    w.clock.advance(COUNT_RETRY_MS);
+    await w.count();
+    w.clock.advance(COUNT_RETRY_MS);
+    await w.count();
+    expect(w.doctorRuns()).toBe(4);
+  });
+
+  it("tries failed checks again after a minute also when an older good copy is kept", async () => {
+    const w = await countWorld();
+    await w.count();
+    w.clock.advance(HEALTH_TTL_MS);
+    w.failDoctor();
+    await w.views.now();
+    expect(w.doctorRuns()).toBe(2);
+    // As the view just showed it: with the failed run's item.
+    const failed = await w.count();
+    expect(w.doctorRuns()).toBe(2);
+    w.failDoctor(false);
+    w.clock.advance(COUNT_RETRY_MS);
+    expect(await w.count()).toBe(failed - 1);
+    expect(w.doctorRuns()).toBe(3);
+  });
+
+  it("reads each track once for counts and views that come at the same time, and again for a refresh", async () => {
+    const w = await countWorld();
+    await Promise.all([w.count(), w.count(), w.views.now()]);
+    expect([w.reads(), w.doctorRuns()]).toEqual([1, 1]);
+    w.clock.advance(COUNT_TTL_MS);
+    const old = heldRead();
+    w.setNext(old.read);
+    const count = w.count();
+    await old.started;
+    w.setNext(() => broken(1));
+    await w.views.now({ refresh: true });
+    expect(w.reads()).toBe(3);
+    old.end(broken(1));
+    await count;
+  });
+
+  it("reads a dropped track again at the next count, whatever its age", async () => {
+    const w = await countWorld();
+    await w.count();
+    w.views.dropBoard(TRACK);
+    w.setNext(() => broken(3));
+    const more = await w.count();
+    expect(w.reads()).toBe(2);
+    w.views.dropBoard(TRACK);
+    w.setNext(() => broken(1));
+    expect(await w.count()).toBe(more - 2);
+  });
+
+  it.each([
+    ["with a kept copy", true],
+    ["with no kept copy", false],
+  ])("lets go of a read in flight when its track is dropped, %s", async (_case, kept) => {
+    const w = await countWorld();
+    if (kept) {
+      await w.count();
+      w.clock.advance(COUNT_TTL_MS);
+    }
+    const old = heldRead();
+    w.setNext(old.read);
+    const first = w.count();
+    await old.started;
+    const started = w.reads();
+    expect(started).toBe(kept ? 2 : 1);
+    w.views.dropBoard(TRACK);
+    w.setNext(() => broken(3));
+    const fresh = await w.count();
+    expect(w.reads()).toBe(started + 1);
+    old.end(broken(1));
+    expect(await first).toBe(fresh - 2);
+    // The older read ended last and replaced nothing.
+    expect(await w.count()).toBe(fresh);
+    expect(w.reads()).toBe(started + 1);
+  });
+
+  it("starts a new read after one that ended with something not an Error", async () => {
+    const w = await countWorld();
+    w.setNext(() => Promise.reject(null));
+    await expect(w.count()).rejects.toThrow();
+    w.setNext(() => broken(3));
+    await w.count();
+    expect(w.reads()).toBe(2);
+  });
+
+  it("does not keep the read a drop let go of, when it ends before the next count", async () => {
+    const w = await countWorld();
+    const old = heldRead();
+    w.setNext(old.read);
+    const first = w.count();
+    await old.started;
+    w.views.dropBoard(TRACK);
+    old.end(broken(1));
+    await first;
+    w.setNext(() => broken(3));
+    await w.count();
+    expect(w.reads()).toBe(2);
+  });
+
+  it("never lets a read a refresh overtook replace the refresh's result", async () => {
+    const w = await countWorld();
+    const old = heldRead();
+    w.setNext(old.read);
+    const first = w.count();
+    await old.started;
+    w.setNext(() => broken(3));
+    await w.views.now({ refresh: true });
+    old.end(broken(1));
+    await first;
+    expect((await w.views.now()).tracks[0]?.columns.review).toHaveLength(3);
+    expect(w.reads()).toBe(2);
   });
 });

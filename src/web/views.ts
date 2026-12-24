@@ -5,9 +5,10 @@ import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
-import { optionLabel, type Decision } from "../decisions/model.js";
+import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
+import { NeedNames, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
@@ -15,7 +16,7 @@ import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import { loginOf, severityOf, shown, type ReviewDetail } from "../github/review-panel.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
-import { configRuntimeOf, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { configRuntimeOf, missingHelperCapabilities, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
@@ -46,6 +47,7 @@ import {
   type TicketStatusName,
   type TrackBoard,
   type TrackNamesView,
+  type WaitingView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
   type WorkerCount,
@@ -57,6 +59,10 @@ import type { HealthCheck } from "./shared-admin.js";
 export const TRACK_TTL_MS = 60_000;
 /** Setup checks start processes and call GitHub; they change rarely. */
 export const HEALTH_TTL_MS = 5 * 60_000;
+/** The count is read often, so it takes a track or the setup checks from a kept copy this old. */
+export const COUNT_TTL_MS = 10 * 60_000;
+/** The count reads a track, or runs the setup checks, again this long after that failed. */
+export const COUNT_RETRY_MS = 60_000;
 const SHIPPED_DAYS = 7;
 
 /** What the clerk raised, and whether only the worker's manager can clear it. */
@@ -98,6 +104,18 @@ export interface WebViewDeps {
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
 
+/** How a view reads: `refresh` passes every kept copy, `count` makes do with older ones and reads no PR's review. */
+interface ReadMode {
+  readonly refresh?: boolean;
+  readonly count?: boolean;
+}
+
+/** A manager's check, and when what it warns about began, where that is the manager's activity. */
+interface ManagerCheck {
+  readonly check: HealthItem;
+  readonly since?: string;
+}
+
 interface Kept<T> {
   readonly at: number;
   readonly value: T;
@@ -118,9 +136,13 @@ function githubFields({ change, review, checks, size, next, limited }: ShippedGi
 /** Builds what the Now, Shipped and Settings views show. */
 export class WebViews {
   private readonly boards = new Map<string, Kept<TrackBoard>>();
+  /** The newest read of each track that has not ended; one a refresh or `dropBoard` overtook is not in it, and its result is not kept. */
+  private readonly reading = new Map<string, Promise<TrackBoard>>();
   private health: Kept<readonly HealthCheck[]> | undefined;
+  /** The last run of the setup checks when it failed; only the count uses it. */
+  private failedChecks: Kept<readonly HealthCheck[]> | undefined;
   /** The newest run of the setup checks that has not ended. */
-  private running: Promise<readonly HealthCheck[]> | undefined;
+  private running: Promise<ChecksRun> | undefined;
   /** One read per PR, in flight or done; a success is kept for TRACK_TTL_MS, a rejection is dropped at once. */
   private readonly reviews: ReviewCache;
 
@@ -129,30 +151,46 @@ export class WebViews {
   }
 
   async now(options: { refresh?: boolean } = {}): Promise<NowView> {
+    return this.read({ refresh: options.refresh === true });
+  }
+
+  /**
+   * How many things wait for the owner: the items `now()` makes that name no
+   * decision, made by the same code. The navigation asks often, so tracks and
+   * setup checks come from copies up to COUNT_TTL_MS old.
+   */
+  async waiting(): Promise<WaitingView> {
+    const { at, needsYou } = await this.read({ count: true });
+    return { at, waiting: needsYou.filter((n) => n.decision === undefined).length };
+  }
+
+  private async read(mode: ReadMode): Promise<NowView> {
     const entries = await this.deps.registry.list();
     const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
-      Promise.all(entries.map((entry) => this.board(entry, options.refresh === true))),
+      Promise.all(entries.map((entry) => this.board(entry, mode))),
       this.listSessions(),
-      this.checks(options.refresh === true).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
+      this.readChecks(mode).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
       this.deps.store.list(),
       this.mergeHolds(),
       this.relatedPulls(entries),
       this.ciRunLinks(),
     ]);
     const holds = holdsRead.map;
-    const open = decisions.filter((d) => d.status === "open");
-    // The merge questions the clerk recorded that the owner answered and the clerk has yet to act on.
-    const recorded = new Set([...holds.values()].map((h) => h.question));
-    const answered = new Set<string>();
-    for (const d of decisions) {
-      if (d.status === "answered" && d.acted === undefined && recorded.has(d.posted.id) && (await this.deps.settled(d))) answered.add(d.posted.id);
-    }
+    // Read after the boards, so a track read just now gives its name too.
+    const names = new NeedNames(await namedTracks({ list: async () => entries }, this.deps.cache ?? { peek: async () => undefined }), boards);
+    // The answers whose asker may act on them. One that needs no signature under any switch is settled as it is, so this
+    // reads no key for it. A check that fails settles nothing: that decision still waits.
+    const unacted = decisions.filter((d) => d.status === "answered" && d.acted === undefined);
+    const checked = await Promise.all(unacted.map(async (d) => !needsSignature(d, true) || this.deps.settled(d).catch(() => false)));
+    const answered = new Set(unacted.filter((_, i) => checked[i] === true).map((d) => d.posted.id));
+    // Those that wait for the owner, as the Decisions page groups them: an answer without the signature it needs leaves one open.
+    const waitingDecisions = decisions.filter((d) => d.status !== "withdrawn" && d.acted === undefined && !answered.has(d.posted.id));
     // Each manager check with the track it is about, so its Needs-you item links to that track.
     const managerChecks = await Promise.all(
       entries.map(async (entry) => ({
         entry,
-        check: await this.managerCheck(entry, sessions.rows).catch(
-          (error: unknown): HealthItem => ({ name: `manager ${formatTicketRef(entry.ref)}`, status: "warn", detail: `its events could not be read: ${(error as Error).message}` }),
+        ...await this.managerCheck(entry, sessions.rows).catch(
+          (error: unknown): ManagerCheck => ({ check: { name: `manager ${formatTicketRef(entry.ref)}`, status: "warn", detail: `its events could not be read: ${(error as Error).message}` } }),
         ),
       })),
     );
@@ -172,9 +210,9 @@ export class WebViews {
     const now = this.deps.clock.now();
     const tracks = boards.map((board) => withRelated(withHeldReasons(withActivity(board, sessions.rows), waits, decisions), sessions.rows, pulls, runs));
 
-    const needsYou: NeedItem[] = [];
-    for (const d of open) {
-      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
+    const needsYou: NeedDraft[] = [];
+    for (const d of waitingDecisions) {
+      needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", ...names.decision(d), related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
@@ -187,7 +225,7 @@ export class WebViews {
     const resumable = new Set(sessions.signedOut.filter((record) => workGoesOn(record, tickets, activeTracks)).map((record) => record.name));
     const onLoginItem = (row: SessionRow): boolean => resumable.has(row.name);
     const signedOut = sessions.rows.filter(onLoginItem);
-    if (signedOut.length > 0) needsYou.push(loginItem(signedOut));
+    if (signedOut.length > 0) needsYou.push({ ...loginItem(signedOut), ...names.signIn(signedOut) });
     // Only a manager can help most stuck workers: they are no item here. A stuck manager's own item counts them.
     const stuckManagers = new Set(
       entries.filter((e) => !e.switches.paused && managerStuck(managerOf(e, sessions.rows))).map((e) => formatTicketRef(e.ref).toLowerCase()),
@@ -198,7 +236,7 @@ export class WebViews {
       const row = stillStuckRow(e, sessions.rows);
       return e.forManager === true && row !== undefined && !onLoginItem(row) && stuckManagers.has(e.track.toLowerCase());
     });
-    for (const item of await this.raisedItems(raised, sessions.rows, pulls, runs, boards, options.refresh === true, runnerWaits, covered)) needsYou.push(item);
+    for (const item of await this.raisedItems(raised, sessions.rows, pulls, runs, names, mode, runnerWaits, covered)) needsYou.push(item);
     // One short line per stalled session, with no screen text; it replaces the `stalls` check's item.
     // When the stalled sessions cannot be read, the check's own item stays, so the warning is not lost.
     const stalls = await (this.deps.stalls?.() ?? Promise.resolve([])).then(
@@ -209,18 +247,18 @@ export class WebViews {
       const row = sessions.rows.find((r) => r.name === e.session);
       // A worker with no known cause is its manager's to look at; the Health page's stalls check names it.
       if (row === undefined || row.role === "worker") continue;
-      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${waitingOn(runnerWaits, e.session ?? "")}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
+      needsYou.push({ kind: "session", text: `${stallLine(e, now)}${waitingOn(runnerWaits, e.session ?? "")}`, ...names.stalled(row, e.since, e.track), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, sessions.rows, pulls) });
     }
     for (const s of sessions.rows) {
       // The triage waiting, quiet or stalled; a manager's shows through its health check below.
       if (s.role !== "triage" || s.activity === undefined || !OWNER_NOW.has(s.activity.state) || onLoginItem(s)) continue;
-      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
+      needsYou.push({ kind: "session", text: `${s.name} is ${activityText(s.activity, now)}. ${s.activity.state === "stalled" ? STALLED_TEXT : "Answer it."}`, ...names.stalled(s, s.activity.since), actions: sessionActions(s, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
     }
     if (holdsRead.error !== undefined) {
-      needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, related: [] });
+      needsYou.push({ kind: "health", text: `The clerk's record (clerk.json) could not be read: ${holdsRead.error}. Held tickets that wait for your merge approval do not show here until it can.`, ...names.clerkRecord(), related: [] });
     }
     for (const board of tracks) {
-      if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, related: [link("track", board.ref, board.url)] });
+      if (board.error !== undefined) needsYou.push({ kind: "health", text: `${board.ref} could not be read: ${board.error}`, link: board.url, ...names.unreadTrack(board.ref), related: [link("track", board.ref, board.url)] });
       for (const t of board.columns.held) {
         const wait = waits.get(t.ref.toLowerCase());
         if (wait === undefined) continue;
@@ -228,6 +266,9 @@ export class WebViews {
           kind: "held",
           text: `${t.ref} waits for your merge approval: ${t.title}`,
           link: wait.link,
+          ...names.held(t.ref, board.ref),
+          // A settled question gave no wait above, so this one still waits for the owner.
+          ...(wait.decision !== undefined ? { decision: wait.decision } : {}),
           // Without the passkey switch an unsigned go-ahead counts; with it, only the signed answer on Decisions does.
           ...(board.requireSignature ? {} : { actions: [{ id: "approve-merge", label: "Approve merge", issue: t.ref }] }),
           related: [...(t.related ?? []), ...(wait.decision !== undefined ? [decisionLink(wait.decision)] : [])],
@@ -235,7 +276,7 @@ export class WebViews {
       }
       for (const status of TICKET_STATUSES) {
         for (const t of board.columns[status]) {
-          if (t.problem !== undefined) needsYou.push({ kind: "ticket", text: `${t.ref}: ${t.problem}`, link: t.url, actions: [{ id: "set-status", label: "Set status", issue: t.ref, status }], related: t.related ?? [] });
+          if (t.problem !== undefined) needsYou.push({ kind: "ticket", text: `${t.ref}: ${t.problem}`, link: t.url, ...names.brokenTicket(t.ref, board.ref), actions: [{ id: "set-status", label: "Set status", issue: t.ref, status }], related: t.related ?? [] });
         }
       }
     }
@@ -243,8 +284,10 @@ export class WebViews {
       if (s.state === "needs-trust") {
         // Also the terminal's way in, should the page's terminal not be at hand.
         // Only when the clerk's question for this session waits in Decisions.
-        const asked = open.some((d) => d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
-        needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, actions: sessionActions(s, ["open-terminal"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
+        const asked = decisions.some((d) => d.status === "open" && d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
+        // Named only when it is about this very run of the session, so a question about an earlier one never hides the item.
+        const question = waitingDecisions.find((d) => d.posted.trust?.session === s.name && d.posted.trust.startedAt === s.startedAt);
+        needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, ...names.trust(s), ...(question !== undefined ? { decision: question.posted.id } : {}), actions: sessionActions(s, ["open-terminal"]), related: sessionNeedRelated(s, sessions.rows, pulls) });
       }
     }
     // A setup check is fixed on the Health page; a manager's check names its own command.
@@ -253,23 +296,24 @@ export class WebViews {
     for (const h of health) {
       if (h.name === "stalls") {
         // Each stalled session has its own item above; the check stands in only when they could not be read.
-        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
+        if (stalls === undefined && h.status !== "ok") needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", ...names.check(h.name), related: [] });
         continue;
       }
-      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", related: [] });
+      if (h.status === "fail" || (h.name === GITHUB_BUDGET_CHECK && h.status !== "ok")) needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}`, link: "/system?tab=health", ...names.check(h.name), related: [] });
     }
-    for (const { entry, check: h } of managerChecks) {
+    for (const { entry, check: h, since } of managerChecks) {
       if (h.status === "ok") continue;
       const manager = managerOf(entry, sessions.rows);
-      if (manager !== undefined && onLoginItem(manager)) continue;
+      // The login item or its folder-trust item above already says it.
+      if (manager !== undefined && (onLoginItem(manager) || manager.state === "needs-trust")) continue;
       const stuck = held.filter((e) => e.track.toLowerCase() === formatTicketRef(entry.ref).toLowerCase()).length;
       const waiting = stuck === 0 ? "" : `; ${stuck} stuck worker${stuck === 1 ? " waits" : "s wait"} on it`;
-      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
+      needsYou.push({ kind: "health", text: `${h.name}: ${h.detail}${waiting}`, ...names.manager(entry.ref, since), ...(h.actions !== undefined ? { actions: h.actions } : {}), related: managerNeedRelated(entry, sessions.rows) });
     }
 
     return {
       at: new Date(now).toISOString(),
-      needsYou,
+      needsYou: uniqueIds(needsYou),
       tracks,
       sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
@@ -388,14 +432,20 @@ export class WebViews {
 
   async settings(): Promise<SettingsView> {
     const [config, entries, log] = await Promise.all([this.deps.config(), this.deps.registry.list(), this.deps.settings.recent()]);
-    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles, the default and the blind pick's.
+    // Each role carries its configured runtime (null: the fallback) and, in its choices, the effective one; `runtimes` holds the ids the Roles page offers the blind pick and, of those, the session roles and the read-only helpers, the default and the blind pick's.
     const runtimeOf = configRuntimeOf(config);
     const choices = (role: "manager" | "worker" | "triage") => runtimeChoices(sessionRoleRuntime(config, role), runtimeOf);
     const manager = { ...config.sessions.manager, choices: choices("manager") };
     const worker = { ...config.sessions.worker, choices: choices("worker") };
     const triage = { ...config.sessions.triage, choices: choices("triage") };
     const ids = Object.keys(runtimeEntries(config));
-    const runtimes = { ids, sessionIds: ids.filter((id) => runsSessions(runtimeOf(id))), default: config.defaultRuntime, blindPick: config.inbox.blindPickRuntime };
+    const runtimes = {
+      ids,
+      sessionIds: ids.filter((id) => runsSessions(runtimeOf(id))),
+      helperIds: ids.filter((id) => missingHelperCapabilities(runtimeOf(id).capabilities).length === 0),
+      default: config.defaultRuntime,
+      blindPick: config.inbox.blindPickRuntime,
+    };
     return {
       settings: {
         maxWorkingSessions: config.maxWorkingSessions,
@@ -412,28 +462,50 @@ export class WebViews {
     };
   }
 
-  private async board(entry: TrackEntry, refresh: boolean): Promise<TrackBoard> {
+  /**
+   * A track's board, from its kept copy while that is young enough. Reads that
+   * come while one is in flight share it; a refresh starts its own.
+   */
+  private async board(entry: TrackEntry, mode: ReadMode): Promise<TrackBoard> {
     const key = formatTicketRef(entry.ref).toLowerCase();
     const kept = this.boards.get(key);
     const now = this.deps.clock.now();
-    if (!refresh && kept !== undefined && now - kept.at < TRACK_TTL_MS) return { ...kept.value, paused: entry.switches.paused, requireSignature: entry.switches.requireSignature };
-    let board: TrackBoard;
+    // A copy that is not fresh is one whose last read failed.
+    const ttl = mode.count !== true ? TRACK_TTL_MS : kept?.value.fresh === true ? COUNT_TTL_MS : COUNT_RETRY_MS;
+    const switches = { paused: entry.switches.paused, requireSignature: entry.switches.requireSignature };
+    if (mode.refresh !== true && kept !== undefined && now - kept.at < ttl) return { ...kept.value, ...switches };
+    const inFlight = mode.refresh === true ? undefined : this.reading.get(key);
+    if (inFlight !== undefined) return { ...(await inFlight), ...switches };
+    const read = this.readBoard(entry, key);
+    this.reading.set(key, read);
     try {
-      board = toBoard(entry, await (await this.deps.tracks()).read(entry.ref));
+      const board = await read;
+      if (this.reading.get(key) === read) this.boards.set(key, { at: now, value: board });
+      return board;
+    } finally {
+      if (this.reading.get(key) === read) this.reading.delete(key);
+    }
+  }
+
+  /** Reads a track from its tracker; a failed read gives the last good copy, or an empty board, with the error. */
+  private async readBoard(entry: TrackEntry, key: string): Promise<TrackBoard> {
+    try {
+      return toBoard(entry, await (await this.deps.tracks()).read(entry.ref));
     } catch (error) {
       // Keep showing the last good copy, with the error.
-      board = kept !== undefined ? { ...kept.value, fresh: false, error: (error as Error).message } : emptyBoard(entry, (error as Error).message);
+      const kept = this.boards.get(key);
+      return kept !== undefined ? { ...kept.value, fresh: false, error: (error as Error).message } : emptyBoard(entry, (error as Error).message);
     }
-    this.boards.set(key, { at: now, value: board });
-    return board;
   }
 
   /**
-   * Expires a track's kept board, so the next view reads it again: a write just
-   * changed one of its tickets. The copy stays, for when that read fails.
+   * Expires a track's kept board, so the next view or count reads it again: a
+   * write just changed one of its tickets. A read in flight may have missed
+   * that write, so it is let go of. The copy stays, for when the next read fails.
    */
   dropBoard(track: TicketRef): void {
     const key = formatTicketRef(track).toLowerCase();
+    this.reading.delete(key);
     const kept = this.boards.get(key);
     if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
   }
@@ -530,19 +602,15 @@ export class WebViews {
     rows: readonly SessionRow[],
     pulls: ReadonlyMap<string, string>,
     runs: ReadonlyMap<string, string>,
-    boards: readonly TrackBoard[],
-    refresh: boolean,
+    names: NeedNames,
+    mode: ReadMode,
     waits: readonly RunnerWait[],
     /** Whether another item already covers this worker. */
     covered: (e: RaisedItem, row: SessionRow) => boolean,
-  ): Promise<NeedItem[]> {
+  ): Promise<NeedDraft[]> {
     const now = this.deps.clock.now();
-    const titles = new Map<string, string>();
-    for (const board of boards) {
-      for (const status of TICKET_STATUSES) for (const t of board.columns[status]) titles.set(t.ref.toLowerCase(), t.title);
-    }
     // A clerk item may wait on a GitHub read: start them all, then keep the escalations' order.
-    const items: Array<NeedItem | Promise<NeedItem>> = [];
+    const items: Array<NeedDraft | Promise<NeedDraft>> = [];
     for (const e of raised) {
       if (e.session === CLERK_SESSION && e.state === FINDING_ACTION_FAILED) {
         // An accept of a held finding the clerk could not finish: its text says what to do.
@@ -551,6 +619,7 @@ export class WebViews {
         items.push({
           kind: "ticket",
           text: `${e.text} (raised ${duration(now - e.at)} ago).`,
+          ...names.finding(e, pull),
           ...(link !== undefined ? { link } : {}),
           related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
@@ -560,9 +629,10 @@ export class WebViews {
         const stuck = e.state === "review-stuck";
         const pull = stuck ? reviewStuckPull(e.text) : failedQuestionPull(e.text);
         const ticket = ticketOf(e.ticket);
+        const about = stuck ? names.stuckReview(e, pull) : names.failedQuestion(e, pull);
         // A failed question's reason comes from its own field; an entry an older clerk wrote has none and keeps its text.
         if (pull !== undefined && ticket !== undefined && (stuck || e.reason !== undefined)) {
-          items.push(this.clerkItem(e, stuck, pull, ticket, { titles, rows, pulls, runs, refresh }));
+          items.push(this.clerkItem(e, stuck, pull, ticket, about, { names, rows, pulls, runs, mode }));
           continue;
         }
         const link = pull === undefined ? undefined : changeUrl(pull);
@@ -571,6 +641,7 @@ export class WebViews {
           text: stuck
             ? `${e.text} (raised ${duration(now - e.at)} ago). Read the PR's review, then tell the track's manager what the worker should do.`
             : `${e.text} (raised ${duration(now - e.at)} ago). Klyro asks again on each clerk run; tell the track's manager if it keeps failing.`,
+          ...about,
           ...(link !== undefined ? { link } : {}),
           related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, pull === undefined ? undefined : formatChangeRef(pull)),
         });
@@ -580,10 +651,10 @@ export class WebViews {
       if (row === undefined || covered(e, row)) continue;
       // The stall watchdog's fixed text already says what to do.
       if (e.kind === "stall") {
-        items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
+        items.push({ kind: "session", text: `${e.text}${waitingOn(waits, e.session)}`, ...names.stalled(row, e.since, e.track), actions: sessionActions(row, ["peek", "open-terminal"]), related: sessionNeedRelated(row, rows, pulls) });
         continue;
       }
-      items.push({ kind: "session", text: `${e.text}. ${STALLED_TEXT}`, actions: sessionActions(row, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(row, rows, pulls) });
+      items.push({ kind: "session", text: `${e.text}. ${STALLED_TEXT}`, ...names.stalled(row, e.since, e.track), actions: sessionActions(row, ["open-terminal", "peek", "send"]), related: sessionNeedRelated(row, rows, pulls) });
     }
     return Promise.all(items);
   }
@@ -594,22 +665,24 @@ export class WebViews {
     stuck: boolean,
     pull: ChangeRef,
     ticket: TicketRef,
-    page: { readonly titles: ReadonlyMap<string, string>; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string>; readonly refresh: boolean },
-  ): Promise<NeedItem> {
-    const { titles, rows, pulls, runs, refresh } = page;
+    about: NeedAbout,
+    page: { readonly names: NeedNames; readonly rows: readonly SessionRow[]; readonly pulls: ReadonlyMap<string, string>; readonly runs: ReadonlyMap<string, string>; readonly mode: ReadMode },
+  ): Promise<NeedDraft> {
+    const { names, rows, pulls, runs, mode } = page;
     const ref = formatTicketRef(ticket).toLowerCase();
-    const title = titles.get(ref);
-    const lead = title !== undefined && title !== "" ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
+    const title = names.titleOf(ref);
+    const lead = title !== undefined ? `${shown(title)} (${shortRef(formatTicketRef(ticket))})` : shortRef(formatTicketRef(ticket));
     const shortPr = shortRef(formatChangeRef(pull));
     const ago = `raised ${duration(this.deps.clock.now() - e.at)} ago`;
     const worker = rows.find((r) => r.role === "worker" && r.ref.toLowerCase() === ref && r.state !== "exited" && r.state !== "gone");
     const extra = {
+      ...about,
       link: changeUrl(pull),
       ...(worker !== undefined ? { actions: sessionActions(worker, ["open-terminal", "peek"]) } : {}),
       related: ticketNeedRelated(e.track, e.ticket, rows, pulls, runs, formatChangeRef(pull)),
     };
     // Every form shares the header's start and the PR ref; `after` is the age, with the PR's title first once it was read.
-    const item = (reason: readonly string[], after = `, ${ago}.`): NeedItem => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
+    const item = (reason: readonly string[], after = `, ${ago}.`): NeedDraft => ({ ...laidOut(`${lead}: PR `, shortPr, after, reason), ...extra });
     if (!stuck) {
       // The reason is the clerk's `errorReason`, already escaped and cut, shown as it stored it.
       const reason = [
@@ -619,11 +692,13 @@ export class WebViews {
       return item(reason);
     }
     const last = worker !== undefined ? "Open the PR to accept a finding, or the worker's terminal to tell it what to change." : "Open the PR to accept a finding, or tell the track's manager what the worker should do.";
+    // The count needs the item, not what it says: it reads no review.
+    if (mode.count === true) return item([last]);
     const read = this.deps.reviewDetail;
     if (read === undefined) return item(["The PR's review could not be read (no GitHub reader).", last]);
     let detail: ReviewDetail;
     try {
-      detail = await this.reviews.get(pull, read, refresh);
+      detail = await this.reviews.get(pull, read, mode.refresh === true);
     } catch (error) {
       return item([`The PR's review could not be read (${cut(safeText(errorReason(error)), 300)}).`, last]);
     }
@@ -673,52 +748,85 @@ export class WebViews {
    * A read that comes while they run waits for that run, so two reads at once run them once.
    */
   async checks(refresh: boolean): Promise<readonly HealthCheck[]> {
-    const now = this.deps.clock.now();
-    if (!refresh && this.health !== undefined && now - this.health.at < HEALTH_TTL_MS) return this.health.value;
-    if (!refresh && this.running !== undefined) return this.running;
-    const run = this.runChecks(now);
-    this.running = run;
-    try {
-      return await run;
-    } finally {
-      if (this.running === run) this.running = undefined;
-    }
+    return this.readChecks({ refresh });
   }
 
-  private async runChecks(now: number): Promise<readonly HealthCheck[]> {
+  private async readChecks(mode: ReadMode): Promise<readonly HealthCheck[]> {
+    const now = this.deps.clock.now();
+    if (mode.refresh !== true) {
+      const kept = mode.count === true ? this.checksForCount(now) : youngerThan(this.health, HEALTH_TTL_MS, now);
+      if (kept !== undefined) return kept.value;
+      if (this.running !== undefined) return (await this.running).value;
+    }
+    const run = this.runChecks();
+    this.running = run;
+    const { value, failed } = await run;
+    // A run a refresh overtook is not kept.
+    if (this.running === run) {
+      this.running = undefined;
+      // A failed run is no copy for a view, which tries again at once; the count waits COUNT_RETRY_MS.
+      this.failedChecks = failed ? { at: now, value } : undefined;
+      if (!failed) this.health = { at: now, value };
+    }
+    return value;
+  }
+
+  /**
+   * The kept checks the count uses: the copy a view would use, else the last
+   * run when it failed, for COUNT_RETRY_MS, else a copy up to COUNT_TTL_MS old.
+   */
+  private checksForCount(now: number): Kept<readonly HealthCheck[]> | undefined {
+    const kept = youngerThan(this.health, HEALTH_TTL_MS, now);
+    if (kept !== undefined) return kept;
+    return this.failedChecks !== undefined ? youngerThan(this.failedChecks, COUNT_RETRY_MS, now) : youngerThan(this.health, COUNT_TTL_MS, now);
+  }
+
+  /** Runs the setup checks; it never throws. */
+  private async runChecks(): Promise<ChecksRun> {
     try {
-      const value = await this.deps.doctor();
-      this.health = { at: now, value };
-      return value;
+      return { value: await this.deps.doctor(), failed: false };
     } catch (error) {
-      // Not kept: the next view tries again.
-      return [{ name: "setup checks", status: "fail", detail: (error as Error).message }];
+      return { value: [{ name: "setup checks", status: "fail", detail: (error as Error).message }], failed: true };
     }
   }
 
   /** Whether the track has a manager running, and how many events it has not handled. */
-  private async managerCheck(entry: TrackEntry, sessions: readonly SessionRow[]): Promise<HealthItem> {
+  private async managerCheck(entry: TrackEntry, sessions: readonly SessionRow[]): Promise<ManagerCheck> {
     const ref = formatTicketRef(entry.ref);
     const name = `manager ${ref}`;
     const manager = managerOf(entry, sessions);
-    if (entry.switches.paused) return { name, status: "ok", detail: "the track is paused" };
+    if (entry.switches.paused) return { check: { name, status: "ok", detail: "the track is paused" } };
     if (manager === undefined || manager.state === "exited" || manager.state === "gone") {
-      return { name, status: "warn", detail: "no manager is running", actions: [{ id: "start-manager", label: "Start manager", issue: ref }] };
+      return { check: { name, status: "warn", detail: "no manager is running", actions: [{ id: "start-manager", label: "Start manager", issue: ref }] } };
     }
     const [events, cursor] = await Promise.all([this.deps.events.read(entry.ref), this.deps.events.cursor(entry.ref)]);
     const waiting = events.filter((e) => e.id > cursor).length;
     // A manager that waits on a prompt, went quiet or stalled on an API error handles no events: only the owner can clear it.
     if (manager.activity !== undefined && OWNER_NOW.has(manager.activity.state)) {
       return {
-        name,
-        status: "warn",
-        detail: `${manager.name} is ${activityText(manager.activity, this.deps.clock.now())}; it handles no events until this clears`,
-        actions: sessionActions(manager, ["open-terminal", "peek", "send"]),
+        check: {
+          name,
+          status: "warn",
+          detail: `${manager.name} is ${activityText(manager.activity, this.deps.clock.now())}; it handles no events until this clears`,
+          actions: sessionActions(manager, ["open-terminal", "peek", "send"]),
+        },
+        ...(manager.activity.since !== undefined ? { since: manager.activity.since } : {}),
       };
     }
-    if (manager.state !== "running") return { name, status: "warn", detail: `${manager.name} is ${manager.state}` };
-    return { name, status: "ok", detail: waiting === 0 ? "listening; no events waiting" : `listening; ${waiting} event${waiting === 1 ? "" : "s"} not handled yet` };
+    if (manager.state !== "running") return { check: { name, status: "warn", detail: `${manager.name} is ${manager.state}` } };
+    return { check: { name, status: "ok", detail: waiting === 0 ? "listening; no events waiting" : `listening; ${waiting} event${waiting === 1 ? "" : "s"} not handled yet` } };
   }
+}
+
+/** One run of the setup checks; a failed one holds a single check that says why. */
+interface ChecksRun {
+  readonly value: readonly HealthCheck[];
+  readonly failed: boolean;
+}
+
+/** The kept copy while it is younger than `ttl`. */
+function youngerThan<T>(kept: Kept<T> | undefined, ttl: number, now: number): Kept<T> | undefined {
+  return kept !== undefined && now - kept.at < ttl ? kept : undefined;
 }
 
 /** The most open findings an item names. */
