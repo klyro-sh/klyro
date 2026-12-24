@@ -1,7 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { type KnownRuntime, requirementText, runtimeVerdict, versionText } from "../runtimes/index.js";
-import { shellQuote } from "../web/shared.js";
+import { shellQuote } from "../text.js";
 
 /**
  * The setup wizard `./zuke setup` runs: it walks a new owner through

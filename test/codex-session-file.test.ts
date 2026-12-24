@@ -211,8 +211,9 @@ describe("it refuses, and writes no settings file, for", () => {
     expect(await refusal()).toContain(`${join(worktree, ".git")} is not the file git makes for a worktree of Klyro's clone`);
   });
 
-  it("a missing PATH", async () => {
+  it("a missing PATH, before it changes the home folder", async () => {
     for (const path of [undefined, ""]) expect(await refusal({ path })).toContain("no PATH");
+    expect(await readdir(codexHome)).toEqual(["auth.json"]);
   });
 
   describe.each([["the worktree", () => worktree], ["the clone", () => clone]] as const)("a Codex configuration in %s:", (_where, folder) => {

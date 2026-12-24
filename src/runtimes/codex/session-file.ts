@@ -7,8 +7,7 @@ import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "../../fsutil.js"
 import { codexHomeDir } from "../../paths.js";
 import { Refusal } from "../../refusal.js";
 import { bothNames } from "../../sessions/credential-files.js";
-import { safeText } from "../../text.js";
-import { shellQuote } from "../../web/shared.js";
+import { safeText, shellQuote } from "../../text.js";
 import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
 import { prepareCodexHome } from "./home.js";
@@ -33,6 +32,8 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   if (input.role !== "worker" || settings.data.role !== "worker" || settings.data.sandbox === null) throw new Refusal(NEEDS_SANDBOX);
   const id = launchProfileName(input.argv);
   if (id === undefined) throw new Refusal("The session's command line is not one Klyro builds for Codex. Start the session again");
+  const { path } = input;
+  if (!path) throw new Refusal("Klyro's own environment has no PATH, so a session on Codex would find no programs. Set PATH, then start the session again");
 
   const place = await orCode("find the session's folders", () => sessionPlace(input));
   await refuseProjectConfig(place);
@@ -40,8 +41,7 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   await requireSignIn(home, command);
 
   const profile = await orCode("write the session's Codex permission profile", async () => sessionProfile(settings.data, place, { name: id }));
-  if (!input.path) throw new Refusal("Klyro's own environment has no PATH, so a session on Codex would find no programs. Set PATH, then start the session again");
-  await orCode("write the session's Codex settings file", () => writeFileAtomic(join(home, fileName(id)), sessionFileText(profile.text, input.path ?? ""), PRIVATE_FILE_MODE));
+  await orCode("write the session's Codex settings file", () => writeFileAtomic(join(home, fileName(id)), sessionFileText(profile.text, path), PRIVATE_FILE_MODE));
 
   return {
     warnings: [

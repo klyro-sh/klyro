@@ -1,10 +1,11 @@
 /**
  * Types and helpers shared by the server and the web app. This file imports
- * only the import-free shared-actions.ts and src/runtimes/choices.ts, so the
- * browser bundle can use it as it is.
+ * only the import-free shared-actions.ts, src/runtimes/choices.ts and
+ * src/text.ts, so the browser bundle can use it as it is.
  */
 
 import type { RoleChoices } from "../runtimes/choices.js";
+import { shellQuote } from "../text.js";
 import type { OwnerAction } from "./shared-actions.js";
 
 export type { RoleChoices };
@@ -419,12 +420,6 @@ export type SwitchKey = (typeof SWITCHES)[number];
 export type SettingsChange =
   | { readonly kind: "config"; readonly key: WebConfigKey; readonly value: string }
   | { readonly kind: "switch"; readonly track: string; readonly name: SwitchKey; readonly value: string };
-
-/** Quotes one shell word only when it needs it, so commands stay readable. */
-export function shellQuote(word: string): string {
-  if (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word)) return word;
-  return `'${word.replaceAll("'", `'\\''`)}'`;
-}
 
 /** The klyro command that makes a change, as the owner would type it. */
 export function changeCommand(change: SettingsChange): string {
