@@ -35,7 +35,8 @@ export function ticketState({ card, status }: Pick<Place, "card" | "status">, no
     case "new":
       return "Needs a brief";
     case "ready":
-      return waitsFor(card) === undefined ? "Ready" : "Waits for other tickets";
+      if (waitsFor(card) !== undefined) return "Waits for other tickets";
+      return card.blocked ? "Cannot start yet" : "Ready";
     case "working":
       return "Building";
     case "review":
