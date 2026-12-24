@@ -256,6 +256,32 @@ describe("what stays outside More", () => {
     expectOutside("Revoked Phone.");
   });
 
+  it.each([
+    ["Replace", "/api/passkey/register", { registered: true }, "Replaced the passkey."],
+    ["Replace", "/api/passkey/register", fail(409, "no"), "Not replaced: no"],
+    ["Turn off", "/api/admin/action", fail(409, "no"), "Not done: no"],
+    ["Generate a code", "/api/admin/remote/enroll", fail(409, "no"), "No code: no"],
+  ])("is the result of %s from %s: %#", async (button, path, answer, result) => {
+    routes["POST /api/admin/passkey/replace"] = { options: { challenge: "def" } };
+    routes[`POST ${path}`] = answer;
+    await open();
+    await press(button);
+    await flush();
+    expectOutside(result);
+  });
+
+  it.each([
+    [{ registered: true }, "Passkey registered."],
+    [fail(409, "no"), "The passkey was not registered: no"],
+  ])("is the result of Register a passkey: %#", async (answer, result) => {
+    routes["POST /api/passkey/options"] = { challenge: "def" };
+    routes["POST /api/passkey/register"] = answer;
+    await open({ view: NO_PASSKEY, identity: OFF });
+    await press("Register a passkey");
+    await flush();
+    expectOutside(result);
+  });
+
   it("is a new code, under the row Add a device", async () => {
     routes["POST /api/admin/remote/enroll"] = { command: "klyro remote enroll", code: "ABCDE-FGHJK", expires: since, url: "https://mac.example.ts.net/inbox", remote: REMOTE };
     await open();
