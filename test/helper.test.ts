@@ -7,6 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { type HelperCommandDeps, helperCommandDeps, registerHelperCommand } from "../src/commands/helper.js";
 import { parseConfig } from "../src/config.js";
 import { type RunOptions, type Runner, runProcess, type RunResult } from "../src/exec.js";
+import { helperRunsFile } from "../src/helper-runs.js";
 import { callingSession, helperPaths, readOnlyHelper, runHelperAgent } from "../src/helper.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
@@ -18,7 +19,7 @@ import { failuresFile } from "../src/sessions/failures.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { waitFile } from "../src/sessions/wait.js";
-import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 // The Codex helper check's temp folder: a worker's sandbox refuses the real one, /tmp.
 const codexTemp = vi.hoisted(() => ({ root: "" }));
@@ -44,9 +45,11 @@ let helperPlugin: string;
 /** A folder outside every folder a session can write, with the two runtimes' commands. */
 let bin: string;
 let records: Record<"s1" | "w1", SessionRecord>;
+let clock: FakeClock;
 
 beforeEach(async () => {
   home = await tempDir();
+  clock = new FakeClock();
   stateDir = join(home, ".local", "state", "klyro");
   configDir = join(home, ".config", "klyro");
   plugin = join(home, "clone", "plugin");
@@ -106,6 +109,7 @@ async function helper(args: readonly string[], setup: Setup = {}) {
   registerHelperCommand(program, {
     run,
     config: async () => parseConfig(setup.config ?? {}),
+    clock,
     env,
     home,
     stateDir,
@@ -143,6 +147,12 @@ function flag(calls: readonly Call[], name: string): string | undefined {
 }
 
 const FILE = ["--file", "p.md"];
+
+/** The recorded runs, each line parsed; none when there is no file. */
+async function recorded(): Promise<unknown[]> {
+  const text = await readFile(helperRunsFile(stateDir), "utf8").catch(() => "");
+  return text.split("\n").filter((line) => line !== "").map((line) => JSON.parse(line) as unknown);
+}
 
 describe("klyro helper", () => {
   it("runs the helper once on the runtime asked for and prints its reply unchanged", async () => {
@@ -492,10 +502,12 @@ describe("klyro helper on a codex runtime", () => {
       return (await answer(call)) ?? { code: 0, stdout: argv[0] === "sandbox" ? HELPER_ISOLATED : REPLY, stderr: "" };
     };
     const resolve = (config: ReturnType<typeof parseConfig>, id: string): KnownRuntime => (id === "cx" ? codexRuntime("cx", { command: "codex" }) : resolveRuntime(config, id));
-    const before = await readdir(stateDir);
+    // The run's record is the one thing it may leave.
+    const others = (name: string) => name !== "helper-runs.jsonl";
+    const before = (await readdir(stateDir)).filter(others);
     const ran = await helper(args, { from: "w1", config: CX, ...setup, over: { run, resolve, ...setup.over } });
     // The disposable folders are gone whatever happened. After a signal the command prints first and the process stays until they are.
-    await vi.waitFor(async () => expect([await readdir(stateDir), await readdir(temp)]).toEqual([before, []]));
+    await vi.waitFor(async () => expect([(await readdir(stateDir)).filter(others), await readdir(temp)]).toEqual([before, []]));
     return { ...ran, calls, steps: calls.map((call) => call.args[0]) };
   }
   const after = (args: readonly string[], option: string) => args.flatMap((arg, i) => (args[i - 1] === option ? [arg] : []));
@@ -621,11 +633,121 @@ describe("klyro helper on a codex runtime", () => {
     expect(ran.err).toContain("exited 124: codex: timed out");
   });
 
+  it("records a run that a signal stops while it runs, and one that times out", async () => {
+    const at = clock.now();
+    const line = { at, ms: 7_000, session: "w1", role: "worker", ref: "o/r#2", helper: REVIEWER, runtime: "cx" };
+    let signalled = (): void => undefined;
+    const over = { onSignal: (handler: () => void) => { signalled = handler; return () => undefined; } };
+    await codexHelper([REVIEWER, ...FILE], { over }, async ({ args }) => {
+      if (args[0] !== "exec") return undefined;
+      signalled();
+      clock.advance(7_000);
+      return { code: 1, stdout: "", stderr: "" };
+    });
+    await vi.waitFor(async () => expect(await recorded()).toEqual([{ ...line, result: "stopped" }]));
+    await codexHelper([REVIEWER, ...FILE], {}, async ({ args }) => (args[0] === "exec" ? { code: 124, stdout: "", stderr: "codex: timed out" } : undefined));
+    expect((await recorded())[1]).toEqual({ ...line, at: at + 7_000, ms: 0, result: "failed" });
+  });
+
   it("runs no helper that is not bound to it, for any role", async () => {
     const ran = await codexHelper(["klyro-premise-checker", "--runtime", "cx", ...FILE], { from: "s1" });
     expect(ran).toMatchObject({ calls: [], codes: [1], out: "" });
     expect(ran.err).toContain("sessions.agentRuntimes.klyro-premise-checker");
     expect((await codexHelper([REVIEWER, "--runtime", "cx", ...FILE], { from: "s1" })).codes).toEqual([0]);
+  });
+});
+
+describe("the record of a klyro helper run", () => {
+  /** A Runner that takes `ms` and gives `result`. */
+  const takes = (ms: number, result: Partial<RunResult>): Runner => async () => {
+    clock.advance(ms);
+    return { code: 0, stdout: "", stderr: "", ...result };
+  };
+  const line = (result: string, ms: number) => ({ at: clock.now() - ms, ms, session: "w1", role: "worker", ref: "o/r#2", helper: HELPER, runtime: "claude-code", result });
+  const from = "w1";
+
+  it("is one line with the registry's session, role and ref, whatever the environment says", async () => {
+    const env = { KLYRO_ROLE: "manager", KLYRO_REF: "x/y#9" };
+    expect(await helper([HELPER, ...FILE], { from, env, over: { run: takes(45_000, { stdout: "reply" }) } })).toMatchObject({ codes: [0], out: "reply", err: "" });
+    expect(await recorded()).toEqual([line("ok", 45_000)]);
+    expect((await stat(helperRunsFile(stateDir))).mode & 0o777).toBe(0o600);
+  });
+
+  it("says failed for a runtime's error and for a timeout", async () => {
+    for (const code of [1, 124]) {
+      await rm(helperRunsFile(stateDir), { force: true });
+      expect((await helper([HELPER, ...FILE], { from, over: { run: takes(2_000, { code, stderr: "claude: timed out" }) } })).codes).toEqual([1]);
+      expect(await recorded()).toEqual([line("failed", 2_000)]);
+    }
+  });
+
+  it("says stopped for a run that a signal ended, once the killed run returns", async () => {
+    let signalled = (): void => undefined;
+    let end = (): void => undefined;
+    const run: Runner = () =>
+      new Promise((done) => {
+        end = () => done({ code: 143, stdout: "", stderr: "" });
+        signalled();
+      });
+    const ran = await helper([HELPER, ...FILE], { from, over: { run, onSignal: (handler) => { signalled = handler; return () => undefined; } } });
+    expect(ran).toMatchObject({ codes: [1], out: "", err: `klyro helper: ${HELPER} was stopped\n` });
+    expect(await recorded()).toEqual([]);
+    clock.advance(3_000);
+    end();
+    await vi.waitFor(async () => expect(await recorded()).toEqual([line("stopped", 3_000)]));
+  });
+
+  it("says refused when a check or the helper's plugin stops it", async () => {
+    expect((await helper([HELPER, ...FILE], { from, env: { PATH: "/gone" } })).calls).toEqual([]);
+    expect(await recorded()).toEqual([line("refused", 0)]);
+    const ran = await helper([HELPER, ...FILE], { from, over: { buildPlugin: async () => { throw new Error("no space"); } } });
+    expect(ran).toMatchObject({ calls: [], codes: [1], err: "klyro helper: no space\n" });
+    expect(await recorded()).toEqual([line("refused", 0), line("refused", 0)]);
+  });
+
+  it("holds no text of the prompt, the reply or an error", async () => {
+    await writeFile(join(records.w1.cwd, "p.md"), "MARKER-PROMPT");
+    await helper([HELPER, ...FILE], { from, over: { run: takes(1, { stdout: "MARKER-REPLY" }) } });
+    const failed = await helper([HELPER, ...FILE], { from, over: { run: takes(1, { code: 1, stderr: "MARKER-ERROR" }) } });
+    expect(failed.err).toContain("MARKER-ERROR");
+    expect(await recorded()).toHaveLength(2);
+    expect(await readFile(helperRunsFile(stateDir), "utf8")).not.toContain("MARKER");
+  });
+
+  it("is not written for a call that ends before the helper's checks", async () => {
+    await helper(["klyro-nope", ...FILE]);
+    await helper([HELPER, ...FILE], { env: { KLYRO_SESSION: "ghost" } });
+    await helper([HELPER]);
+    await helper([HELPER, "--runtime", "x y", ...FILE]);
+    await helper([HELPER, ...FILE], { over: { config: async () => { throw new Error("bad config"); } } });
+    expect(await recorded()).toEqual([]);
+  });
+
+  it("is not written when the signal comes before the start", async () => {
+    let signalled = (): void => undefined;
+    const over: Partial<HelperCommandDeps> = {
+      onSignal: (handler) => { signalled = handler; return () => undefined; },
+      buildPlugin: async () => { signalled(); return helperPlugin; },
+    };
+    expect(await helper([HELPER, ...FILE], { from, over })).toMatchObject({ calls: [], codes: [1] });
+    // The command ends at the signal, before its last check does. A whole second run outlasts that check.
+    await helper([HELPER, ...FILE], { from });
+    expect(await recorded()).toEqual([line("ok", 0)]);
+  });
+
+  it("costs one line on standard error, never the reply, when it cannot be written", async () => {
+    const file = helperRunsFile(stateDir);
+    await mkdir(file);
+    const ran = await helper([HELPER, ...FILE]);
+    expect(ran).toMatchObject({ codes: [0], out: "the reply\n" });
+    expect(ran.err).toMatch(/^klyro helper: this run is not recorded in [^\n]*helper-runs\.jsonl: [^\n]+\n$/);
+    await rm(file, { recursive: true });
+    // A link is not followed.
+    const target = join(home, "target");
+    await writeFile(target, "");
+    await symlink(target, file);
+    expect(await helper([HELPER, ...FILE])).toMatchObject({ codes: [0], out: "the reply\n", err: expect.stringContaining(file) as string });
+    expect(await readFile(target, "utf8")).toBe("");
   });
 });
 
@@ -655,6 +777,8 @@ describe("klyro helper refuses, with nothing started", () => {
   });
 
   it("a runtime that is not configured, or lacks what a helper needs", async () => {
+    await refused([HELPER, "--runtime", "x y", ...FILE], /the runtime x y is not configured/);
+    expect(await recorded()).toEqual([]);
     await refused([HELPER, "--runtime", "nope", ...FILE], /klyro-brief-reviewer did not run: the runtime nope is not configured/);
     for (const what of ["runHelper", "tool-limits", "file-deny-rules", "pre-tool-hook"] as const) {
       await refused([HELPER, ...FILE], new RegExp(`${HELPER} did not run: the runtime claude-code lacks ${what}\n`), { over: { resolve: lacking(what) } });

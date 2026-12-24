@@ -7,6 +7,7 @@ import { repoAccess } from "../codehost/access.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
 import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
+import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
@@ -248,7 +249,13 @@ async function tokenCostReport(deps: ContextDeps, days: number): Promise<string[
   return [`The last ${days} days, against the ${days} days before.`, "", ...tokenCostLines(cost)];
 }
 
-/** Away mode, snapshots, the friction log, triage, the scorecard and the token cost. */
+/** `klyro stats --helpers`: the helper agents that ran through `klyro helper`. */
+async function helperRunReport(deps: ContextDeps, days: number): Promise<string[]> {
+  const { config } = await loadConfig(deps.paths.configFile);
+  return helperRunLines(await readHelperRuns(deps.paths.stateDir, (deps.clock ?? systemClock).now(), days), days, config.timeZone);
+}
+
+/** Away mode, snapshots, the friction log, triage, the scorecard and the stats reports. */
 export function registerExtraCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
 
@@ -349,12 +356,14 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
 
   program
     .command("stats")
-    .description("Print what Klyro's sessions spent: model requests and tokens per role and helper agent")
-    .option("--cost", "the token cost report, the only one there is")
+    .description("Print one report: what Klyro's sessions spent, or which helper agents ran through klyro helper")
+    .option("--cost", "the token cost report: model requests and tokens per role and helper agent")
+    .option("--helpers", "the helper agents that ran through klyro helper: on which runtime, how long they took and which failed")
     .option("--days <n>", "the period, in days", "7")
-    .action(async (options: { cost?: boolean; days: string }) => {
-      if (options.cost !== true) throw new Error("--cost is the only report; run `klyro stats --cost`");
-      for (const line of await tokenCostReport(deps, reportDays(options.days))) print(line);
+    .action(async (options: { cost?: boolean; helpers?: boolean; days: string }) => {
+      if ((options.cost === true) === (options.helpers === true)) throw new Error("choose one report: `klyro stats --cost` or `klyro stats --helpers`");
+      const report = options.cost === true ? tokenCostReport : helperRunReport;
+      for (const line of await report(deps, reportDays(options.days))) print(line);
     });
 
   program

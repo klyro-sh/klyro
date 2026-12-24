@@ -2,9 +2,11 @@ import { lstat, realpath } from "node:fs/promises";
 import { userInfo } from "node:os";
 import { join, resolve } from "node:path";
 import type { Command } from "commander";
-import { type KlyroConfig, loadConfig } from "../config.js";
+import { type Clock, systemClock } from "../clock.js";
+import { type KlyroConfig, loadConfig, RUNTIME_ID } from "../config.js";
 import { type ContextDeps, sessionRegistry } from "../context.js";
 import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
+import { type HelperRun, helperRunsFile, recordHelperRun } from "../helper-runs.js";
 import type { InstallDeps } from "../install.js";
 import { isInside } from "../paths-inside.js";
 import { pluginDir } from "../plugin/hooks.js";
@@ -17,6 +19,8 @@ import { safeText } from "../text.js";
 /** `runHelperAgent`'s deps, with the config read only once the folders are checked, and the process's own ends. */
 export interface HelperCommandDeps extends Omit<HelperDeps, "config" | "signal"> {
   readonly config: () => Promise<KlyroConfig>;
+  /** Times the run for its record. */
+  readonly clock: Pick<Clock, "now">;
   /** Standard input; `read` returns at most `maxBytes` and reads no further. */
   readonly stdin: { readonly isTTY: boolean; read(maxBytes: number): Promise<Buffer> };
   /** Calls `handler` on SIGTERM and SIGINT until the function it returns is called. */
@@ -33,6 +37,7 @@ export function helperCommandDeps(deps: ContextDeps & Pick<HelperCommandDeps, "o
   return {
     run: deps.run,
     config: async () => (await loadConfig(configFile)).config,
+    clock: deps.clock ?? systemClock,
     env: deps.env,
     get home() {
       return userInfo().homedir;
@@ -118,7 +123,29 @@ async function runCommand(deps: HelperCommandDeps, name: string, options: { runt
   const session = await callingSession(deps, name);
   const prompt = options.file !== undefined ? await promptFile(deps, session, options.file) : await promptInput(deps);
   const config = await deps.config();
-  return runHelperAgent({ ...deps, config, signal }, { helper, session, runtime: options.runtime ?? helperRuntime(config, name, session.record.role), prompt });
+  const runtime = options.runtime ?? helperRuntime(config, name, session.record.role);
+  const at = deps.clock.now();
+  const record = (result: HelperRun["result"]) => recordRun(deps, session, { at, helper: name, runtime, result });
+  let result: Awaited<ReturnType<typeof runHelperAgent>>;
+  try {
+    result = await runHelperAgent({ ...deps, config, signal }, { helper, session, runtime, prompt });
+  } catch (error) {
+    // Nothing started. After a signal that is no refusal, so it leaves no record.
+    if (!signal.aborted) await record("refused");
+    throw error;
+  }
+  await record(result.ok ? "ok" : signal.aborted ? "stopped" : "failed");
+  return result;
+}
+
+/** Records the run for the owner's reports. A record that cannot be written costs one line on standard error, never the reply. */
+async function recordRun(deps: HelperCommandDeps, { record }: CallingSession, run: Pick<HelperRun, "at" | "runtime" | "result"> & { readonly helper: string }): Promise<void> {
+  if (!RUNTIME_ID.test(run.runtime)) return;
+  try {
+    await recordHelperRun(deps.stateDir, { ...run, ms: Math.max(0, deps.clock.now() - run.at), session: record.name, role: record.role, ref: record.ref });
+  } catch (error) {
+    deps.err(`klyro helper: this run is not recorded in ${safeText(helperRunsFile(deps.stateDir))}: ${safeText((error as Error).message)}\n`);
+  }
 }
 
 /** `--file`: only inside the session's recorded folder, since its text goes to a model provider. */
