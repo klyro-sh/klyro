@@ -2,21 +2,24 @@ import { createHash } from "node:crypto";
 import type { FindingComment, FindingThreadsRead, LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion, MAX_FACT } from "../decisions/model.js";
+import type { NewEvent } from "../events/bus.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseChangeRef, type TicketRef } from "../refs.js";
 import type { SessionService } from "../sessions/service.js";
 import { cut, safeText } from "../text.js";
 import type { PullHost } from "./clerk.js";
 import { errorReason } from "./errors.js";
+import { askedAgainLead, type FindingKey, findingFact, findingOf, isSigned, lostAskAgain, newestAnswer, parseFindingQuestionId, questionsAbout, signedMention, standingOf } from "./finding-answers.js";
 import { type FindingSeverity, type ReviewerState, reviewerStates, SAFE_PATH, SEVERITIES, sameLogin, type StateFinding, type StateStatus, time } from "./reviewer-state.js";
 import { type ClerkState, SENT_RETENTION_MS } from "./state.js";
 
 /**
  * Held review findings (SPEC "Held review findings"): a finding the AI
  * reviewer keeps on the PR after the worker contested it. Only the owner can
- * accept one, so the clerk asks them in the decision inbox, once per finding
- * id and head, and acts on their signed answer: it posts the accept command
- * from the owner's login, or tells the worker to fix it. No session ever posts
- * the accept.
+ * accept one, so the clerk asks them in the decision inbox and acts on their
+ * signed answer: it posts the accept command from the owner's login, or tells
+ * the worker to fix it. No session ever posts the accept. Only the newest
+ * answer about a finding counts, and a signed "fix" stands on later heads:
+ * finding-answers.ts holds both rules.
  *
  * A finding with a thread is held when the reviewer's newest reply there
  * upholds it and its change request is on the current head. The reviewer may
@@ -44,6 +47,7 @@ const ACCEPT_LINE = /`(@[A-Za-z0-9][A-Za-z0-9-]{0,38}) accept <reason>`/;
 /** Outcomes after which an accept or a fix is no longer needed. */
 const SETTLED_OUTCOMES: ReadonlySet<string> = new Set(["accepted", "fixed", "dismissed"]);
 
+export { parseFindingQuestionId, signedMention } from "./finding-answers.js";
 export { type FindingSeverity, type ReviewerState, reviewerStates, type StateFinding, type StateStatus } from "./reviewer-state.js";
 
 /** The heading the accept is recorded under in the PR body. */
@@ -110,14 +114,6 @@ interface Root {
 
 /** The clerk escalation state of an accept the clerk could not finish; the Now page shows it. */
 export const FINDING_ACTION_FAILED = "finding-action-failed";
-
-/** The mention the accept option of a signed question names: the reviewer the owner signed the accept for. */
-export function signedMention(posted: { readonly options: readonly { readonly id: string; readonly effect?: string | undefined }[] }): string | undefined {
-  const effect = posted.options.find((o) => o.id === "accept")?.effect;
-  return effect === undefined ? undefined : SIGNED_MENTION.exec(effect)?.[1];
-}
-
-const SIGNED_MENTION = /posts `(@[A-Za-z0-9][A-Za-z0-9-]{0,38}) accept /;
 
 /** Rules 1 and 2: a Bot root with the finding marker, and the accept line that names the mention. */
 function rootOf(first: FindingComment | undefined): Root | undefined {
@@ -301,9 +297,9 @@ function stateFacts(state: ReviewerState, stored: StateFinding): Pick<HeldFindin
   return { reviewer: state.reviewer, stateBy: state.by, ...(stored.rationale !== undefined ? { rationale: stored.rationale } : {}) };
 }
 
-/** The newest of `states` with a mention that stores `id`, with that stored finding. */
-function stateOf(states: readonly ReviewerState[], id: string): { state: ReviewerState & { mention: string }; stored: StateFinding } | undefined {
-  const state = newest(states.filter((s) => s.mention !== undefined && s.findings.some((f) => f.id === id)));
+/** The newest of `states` with a mention, `mention` when given, that stores `id`, with that stored finding. */
+function stateOf(states: readonly ReviewerState[], id: string, mention?: string): { state: ReviewerState & { mention: string }; stored: StateFinding } | undefined {
+  const state = newest(states.filter((s) => s.mention !== undefined && (mention === undefined || s.mention === mention) && s.findings.some((f) => f.id === id)));
   const stored = state?.findings.find((f) => f.id === id);
   if (state?.mention === undefined || stored === undefined) return undefined;
   return { state: { ...state, mention: state.mention }, stored };
@@ -325,32 +321,39 @@ export interface FindingStateFacts {
 /**
  * The finding as the newest reviewer state with a mention stores it, among
  * states whose Bot has a changes-requested review on the PR (on any head: an
- * accept answered on an older head still acts), or undefined. Pure.
+ * accept answered on an older head still acts), or undefined. With `mention`,
+ * only that reviewer's. Pure.
  */
-export function findingStateFor(read: FindingThreadsRead, findingId: string): FindingStateFacts | undefined {
+export function findingStateFor(read: FindingThreadsRead, findingId: string, mention?: string): FindingStateFacts | undefined {
   const reviewers = reviewerStates(read).filter((s) => requestedChanges(read, s.by));
-  const picked = stateOf(reviewers, findingId);
+  const picked = stateOf(reviewers, findingId, mention);
   if (picked === undefined) return undefined;
   const { state, stored } = picked;
   return { mention: state.mention, severity: stored.severity, ...(stored.path !== undefined ? { path: stored.path } : {}), newestOutcome: stored.status };
 }
 
-/** The finding's thread, or else its newest reviewer state: what the act steps read. Pure. */
-export function findingLookup(read: FindingThreadsRead, findingId: string): FindingThreadFacts | FindingStateFacts | undefined {
-  return findingThreadFor(read, findingId) ?? findingStateFor(read, findingId);
+/**
+ * The finding's thread, or else its newest reviewer state: what the act steps
+ * read. Two reviewers can use one id, so the one of `mention` comes first;
+ * another's counts only when that reviewer has none, as when the thread names
+ * another reviewer since. Pure.
+ */
+export function findingLookup(read: FindingThreadsRead, findingId: string, mention?: string): FindingThreadFacts | FindingStateFacts | undefined {
+  const own = findingThreadFor(read, findingId, mention) ?? findingStateFor(read, findingId, mention);
+  return own ?? (mention !== undefined ? findingLookup(read, findingId) : undefined);
 }
 
 /**
  * The thread of one finding, by rules 1 and 2 only: the accept step reads it
  * when the finding may no longer be held. A `fixed` outcome no longer counts
  * once the newest state by the root's login, in a newer comment, stores the
- * finding upheld: the newest outcome is then `upheld`. Pure; undefined when no
- * thread has it.
+ * finding upheld: the newest outcome is then `upheld`. With `mention`, only
+ * that reviewer's thread. Pure; undefined when no thread has it.
  */
-export function findingThreadFor(read: FindingThreadsRead, findingId: string): FindingThreadFacts | undefined {
+export function findingThreadFor(read: FindingThreadsRead, findingId: string, mention?: string): FindingThreadFacts | undefined {
   for (const thread of read.threads) {
     const root = rootOf(thread.comments[0]);
-    if (root === undefined || root.id !== findingId) continue;
+    if (root === undefined || root.id !== findingId || (mention !== undefined && root.mention !== mention)) continue;
     const outcome = newest(outcomesOf(root, thread.comments));
     const upheld = outcome?.kind === "fixed" ? rootUpheldState(reviewerStates(read), root) : undefined;
     const cameBack = upheld !== undefined && !settledDespite(outcome, upheld.state);
@@ -374,12 +377,6 @@ export function findingQuestionId(pr: string, findingId: string, head: string): 
   return `finding-${findingId}-${findingHeadTag(pr, head)}`;
 }
 
-/** The finding id and head tag a question id carries, or undefined for any other id. */
-export function parseFindingQuestionId(id: string): { findingId: string; headTag: string } | undefined {
-  const m = /^finding-([0-9a-z]{1,16})-([0-9a-f]{10})(?:-[1-9][0-9]*)?$/.exec(id);
-  return m === null ? undefined : { findingId: m[1] ?? "", headTag: m[2] ?? "" };
-}
-
 /**
  * GitHub text for an evidence fact: cut to at most `max`, escaped and
  * JSON-quoted, and cut further while the fact would pass MAX_FACT, so a text
@@ -392,6 +389,14 @@ function quotedFact(lead: string, text: string, max: number): string {
   }
   return `${lead}""`;
 }
+
+/** The evidence fact of a question asked again with `klyro decision ask-again`: the decision it follows and the reason, as quoted data. */
+export function askedAgainFact(decisionId: string, reason: string): string {
+  return quotedFact(askedAgainLead(decisionId), reason, MAX_ASK_AGAIN_REASON);
+}
+
+/** The longest reason `klyro decision ask-again` takes, in UTF-16 code units. */
+export const MAX_ASK_AGAIN_REASON = 600;
 
 function placeText(f: { readonly path?: string; readonly line?: number }): string {
   if (f.path === undefined) return "(no file named)";
@@ -412,8 +417,11 @@ function heldFacts(f: HeldFinding, sha7: string): string[] {
   ];
 }
 
-/** The question that asks the owner to accept a held finding or have the worker fix it. GitHub text goes in only as quoted data. */
-export function findingQuestion(track: string, ticket: string, pull: Pick<LinkedPull, "ref" | "url" | "headSha">, f: HeldFinding): Record<string, unknown> {
+/**
+ * The question that asks the owner to accept a held finding or have the worker fix it. GitHub text goes in only as
+ * quoted data. `again` is the fact that says why a finding they answered with "fix" is asked again.
+ */
+export function findingQuestion(track: string, ticket: string, pull: Pick<LinkedPull, "ref" | "url" | "headSha">, f: HeldFinding, again?: string): Record<string, unknown> {
   const pr = formatChangeRef(pull.ref);
   const sha7 = pull.headSha.slice(0, 7);
   const source = pull.url;
@@ -428,7 +436,8 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
     question: `Accept AI review finding \`${f.id}\` on ${pr} as intended?`,
     why: `${f.stateAfterHead === true ? `The AI review keeps finding ${f.id} on ${pr}` : `The AI review upheld finding ${f.id} on ${pr} at ${sha7}`} after the worker contested it. Only you can accept a finding; until you decide, the PR stays at changes requested.`,
     evidence: [
-      { fact: `Finding ${f.id}, severity ${f.severity}, ${placeText(f)}`, source },
+      { fact: findingFact(f.id, f.severity, placeText(f)), source },
+      ...(again !== undefined ? [{ fact: again, source }] : []),
       { fact: quotedFact("Title (GitHub text, shown as data): ", f.title, 200), source },
       { fact: quotedFact(`The contest by ${contestBy} (GitHub text, shown as data): `, f.reason, 600), source },
       {
@@ -504,6 +513,32 @@ export function findingFixText(findingId: string, pr: string, decisionId: string
   return `Klyro: the owner wants AI review finding ${findingId} on ${pr} fixed, not accepted (decision ${decisionId}). Fix it and push; do not contest it again.`;
 }
 
+/** The fixed message a worker gets when the review still keeps, on a new head, a finding the owner wants fixed. */
+export function findingStandsText(findingId: string, pr: string, sha7: string, decisionId: string): string {
+  return `Klyro: the AI review still keeps finding ${findingId} on ${pr} at ${sha7}. The owner's answer stands (decision ${decisionId}): fix it and push; do not contest it again. If it cannot be fixed as asked, tell your manager with klyro worker ask.`;
+}
+
+/** In `sent` once the worker heard, on this head, that the owner wants the finding fixed. */
+function standsWorkerKey(decisionId: string, head: string): string {
+  return `finding-stands-worker:${decisionId}:${head}`;
+}
+
+/** Whether the worker heard that the owner's "fix" stands on this head. */
+type WorkerTold = "told" | "no-worker" | "not-sent";
+
+const WORKER_TOLD: Readonly<Record<WorkerTold, string>> = {
+  told: "Klyro told the worker to fix it.",
+  "no-worker": "No live worker was found to tell; Klyro tries again on its next run.",
+  "not-sent": "The message to the worker could not be sent; Klyro tries again on its next run.",
+};
+
+/** The detail of a `finding-stands` event: Klyro's words, refs, a short SHA and ids only. `lost` is a question asked again that a new head took back. */
+export function findingStandsDetail(at: { findingId: string; pr: string; sha7: string; decisionId: string; worker: WorkerTold; lost?: string | undefined }): string {
+  const command = `\`klyro decision ask-again ${at.decisionId} --reason "<why>"\``;
+  const lost = at.lost === undefined ? "" : ` The question ${at.lost}, asked again, was withdrawn unanswered because of a new head: ask again if the finding still cannot be fixed as asked.`;
+  return `${at.pr}: the AI review still keeps finding ${at.findingId} at ${at.sha7}. The owner's "fix" stands (decision ${at.decisionId}), so Klyro does not ask them again. ${WORKER_TOLD[at.worker]} If it cannot be fixed as asked: ${command}.${lost}`;
+}
+
 /** What the held-finding flow needs from the clerk's services. */
 export interface HeldFindingsDeps {
   readonly pulls: Pick<PullHost, "body" | "findingThreads" | "comment" | "writeBody">;
@@ -516,6 +551,8 @@ export interface HeldFindingsDeps {
 export interface HeldFindingsRun {
   readonly track: TicketRef;
   readonly state: ClerkState;
+  /** Queues an event unless one with this key was already sent or queued. */
+  emit(key: string, event: NewEvent): void;
   /** The clerk's clock, in ms. */
   now(): number;
   /** Records an action the clerk took (or would take on a dry run). */
@@ -528,7 +565,6 @@ export interface HeldFindingsRun {
   readonly clerkSession: string;
 }
 
-
 /**
  * The clerk's held-finding flow for one run of one track: asks the owner,
  * acts on a signed answer, and withdraws questions that no longer apply.
@@ -536,6 +572,9 @@ export interface HeldFindingsRun {
  * asks and acts on nothing.
  */
 export class HeldFindings {
+  /** Whether each answer read this run may be acted on, by decision and when it was answered. */
+  private readonly signatures = new Map<string, Promise<boolean>>();
+
   constructor(
     private readonly deps: HeldFindingsDeps,
     private readonly run: HeldFindingsRun,
@@ -551,100 +590,168 @@ export class HeldFindings {
     return (await inbox.store.list({ pr: formatChangeRef(pull) })).filter(isClerkFindingQuestion);
   }
 
-  /** Acts on each signed answer to a held-finding question for this PR. */
-  async act(ticket: string, pull: LinkedPull, workerName: string | undefined): Promise<void> {
+  /** Whether an answer is settled and signed. `act` and `check` of one run share the check of one answer. */
+  private signed(decision: Decision): Promise<boolean> {
     const inbox = this.deps.inbox;
+    if (inbox === undefined) return Promise.resolve(false);
+    const key = `${decision.posted.id} ${decision.answer?.at ?? ""}`;
+    let signed = this.signatures.get(key);
+    if (signed === undefined) {
+      signed = inbox.viewOf(decision).then(isSigned);
+      this.signatures.set(key, signed);
+    }
+    return signed;
+  }
+
+  /** Acts on the newest answer about each finding of this PR, and settles the older ones. */
+  async act(ticket: string, pull: LinkedPull, workerName: string | undefined): Promise<void> {
     const { findingThreads, comment, writeBody } = this.deps.pulls;
-    if (inbox === undefined || findingThreads === undefined || comment === undefined || writeBody === undefined) return;
-    for (const decision of await this.questions(pull.ref)) {
+    if (this.deps.inbox === undefined || findingThreads === undefined || comment === undefined || writeBody === undefined) return;
+    const questions = await this.questions(pull.ref);
+    for (const decision of questions) {
       if (decision.status !== "answered" || decision.answer === undefined) continue;
-      const id = decision.posted.id;
-      const parsed = parseFindingQuestionId(id);
-      if (parsed === undefined) continue;
-      if (decision.acted !== undefined) {
-        const actedAt = Date.parse(decision.acted.at);
-        if (decision.acted.chosen === "accept") await this.accept(ticket, pull, id, parsed.findingId, actedAt, signedMention(decision.posted));
-        else if (decision.acted.chosen === "fix") await this.retryFix(ticket, pull, id, parsed.findingId, actedAt, workerName);
-        continue;
-      }
-      const view = await inbox.viewOf(decision);
-      if (!view.settled || view.signature.state !== "signed") {
-        const why = view.signature.state === "invalid" ? view.signature.why : "no signature";
-        this.run.note(`${id}: the answer is not signed (${why}); Klyro does not act on it`);
-        continue;
-      }
-      const chosen = decision.answer.chosen;
-      if (chosen === "accept") {
-        this.run.act(`accept finding ${parsed.findingId} on ${formatChangeRef(pull.ref)}: you answered ${id} with "accept"`);
-        if (this.dry) continue;
-        await inbox.store.acted(id, "accept");
-        await this.accept(ticket, pull, id, parsed.findingId, this.run.now(), signedMention(decision.posted));
-      } else if (chosen === "fix") {
-        await this.firstFix(ticket, pull, id, parsed.findingId, workerName);
-      } else {
-        this.run.note(`${id}: the answer "${safeText(chosen)}" is not one Klyro acts on`);
-      }
+      const finding = findingOf(decision);
+      if (finding === undefined) continue;
+      const newest = newestAnswer(questions, finding) ?? decision;
+      if (newest.posted.id !== decision.posted.id) await this.settleOlder(pull, decision, finding, newest);
+      else if (decision.acted !== undefined) await this.finish(ticket, pull, decision, finding, decision.acted, workerName);
+      else await this.actOnNewest(ticket, pull, decision, finding, decision.answer.chosen, workerName);
+    }
+  }
+
+  /** An answer a newer one replaced: nothing is posted or sent for it. One not acted on is withdrawn once the newer one is signed. */
+  private async settleOlder(pull: LinkedPull, decision: Decision, finding: FindingKey, newest: Decision): Promise<void> {
+    const id = decision.posted.id;
+    if (decision.acted !== undefined) {
+      if (decision.acted.chosen === "accept") await this.recordPosted(pull, id, finding);
+      return;
+    }
+    if (!(await this.signed(newest))) {
+      this.run.note(`${id}: a newer answer, ${newest.posted.id}, is not signed; Klyro acts on neither`);
+      return;
+    }
+    const reason = `${newest.posted.id} answers it`;
+    this.run.act(`withdraw ${id}: ${reason}`);
+    if (this.dry) return;
+    try {
+      await this.deps.inbox?.store.withdraw(id, reason, { answerAt: decision.answer?.at, by: "clerk" });
+    } catch (error) {
+      this.run.note(`${id}: not withdrawn (${errorReason(error)}); tried next run`);
+    }
+  }
+
+  /** Finishes what an answer acted on still owes. */
+  private async finish(ticket: string, pull: LinkedPull, decision: Decision, finding: FindingKey, acted: NonNullable<Decision["acted"]>, workerName: string | undefined): Promise<void> {
+    const actedAt = Date.parse(acted.at);
+    if (acted.chosen === "accept") await this.accept(ticket, pull, decision, finding, actedAt);
+    else if (acted.chosen === "fix") await this.retryFix(ticket, pull, decision, finding.findingId, actedAt, workerName);
+  }
+
+  /** Acts on the newest answer about a finding, once, when it is signed. */
+  private async actOnNewest(ticket: string, pull: LinkedPull, decision: Decision, finding: FindingKey, chosen: string, workerName: string | undefined): Promise<void> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return;
+    const id = decision.posted.id;
+    if (!(await this.signed(decision))) {
+      const { signature } = await inbox.viewOf(decision);
+      const why = signature.state === "invalid" ? signature.why : "no signature";
+      this.run.note(`${id}: the answer is not signed (${why}); Klyro does not act on it`);
+      return;
+    }
+    if (chosen === "accept") {
+      this.run.act(`accept finding ${finding.findingId} on ${formatChangeRef(pull.ref)}: you answered ${id} with "accept"`);
+      if (this.dry) return;
+      await inbox.store.acted(id, "accept");
+      await this.accept(ticket, pull, decision, finding, this.run.now());
+    } else if (chosen === "fix") {
+      await this.firstFix(ticket, pull, id, finding, workerName);
+    } else {
+      this.run.note(`${id}: the answer "${safeText(chosen)}" is not one Klyro acts on`);
     }
   }
 
   /** The accept's two steps, each once: post the accept command, then record it in the PR body. */
-  private async accept(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number, signed: string | undefined): Promise<void> {
+  private async accept(ticket: string, pull: LinkedPull, decision: Decision, finding: FindingKey, actedAt: number): Promise<void> {
     const state = this.run.state;
+    const id = decision.posted.id;
+    const { findingId } = finding;
     const acceptKey = `finding-accept:${id}`;
-    const recordKey = `finding-record:${id}`;
-    if (state.sent[acceptKey] !== undefined && state.sent[recordKey] !== undefined) return;
-    const now = this.run.now();
-    if (now - actedAt > SENT_RETENTION_MS) return this.acceptRetentionOver(ticket, pull, id, findingId, actedAt);
+    if (state.sent[acceptKey] !== undefined && state.sent[`finding-record:${id}`] !== undefined) return;
+    if (this.run.now() - actedAt > SENT_RETENTION_MS) return this.acceptRetentionOver(ticket, pull, id, finding, actedAt);
+    if (state.sent[acceptKey] !== undefined) return this.recordPosted(pull, id, finding);
     if (this.dry) return;
-    const pr = formatChangeRef(pull.ref);
-    const { findingThreads, comment, writeBody, body } = this.deps.pulls;
-    if (findingThreads === undefined || comment === undefined || writeBody === undefined) return;
-    let thread;
-    try {
-      thread = findingLookup(await findingThreads(pull.ref), findingId);
-    } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); the accept for ${id} is tried next run`);
+    if (!(await this.signed(decision))) {
+      this.run.note(`${id}: the signature of the "accept" no longer verifies; nothing posted`);
       return;
     }
-    if (state.sent[acceptKey] === undefined) {
-      if (thread === undefined) {
-        this.run.note(`${id}: finding ${findingId} is in no thread or review state on ${pr}; the accept is tried next run`);
-        return;
-      }
-      if (thread.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
-        this.run.note(`${id}: finding ${findingId} is already ${thread.newestOutcome}; nothing posted`);
-      } else if (thread.mention !== signed) {
-        // The command goes only to the reviewer the owner signed for, never to one the thread names since.
-        this.run.note(`${id}: finding ${findingId}'s thread names ${thread.mention}, not the ${signed ?? "reviewer"} you signed for; nothing posted`);
-        return;
-      } else {
-        this.run.act(`post the accept for finding ${findingId} on ${pr} (${id})`);
-        try {
-          await comment(pull.ref, `${thread.mention} accept ${findingId} accepted as intended by the owner in Klyro decision ${id}`);
-        } catch (error) {
-          this.run.note(`${pr}: the accept for ${id} could not be posted (${errorReason(error)}); tried next run`);
-          return;
-        }
-      }
-      state.sent[acceptKey] = this.run.now();
-      await this.run.save();
+    const pr = formatChangeRef(pull.ref);
+    const read = await this.lookup(pull, finding, `the accept for ${id}`);
+    const comment = this.deps.pulls.comment;
+    if (read === undefined || comment === undefined) return;
+    const { thread } = read;
+    if (thread === undefined) {
+      this.run.note(`${id}: finding ${findingId} is in no thread or review state on ${pr}; the accept is tried next run`);
+      return;
     }
-    if (state.sent[recordKey] === undefined) {
+    if (thread.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
+      this.run.note(`${id}: finding ${findingId} is already ${thread.newestOutcome}; nothing posted`);
+    } else if (thread.mention !== finding.mention) {
+      // The command goes only to the reviewer the owner signed for, never to one the thread names since.
+      this.run.note(`${id}: finding ${findingId}'s thread names ${thread.mention}, not the ${finding.mention ?? "reviewer"} you signed for; nothing posted`);
+      return;
+    } else {
+      this.run.act(`post the accept for finding ${findingId} on ${pr} (${id})`);
       try {
-        const current = await body(pull.ref);
-        // A thread gone since the accept was posted still gets its record, without a severity or place.
-        const next = recordAcceptedFinding(current, acceptedFindingLine(findingId, thread?.severity ?? "unknown", thread ?? {}, id), id);
-        if (next !== current) {
-          this.run.act(`record the accept of ${findingId} in ${pr}'s body`);
-          await writeBody(pull.ref, next);
-        }
+        await comment(pull.ref, `${thread.mention} accept ${findingId} accepted as intended by the owner in Klyro decision ${id}`);
       } catch (error) {
-        this.run.note(`${pr}: the accept for ${id} could not be recorded in its body (${errorReason(error)}); tried next run`);
+        this.run.note(`${pr}: the accept for ${id} could not be posted (${errorReason(error)}); tried next run`);
         return;
       }
-      state.sent[recordKey] = this.run.now();
-      await this.run.save();
     }
+    state.sent[acceptKey] = this.run.now();
+    await this.run.save();
+    await this.record(pull, id, findingId, thread);
+  }
+
+  /** The finding as the PR's review threads and states have it now; undefined, with a note, when they cannot be read. */
+  private async lookup(pull: LinkedPull, finding: FindingKey, what: string): Promise<{ thread: ReturnType<typeof findingLookup> } | undefined> {
+    const findingThreads = this.deps.pulls.findingThreads;
+    if (findingThreads === undefined) return undefined;
+    try {
+      return { thread: findingLookup(await findingThreads(pull.ref), finding.findingId, finding.mention) };
+    } catch (error) {
+      this.run.note(`${formatChangeRef(pull.ref)}: review threads could not be read (${errorReason(error)}); ${what} is tried next run`);
+      return undefined;
+    }
+  }
+
+  /** Records in the PR body an accept already posted, also one a newer answer replaced since. Posts nothing. */
+  private async recordPosted(pull: LinkedPull, id: string, finding: FindingKey): Promise<void> {
+    const { sent } = this.run.state;
+    if (this.dry || sent[`finding-accept:${id}`] === undefined || sent[`finding-record:${id}`] !== undefined) return;
+    const read = await this.lookup(pull, finding, `the accept for ${id}`);
+    if (read !== undefined) await this.record(pull, id, finding.findingId, read.thread);
+  }
+
+  /** Writes the accept's line in the PR body, once. */
+  private async record(pull: LinkedPull, id: string, findingId: string, thread: ReturnType<typeof findingLookup>): Promise<void> {
+    const pr = formatChangeRef(pull.ref);
+    const { body, writeBody } = this.deps.pulls;
+    if (writeBody === undefined) return;
+    try {
+      const current = await body(pull.ref);
+      // A thread gone since the accept was posted still gets its record, without a severity or place.
+      const next = recordAcceptedFinding(current, acceptedFindingLine(findingId, thread?.severity ?? "unknown", thread ?? {}, id), id);
+      if (next !== current) {
+        this.run.act(`record the accept of ${findingId} in ${pr}'s body`);
+        await writeBody(pull.ref, next);
+      }
+    } catch (error) {
+      this.run.note(`${pr}: the accept for ${id} could not be recorded in its body (${errorReason(error)}); tried next run`);
+      return;
+    }
+    this.run.state.sent[`finding-record:${id}`] = this.run.now();
+    await this.run.save();
   }
 
   /**
@@ -652,7 +759,7 @@ export class HeldFindings {
    * decides from the PR body and the thread alone, and raises the accept to
    * the owner when either shows it unfinished.
    */
-  private async acceptRetentionOver(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number): Promise<void> {
+  private async acceptRetentionOver(ticket: string, pull: LinkedPull, id: string, finding: FindingKey, actedAt: number): Promise<void> {
     const pr = formatChangeRef(pull.ref);
     const { findingThreads, body } = this.deps.pulls;
     if (findingThreads === undefined) return;
@@ -660,7 +767,7 @@ export class HeldFindings {
     let thread;
     try {
       current = await body(pull.ref);
-      thread = findingLookup(await findingThreads(pull.ref), findingId);
+      thread = findingLookup(await findingThreads(pull.ref), finding.findingId, finding.mention);
     } catch (error) {
       this.run.note(`${pr}: could not check the accept for ${id} (${errorReason(error)}); checked next run`);
       return;
@@ -676,23 +783,19 @@ export class HeldFindings {
       state: FINDING_ACTION_FAILED,
       since: actedAt,
       at: now,
-      text: findingStuckText(pr, id, findingId),
+      text: findingStuckText(pr, id, finding.findingId),
     };
   }
 
   /** A signed "fix" not yet acted on: mark it and message the worker, unless the finding is already settled. */
-  private async firstFix(ticket: string, pull: LinkedPull, id: string, findingId: string, workerName: string | undefined): Promise<void> {
+  private async firstFix(ticket: string, pull: LinkedPull, id: string, finding: FindingKey, workerName: string | undefined): Promise<void> {
+    const { findingId } = finding;
     const inbox = this.deps.inbox;
-    const findingThreads = this.deps.pulls.findingThreads;
-    if (inbox === undefined || findingThreads === undefined) return;
+    if (inbox === undefined) return;
     const pr = formatChangeRef(pull.ref);
-    let thread;
-    try {
-      thread = findingLookup(await findingThreads(pull.ref), findingId);
-    } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); the fix for ${id} is tried next run`);
-      return;
-    }
+    const read = await this.lookup(pull, finding, `the fix for ${id}`);
+    if (read === undefined) return;
+    const { thread } = read;
     const fixKey = `finding-fix:${id}`;
     if (thread?.newestOutcome !== undefined && SETTLED_OUTCOMES.has(thread.newestOutcome)) {
       this.run.note(`${id}: finding ${findingId} is already ${thread.newestOutcome}; no message sent`);
@@ -712,9 +815,19 @@ export class HeldFindings {
     await this.sendFix(workerName, pull, id, findingId);
   }
 
-  /** A "fix" acted on whose message did not go out: sent again while its key is missing, within SENT_RETENTION_MS. Never raised. */
-  private async retryFix(ticket: string, pull: LinkedPull, id: string, findingId: string, actedAt: number, workerName: string | undefined): Promise<void> {
-    if (this.run.state.sent[`finding-fix:${id}`] !== undefined || this.run.now() - actedAt > SENT_RETENTION_MS) return;
+  /** Whether the message of a "fix" acted on is still owed: its key is missing, within SENT_RETENTION_MS. */
+  private fixOwed(id: string, actedAt: number): boolean {
+    return this.run.state.sent[`finding-fix:${id}`] === undefined && this.run.now() - actedAt <= SENT_RETENTION_MS;
+  }
+
+  /** A "fix" acted on whose message did not go out: sent again while it is owed. Never raised. */
+  private async retryFix(ticket: string, pull: LinkedPull, decision: Decision, findingId: string, actedAt: number, workerName: string | undefined): Promise<void> {
+    const id = decision.posted.id;
+    if (!this.fixOwed(id, actedAt)) return;
+    if (!(await this.signed(decision))) {
+      this.run.note(`${id}: the signature of the "fix" no longer verifies; no message sent`);
+      return;
+    }
     if (workerName === undefined) {
       this.run.note(`${id}: no live worker for ${ticket}; the fix message waits for the next run`);
       return;
@@ -733,55 +846,113 @@ export class HeldFindings {
       return;
     }
     this.run.state.sent[`finding-fix:${id}`] = this.run.now();
+    // It says all that the message about a standing answer would say on this head.
+    this.run.state.sent[standsWorkerKey(id, pull.headSha)] = this.run.now();
     await this.run.save();
   }
 
   /**
    * Withdraws open questions asked about another head, then, while the PR has
-   * changes requested, asks once per held finding
-   * on this head. The decision store is the dedupe: a base id that exists,
-   * even withdrawn, is never asked again.
+   * changes requested, looks at each finding held on this head that has no
+   * question about it here, not even a withdrawn one: a signed "fix" that
+   * stands is told to the worker and the manager, and anything else is asked.
    */
-  async check(ticket: string, pull: LinkedPull): Promise<void> {
-    const inbox = this.deps.inbox;
-    if (inbox === undefined) return;
-    const pr = formatChangeRef(pull.ref);
-    const tag = findingHeadTag(pr, pull.headSha);
-    const sha7 = pull.headSha.slice(0, 7);
-    for (const decision of await this.questions(pull.ref)) {
-      if (decision.status !== "open" || parseFindingQuestionId(decision.posted.id)?.headTag === tag) continue;
-      this.run.act(`withdraw ${decision.posted.id}: ${pr} has a new head, ${sha7}`);
-      if (this.dry) continue;
-      try {
-        // Only while it is still unanswered: a signed answer given since the list is acted on next run.
-        await inbox.store.withdraw(decision.posted.id, `${pr} has a new head, ${sha7}`, { answerAt: undefined });
-      } catch (error) {
-        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); its answer is acted on next run`);
-      }
-    }
-    const findingThreads = this.deps.pulls.findingThreads;
-    if (findingThreads === undefined || this.deps.pulls.comment === undefined || this.deps.pulls.writeBody === undefined) return;
+  async check(ticket: string, pull: LinkedPull, workerName: string | undefined): Promise<void> {
+    if (this.deps.inbox === undefined) return;
+    await this.withdrawOtherHeads(pull);
+    const { findingThreads, comment, writeBody } = this.deps.pulls;
+    if (findingThreads === undefined || comment === undefined || writeBody === undefined) return;
     if (pull.reviewDecision !== "changes_requested") return;
     let read;
     try {
       read = await findingThreads(pull.ref);
     } catch (error) {
-      this.run.note(`${pr}: review threads could not be read (${errorReason(error)}); held findings are checked next run`);
+      this.run.note(`${formatChangeRef(pull.ref)}: review threads could not be read (${errorReason(error)}); held findings are checked next run`);
       return;
     }
     // A push between the two reads: the next run reads the new head.
     if (read.headSha !== pull.headSha) return;
-    for (const finding of heldFindings(read)) {
-      const base = findingQuestionId(pr, finding.id, pull.headSha);
-      if ((await inbox.store.latest(base)) !== undefined) continue;
-      this.run.act(`ask in the inbox whether to accept finding ${finding.id} on ${pr}`);
+    const questions = await this.questions(pull.ref);
+    for (const finding of heldFindings(read)) await this.checkFinding(ticket, pull, finding, questions, workerName);
+  }
+
+  /** Withdraws each open question about another head than the PR has now. */
+  private async withdrawOtherHeads(pull: LinkedPull): Promise<void> {
+    const pr = formatChangeRef(pull.ref);
+    const tag = findingHeadTag(pr, pull.headSha);
+    const reason = `${pr} has a new head, ${pull.headSha.slice(0, 7)}`;
+    for (const decision of await this.questions(pull.ref)) {
+      if (decision.status !== "open" || parseFindingQuestionId(decision.posted.id)?.headTag === tag) continue;
+      this.run.act(`withdraw ${decision.posted.id}: ${reason}`);
       if (this.dry) continue;
       try {
-        await inbox.post(findingQuestion(formatTicketRef(this.run.track), ticket, pull, finding), { clerk: true });
+        // Only while it is still unanswered: a signed answer given since the list is acted on next run.
+        await this.deps.inbox?.store.withdraw(decision.posted.id, reason, { answerAt: undefined, by: "clerk" });
       } catch (error) {
-        this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorReason(error)}); asked again next run`);
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); its answer is acted on next run`);
       }
     }
+  }
+
+  /** One finding held on this head: nothing when it has a question here, else the standing "fix" or a question, which is added to `questions`. */
+  private async checkFinding(ticket: string, pull: LinkedPull, finding: HeldFinding, questions: Decision[], workerName: string | undefined): Promise<void> {
+    const inbox = this.deps.inbox;
+    if (inbox === undefined) return;
+    const pr = formatChangeRef(pull.ref);
+    const about: FindingKey = { findingId: finding.id, mention: finding.mention };
+    const tag = findingHeadTag(pr, pull.headSha);
+    const onHead = (d: Decision) => parseFindingQuestionId(d.posted.id)?.headTag === tag;
+    if (questionsAbout(questions, about).some(onHead)) return;
+    const newest = newestAnswer(questions, about);
+    const standing = standingOf(newest, newest !== undefined && (await this.signed(newest)), finding.severity);
+    if (standing.kind === "stands") return this.stands(ticket, pull, about, standing.decision, questions, workerName);
+    this.run.act(`ask in the inbox whether to accept finding ${finding.id} on ${pr}`);
+    if (this.dry) return;
+    // Another reviewer's finding with the same id may have the base id on this head: this one then takes the next number.
+    const fresh = questions.some((d) => onHead(d) && findingOf(d)?.findingId === finding.id);
+    try {
+      const { decision } = await inbox.post(findingQuestion(formatTicketRef(this.run.track), ticket, pull, finding, standing.again), { clerk: true, fresh });
+      questions.push(decision);
+    } catch (error) {
+      this.run.note(`${pr}: the question about finding ${finding.id} could not be posted (${errorReason(error)}); asked again next run`);
+    }
+  }
+
+  /** The owner's "fix" stands on this head: tells the worker and the manager, each once per decision and head, once the answer was acted on. */
+  private async stands(ticket: string, pull: LinkedPull, finding: FindingKey, decision: Decision, questions: readonly Decision[], workerName: string | undefined): Promise<void> {
+    if (decision.acted === undefined) return;
+    const decisionId = decision.posted.id;
+    const pr = formatChangeRef(pull.ref);
+    const sha7 = pull.headSha.slice(0, 7);
+    const worker = await this.tellStands(pull, finding.findingId, decisionId, Date.parse(decision.acted.at), workerName);
+    if (this.dry) return;
+    const lost = lostAskAgain(questions, finding, decision)?.posted.id;
+    this.run.emit(`finding-stands:${decisionId}:${pull.headSha}`, {
+      type: "finding-stands",
+      ticket,
+      pr,
+      detail: findingStandsDetail({ findingId: finding.findingId, pr, sha7, decisionId, worker, lost }),
+    });
+  }
+
+  private async tellStands(pull: LinkedPull, findingId: string, decisionId: string, actedAt: number, workerName: string | undefined): Promise<WorkerTold> {
+    const key = standsWorkerKey(decisionId, pull.headSha);
+    if (this.run.state.sent[key] !== undefined) return "told";
+    if (workerName === undefined) return "no-worker";
+    // The decision's own fix message failed this run: it is the one to send again, and it stands for this one.
+    if (this.fixOwed(decisionId, actedAt)) return "not-sent";
+    const pr = formatChangeRef(pull.ref);
+    this.run.act(`tell ${workerName} that your "fix" of finding ${findingId} on ${pr} stands (${decisionId})`);
+    if (this.dry) return "not-sent";
+    try {
+      await this.deps.sessions.send(workerName, findingStandsText(findingId, pr, pull.headSha.slice(0, 7), decisionId));
+    } catch (error) {
+      this.run.note(`${workerName}: the message that ${decisionId} stands was not sent (${errorReason(error)}); tried next run`);
+      return "not-sent";
+    }
+    this.run.state.sent[key] = this.run.now();
+    await this.run.save();
+    return "told";
   }
 
   /** Withdraws every held-finding question for the PR that is not withdrawn and not acted on: it merged or closed. */

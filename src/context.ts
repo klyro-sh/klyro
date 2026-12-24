@@ -25,6 +25,7 @@ import { ShippedReader } from "./github/shipped-details.js";
 import { Clerk, type ClerkDeps } from "./pipeline/clerk.js";
 import { PipelineRunner } from "./pipeline/runner.js";
 import { pluginDir } from "./plugin/hooks.js";
+import type { AskAgainDeps } from "./pipeline/ask-again.js";
 import { ClerkStateStore, escalationsOf, healthStalls, mergeHolds } from "./pipeline/state.js";
 import { liveWaits, RunnerWaitsStore } from "./pipeline/waits.js";
 import { ciRunLinks } from "./pipeline/ci-runs.js";
@@ -457,6 +458,16 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     now: () => clock.now(),
   });
   return { inbox, passkeys, remoteKeys, config };
+}
+
+/** What `klyro decision ask-again` reads the PR with. It signs in to GitHub on the first read, so a refusal before that needs no token. */
+export function askAgainDeps(deps: ContextDeps, inbox: Inbox): AskAgainDeps {
+  const hosts = retryingOnce(() => signInCodeHosts(deps));
+  return {
+    inbox,
+    linked: async (ticket) => codeHostFor(await hosts(), ticket).changesClosing(ticket),
+    findingThreads: async (change) => codeHostFor(await hosts(), change).findingThreads(change),
+  };
 }
 
 /** Passkeys registered from the owner's other devices over Tailscale, with the public copy owner rulings are checked against. */

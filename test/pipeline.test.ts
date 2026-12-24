@@ -5464,7 +5464,7 @@ describe("clerk", () => {
 
   describe("a PR that waits in review with no approval on its head", () => {
     const DETAIL =
-      "o/r#10 is green on aaaaaaa and has had no approval on that head for 20 minutes (review required); o/r#2's worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread";
+      "o/r#10 is green on aaaaaaa and has had no approval on that head for 20 minutes (review required); o/r#2's worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread. A finding the owner answered with \"fix\" is fixed, not contested again.";
     const worker = (state: string): SessionView => ({
       record: { name: "w-2", role: "worker", ref: "o/r#2", cwd: "/w", startedAt: new Date(0).toISOString() },
       state: "running",
@@ -6433,7 +6433,7 @@ describe("clerk: review activity on the same head", () => {
     const events = await w.changes();
     expect(events).toHaveLength(2);
     expect((await w.keys())[1]).toBe(`changes-requested:o/r#10:activity:${at}`);
-    expect(events[1]?.detail).toBe("o/r#10: review threads need the worker on aaaaaaa: new T2; fix each or contest it in its thread");
+    expect(events[1]?.detail).toBe('o/r#10: review threads need the worker on aaaaaaa: new T2; fix each or contest it in its thread. A finding the owner answered with "fix" is fixed, not contested again.');
     await w.run();
     expect(await w.changes()).toHaveLength(2);
   });
@@ -6483,7 +6483,7 @@ describe("clerk: review activity on the same head", () => {
     await w.run();
     const events = await w.changes();
     expect(events).toHaveLength(2);
-    expect(events[1]?.detail).toBe(`o/r#10: review threads need the worker on ${NEW_HEAD.slice(0, 7)}: new T2; fix each or contest it in its thread`);
+    expect(events[1]?.detail).toBe(`o/r#10: review threads need the worker on ${NEW_HEAD.slice(0, 7)}: new T2; fix each or contest it in its thread. A finding the owner answered with "fix" is fixed, not contested again.`);
     expect((await w.keys())[1]).toBe(`changes-requested:o/r#10:activity:${at}`);
 
     const v = await setup({ threads: [bot("T1")] });
@@ -6517,7 +6517,7 @@ describe("clerk: review activity on the same head", () => {
     await w.run();
     w.pull.threads = [bot("T")];
     const first = await w.run();
-    expect((await w.changes()).map((e) => e.detail)).toEqual(["o/r#10: review threads need the worker on aaaaaaa: reopened T; fix each or contest it in its thread"]);
+    expect((await w.changes()).map((e) => e.detail)).toEqual(['o/r#10: review threads need the worker on aaaaaaa: reopened T; fix each or contest it in its thread. A finding the owner answered with "fix" is fixed, not contested again.']);
     expect(await w.keys()).toEqual([`changes-requested:o/r#10:activity:${first}`]);
     await w.run();
     expect(await w.changes()).toHaveLength(1);

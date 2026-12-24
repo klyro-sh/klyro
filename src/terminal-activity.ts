@@ -79,6 +79,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "session restore": { unless: ["dryRun"] },
   "decision answer": onPlain,
   "decision acted": onPlain,
+  "decision ask-again": onPlain,
   "decision withdraw": onPlain,
   "decision post": NO_SUBJECT,
   "config set": onPlain,

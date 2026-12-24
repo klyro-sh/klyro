@@ -27,13 +27,15 @@ import {
   reviewerStates,
   signedMention,
 } from "../src/pipeline/held-findings.js";
-import { ClerkStateStore, SENT_RETENTION_MS } from "../src/pipeline/state.js";
+import { ClerkStateStore, escalationsOf, SENT_RETENTION_MS } from "../src/pipeline/state.js";
+import { runDoctor } from "../src/doctor.js";
+import { askAgain } from "../src/pipeline/ask-again.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES } from "../src/tracks/registry.js";
 import type { GitHubClient } from "../src/github/client.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
 
 const TRACK = "o/r#1";
 const TICKET = "o/r#2";
@@ -701,18 +703,23 @@ async function world() {
     read: read(),
     body: "PR body.\n\n## Rollback\n\nRevert.",
     signed: true,
+    /** Decisions whose answer does not verify although `signed` is on. */
+    unsigned: new Set<string>(),
     worker: true,
+    /** Whether the worker's record says that it is idle. */
+    idle: false,
     reads: 0,
     comments: [] as string[],
     writes: [] as string[],
     sent: [] as Array<{ name: string; text: string }>,
-    fail: { threads: 0, comment: 0 },
+    fail: { threads: 0, comment: 0, send: 0 },
   };
   const inboxView = {
     post: (input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}) => inbox.post(input, options),
     viewOf: async (d: Decision) => {
       const view = await inbox.viewOf(d);
-      return { ...view, settled: d.status === "answered" && t.signed, signature: t.signed ? ({ state: "signed" } as const) : ({ state: "invalid", why: "the signature does not verify" } as const) };
+      const signed = t.signed && !t.unsigned.has(d.posted.id);
+      return { ...view, settled: d.status === "answered" && signed, signature: signed ? ({ state: "signed" } as const) : ({ state: "invalid", why: "the signature does not verify" } as const) };
     },
     url: inbox.url,
     store,
@@ -737,12 +744,16 @@ async function world() {
       registry: { list: async () => [{ ref: parseTicketRef(TRACK), addedAt: new Date(clock.now()).toISOString(), switches: { ...DEFAULT_SWITCHES }, gateSources: DEFAULT_GATE_SOURCES }] },
       sessions: {
         list: async (): Promise<SessionView[]> =>
-          t.worker ? [{ record: { name: WORKER, role: "worker", ref: TICKET, track: TRACK, cwd: "/w", startedAt: new Date(clock.now()).toISOString() }, state: "running" }] : [],
+          t.worker ? [{ record: { name: WORKER, role: "worker", ref: TICKET, track: TRACK, cwd: "/w", startedAt: new Date(clock.now()).toISOString() }, state: "running", ...(t.idle ? { activity: { state: "idle", since: 0 } as NonNullable<SessionView["activity"]> } : {}) }] : [],
         stop: async () => ({}) as never,
         trustProblems: async () => [{ check: "c" as const, text: "(c) no prompt" }],
         answerTrust: async () => {},
         readScreen: async () => undefined,
         send: async (name: string, text: string) => {
+          if (t.fail.send > 0) {
+            t.fail.send -= 1;
+            throw new Error("no such pane");
+          }
           t.sent.push({ name, text });
           return {} as never;
         },
@@ -799,8 +810,32 @@ async function world() {
     await store.answer(id, { chosen, by: "page" });
     return id;
   };
-  return { t, clock, store, events, state, questions, answered, answeredState, run: () => clerk().run() };
+  /** The owner's answer to a question, a minute after what came before. */
+  const answer = async (id: string, chosen: string) => {
+    clock.advance(MIN);
+    await store.answer(id, { chosen, by: "page" });
+    clock.advance(MIN);
+  };
+  /** A push to `head` on which the reviewer still holds the finding. */
+  const push = (head: string, options: { severity?: string; extra?: Partial<LinkedPull> } = {}) => {
+    t.pulls = [pullOf({ headSha: head, ...options.extra })];
+    t.read = heldOn(head, options.severity);
+  };
+  /** Runs the clerk once, a minute later. */
+  const run = async () => {
+    clock.advance(MIN);
+    return clerk().run();
+  };
+  const stands = async () => (await events.read(parseTicketRef(TRACK))).filter((e) => e.type === "finding-stands");
+  /** `klyro decision ask-again`, without its check on who asks. */
+  const again = async (id: string, reason: string) =>
+    (await askAgain({ inbox: inboxView as never, linked: async () => t.pulls, findingThreads: async () => t.read }, await store.get(id), reason)).posted.id;
+  return { t, dir, clock, store, inbox, events, state, questions, answered, answeredState, answer, push, stands, again, run: () => clerk().run(), next: run };
 }
+
+/** The reviewer's thread as it stands on `head`: contested, upheld, with the change request on that head. */
+const heldOn = (head: string, severity?: string): FindingThreadsRead =>
+  read([root({}, severity !== undefined ? { severity } : {}), contest(1), outcome("upheld", 2)], { headSha: head, changesReviews: [{ author: BOT, bot: true, commit: head, at: at(2) }] });
 
 const ACCEPT_COMMAND = (id: string) => `@klyro-worker-bee accept ${ID} accepted as intended by the owner in Klyro decision ${id}`;
 
@@ -1282,11 +1317,308 @@ describe("the clerk and held findings", () => {
   });
 });
 
+describe("a finding the owner answered with fix", () => {
+  const HEAD3 = "e".repeat(40);
+  const Q1 = findingQuestionId(PR, ID, HEAD);
+  const Q2 = findingQuestionId(PR, ID, NEW_HEAD);
+  const STANDS = (id: string, head: string) =>
+    `Klyro: the AI review still keeps finding ${ID} on ${PR} at ${head.slice(0, 7)}. The owner's answer stands (decision ${id}): fix it and push; do not contest it again. If it cannot be fixed as asked, tell your manager with klyro worker ask.`;
+  const ids = async (w: World) => (await w.questions()).map((d) => d.posted.id).sort();
+  type World = Awaited<ReturnType<typeof world>>;
+
+  /** Asked on the first head at `severity`, answered "fix" and, unless told otherwise, acted on. */
+  const fixed = async (options: { severity?: string; act?: boolean } = {}) => {
+    const w = await world();
+    w.push(HEAD, options);
+    await w.next();
+    await w.answer(Q1, "fix");
+    if (options.act !== false) await w.next();
+    w.t.sent.length = 0;
+    return w;
+  };
+
+  it("is asked once over three heads; each later head tells the manager and the worker once, and a stuck PR shows on the Health page only", async () => {
+    const w = await fixed();
+    const passed = (context: string) => ({ context, state: "success" as const, creator: "owner", description: "" });
+    const green = { statuses: ["klyro/security", "klyro/review", "klyro/proof"].map(passed) };
+    for (const head of [NEW_HEAD, HEAD3]) {
+      w.push(head, { extra: green });
+      await w.next();
+    }
+    await w.next();
+    expect(await ids(w)).toEqual([Q1]);
+    expect(w.t.comments).toEqual([]);
+    expect(w.t.sent).toEqual([NEW_HEAD, HEAD3].map((head) => ({ name: WORKER, text: STANDS(Q1, head) })));
+    const events = await w.stands();
+    expect(events.map((e) => [e.ticket, e.pr])).toEqual([[TICKET, PR], [TICKET, PR]]);
+    for (const part of [ID, PR, HEAD3.slice(0, 7), "Klyro told the worker", `klyro decision ask-again ${Q1} --reason`]) expect(events[1]?.detail, part).toContain(part);
+    expect(events[1]?.detail).not.toContain("withdrawn");
+
+    w.t.idle = true;
+    for (const ms of [0, REVIEW_STUCK_MS, ESCALATE_MS, ESCALATE_MS]) {
+      w.clock.advance(ms);
+      await w.next();
+    }
+    expect((await w.questions()).filter((d) => d.status === "open")).toEqual([]);
+    const left = escalationsOf(await w.state.read()).filter((e) => e.text.includes(PR));
+    expect(left.map((e) => [e.state, e.forManager])).toEqual([["review-stuck", true]]);
+    const paths = { configDir: w.dir, configFile: join(w.dir, "config.json"), stateDir: w.dir, cacheDir: join(w.dir, "cache"), logsDir: join(w.dir, "logs") };
+    const checks = await runDoctor({ env: {}, paths, run: fakeRunner(() => undefined).run, platform: "darwin", nodeVersion: "v26.0.0", home: w.dir, now: w.clock.now() });
+    expect(checks.find((c) => c.name === "stalls")?.detail).toContain(PR);
+  });
+
+  it.each<[string, (w: World) => void]>([
+    ["is not signed", (w) => void w.t.unsigned.add(Q1)],
+    ["is about another reviewer's finding", (w) => {
+      const body = rootBody().replace("@klyro-worker-bee", "@other-bee");
+      w.t.read = { ...heldOn(NEW_HEAD), threads: [thread([root({ body }), contest(1), outcome("upheld", 2)])] };
+    }],
+  ])("is asked on the next head when the fix %s", async (_, change) => {
+    const w = await fixed();
+    w.push(NEW_HEAD);
+    change(w);
+    await w.next();
+    expect(await ids(w)).toEqual([Q1, Q2].sort());
+    expect(await w.stands()).toEqual([]);
+    expect(w.t.sent).toEqual([]);
+  });
+
+  it("asks, sends no fix and posts no accept when a later accept does not verify", async () => {
+    const w = await fixed({ act: false });
+    // The fix waits for a worker, and a second question comes with a higher severity.
+    w.t.worker = false;
+    w.push(NEW_HEAD, { severity: "high" });
+    await w.next();
+    await w.answer(Q2, "accept");
+    w.t.unsigned.add(Q2);
+    w.t.worker = true;
+    w.push(HEAD3, { severity: "high" });
+    const report = await w.next();
+    expect(await ids(w)).toEqual([Q1, Q2, findingQuestionId(PR, ID, HEAD3)].sort());
+    expect(w.t.sent).toEqual([]);
+    expect(w.t.comments).toEqual([]);
+    expect((await w.store.get(Q1)).status).toBe("answered");
+    expect(report.notes.join("\n")).toContain(`${Q1}: a newer answer, ${Q2}, is not signed`);
+  });
+
+  it("keeps two reviewers' findings with one id apart", async () => {
+    const w = await world();
+    const other = thread([root({ body: rootBody().replace("@klyro-worker-bee", "@other-bee") }), contest(1), outcome("upheld", 2)], { id: "PRRT_kwDO2" });
+    const both = (head: string) => {
+      w.push(head);
+      w.t.read = { ...w.t.read, threads: [...w.t.read.threads, other] };
+    };
+    both(HEAD);
+    await w.next();
+    await w.next();
+    const mentions = async () => (await w.questions()).map((d) => [d.posted.id, signedMention(d.posted), d.status]);
+    expect(await mentions()).toEqual([[Q1, "@klyro-worker-bee", "open"], [`${Q1}-2`, "@other-bee", "open"]]);
+    await w.answer(`${Q1}-2`, "accept");
+    await w.answer(Q1, "fix");
+    both(NEW_HEAD);
+    await w.next();
+    expect(await mentions()).toEqual([
+      [Q1, "@klyro-worker-bee", "answered"],
+      [`${Q1}-2`, "@other-bee", "answered"],
+      [Q2, "@other-bee", "open"],
+    ]);
+    expect((await w.stands()).map((e) => e.detail.includes(Q1))).toEqual([true]);
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(`${Q1}-2`).replace("@klyro-worker-bee", "@other-bee")]);
+  });
+
+  it.each(["accept", "fix"])("acts on a signed %s about the second reviewer's finding when the first one's, with the same id, is settled", async (chosen) => {
+    const w = await world();
+    const body = rootBody().replace("@klyro-worker-bee", "@other-bee");
+    w.push(HEAD);
+    const settled = thread([root(), contest(1), outcome("accepted", 2)]);
+    w.t.read = { ...w.t.read, threads: [settled, thread([root({ body }), contest(1), outcome("upheld", 2)], { id: "PRRT_kwDO2" })] };
+    await w.next();
+    expect(signedMention((await w.store.get(Q1)).posted)).toBe("@other-bee");
+    await w.answer(Q1, chosen);
+    await w.next();
+    expect(w.t.comments).toEqual(chosen === "accept" ? [ACCEPT_COMMAND(Q1).replace("@klyro-worker-bee", "@other-bee")] : []);
+    expect(w.t.sent.map((s) => s.text)).toEqual(chosen === "fix" ? [expect.stringContaining(`the owner wants AI review finding ${ID}`)] : []);
+  });
+
+  it.each([["high", true], ["unknown", true], ["medium", false], ["low", false]])("answered at medium and now %s: asked again is %s", async (severity, asks) => {
+    const w = await fixed({ severity: "medium" });
+    w.push(NEW_HEAD, { severity });
+    await w.next();
+    expect(await ids(w)).toEqual((asks ? [Q1, Q2] : [Q1]).sort());
+    if (!asks) return;
+    const facts = (await w.store.get(Q2)).posted.evidence.map((e) => e.fact);
+    expect(facts[0]).toContain(`severity ${severity}`);
+    expect(facts[1]).toBe(`The owner answered "fix" in ${Q1}; the severity was medium and is now ${severity}`);
+    expect(await w.stands()).toEqual([]);
+  });
+
+  it("says that no live worker was found, and tells the first one there is, once", async () => {
+    const w = await fixed();
+    w.t.worker = false;
+    w.push(NEW_HEAD);
+    await w.next();
+    expect((await w.stands())[0]?.detail).toContain("No live worker was found to tell; Klyro tries again");
+    w.t.worker = true;
+    await w.next();
+    await w.next();
+    expect(w.t.sent.map((s) => s.text)).toEqual([STANDS(Q1, NEW_HEAD)]);
+    expect(await w.stands()).toHaveLength(1);
+  });
+
+  it("says that the message could not be sent, and sends it on the next run", async () => {
+    const w = await fixed();
+    w.push(NEW_HEAD);
+    w.t.fail.send = 1;
+    await w.next();
+    expect((await w.stands())[0]?.detail).toContain("could not be sent; Klyro tries again");
+    expect(w.t.sent).toEqual([]);
+    await w.next();
+    await w.next();
+    expect(w.t.sent.map((s) => s.text)).toEqual([STANDS(Q1, NEW_HEAD)]);
+  });
+
+  it("sends the decision's own fix message alone on a head it is first acted on, also after a failed send", async () => {
+    const w = await fixed({ act: false });
+    w.push(NEW_HEAD);
+    w.t.fail.send = 1;
+    await w.next();
+    expect((await w.stands())[0]?.detail).toContain("could not be sent");
+    await w.next();
+    await w.next();
+    expect(w.t.sent.map((s) => s.text)).toEqual([expect.stringContaining(`the owner wants AI review finding ${ID}`)]);
+    expect(await w.stands()).toHaveLength(1);
+  });
+
+  it.each([
+    ["was acted on with its message unsent", true],
+    ["was never acted on", false],
+  ])("then accept, when the fix %s: one accept that names the second decision, and no fix message", async (_, acted) => {
+    const w = await fixed({ act: false });
+    if (acted) {
+      w.t.fail.send = 1;
+      await w.next();
+      expect((await w.store.get(Q1)).acted?.chosen).toBe("fix");
+    }
+    w.t.worker = false;
+    w.push(NEW_HEAD, { severity: "high" });
+    await w.next();
+    await w.answer(Q2, "accept");
+    w.t.worker = true;
+    await w.next();
+    await w.next();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(Q2)]);
+    expect(w.t.sent).toEqual([]);
+    const first = await w.store.get(Q1);
+    expect([first.status, first.withdrawn?.reason]).toEqual(acted ? ["answered", undefined] : ["withdrawn", `${Q2} answers it`]);
+  });
+
+  /** "accept" on the first head, whose comment fails to post when `fails`, then "fix" on the next one, not acted on yet. */
+  const replaced = async (fails: boolean) => {
+    const w = await world();
+    const before = w.t.body;
+    w.push(HEAD);
+    await w.next();
+    await w.answer(Q1, "accept");
+    // More than the two runs before the "fix" can use up.
+    w.t.fail.comment = fails ? 5 : 0;
+    await w.next();
+    w.push(NEW_HEAD);
+    await w.next();
+    await w.answer(Q2, "fix");
+    w.t.fail.comment = 0;
+    return { w, before };
+  };
+
+  it("never posts nor raises an older accept whose post failed, also after 30 days", async () => {
+    const { w } = await replaced(true);
+    await w.next();
+    w.clock.advance(31 * DAY);
+    await w.next();
+    expect(w.t.comments).toEqual([]);
+    expect(w.t.writes).toEqual([]);
+    expect(Object.keys((await w.state.read()).escalated).filter((k) => k.startsWith("finding-stuck:"))).toEqual([]);
+    expect((await w.store.get(Q2)).acted?.chosen).toBe("fix");
+  });
+
+  it("still records in the PR body an older accept that was posted", async () => {
+    const { w, before } = await replaced(false);
+    const saved = await w.state.read();
+    delete saved.sent[`finding-record:${Q1}`];
+    await w.state.write(saved, w.clock.now());
+    w.t.body = before;
+    w.t.writes.length = 0;
+    await w.next();
+    expect(w.t.comments).toEqual([ACCEPT_COMMAND(Q1)]);
+    expect(w.t.writes).toHaveLength(1);
+    expect(w.t.writes[0]).toContain(`in Klyro decision \`${Q1}\``);
+  });
+
+  it("does not finish an accept whose signature stopped verifying", async () => {
+    const w = await world();
+    w.push(HEAD);
+    await w.next();
+    await w.answer(Q1, "accept");
+    w.t.fail.comment = 1;
+    await w.next();
+    w.t.unsigned.add(Q1);
+    const report = await w.next();
+    expect(w.t.comments).toEqual([]);
+    expect(report.notes.join("\n")).toContain("no longer verifies");
+  });
+
+  describe("asked again", () => {
+    it("names the question a push took back in the next event, and a new fix stands in the same way", async () => {
+      const w = await fixed();
+      const second = await w.again(Q1, "The API has no such call");
+      expect(second).toBe(`${Q1}-2`);
+      w.push(NEW_HEAD);
+      await w.next();
+      expect((await w.store.get(second)).withdrawn).toMatchObject({ by: "clerk", reason: expect.stringContaining("has a new head") });
+      expect((await w.stands())[0]?.detail).toContain(`The question ${second}, asked again, was withdrawn unanswered`);
+
+      const third = await w.again(Q1, "Still not possible");
+      expect(third).toBe(Q2);
+      await w.answer(third, "fix");
+      await w.next();
+      w.push(HEAD3);
+      await w.next();
+      const last = (await w.stands()).at(-1)?.detail ?? "";
+      expect(last).toContain(`stands (decision ${Q2})`);
+      expect(last).not.toContain("withdrawn");
+    });
+
+    it("does not name one the owner withdrew", async () => {
+      const w = await fixed();
+      await w.store.withdraw(await w.again(Q1, "The API has no such call"), "not now");
+      w.push(NEW_HEAD);
+      await w.next();
+      expect((await w.stands())[0]?.detail).not.toContain("asked again, was withdrawn");
+    });
+
+    it("does not name one the clerk asked because the severity rose", async () => {
+      const w = await fixed();
+      w.push(NEW_HEAD, { severity: "high" });
+      await w.next();
+      w.push(HEAD3);
+      await w.next();
+      expect((await w.store.get(Q2)).withdrawn?.by).toBe("clerk");
+      expect((await w.stands())[0]?.detail).not.toContain("asked again, was withdrawn");
+    });
+
+    it("refuses a head that moved between the two reads", async () => {
+      const w = await fixed();
+      w.t.read = heldOn(NEW_HEAD);
+      await expect(w.again(Q1, "x")).rejects.toThrow("got a new head just now");
+      expect(await ids(w)).toEqual([Q1]);
+    });
+  });
+});
+
 describe("SPEC", () => {
   it("describes held review findings", async () => {
     const spec = await readFile(join(import.meta.dirname, "..", "SPEC.md"), "utf8");
     const section = spec.split("### Held review findings")[1]?.split("\n### ")[0] ?? "";
-    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "does not count as settled", "newer than the head commit"]) expect(section, word).toContain(word);
+    for (const word of ["zuke-ai-outcome", "zuke-ai-state", "zuke-ai-review", "upheld", "finding-", "always passkey-signed", "JSON", "the date of its last commit", "there is a second way", "does not count as settled", "newer than the head commit", "finding-stands", "klyro decision ask-again", "Which answer counts"]) expect(section, word).toContain(word);
   });
 });
 
