@@ -633,7 +633,9 @@ function registerWithdrawTool(server: McpServer, services: McpReadServices, with
   );
   // Offered only to a client that can show the dialog, which is known once it is connected.
   tool.disable();
+  const before = server.server.oninitialized;
   server.server.oninitialized = () => {
+    before?.();
     if (showsForms(server)) tool.enable();
   };
 }
