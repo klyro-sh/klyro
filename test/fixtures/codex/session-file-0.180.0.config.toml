@@ -1,0 +1,117 @@
+project_doc_fallback_filenames = ["CLAUDE.md"]
+tui.resume_cwd = "current"
+tui.notifications = false
+tui.animations = false
+tui.show_tooltips = false
+tui.auto_recap = false
+tui.recap_2026_seen = true
+notice.hide_rate_limit_model_nudge = true
+notice.hide_gov_cloud_guidance = true
+
+# Klyro writes this file for one session.
+default_permissions = "klyro-0123456789abcdef"
+
+[features]
+network_proxy = true
+
+[permissions.klyro-0123456789abcdef]
+extends = ":workspace"
+
+[permissions.klyro-0123456789abcdef.filesystem]
+"<base>/config" = "deny"
+"<base>/home/.aws" = "deny"
+"<base>/home/.azure" = "deny"
+"<base>/home/.bun/install/cache" = "write"
+"<base>/home/.cache/go-build" = "write"
+"<base>/home/.cache/pip" = "write"
+"<base>/home/.cache/pnpm" = "write"
+"<base>/home/.cache/yarn" = "write"
+"<base>/home/.cargo/registry" = "write"
+"<base>/home/.claude/.credentials.json" = "deny"
+"<base>/home/.codex/auth.json" = "deny"
+"<base>/home/.config/gcloud" = "deny"
+"<base>/home/.config/gh" = "deny"
+"<base>/home/.config/git" = "read"
+"<base>/home/.config/git/credentials" = "deny"
+"<base>/home/.docker/config.json" = "deny"
+"<base>/home/.git-credentials" = "deny"
+"<base>/home/.gitconfig" = "read"
+"<base>/home/.gnupg" = "deny"
+"<base>/home/.kube" = "deny"
+"<base>/home/.local/share/pnpm/store" = "write"
+"<base>/home/.local/share/rec/clients/pi/user/auth.json" = "deny"
+"<base>/home/.netrc" = "deny"
+"<base>/home/.npm" = "write"
+"<base>/home/.npmrc" = "read"
+"<base>/home/.pi/agent/auth.json" = "deny"
+"<base>/home/.pypirc" = "deny"
+"<base>/home/.ssh" = "deny"
+"<base>/home/.terraform.d/credentials.tfrc.json" = "deny"
+"<base>/home/.vault-token" = "deny"
+"<base>/home/.yarn/berry/cache" = "write"
+"<base>/home/.yarnrc.yml" = "read"
+"<base>/home/.zuke" = "write"
+"<base>/home/Library/Caches/Yarn" = "write"
+"<base>/home/Library/Caches/go-build" = "write"
+"<base>/home/Library/Caches/pip" = "write"
+"<base>/home/Library/Caches/pnpm" = "write"
+"<base>/home/Library/pnpm/store" = "write"
+"<base>/home/go/pkg/mod" = "write"
+"<base>/state/cache/linear-reviews" = "read"
+"<base>/state/clerk.json" = "deny"
+"<base>/state/codex-home" = "read"
+"<base>/state/codex-home/auth.json" = "deny"
+"<base>/state/decisions" = "deny"
+"<base>/state/identity" = "deny"
+"<base>/state/memory" = "read"
+"<base>/state/overlaps.json" = "read"
+"<base>/state/passkey.json" = "deny"
+"<base>/state/remote-enroll.json" = "deny"
+"<base>/state/remote-keys.json" = "deny"
+"<base>/state/remote-serve.json" = "deny"
+"<base>/state/repos/octo/app/.git" = "write"
+"<base>/state/repos/octo/app/.git/commondir" = "read"
+"<base>/state/repos/octo/app/.git/config" = "read"
+"<base>/state/repos/octo/app/.git/config.worktree" = "read"
+"<base>/state/repos/octo/app/.git/hooks" = "read"
+"<base>/state/repos/octo/app/.git/info" = "read"
+"<base>/state/repos/octo/app/.git/objects/info/alternates" = "read"
+"<base>/state/repos/octo/app/.git/objects/info/http-alternates" = "read"
+"<base>/state/repos/octo/app/.git/worktrees" = "read"
+"<base>/state/repos/octo/app/.git/worktrees/12" = "write"
+"<base>/state/repos/octo/app/.git/worktrees/12/commondir" = "read"
+"<base>/state/repos/octo/app/.git/worktrees/12/config.worktree" = "read"
+"<base>/state/repos/octo/app/.git/worktrees/12/gitdir" = "read"
+"<base>/state/restore.json" = "deny"
+"<base>/state/role-plugin" = "read"
+"<base>/state/runner-waits.json" = "read"
+"<base>/state/sessions" = "deny"
+"<base>/state/sessions.json" = "deny"
+
+[permissions.klyro-0123456789abcdef.network]
+enabled = true
+allow_local_binding = false
+allow_upstream_proxy = false
+enable_socks5 = false
+
+[permissions.klyro-0123456789abcdef.network.domains]
+"github.com" = "allow"
+"api.github.com" = "allow"
+"codeload.github.com" = "allow"
+"*.githubusercontent.com" = "allow"
+"registry.npmjs.org" = "allow"
+"registry.yarnpkg.com" = "allow"
+"pypi.org" = "allow"
+"files.pythonhosted.org" = "allow"
+"crates.io" = "allow"
+"index.crates.io" = "allow"
+"static.crates.io" = "allow"
+"proxy.golang.org" = "allow"
+"sum.golang.org" = "allow"
+
+[shell_environment_policy]
+inherit = "all"
+ignore_default_excludes = false
+
+[shell_environment_policy.set]
+PATH = "<plugin>/bin:/opt/bin:/bin"

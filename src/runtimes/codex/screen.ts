@@ -193,7 +193,7 @@ export const CODEX_SCREEN: ScreenReader = {
   compactAsk: () => false,
   statusLine: (line) => BUSY.test(plainScreen(line)),
   trust: {
-    // Klyro's way of answering expects the cursor on the option that does not trust, and Codex starts on the one that does (klyro-sh/klyro#630).
+    // Klyro's way of answering expects the cursor on the option that does not trust, and Codex starts on the one that does (klyro-sh/klyro#265).
     read: () => [{ check: "d", text: "(d) Codex's folder-trust prompt is answered by hand" }],
     option: TRUST_OPTION,
     noOption: "Quit",

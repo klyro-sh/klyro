@@ -86,8 +86,9 @@ const GUARDED_TOOL: Readonly<Record<GuardHook, string>> = { "guard-bash": "Bash"
 /**
  * A PreToolUse call for `guard-bash` (Codex's `Bash`) or `guard-file` (its
  * `apply_patch`). Codex's input does not say whether a command asks to leave
- * the sandbox, so `outsideSandbox` is always false: klyro-sh/klyro#630 closes
- * that with the approval policy.
+ * the sandbox, so `outsideSandbox` is always false: every session starts
+ * with the approval policy `never` (src/runtimes/codex/argv.ts), under which
+ * none can.
  */
 function guardedCall(hook: GuardHook, stdin: string): ToolCall {
   const unreadable = (why: string): ToolCall =>

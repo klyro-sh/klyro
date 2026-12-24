@@ -75,3 +75,9 @@ export function cleanText(text: string, name: string): string {
   if (length > MAX_TEXT) throw new Error(`${name} has ${length} characters; keep it to ${MAX_TEXT}`);
   return clean;
 }
+
+/** Quotes one shell word only when it needs it, so commands stay readable. */
+export function shellQuote(word: string): string {
+  if (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word)) return word;
+  return `'${word.replaceAll("'", `'\\''`)}'`;
+}

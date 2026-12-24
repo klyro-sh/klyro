@@ -36,6 +36,8 @@ export interface CodexProfile {
 
 /** A profile name nobody can guess, new for each run. */
 export const profileName = () => `klyro-${randomBytes(8).toString("hex")}`;
+/** The form `profileName` gives. */
+export const PROFILE_NAME = /^klyro-[0-9a-f]{16}$/;
 
 /** The options that run Codex under `profile`, with command network access off. */
 export function profileArgs(profile: CodexProfile): string[] {

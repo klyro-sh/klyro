@@ -6,26 +6,27 @@ import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
+import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
+import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
 
-export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
+export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: ["low", "medium", "high", "xhigh"] };
 /**
  * What a read-only helper needs, the session files' reader, and the file rules and the OS sandbox, which a session's
  * permission profile holds (src/runtimes/codex/session-profile.ts) and `sandboxReadiness` tries
- * (src/runtimes/codex/session-readiness.ts). Without `pre-tool-hook` no session role runs on Codex.
- * Until `launchArgs` starts Codex with that profile (klyro-sh/klyro#630), nothing holds a session to them, and the
- * missing `pre-tool-hook` is what keeps every session role off Codex. test/codex.test.ts enforces that order: it
- * fails when `pre-tool-hook` is declared here while a launch throws or passes no `--profile`.
+ * (src/runtimes/codex/session-readiness.ts). A launch passes that profile, but no hook is registered with Codex, so
+ * `pre-tool-hook` is missing, which keeps every session role off Codex (klyro-sh/klyro#265). test/codex.test.ts
+ * fails when it is declared here while a launch throws or passes no `--profile`.
  */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -42,12 +43,6 @@ export const CODEX_DEFAULT_COMMAND = "codex";
 /** Variable-name prefixes a session must not inherit: Codex's own settings and session markers. */
 export const CODEX_INHERITED_ENV_PREFIXES: readonly string[] = ["CODEX_"];
 
-const NO_SESSIONS = "Codex runs no sessions, only one-shot prompts and read-only helpers";
-
-function unsupported(): never {
-  throw new Error(NO_SESSIONS);
-}
-
 /** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. */
 export interface CodexDeps {
   readonly stateDir?: string;
@@ -59,9 +54,9 @@ export interface CodexDeps {
  * the probe. Its screen reader reads Codex's own screens, and its transcript
  * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
  * reads and answers Codex's hook calls, but no session registers them yet
- * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. It renders the
- * security policy and tries it with `codex sandbox`, though no session gets it
- * yet. Every other session member refuses.
+ * (klyro-sh/klyro#639), so `pre-tool-hook` stays undeclared and no session role
+ * runs on it. It renders the security policy, tries it with `codex sandbox`,
+ * and gives a session its command line, its variable and its settings file.
  */
 export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {
   return {
@@ -73,11 +68,15 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     capabilities: CODEX_CAPABILITIES,
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
-    delivery: { rulesAppendix: null, plan: unsupported, prepare: unsupported },
-    launchArgs: unsupported,
-    launchOptions: unsupported,
-    promptArgs: unsupported,
-    parseLaunchArgs: () => undefined,
+    // It loads no plugin (role texts and helpers: klyro-sh/klyro#641).
+    delivery: { rulesAppendix: null, plan: async () => ({ pluginDir: null, generated: false }), prepare: async () => ({ pluginDir: null }) },
+    launchArgs: (input) => codexLaunchArgs(command, input),
+    launchOptions: () => ({}),
+    promptArgs: codexPromptArgs,
+    parseLaunchArgs: codexParseLaunchArgs,
+    resumeArgs: codexResumeArgs,
+    sessionEnv: codexSessionEnv,
+    prepareSession: (input) => prepareCodexSession(command, input),
     transcripts: (env, home) => codexTranscripts(env, home),
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,

@@ -475,6 +475,12 @@ describe("config against the runtime catalog", () => {
     expect(configError(() => load({ agents: { "klyro-lookup": "gpt" } })).message).toContain('sessions.agents.klyro-lookup: "gpt" is not a model of runtime claude-code (haiku, sonnet, opus, fable)');
   });
 
+  it("takes Codex's effort levels for a worker bound to it, and refuses max, naming them", () => {
+    const onCodex = (effort: string) => parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", effort } } });
+    expect(onCodex("xhigh").sessions.worker.effort).toBe("xhigh");
+    expect(() => onCodex("max")).toThrow('sessions.worker.effort: "max" is not an effort level of runtime cx (low, medium, high, xhigh)');
+  });
+
   it("loads what it loaded before: a full model id, and a triage on the manager's effort", () => {
     expect(load({ manager: { model: "claude-opus-5-5" } }).sessions.manager.model).toBe("claude-opus-5-5");
     expect(load({ triage: { effort: null }, manager: { effort: "max" } }).sessions.manager.effort).toBe("max");
