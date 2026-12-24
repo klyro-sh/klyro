@@ -48,7 +48,7 @@ interface CheckModule {
 // check.ts imports its siblings with .ts suffixes for Node's type stripping, which
 // the root tsconfig does not allow, so it is loaded the way build.ts loads its helpers.
 const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
-const { FIXTURES } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>> };
+const { FIXTURES, LONG_REPO, LONG_TITLE } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>>; LONG_REPO: string; LONG_TITLE: string };
 
 const failure = (over: Partial<Failure> = {}): Failure => ({
   path: "/board",
@@ -99,13 +99,13 @@ describe("webcheck's known issues", () => {
 });
 
 describe("webcheck's paths", () => {
-  it("checks the System page's other tabs, /design, the sign-in screens and the approval page, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"]);
+  it("checks the System page's other tabs, /design, the sign-in screens, the approval page and the empty Inbox, which the navigation does not link to", () => {
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale", "/authorize"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {
@@ -113,9 +113,10 @@ describe("webcheck's paths", () => {
     expect(check.viewOrigin("/authorize")).toBe("http://localhost");
   });
 
-  it("opens /board for /signin, /inbox for /signin-tailscale, and every other view at its own name", () => {
+  it("opens /board for /signin, /inbox for /signin-tailscale and /inbox-empty, and every other view at its own name", () => {
     expect(check.viewAddress("/signin")).toBe("/board");
     expect(check.viewAddress("/signin-tailscale")).toBe("/inbox");
+    expect(check.viewAddress("/inbox-empty")).toBe("/inbox");
     for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
   });
 });
@@ -123,7 +124,7 @@ describe("webcheck's paths", () => {
 describe("webcheck's origins", () => {
   it("opens the Tailscale page's views on the ts.net origin, and every other view on localhost", () => {
     for (const view of ["/signin-tailscale", "/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"]) expect(check.viewOrigin(view), view).toBe("https://klyro.tail0000.ts.net");
-    for (const view of ["/board", "/inbox", "/design", "/signin", "/__webcheck/broken"]) expect(check.viewOrigin(view), view).toBe("http://localhost");
+    for (const view of ["/board", "/inbox", "/inbox-empty", "/design", "/signin", "/__webcheck/broken"]) expect(check.viewOrigin(view), view).toBe("http://localhost");
   });
 });
 
@@ -139,6 +140,17 @@ describe("webcheck's API answers", () => {
     for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => p !== "/api/decisions")) expect(check.apiAnswer("/inbox", "GET", path), path).toEqual({ status: 200, body });
     const { decisions } = check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse;
     expect(decisions.map((v) => [v.decision.status, v.decision.posted.askFirst])).toEqual([["open", undefined], ["answered", undefined], ["open", "trust-folder"]]);
+  });
+
+  it("answers /inbox-empty from the shared fixtures but for nothing that waits, and five tickets that move on two tracks", () => {
+    const own = ["/api/now", "/api/now/waiting", "/api/decisions"];
+    for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => !own.includes(p))) expect(check.apiAnswer("/inbox-empty", "GET", path), path).toEqual({ status: 200, body });
+    expect(check.apiAnswer("/inbox-empty", "GET", "/api/decisions").body).toMatchObject({ decisions: [] });
+    const { tracks, needsYou, sessionsError } = check.apiAnswer("/inbox-empty", "GET", "/api/now").body as NowView;
+    expect([needsYou, sessionsError]).toEqual([[], undefined]);
+    expect(tracks.map((t) => [t.paused, t.error, t.columns.review.length + t.columns.working.length])).toEqual([[false, undefined, 3], [false, undefined, 2]]);
+    const cards = tracks.flatMap((t) => [...t.columns.review, ...t.columns.working]);
+    expect([cards.some((c) => c.title === LONG_TITLE), cards.some((c) => c.ref.startsWith(LONG_REPO))]).toEqual([true, true]);
   });
 
   it("answers /board from the shared fixtures but for its tracks, their names and the merges", () => {

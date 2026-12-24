@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DecisionJson, DecisionViewJson, NeedItem, NowView, RelatedLink } from "../../src/web/shared";
+import type { DecisionJson, DecisionViewJson, NeedItem, NowView, RelatedLink, TicketCard, TicketStatusName, TrackBoard } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
 import { App } from "./App";
 import { type Call, fail, stubFetch } from "./test-fetch";
@@ -90,6 +90,7 @@ let get: ReturnType<typeof stubPasskey>["get"];
 /** What GET /api/now answers. */
 let needs: NeedItem[];
 let sessionsError: string | undefined;
+let boards: TrackBoard[];
 let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 /** The tab's history, as in use-chosen.test.tsx: happy-dom's own back() reloads the page. */
 let entries: Array<{ address: string; state: unknown }>;
@@ -103,7 +104,7 @@ const change = (id: string, to: (v: DecisionViewJson) => DecisionViewJson) => vo
 const isPast = (v: DecisionViewJson) => v.decision.status === "withdrawn" || v.decision.acted !== undefined;
 const listed = () => ({ decisions: store.filter((v) => !isPast(v)).reverse(), ...answers });
 const newest = () => ({ decisions: store.slice(-100).reverse(), ...answers });
-const nowView = (): NowView => ({ at: NOW, needsYou: needs, tracks: [], sessions: [], health: [], ...(sessionsError !== undefined ? { sessionsError } : {}) });
+const nowView = (): NowView => ({ at: NOW, needsYou: needs, tracks: boards, sessions: [], health: [], ...(sessionsError !== undefined ? { sessionsError } : {}) });
 /** The route that takes an answer to `id`, as the server does. */
 const takes = (id: string, told = true) => {
   routes[`POST /api/decisions/${id}/answer`] = (body: { chosen: string; note: string }) => {
@@ -117,6 +118,7 @@ beforeEach(() => {
   store = [];
   needs = [];
   sessionsError = undefined;
+  boards = [];
   answers = { passkey: true };
   stream = undefined;
   routes = {
@@ -1066,7 +1068,7 @@ describe("the items beside the decisions", () => {
       ["Title check:gh?", "Setup check", undefined],
     ]);
     expect([h1(), document.title]).toEqual(["4 need you", "(4) Inbox · Klyro"]);
-    expect([screen.getByRole("region", { name: "What needs you" }), screen.getByRole("region", { name: "Chosen item" })]).toHaveLength(2);
+    expect([screen.getByRole("region", { name: "Inbox list" }), screen.getByRole("region", { name: "Chosen item" })]).toHaveLength(2);
   });
 
   it.each<[string, () => DecisionViewJson, NeedItem, boolean]>([
@@ -1488,5 +1490,311 @@ describe("one item's detail", () => {
     cleanup();
     const bare = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. 6 review rounds.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
     expect(bare.querySelector(".inbox-need-body a")).toBeNull();
+  });
+});
+
+const ALONE = ".k-list-detail.inbox-alone";
+const ASKS = "Klyro asks here when it needs you.";
+/** A ticket of o/r, titled "Ticket <n>". */
+const ticket = (n: number, extra: Partial<TicketCard> = {}): TicketCard => ({
+  ref: `o/r#${n}`,
+  title: `Ticket ${n}`,
+  url: `https://github.com/o/r/issues/${n}`,
+  askBeforeMerge: false,
+  blocked: false,
+  urgent: false,
+  ...extra,
+});
+const doing = (state: string) => ({ activity: { state } });
+const board = (ref: string, columns: Partial<Record<TicketStatusName, TicketCard[]>>, extra: Partial<TrackBoard> = {}): TrackBoard => ({
+  ref,
+  title: `Track ${ref}`,
+  url: "https://github.com/o/r/issues/1",
+  paused: false,
+  requireSignature: true,
+  fresh: true,
+  columns: { new: [], ready: [], working: [], review: [], held: [], done: [], ...columns },
+  ...extra,
+});
+const movingList = () => document.querySelector<HTMLElement>(".inbox-moving");
+const movingLinks = () => [...(movingList()?.querySelectorAll("a") ?? [])];
+/** Each moving row's title and value. */
+const moving = () => [...(movingList()?.querySelectorAll("li") ?? [])].map((li) => [li.querySelector(".k-link-row-label")?.textContent, li.querySelector(".k-link-row-value")?.textContent]);
+const movingTitles = () => moving().map(([title]) => title);
+const nothing = () => document.querySelector<HTMLElement>(".inbox-nothing");
+const alone = () => document.querySelector(ALONE) !== null;
+const oneMoving = () => [board("o/r#1", { review: [ticket(9)] })];
+const back = async () => {
+  await act(async () => history.back());
+  await flush();
+};
+
+describe("what moves without the owner", () => {
+  it("lists a review card as In review and a working one as Building, each with its track, last in the list", async () => {
+    store = [answeredWith(decision("b"), "disk")];
+    boards = [board("o/r#1", { review: [ticket(1), ticket(2, doing("working")), ticket(3, doing("idle"))], working: [ticket(4, doing("working"))] })];
+    await show();
+    const heading = main().getByRole("heading", { level: 2, name: "Moving without you" });
+    expect(heading.nextElementSibling).toBe(movingList());
+    expect(movingList()?.parentElement?.lastElementChild).toBe(movingList());
+    expect(moving()).toEqual([
+      ["Ticket 1", "In review, sturdy"],
+      ["Ticket 2", "In review, sturdy"],
+      ["Ticket 3", "In review, sturdy"],
+      ["Ticket 4", "Building, sturdy"],
+    ]);
+  });
+
+  const STUCK = ["waiting-permission", "waiting-input", "waiting-manager", "needs-trust", "stalled", "quiet", "retrying"];
+  it.each<[string, TrackBoard]>([
+    ...STUCK.map((state): [string, TrackBoard] => [`a review card whose worker is ${state}`, board("o/r#1", { review: [ticket(1, doing(state))] })]),
+    ...[...STUCK, "idle", "no-worker"].map((state): [string, TrackBoard] => [`a working card whose worker is ${state}`, board("o/r#1", { working: [ticket(1, doing(state))] })]),
+    ["a working card with no activity", board("o/r#1", { working: [ticket(1)] })],
+    ...(["new", "ready", "held", "done"] as const).map((status): [string, TrackBoard] => [`a card in ${status}`, board("o/r#1", { [status]: [ticket(1, doing("working"))] })]),
+    ["a closed card", board("o/r#1", { review: [ticket(1, { closed: true })] })],
+    ["a card with a problem", board("o/r#1", { review: [ticket(1, { problem: "two status labels" })] })],
+    ["a card of a paused track", board("o/r#1", { review: [ticket(1)] }, { paused: true })],
+    ["a card of a track with an error", board("o/r#1", { review: [ticket(1)] }, { error: "GitHub is down" })],
+  ])("does not list %s", async (_, track) => {
+    boards = [track, board("o/r#2", { review: [ticket(50)] })];
+    await show();
+    expect(movingTitles()).toEqual(["Ticket 50"]);
+  });
+
+  it("lists nothing while the sessions could not be listed", async () => {
+    boards = oneMoving();
+    sessionsError = "tmux is gone";
+    await show();
+    expect([movingList(), screen.queryByText("Moving without you"), alone()]).toEqual([null, null, true]);
+  });
+
+  it("leaves out a ticket that an entry or an open decision names, in any case, and not one that an answered decision names", async () => {
+    boards = [board("o/r#1", { review: [ticket(1), ticket(2), ticket(3), ticket(4), ticket(5)] })];
+    needs = [need("session:w", 1, { ticket: "o/r#1" }), need("review:x", 1, { ticket: "O/R#2" })];
+    store = [decision("a", { posted: { ticket: "O/R#3" } }), answeredWith(decision("b", { posted: { ticket: "o/r#4" } }), "disk")];
+    await show();
+    expect(movingTitles()).toEqual(["Ticket 4", "Ticket 5"]);
+  });
+
+  it("lets the tracks take turns up to five, with review before working", async () => {
+    const four = (n: number) => ({ working: [ticket(n + 2, doing("working")), ticket(n + 3, doing("working"))], review: [ticket(n), ticket(n + 1)] });
+    boards = [board("o/r#1", four(10)), board("o/r#2", four(20)), board("o/r#3", four(30))];
+    await show();
+    expect(movingTitles()).toEqual(["Ticket 10", "Ticket 20", "Ticket 30", "Ticket 11", "Ticket 21"]);
+    boards = [board("o/r#1", four(10)), board("o/r#2", { review: [ticket(20)] })];
+    await event();
+    expect(movingTitles()).toEqual(["Ticket 10", "Ticket 20", "Ticket 11", "Ticket 12", "Ticket 13"]);
+  });
+
+  it("shows a ticket of two tracks once, for the second when the first is paused", async () => {
+    const [first, second] = [board("o/r#1", { review: [ticket(7)] }), board("o/r#2", { review: [ticket(7, { ref: "O/R#7" })] })];
+    boards = [first, second];
+    await show();
+    expect(moving()).toEqual([["Ticket 7", "In review, sturdy"]]);
+    boards = [{ ...first, paused: true }, second];
+    await event();
+    expect(moving()).toEqual([["Ticket 7", "In review, o/r#2"]]);
+  });
+
+  it("links each row to the ticket on the board, in this tab", async () => {
+    boards = [board("o/r#1", { review: [ticket(9, { ref: "o/r#9&id=x" })] })];
+    await show();
+    expect(movingLinks().map((a) => [a.getAttribute("href"), a.target])).toEqual([["/board?ticket=o%2Fr%239%26id%3Dx", ""]]);
+  });
+
+  it("links to the ticket's own page over Tailscale with remote.full off, never to an unsafe address, and to the board with it on", async () => {
+    boards = [board("o/r#1", { review: [ticket(9), ticket(10, { url: "javascript:alert(1)" })] })];
+    answers = { passkey: true, remote: true, full: false };
+    await show("/inbox", "narrow", true);
+    expect(movingLinks().map((a) => [a.getAttribute("href"), a.target])).toEqual([["https://github.com/o/r/issues/9", "_blank"]]);
+    expect(moving()[1]).toEqual([undefined, "link is not safe"]);
+    cleanup();
+    answers = { passkey: true, remote: true, full: true };
+    await show("/inbox", "narrow", true);
+    expect(movingLinks().map((a) => [a.getAttribute("href"), a.target])).toEqual([["/board?ticket=o%2Fr%239", ""], ["/board?ticket=o%2Fr%2310", ""]]);
+  });
+
+  it("does not show before the items were read, nor when that read fails at first, and stays after a later one failed", async () => {
+    boards = oneMoving();
+    const release = hold("GET /api/now");
+    await show();
+    expect([screen.queryByText("Moving without you"), alone()]).toEqual([null, true]);
+    await release();
+    expect(movingTitles()).toEqual(["Ticket 9"]);
+    routes["GET /api/now"] = fail(500, "down");
+    await event();
+    expect([h1(), movingTitles(), alone()]).toEqual(["Inbox", ["Ticket 9"], true]);
+    cleanup();
+    await show();
+    expect([screen.queryByText("Moving without you"), alone()]).toEqual([null, true]);
+  });
+
+  it("counts for nothing, and is not what Next question opens", async () => {
+    boards = oneMoving();
+    store = [decision("a")];
+    takes("a");
+    await ready("/inbox?id=a");
+    expect([h1(), document.title]).toEqual(["One needs you", "(1) Inbox · Klyro"]);
+    await click(option("disk"));
+    expect([h1(), document.title, maybe("Next question"), movingTitles()]).toEqual(["Nothing needs you", "Inbox · Klyro", null, ["Ticket 9"]]);
+  });
+
+  it("shows markup in a title as text", async () => {
+    boards = [board("o/r#1", { review: [ticket(1, { title: "<img src=x>" })] })];
+    await show();
+    expect([movingTitles(), document.querySelector('img[src="x"]')]).toEqual([["<img src=x>"], null]);
+  });
+});
+
+describe("the page with nothing waiting", () => {
+  it("shows the bee, one sentence and the way to what shipped, between the notices and the list", async () => {
+    await show();
+    const image = nothing()?.querySelector("img");
+    expect([image?.getAttribute("alt"), image?.getAttribute("height"), image?.getAttribute("src")?.includes("mascot")]).toEqual(["", "120", true]);
+    expect(within(nothing() as HTMLElement).getByText(ASKS)).toBeTruthy();
+    expect(screen.getByRole("link", { name: "See what shipped" }).getAttribute("href")).toBe("/shipped");
+    expect([nothing()?.nextElementSibling, alone()]).toEqual([document.querySelector(ALONE), true]);
+  });
+
+  it("has no link to what shipped over Tailscale with remote.full off", async () => {
+    answers = { passkey: true, remote: true, full: false };
+    await show("/inbox", "narrow", true);
+    expect([screen.queryByText(ASKS) !== null, screen.queryByText("See what shipped")]).toEqual([true, null]);
+    cleanup();
+    answers = { passkey: true, remote: true, full: true };
+    await show("/inbox", "narrow", true);
+    expect(screen.queryByText("See what shipped")).not.toBeNull();
+  });
+
+  it.each<[string, () => void]>([
+    ["the first read of the decisions failed", () => void (routes["GET /api/decisions"] = fail(500, "down"))],
+    ["the first read of the items failed", () => void (routes["GET /api/now"] = fail(500, "down"))],
+    ["the items' answer is not Klyro's", () => void (routes["GET /api/now"] = {})],
+    ["the sessions could not be listed", () => void (sessionsError = "tmux is gone")],
+    ["a decision is missing from the decisions", () => void (needs = [entryOf("gone")])],
+  ])("does not show the block when %s, and gives the list the whole width", async (_, prepare) => {
+    prepare();
+    await show();
+    expect([h1(), nothing(), alone()]).toEqual(["Inbox", null, true]);
+  });
+
+  it.each(["GET /api/now", "GET /api/decisions"])("does not show the block before %s has answered, nor after a later one fails, and keeps the width", async (route) => {
+    const release = hold(route);
+    await show();
+    expect([nothing(), alone()]).toEqual([null, true]);
+    await release();
+    expect([nothing() !== null, alone()]).toEqual([true, true]);
+    routes[route] = fail(500, "down");
+    await event();
+    expect([nothing(), alone()]).toEqual([null, true]);
+  });
+
+  it("takes the block away when something comes to wait", async () => {
+    await show();
+    expect(nothing()).not.toBeNull();
+    needs = [need("session:m", 1)];
+    await event();
+    expect([nothing(), alone(), h1()]).toEqual([null, false, "One needs you"]);
+  });
+
+  it("has the block beside the answered and past ones, but not while one of them is open", async () => {
+    store = [answeredWith(decision("b"), "disk"), actedOn(decision("p"))];
+    await show();
+    await click(button("Past answers"));
+    const closed = () => expect([h1(), nothing() !== null, alone(), screen.queryByText(EMPTY) !== null]).toEqual(["Nothing needs you", true, false, true]);
+    closed();
+    for (const id of ["b", "p"]) {
+      await open(id);
+      expect([openId(), nothing(), alone()]).toEqual([id, null, false]);
+      await back();
+      closed();
+    }
+  });
+
+  it("waits with the block and the width until the decision in the address was looked up", async () => {
+    store = [actedOn(decision("p"))];
+    const release = hold("GET /api/decisions?all=1");
+    await show("/inbox?id=p");
+    expect([h1(), nothing(), alone()]).toEqual(["Nothing needs you", null, false]);
+    await release();
+    expect([openId(), nothing(), alone()]).toEqual(["p", null, false]);
+  });
+
+  it.each([["nope", UNKNOWN], ["session:nope", NONE_LEFT]])("shows the block under the line that says it does not have %s", async (id, line) => {
+    await show(`/inbox?id=${id}`);
+    expect(screen.getByText(line).nextElementSibling).toBe(nothing());
+    expect(alone()).toBe(true);
+  });
+
+  it("gives the list the whole width with only moving rows while the decisions are unread, and not beside an answered one", async () => {
+    boards = oneMoving();
+    const release = hold("GET /api/decisions");
+    await show();
+    expect([movingTitles(), alone()]).toEqual([["Ticket 9"], true]);
+    store = [answeredWith(decision("b"), "disk")];
+    await release();
+    expect([movingTitles(), alone()]).toEqual([["Ticket 9"], false]);
+  });
+});
+
+describe("the focus once the last item closes", () => {
+  const heading = () => screen.getByRole("heading", { level: 1, name: "Nothing needs you" });
+  const backButton = () => button("Back");
+  /** Opens the only item from its row on a phone, then takes it out of the answer. */
+  const openLast = async (tracks: TrackBoard[]) => {
+    boards = tracks;
+    needs = [need("session:m", 1)];
+    await show("/inbox", "narrow");
+    await click(itemRow("session:m"));
+    needs = [];
+    await event();
+    expect([itemId(), itemSaid(), rows()]).toEqual(["session:m", NONE_LEFT, []]);
+  };
+
+  it.each<[string, () => TrackBoard[]]>([
+    ["with nothing listed", () => []],
+    ["with moving tickets listed", oneMoving],
+  ])("goes to the heading from Back, focused or only clicked, and from the browser's Back, %s", async (_, tracks) => {
+    await openLast(tracks());
+    backButton().focus();
+    await click(backButton());
+    expect([detail(), document.activeElement]).toEqual([null, heading()]);
+    cleanup();
+
+    await openLast(tracks());
+    (document.activeElement as HTMLElement | null)?.blur();
+    await click(backButton());
+    expect([detail(), document.activeElement]).toEqual([null, heading()]);
+    cleanup();
+
+    for (const at of [backButton, detailTitle]) {
+      await openLast(tracks());
+      at().focus();
+      await back();
+      expect([detail(), document.activeElement]).toEqual([null, heading()]);
+      cleanup();
+    }
+  });
+
+  it("stays where it is when it is outside the item", async () => {
+    await openLast(oneMoving());
+    const link = screen.getByRole("link", { name: "Klyro" });
+    link.focus();
+    await back();
+    expect([detail(), document.activeElement]).toEqual([null, link]);
+  });
+
+  it("is left alone on nothing, and goes to a row while there is one", async () => {
+    await openLast([]);
+    (document.activeElement as HTMLElement | null)?.blur();
+    await back();
+    expect([detail(), document.activeElement]).toEqual([null, document.body]);
+    cleanup();
+    needs = [need("session:m", 1), need("session:n", 1)];
+    await show("/inbox", "narrow");
+    await click(itemRow("session:m"));
+    backButton().focus();
+    await back();
+    expect(document.activeElement).toBe(itemRow("session:m"));
   });
 });

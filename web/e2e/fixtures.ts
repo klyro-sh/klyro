@@ -255,6 +255,34 @@ const boardNow = {
   ],
 } satisfies NowView;
 
+/** The empty Inbox's own answer (`/inbox-empty` in check.ts): nothing waits, and five tickets on two tracks move by themselves. */
+const emptyNow = {
+  ...now,
+  needsYou: [],
+  tracks: [
+    {
+      ref: TRACK,
+      title: LONG_TITLE,
+      url: "https://github.com/klyro-sh/klyro/issues/147",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, working: [short(203, "Add a short ticket")], review: [short(204, LONG_TITLE), short(207, "Check a merge twice")] },
+    },
+    {
+      ref: LONG_REF,
+      title: "A short track",
+      url: LONG_URL,
+      paused: false,
+      requireSignature: false,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, working: [short(303, "Keep the last good copy")], review: [card(`${LONG_REPO}#4244`, "Say when a copy is old", `https://github.com/${LONG_REPO}/issues/4244`)] },
+    },
+  ],
+} satisfies NowView;
+
 /** The number beside Inbox on every page but the Inbox, which counts its own. */
 const waiting = { at: AT, waiting: 1 } satisfies WaitingView;
 
@@ -828,6 +856,14 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
 
 /** The shared answers with the Inbox's own decisions. */
 export const INBOX_FIXTURES: Readonly<Record<string, unknown>> = { ...FIXTURES, "/api/decisions": inboxDecisions };
+
+/** The shared answers with nothing that waits for the owner. */
+export const INBOX_EMPTY_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/now": emptyNow,
+  "/api/now/waiting": { at: AT, waiting: 0 } satisfies WaitingView,
+  "/api/decisions": { decisions: [], passkey: true } satisfies DecisionsResponse,
+};
 
 /** The shared answers with the Board's own tracks, their names and what they merged. */
 export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {

@@ -1,4 +1,4 @@
-/* The Inbox view: what needs the owner, the open decision or item beside it and the enrollment notice. Classes start inbox-. */
+/* The Inbox view: what needs the owner, the open decision or item beside it, what moves without the owner and the enrollment notice. Classes start inbox-. */
 .inbox > .view-head { margin-bottom: var(--space-5); }
 .inbox-enroll { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); }
 .inbox-enroll > p { flex-basis: 100%; margin: 0; }
@@ -6,6 +6,21 @@
 .inbox-batch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
 
 .inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+
+/* What moves without the owner: the value under the label, since the column can be about 200px wide. */
+.inbox-moving { list-style: none; margin: 0; padding: 0; }
+.inbox-moving > li > * { flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--space-1); }
+.inbox-moving .k-link-row-value { text-align: left; }
+
+/* Nothing needs the owner. */
+.inbox-nothing { display: grid; justify-items: start; gap: var(--space-4); margin-bottom: var(--space-5); }
+.inbox-nothing > p { margin: 0; }
+.inbox-shipped { display: inline-flex; align-items: center; min-height: var(--control-height); }
+
+/* The list alone, at the page's whole width. components.css comes later, so each rule needs more classes than its own. */
+.k-list-detail-detail.inbox-alone { grid-template-columns: minmax(0, 1fr); }
+.k-list-detail-detail.inbox-alone > .k-list-detail-list { border-right: none; padding: 0; }
+.k-list-detail-detail.inbox-alone > .k-list-detail-item { display: none; }
 
 .inbox-about { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); color: var(--muted); font-size: var(--text-sm); }
 .inbox-about > p { margin: 0; min-width: 0; }

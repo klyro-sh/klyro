@@ -1,7 +1,7 @@
 /**
  * `./zuke webcheck`: opens every view the navigation links to, the System page's other tabs, `/design` and
- * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as is
- * `/authorize`, the page that approves an OAuth client) of the built web app in the installed Google Chrome, in both themes at 360,
+ * the sign-in screens (`/signin` and, on the Tailscale page, `/signin-tailscale`, names only this check knows, as are
+ * `/authorize`, the page that approves an OAuth client, and `/inbox-empty`, the Inbox with nothing waiting) of the built web app in the installed Google Chrome, in both themes at 360,
  * 768 and 1280px, and fails on a page that scrolls sideways, an element that
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -42,6 +42,7 @@ import {
   CLOCK,
   FIXTURES,
   BOARD_FIXTURES,
+  INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
   LONG_REPO,
   OPEN_SESSION,
@@ -212,6 +213,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
+  "/inbox-empty": "/inbox",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
@@ -246,6 +248,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
+  "/inbox-empty": INBOX_EMPTY_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -913,6 +916,43 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `inbox-empty`: /inbox with nothing waiting. At 360px the heading, the sentence and the link show, the picture has
+ * loaded and is 120px high, and the link and each row of "Moving without you" are THUMB high. Wider, the list has the
+ * whole width and the open item's column does not show. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/inbox-empty", theme, width, async (page) => {
+        const found: Problem[] = [];
+        if (width > 720) {
+          if (await page.locator(".inbox .k-list-detail-item").isVisible()) found.push({ selector: ".k-list-detail-item", detail: "the open item's column shows" });
+          const [list, room] = await Promise.all([".inbox .k-list-detail-list", ".inbox .k-list-detail"].map((selector) => page.locator(selector).boundingBox({ timeout: STEP_MS })));
+          const [own, whole] = [list?.width ?? 0, room?.width ?? 0];
+          if (whole === 0 || own < whole - 1) found.push({ selector: ".k-list-detail-list", detail: `width: ${own}px, under its container's ${whole}px` });
+          return found;
+        }
+        for (const selector of [".inbox-moving .k-link-row", ".inbox-shipped"]) found.push(...(await lowControls(page, selector)));
+        if (!(await page.getByRole("heading", { level: 1, name: "Nothing needs you" }).isVisible())) found.push({ selector: ".inbox h1", detail: "Nothing needs you does not show" });
+        if (!(await page.getByText("Klyro asks here when it needs you.", { exact: true }).isVisible())) found.push({ selector: ".inbox-nothing > p", detail: "the sentence does not show" });
+        if (!(await page.getByRole("link", { name: "See what shipped" }).isVisible())) found.push({ selector: ".inbox-shipped", detail: "the link does not show" });
+        const picture = await page.evaluate(() => {
+          const image = document.querySelector<HTMLImageElement>(".inbox-nothing > img");
+          return image === null ? undefined : { loaded: image.complete && image.naturalWidth > 0, height: image.getBoundingClientRect().height };
+        });
+        if (picture?.loaded !== true) found.push({ selector: ".inbox-nothing > img", detail: "the picture has not loaded" });
+        else if (Math.abs(picture.height - 120) > 0.5) found.push({ selector: ".inbox-nothing > img", detail: `height: ${picture.height}px, not 120px` });
+        return found;
+      });
+      for (const p of problems) lines.push(`/inbox-empty ${theme} ${width} inbox-empty ${p.selector} ${p.detail}`);
+      console.log(`inbox-empty /inbox-empty ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
@@ -1152,8 +1192,8 @@ async function baselineEntries(): Promise<string[] | undefined> {
   }
 }
 
-/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens and the page that approves an OAuth client. `viewAddress` has the address the last three open. */
-export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"] as const;
+/** Views the navigation does not link to: the System page's other tabs, `/design`, the two sign-in screens, the page that approves an OAuth client and the Inbox with nothing waiting. `viewAddress` has the address the last four open. */
+export const UNLISTED_VIEWS = ["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
 
 /** The paths to check: `nav` in order, then each of UNLISTED_VIEWS that `nav` does not already hold. */
 export function checkedPaths(nav: readonly string[]): string[] {
@@ -1260,6 +1300,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await inboxItemProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxEmptyProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

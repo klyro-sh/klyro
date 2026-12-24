@@ -18,9 +18,9 @@ export type Theme = (typeof THEMES)[number];
 
 /**
  * The views shot and compared: every view webcheck checks, the navigation's in its
- * order and then the System page's other tabs, /design, /signin, /signin-tailscale and /authorize. check.ts fails a run in which a checked view is not here.
+ * order and then the System page's other tabs, /design, /signin, /signin-tailscale, /authorize and /inbox-empty. check.ts fails a run in which a checked view is not here.
  */
-export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize"] as const;
+export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
 
 /** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
 export const VIEWPORT_HEIGHT = 900;

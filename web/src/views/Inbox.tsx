@@ -9,12 +9,15 @@ import { registerPasskey, signWithPasskey } from "../passkey";
 import { useTrackNames } from "../track-names";
 import { type Polled, usePoll } from "../usePoll";
 import { DecisionDetail, type Status } from "./inbox/DecisionDetail";
-import { byTime, covers, GONE, headingOf, type Item, itemsOf, needCount } from "./inbox/items";
+import { byTime, covers, GONE, headingOf, isItemId, type Item, itemsOf, needCount } from "./inbox/items";
+import { Moving, NothingWaits } from "./inbox/Moving";
+import { movingTickets } from "./inbox/moving-tickets";
 import { NeedDetail } from "./inbox/NeedDetail";
 import { find, idOf } from "./inbox/open-decision";
 import { useOpenId } from "./inbox/open-id";
 import { useOpenItem } from "./inbox/open-item";
 import { useDecisions } from "./inbox/use-decisions";
+import { useHeadingFocus } from "./inbox/use-heading-focus";
 import { useOpenDecision } from "./inbox/use-open-decision";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./inbox.css";
@@ -86,6 +89,9 @@ function useInbox(past: boolean) {
   const openItem = useOpenItem({ openId, items, entries, decisions: data?.decisions });
   const openDecision = useOpenDecision({ openId, data, past });
   const { view } = openDecision;
+  const opened = view !== undefined || openItem.item !== undefined;
+  // The address names one that the page has not looked up yet.
+  const lookingUp = !opened && openId !== undefined && (isItemId(openId) ? entries === undefined : !openDecision.unknown);
 
   return {
     decisions,
@@ -95,6 +101,12 @@ function useInbox(past: boolean) {
     openDecision,
     /** What GET /now lists that the open decision stands for. */
     entry: view === undefined ? undefined : entries?.find((entry) => covers(view, entry)),
+    /** What moves without the owner. */
+    moving: movingTickets(now.data, data?.decisions ?? []),
+    /** The id of what shows as open. */
+    shownId: opened ? openId : undefined,
+    /** Nothing is open or about to be. */
+    closed: !opened && !lookingUp,
     choose,
     close,
   };
@@ -104,12 +116,14 @@ export function Inbox() {
   const signIn = useIdentity().view?.signIn === true;
   const { nameOf } = useTrackNames();
   const [past, setPast] = useState(false);
-  const { decisions: reads, now, list, openItem, openDecision, entry, choose, close } = useInbox(past);
+  const { decisions: reads, now, list, openItem, openDecision, entry, moving, shownId: openedId, closed, choose, close } = useInbox(past);
   const { first, data, accept } = reads;
   const { waiting, open, items, count } = list;
   const { item, itemGone, itemUnknown } = openItem;
   const { view, current, unknown, pastOnes, olderError, reloadOlder } = openDecision;
   useInboxCount(count);
+  const heading = useRef<HTMLHeadingElement>(null);
+  const { onBack } = useHeadingFocus(heading, openedId);
   const [status, setStatus] = useState<Status>();
   const [busy, setBusy] = useState(false);
   const [code, setCode] = useState("");
@@ -287,11 +301,14 @@ export function Inbox() {
     { title: "Answered, not acted on yet", views: (data?.decisions ?? []).filter((v) => groupOf(v) === "answered") },
     { title: "Past answers", views: past ? pastOnes : [] },
   ].filter((group) => group.views.length > 0);
+  const rowsToChoose = waiting.length > 0 || groups.length > 0;
 
   return (
     <section className={view === undefined && item === undefined ? "view inbox" : "view inbox inbox-open"}>
       <div className="view-head">
-        <h1>{headingOf(count)}</h1>
+        <h1 ref={heading} tabIndex={-1}>
+          {headingOf(count)}
+        </h1>
         <Button variant="text" aria-pressed={past} onClick={() => setPast(!past)}>
           Past answers
         </Button>
@@ -335,10 +352,12 @@ export function Inbox() {
       {unknown && <p className="muted">That decision is not among the last 100.</p>}
       {itemUnknown && <p className="muted">{GONE}</p>}
       {data === undefined && now.data === undefined && (first.error === undefined || now.error === undefined) && <LoadingState />}
+      {count === 0 && closed && <NothingWaits />}
       {(data !== undefined || now.data !== undefined) && (
         <ListDetail
           shape="detail"
-          listLabel="What needs you"
+          className={closed && !rowsToChoose ? "inbox-alone" : undefined}
+          listLabel="Inbox list"
           detailLabel="Chosen item"
           list={
             <>
@@ -349,9 +368,10 @@ export function Inbox() {
                   {group.views.map(row)}
                 </Group>
               ))}
+              <Moving tickets={moving} />
             </>
           }
-          empty={(waiting.length > 0 || groups.length > 0) && <p className="muted">Choose one to see it here.</p>}
+          empty={rowsToChoose && <p className="muted">Choose one to see it here.</p>}
           detail={
             item !== undefined ? (
               <NeedDetail key={item.id} item={item} gone={itemGone} arriving={arriving} />
@@ -381,7 +401,10 @@ export function Inbox() {
               />
             )
           }
-          onClose={close}
+          onClose={() => {
+            onBack();
+            close();
+          }}
         />
       )}
     </section>
