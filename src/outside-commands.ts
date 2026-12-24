@@ -391,7 +391,8 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   if (file === undefined || admin === undefined) throw new Refusal(`${file === undefined ? program : "git"} was not found on PATH outside the folders a session can write, so ${program} was not started.`);
   // The worktree's `.git` file, which the worker can rewrite, was only compared: git gets the folder that was checked and never follows it.
   // The config wins over the clone's, so an fsmonitor or a hooks folder written there after the check does not run.
-  return { file, args, cwd, env: { ...env, ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: admin, GIT_WORK_TREE: cwd } };
+  // Without an index, `git status` fails before it enters a folder of the worktree, and the CLI goes on without it.
+  return { file, args, cwd, env: { ...env, ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: admin, GIT_WORK_TREE: cwd, GIT_INDEX_FILE: "/dev/null" } };
 }
 
 /** What the guard says of the call, asked as the hook asks it, for the session of the record. Any error refuses the call. */

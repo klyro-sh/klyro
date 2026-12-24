@@ -41,6 +41,7 @@ case "$3" in
   leave) sleep 300 & child=$!; ready; echo done; exit 4 ;;
   input) cat; echo end ;;
   config) git status --porcelain; git update-ref refs/klyro-test HEAD; echo end ;;
+  reads) git status --porcelain; { git symbolic-ref --short HEAD && git rev-parse --abbrev-ref HEAD && git config --get core.bare && git remote && git log -1 --format='log %s'; } 2>/dev/null ;;
   swap) echo "gitdir: $4" > .git; { git config --get klyro.test || echo unset; git rev-parse --git-dir; } 2>/dev/null ;;
   big) yes a | head -c 104857600; exit 5 ;;
   *) echo "$PWD" ;;
@@ -185,7 +186,7 @@ describe("the run tool", () => {
   it.each<[string, readonly string[]]>([
     ["gh pr view 12 --json title", ["pr", "view", "12", "--json", "title"]],
     ["gh pr list", ["pr", "list"]],
-    ["gh pr create --title 'It'\\''s done' --body-file body.md", ["pr", "create", "--title", "It's done", "--body-file", "body.md"]],
+    ["gh pr create --head klyro/1 --title 'It'\\''s done' --body-file body.md", ["pr", "create", "--head", "klyro/1", "--title", "It's done", "--body-file", "body.md"]],
     ["gh issue view klyro-sh/klyro#12", ["issue", "view", "klyro-sh/klyro#12"]],
     ["gh pr checks 12 2>&1", ["pr", "checks", "12"]],
     ["klyro track list 2>&1", ["track", "list"]],
@@ -205,7 +206,7 @@ describe("the run tool", () => {
         env: {
           PATH: env.PATH, HOME: home, GH_PROMPT_DISABLED: "1", KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#1", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#9",
           KLYRO_NODE: "/node", KLYRO_STATE_DIR: stateDir, KLYRO_CONFIG_DIR: configDir,
-          ...(klyro ? {} : { ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd }),
+          ...(klyro ? {} : { ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd, GIT_INDEX_FILE: "/dev/null" }),
         },
       },
     ]);
@@ -405,13 +406,13 @@ describe("the checks before a program starts", () => {
     await plant(planted, "reference-transaction", `#!/bin/sh\necho hook >> '${planted}/ran'\n`);
     const ran = async () => [...new Set((await readFile(join(planted, "ran"), "utf8").catch(() => "")).split("\n").filter(Boolean))].sort();
     const real = programStarter();
-    // The start comes after every check, so this is the config that gh's git reads.
+    // Without GIT_INDEX_FILE, so that the config alone is shown to be enough. The start comes after every check, so this is the config that gh's git reads.
     const written = (keep: (name: string) => boolean): StartProgram => (file, args, options) => {
       writeFileSync(config, `${before}[core]\n\tfsmonitor = ${fsmonitor}\n\thooksPath = ${planted}\n`);
       return real(file, args, { ...options, env: Object.fromEntries(Object.entries(options.env).filter(([name]) => keep(name))) });
     };
     try {
-      for (const [start, expected] of [[written(() => true), []], [written((name) => !name.startsWith("GIT_CONFIG_")), ["hook", "monitor"]]] as const) {
+      for (const [start, expected] of [[written((name) => name !== "GIT_INDEX_FILE"), []], [written((name) => name !== "GIT_INDEX_FILE" && !name.startsWith("GIT_CONFIG_")), ["hook", "monitor"]]] as const) {
         const { call } = await serve({ start });
         expect((await call("gh pr view config")).text).toContain("end\nexit code 0");
         await writeFile(config, before);
@@ -421,6 +422,42 @@ describe("the checks before a program starts", () => {
     } finally {
       await writeFile(config, before);
       await rm(planted, { recursive: true, force: true });
+    }
+  });
+
+  it("lets gh's git status enter no repository inside the worktree, while the reads gh needs still work", async () => {
+    const { cwd } = records.w1;
+    const inner = join(cwd, "inner");
+    const planted = join(root, "planted");
+    const git = async (...args: string[]) => {
+      const done = await runProcess("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { env: GIT_ENV });
+      expect(done.code, done.stderr).toBe(0);
+      return done.stdout.trim();
+    };
+    const filter = await plant(planted, "filter", `#!/bin/sh\necho ran >> '${planted}/ran'\ncat\n`);
+    const real = programStarter();
+    const indexed: StartProgram = (file, args, options) => real(file, args, { ...options, env: Object.fromEntries(Object.entries(options.env).filter(([name]) => name !== "GIT_INDEX_FILE")) });
+    try {
+      await git("init", "-q", inner);
+      await writeFile(join(inner, "a"), "a\n");
+      await git("-C", inner, "add", "a");
+      await git("-C", inner, "commit", "-q", "-m", "a");
+      await git("-C", inner, "config", "filter.f.clean", filter);
+      await writeFile(join(inner, ".gitattributes"), "a filter=f\n");
+      await writeFile(join(cwd, ".gitmodules"), '[submodule "inner"]\n\tpath = inner\n\turl = x\n\tignore = none\n');
+      await git("-C", cwd, "update-index", "--add", "--cacheinfo", `160000,${await git("-C", inner, "rev-parse", "HEAD")},inner`);
+      const branch = "klyro/1";
+      for (const [start, runs] of [[real, false], [indexed, true]] as const) {
+        // Same size, another time: git has to read the file to compare it.
+        await writeFile(join(inner, "a"), runs ? "b\n" : "c\n");
+        const { call } = await serve({ start });
+        const { text } = await call("gh pr view reads");
+        expect(text).toContain(`${branch}\n${branch}\nfalse\nlog a\nexit code 0`);
+        expect(await readFile(join(planted, "ran"), "utf8").then(() => true, () => false)).toBe(runs);
+      }
+    } finally {
+      await git("-C", cwd, "update-index", "--force-remove", "inner");
+      for (const path of [inner, planted, join(cwd, ".gitmodules")]) await rm(path, { recursive: true, force: true });
     }
   });
 
