@@ -42,7 +42,7 @@ async function findOpened(tracks: Pick<TrackService, "openedByOwner">, ticket: T
   try {
     listed = await tracks.openedByOwner(ticket, new Date(since).toISOString());
   } catch (error) {
-    throw new Error(`could not read the owner's open issues, so nothing was opened: ${(error as Error).message}`, { cause: error });
+    throw new Error(`could not read the owner's open issues, so nothing was opened: ${error instanceof Error ? error.message : String(error)}`, { cause: error });
   }
   return listed.find((issue) => Date.parse(issue.createdAt) >= since && issue.body.split(LINE_END).includes(mark));
 }

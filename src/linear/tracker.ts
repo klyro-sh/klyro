@@ -379,7 +379,7 @@ export class LinearTracker implements Tracker {
       return { ref, url: ticketUrl(ref) };
     } catch (error) {
       if (error instanceof RateLimitedError || (error instanceof LinearHttpError && error.status >= 400 && error.status < 500)) throw error;
-      throw new TicketWriteUnconfirmedError((error as Error).message, { cause: error });
+      throw new TicketWriteUnconfirmedError(error instanceof Error ? error.message : String(error), { cause: error });
     }
   }
 
