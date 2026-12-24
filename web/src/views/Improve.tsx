@@ -506,7 +506,7 @@ function cells(line: string): string[] {
 }
 
 /** The scorecard's markdown as headings (h5, under the report's own h4), lists, tables and paragraphs; no HTML from the file is ever used. */
-export function Markdown({ text }: { text: string }) {
+function Markdown({ text }: { text: string }) {
   const blocks: ReactNode[] = [];
   let list: string[] = [];
   let rows: string[] = [];

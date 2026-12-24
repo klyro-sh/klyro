@@ -335,6 +335,17 @@ describe("Reports", () => {
     expect(details.querySelector("h5")?.textContent).toBe("Week 51");
   });
 
+  it("show the scorecard's tables and bold as elements, and markup in its text as text", async () => {
+    await show(view({ scorecard: { file: "s.md", text: "# Week **12**\n| Metric | Value |\n|---|---:|\n| merged | **3** |\n- <b>raw</b> item" } }));
+    const details = detailsOf("Open the weekly scorecard") as HTMLDetailsElement;
+    expect(details.querySelector("h5 strong")?.textContent).toBe("12");
+    expect([...details.querySelectorAll("th")].map((c) => c.textContent)).toEqual(["Metric", "Value"]);
+    expect([...details.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["merged", "3"]);
+    expect(details.querySelector("td strong")?.textContent).toBe("3");
+    expect(details.querySelector("li")?.textContent).toBe("<b>raw</b> item");
+    expect(details.querySelector("b")).toBeNull();
+  });
+
   it.each<[string, unknown]>([
     ["none yet", { enabled: true, at: "09:00" }],
     ["off", { enabled: false, at: "09:00" }],
