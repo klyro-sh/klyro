@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView } from "../../src/web/shared";
 import type { FindingRow, ImproveView } from "../../src/web/shared-admin";
 import { App } from "./App";
+import { options } from "./test-fetch";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -253,7 +254,8 @@ describe("the action dialog", () => {
     routes["GET /api/now"] = ok(now);
     routes["POST /api/settings"] = refused("tracks.json is locked");
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Pause" }));
+    await screen.findByRole("article");
+    fireEvent.click(options("o/r#1").getByRole("menuitem", { name: "Pause" }));
     const dialog = screen.getByRole("dialog", { name: "Pause o/r#1?" });
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Pause" })));
     const error = await within(dialog).findByText("Result: tracks.json is locked");

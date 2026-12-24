@@ -150,17 +150,20 @@ describe("a card's state", () => {
 
   it("says each in words, and holds nothing else and no link", async () => {
     await show(view(states.map(([, status, extra], i) => track(100 + i, { [status]: [card(i + 10, extra)] }))));
+    // The cards behind a count.
+    for (const count of screen.getAllByRole("button", { expanded: false }).filter((b) => b.classList.contains("now-count"))) fireEvent.click(count);
     for (const [i, [name, , , text]] of states.entries()) {
       const button = cardOf(i + 10);
       expect(button.textContent, name).toBe(`T${i + 10} ${text}`);
       expect(button.getAttribute("aria-pressed")).toBe("false");
       expect(button.querySelector("a, button, .k-badge")).toBeNull();
-      expect(button.closest(".now-column")?.querySelectorAll("a")).toHaveLength(0);
+      expect(button.closest(".now-stage")?.querySelectorAll("a")).toHaveLength(0);
     }
   });
 
   it("marks only a card that an entry names, in any case of its ref", async () => {
     await show(view([track(1, { held: [card(2, { urgent: true }), card(3), card(4)] })], [need({ ticket: "O/R#2" }), need({ id: "x", ticket: "o/r#3" }), need({ id: "y", ticket: undefined as never })]));
+    fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
     expect(state(2)).toBe("Needs you: Prioritized, On hold");
     expect(state(3)).toBe("Needs you: On hold");
     expect(state(4)).toBe("On hold");
@@ -170,6 +173,7 @@ describe("a card's state", () => {
   it("shows markup in every text of a ticket as text", async () => {
     const names = [card(2, { title: XSS, problem: XSS, related: [session({ label: XSS })] }), card(3, { heldReason: XSS })];
     await show(view([track(1, { held: names })], [need({ title: XSS })]));
+    fireEvent.click(screen.getByRole("button", { name: "1 on hold" }));
     expect(cardOf(2).textContent).toBe(`${XSS} Needs you: ${XSS}`);
     expect(state(3)).toBe(XSS);
     await press(cardOf(2));
@@ -209,7 +213,7 @@ describe("the open ticket", () => {
     expect(panel()).not.toBeNull();
   });
 
-  it("opens from the address in another case, also one that its column does not show", async () => {
+  it("opens from the address in another case, also one that its stage does not show", async () => {
     const done = [1, 2, 3, 4, 5, 6, 7].map((n) => card(n + 10));
     await show(view([track(1, { done })]), "/board?ticket=O%2FR%2311");
     expect(cards(11)).toEqual([]);
@@ -496,14 +500,14 @@ describe("the focus", () => {
     expect(focused()).toBe(cardOf(2));
   });
 
-  it.each(["Close", "Escape"])("goes to the Tracks heading after %s when no column shows the card", async (way) => {
+  it.each(["Close", "Escape"])("goes to the page's heading after %s when no stage shows the card", async (way) => {
     hide(".k-list-detail-back");
     await show(view([track(1, { done: [11, 12, 13, 14, 15, 16].map((n) => card(n)) })]), "/board?ticket=o%2Fr%2311");
     close().focus();
     if (way === "Close") await press(close());
     else await escape();
     await waitFor(() => expect(panel()).toBeNull());
-    expect(focused()).toBe(screen.getByRole("heading", { name: "Tracks" }));
+    expect(focused()).toBe(screen.getByRole("heading", { level: 1, name: "Board" }));
   });
 
   it("stays where it is when ListDetail leaves it there", async () => {
@@ -550,7 +554,7 @@ describe("the focus", () => {
     expect(focused()).toBe(close());
   });
 
-  it("goes with the open card to its new column, and to Close when that does not show it", async () => {
+  it("goes with the open card to its new stage, and to Close when that does not show it", async () => {
     hide(".k-list-detail-back");
     await show(view([track(1, { ready: [card(2)] })]));
     await press(cardOf(2));
@@ -559,7 +563,7 @@ describe("the focus", () => {
     await answer(view([track(1, { working: [card(2)] })]));
     await waitFor(() => expect(old.isConnected).toBe(false));
     expect(focused()).toBe(cardOf(2));
-    // The done column shows the newest five.
+    // A done ticket stands behind the count.
     await answer(view([track(1, { done: [2, 12, 13, 14, 15, 16].map((n) => card(n)) })]));
     await waitFor(() => expect(cards(2)).toEqual([]));
     expect(focused()).toBe(close());

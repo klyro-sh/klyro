@@ -4,6 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, within } from "@tes
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
+import { options } from "./test-fetch";
 
 interface Call {
   readonly method: string;
@@ -120,25 +121,25 @@ describe("owner actions on an Inbox item", () => {
   });
 });
 
-describe("owner actions on the Now page", () => {
-  it("adds a track from the form, starts a track's manager and says how to answer the trust prompt", async () => {
+describe("owner actions on the Board", () => {
+  it("adds a track from its dialog, starts a track's manager and says how to answer the trust prompt", async () => {
     at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/tracks/add"] = { command: "klyro track add o/r#9", text: "Added o/r#9 as a track." };
     routes["POST /api/sessions/start"] = { command: "klyro session start manager o/r#1", text: "Started klyro-manager-o-r-1-abc.", session: "klyro-manager-o-r-1-abc" };
     render(<App />);
-    fireEvent.change(await screen.findByLabelText("Add a track"), { target: { value: "o/r#9" } });
-    expect(screen.getByText("klyro track add o/r#9")).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Add track" }));
-    const add = screen.getByRole("dialog");
+    fireEvent.click(await screen.findByRole("button", { name: "Add a track" }));
+    const add = screen.getByRole("dialog", { name: "Add a track" });
+    fireEvent.change(within(add).getByLabelText("Issue"), { target: { value: "o/r#9" } });
+    expect(within(add).getByText("klyro track add o/r#9")).toBeTruthy();
     await act(async () => fireEvent.click(within(add).getByRole("button", { name: "Add track" })));
     expect(posted("/api/tracks/add")).toEqual({ issue: "o/r#9" });
     expect(await within(add).findByText("Added o/r#9 as a track.")).toBeTruthy();
     fireEvent.click(within(add).getByRole("button", { name: "Close" }));
 
-    const lane = screen.getByRole("article", { name: "Track o/r#1" });
+    const lane = await screen.findByRole("article", { name: "o/r#1" });
     expect(within(lane).getByText("no manager running")).toBeTruthy();
-    fireEvent.click(within(lane).getByRole("button", { name: "Start manager" }));
+    fireEvent.click(options("o/r#1").getByRole("menuitem", { name: "Start manager" }));
     const start = screen.getByRole("dialog");
     await act(async () => fireEvent.click(within(start).getByRole("button", { name: "Start manager" })));
     expect(posted("/api/sessions/start")).toEqual({ role: "manager", issue: "o/r#1" });
@@ -202,27 +203,6 @@ describe("owner actions on the Now page", () => {
     expect(screen.getByRole("complementary", { name: "T2" })).toBeTruthy();
   });
 
-  it("peeks at a session at once, and stops a worker keeping its worktree", async () => {
-    at("/board");
-    routes["GET /api/now"] = nowView();
-    routes["POST /api/sessions/peek"] = { command: "klyro session peek klyro-worker-o-r-3 --lines 40", text: "The last 40 lines.", screen: "> Do you want to proceed?\n 1. Yes\n 2. No" };
-    routes["POST /api/sessions/stop"] = { command: "klyro session stop klyro-worker-o-r-3 --keep-worktree", text: "Stopped klyro-worker-o-r-3." };
-    render(<App />);
-    const peekButton = await screen.findByRole("button", { name: "Peek at klyro-worker-o-r-3" });
-    await act(async () => fireEvent.click(peekButton));
-    const peek = screen.getByRole("dialog");
-    expect(await within(peek).findByText(/Do you want to proceed\?/)).toBeTruthy();
-    expect(posted("/api/sessions/peek")).toEqual({ session: "klyro-worker-o-r-3", lines: 40 });
-    fireEvent.click(within(peek).getByRole("button", { name: "Close" }));
-
-    fireEvent.click(screen.getByRole("button", { name: "Stop klyro-worker-o-r-3" }));
-    const stop = screen.getByRole("dialog");
-    fireEvent.click(within(stop).getByLabelText("Keep the worktree and branch for a later start"));
-    expect(within(stop).getByText("klyro session stop klyro-worker-o-r-3 --keep-worktree")).toBeTruthy();
-    await act(async () => fireEvent.click(within(stop).getByRole("button", { name: "Stop" })));
-    expect(posted("/api/sessions/stop")).toEqual({ session: "klyro-worker-o-r-3", keepWorktree: true, force: false });
-  });
-
   it("shows what the runner would claim before it runs it", async () => {
     at("/board");
     routes["GET /api/now"] = nowView();
@@ -242,7 +222,7 @@ describe("owner actions on the Now page", () => {
   });
 });
 
-describe("a ticket's priority on the Now page", () => {
+describe("a ticket's priority on the Board", () => {
   type Card = NowView["tracks"][number]["columns"]["new"][number];
   const board = (columns: Partial<NowView["tracks"][number]["columns"]>) =>
     nowView({ tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ...columns } }] });
@@ -293,9 +273,9 @@ describe("a ticket's priority on the Now page", () => {
     };
     routes["POST /api/tickets/priority"] = { command: "klyro ticket priority o/r#2 on", text: "Done." };
     render(<App />);
-    const lane = await screen.findByRole("article", { name: "Track o/r#1" });
+    const lane = await screen.findByRole("article");
     expect(await within(lane).findByRole("link", { name: "Portal" })).toBeTruthy();
-    fireEvent.click(within(lane).getByRole("button", { name: "Rename" }));
+    fireEvent.click(options("Portal").getByRole("menuitem", { name: "Rename" }));
     let dialog = screen.getByRole("dialog");
     fireEvent.change(within(dialog).getByLabelText("Short name"), { target: { value: "Web" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Rename" }));
@@ -315,6 +295,7 @@ describe("a ticket's priority on the Now page", () => {
     const blocked: Card = { ...card(2), blockers: { open: ["o/r#8"], unread: 1 } };
     routes["GET /api/now"] = board({ new: [blocked], ready: [{ ...card(3), blocked: true, problem: "two status labels" }] });
     render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "2 blocked" }));
     await openTicket(2);
     fireEvent.click(item("Prioritize") as HTMLElement);
     let dialog = screen.getByRole("dialog");
@@ -330,6 +311,7 @@ describe("a ticket's priority on the Now page", () => {
     at("/board");
     routes["GET /api/now"] = board({ done: [{ ...card(5), closed: true }, card(6)] });
     render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "2 done" }));
     expect((await cardOf(5)).textContent).toBe("T5 Done");
     await openTicket(5);
     expect(item("Change")).toBeTruthy();
@@ -345,8 +327,9 @@ describe("a ticket's priority on the Now page", () => {
     routes["GET /api/now"] = board({ working: [...working, { ...card(15), urgent: true }], done: [{ ...card(20), urgent: true }, ...[21, 22, 23, 24, 25].map(card)] });
     render(<App />);
     const shown = async (name: string) => [...(await screen.findByRole("region", { name })).querySelectorAll(".now-ticket")].map((e) => e.getAttribute("title"));
-    expect(await shown("working, 6")).toEqual(["o/r#15", "o/r#10", "o/r#11", "o/r#12", "o/r#13"]);
-    expect(await shown("done, 6")).toEqual(["o/r#20", "o/r#25", "o/r#24", "o/r#23", "o/r#22"]);
+    expect(await shown("Building, o/r#1")).toEqual(["o/r#15", "o/r#10", "o/r#11", "o/r#12", "o/r#13"]);
+    fireEvent.click(screen.getByRole("button", { name: "6 done" }));
+    expect(await shown("Shipped, o/r#1")).toEqual(["o/r#20", "o/r#25", "o/r#24", "o/r#23", "o/r#22", "o/r#21"]);
   });
 });
 
@@ -420,6 +403,28 @@ describe("decisions", () => {
 });
 
 describe("sessions", () => {
+  it("peeks at a session at once, and stops a worker keeping its worktree", async () => {
+    at("/sessions");
+    routes["GET /api/sessions"] = { sessions: [worker] };
+    routes["POST /api/sessions/peek"] = { command: "klyro session peek klyro-worker-o-r-3 --lines 40", text: "The last 40 lines.", screen: "> Do you want to proceed?\n 1. Yes\n 2. No" };
+    routes["POST /api/sessions/stop"] = { command: "klyro session stop klyro-worker-o-r-3 --keep-worktree", text: "Stopped klyro-worker-o-r-3." };
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: "o/r#3 Running" }));
+    fireEvent.click(screen.getByRole("button", { name: "More" }));
+    await act(async () => fireEvent.click(screen.getByRole("menuitem", { name: "Peek" })));
+    const peek = screen.getByRole("dialog");
+    expect(await within(peek).findByText(/Do you want to proceed\?/)).toBeTruthy();
+    expect(posted("/api/sessions/peek")).toEqual({ session: "klyro-worker-o-r-3", lines: 40 });
+    fireEvent.click(within(peek).getByRole("button", { name: "Close" }));
+
+    fireEvent.click(screen.getByRole("button", { name: "Stop" }));
+    const stop = screen.getByRole("dialog");
+    fireEvent.click(within(stop).getByLabelText("Keep the worktree and branch for a later start"));
+    expect(within(stop).getByText("klyro session stop klyro-worker-o-r-3 --keep-worktree")).toBeTruthy();
+    await act(async () => fireEvent.click(within(stop).getByRole("button", { name: "Stop" })));
+    expect(posted("/api/sessions/stop")).toEqual({ session: "klyro-worker-o-r-3", keepWorktree: true, force: false });
+  });
+
   it("is a view on the localhost page too, and offers no actions over Tailscale", async () => {
     at("/sessions");
     routes["GET /api/sessions"] = { sessions: [worker] };
@@ -449,7 +454,7 @@ describe("live updates", () => {
         { status: 200, headers: { "Content-Type": "text/event-stream; charset=utf-8" } },
       );
     render(<App />);
-    await screen.findByRole("article", { name: "Track o/r#1" });
+    await screen.findByRole("article", { name: "o/r#1" });
     await vi.waitFor(() => expect(calls.filter((c) => c.path === "/api/now").length).toBeGreaterThanOrEqual(2));
     const events = calls.find((c) => c.path === "/api/events");
     expect(events?.headers["X-Klyro"]).toBe("1");

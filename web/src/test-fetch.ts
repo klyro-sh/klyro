@@ -1,3 +1,4 @@
+import { type BoundFunctions, fireEvent, type queries, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 
 /** One request the page sent, as the fake server saw it. */
@@ -31,6 +32,12 @@ export function stubFetch(routes: () => Record<string, unknown>, calls: () => Ca
     if (answer instanceof Failure) return new Response(JSON.stringify({ error: answer.error }), { status: answer.status });
     return new Response(JSON.stringify(typeof answer === "function" ? await (answer as (b: unknown) => unknown)(body) : answer), { status: 200 });
   });
+}
+
+/** Opens the options of the Board's track with this name and gives them. */
+export function options(track: string): BoundFunctions<typeof queries> {
+  fireEvent.click(screen.getByRole("button", { name: `Options for ${track}` }));
+  return within(screen.getByRole("menu", { name: `Options for ${track}` }));
 }
 
 /** Puts the page at a path, as a link or a typed address would. */

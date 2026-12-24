@@ -60,6 +60,8 @@ export type MenuItem = {
 export type MenuProps = {
   /** The trigger's accessible name and the menu's aria-label; the trigger's text without an icon. */
   label: string;
+  /** Names the trigger and the menu in place of `label`, which it must hold, where several menus show one label. */
+  accessibleName?: string | undefined;
   /** Makes the trigger an IconButton showing this icon. */
   icon?: ReactNode;
   items: readonly MenuItem[];
@@ -67,7 +69,7 @@ export type MenuProps = {
 };
 
 /** A button that opens a list of actions in a popover. */
-export function Menu({ label, icon, items, className }: MenuProps) {
+export function Menu({ label, accessibleName, icon, items, className }: MenuProps) {
   const id = useId();
   const menuId = `${id}-menu`;
   const [open, setOpen] = useState(false);
@@ -163,16 +165,16 @@ export function Menu({ label, icon, items, className }: MenuProps) {
   return (
     <span ref={rootRef} className={classes("k-menu-root", className)}>
       {icon !== undefined ? (
-        <IconButton label={label} {...triggerProps}>
+        <IconButton label={accessibleName ?? label} {...triggerProps}>
           {icon}
         </IconButton>
       ) : (
-        <Button variant="secondary" size="sm" {...triggerProps}>
+        <Button variant="secondary" size="sm" aria-label={accessibleName} {...triggerProps}>
           {label}
         </Button>
       )}
       {open && (
-        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={accessibleName ?? label} onKeyDown={onKeyDown}>
           {items.map((item, index) => (
             <button
               key={`${index}-${item.label}`}
