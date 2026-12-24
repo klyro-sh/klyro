@@ -546,6 +546,24 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     },
   },
   {
+    name: "session environment",
+    async run({ runtime }) {
+      const { sessionEnv } = runtime;
+      if (sessionEnv === undefined) return;
+      await inTempDir(async (dir) => {
+        const stateDir = join(dir, "state");
+        const first = sessionEnv(stateDir);
+        // A start creates files there, and a later check compares with what the start recorded.
+        await mkdir(join(stateDir, "sessions"), { recursive: true });
+        expect(sessionEnv(stateDir), "the same variables again").toEqual(first);
+        for (const [name, value] of Object.entries(first)) {
+          expect(name, "a variable that is not Klyro's").not.toMatch(/^(KLYRO_.*|PATH|HOME|COMPOSE_PROJECT_NAME)$/);
+          expect(typeof value, name).toBe("string");
+        }
+      });
+    },
+  },
+  {
     name: "transcripts",
     async run({ runtime, transcripts }) {
       if (!has(runtime, "transcripts-with-usage")) return;

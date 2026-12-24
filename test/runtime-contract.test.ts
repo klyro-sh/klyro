@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
@@ -384,6 +384,16 @@ const BROKEN: readonly Broken[] = [
     broken: "helper-confinement is declared without its isolation check",
     make: (r) => ({ ...r, capabilities: new Set([...r.capabilities, "helper-confinement"]) }),
   },
+  {
+    fails: "session environment",
+    broken: "sessionEnv depends on what a start created",
+    make: (r) => ({ ...r, sessionEnv: (stateDir) => ({ MADE_UP: String(existsSync(stateDir)) }) }),
+  },
+  ...["KLYRO_ROLE", "PATH", "HOME", "COMPOSE_PROJECT_NAME"].map((name): Broken => ({
+    fails: "session environment",
+    broken: `sessionEnv takes over ${name}`,
+    make: (r) => ({ ...r, sessionEnv: () => ({ [name]: "x" }) }),
+  })),
   {
     fails: "transcripts",
     broken: "usageLines finds no line",

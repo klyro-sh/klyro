@@ -427,6 +427,7 @@ describe("checkLaunchRecord", () => {
       parser,
       command: "claude",
       options: { permissionMode: "acceptEdits" },
+      sessionEnv: {},
       sandbox: true,
       settingsSha256: settingsSha,
       settingsFileSha256: settingsSha,
@@ -454,7 +455,7 @@ describe("checkLaunchRecord", () => {
       settingsSha256: settingsSha,
     };
     const current: Mutable<LaunchCurrent> = {
-      runtime: "claude-code", parser, command: "claude", options: { permissionMode: null }, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
+      runtime: "claude-code", parser, command: "claude", options: { permissionMode: null }, sessionEnv: {}, sandbox: false, settingsSha256: settingsSha, settingsFileSha256: settingsSha,
       shippedPluginDir: null, pluginDir: null, node: null, model: null, effort: null, appendSystemPrompt: null, stateDir, configDir,
     };
     return { record, registryRecord, current };
@@ -598,6 +599,19 @@ describe("checkLaunchRecord", () => {
     const c = worker();
     change(c);
     expect(run(c)).toEqual(refusal(LAUNCH_MISMATCH));
+  });
+
+  it("accepts exactly the variables of the role's runtime now beside Klyro's own", () => {
+    const withEnv = (extra: Record<string, string>) => {
+      const c = worker();
+      c.current.sessionEnv = { MADE_UP_HOME: "/s/made-up" };
+      Object.assign(c.record.env, extra);
+      return run(c);
+    };
+    expect(withEnv({ MADE_UP_HOME: "/s/made-up" })).toEqual({ ok: true });
+    expect(withEnv({}), "without it").toEqual(refusal(LAUNCH_MISMATCH));
+    expect(withEnv({ MADE_UP_HOME: "/tmp/other" }), "another value").toEqual(refusal(LAUNCH_MISMATCH));
+    expect(withEnv({ MADE_UP_HOME: "/s/made-up", MADE_UP_MORE: "1" }), "one more").toEqual(refusal(LAUNCH_MISMATCH));
   });
 
   it("refuses a manager moved to another folder", () => {
