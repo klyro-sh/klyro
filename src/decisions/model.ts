@@ -174,7 +174,7 @@ export const decisionSchema = z.strictObject({
     .optional(),
   /** Set when the asker acted on the answer; the answer cannot change after it. */
   acted: z.strictObject({ chosen: z.string(), at: z.iso.datetime() }).optional(),
-  /** `by` is set when Klyro's clerk took back its own question to close a finished track, so it may ask again. */
+  /** `by` is set when Klyro's clerk took back its own question, not the owner: one to close a finished track, which it may then ask again, or one about a held finding. */
   withdrawn: z.strictObject({ reason: z.string(), at: z.iso.datetime(), by: z.literal("clerk").optional() }).optional(),
 });
 

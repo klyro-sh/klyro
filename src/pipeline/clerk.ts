@@ -32,6 +32,7 @@ import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
 import { mergedEventKey, settleClosed, statusBeforeClose } from "./closed-tickets.js";
 import { allTicketsClosed, FinishedTracks } from "./finished-track.js";
+import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, HeldFindings, parseFindingQuestionId } from "./held-findings.js";
 import { asksAboutHead, isMergeable, MergeHoldKeeper, mergeQuestionId } from "./merge-hold.js";
 import { type LoginResumeDeps, resumeSignedIn } from "./login-resume.js";
@@ -871,6 +872,7 @@ export class TrackRun {
       track,
       state,
       clerkSession: CLERK_SESSION,
+      emit: (key, event) => this.emit(key, event),
       now: () => this.now,
       act: (line) => this.act(line),
       note: (line) => this.report.notes.push(line),
@@ -1285,14 +1287,14 @@ export class TrackRun {
         type: "changes-requested",
         ticket: t,
         pr,
-        detail: `${pr}: review threads need the worker on ${pull.headSha.slice(0, 7)}: ${parts.join("; ")}; fix each or contest it in its thread`,
+        detail: `${pr}: review threads need the worker on ${pull.headSha.slice(0, 7)}: ${parts.join("; ")}; fix each or contest it in its thread. ${FIX_IS_FIXED}`,
       });
     }
     // Held review findings: act on the owner's signed answers first, then ask about any new one on this head.
     // A failure here is noted and never keeps this run from the PR's merge and gate checks below.
     try {
       await this.held.act(t, pull, workerName);
-      await this.held.check(t, pull);
+      await this.held.check(t, pull, workerName);
     } catch (error) {
       this.report.notes.push(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
@@ -1869,7 +1871,7 @@ export class TrackRun {
     const sentKey = markAt === 0 ? `review-stuck:${key}:${pull.headSha}` : `review-stuck:${key}:${pull.headSha}:${markAt}`;
     const sha7 = pull.headSha.slice(0, 7);
     const review = REVIEW_WORDS[pull.reviewDecision];
-    const detail = `${pr} is green on ${sha7} and ${pull.approvedAtHead ? "approved on that head, but GitHub has not counted it as approved" : "has had no approval on that head"} for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread`;
+    const detail = `${pr} is green on ${sha7} and ${pull.approvedAtHead ? "approved on that head, but GitHub has not counted it as approved" : "has had no approval on that head"} for ${Math.round((this.now - since.since) / 60_000)} minutes (${review}); ${t}'s worker is not working on it. Have the worker fix each confirmed finding, or contest it in its thread, or in a PR comment quoting its id when it has no thread. ${FIX_IS_FIXED}`;
     const event = { type: "review-stuck", ticket: t, pr } as const;
     const waitedAt = since.since + REVIEW_STUCK_MS;
     let sent = this.state.sent[sentKey];

@@ -745,7 +745,7 @@ const HEAD2 = "d".repeat(40);
 const HEAD3 = "e".repeat(40);
 
 const fixMessage = (minutes: number, sha = HEAD) =>
-  `Klyro: o/r#9 has changes requested on ${sha.slice(0, 7)}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. Then carry on with your ticket.`;
+  `Klyro: o/r#9 has changes requested on ${sha.slice(0, 7)}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. A finding the owner answered with "fix" is fixed, not contested again. Then carry on with your ticket.`;
 const sentDetail = (minutes: number, sha = HEAD) =>
   `${WORKER} (o/r#2) has been idle ${minutes} min on o/r#9, which has changes requested on ${sha.slice(0, 7)}. Klyro sent it one message to settle each finding. If it stays idle, peek with \`klyro session peek ${WORKER}\` and send it its next step.`;
 const noMessageDetail = (minutes: number, sha = HEAD) =>

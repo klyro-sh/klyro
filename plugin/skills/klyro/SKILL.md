@@ -24,6 +24,7 @@ Run `klyro <command> --help` for each command's options.
 | Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill) |
 | Wait for, read and check an answer | `klyro decision wait <id>`, `klyro decision show <id>`, `klyro decision verify <id>` |
 | Record that you acted on an answer | `klyro decision acted <id> <option>` |
+| Ask the owner again about a held review finding they answered with "fix", when it cannot be fixed as asked (the track's manager) | `klyro decision ask-again <id> --reason "<why>"` |
 | Take a question back | `klyro decision withdraw <id> --reason "<why>"` |
 | List what waits for the owner | `klyro decision list`; the page is at `klyro inbox url` |
 | List sessions and their state | `klyro session list` |

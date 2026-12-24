@@ -18,6 +18,7 @@ import { safeText } from "../text.js";
 import { sleepsOnTicket } from "./ticket-wait.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
+import { FIX_IS_FIXED } from "./finding-answers.js";
 import { findingHeadTag, parseFindingQuestionId } from "./held-findings.js";
 import { type ClerkState, managerKey, type StallCause, type StallEntry, type StallFix } from "./state.js";
 
@@ -596,7 +597,7 @@ class Watchdog {
     const sha7 = pull.head.slice(0, 7);
     const minutes = Math.floor((this.now - entry.since) / 60_000);
     // Fixed words, refs and a SHA only: no GitHub text reaches the worker's prompt.
-    const text = `Klyro: ${pull.pr} has changes requested on ${sha7}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. Then carry on with your ticket.`;
+    const text = `Klyro: ${pull.pr} has changes requested on ${sha7}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. ${FIX_IS_FIXED} Then carry on with your ticket.`;
     if (!this.dry) {
       try {
         await this.deps.sessions.send(name, text);

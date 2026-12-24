@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { activityLog, type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, askAgainDeps, type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -23,7 +23,10 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
-import { DECISION_ANSWER_OWNER_ONLY, refuseInSession } from "../owner-only.js";
+import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, refuseInSession } from "../owner-only.js";
+import { askAgain } from "../pipeline/ask-again.js";
+import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
+import { Refusal } from "../refusal.js";
 
 export interface DecisionIo extends BriefIo {
   /** Keeps `klyro inbox serve` running until the process is stopped; tests resolve it at once. */
@@ -33,27 +36,39 @@ export interface DecisionIo extends BriefIo {
 }
 
 /**
- * Whether this process may decide `input` itself, once a gate covers it:
- * it is the manager Klyro started for the decision's own registered track, on
- * the config and state folders Klyro started it with, and nothing was ever
- * posted under the decision's id. Any doubt means no, and the owner is asked;
- * it never throws. It is for cooperative sessions (SPEC "Gates").
+ * Whether this process is the manager session Klyro started for `track`, a
+ * registered one, on the config and state folders Klyro started it with. Any
+ * doubt means no; it never throws. It is for cooperative sessions (SPEC "Gates").
  */
-export async function decidePathAllowed(deps: Pick<ContextDeps, "env" | "paths">, store: Pick<DecisionStore, "get">, input: unknown): Promise<boolean> {
+async function managesTrack(deps: Pick<ContextDeps, "env" | "paths">, track: string): Promise<boolean> {
   try {
     const { KLYRO_ROLE: role, KLYRO_SESSION: session, KLYRO_REF: ref } = deps.env;
-    const { id, track, session: poster } = input as Record<string, unknown>;
-    if (role !== "manager" || session === undefined || !SAFE_NAME.test(session) || poster !== session) return false;
-    if (typeof id !== "string" || typeof track !== "string" || ref === undefined) return false;
+    if (role !== "manager" || session === undefined || !SAFE_NAME.test(session) || ref === undefined) return false;
 
     const { configDir, stateDir } = deps.paths;
     const launched = launchRecordSchema.parse(JSON.parse(await readFile(launchRecordFile(stateDir, session), "utf8"))).env;
     const own = { KLYRO_SESSION: session, KLYRO_ROLE: role, KLYRO_CONFIG_DIR: configDir, KLYRO_STATE_DIR: stateDir };
     if (Object.entries(own).some(([name, value]) => launched[name] !== value)) return false;
 
-    const posted = parseTicketRef(track);
-    if (!sameTicket(posted, parseTicketRef(ref))) return false;
-    if (!(await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, posted))) return false;
+    const managed = parseTicketRef(track);
+    if (!sameTicket(managed, parseTicketRef(ref))) return false;
+    return (await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, managed));
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether this process may decide `input` itself, once a gate covers it:
+ * it is the manager of the decision's own track (`managesTrack`), it posts
+ * under its own name, and nothing was ever posted under the decision's id.
+ * Any doubt means no, and the owner is asked; it never throws.
+ */
+export async function decidePathAllowed(deps: Pick<ContextDeps, "env" | "paths">, store: Pick<DecisionStore, "get">, input: unknown): Promise<boolean> {
+  try {
+    const { id, track, session: poster } = input as Record<string, unknown>;
+    if (typeof id !== "string" || typeof track !== "string" || poster !== deps.env.KLYRO_SESSION) return false;
+    if (!(await managesTrack(deps, track))) return false;
     return await store.get(id).then(
       () => false,
       (error: unknown) => error instanceof DecisionNotFoundError,
@@ -168,6 +183,17 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
       print(`Recorded: ${id} acted on with ${option}.`);
+    });
+
+  decision
+    .command("ask-again <id>")
+    .description('Ask the owner once more about a held review finding they answered with "fix", when it cannot be fixed as asked; prints the new id (the owner or the track\'s manager)')
+    .requiredOption("--reason <text>", `why it cannot be fixed as asked, up to ${MAX_ASK_AGAIN_REASON} characters`)
+    .action(async (id: string, options: { reason: string }) => {
+      const box = await inbox();
+      const asked = await box.store.get(id);
+      if (inSession(deps.env) && !(await managesTrack(deps, asked.posted.track))) throw new Refusal(ASK_AGAIN_MANAGER_ONLY);
+      print((await askAgain(askAgainDeps(deps, box), asked, options.reason)).posted.id);
     });
 
   decision

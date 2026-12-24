@@ -3048,6 +3048,16 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(row).toContain("Klyro reminds you once, then names the PR on the Health page");
   });
 
+  it("gives the manager a finding-stands row, and has a worker fix what the owner answered with fix", async () => {
+    const manager = await read("skills", "manager", "SKILL.md");
+    const row = manager.split("\n").find((line) => line.startsWith("| `finding-stands` |")) ?? "";
+    for (const phrase of ["Nothing to do while the worker fixes it", "klyro decision ask-again <decision> --reason", "tell the worker to wait for that one"]) expect(row, phrase).toContain(phrase);
+    const held = (await read("skills", "worker", "SKILL.md")).split("\n").find((line) => line.includes("If the next review still holds a finding you contested")) ?? "";
+    expect(held).toContain("Once the owner answered \"fix\", fix the finding and never contest it again");
+    expect(held).toContain("if it cannot be fixed as asked, say why with `klyro worker ask`");
+    expect(await read("skills", "klyro", "SKILL.md")).toContain("`klyro decision ask-again <id> --reason \"<why>\"`");
+  });
+
   it("has the worker settle every finding, count only real reviewers, and call a PR ready only on an approved head", async () => {
     const worker = await read("skills", "worker", "SKILL.md");
     const review = section(worker, "## 4. CI, then review", "## 5.");
@@ -3098,7 +3108,8 @@ describe("the playbooks on a PR that waits on review", () => {
 
   it("is in SPEC.md's event list and session watch", async () => {
     const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
-    expect(section(spec, "Events go to the track's manager", "### Session watch")).toContain("`review-stuck`");
+    const events = section(spec, "Events go to the track's manager", "### Session watch");
+    for (const event of ["`review-stuck`", "`finding-stands`"]) expect(events, event).toContain(event);
     expect(section(spec, "### Session watch", "\n### ")).toContain("A `review-stuck` PR is its manager's too");
   });
 });
