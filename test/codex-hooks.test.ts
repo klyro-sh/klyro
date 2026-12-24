@@ -5,6 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import { credentialFilesFile } from "../src/paths.js";
 import { runActivityHook } from "../src/plugin/activity-hook.js";
 import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
+import { PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
 import { runStopFailureHook } from "../src/plugin/stop-failure-hook.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
@@ -66,6 +67,11 @@ describe("the guard on Codex's calls", () => {
     expect(await run("guard-file", patch(patchOf(...update(`${CWD}/.env`), "*** End of File", "*** Delete File: b", "*** Add File: c", "+*** Environment ID: x", "+*** x")))).toBe("");
     // CRLF line ends, as Codex reads them.
     expect(await run("guard-file", patch(patchOf(...update("src/a.ts")).replaceAll("\n", "\r\n")))).toBe("");
+  });
+
+  it("asks a worker to name its branch when it opens a pull request", async () => {
+    expect(refusal(await run("guard-bash", bash("gh pr create --draft --title x --body-file b.md")))).toBe(`Klyro: ${PULL_BRANCH_REASON}`);
+    expect(await run("guard-bash", bash("gh pr create --head klyro/12 --draft --title x --body-file b.md"))).toBe("");
   });
 
   it("reads a command in the folder it runs in", async () => {

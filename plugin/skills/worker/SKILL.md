@@ -74,6 +74,8 @@ Open it as a draft from your branch to the default branch:
   - `## Reviewed decisions and accepted edge cases`: each review finding you declined or deferred, with the reason and evidence;
   - `## What existing users lose`: or `Nothing.`
 
+Push the branch first (below): `gh` does not push with `--head`. Then open the PR with your branch named as the first option, and only once: `gh pr create --head <branch> --draft --title '…' --body-file <file>`.
+
 A PR must close exactly one ticket, or the clerk will not merge it.
 
 If an installed skill covers opening or describing a PR, open it through that skill. Keep `Closes <owner/repo>#<n>` on its own line and the two sections above outside any region the skill manages, as the Klyro rules' "Installed skills and plugins" says.

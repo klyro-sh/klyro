@@ -147,7 +147,9 @@ function guardAt(command: string, role: string | undefined, context: GuardContex
     if (inner !== undefined) return inner;
   }
   // Last, so every other reason wins where it applies.
-  return role === "worker" ? plainCallReason(command, stripped, legacy) : undefined;
+  if (role !== "worker") return undefined;
+  // Only the call as typed must name its branch, never a substitution's text.
+  return plainCallReason(command, stripped, legacy) ?? (depth === 0 ? pullBranchReason(command) : undefined);
 }
 
 /** A heredoc opener that is not part of `<<<`. */
@@ -628,6 +630,59 @@ function quotePieces(command: string): QuotePiece[] | undefined {
 export function onlyPlainText(command: string): boolean {
   const pieces = quotePieces(command);
   return pieces !== undefined && pieces.every((piece) => piece.quoted || PLAIN_TEXT.test(piece.text.replaceAll("\\'", "")));
+}
+
+export const PULL_BRANCH_REASON =
+  "Name your branch when you open a pull request, as the first option and only once: `gh pr create --head <branch> --draft --title '…' --body-file <file>`. `git branch --show-current` prints it.";
+
+/** A call that starts with `gh pr create`, as OUTSIDE_CALL_FIRST finds it: quotes may still follow its last word. */
+const PULL_CREATE_FIRST = /^[ \t]*gh[ \t]+pr[ \t]+create(?![A-Za-z0-9_-])/;
+/** A branch name with nothing the shell or `gh` reads in another way. */
+const PLAIN_BRANCH = /^[A-Za-z0-9][A-Za-z0-9._/:-]*$/;
+/** An argument `gh` may read as naming the branch again: `--head`, or `-H`, also in a group of short options (`-dH`). A value such as `-Hx` looks the same and is refused: `--title=-Hx` passes. */
+const HEAD_AGAIN = /^(?:--head(?:=|$)|-(?!-)[^=]*H)/;
+
+/**
+ * Why a worker's `gh pr create` is refused: without `--head`, `gh` works out
+ * the branch from the state of the worktree. A worker knows its branch, so it
+ * names it, first and once, since the last value counts for `gh`. Only the form
+ * is checked, not that the branch is the worker's own.
+ * It is asked after plainCallReason passed, so the call holds only plain
+ * characters and single-quoted pieces.
+ */
+function pullBranchReason(command: string): string | undefined {
+  if (!PULL_CREATE_FIRST.test(command)) return undefined;
+  const args = shellArguments(command.replace(JOINED_OUTPUT, ""));
+  if (args === undefined) return PULL_BRANCH_REASON;
+  // `gh pr create'x'` is another command.
+  if (args[2] !== "create") return undefined;
+  const [first = "", ...others] = args.slice(3);
+  const inOneWord = first.startsWith("--head=");
+  const branch = inOneWord ? first.slice("--head=".length) : first === "--head" ? (others[0] ?? "") : "";
+  const later = inOneWord ? others : others.slice(1);
+  return PLAIN_BRANCH.test(branch) && !later.some((arg) => HEAD_AGAIN.test(arg)) ? undefined : PULL_BRANCH_REASON;
+}
+
+/** The arguments the shell makes of a call onlyPlainText passes, quotes taken off. Undefined when a single quote is not closed. */
+function shellArguments(command: string): string[] | undefined {
+  const args: string[] = [];
+  // Undefined between arguments: `''` is an argument, a space is none.
+  let current: string | undefined;
+  const pieces = quotePieces(command);
+  if (pieces === undefined) return undefined;
+  for (const { quoted, text } of pieces) {
+    if (quoted) {
+      current = (current ?? "") + text;
+      continue;
+    }
+    for (const [i, word] of text.replaceAll("\\'", "'").split(/[ \t]+/).entries()) {
+      if (i > 0 && current !== undefined) args.push(current);
+      if (i > 0) current = undefined;
+      if (word !== "") current = (current ?? "") + word;
+    }
+  }
+  if (current !== undefined) args.push(current);
+  return args;
 }
 
 const GIT = String.raw`${START}git(?:\s+-C\s+\S+|\s+-c\s+\S+)*\s+`;
