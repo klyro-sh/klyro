@@ -11,7 +11,7 @@ import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
 import type { ConfigSource } from "./Admin";
 import { ConfigFieldRow } from "./settings/ConfigSection";
-import type { SettingResult as Result } from "./settings/drafts";
+import type { SettingResult as Result } from "./settings/bar-state";
 import { useStaysOnMac } from "./settings/on-mac";
 import { SectionHeading } from "./settings/SectionHeading";
 import { DraftRow, MacSettingRow, useDraft } from "./settings/SettingRow";

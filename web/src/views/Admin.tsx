@@ -14,7 +14,7 @@ import { ACCESS_GROUPS, type SectionId } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices, keyKindText } from "./settings/Devices";
-import type { SettingResult as Result } from "./settings/drafts";
+import type { SettingResult as Result } from "./settings/bar-state";
 import { OnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
 import { type Line, PressRuns } from "./settings/SettingRow";

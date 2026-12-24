@@ -12,7 +12,8 @@ import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin"
 import { Roles } from "./Roles";
 import { AREAS, areaOf, CONFIG_FILE, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
-import { DraftBar, Drafts, type SettingResult as Result, useResult } from "./settings/drafts";
+import type { SettingResult as Result } from "./settings/bar-state";
+import { DraftBar, Drafts, useResult } from "./settings/drafts";
 import { Safety } from "./settings/Safety";
 import { SectionHeading } from "./settings/SectionHeading";
 import { SectionList } from "./settings/SectionList";

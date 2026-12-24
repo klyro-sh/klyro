@@ -2,7 +2,8 @@ import { createContext, type MouseEvent, type ReactNode, useContext, useId, useR
 import { type SettingHelp, settingHelp, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
 import { Button, NumberField, Select, type SelectOption, TextField } from "../../components";
 import { settingHref } from "./areas";
-import { type Edit, type SettingResult, useJoined, useResult } from "./drafts";
+import type { SettingResult } from "./bar-state";
+import { type Edit, useJoined, useResult } from "./drafts";
 import { OnMac } from "./on-mac";
 import { invalid } from "./validate";
 
