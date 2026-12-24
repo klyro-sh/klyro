@@ -217,14 +217,17 @@ describe("Claude Code's flags stay behind the runtime seam", () => {
 const HOOK_FIELDS =
   /\b(tool_input|tool_name|hookSpecificOutput|hookEventName|permissionDecision|additionalContext|transcript_path|notification_type|agent_id|idle_prompt|permission_prompt|elicitation_dialog|elicitation_url_dialog|agent_needs_input|prompt_input_exit)\b/;
 
-/** The non-comment lines of `text` that name a Claude Code hook field, as `<path>:<line>`, unless the file is the runtime's own. No allowlist. */
+/** Codex names its hook fields as Claude Code does; its adapter is the one other file that may hold them. */
+const CODEX_HOOK_FILE = "src/runtimes/codex/hooks.ts";
+
+/** The non-comment lines of `text` that name a hook field, as `<path>:<line>`, outside Claude Code's folder and Codex's adapter. */
 function hookFieldHits(path: string, text: string): string[] {
-  if (path.startsWith(OWN_FOLDER)) return [];
+  if (path.startsWith(OWN_FOLDER) || path === CODEX_HOOK_FILE) return [];
   return text.split("\n").flatMap((line, i) => (!isComment(line) && HOOK_FIELDS.test(line) ? [`${path}:${i + 1}`] : []));
 }
 
 describe("Claude Code's hook fields stay behind the runtime seam", () => {
-  it("are named in src/ only under src/runtimes/claude-code/", async () => {
+  it("are named in src/ only under src/runtimes/claude-code/ and in Codex's hook adapter", async () => {
     const hits: string[] = [];
     for (const file of await sources(join(ROOT, "src"))) {
       hits.push(...hookFieldHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
@@ -235,9 +238,11 @@ describe("Claude Code's hook fields stay behind the runtime seam", () => {
   it("fails on a hook field outside the runtime's folder", () => {
     expect(hookFieldHits("src/elsewhere.ts", "const c = input.tool_input.command;")).toEqual(["src/elsewhere.ts:1"]);
     expect(hookFieldHits("src/elsewhere.ts", 'a\nif (type === "idle_prompt") return;')).toEqual(["src/elsewhere.ts:2"]);
+    expect(hookFieldHits("src/runtimes/codex/index.ts", "const c = input.tool_input.command;")).toEqual(["src/runtimes/codex/index.ts:1"]);
   });
 
-  it("passes a comment line and the runtime's own folder", () => {
+  it("passes a comment line, the runtime's own folder and Codex's hook adapter", () => {
+    expect(hookFieldHits("src/runtimes/codex/hooks.ts", "const c = input.tool_input.command;")).toEqual([]);
     expect(hookFieldHits("src/elsewhere.ts", "// const c = input.tool_input.command;\n * tool_input.command\n/* tool_input.command */")).toEqual([]);
     expect(hookFieldHits("src/runtimes/claude-code/hooks.ts", "const c = input.tool_input.command;")).toEqual([]);
   });

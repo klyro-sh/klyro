@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { systemClock } from "./clock.js";
 import { runFastHook } from "./plugin/fast-hooks.js";
+import { GUARD_HOOKS, HOOK_FAILED, hookCall, refusedArguments, rerunExit } from "./plugin/hook-arguments.js";
 import { importOrRerun, processReloadDeps } from "./reload.js";
 import { safeText } from "./text.js";
 
-/** The PreToolUse guards (GUARD_HOOKS in plugin/guard-hook.ts): they run before every Bash and file tool call. */
-const GUARD_HOOKS = ["guard-bash", "guard-file", "guard-helper"];
-const [, , command, hook] = process.argv;
+/** Undefined for every command that is not one of Klyro's hooks. */
+const call = hookCall(process.argv.slice(2));
 
 async function readStdin(): Promise<string> {
   const chunks: Buffer[] = [];
@@ -14,30 +14,50 @@ async function readStdin(): Promise<string> {
   return Buffer.concat(chunks).toString("utf8");
 }
 
+/** Takes over the exit code of the same command run again. */
+function endAsRerun(code: number): void {
+  process.exitCode = rerunExit(call, code);
+  if (process.exitCode !== code) process.stderr.write(`klyro: ${HOOK_FAILED}\n`);
+}
+
+/** Runs one of Klyro's hooks without the whole CLI; false, with nothing read, for a hook that needs it. */
+async function runHook(hook: string, kind: string): Promise<boolean> {
+  // A hook of every turn end and notification.
+  if (await runFastHook(hook, { env: process.env, stdin: readStdin, clock: systemClock, kind, print: (output) => process.stdout.write(`${output}\n`) })) return true;
+  if (!GUARD_HOOKS.has(hook)) return false;
+  // Nothing reads stdin before the import, so a rerun after `klyro update` swapped the build mid-load gets it whole.
+  const loaded = await importOrRerun(() => Promise.all([import("./plugin/guard-hook.js"), import("./paths.js")]), processReloadDeps());
+  if ("exitCode" in loaded) {
+    endAsRerun(loaded.exitCode);
+    return true;
+  }
+  const [{ runGuardHook }, { resolvePaths }] = loaded.module;
+  const paths = resolvePaths();
+  const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir, { kind });
+  if (output !== "") process.stdout.write(`${output}\n`);
+  return true;
+}
+
 try {
-  if (command === "hook" && hook !== undefined && (await runFastHook(hook, { env: process.env, stdin: readStdin, clock: systemClock, print: (output) => process.stdout.write(`${output}\n`) }))) {
-    // A hook of every turn end and notification: recorded without the whole CLI.
-  } else if (command === "hook" && hook !== undefined && GUARD_HOOKS.includes(hook)) {
-    // Nothing reads stdin before the import, so a rerun after `klyro update` swapped the build mid-load gets it whole.
-    const loaded = await importOrRerun(() => Promise.all([import("./plugin/guard-hook.js"), import("./paths.js")]), processReloadDeps());
-    if ("exitCode" in loaded) {
-      process.exitCode = loaded.exitCode;
-    } else {
-      const [{ runGuardHook }, { resolvePaths }] = loaded.module;
-      const paths = resolvePaths();
-      const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir);
-      if (output !== "") process.stdout.write(`${output}\n`);
-    }
-  } else {
+  // Checked before anything loads: commander would end the process with exit code 1, which lets a tool call run.
+  const refused = refusedArguments(call);
+  if (refused !== undefined) {
+    process.stderr.write(`klyro: ${refused.message}\n`);
+    process.exitCode = refused.exitCode;
+  } else if (call?.kind === undefined || !(await runHook(call.hook, call.kind))) {
     const loaded = await importOrRerun(() => import("./cli.js"), processReloadDeps());
-    if ("exitCode" in loaded) process.exitCode = loaded.exitCode;
+    if ("exitCode" in loaded) endAsRerun(loaded.exitCode);
     else await loaded.module.buildProgram().parseAsync(process.argv);
   }
 } catch (error) {
-  // Messages are written for the owner; a stack trace only with KLYRO_DEBUG=1.
-  const message = error instanceof Error ? error.message : String(error);
-  const detail = process.env.KLYRO_DEBUG && error instanceof Error ? (error.stack ?? message) : message;
-  process.stderr.write(`klyro: ${safeText(detail)}\n`);
-  // Claude Code blocks the tool call on exit 2 only: guard-helper fails closed, the other hooks let the call run.
-  process.exitCode = command === "hook" && hook === "guard-helper" ? 2 : 1;
+  if (call !== undefined && call.kind !== "claude-code") {
+    process.stderr.write(`klyro: ${HOOK_FAILED}\n`);
+  } else {
+    // Messages are written for the owner; a stack trace only with KLYRO_DEBUG=1.
+    const message = error instanceof Error ? error.message : String(error);
+    const detail = process.env.KLYRO_DEBUG && error instanceof Error ? (error.stack ?? message) : message;
+    process.stderr.write(`klyro: ${safeText(detail)}\n`);
+  }
+  // Exit 2 blocks the tool call; with 1 it runs.
+  process.exitCode = call?.failure ?? 1;
 }
