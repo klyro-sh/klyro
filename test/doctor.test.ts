@@ -1078,7 +1078,7 @@ describe("doctor's klyro command check", () => {
 
 describe("ruleGaps and bypassGaps", () => {
   it("names who can bypass the rules apart from the rules that are missing", () => {
-    const base = { repo: "o/r", branch: "main", requiresPullRequest: true, approvals: 1, statusChecks: 1 };
+    const base = { repo: "o/r", branch: "main", requiresPullRequest: true, approvals: 1, statusChecks: 1, signatures: "not-required" as const };
     const bypassed = { ...base, bypass: ['OrganizationAdmin (ruleset "main")'] };
     expect([ruleGaps(base), bypassGaps(base)]).toEqual([[], []]);
     expect([ruleGaps(bypassed), bypassGaps(bypassed)]).toEqual([[], ['OrganizationAdmin (ruleset "main") can bypass it']]);

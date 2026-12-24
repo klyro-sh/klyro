@@ -580,6 +580,7 @@ export class FakeCodeHost implements CodeHost {
       statusChecks: Math.max(0, ...rules.map((rule) => rule.checks ?? 0)),
       ...(partUnreadable === true ? { classicUnreadable: "a part of the rules cannot be read" } : {}),
       ...(bypass.length > 0 ? { bypass } : {}),
+      signatures: rules.some((rule) => rule.signatures === true) ? "required" : partUnreadable === true ? "not-known" : "not-required",
     };
   }
 

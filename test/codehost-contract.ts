@@ -159,6 +159,8 @@ export interface SeedRule {
   approvals?: number | undefined;
   /** How many status checks must pass; 0 by default. */
   checks?: number | undefined;
+  /** It lets only signed commits in; false by default. */
+  signatures?: boolean | undefined;
   /** Somebody may skip it; false by default. */
   skippable?: boolean | undefined;
 }
@@ -1057,6 +1059,32 @@ const PROTECTION_CASES: readonly CodeHostCase[] = [
     async run(world) {
       const read = await protectionReader(world)({ rules: [{ needsChange: true, approvals: 2, checks: 3 }], partUnreadable: true });
       expect(read).toMatchObject({ requiresPullRequest: true, approvals: 2, statusChecks: 3, classicUnreadable: expect.stringMatching(/\S/) });
+    },
+  },
+  {
+    name: "branchProtection: signed commits required",
+    async run(world) {
+      const read = protectionReader(world);
+      const rule = { needsChange: true, approvals: 1 };
+      const signed = { needsChange: false, signatures: true };
+      for (const rules of [[signed], [signed, rule], [rule, signed]]) expect(await read({ rules })).toMatchObject({ signatures: "required" });
+      // One rule that asks for them is enough, whatever the part that cannot be read says.
+      expect(await read({ rules: [signed], partUnreadable: true })).toMatchObject({ signatures: "required" });
+    },
+  },
+  {
+    name: "branchProtection: signed commits not required",
+    async run(world) {
+      const read = protectionReader(world);
+      const rule = { needsChange: true, approvals: 1 };
+      for (const rules of [[], [rule], [rule, rule]]) expect(await read({ rules })).toMatchObject({ signatures: "not-required" });
+    },
+  },
+  {
+    name: "branchProtection: not known whether signed commits are required",
+    async run(world) {
+      const read = protectionReader(world);
+      for (const rules of [[], [{ needsChange: true, approvals: 1 }]]) expect(await read({ rules, partUnreadable: true })).toMatchObject({ signatures: "not-known" });
     },
   },
 ];

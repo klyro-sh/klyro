@@ -1,7 +1,9 @@
 import { readFile, realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import type { Command } from "commander";
-import { closeFixedDeps, createTrackService, settingsService, trackRegistry, type ContextDeps } from "../context.js";
+import { closeFixedDeps, createTrackService, settingsService, signInCodeHosts, trackRegistry, type ContextDeps } from "../context.js";
+import type { BranchProtection } from "../codehost/codehost.js";
+import { codeHostFor } from "../codehost/registry.js";
 import { whyNotStartable } from "../tickets/model.js";
 import { formatTicketRef, parseTicketRef, sameTicket, ticketRepo } from "../refs.js";
 import { refsAsJson } from "../github/ref-json.js";
@@ -40,6 +42,19 @@ async function bodyFileHere(file: string, cwd: string): Promise<string> {
   const root = await realpath(cwd).catch(() => cwd);
   if (!path.startsWith(`${root}${sep}`)) throw new InvalidRequest(`--body-file must be in this folder, not ${file}`);
   return path;
+}
+
+/** Said when there is no reason from the host: its answer left it out, or the branch has more rules than one read gives. */
+const SIGNATURES_UNSAID = "the host did not say whether signed commits are required, or the branch has more rules than Klyro reads";
+
+/** Whether `branch` of `repo` takes only signed commits, on one line. */
+function signaturesLine(repo: string, branch: string, signatures: BranchProtection["signatures"], reason: string | null): string {
+  const answers = {
+    required: "signed commits are required",
+    "not-required": "signed commits are not required",
+    "not-known": `not known whether signed commits are required, which is not a no: ${reason}`,
+  };
+  return `${repo} ${branch}: ${answers[signatures]}`;
 }
 
 /** `klyro track …` and `klyro ticket …`. */
@@ -146,6 +161,21 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
+    });
+
+  ticket
+    .command("signatures <ticket>")
+    .description("Say whether the branch a ticket's PRs go to requires signed commits, or that this is not known")
+    .option("--json", "print it as JSON")
+    .allowExcessArguments(false)
+    .action(async (text: string, options: { json?: boolean }) => {
+      const ref = parseTicketRef(text);
+      const { owner, repo: name } = parseRepo(ticketRepo(ref));
+      const { repo, branch, signatures, classicUnreadable } = await codeHostFor(await signInCodeHosts(deps), ref).branchProtection(owner, name);
+      const reason = signatures === "not-known" ? classicUnreadable || SIGNATURES_UNSAID : null;
+      // The host's text is escaped, in the JSON too.
+      if (options.json) return print(JSON.stringify({ repo, branch, signatures, reason }, (_key, item: unknown) => (typeof item === "string" ? safeText(item) : item), 2));
+      print(safeText(signaturesLine(repo, branch, signatures, reason)));
     });
 
   ticket
