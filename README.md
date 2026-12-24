@@ -119,7 +119,7 @@ flowchart LR
 | Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
-| Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Now, Shipped, Settings and Updates views, on `http://localhost:6767`. |
+| Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Board, Shipped, Settings and Updates views, on `http://localhost:6767`. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
@@ -229,7 +229,7 @@ The wizard can do the first three steps for you; these are the same steps by han
    klyro runner
    ```
 
-Then watch the Now page. What needs you waits in the Inbox, and each change merges once the clerk finds it green, approved and settled.
+Then watch the Board. What needs you waits in the Inbox, and each change merges once the clerk finds it green, approved and settled.
 
 ## The web app
 
@@ -237,7 +237,7 @@ Then watch the Now page. What needs you waits in the Inbox, and each change merg
 
 | View | What it shows |
 | --- | --- |
-| **Now** | Each track's tickets by status, each opening beside the board with where it stands, its actions and its links, sessions and their activity, and health checks. |
+| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options. Each ticket opens beside the board with where it stands, its actions and its links. |
 | **Inbox** | Everything that needs you, beside the open one: questions, merges to approve, stuck sessions, sign-ins and failed setup checks. Answer or act there, and sign with your passkey when a decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
@@ -248,6 +248,8 @@ The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI documen
 ### Connect an MCP client
 
 An MCP client you start, such as your own Claude Code, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. Klyro's own sessions cannot start it; they use the CLI.
+
+A client on another device connects over HTTP, through Tailscale. It needs passkey sign-in (`klyro config set identity.signIn true`) and remote access (`klyro remote setup`). Run `klyro mcp --install --http` here and the line it prints there; the client then opens Klyro's page, where you approve it with your passkey. It gets the same tools, within the scopes you approved, and its writes carry its own id. `klyro identity clients` lists the clients, and `klyro identity clients revoke <id>` removes one.
 
 ## Your phone, over Tailscale
 

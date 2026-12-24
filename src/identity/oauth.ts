@@ -27,6 +27,10 @@ export const WAITING_KEEPS_PLACE_MS = 10 * 60_000;
 export const WAITING_MAX_AGE_MS = 24 * 60 * 60_000;
 /** Approved clients, both origins together. */
 export const MAX_APPROVED = 20;
+/** How old a client's last use must be before another one is written. */
+export const SEEN_EVERY_MS = 60_000;
+/** The fewest characters of an id that name a client to `remove`. */
+export const MIN_ID_PREFIX = 6;
 /** A family's newest access tokens that count. */
 const LIVE_ACCESS_TOKENS = 2;
 
@@ -57,7 +61,7 @@ const clientSchema = z.strictObject({
   /** Absent while the client waits. `credentialId` is the passkey that signed exactly these scopes. */
   approval: z.strictObject({ at: time, scopes, credentialId: z.string().min(1) }).optional(),
   family: familySchema.optional(),
-  /** When the client last used a token. Nothing writes it yet. */
+  /** When the client last used an access token at the MCP endpoint, written at most once a minute (`noteSeen`). */
   lastSeenAt: time.optional(),
 });
 export type OAuthClient = z.infer<typeof clientSchema>;
@@ -82,6 +86,8 @@ export type RefreshRefusal = "invalid_client" | "invalid_grant" | "invalid_targe
 export class OAuthClientStore {
   /** Changes from this process wait here for each other, and only then for the lock file. */
   private queue: Promise<unknown> = Promise.resolve();
+  /** The clients whose last use is being written. */
+  private readonly noting = new Set<string>();
 
   constructor(
     readonly file: string,
@@ -91,6 +97,56 @@ export class OAuthClientStore {
   /** The client `id` registered on `origin`, waiting or approved. */
   async find(id: string, origin: string): Promise<OAuthClient | undefined> {
     return (await this.read()).find((c) => c.id === id && c.origin === origin);
+  }
+
+  /** Every client, waiting or approved, of both origins, in the order they registered. */
+  async list(): Promise<readonly OAuthClient[]> {
+    return this.read();
+  }
+
+  /**
+   * Forgets the one client whose id is or starts with `id`, waiting or
+   * approved, with its tokens. Otherwise it changes nothing and answers how
+   * many match; fewer than `MIN_ID_PREFIX` characters match none.
+   */
+  async remove(id: string): Promise<OAuthClient | { readonly matches: number }> {
+    if (id.length < MIN_ID_PREFIX || !(await fileExists(this.file))) return { matches: 0 };
+    return this.change(async (clients) => {
+      const found = clients.filter((c) => c.id.startsWith(id));
+      const [client] = found;
+      if (client === undefined || found.length > 1) return { matches: found.length };
+      await this.write(clients.filter((c) => c !== client));
+      return client;
+    });
+  }
+
+  /**
+   * Records that the client `id` used a token, when `lastSeenAt`, as the caller
+   * read it, is a minute old. It never throws, and a request does not wait for
+   * it: the lock can take seconds. One write per client waits at a time, and
+   * under the lock the client is read again, so a removed one does not come
+   * back and a time another process just wrote stays.
+   */
+  async noteSeen(id: string, lastSeenAt: string | undefined): Promise<void> {
+    const due = (at: string | undefined) => at === undefined || Math.abs(this.clock.now() - Date.parse(at)) >= SEEN_EVERY_MS;
+    if (this.noting.has(id) || !due(lastSeenAt)) return;
+    this.noting.add(id);
+    try {
+      await this.change(async (clients) => {
+        const client = clients.find((c) => c.id === id);
+        if (client === undefined || !due(client.lastSeenAt)) return;
+        await this.write(clients.map((c) => (c === client ? { ...client, lastSeenAt: iso(this.clock.now()) } : c)));
+      });
+    } catch {
+      // The time is only shown to the owner; the next use tries again.
+    } finally {
+      this.noting.delete(id);
+    }
+  }
+
+  /** Resolves once every change asked for so far has ended, `noteSeen`'s too, which no request waits for. */
+  async idle(): Promise<void> {
+    await this.queue;
   }
 
   /** Records a client that waits for approval, or answers in how many seconds a place may be free. */

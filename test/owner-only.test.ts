@@ -5,6 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -185,6 +186,13 @@ describe("guard", () => {
     for (const form of forms) {
       for (const role of roles) expect(guardBash(form, role), `${role} ${form}`).toBeDefined();
       expect(guardBash(form, "manager"), form).toBe(reason);
+    }
+  });
+
+  it("refuses listing and revoking OAuth clients to every role", () => {
+    for (const command of ["klyro identity clients", "klyro identity clients revoke x"]) {
+      for (const role of ["manager", "worker", "triage"] as const) expect(guardBash(command, role), `${role} ${command}`).toBeDefined();
+      expect(WORKER_DENY.some((rule) => rule.endsWith("*") && command.startsWith(rule.slice(0, -1))), command).toBe(true);
     }
   });
 

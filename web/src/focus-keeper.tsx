@@ -19,6 +19,8 @@ const openDialog = () => document.querySelector("dialog[open]");
 export class FocusKeeper extends Component<FocusKeeperProps> {
   /** The last thing clicked outside a dialog: what opened the one that is open. Safari does not focus a clicked button. */
   private clicked: Element | null = null;
+  /** What had the focus as the dialog opened: a menu's button, since the menu item that was clicked is gone by then. */
+  private before: Element | null = null;
   private lost: Element | null = null;
 
   private readonly onClick = (event: MouseEvent) => {
@@ -35,7 +37,8 @@ export class FocusKeeper extends Component<FocusKeeperProps> {
   }
 
   override getSnapshotBeforeUpdate(): Element | null {
-    const at = openDialog() === null ? document.activeElement : this.clicked;
+    if (openDialog() === null) this.before = document.activeElement;
+    const at = openDialog() === null || this.clicked?.isConnected !== true ? this.before : this.clicked;
     return at !== null && this.props.keeps(at) ? at : null;
   }
 

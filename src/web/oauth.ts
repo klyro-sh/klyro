@@ -32,7 +32,7 @@ const LOOPBACK_HOSTS: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
 const FAILED = "something went wrong on Klyro's machine; its inbox log has the details";
 
 /** An error a client is told: RFC 6749's code, and a text that holds nothing the client sent. */
-class OAuthError extends Error {
+export class OAuthError extends Error {
   constructor(
     readonly status: number,
     readonly code: string,
@@ -43,7 +43,8 @@ class OAuthError extends Error {
   }
 }
 
-const invalidRequest = (message: string, status = 400, headers: Readonly<Record<string, string>> = {}) => new OAuthError(status, "invalid_request", message, headers);
+export const invalidRequest = (message: string, status = 400, headers: Readonly<Record<string, string>> = {}) => new OAuthError(status, "invalid_request", message, headers);
+export const notFound = () => invalidRequest("not found", 404);
 const invalidClient = () => new OAuthError(401, "invalid_client", "this client is not approved here; register it and ask the owner to approve it");
 const invalidGrant = () => new OAuthError(400, "invalid_grant", "the code or token does not count, or not for this request");
 const invalidTarget = () => new OAuthError(400, "invalid_target", "tokens are given only for this server's own resource");
@@ -90,22 +91,35 @@ interface Endpoint {
  * The client an access token was given to and the scopes it holds, for exactly
  * `resource`. Undefined for any other token, while sign-in is off, and when the
  * store cannot be read; it never throws. The client's name is as the client
- * chose it: escape it before showing it.
+ * chose it: escape it before showing it. `lastSeenAt` is what the store holds.
  */
 export async function checkAccessToken(
   deps: { readonly identity: { readonly clients: Pick<IdentityStore["clients"], "check"> }; readonly signInConfig: SignInConfig },
   token: string,
   resource: string,
-): Promise<{ readonly id: string; readonly name?: string; readonly scopes: readonly OAuthScope[] } | undefined> {
+): Promise<{ readonly id: string; readonly name?: string; readonly scopes: readonly OAuthScope[]; readonly lastSeenAt?: string } | undefined> {
   try {
     if (!(await signInNeeded(deps))) return undefined;
     const found = await deps.identity.clients.check(token, resource);
     if (found === undefined) return undefined;
-    const { id, name } = found.client;
-    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes };
+    const { id, name, lastSeenAt } = found.client;
+    return { id, ...(name !== undefined ? { name } : {}), scopes: found.scopes, ...(lastSeenAt !== undefined ? { lastSeenAt } : {}) };
   } catch {
     return undefined;
   }
+}
+
+/**
+ * The checks every endpoint a client calls makes first, in this order. These
+ * requests carry no `X-Klyro` and no session, so the Host, Origin and sign-in
+ * checks are here; the listener's own checks came before.
+ */
+export async function checkClientRequest(req: IncomingMessage, deps: Pick<OAuthDeps, "signInConfig">, page: SignInPage, method: string): Promise<void> {
+  if (!page.onHost(req)) throw invalidRequest(`this server answers only as ${page.origin}`, 421);
+  if (req.headers.origin !== undefined && req.headers.origin !== page.origin) throw invalidRequest("requests from other pages are refused", 403);
+  if (!(await signInNeeded(deps))) throw notFound();
+  if (req.method !== method) throw invalidRequest(`use ${method}`, 405, { Allow: method });
+  if ((req.url ?? "").includes("?")) throw invalidRequest("this address takes no query string");
 }
 
 export class AuthorizationServer {
@@ -132,20 +146,15 @@ export class AuthorizationServer {
 
   /**
    * Answers a request to one of the endpoints a client calls; false for any
-   * other path. The listener's own checks come first; these requests carry no
-   * `X-Klyro` and no session, so the Host, Origin and sign-in checks are here.
+   * other path.
    */
   async handle(req: IncomingMessage, res: ServerResponse, pathname: string): Promise<boolean> {
     const endpoint = this.endpoints.get(pathname);
     if (endpoint === undefined) return false;
     try {
-      if (!this.page.onHost(req)) throw invalidRequest(`this server answers only as ${this.origin}`, 421);
-      if (req.headers.origin !== undefined && req.headers.origin !== this.origin) throw invalidRequest("requests from other pages are refused", 403);
-      if (!(await signInNeeded(this.deps))) throw invalidRequest("not found", 404);
-      if (req.method !== endpoint.method) throw invalidRequest(`use ${endpoint.method}`, 405, { Allow: endpoint.method });
-      if ((req.url ?? "").includes("?")) throw invalidRequest("this address takes no query string");
-      if (endpoint.type !== undefined && mediaType(req) !== endpoint.type) throw invalidRequest(`send ${endpoint.type}`, 415);
-      const { status, body } = await endpoint.answer(endpoint.type === undefined ? "" : await readText(req));
+      await checkClientRequest(req, this.deps, this.page, endpoint.method);
+      if (endpoint.type !== undefined) needMediaType(req, endpoint.type);
+      const { status, body } = await endpoint.answer(endpoint.type === undefined ? "" : await readText(req, MAX_OAUTH_BODY));
       sendJson(res, status, body);
     } catch (error) {
       if (error instanceof OAuthError) sendJson(res, error.status, { error: error.code, error_description: error.message }, error.headers);
@@ -213,7 +222,7 @@ export class AuthorizationServer {
       case "passkey-gone":
         throw new SignatureError("that passkey is no longer registered; start again");
       case "full":
-        throw new Refusal(`${MAX_APPROVED} clients are approved, the most there can be; \`klyro identity reset\` in a terminal forgets them all, and every sign-in`);
+        throw new Refusal(`${MAX_APPROVED} clients are approved, the most there can be; \`klyro identity clients\` in a terminal lists them, and \`klyro identity clients revoke <id>\` removes one`);
     }
   }
 
@@ -520,21 +529,24 @@ function clientMetadata(text: string, origin: string): { readonly name?: string 
   return { ...(cut.trim() !== "" ? { name: cut } : {}), redirectUris };
 }
 
-function mediaType(req: IncomingMessage): string {
-  return (req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase() ?? "";
+export function needMediaType(req: IncomingMessage, type: string): void {
+  const sent = (req.headers["content-type"] ?? "").split(";", 1)[0]?.trim().toLowerCase();
+  if (sent !== type) throw invalidRequest(`send ${type}`, 415);
 }
 
 /** The body as text. A larger one is refused without being kept; Node discards the rest. */
-function readText(req: IncomingMessage): Promise<string> {
+export function readText(req: IncomingMessage, max: number): Promise<string> {
   return new Promise((resolve, reject) => {
+    // Its events are over when the client went away before this: nothing below would ever settle.
+    if (req.destroyed) return reject(new Error("the request ended early"));
     const chunks: Buffer[] = [];
     let size = 0;
     req.on("data", (chunk: Buffer) => {
       size += chunk.length;
-      if (size <= MAX_OAUTH_BODY) chunks.push(chunk);
+      if (size <= max) chunks.push(chunk);
       else {
         chunks.length = 0;
-        reject(invalidRequest(`send at most ${MAX_OAUTH_BODY / 1024} KB`, 413));
+        reject(invalidRequest(`send at most ${max / 1024} KB`, 413));
       }
     });
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -543,7 +555,7 @@ function readText(req: IncomingMessage): Promise<string> {
   });
 }
 
-function sendJson(res: ServerResponse, status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): void {
+export function sendJson(res: ServerResponse, status: number, body: unknown, headers: Readonly<Record<string, string>> = {}): void {
   if (res.headersSent || res.destroyed) return;
   res.writeHead(status, { ...SECURITY_HEADERS, ...headers, "Content-Type": "application/json; charset=utf-8" });
   res.end(JSON.stringify(body));

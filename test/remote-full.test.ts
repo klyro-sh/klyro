@@ -34,6 +34,7 @@ import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
+import { mcpOver } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -49,8 +50,10 @@ const LOCAL_ONLY = API_ROUTES.filter((r) => r.remote === "local-only");
 const LOCAL_ALWAYS = API_ROUTES.filter((r) => r.remote === "local-always");
 
 const servers: Array<RunningInboxServer | RunningRemoteServer> = [];
+const stores: IdentityStore[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
+  for (const s of stores.splice(0)) await s.clients.idle();
 });
 
 /**
@@ -180,6 +183,7 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
   const localLog: string[] = [];
   const identity = new IdentityStore(dir, clock);
+  stores.push(identity);
   const codes = new EnrollmentStore(join(dir, "identity", "enroll.json"), clock);
   const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
   const feed = new LiveFeed({ store: inbox.store, registry, events, clock });
@@ -189,7 +193,10 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const updatesView = { behind: 0, available: [], installed: [], unlisted: 0, log: [], auto: { enabled: false, intervalMinutes: 30, skips: 0 } };
   const started: string[] = [];
   const remoteLog: string[] = [];
+  // One for both listeners, as in `klyro inbox serve`.
+  const mcp = mcpOver({ dir, clock, registry, inbox });
   const listenRemote = () => startRemoteServer({
+    mcp,
     inbox,
     views,
     settings,
@@ -1634,6 +1641,49 @@ async function oauthRig(options: Parameters<typeof serve>[0] = {}) {
   const approvals = async () => (JSON.parse(await readFile(file, "utf8")).clients as Array<{ approval?: { scopes: string[]; credentialId: string } }>).map((c) => c.approval && [c.approval.scopes, c.approval.credentialId]);
   return { ...r, first, second, local, send, register, post, page, client, query, assertion, approve, tokens, check, file, resource, approvals, signInWith: async (key: SoftAuthenticator) => void (session = await r.tokenOf(key)) };
 }
+
+describe("the MCP endpoint over Tailscale", () => {
+  const ACCEPT = { Accept: "application/json, text/event-stream" };
+  /** A client the store holds as approved on `origin`, and a call of its. */
+  async function mcpRig(full: boolean) {
+    const r = await oauthRig({ full });
+    const approved = async (origin = ORIGIN) => {
+      const client = await r.identity.clients.register({ origin, redirectUris: ["http://127.0.0.1:4567/callback"] });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes: ["read", "records"] });
+      const tokens = await r.identity.clients.startFamily(client.id, origin, { family: "fake-test-family", resource: `${origin}/mcp`, scopes: ["read", "records"] });
+      return tokens?.accessToken ?? "";
+    };
+    const mcp = (token: string, method: string, params: unknown = {}, headers: Record<string, string | undefined> = {}) =>
+      r.send("/mcp", "application/json", JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }), { headers: { ...ACCEPT, ...r.bearer(token), ...headers } });
+    return { ...r, approved, mcp };
+  }
+
+  it.each([false, true])("serves an approved client of this page behind the listener's own checks (remote.full %s)", async (full) => {
+    const r = await mcpRig(full);
+    const token = await r.approved();
+    const listed = await r.mcp(token, "tools/list");
+    expect([listed.status, listed.json().result.tools.length]).toEqual([200, 7]);
+    const metadata = await r.call("/.well-known/oauth-protected-resource/mcp", { headers: { "X-Klyro": undefined } });
+    expect(metadata.json()).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+    expect((await r.mcp(token, "tools/list", {}, { "Tailscale-User-Login": "other@example.com" })).status).toBe(403);
+    expect((await r.mcp(token, "tools/list", {}, { "X-Forwarded-For": undefined })).status).toBe(403);
+    expect((await r.mcp(token, "tools/list", {}, { Host: "evil.example" })).status).toBe(421);
+    expect((await r.mcp(token, "tools/list", {}, { Origin: "https://evil.example" })).status).toBe(403);
+    const elsewhere = await r.mcp(await r.approved(`http://localhost:${r.local.port}`), "tools/list");
+    expect([elsewhere.status, elsewhere.headers["www-authenticate"]]).toEqual([401, expect.stringContaining(`resource_metadata="${ORIGIN}/`)]);
+  });
+
+  it("keeps a client's count of writes when the listener starts anew", async () => {
+    const r = await mcpRig(false);
+    const token = await r.approved();
+    const write = async (what: string) => (await r.mcp(token, "tools/call", { name: "friction_add", arguments: { what } })).json().result;
+    for (let i = 0; i < 30; i++) expect((await write(`slow ${i}`)).isError).toBeUndefined();
+    await r.restart();
+    const over = await write("slow again");
+    expect([over.isError, over.content[0].text]).toEqual([true, expect.stringContaining("rate_limited")]);
+  });
+});
 
 describe("the OAuth flow over Tailscale", () => {
   it.each([[false, false], [false, true], [true, false], [true, true]])("serves the approval page with the strict policy (remote.full %s, sign-in %s)", async (full, signIn) => {

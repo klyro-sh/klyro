@@ -201,7 +201,7 @@ export interface SecurityPolicy {
   /**
    * Klyro's own MCP addresses. No session loads an MCP server at one, with or
    * without `rules`: a session uses the `klyro` command, so what it writes
-   * carries its own name. The endpoint itself comes with klyro-sh/klyro#178.
+   * carries its own name. The endpoint is in src/web/mcp.ts.
    */
   readonly ownMcpAddresses: readonly McpAddress[];
   /** Null when `sessions.sandbox.enabled` is off or there is no sandbox host; otherwise every deny rule, in order. */
@@ -534,4 +534,6 @@ export interface RuntimeReadiness {
   helperIsolation?(run: Runner, env: Env, paths: KlyroPaths): Promise<AskIsolation>;
   /** Only on a runtime that is an MCP client: the argv that connects it to the MCP server `server` starts. */
   mcpAddArgv?(server: readonly string[]): readonly string[];
+  /** On the same runtimes: the argv that connects it, on another device, to the MCP server at `url`. It starts the kind's default command, since a configured path is this machine's. */
+  mcpAddHttpArgv?(url: string): readonly string[];
 }

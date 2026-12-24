@@ -236,7 +236,7 @@ describe("over Tailscale with remote.full", () => {
     expect(await screen.findByRole("heading", { name: "Settings" })).toBeTruthy();
   });
 
-  it("shows the owner's actions on Now with full on, and hides them without it", async () => {
+  it("shows the owner's actions on the Board with full on, and hides them without it", async () => {
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
       at: new Date().toISOString(),
@@ -262,7 +262,7 @@ describe("over Tailscale with remote.full", () => {
         routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
         render(<App remote />);
       } else {
-        // Without full the page never opens Now, so the view is rendered as the Tailscale page's host would hold it.
+        // Without full the page never opens the Board, so the view is rendered as the Tailscale page's host would hold it.
         render(
           <ActionHost remote>
             <Now />
@@ -272,13 +272,13 @@ describe("over Tailscale with remote.full", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Parser Ready" }));
       const panel = within(screen.getByRole("complementary", { name: "Parser" }));
       return {
-        buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track"].map((name) => screen.queryByRole("button", { name }) !== null),
+        buttons: ["Run runner", "Run clerk", "Add a track", "Options for o/r#1"].map((name) => screen.queryByRole("button", { name }) !== null),
         panel: ["Change", "Start worker"].map((name) => panel.queryByRole("button", { name }) !== null),
       };
     };
-    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true], panel: [true, true] });
+    expect(await show(true)).toEqual({ buttons: [true, true, true, true], panel: [true, true] });
     cleanup();
-    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false], panel: [false, false] });
+    expect(await show(false)).toEqual({ buttons: [false, false, false, false], panel: [false, false] });
   });
 
   it("keeps the Inbox and Sessions when the server sends no full, or the read fails", async () => {
@@ -300,7 +300,7 @@ describe("over Tailscale with remote.full", () => {
     at("/board");
     routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
     expect(calls.filter((c) => c.path === "/api/decisions")).toEqual([]);
   });
 
@@ -487,7 +487,7 @@ describe("Header", () => {
 describe("addresses", () => {
   const PAGES = [
     ["Inbox", "/inbox", "Nothing needs you"],
-    ["Board", "/board", "Now"],
+    ["Board", "/board", "Board"],
     ["Sessions", "/sessions", "Sessions"],
     ["Shipped", "/shipped", "Nothing merged in 7 days"],
     ["Memory", "/memory", "Memory"],
@@ -564,7 +564,7 @@ describe("addresses", () => {
     await pop("/health");
     await waitFor(() => expect(tabHeading()).toBe("No checks ran"));
     await pop("/now");
-    await waitFor(() => expect(heading()).toBe("Now"));
+    await waitFor(() => expect(heading()).toBe("Board"));
   });
 
   it("keeps the page mounted when only its query changes", async () => {
@@ -579,17 +579,13 @@ describe("addresses", () => {
     expect(document.querySelector("main > *")).toBe(page);
   });
 
-  it("links Now to Health, and an /updates fix to its new address", async () => {
-    at("/board");
+  it("links an /updates fix to its new address", async () => {
     routes["GET /api/health"] = {
       at: new Date().toISOString(),
       passkey: false,
       fixes: [],
       checks: [{ name: "updates", status: "warn", detail: "12 behind", fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }] }],
     } satisfies HealthView;
-    render(<App />);
-    expect((await screen.findByRole("link", { name: /^Every check, and the buttons/ })).getAttribute("href")).toBe("/system?tab=health");
-    cleanup();
     at("/system?tab=health");
     render(<App />);
     expect((await screen.findByRole("link", { name: "Update on the Updates page" })).getAttribute("href")).toBe("/system?tab=updates");
@@ -1177,8 +1173,8 @@ describe("Settings roles: runtimes", () => {
   });
 });
 
-describe("Now", () => {
-  it("shows each track's tickets by status, and leads to the Inbox for what needs the owner, with no text of it", async () => {
+describe("the Board", () => {
+  it("shows each track's tickets by stage, and none of what the Inbox, Sessions and System pages show", async () => {
     at("/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
@@ -1200,35 +1196,15 @@ describe("Now", () => {
     };
     routes["GET /api/now"] = now;
     render(<App />);
-    const working = await screen.findByRole("region", { name: "working, 1" });
-    expect(screen.getByRole("link", { name: "What needs you is in the Inbox." }).getAttribute("href")).toBe("/inbox");
+    const working = await screen.findByRole("region", { name: "Building, o/r#1" });
+    expect(screen.queryByText("What needs you is in the Inbox.")).toBeNull();
     expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
     expect(document.body.textContent).not.toContain("klyro-worker-o-r-7");
     expect(within(working).getByRole("button").textContent).toBe("Parser Building");
-    expect(screen.getByText("No sessions are running.")).toBeTruthy();
-  });
-
-  it("lists only failed checks in the health summary, and counts the warnings when none failed", async () => {
-    at("/board");
-    const view = (health: NowView["health"]): NowView => ({ at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health });
-    routes["GET /api/now"] = view([
-      { name: "config", status: "ok", detail: "valid" },
-      { name: "gh", status: "fail", detail: "gh is not signed in" },
-      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
-    ]);
-    const { unmount } = render(<App />);
-    const summary = await screen.findByRole("region", { name: "Health" });
-    expect(await within(summary).findByText("gh is not signed in")).toBeTruthy();
-    expect(within(summary).queryByText("not installed: semgrep (optional)")).toBeNull();
-    unmount();
-    routes["GET /api/now"] = view([
-      { name: "config", status: "ok", detail: "valid" },
-      { name: "scanners", status: "warn", detail: "not installed: semgrep (optional)" },
-    ]);
-    render(<App />);
-    const again = await screen.findByRole("region", { name: "Health" });
-    expect(await within(again).findByText("No check failed.")).toBeTruthy();
-    expect(within(again).queryByText("not installed: semgrep (optional)")).toBeNull();
+    expect(screen.queryByRole("table")).toBeNull();
+    expect(screen.queryByRole("heading", { name: /^(Sessions|Health|Tracks)$/ })).toBeNull();
+    expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Board");
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["o/r#1"]);
   });
 
   it("shows a held card's reason as plain text", async () => {
@@ -1244,7 +1220,8 @@ describe("Now", () => {
       health: [],
     } satisfies NowView;
     render(<App />);
-    const column = await screen.findByRole("region", { name: "held, 1" });
+    fireEvent.click(await screen.findByRole("button", { name: "1 on hold" }));
+    const column = screen.getByRole("region", { name: "Up next, o/r#1" });
     expect(within(column).getByText(reason)).toBeTruthy();
     expect(column.querySelector("img")).toBeNull();
   });
@@ -1270,12 +1247,13 @@ describe("Now", () => {
       health: [],
     } satisfies NowView;
     render(<App />);
-    const column = await screen.findByRole("region", { name: "review, 7" });
+    const column = await screen.findByRole("region", { name: "In review, o/r#1" });
     const titles = within(column)
-      .getAllByRole("button")
+      .getAllByRole("button", { pressed: false })
       .map((b) => b.textContent ?? "");
     expect(titles.map((t) => /T\d+/.exec(t)?.[0])).toEqual(["T16", "T15", "T14", "T10", "T11"]);
-    expect(within(column).getByRole("link").textContent).toBe("and 2 more");
+    expect(within(column).getByRole("button", { name: "2 more" })).toBeTruthy();
+    expect(within(column).queryByRole("link")).toBeNull();
   });
 
   it("shows what each worker really does, stuck ones first", async () => {
@@ -1301,47 +1279,9 @@ describe("Now", () => {
       health: [],
     } satisfies NowView;
     render(<App />);
-    const column = await screen.findByRole("region", { name: "working, 3" });
+    const column = await screen.findByRole("region", { name: "Building, o/r#1" });
     const cards = within(column).getAllByRole("button").map((b) => b.textContent ?? "");
     expect(cards).toEqual(["T3 Waiting for permission 12 min", "T4 Waiting on manager 5 min: Which cache?", "T2 Building"]);
-    expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
-  });
-
-  it("puts the sessions in a named table, a session's state in a toned badge and problems in the health list", async () => {
-    at("/board");
-    const at0 = Date.parse("2026-12-10T12:00:00Z");
-    const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
-    const card = (n: number, extra: Partial<NowView["tracks"][number]["columns"]["working"][number]> = {}) => ({
-      ref: `o/r#${n}`,
-      title: `T${n}`,
-      url: `https://github.com/o/r/issues/${n}`,
-      askBeforeMerge: false,
-      blocked: false,
-      urgent: false,
-      ...extra,
-    });
-    const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
-    routes["GET /api/now"] = {
-      at: new Date(at0).toISOString(),
-      needsYou: [],
-      tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ready: [card(2, { blocked: true })], review: [card(3, { problem: "checks failed" })] } }],
-      sessions: [{ name: "w-3", role: "worker", ref: "o/r#3", state: "needs-attention", startedAt: ago(60), attach: "klyro session attach w-3", activity: { state: "waiting-permission", since: ago(12) } }],
-      health: [{ name: "gh", status: "fail", detail: "x" }],
-    } satisfies NowView;
-    render(<App />);
-
-    const table = await screen.findByRole("region", { name: "All sessions" });
-    const cell = within(table).getByRole("cell", { name: "waiting for permission 12 min" });
-    expect(cell.querySelector(".k-badge-warn")?.textContent).toBe("waiting for permission 12 min");
-
-    const lane = screen.getByRole("article", { name: "Track o/r#1" });
-    expect(within(lane).getByText("no manager running").classList.contains("k-badge-bad")).toBe(true);
-
-    const health = screen.getByRole("heading", { name: "Health" }).closest("section");
-    const problem = within(health as HTMLElement).getByRole("listitem");
-    const badge = within(problem).getByText("fail");
-    expect(badge.classList.contains("k-badge-bad")).toBe(true);
-    expect(within(problem).getByText("gh").tagName).toBe("STRONG");
   });
 });
 
@@ -1722,7 +1662,7 @@ describe("Related bar", () => {
     ...(related !== undefined ? { related } : {}),
   });
 
-  it("shows a session row's links on Now, and a card's only once it is open", async () => {
+  it("shows a card's links on the Board only once it is open", async () => {
     at("/board");
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
@@ -1749,13 +1689,9 @@ describe("Related bar", () => {
     render(<App />);
 
     const card = await screen.findByRole("button", { name: "Parser Building" });
-    expect(within(screen.getByRole("region", { name: "working, 1" })).queryAllByRole("link")).toEqual([]);
+    expect(within(screen.getByRole("region", { name: "Building, o/r#1" })).queryAllByRole("link")).toEqual([]);
     fireEvent.click(card);
     expect(within(screen.getByRole("complementary", { name: "Parser" })).getByRole("link", { name: /^Session w-2/ }).getAttribute("href")).toBe("/sessions?session=w-2");
-
-    const table = screen.getByRole("region", { name: "All sessions" });
-    expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
-    expect(within(table).getByRole("list", { name: "Related to w-2" })).toBeTruthy();
   });
 
   it("never turns a hostile href into a link in a view", async () => {
@@ -1774,8 +1710,18 @@ describe("Related bar", () => {
     const { container } = render(<App />);
     fireEvent.click(await screen.findByRole("button", { name: "Parser Building" }));
     expect(screen.getByRole("complementary", { name: "Parser" }).querySelectorAll(".now-missing")).toHaveLength(2);
-    expect(screen.getByRole("list", { name: "Related to w-2" })).toBeTruthy();
-    for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^\s*(javascript|data|vbscript):|^\s*[/\\]{2}/i);
+    const safe = () => {
+      for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^\s*(javascript|data|vbscript):|^\s*[/\\]{2}/i);
+    };
+    safe();
+    // The bar with the same links, on the Inbox.
+    routes["GET /api/decisions"] = { decisions: [], passkey: true };
+    await act(async () => {
+      history.pushState(null, "", "/inbox");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect((await screen.findAllByRole("list", { name: "Related" })).length).toBe(1);
+    safe();
     for (const a of container.querySelectorAll(".related-bar a")) expect(a.getAttribute("href")).toMatch(/^(\/[^/\\]|https:\/\/)/);
     expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(2);
   });

@@ -828,6 +828,59 @@ describe("klyro mcp", () => {
     const same = await installLines({ runtimes: { cc2: { kind: "claude-code", permissionMode: "plan" } } });
     expect(same).toHaveLength(1);
   });
+
+  describe("--install --http", () => {
+    const READY = { timeZone: "UTC", identity: { signIn: true }, remote: { enabled: true, login: "owner@example.com" } };
+    const LINE = "claude mcp add --transport http --scope user klyro https://mac.tail1234.ts.net";
+
+    async function installHttp(options: { config?: Record<string, unknown>; port?: number | null; env?: Record<string, string>; args?: string[] } = {}) {
+      const paths = await tempPaths();
+      await mkdir(paths.configDir, { recursive: true });
+      await mkdir(paths.stateDir, { recursive: true });
+      await writeFile(paths.configFile, JSON.stringify({ ...READY, ...options.config }));
+      if (options.port !== null) {
+        const record = { host: "mac.tail1234.ts.net", port: options.port ?? 443, backend: "http://127.0.0.1:6780", adopted: false, addedAt: "2026-12-10T10:00:00.000Z" };
+        await writeFile(join(paths.stateDir, "remote-serve.json"), JSON.stringify(record));
+      }
+      const files = async () => [await readdir(paths.configDir), await readdir(paths.stateDir), await readFile(paths.configFile, "utf8")];
+      const before = await files();
+      let out = "";
+      const program = buildProgram({ env: options.env ?? {}, paths, clock: new FakeClock(), run: fakeRunner(() => undefined).run, out: (t) => (out += t), fail: () => {}, interactive: async () => 0 });
+      const error = await program.parseAsync(["node", "klyro", "mcp", ...(options.args ?? ["--install", "--http"])]).then(() => undefined, (e: Error) => e);
+      expect(await files()).toEqual(before);
+      return { out, error };
+    }
+
+    it("prints one line with the Tailscale address, with its port when it is not 443, and the default command", async () => {
+      expect(await installHttp()).toEqual({ out: `${LINE}/mcp\n`, error: undefined });
+      const runtimes = { "claude-code": { kind: "claude-code", command: "/opt/my cc/claude" }, cc2: { kind: "claude-code", command: "/x/claude" } };
+      expect(await installHttp({ port: 8443, config: { runtimes } })).toEqual({ out: `${LINE}:8443/mcp\n`, error: undefined });
+    });
+
+    it("refuses with what turns on the part that is missing, and names the line for this machine", async () => {
+      const signIn = "klyro config set identity.signIn true";
+      const setup = "klyro remote setup";
+      const cases: Array<[string, Parameters<typeof installHttp>[0], string[], string[]]> = [
+        ["sign-in off", { config: { identity: { signIn: false } } }, [signIn], [setup]],
+        ["remote access off", { config: { remote: { enabled: false } } }, [setup], [signIn]],
+        ["no route", { port: null }, [setup], [signIn]],
+        ["both", { port: null, config: { identity: { signIn: false } } }, [signIn, setup], []],
+      ];
+      for (const [what, options, named, unnamed] of cases) {
+        const { out, error } = await installHttp(options);
+        expect([out, error instanceof Refusal], what).toEqual(["", true]);
+        for (const text of [...named, "klyro mcp --install"]) expect(error?.message, what).toContain(text);
+        for (const text of unnamed) expect(error?.message, what).not.toContain(text);
+      }
+    });
+
+    it("refuses --http alone, and any session", async () => {
+      const alone = await installHttp({ args: ["--http"] });
+      expect([alone.out, alone.error?.message]).toEqual(["", expect.stringContaining("--install --http")]);
+      const session = await installHttp({ env: { KLYRO_ROLE: "manager" } });
+      expect([session.out, session.error?.message]).toEqual(["", expect.stringContaining("klyro mcp is for the owner's own MCP client")]);
+    });
+  });
 });
 
 describe("sessions and klyro mcp", () => {
