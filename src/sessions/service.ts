@@ -27,7 +27,8 @@ import { capabilityRefusal, missingCapabilities } from "../runtimes/capabilities
 import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
-import type { LaunchCurrent, LaunchRecord } from "./launch-record.js";
+import { safeText } from "../text.js";
+import { type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
@@ -163,6 +164,10 @@ export interface ResumeStart {
   readonly runtime: string;
   /** The command before the prompt. */
   readonly argv: readonly string[];
+  /** The launch record's command line, checked: what `argv` was before the resume flags. */
+  readonly launchArgv: readonly string[];
+  /** The launch record's settings hash, checked; `prepareSession` gets only bytes with this hash. */
+  readonly settingsSha256: string;
   readonly cwd: string;
   readonly env: Readonly<Record<string, string>>;
   readonly prompt: string;
@@ -172,13 +177,13 @@ export type ResumeOutcome =
   | { readonly kind: "started"; readonly startedAt: string }
   /** The record is gone or another run, or tmux has a session of that name: nothing started. */
   | { readonly kind: "not-gone" }
-  /** tmux refused, or the session's runtime no longer resolves; nothing started and the record is as it was. */
+  /** tmux refused, or for `resume` the runtime no longer resolves or could not prepare the session; nothing started and the record is as it was. */
   | { readonly kind: "tmux-failed"; readonly message: string }
   /** It started, but its record still names the old run. */
   | { readonly kind: "record-failed"; readonly message: string }
   /** `restart` only: the session is no longer stalled on that run of failures; nothing changed. */
   | { readonly kind: "not-stalled" }
-  /** `restart` only: tmux could not end it, or a check before the kill failed; nothing started. */
+  /** `restart` only: tmux could not end it, or a check or the runtime's preparation before the kill failed; nothing started. */
   | { readonly kind: "kill-failed"; readonly message: string };
 
 /** How long `restart` waits for tmux to stop listing a killed session, and how often it looks. */
@@ -680,6 +685,7 @@ export class SessionService {
       parser: runtime,
       command: runtime.command,
       options: runtime.launchOptions(),
+      sessionEnv: runtimeSessionEnv(runtime, stateDir),
       sandbox: policy.sandbox !== null,
       settingsSha256: sha256(settingsBytes(settings)),
       settingsFileSha256: file === undefined ? null : sha256(file),
@@ -702,14 +708,22 @@ export class SessionService {
    * record is the run the scan saw and that tmux has no session of that name;
    * otherwise it starts nothing and returns `not-gone`. A resumed session is a
    * new run: its record gets a new `startedAt` and no `leftTrustAt`, written
-   * only once tmux started it. Throws `LockTimeoutError` when the lock wait ends.
+   * only once tmux started it. The runtime prepares the session first; when
+   * it cannot, nothing has changed. Throws `LockTimeoutError` when the lock wait ends.
    */
   resume(name: string, startedAt: string, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
       const record = await this.deps.registry.get(name);
       if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
       if ((await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
-      return this.startAgain(name, record, start);
+      let runtime: KnownRuntime;
+      try {
+        runtime = this.resumeRuntime(start);
+        await this.prepareAgain(runtime, record, start);
+      } catch (error) {
+        return { kind: "tmux-failed", message: (error as Error).message };
+      }
+      return this.startAgain(name, record, start, runtime);
     });
   }
 
@@ -718,8 +732,10 @@ export class SessionService {
    * conversation, for the stall watchdog (src/pipeline/watchdog.ts): under the
    * sessions lock it checks that the record is the run the scan saw and that
    * the activity record is still the stop-failure of the run of failures
-   * starting at `expectRunAt`, kills the tmux session, waits until tmux no
-   * longer lists it, and starts it again as `resume` does. It never removes
+   * starting at `expectRunAt`, resolves the runtime and lets it prepare the
+   * session, kills the tmux session, waits until tmux no longer lists it, and
+   * starts it again as `resume` does. A session it could not start again is
+   * never killed for that. It never removes
    * the worktree, the record, the activity folder or `failures.json`. An
    * error after the kill returns `tmux-failed`. Throws only from the sessions
    * lock: `LockTimeoutError` when its wait ends, or another error taking it
@@ -728,15 +744,17 @@ export class SessionService {
   restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
       let record: SessionRecord | undefined;
+      let runtime: KnownRuntime;
       // Nothing is killed before these checks pass, so an error in them is a kill that did not happen.
       try {
         record = await this.deps.registry.get(name);
         if (record === undefined || record.startedAt !== startedAt) return { kind: "not-gone" };
         // Someone may have sent it a message since the scan, or it failed again in a new run.
-        const activity = await readActivity(this.deps.stateDir, name).catch(() => undefined);
-        if (activity === undefined || activity.event !== "stop-failure") return { kind: "not-stalled" };
-        if (Date.parse(activity.runAt ?? activity.at) !== expectRunAt) return { kind: "not-stalled" };
+        if (!(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
         if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
+        runtime = this.resumeRuntime(start);
+        // The preparation can take a while, and the session may have gone on meanwhile.
+        if ((await this.prepareAgain(runtime, record, start)) && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
         await this.deps.tmux.kill(name);
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };
@@ -748,22 +766,61 @@ export class SessionService {
           if (this.deps.clock.now() >= deadline) return { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
           await this.deps.clock.sleep(KILL_POLL_MS);
         }
-        return await this.startAgain(name, record, start);
+        return await this.startAgain(name, record, start, runtime);
       } catch (error) {
         return { kind: "tmux-failed", message: (error as Error).message };
       }
     });
   }
 
-  /** The start steps `resume` and `restart` share, under the sessions lock, once tmux no longer lists the session. */
-  private async startAgain(name: string, record: SessionRecord, start: ResumeStart): Promise<ResumeOutcome> {
-    let runtime: KnownRuntime;
+  /** Whether the session's last activity record is still the stop-failure of the run of failures that began at `runAt`. */
+  private async stalledOn(name: string, runAt: number): Promise<boolean> {
+    const activity = await readActivity(this.deps.stateDir, name).catch(() => undefined);
+    return activity !== undefined && activity.event === "stop-failure" && Date.parse(activity.runAt ?? activity.at) === runAt;
+  }
+
+  /** The runtime a restore starts on. Throws, for a config problem, with a text that names the runtime and what to do. */
+  private resumeRuntime(start: ResumeStart): KnownRuntime {
     try {
-      runtime = this.runtimeOf(start.runtime);
+      return this.runtimeOf(start.runtime);
     } catch {
-      // Nothing started: a config problem, so the message names the runtime and what to do.
-      return { kind: "tmux-failed", message: `its runtime ${start.runtime} is no longer in the config; add runtimes.${start.runtime} back, or start the session again` };
+      throw new SessionError(`its runtime ${start.runtime} is no longer in the config; add runtimes.${start.runtime} back, or start the session again`);
     }
+  }
+
+  /**
+   * Lets the runtime prepare a session that starts again; false, with nothing
+   * read, for a runtime without `prepareSession`. The settings file decides
+   * the session's permissions, so it is read once and the bytes parsed are the
+   * bytes whose hash was checked. Throws with the reason nothing may start.
+   */
+  private async prepareAgain(runtime: KnownRuntime, record: SessionRecord, start: ResumeStart): Promise<boolean> {
+    if (runtime.prepareSession === undefined) return false;
+    const bytes = await readFile(settingsFile(this.deps.stateDir, record.name)).catch(() => undefined);
+    if (bytes === undefined || sha256(bytes) !== start.settingsSha256) throw new SessionError(SETTINGS_CHANGED);
+    await this.prepare(runtime, { name: record.name, role: record.role, cwd: start.cwd, argv: start.launchArgv, settings: bytes.toString("utf8") });
+    return true;
+  }
+
+  /** Calls the runtime's `prepareSession`, where it has one, and passes its warnings on. `settings` is the settings file's text. */
+  private async prepare(runtime: KnownRuntime, session: { name: string; role: Role; cwd: string; argv: readonly string[]; settings: string }): Promise<void> {
+    if (runtime.prepareSession === undefined) return;
+    const { warnings } = await runtime.prepareSession({
+      argv: [...session.argv],
+      role: session.role,
+      cwd: session.cwd,
+      settings: JSON.parse(session.settings) as Record<string, unknown>,
+      stateDir: this.deps.stateDir,
+      home: this.deps.home ?? homedir(),
+      path: this.deps.env?.PATH,
+      node: this.deps.node,
+      bin: this.deps.roles?.bin,
+    });
+    for (const warning of warnings) this.warn(`${session.name}: ${safeText(warning)}`);
+  }
+
+  /** The start steps `resume` and `restart` share, under the sessions lock, once tmux no longer lists the session. */
+  private async startAgain(name: string, record: SessionRecord, start: ResumeStart, runtime: KnownRuntime): Promise<ResumeOutcome> {
     const now = new Date(this.deps.clock.now()).toISOString();
     const argv = [...start.argv, ...runtime.promptArgs(start.prompt)];
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
@@ -903,6 +960,7 @@ export class SessionService {
     const command = this.deps.keepAwake !== undefined ? await this.deps.keepAwake(argv) : argv;
     const ref = input.ref;
     const env: Record<string, string> = {
+      ...runtimeSessionEnv(runtime, this.deps.stateDir),
       KLYRO_SESSION: input.name,
       KLYRO_ROLE: input.role,
       KLYRO_REF: ref,
@@ -925,6 +983,12 @@ export class SessionService {
       ...(plugin !== null && plugin !== this.deps.pluginDir ? { plugin } : {}),
       startedAt: new Date(this.deps.clock.now()).toISOString(),
     };
+    // Before anything is recorded: a session its runtime refuses leaves no record of a start.
+    try {
+      await this.prepare(runtime, { name: input.name, role: input.role, cwd: input.cwd, argv: launchArgv, settings: settings.bytes });
+    } catch (error) {
+      throw new SessionError((error as Error).message);
+    }
     // How it starts, kept for a later restore to check (src/sessions/launch-record.ts). A failed write starts nothing.
     // The runtime id only off the default, so a default setup's record stays readable by an older Klyro.
     const launchRecord: LaunchRecord = { version: 1, ...(runtime.id !== DEFAULT_RUNTIME_ID ? { runtime: runtime.id } : {}), argv: launchArgv, env, cwd: input.cwd, sandbox: settings.sandbox, settingsSha256: settings.sha256 };
@@ -957,9 +1021,14 @@ export class SessionService {
     try {
       await recordSessionRuntime(this.deps.stateDir, { at: this.deps.clock.now(), cwd, runtime });
     } catch (error) {
-      const warn = this.deps.warn ?? ((message: string) => void process.stderr.write(`${message}\n`));
-      warn(`could not note the session's runtime in ${sessionRuntimesFile(this.deps.stateDir)}, so the cost report may not know it: ${(error as Error).message}`);
+      this.warn(`could not note the session's runtime in ${sessionRuntimesFile(this.deps.stateDir)}, so the cost report may not know it: ${(error as Error).message}`);
     }
+  }
+
+  /** Says a problem that stops nothing. */
+  private warn(message: string): void {
+    if (this.deps.warn !== undefined) this.deps.warn(message);
+    else process.stderr.write(`${message}\n`);
   }
 }
 
@@ -975,6 +1044,22 @@ function sessionState(state: ScreenState): SessionState {
  */
 function hadTurn(activity: { readonly event: string; readonly at: string } | undefined, startedAt: string): boolean {
   return activity !== undefined && activity.event !== "start" && Date.parse(activity.at) >= Date.parse(startedAt);
+}
+
+/** The variables Klyro sets for every session, or that a session takes from the owner's environment. */
+const KLYRO_VARIABLES: ReadonlySet<string> = new Set(["PATH", "HOME", "COMPOSE_PROJECT_NAME"]);
+
+/** A variable name tmux's `-e NAME=value` passes as it is: with a `=` in it, the name would end early and could be one of Klyro's. */
+const VARIABLE_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** The variables a runtime's sessions need (`sessionEnv`). Throws on a name that is not a variable's, or that would take over one of Klyro's. */
+function runtimeSessionEnv(runtime: KnownRuntime, stateDir: string): Readonly<Record<string, string>> {
+  const env = runtime.sessionEnv?.(stateDir) ?? {};
+  const malformed = Object.keys(env).filter((name) => !VARIABLE_NAME.test(name));
+  if (malformed.length > 0) throw new SessionError(`the runtime ${runtime.id} names ${malformed.map((name) => JSON.stringify(name)).join(", ")} for a session, which is not a variable name; this is a bug in the runtime`);
+  const taken = Object.keys(env).filter((name) => name.startsWith("KLYRO_") || KLYRO_VARIABLES.has(name));
+  if (taken.length > 0) throw new SessionError(`the runtime ${runtime.id} may not set ${taken.join(", ")} for a session: Klyro sets it; this is a bug in the runtime`);
+  return env;
 }
 
 /** The runtime configured under `id`: the one place this file resolves one. */
@@ -1056,9 +1141,10 @@ export function launchRecordFile(stateDir: string, session: string): string {
   return join(stateDir, "sessions", session, "launch.json");
 }
 
-/** A settings file as written: its path, the sha256 of its bytes, and whether it turns the Bash sandbox on. */
+/** A settings file as written: its path, its bytes and their sha256, and whether it turns the Bash sandbox on. */
 interface WrittenSettings {
   readonly file: string;
+  readonly bytes: string;
   readonly sha256: string;
   readonly sandbox: boolean;
 }
@@ -1071,7 +1157,7 @@ async function writeSessionSettings(deps: SessionServiceDeps, name: string, role
   const file = settingsFile(deps.stateDir, name);
   await ensurePrivateDir(dirname(file));
   await writeFileAtomic(file, bytes);
-  return { file, sha256: createHash("sha256").update(bytes).digest("hex"), sandbox: policy.sandbox !== null };
+  return { file, bytes, sha256: sha256(bytes), sandbox: policy.sandbox !== null };
 }
 
 /**

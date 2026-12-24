@@ -621,7 +621,7 @@ describe("resume of a runtime the config no longer has", () => {
   it("returns tmux-failed naming the runtime and what to do, and starts nothing", async () => {
     const w = await world();
     const { name, record } = await w.gone("worker");
-    const start = { runtime: "gone", argv: ["claude", "--resume", "1"], cwd: record.cwd, env: {}, prompt: "Klyro: restarted" };
+    const start = { runtime: "gone", argv: ["claude", "--resume", "1"], launchArgv: ["claude"], settingsSha256: "a".repeat(64), cwd: record.cwd, env: {}, prompt: "Klyro: restarted" };
     expect(await w.svc.resume(name, record.startedAt, start)).toEqual({
       kind: "tmux-failed",
       message: "its runtime gone is no longer in the config; add runtimes.gone back, or start the session again",
@@ -706,7 +706,7 @@ describe("resume: never two copies", () => {
 
 describe("SessionService.restart: a running session stalled on an API error", () => {
   const RUN = Date.UTC(2026, 11, 10, 11, 0, 0);
-  const START = { runtime: "claude-code", argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], cwd: "/w", env: { A: "1" }, prompt: "Klyro: restarted" };
+  const START = { runtime: "claude-code", argv: ["claude", "--resume", "11111111-1111-4111-8111-111111111111"], launchArgv: ["claude"], settingsSha256: "a".repeat(64), cwd: "/w", env: { A: "1" }, prompt: "Klyro: restarted" };
 
   /** A running worker whose last record is a stop-failure in the run of failures that began at RUN, with a failures.json. */
   async function stalled() {

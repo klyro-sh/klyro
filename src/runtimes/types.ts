@@ -73,6 +73,41 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   transcripts?(env: Env, home: string): TranscriptSource;
   /** Renders Klyro's session security policy in its own settings, and says whether it can sandbox here. */
   readonly security: RuntimeSecurity;
+  // klyro-sh/klyro#640: what a session needs beside its command line and settings file.
+  /**
+   * The variables its sessions need, beside Klyro's own. They are stored in
+   * the launch record, so they may hold no secret. A later check compares them
+   * with that record, so the value is the same for the same `stateDir`,
+   * whatever a start created there. A name that starts with `KLYRO_`, or is
+   * `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start throw, and so
+   * does one that is not letters, digits and `_`, or that starts with a digit.
+   */
+  sessionEnv?(stateDir: string): Readonly<Record<string, string>>;
+  /**
+   * Writes what a session reads at its start, right before each start, resume
+   * and restart. It throws with a text for the owner when the session may not
+   * start; each warning is shown to the owner and stops nothing.
+   */
+  prepareSession?(input: SessionPrepareInput): Promise<{ readonly warnings: readonly string[] }>;
+}
+
+/** What `prepareSession` gets. On a resume and a restart it comes only from checked bytes. */
+export interface SessionPrepareInput {
+  /** The launch command line without the prompt, never a resumed one. */
+  readonly argv: readonly string[];
+  readonly role: Role;
+  readonly cwd: string;
+  /** The parsed settings file (`RuntimeSecurity.render`). */
+  readonly settings: Record<string, unknown>;
+  readonly stateDir: string;
+  /** The owner's home folder. */
+  readonly home: string;
+  /** The `PATH` tmux gives the session; undefined when Klyro's own environment has none. */
+  readonly path: string | undefined;
+  /** Klyro's Node binary, undefined where the service has none. */
+  readonly node: string | undefined;
+  /** Klyro's `dist/bin.js`, undefined where the service has none. */
+  readonly bin: string | undefined;
 }
 
 // Transcripts (klyro-sh/klyro#259): a runtime's own session records, as Klyro reads them.

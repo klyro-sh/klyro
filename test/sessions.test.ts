@@ -22,7 +22,11 @@ import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { CLAUDE_CODE_SCREEN, peekText } from "../src/runtimes/claude-code/screen.js";
-import type { ScreenReader } from "../src/runtimes/types.js";
+import type { ScreenReader, SessionPrepareInput } from "../src/runtimes/types.js";
+import type { KnownRuntime } from "../src/runtimes/index.js";
+import { settingsFile } from "../src/sessions/sandbox.js";
+import { launchRecordFile } from "../src/sessions/service.js";
+import { fakeRuntime } from "./fake-runtime.js";
 import { DIM_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 describe("Tmux", () => {
@@ -171,7 +175,7 @@ class FakeWorkspaces implements WorkspaceHost {
   }
 }
 
-async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended" | "screens" | "warn"> = {}) {
+async function service(config: Record<string, unknown> = {}, extra: Pick<SessionServiceDeps, "keepAwake" | "sandbox" | "ended" | "screens" | "warn" | "resolveRuntime" | "env" | "home" | "node" | "roles"> = {}) {
   const stateDir = await tempDir();
   const tmux = new FakeTmux();
   const workspaces = new FakeWorkspaces();
@@ -224,6 +228,89 @@ describe("the runtime of each session start", () => {
     expect(warned).toEqual([expect.stringContaining(file)]);
     expect(await readFile(other, "utf8")).toBe("kept\n");
     expect((await stat(file)).isFile()).toBe(leadsToFile);
+  });
+});
+
+describe("a first start on a runtime with sessionEnv and prepareSession", () => {
+  const supported = { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) };
+  const config = { runtimes: { made: { kind: "claude-code" } }, defaultRuntime: "made" };
+  /** The service on a made-up runtime whose `prepareSession` is `prepare`. */
+  const made = (prepare: NonNullable<KnownRuntime["prepareSession"]>, sessionEnv: Record<string, string> = { MADE_UP_HOME: "/made/up" }, extra: Parameters<typeof service>[1] = {}) => {
+    const runtime: KnownRuntime = { ...fakeRuntime({ id: "made" }), sessionEnv: () => sessionEnv, prepareSession: prepare };
+    return service(config, { sandbox: supported, resolveRuntime: () => runtime, ...extra });
+  };
+
+  it("passes the variables to tmux and the launch record, and prepares the session once before the record exists", async () => {
+    const roles = { configDir: await tempDir(), bin: "/klyro/dist/bin.js" };
+    const env = { PATH: "/opt/bin:/bin" };
+    const calls: Array<{ input: SessionPrepareInput; recorded: boolean; settings: unknown }> = [];
+    const warned: string[] = [];
+    let stateDir = "";
+    const w = await made(
+      async (input) => {
+        calls.push({ input, recorded: existsSync(launchRecordFile(stateDir, W)), settings: JSON.parse(await readFile(settingsFile(stateDir, W), "utf8")) });
+        return { warnings: ["its hooks\nare not trusted"] };
+      },
+      undefined,
+      { warn: (message) => warned.push(message), roles, env, home: "/home/owner", node: "/opt/node", keepAwake: (argv) => ["awake", ...argv] },
+    );
+    stateDir = w.stateDir;
+    await w.svc.startWorker(ticket, { prompt: "go" });
+
+    const options = w.tmux.sessions.get(W)?.options;
+    const launch = JSON.parse(await readFile(launchRecordFile(stateDir, W), "utf8"));
+    expect(options?.env).toMatchObject({ MADE_UP_HOME: "/made/up", KLYRO_SESSION: W });
+    expect(launch.env).toEqual(options?.env);
+    expect(calls).toHaveLength(1);
+    const [call] = calls;
+    expect(call?.recorded).toBe(false);
+    expect(call?.input).toEqual({
+      argv: launch.argv, role: "worker", cwd: "/wt/App/12", settings: call?.settings, stateDir, home: "/home/owner", path: env.PATH, node: "/opt/node", bin: roles.bin,
+    });
+    expect(options?.command).toEqual(["awake", ...launch.argv, "say=go"]);
+    expect(warned).toEqual([`${W}: its hooks\\u000aare not trusted`]);
+
+    // The same environment gives the real tmux host the PATH the runtime was told.
+    const { run, calls: tmuxCalls } = fakeRunner(() => ({ code: 0 }));
+    await new Tmux(run, new FakeClock(), env).newSession(options ?? expect.fail("no session"));
+    expect(tmuxCalls.flatMap((c) => c.args).filter((arg) => arg.startsWith("PATH="))).toEqual([`PATH=${call?.input.path}`]);
+  });
+
+  it("leaves path, node and bin undefined where the service has none", async () => {
+    const inputs: SessionPrepareInput[] = [];
+    const w = await made(async (input) => (inputs.push(input), { warnings: [] }));
+    await w.svc.startWorker(ticket);
+    expect(inputs.map(({ path, node, bin }) => [path, node, bin])).toEqual([[undefined, undefined, undefined]]);
+  });
+
+  it("starts and records nothing when the preparation throws, and keeps an earlier run's launch record and the worktree", async () => {
+    const w = await made(async () => Promise.reject(new Error("trust its hooks first")));
+    await expect(w.svc.startWorker(ticket)).rejects.toMatchObject({ name: "SessionError", message: "trust its hooks first" });
+    expect(existsSync(launchRecordFile(w.stateDir, W))).toBe(false);
+    await writeFile(launchRecordFile(w.stateDir, W), "an earlier run's\n");
+    await expect(w.svc.startWorker(ticket)).rejects.toThrow("trust its hooks first");
+    expect(await readFile(launchRecordFile(w.stateDir, W), "utf8")).toBe("an earlier run's\n");
+    expect(w.tmux.sessions.size).toBe(0);
+    expect(await w.svc.list()).toEqual([]);
+    expect(w.workspaces.removed).toEqual([]);
+  });
+
+  it.each(["PATH=/x:", "", "A\nB", "1A", "A-B"])("refuses a runtime that names %j, and starts nothing", async (name) => {
+    const w = await made(async () => ({ warnings: [] }), { [name]: "x" });
+    await expect(w.svc.startWorker(ticket)).rejects.toThrow(`the runtime made names ${JSON.stringify(name)} for a session, which is not a variable name`);
+    expect(w.tmux.sessions.size).toBe(0);
+    expect(existsSync(launchRecordFile(w.stateDir, W))).toBe(false);
+    expect(await w.svc.list()).toEqual([]);
+  });
+
+  it.each(["KLYRO_ROLE", "PATH", "HOME", "COMPOSE_PROJECT_NAME"])("refuses a runtime that sets %s, and starts nothing", async (name) => {
+    const prepare = vi.fn(async () => ({ warnings: [] }));
+    const w = await made(prepare, { MADE_UP_HOME: "/made/up", [name]: "x" });
+    await expect(w.svc.startWorker(ticket)).rejects.toThrow(`the runtime made may not set ${name} for a session`);
+    expect(prepare).not.toHaveBeenCalled();
+    expect(w.tmux.sessions.size).toBe(0);
+    expect(existsSync(launchRecordFile(w.stateDir, W))).toBe(false);
+    expect(await w.svc.list()).toEqual([]);
   });
 });
 
