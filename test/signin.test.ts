@@ -278,7 +278,7 @@ describe("sign-in on the localhost page: registering the passkey", () => {
 
     const { decision } = await s.inbox.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
     const answer = { chosen: "disk", note: "" };
-    expect((await s.api("/api/v1/decisions/deploy/answer", { ...answer, digest: decision.digest }, auth)).status).toBe(403);
+    expect((await s.api("/api/v1/decisions/deploy/answer", { ...answer, digest: decision.digest }, auth)).status).toBe(409);
     const challenge = await s.api("/api/v1/decisions/deploy/challenge", answer, auth);
     const signed = await s.api("/api/v1/decisions/deploy/answer", { ...answer, digest: decision.digest, assertion: key.sign(challenge.body as { challenge: string }) }, auth);
     expect(signed.status, JSON.stringify(signed.body)).toBe(200);

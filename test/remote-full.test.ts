@@ -1519,7 +1519,7 @@ describe("sign-in over Tailscale: signing in and registering", () => {
 
     const { decision } = await r.inbox.store.post(sampleDecision({ id: "deploy", askFirst: "production" }));
     const answer = { chosen: "disk", note: "" };
-    expect((await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest }, headers })).status).toBe(403);
+    expect((await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest }, headers })).status).toBe(409);
     const challenge = await r.call("/api/v1/decisions/deploy/challenge", { body: answer, headers });
     const signed = await r.call("/api/v1/decisions/deploy/answer", { body: { ...answer, digest: decision.digest, assertion: key.sign(challenge.json()) }, headers });
     expect(signed.status, signed.body).toBe(200);
