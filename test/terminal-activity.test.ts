@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import type { Command } from "commander";
-import { describe, expect, it } from "vitest";
+import { Command } from "commander";
+import { describe, expect, it, vi } from "vitest";
 import { ActivityLog, activityLogFile } from "../src/activity-log.js";
 import { buildProgram, defaultDeps, type ProgramDeps } from "../src/cli.js";
 import { Refusal } from "../src/refusal.js";
@@ -64,11 +64,11 @@ function commandOf(program: Command, argv: readonly string[]): Command {
   return command;
 }
 
-/** Every command below `command`, by its names from the top; `own` is whether it has an action of its own. */
-function walk(command: Command, above: readonly string[] = []): Array<{ readonly name: string; readonly own: boolean }> {
+/** Every command below `command`, by its names from the top; `own` is whether it is one of `acting`, the commands given an action. */
+function walk(command: Command, acting: ReadonlySet<unknown>, above: readonly string[] = []): Array<{ readonly name: string; readonly own: boolean }> {
   return command.commands.flatMap((c) => {
     const names = [...above, c.name()];
-    return [{ name: names.join(" "), own: (c as unknown as { _actionHandler: unknown })._actionHandler != null }, ...walk(c, names)];
+    return [{ name: names.join(" "), own: acting.has(c) }, ...walk(c, acting, names)];
   });
 }
 
@@ -147,7 +147,11 @@ const SAMPLES: readonly Sample[] = [
 describe("the lists", () => {
   it("hold every command with an action of its own exactly once, and nothing else", async () => {
     const { paths } = await world();
-    const all = walk(buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 }));
+    const action = vi.spyOn(Command.prototype, "action");
+    const program = buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 });
+    const acting = new Set<unknown>(action.mock.contexts);
+    action.mockRestore();
+    const all = walk(program, acting);
     const names = new Set(all.map((c) => c.name));
     const listed = [...Object.keys(RECORDED_COMMANDS), ...UNRECORDED_COMMANDS];
     for (const { name } of all.filter((c) => c.own)) {
@@ -282,6 +286,12 @@ describe("the terminal check", () => {
 });
 
 describe("the owner's commands in a terminal", () => {
+  it("cannot run past the log through commander's parse", async () => {
+    const { paths } = await world();
+    const program = buildProgram({ env: {}, paths, run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 });
+    expect(() => program.parse(["node", "klyro", "away", "on"])).toThrow("parseAsync");
+  });
+
   it("each leave one line", async () => {
     const { klyro, quietly, lines, seen } = await world();
     await quietly("track", "add", "o/r#1");

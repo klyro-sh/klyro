@@ -123,6 +123,10 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   // Not a postAction hook: commander runs none after an action that threw.
   const parse = program.parseAsync.bind(program);
   program.parseAsync = (argv, options) => activity.run(() => parse(argv, options));
+  // It would neither wait for a command nor write its line.
+  program.parse = () => {
+    throw new Error("run Klyro's program with parseAsync, not parse");
+  };
 
   program
     .command("doctor")
