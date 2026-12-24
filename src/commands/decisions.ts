@@ -7,7 +7,7 @@ import { startRemoteServer } from "../web/remote.js";
 import { mcpWriteServices } from "./mcp.js";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
-import { type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
+import { activityLog, type ContextDeps, createInbox, identityCodes, identityStore, createWebViews, enrollmentStore, eventBus, feedWatch, mcpServices, openSessions, rolesSource, serveRecordStore, sessionTerminals, settingsService, signInConfig, trackRegistry, updatesService } from "../context.js";
 import { LiveFeed } from "../web/feed.js";
 import { decidesWithoutAsking, type DecisionView, RecordFailedError } from "../decisions/inbox.js";
 import { DecisionNotFoundError, type DecisionStore } from "../decisions/store.js";
@@ -224,7 +224,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const codes = identityCodes(deps);
       // One for both listeners, so a client's counts outlive a restart of the Tailscale one.
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });
-      const running = await startInboxServer({ inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
+      // One for both listeners.
+      const activity = activityLog(deps);
+      const running = await startInboxServer({ activity, inbox: box, passkeys, clock, port, views, settings, updates, roles: rolesSource(deps, passkeys), feed, actions: portalActions(deps), away, priority, terminal, admin, identity, identityCodes: codes, signInConfig: signIn, openSessions: open, mcp, log: print, onAnswered });
       print(`Serving Klyro's web app at ${running.url}`);
       // The remote settings and the serve record are read again on every tick, so
       // `klyro remote setup` and `klyro remote off` take effect within REBIND_EVERY_MS, with no restart.
@@ -248,6 +250,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
             identityCodes: codes,
             signInConfig: signIn,
             openSessions: open,
+            activity,
             mcp,
             feed,
             terminal,

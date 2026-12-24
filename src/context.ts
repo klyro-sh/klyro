@@ -2,6 +2,7 @@ import { homedir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { readByProvider } from "./batch.js";
+import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
@@ -468,6 +469,11 @@ export const NO_SIGN_IN_CODE = "no sign-in code is waiting; run `klyro identity 
 /** The sign-in devices and sessions in `<state>/identity/`. */
 export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): IdentityStore {
   return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
+}
+
+/** Who made each change in the web app, in `<state>/activity-log.jsonl`. */
+export function activityLog(deps: Pick<ContextDeps, "paths" | "clock">): ActivityLog {
+  return new ActivityLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
 
 /** How long `signInConfig` answers from its last read. */
