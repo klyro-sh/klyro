@@ -850,7 +850,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   };
   return {
     getDevices: async ({ req }) => devicesView(req),
-    // Each action only takes access away, so they are signed as removing a device's passkey is.
+    // Each action only takes access away, so it is signed as removing a device's passkey is.
     postDevices: async ({ req, body }) => {
       const { action, assertion } = body as z.infer<typeof devicesBody>;
       const what = deviceActionText(action);
