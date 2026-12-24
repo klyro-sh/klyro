@@ -99,7 +99,7 @@ export function Settings({ moved = false }: { moved?: boolean }) {
 
   return (
     <Drafts>
-      <section className="view" ref={page}>
+      <section className="view setting-page" ref={page}>
         {alone && (
           <Button variant="text" className="setting-back" onClick={back}>
             Back

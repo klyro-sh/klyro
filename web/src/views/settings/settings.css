@@ -65,6 +65,7 @@
 /* The empty live region under a result that the bar has said takes no gap of its own. */
 .setting-row > .status + .status { position: absolute; }
 /* Both classes: .k-field sets the width, and components.css loads after this file. */
+.setting-page > .view-head { margin-bottom: var(--space-6); }
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {
   .k-field.setting-search { flex-basis: 100%; }

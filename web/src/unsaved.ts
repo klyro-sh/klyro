@@ -1,4 +1,5 @@
-// How many changes in Settings wait for Save, and the question before a move that would lose them. Settings is the one page that has any.
+// How many changes in Settings wait for Save, and the question before a move that would lose them. The count is the page's own, not
+// React's, since App asks above the view that sets it: only one Drafts, that of Settings, may be on the page at a time.
 
 let count = 0;
 
