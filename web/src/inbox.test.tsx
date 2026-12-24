@@ -1218,6 +1218,22 @@ describe("an open item", () => {
     expect(posts()).toEqual([]);
   });
 
+  it("opens Send and Peek for the item's own session, with their commands", async () => {
+    needs = [need("session:m", 1, { actions: [peek("klyro-manager-o-r-1"), { id: "send", label: "Send", session: "klyro-manager-o-r-1" }] })];
+    routes["POST /api/sessions/peek"] = { command: "klyro session peek klyro-manager-o-r-1 --lines 40", text: "The last 40 lines.", screen: "waiting" };
+    await show();
+    await click(inDetail().getByRole("button", { name: "Send" }));
+    const send = screen.getByRole("dialog", { name: "Send a message to klyro-manager-o-r-1" });
+    fireEvent.change(within(send).getByLabelText("Message"), { target: { value: "go" } });
+    expect(send.querySelector("code")?.textContent).toBe("klyro session send klyro-manager-o-r-1 go");
+    expect(posts()).toEqual([]);
+    await click(within(send).getByRole("button", { name: "Cancel" }));
+    await click(inDetail().getByRole("button", { name: "Peek" }));
+    await wait(300);
+    expect(screen.getByRole("dialog", { name: "Peek at klyro-manager-o-r-1" }).textContent).toContain("klyro session peek klyro-manager-o-r-1 --lines 40");
+    expect(posts().map((c) => [c.path, c.body])).toEqual([["/api/sessions/peek", { session: "klyro-manager-o-r-1", lines: 40 }]]);
+  });
+
   it("shows markup in every text as text, and links no unsafe address", async () => {
     const hostile = (id: string, extra: Partial<NeedItem>) => need(id, 1, { title: XSS, label: XSS, text: XSS, command: XSS, link: "javascript:alert(1)", ...extra });
     needs = [hostile("ticket:a", {}), hostile("review:b", { parts: { before: XSS, ref: XSS, after: XSS, reason: [XSS] } })];
