@@ -365,11 +365,11 @@ describe("over Tailscale with remote.full", () => {
         configFile: "/c",
         stateDir: "/s",
         passkey: true,
-        fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
+        fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
       } satisfies ConfigView;
       render(<App remote />);
-      const input = await screen.findByLabelText(/inbox\.port/);
-      fireEvent.change(input, { target: { value: "6800" } });
+      const input = await screen.findByLabelText(/maxWorkingSessions/);
+      fireEvent.change(input, { target: { value: "7" } });
       const row = (input as HTMLElement).closest(".row") as HTMLElement;
       await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
       expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
@@ -406,7 +406,7 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("shows the server's refusal of a key the local passkey guards", async () => {
-    const refused = "inbox.port needs your passkey, which signs only on the localhost page on Klyro's machine";
+    const refused = "maxWorkingSessions needs your passkey, which signs only on the localhost page on Klyro's machine";
     at("/settings?section=advanced");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/settings"] = settingsView;
@@ -414,12 +414,12 @@ describe("over Tailscale with remote.full", () => {
       configFile: "/c",
       stateDir: "/s",
       passkey: false,
-      fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
+      fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
     } satisfies ConfigView;
     routes["POST /api/admin/config"] = fail(403, refused);
     render(<App remote />);
-    const input = await screen.findByLabelText(/inbox\.port/);
-    fireEvent.change(input, { target: { value: "6800" } });
+    const input = await screen.findByLabelText(/maxWorkingSessions/);
+    fireEvent.change(input, { target: { value: "7" } });
     const row = (input as HTMLElement).closest(".row") as HTMLElement;
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
     expect(await screen.findByText(`Not changed: ${refused}`)).toBeTruthy();
@@ -2150,7 +2150,7 @@ describe("Settings admin", () => {
     configFile: "/h/.config/klyro/config.json",
     stateDir: "/h/.local/state/klyro",
     passkey: false,
-    fields: [{ key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false }],
+    fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
   };
 
   it("shows both addresses, the config paths, and changes any key with the command it runs", async () => {
@@ -2158,17 +2158,17 @@ describe("Settings admin", () => {
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = remote;
     routes["GET /api/admin/config"] = config;
-    routes["POST /api/admin/config"] = { command: "klyro config set inbox.port 6800", config };
+    routes["POST /api/admin/config"] = { command: "klyro config set maxWorkingSessions 7", config };
     render(<App />);
     expect(await screen.findByText("https://mac.tail1234.ts.net:8443/inbox")).toBeTruthy();
     expect(screen.getByText("http://localhost:6767/inbox")).toBeTruthy();
     expect(await screen.findByText("/h/.config/klyro/config.json")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/inbox\.port/), { target: { value: "6800" } });
-    expect(screen.getByText("klyro config set inbox.port 6800")).toBeTruthy();
-    const row = (screen.getByLabelText(/inbox\.port/) as HTMLElement).closest(".row") as HTMLElement;
+    fireEvent.change(screen.getByLabelText(/maxWorkingSessions/), { target: { value: "7" } });
+    expect(screen.getByText("klyro config set maxWorkingSessions 7")).toBeTruthy();
+    const row = (screen.getByLabelText(/maxWorkingSessions/) as HTMLElement).closest(".row") as HTMLElement;
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
-    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "inbox.port", value: "6800" });
-    expect(await screen.findByText("Ran: klyro config set inbox.port 6800")).toBeTruthy();
+    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "maxWorkingSessions", value: "7" });
+    expect(await screen.findByText("Ran: klyro config set maxWorkingSessions 7")).toBeTruthy();
   });
 
   it("needs the passkey to remove a device key once one is registered, and sends nothing without it", async () => {
@@ -2199,86 +2199,6 @@ describe("Settings admin", () => {
     await act(async () => fireEvent.click(button));
     expect(confirm).toHaveBeenCalledExactlyOnceWith("Remove phone? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.");
     for (const line of lines) expect(await screen.findByText(line, { exact: false })).toBeTruthy();
-  });
-
-  describe("Full portal", () => {
-    const QUESTION =
-      "Open the full portal over Tailscale? Any of your Tailscale devices signed in as owner@example.com can then use every owner action and the web terminal, which can run commands on this Mac as you: starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings. Only Tailscale sign-in guards it; no passkey is asked to open it.";
-    const open = async (view: RemoteView, options: { remote?: boolean; confirm?: boolean } = {}) => {
-      at("/settings?section=access");
-      routes["GET /api/settings"] = settingsView;
-      routes["GET /api/admin/remote"] = view;
-      routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
-      routes["POST /api/admin/config"] = (body: unknown) => ({ command: `klyro config set remote.full ${(body as { value: string }).value}`, config });
-      routes["POST /api/admin/sign"] = { challenge: "abc" };
-      const confirm = vi.fn(() => options.confirm ?? true);
-      vi.stubGlobal("confirm", confirm);
-      render(<App remote={options.remote ?? false} />);
-      const label = await screen.findByText("Full portal");
-      return { confirm, row: within(label.closest(".row") as HTMLElement) };
-    };
-    const configPosts = () => calls.filter((c) => c.path === "/api/admin/config" && c.body !== undefined);
-
-    it("turns it on after the question, with the command it runs, and reads the section again", async () => {
-      const { confirm, row } = await open(remote);
-      expect(row.getByText("Off")).toBeTruthy();
-      expect(row.getByText("klyro config set remote.full true")).toBeTruthy();
-      const reads = calls.filter((c) => c.path === "/api/admin/remote").length;
-      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
-      expect(confirm).toHaveBeenCalledExactlyOnceWith(QUESTION);
-      expect(configPosts().map((c) => c.body)).toEqual([{ key: "remote.full", value: "true" }]);
-      expect(await screen.findByText("Ran: klyro config set remote.full true")).toBeTruthy();
-      await waitFor(() => expect(calls.filter((c) => c.path === "/api/admin/remote").length).toBeGreaterThan(reads));
-    });
-
-    it("sends nothing when the owner declines", async () => {
-      const { confirm, row } = await open(remote, { confirm: false });
-      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
-      expect(confirm).toHaveBeenCalledOnce();
-      expect(configPosts()).toEqual([]);
-    });
-
-    it("turns it off without asking", async () => {
-      const { confirm, row } = await open({ ...remote, full: true });
-      expect(row.getByText("On")).toBeTruthy();
-      expect(row.getByText("klyro config set remote.full false")).toBeTruthy();
-      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn off" })));
-      expect(confirm).not.toHaveBeenCalled();
-      expect(configPosts().map((c) => c.body)).toEqual([{ key: "remote.full", value: "false" }]);
-    });
-
-    it("signs turning it on with the local passkey once one is registered, and sends nothing unsigned", async () => {
-      const { row } = await open({ ...remote, passkey: { registered: true } });
-      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn on" })));
-      expect(calls.find((c) => c.path === "/api/admin/sign")?.body).toEqual({ action: { kind: "config", key: "remote.full", value: "true" } });
-      // This browser has no passkeys.
-      expect(configPosts()).toEqual([]);
-    });
-
-    it("says what the server refused, as the page's other settings do", async () => {
-      const { row } = await open({ ...remote, full: true });
-      routes["POST /api/admin/config"] = fail(403, "remote.full is refused");
-      await act(async () => fireEvent.click(row.getByRole("button", { name: "Turn off" })));
-      expect(await screen.findByText("Not changed: remote.full is refused")).toBeTruthy();
-    });
-
-    it("shows no row while remote access is off", async () => {
-      at("/settings?section=access");
-      routes["GET /api/settings"] = settingsView;
-      routes["GET /api/admin/remote"] = { ...remote, enabled: false };
-      render(<App />);
-      expect(await screen.findByRole("heading", { name: "Remote access" })).toBeTruthy();
-      expect(await screen.findByText("http://localhost:6767/inbox")).toBeTruthy();
-      expect(screen.queryByText("Full portal")).toBeNull();
-    });
-
-    it("shows the state with no button on the Tailscale page", async () => {
-      const { row } = await open({ ...remote, full: true }, { remote: true });
-      expect(row.getByText("On")).toBeTruthy();
-      expect(row.getByText("Change this on Klyro's Mac.")).toBeTruthy();
-      expect(row.queryByRole("button")).toBeNull();
-      expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
-    });
   });
 });
 

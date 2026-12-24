@@ -75,13 +75,20 @@ describe("settings areas", () => {
     ]);
   });
 
+  it("holds the seven keys of Access, and the four of General's config groups after its own three", () => {
+    const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
+    expect(keysOf("access")).toEqual(["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort", "inbox.port", "identity.signIn"]);
+    expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.codeHost", "providers.repoCodeHosts"]);
+    for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
+  });
+
   it("puts no key in two areas", () => {
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
   });
 
-  it("knows the keys of the sections built on the config view, and no other", () => {
-    for (const key of ["sensitivePaths", "janitor.enabled", "selfImprovement.repo"]) expect(inConfigSection(key), key).toBe(true);
-    for (const key of ["maxWorkingSessions", "sessions.worker.model", "inbox.port", "nonsense"]) expect(inConfigSection(key), key).toBe(false);
+  it("knows the keys of the groups built on the config view, and no other", () => {
+    for (const key of ["sensitivePaths", "janitor.enabled", "selfImprovement.repo", "inbox.port", "remote.full", "runner.intervalMinutes", "providers.tracker"]) expect(inConfigSection(key), key).toBe(true);
+    for (const key of ["maxWorkingSessions", "sessions.worker.model", "sessions.agentRuntimes.klyro-code-reviewer", "runtimes", "providers.linear", "nonsense"]) expect(inConfigSection(key), key).toBe(false);
   });
 
   it("names the area of a key, and none for a key no area shows", () => {
@@ -90,7 +97,8 @@ describe("settings areas", () => {
     expect(areaOf("sessions.agents")).toBe("roles");
     expect(areaOf("janitor.enabled")).toBe("housekeeping");
     expect(areaOf("selfImprovement.track")).toBe("feedback");
-    expect(areaOf("inbox.port")).toBeUndefined();
+    expect(areaOf("inbox.port")).toBe("access");
+    expect(areaOf("runtimes")).toBeUndefined();
   });
 });
 
@@ -102,7 +110,7 @@ describe("settingHref", () => {
     expect(settingHref("sessions.agentRuntimes.klyro-code-reviewer")).toBe("/settings?setting=sessions.agentRuntimes.klyro-code-reviewer");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
     expect(settingHref("janitor.enabled")).toBe("/settings?setting=janitor.enabled");
-    expect(settingHref("inbox.port")).toBe("/settings?section=advanced");
+    expect(settingHref("runtimes")).toBe("/settings?section=advanced");
   });
 });
 

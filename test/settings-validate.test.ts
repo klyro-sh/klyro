@@ -6,7 +6,7 @@ import { configFields } from "../src/web/admin.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
-import { FEEDBACK_GROUPS, HOUSEKEEPING_GROUPS } from "../web/src/views/settings/areas.js";
+import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS } from "../web/src/views/settings/areas.js";
 import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
@@ -137,7 +137,7 @@ describe("the Safety section's checks", () => {
   });
 });
 
-describe("the Housekeeping and Feedback sections' checks", () => {
+describe("the checks of the sections built on the config view", () => {
   const texts: Record<string, { good: string[]; bad: string[] }> = {
     "selfImprovement.repo": { good: ["klyro-sh/klyro", "o/my.repo_1"], bad: ["", "o", "o/r/s", "o_x/r", "o/r#1", "/r", "o/", "null", "123"] },
     "selfImprovement.track": { good: ["klyro-sh/klyro#14", "o/r#1", "null"], bad: ["", "o/r", "o/r#0", "o/r#01", "o/r#x", "r#1", "o/r#1 ", "123"] },
@@ -147,7 +147,7 @@ describe("the Housekeeping and Feedback sections' checks", () => {
     "github.checksApp.id": { good: ["null"], bad: [] },
     ...Object.fromEntries(["manager", "worker", "triage"].map((role) => [`sessions.${role}.autoCompactPercent`, { good: ["null"], bad: ["1.5"] }])),
   };
-  const numbers = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS]
+  const numbers = [...HOUSEKEEPING_GROUPS, ...FEEDBACK_GROUPS, ...ACCESS_GROUPS, ...GENERAL_GROUPS]
     .flatMap((group): readonly string[] => group.keys)
     .filter((key) => SETTINGS_HELP[key]?.range !== undefined && FIELDS.get(key)?.type === "integer");
 
@@ -159,7 +159,21 @@ describe("the Housekeeping and Feedback sections' checks", () => {
   });
 
   it("covers each whole-number key", () => {
-    expect(numbers).toHaveLength(11);
+    expect(numbers).toHaveLength(15);
+    expect(numbers).toEqual(expect.arrayContaining(["remote.port", "remote.httpsPort", "inbox.port", "runner.intervalMinutes"]));
+  });
+
+  it("leave the providers to the server, which refuses an unknown id and Linear with no mapping", () => {
+    for (const key of ["providers.tracker", "providers.codeHost"]) {
+      expect(stores(key, "github"), key).toBe(true);
+      expect(stores(key, "nonsense"), key).toBe(false);
+    }
+    expect(stores("providers.repoCodeHosts", '{"o/r":"github"}')).toBe(true);
+    expect(stores("providers.repoCodeHosts", '{"o/r":"nonsense"}')).toBe(false);
+    expect(() => setConfigValue({}, "providers.tracker", "linear")).toThrow("providers.linear with workspace, prefix, team");
+    // The page offers exactly the choices the server lists.
+    expect(FIELDS.get("providers.tracker")?.choices).toEqual(["github", "linear"]);
+    expect(FIELDS.get("providers.codeHost")?.choices).toEqual(["github"]);
   });
 
   it("are told that snapshots.dir is a text that can be unset", () => {
@@ -184,6 +198,27 @@ describe("the Housekeeping and Feedback sections' checks", () => {
     const samples = [min - 1, min, min + 0.5, max, max + 1].map(String).concat("null", "", "abc", "05");
     expect(samples.filter((value) => (check(key, value) === undefined) !== stores(key, value))).toEqual([]);
     expect(samples.filter((value) => check(key, value) === undefined)).toEqual([String(min), String(max)]);
+  });
+});
+
+describe("the Settings page's areas", () => {
+  // Here and not in areas.test.tsx: the server's field list needs node, which the web app's tests are typed without.
+  it("hold every key the server lists but these, so a new setting needs a place", () => {
+    expect([...FIELDS.keys()].filter((key) => areaOf(key) === undefined).sort()).toEqual(
+      [
+        "runtimes",
+        "defaultRuntime",
+        "inbox.blindPickModel",
+        "providers.linear",
+        "gates.autoMerge",
+        "gates.holdNewDependencies",
+        "gates.requireSignature",
+        "gates.acceptResults",
+        "gates.messagePeople",
+        "gates.breakingChanges",
+        "gates.folderTrust",
+      ].sort(),
+    );
   });
 });
 

@@ -109,12 +109,31 @@ export const FEEDBACK_FIELDS: readonly ConfigField[] = [
   signed("selfImprovement.track", "string", "null", { nullable: true }),
 ];
 
-/** A key that stays in All settings and needs no passkey to exist. */
-const PORT = unsigned("inbox.port", "integer", "6767", { min: 1024, max: 65535 });
+/** The rows of Access at their defaults. */
+export const ACCESS_FIELDS: readonly ConfigField[] = [
+  signed("remote.enabled", "boolean", "false"),
+  signed("remote.login", "string", "null", { nullable: true }),
+  signed("remote.port", "integer", "6780", { min: 1024, max: 65535 }),
+  signed("remote.httpsPort", "integer", "8443", { min: 1, max: 65535 }),
+  unsigned("remote.full", "boolean", "false"),
+  unsigned("inbox.port", "integer", "6767", { min: 1024, max: 65535 }),
+  signed("identity.signIn", "boolean", "true"),
+];
 
-/** A config answer with the keys of Safety, Housekeeping and Feedback and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
+/** The rows of General's Runner and Providers groups at their defaults. */
+export const GENERAL_FIELDS: readonly ConfigField[] = [
+  unsigned("runner.intervalMinutes", "integer", "15", { min: 5, max: 60 }),
+  signed("providers.tracker", "enum", '"github"', { choices: ["github", "linear"] }),
+  signed("providers.codeHost", "enum", '"github"', { choices: ["github"] }),
+  signed("providers.repoCodeHosts", "object", "{}"),
+];
+
+/** A key that is in All settings too and needs no passkey to exist. */
+const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general", min: 1, max: 20 });
+
+/** A config answer with the key of every row built on the config view and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
-  const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, PORT].map((f) => {
+  const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, ...ACCESS_FIELDS, ...GENERAL_FIELDS, WORKERS].map((f) => {
     const value = values[f.key];
     return value === undefined ? f : { ...f, value, set: true };
   });

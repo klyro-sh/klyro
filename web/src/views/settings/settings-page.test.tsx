@@ -76,7 +76,7 @@ function signing() {
 }
 
 describe("Settings rows", () => {
-  it("gives every key of General, Sessions & roles, Tracks and Safety a row with its help, default and Reset", async () => {
+  it("gives every key of every area a row with its help, default and Reset", async () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, ...helperRoles()] };
@@ -92,6 +92,8 @@ describe("Settings rows", () => {
         expect(row!.querySelector(".setting-help")?.textContent, key).toContain(help.what);
         expect(within(row!).getByText(`Default: ${help.default}`)).toBeTruthy();
         const scope = row!.dataset.scope;
+        // These rows only show their value (access.test.tsx).
+        if (["remote.enabled", "remote.login", "providers.codeHost", "providers.repoCodeHosts"].includes(key)) continue;
         within(row!).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
       }
     }
@@ -499,7 +501,7 @@ describe("Settings links and search", () => {
     ["a selector as the setting", `/settings?setting=${encodeURIComponent('"],[data-setting')}`, "General"],
     ["a broken escape", "/settings?setting=%E0%A4%A", "General"],
     ["an unknown setting with a section", "/settings?setting=nonsense&section=tracks", "Tracks"],
-    ["a setting with no area", "/settings?setting=inbox.port", "General"],
+    ["a setting with no area", "/settings?setting=runtimes", "General"],
   ])("takes %s as plain text", async (_, path, shown) => {
     await open(path);
     expect(section()).toBe(shown);
@@ -585,8 +587,8 @@ describe("Settings links and search", () => {
 
   it("opens All settings for a result with no area, and focuses its section link", async () => {
     await open("/settings");
-    type("inbox.port");
-    const link = within(results()).getByRole("link", { name: "Web app port" });
+    type("runtimes");
+    const link = within(results()).getByRole("link", { name: settingLabel("runtimes") });
     expect(link.getAttribute("href")).toBe("/settings?section=advanced");
     expect(within(link.closest("li")!).getByText("All settings")).toBeTruthy();
     fireEvent.click(link);

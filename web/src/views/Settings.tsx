@@ -8,11 +8,11 @@ import { ago, api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
-import { AdminSections, useConfig, useRemote } from "./Admin";
+import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, FEEDBACK_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref } from "./settings/areas";
-import { ConfigSection } from "./settings/ConfigSection";
+import { AREAS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref } from "./settings/areas";
+import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
 import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { invalidTime } from "./settings/validate";
@@ -28,7 +28,6 @@ interface Result {
 /** The page shows one section at a time, named in its address (`?section=`, or by the setting `?setting=` names). */
 export const SECTIONS = [
   ...AREAS.map(({ id, label }) => ({ id, label })),
-  { id: "access", label: "Access" },
   { id: "advanced", label: "All settings" },
   { id: "history", label: "Recent changes" },
 ] as const;
@@ -169,7 +168,7 @@ export function Settings() {
               {/* Every section stays mounted, so a draft survives a look at another section. */}
               <div className="settings-body">
                 <div hidden={section !== "general"}>
-                  <General settings={view.settings} defaults={view.defaults} apply={apply} />
+                  <General settings={view.settings} defaults={view.defaults} apply={apply} config={config} />
                 </div>
                 <div hidden={section !== "roles"}>
                   <Roles settings={view.settings} defaults={view.defaults} apply={apply} />
@@ -275,7 +274,7 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
   );
 }
 
-function General({ settings, defaults, apply }: { settings: WebSettings; defaults: Defaults; apply: Apply }) {
+function General({ settings, defaults, apply, config }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource }) {
   return (
     <section aria-labelledby="general">
       <h2 id="general">General</h2>
@@ -285,6 +284,7 @@ function General({ settings, defaults, apply }: { settings: WebSettings; default
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
       </div>
+      <ConfigGroups groups={GENERAL_GROUPS} config={config} notices />
     </section>
   );
 }

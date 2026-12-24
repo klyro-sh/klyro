@@ -1,11 +1,11 @@
-import { useMemo, useState } from "react";
+import { type ReactNode, useMemo, useState } from "react";
 import { type ConfigField, configCommand } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ErrorState, ListField, LoadingState, Toggle } from "../../components";
 import type { ConfigSource } from "../Admin";
 import type { SettingGroup } from "./areas";
 import { useStaysOnMac } from "./on-mac";
-import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
+import { confirmed, type DraftField, DraftRow, helpOf, MacSettingRow, optionText, type SettingResult, SettingRow, ShownSettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList } from "./validate";
 
 /** A section of config rows, with a notice of the rows that need a passkey while none is registered. */
@@ -19,13 +19,13 @@ export function ConfigSection({ id, title, groups, config }: { id: string; title
   );
 }
 
-/** Names the rows whose change needs a passkey while the Mac has none; on the Tailscale page, only rows it can change. */
+/** Names the rows whose change needs a passkey while the Mac has none: only rows this page can change. */
 export function SignedNotice({ groups, config: { view } }: { groups: readonly SettingGroup[]; config: ConfigSource }) {
   const { remote } = useActions();
   const staysOnMac = useStaysOnMac();
   if (view?.passkey !== false) return null;
   // The server says which fields are signed; the page keeps no list of its own.
-  const signed = groups.flatMap((group) => group.keys).filter((key) => !staysOnMac(key) && view.fields.some((f) => f.key === key && f.signed));
+  const signed = groups.flatMap((group) => group.keys).filter((key) => !staysOnMac(key) && view.fields.some((f) => f.key === key && f.signed && !shownOnly(f)));
   if (signed.length === 0) return null;
   const names = signed.map((key) => settingLabel(key)).join(", ");
   return (
@@ -39,20 +39,23 @@ export function SignedNotice({ groups, config: { view } }: { groups: readonly Se
 /**
  * The rows of a section built on the config view, under their headings. A row
  * shows only what the server answered, never a default in place of a value the
- * page could not read.
+ * page could not read. With `notices`, each group has its own notice of the
+ * rows that need a passkey, for a section where only some groups are built so.
  */
-export function ConfigGroups({ groups, config: { view, error, save } }: { groups: readonly SettingGroup[]; config: ConfigSource }) {
+export function ConfigGroups({ groups, config, notices = false }: { groups: readonly SettingGroup[]; config: ConfigSource; notices?: boolean }) {
+  const { view, error, save } = config;
   return (
     <>
       {error !== undefined && <ErrorState title="Could not load the settings" message={error} />}
       {view === undefined && error === undefined && <LoadingState />}
       {view !== undefined &&
-        groups.map(({ title, keys }) => (
-          <div key={title} className="setting-list">
-            <h3>{title}</h3>
-            {keys.map((key) => {
+        groups.map((group) => (
+          <div key={group.title} className="setting-list">
+            <h3>{group.title}</h3>
+            {notices && <SignedNotice groups={[group]} config={config} />}
+            {group.keys.map((key) => {
               const field = view.fields.find((f) => f.key === key);
-              return field !== undefined && <ConfigFieldRow key={key} field={field} save={save} />;
+              return field !== undefined && <ConfigFieldRow key={key} field={field} fields={view.fields} save={save} />;
             })}
           </div>
         ))}
@@ -71,12 +74,49 @@ interface RowProps {
 
 const NO_RESULT: SettingResult = { text: "", error: false };
 
-function ConfigFieldRow({ field, save }: { field: ConfigField; save: ConfigSource["save"] }) {
+const REPO_HOSTS = "providers.repoCodeHosts";
+/** The keys no control here changes: set up and turn off write the first two together with the route in tailscale serve. */
+const SHOWN_ONLY: ReadonlySet<string> = new Set(["remote.enabled", "remote.login", REPO_HOSTS]);
+
+/** A choice the server gives one value for, which there is nothing to change to. */
+const oneChoice = ({ type, nullable, choices }: ConfigField): boolean => type === "enum" && !nullable && choices?.length === 1;
+
+/** Whether the row has no control on any page. */
+function shownOnly(field: ConfigField): boolean {
+  return SHOWN_ONLY.has(field.key) || oneChoice(field);
+}
+
+/** How the value of a row with no control is changed. */
+function HowChanged({ field: { key }, fields }: { field: ConfigField; fields: readonly ConfigField[] }) {
+  let how: ReactNode;
+  if (key === "remote.enabled") {
+    const is = (name: string, value: string) => fields.some((f) => f.key === name && f.value === value);
+    how =
+      is("remote.enabled", "true") && is("remote.login", "null")
+        ? "Set up is not finished: no Tailscale login is recorded, so Klyro serves nothing over Tailscale. Press Set up under Remote access above."
+        : "Set up and Turn off, under Remote access above, change this together with the route in tailscale serve.";
+  } else if (key === "remote.login") {
+    how = "Set up, under Remote access above, records the Tailscale login of Klyro's Mac. Turn off keeps it.";
+  } else if (key === REPO_HOSTS) {
+    how = (
+      <>
+        Change the whole list in a terminal on Klyro's Mac: <code>{configCommand(REPO_HOSTS, '{"<owner/repo>":"<code host>"}')}</code>
+      </>
+    );
+  } else {
+    how = "There is only one choice today, so there is nothing to change.";
+  }
+  return <p className="muted small setting-note">{how}</p>;
+}
+
+function ConfigFieldRow({ field, fields, save }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"] }) {
   const [result, setResult] = useState(NO_RESULT);
   const staysOnMac = useStaysOnMac();
-  if (staysOnMac(field.key)) {
+  const onMac = staysOnMac(field.key);
+  if (onMac || shownOnly(field)) {
     const changed = field.default === undefined ? field.set : asText(field.value) !== asText(field.default);
-    return <MacSettingRow setting={field.key} value={valueText(field)} changed={changed} />;
+    const shown = { setting: field.key, value: valueText(field), changed };
+    return onMac ? <MacSettingRow {...shown} /> : <ShownSettingRow {...shown} how={<HowChanged field={field} fields={fields} />} />;
   }
   const Row = field.type === "boolean" ? ToggleRow : field.type === "list" ? ListRow : FieldRow;
   return (
@@ -116,6 +156,13 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
     const items = parsed(value);
     if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) return asText(value);
     return items.length > 0 ? items : "None";
+  }
+  if (type === "object") {
+    const map = parsed(value);
+    if (typeof map !== "object" || map === null || Array.isArray(map)) return asText(value);
+    const entries = Object.entries(map);
+    if (!entries.every(([, item]) => typeof item === "string")) return asText(value);
+    return entries.length > 0 ? entries.map(([name, item]) => `${name}: ${item}`) : "None";
   }
   return value === "null" ? "Not set" : asText(value);
 }

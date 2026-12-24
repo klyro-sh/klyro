@@ -29,14 +29,27 @@ export const FEEDBACK_GROUPS = [
   { title: "Daily triage", keys: ["selfImprovement.enabled", "selfImprovement.triageStopAfter", "selfImprovement.fixes", "selfImprovement.repo", "selfImprovement.track"] },
 ] as const satisfies readonly SettingGroup[];
 
+/** The groups of Access, below its cards: remote access, and the two pages' own port and sign-in. */
+export const ACCESS_GROUPS = [
+  { title: "Remote access", keys: ["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort"] },
+  { title: "This Mac", keys: ["inbox.port", "identity.signIn"] },
+] as const satisfies readonly SettingGroup[];
+
+/** The groups of General built on the config view, below its other rows. */
+export const GENERAL_GROUPS = [
+  { title: "Runner", keys: ["runner.intervalMinutes"] },
+  { title: "Providers", keys: ["providers.tracker", "providers.codeHost", "providers.repoCodeHosts"] },
+] as const satisfies readonly SettingGroup[];
+
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
 
 /**
  * The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds.
- * One with `groups` is built on the config view (ConfigSection.tsx), so All settings leaves its keys out.
+ * The keys in an area's `groups` are built on the config view (ConfigSection.tsx), so All settings leaves them out;
+ * an area's other keys are in both places.
  */
 export const AREAS = [
-  { id: "general", label: "General", keys: ["maxWorkingSessions", "timeZone", "awayHours"] },
+  { id: "general", label: "General", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
   {
     id: "roles",
     label: "Sessions & roles",
@@ -54,6 +67,7 @@ export const AREAS = [
   { id: "safety", label: "Safety", groups: SAFETY_GROUPS, keys: keysOf(SAFETY_GROUPS) },
   { id: "housekeeping", label: "Housekeeping", groups: HOUSEKEEPING_GROUPS, keys: keysOf(HOUSEKEEPING_GROUPS) },
   { id: "feedback", label: "Feedback", groups: FEEDBACK_GROUPS, keys: keysOf(FEEDBACK_GROUPS) },
+  { id: "access", label: "Access", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
 ] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
 
 export type AreaId = (typeof AREAS)[number]["id"];
@@ -63,9 +77,9 @@ export function areaOf(key: string): AreaId | undefined {
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
 }
 
-/** Whether a section built on the config view shows the key, so All settings does not. */
+/** Whether a group built on the config view shows the key, so All settings does not. */
 export function inConfigSection(key: string): boolean {
-  return AREAS.some((area) => "groups" in area && area.keys.includes(key));
+  return AREAS.some((area) => "groups" in area && keysOf(area.groups).includes(key));
 }
 
 /** A setting's own address, or All settings for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
