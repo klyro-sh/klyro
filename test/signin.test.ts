@@ -773,6 +773,22 @@ describe("the signed-in devices", () => {
     expect(await s.log()).toEqual([expect.objectContaining({ command: "the Access page: signing out everywhere (no CLI command)" })]);
   });
 
+  it("says on stderr, with no log of its own, that settings.log took no line, and the revoke stands", async () => {
+    const s = await devicesRig();
+    await mkdir(join(s.dir, "settings.log"));
+    const action = { id: "device-revoke", device: s.other.id };
+    const assertion = await s.sign(action);
+    const stderr = vi.spyOn(process.stderr, "write").mockReturnValue(true);
+    try {
+      const answer = await s.act(action, assertion);
+      expect(answer.status).toBe(200);
+      expect(stderr.mock.calls.map(([line]) => String(line))).toContainEqual(expect.stringContaining("is done, but settings.log has no line for it: EISDIR"));
+    } finally {
+      stderr.mockRestore();
+    }
+    expect(await s.now(s.bearer(s.others))).toBe(401);
+  });
+
   it("changes nothing without a signature over exactly the action, with one used before, or for an unknown id", async () => {
     const s = await devicesRig();
     const own = { id: "device-revoke", device: s.own.id };

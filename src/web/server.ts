@@ -864,7 +864,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       }
       // It is done: a log that cannot be written must not read as a refusal.
       const command = action.id === "client-revoke" ? "klyro identity clients revoke" : "no CLI command";
-      await deps.settings.record(mode.by, `the Access page: ${what} (${command})`).catch((error: unknown) => deps.log?.(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      await deps.settings.record(mode.by, `the Access page: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
       return devicesView(req);
     },
     getHealth: async ({ query }) => admin.health(query.get("refresh") === "1"),
