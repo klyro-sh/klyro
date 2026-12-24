@@ -600,8 +600,8 @@ describe("klyro identity clients", () => {
       await program.parseAsync(["node", "klyro", "identity", "clients", ...args]);
       return out;
     };
-    const register = async (origin = LOCAL, name?: string) => {
-      const client = await store.register({ origin, name, redirectUris: URIS });
+    const register = async (origin = LOCAL, name?: string, redirectUris = URIS) => {
+      const client = await store.register({ origin, name, redirectUris });
       if ("retryAfter" in client) throw new Error("no place for a client");
       return client;
     };
@@ -629,14 +629,30 @@ describe("klyro identity clients", () => {
     const out = await r.run();
     expect(out.split("\n")).toEqual([
       "Approved clients:",
-      `  ${one.id}  "a\\u001b[2J\\u202eb"  ${LOCAL}  read records  approved ${at}  last seen ${new Date(r.clock.now()).toISOString()}`,
-      `  ${two.id}  (no name)  ${TAILSCALE}  read records  approved ${at}  never seen`,
+      `  ${one.id}  "a\\u001b[2J\\u202eb"  MCP client  ${LOCAL}  read records  approved ${at}  last seen ${new Date(r.clock.now()).toISOString()}`,
+      `  ${two.id}  (no name)  MCP client  ${TAILSCALE}  read records  approved ${at}  never seen`,
       "Waiting for your approval:",
-      `  ${waiting.id}  "Waits"  ${LOCAL}  registered ${at}`,
+      `  ${waiting.id}  "Waits"  MCP client  ${LOCAL}  registered ${at}`,
       "",
     ]);
     expect(await r.text()).toMatch(/[0-9a-f]{64}/);
     for (const secret of [one.tokens.accessToken, one.tokens.refreshToken, ...((await r.text()).match(/[0-9a-f]{64}/g) ?? [])]) expect(out).not.toContain(secret);
+  });
+
+  it("names each client's kind by its address, whatever it calls itself", async () => {
+    const r = await rig();
+    const app = ["sh.klyro.app:/oauth/callback"];
+    const approved = await r.register(TAILSCALE, "MCP client", app);
+    await r.store.confirm(approved, { credentialId: "key", registered: async () => true, scopes: ["read"] });
+    const mcp = await r.approve(TAILSCALE, "mobile app");
+    const waiting = [await r.register(TAILSCALE, undefined, app), await r.register(TAILSCALE, "Klyro")];
+    const lines = (await r.run()).split("\n");
+    const line = (id: string) => lines.find((l) => l.includes(id));
+    expect(line(approved.id)).toContain(`"MCP client"  mobile app  ${TAILSCALE}  read  approved`);
+    expect(line(mcp.id)).toContain(`"mobile app"  MCP client  ${TAILSCALE}`);
+    expect(waiting.map((c) => line(c.id))).toEqual([expect.stringContaining("(no name)  mobile app  "), expect.stringContaining('"Klyro"  MCP client  ')]);
+    expect(await r.run("revoke", approved.id)).toContain(`the client ${approved.id}`);
+    expect((await r.store.list()).map((c) => c.id)).not.toContain(approved.id);
   });
 
   it("says when sign-in is off", async () => {

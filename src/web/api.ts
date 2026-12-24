@@ -1,6 +1,8 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
+import type { OAuthScope } from "../identity/oauth.js";
 import { marksFor } from "../tracker/marks.js";
+import { KLYRO_VERSION } from "../version.js";
 import {
   answerBody,
   answeredSchema,
@@ -13,6 +15,7 @@ import {
   errorSchema,
   feedEventSchema,
   identitySchema,
+  metaSchema,
   nowSchema,
   oauthAnswerBody,
   oauthQueryBody,
@@ -94,6 +97,7 @@ import {
   remoteViewSchema,
   signedBody,
 } from "./schemas-admin.js";
+import type { MetaView } from "./shared.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -107,6 +111,9 @@ import {
  */
 export const API_VERSION = "1";
 export const API_PREFIX = `/api/v${API_VERSION}`;
+
+/** What `GET /meta` answers. `oldestAppApi` rises only when an app built for an older version no longer works here. */
+export const META: MetaView = { version: KLYRO_VERSION, apiVersion: API_VERSION, oldestAppApi: "1" };
 
 /**
  * What a route does over Tailscale (SPEC "Remote access"):
@@ -136,6 +143,8 @@ export interface ApiRoute {
   readonly remote: RemotePolicy;
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
   readonly remoteNote?: string;
+  /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
+  readonly appScope?: OAuthScope;
 }
 
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
@@ -145,18 +154,19 @@ const PHONE_SIGNED = "Refused over Tailscale unless `remote.full` is on. Then, o
 const OAUTH_NOTE = "Served over Tailscale to a signed-in browser of the Tailscale page, for a client that registered there; an approval that needs a signature takes one from a passkey of that page.";
 
 export const API_ROUTES: readonly ApiRoute[] = [
-  { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read" },
-  { id: "getWaiting", method: "GET", path: "/now/waiting", summary: "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old", response: waitingSchema, remote: "read" },
-  { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read" },
-  { id: "getTrackNames", method: "GET", path: "/tracks/names", summary: "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub", response: trackNamesSchema, remote: "read" },
-  { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number" }, requiredQuery: ["pr"], response: shippedDetailsSchema, remote: "read" },
-  { id: "getSettings", method: "GET", path: "/settings", summary: "Settings, track switches and the recent changes", response: settingsSchema, remote: "read" },
-  { id: "getSettingsHelp", method: "GET", path: "/settings/help", summary: "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect", response: settingsHelpSchema, remote: "read" },
-  { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read" },
-  { id: "getDecisions", method: "GET", path: "/decisions", summary: "Open decisions and answers not acted on yet", query: { all: "1 lists the last 100 decisions" }, response: decisionsSchema, remote: "read" },
-  { id: "getSessions", method: "GET", path: "/sessions", summary: "Manager and worker sessions with what each is doing", response: sessionsSchema, remote: "read" },
+  { id: "getNow", method: "GET", path: "/now", summary: "What needs the owner, the tracks' boards, sessions and health checks", query: { refresh: "1 reads GitHub and the setup checks again now" }, response: nowSchema, remote: "read", appScope: "read" },
+  { id: "getWaiting", method: "GET", path: "/now/waiting", summary: "How many things wait for the owner: the needsYou items of GET /now that name no decision. Tickets and setup checks may be up to ten minutes old", response: waitingSchema, remote: "read", appScope: "read" },
+  { id: "getShipped", method: "GET", path: "/shipped", summary: "Tickets merged in the last 7 days, by day", response: shippedSchema, remote: "read", appScope: "read" },
+  { id: "getTrackNames", method: "GET", path: "/tracks/names", summary: "Each registered track's name, set by the owner or derived from its issue title, without calling GitHub", response: trackNamesSchema, remote: "read", appScope: "read" },
+  { id: "getShippedDetails", method: "GET", path: "/shipped/details", summary: "One merge in a registered track: what changed, its review, checks and size, and what it unblocked", query: { pr: "The merged PR as owner/repo#number" }, requiredQuery: ["pr"], response: shippedDetailsSchema, remote: "read", appScope: "read" },
+  { id: "getSettings", method: "GET", path: "/settings", summary: "Settings, track switches and the recent changes", response: settingsSchema, remote: "read", appScope: "read" },
+  { id: "getSettingsHelp", method: "GET", path: "/settings/help", summary: "Help for every setting and track switch: what it does, its default, range, risk and when it takes effect", response: settingsHelpSchema, remote: "read", appScope: "read" },
+  { id: "getUpdates", method: "GET", path: "/updates", summary: "What an update would bring, and the last update's status", response: updatesSchema, remote: "read", appScope: "read" },
+  { id: "getDecisions", method: "GET", path: "/decisions", summary: "Open decisions and answers not acted on yet", query: { all: "1 lists the last 100 decisions" }, response: decisionsSchema, remote: "read", appScope: "read" },
+  { id: "getSessions", method: "GET", path: "/sessions", summary: "Manager and worker sessions with what each is doing", response: sessionsSchema, remote: "read", appScope: "read" },
   { id: "getEvents", method: "GET", path: "/events", summary: "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges, tickets closed as already fixed", response: "event-stream", remote: "read" },
-  { id: "getOpenApi", method: "GET", path: "/openapi.json", summary: "This document", response: z.record(z.string(), z.unknown()), remote: "read" },
+  { id: "getOpenApi", method: "GET", path: "/openapi.json", summary: "This document", response: z.record(z.string(), z.unknown()), remote: "read", appScope: "read" },
+  { id: "getMeta", method: "GET", path: "/meta", summary: "Klyro's version, the API's version, and the oldest API version a mobile app may be built for", response: metaSchema, remote: "read", appScope: "read" },
   { id: "postDecisionChallenge", method: "POST", path: "/decisions/{id}/challenge", summary: "Passkey options to sign one answer", body: challengeBody, response: webauthnOptionsSchema, remote: "allowed" },
   { id: "postDecisionAnswer", method: "POST", path: "/decisions/{id}/answer", summary: "Answer a decision; one that needs a signature carries the passkey assertion", body: answerBody, response: answeredSchema, remote: "allowed" },
   { id: "postDecisionBatchChallenge", method: "POST", path: "/decision-batch/challenge", summary: "Passkey options to sign one answer to several trust decisions", body: batchChallengeBody, response: webauthnOptionsSchema, remote: "allowed" },
@@ -181,7 +191,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postOAuthChallenge", method: "POST", path: "/oauth/challenge", summary: "Passkey options to approve an OAuth client for exactly this request; 409 for a client approved for these scopes already, and while sign-in is off", body: oauthQueryBody, response: webauthnOptionsSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   { id: "postOAuthAnswer", method: "POST", path: "/oauth/answer", summary: "Approve or deny an OAuth client's request; a new client, or a scope it was not approved for, needs the passkey assertion; 409 while sign-in is off", body: oauthAnswerBody, response: oauthRedirectSchema, remote: "allowed", remoteNote: OAUTH_NOTE },
   // The web terminal (src/web/terminal.ts).
-  { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read" },
+  { id: "getSessionScreen", method: "GET", path: "/sessions/{name}/screen", summary: "A session's visible screen, read-only", query: { ansi: "1 keeps colours and styles as ANSI escapes" }, response: screenSchema, remote: "read", appScope: "read" },
   { id: "getSessionTerminal", method: "GET", path: "/sessions/{name}/terminal", summary: "A session's live terminal as a WebSocket: its output, and keys typed into it", response: "websocket", remote: "local-only" },
   // The owner's actions: each runs what its `klyro` command runs and answers with that command.
   { id: "postTrackAdd", method: "POST", path: "/tracks/add", summary: "Run a parent issue as a track (`klyro track add`)", body: trackIssueBody, response: actionResultSchema, remote: "local-only" },
@@ -201,7 +211,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", remoteNote: "Served over Tailscale for a decision whose answer needs no signature; one that needs a signed answer is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
-  { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read" },
+  { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
   { id: "postAway", method: "POST", path: "/away", summary: "Turn away mode on or off (`klyro away on|off`); over Tailscale it must be signed", body: awayBody, response: awayResultSchema, remote: "signed" },
   // ---- admin: Health, Improve, Memory, and the All settings, Passkey and Remote access sections of Settings; local-only or local-always ----
   { id: "getHealth", method: "GET", path: "/health", summary: "Every setup check with its status, detail and fixes", query: { refresh: "1 runs the checks again now" }, response: healthSchema, remote: "local-only" },
@@ -269,6 +279,12 @@ export const API_ROUTES: readonly ApiRoute[] = [
 export const OPEN_ROUTE_IDS: readonly string[] = ["getIdentity", "postSignInOptions", "postSignIn", "postPasskeyOptions", "postPasskeyRegister"];
 
 export type RouteParams = Readonly<Record<string, string>>;
+
+/** The scope the mobile app's token needs for this request, or undefined where no access token counts: another method or path too. */
+export function appScopeOf(method: string, pathname: string): OAuthScope | undefined {
+  const path = apiPath(pathname);
+  return path === undefined ? undefined : matchRoute(method, path).route?.appScope;
+}
 
 /** The path under the API prefix, or undefined when `pathname` is not an API path. */
 export function apiPath(pathname: string): string | undefined {
@@ -398,6 +414,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       summary: route.summary,
       description: route.remoteNote ?? REMOTE_TEXT[route.remote],
       "x-klyro-remote": route.remote,
+      ...(route.appScope !== undefined ? { "x-klyro-app-scope": route.appScope } : {}),
       // A browser cannot send X-Klyro on a WebSocket; the Origin check stands in for it.
       ...(route.response === "websocket" ? { security: [] } : {}),
       ...(parameters.length > 0 ? { parameters } : {}),
@@ -422,6 +439,7 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
         `${OPEN_ROUTE_IDS.join(", ")} also needs \`Authorization: Bearer <token>\` with the token postSignIn or postPasskeyRegister answered. ` +
         "A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. " +
         "It never stands in for a passkey's signature, nor a signature for it. " +
+        "Over Tailscale the mobile app's OAuth access token, sent the same way, opens the operations with `x-klyro-app-scope` when it holds that scope, and answers 403 on any other but those five. " +
         "`x-klyro-remote` on each operation says what it does over Tailscale.",
     },
     servers: [{ url: API_PREFIX }],

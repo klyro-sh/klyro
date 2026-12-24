@@ -100,6 +100,14 @@ describe("sign-in on the localhost page: the gate", () => {
     expect((await s.api("/api/v1/now", undefined, auth)).body.needsYou).toHaveLength(answer.body.waiting as number);
   });
 
+  it("answers the versions on GET /meta to a signed-in browser only, and no other field", async () => {
+    const s = await gated();
+    const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+    expect((await s.api("/api/v1/meta")).status).toBe(401);
+    const answer = await s.api("/api/v1/meta", undefined, s.bearer(await s.token()));
+    expect([answer.status, answer.body]).toEqual([200, { version, apiVersion: "1", oldestAppApi: "1" }]);
+  });
+
   it("answers 401 without a token on every route but the five open ones", async () => {
     const s = await gated();
     const open = ["getIdentity", "postSignInOptions", "postSignIn", "postPasskeyOptions", "postPasskeyRegister"];
@@ -645,6 +653,9 @@ describe("klyro inbox serve with identity.signIn on", () => {
         const signedIn = await signIn((await identityCodes({ paths, clock }).issue()).code);
         expect(signedIn.status).toBe(200);
         expect((await call("/api/v1/now", { token: signedIn.body.token as string })).status).toBe(200);
+        const { version } = JSON.parse(await readFile(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
+        expect((await call("/api/v1/meta")).status).toBe(401);
+        expect(await call("/api/v1/meta", { token: signedIn.body.token as string })).toEqual({ status: 200, body: { version, apiVersion: "1", oldestAppApi: "1" } });
       },
       async (paths) => {
         await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: true }, remote: { enabled: true, login: "owner@example.com" } }));

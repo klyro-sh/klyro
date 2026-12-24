@@ -60,7 +60,8 @@ export function openRoute(method: string, pathname: string): boolean {
   return route !== undefined && OPEN_ROUTE_IDS.includes(route.id);
 }
 
-function bearerToken(req: IncomingMessage): string | undefined {
+/** The token of the request's `Authorization` header, the only place one is read from. */
+export function bearerToken(req: IncomingMessage): string | undefined {
   return /^Bearer ([^\s]+)$/i.exec(req.headers.authorization ?? "")?.[1];
 }
 

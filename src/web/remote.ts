@@ -12,11 +12,11 @@ import { checkAdditions } from "../roles.js";
 import { isTailnetAddress, type Peer } from "../remote/tailscale.js";
 import type { SettingsService } from "../settings.js";
 import type { UpdatesService } from "../updates.js";
-import { apiPath, assertHandlers, type Handlers, openApiText, STREAMED } from "./api.js";
+import { apiPath, appScopeOf, assertHandlers, type Handlers, META, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
-import { AuthorizationServer, loggedAddress } from "./oauth.js";
+import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
@@ -128,7 +128,8 @@ export interface RunningRemoteServer {
  * `X-Klyro` header; POSTs need the page's own https Origin. While
  * `identity.signIn` is on, every request but the page's files and the open
  * routes also needs a live session of this page, from the address it was
- * issued to (SPEC "Identity"); a signature never stands in for it.
+ * issued to (SPEC "Identity"); a signature never stands in for it. On the API
+ * routes that declare an `appScope` the mobile app's access token does.
  *
  * What each API route does here is API_ROUTES' `remote` policy: reads are
  * served, settings changes and updates need a remote passkey's signature
@@ -319,7 +320,14 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== h.origin) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(h.deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, h.deps, h.page))) return send(res, 401, { error: "sign in first" });
+  if ((await signInNeeded(h.deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, h.deps, h.page))) {
+    const app = await checkAppRequest(req, h.deps, h.page);
+    if (app === undefined) return send(res, 401, { error: "sign in first" });
+    const scope = appScopeOf(method, url.pathname);
+    if (scope === undefined || !app.scopes.includes(scope)) return send(res, 403, { error: "the app's access token does not open this address" });
+    // Not waited for: it needs the store's lock, and it never throws.
+    void h.deps.identity.clients.noteSeen(app.id, app.lastSeenAt);
+  }
   try {
     return await dispatch(req, res, url, h.handlers, h.side);
   } catch (error) {
@@ -364,6 +372,7 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       await deps.feed.serve(req, res, (end) => deps.openSessions.open(claimOf(req, page), end));
       return STREAMED;
     },
+    getMeta: async () => META,
     getOpenApi: async ({ res }) => {
       res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });
       res.end(openApiText());

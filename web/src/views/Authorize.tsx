@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useRef, useState } from "react";
-import type { OAuthRequestView, OAuthScopeName } from "../../../src/web/shared";
+import { APP_REDIRECT_URI, type OAuthClientKind, type OAuthRequestView, type OAuthScopeName } from "../../../src/web/shared";
 import { ApiError, ago, apiOrNoAnswer, NoAnswerError } from "../api";
 import { CommandText } from "../command-text";
 import { Button, Card, ErrorState, LoadingState } from "../components";
@@ -12,13 +12,22 @@ import "./authorize.css";
 /** How long a button that answers is off after it appears and after the page comes back, so a click meant for something else does nothing. */
 const HOLD_MS = 1_000;
 
+/** How long a code counts (CODE_MS in src/web/oauth.ts): after it, the address that holds one opens nothing useful. */
+const CODE_MS = 60_000;
+
 const NOT_REACHED = "Klyro's server cannot be reached. Check that klyro inbox serve runs, then try again.";
 const REFUSED = "Klyro refused the request, and it is not clear that a sign-in is needed. Check that klyro inbox serve runs on Klyro's machine, then try again.";
 const START_AGAIN = "Start again in the client.";
+const START_AGAIN_IN_APP = "Start again in the app.";
 
 const SCOPES: Readonly<Record<OAuthScopeName, string>> = {
   read: "Read your tracks, your tickets with their briefs, and your decisions.",
   records: "Add findings and friction entries.",
+};
+/** What `read` gives the app: the API's read routes, which show more than the MCP tools. */
+const APP_SCOPES: Readonly<Record<OAuthScopeName, string>> = {
+  ...SCOPES,
+  read: "Read your tracks and tickets, what shipped, your decisions, your settings and Klyro's updates, and your sessions with everything on their screens.",
 };
 
 const isText = (value: unknown): value is string => typeof value === "string";
@@ -26,8 +35,8 @@ const isScopes = (value: unknown): value is OAuthScopeName[] => Array.isArray(va
 
 /** Whether an answer is an authorization request, whole. By hand, since the server's zod schema is not for the browser; Authorize.test.tsx holds it to that schema's fields. */
 function isRequest(data: Partial<OAuthRequestView>): boolean {
-  const { client, redirectUri, redirectHost, loopback, scopes, needsSignature } = data;
-  if (typeof client !== "object" || client === null) return false;
+  const { kind, client, redirectUri, redirectHost, loopback, scopes, needsSignature } = data;
+  if ((kind !== "app" && kind !== "mcp") || typeof client !== "object" || client === null) return false;
   const { id, name, registeredAt, redirectUris } = client;
   const known = isText(id) && (name === undefined || isText(name)) && isText(registeredAt) && Array.isArray(redirectUris) && redirectUris.every(isText) && isScopes(client.scopes);
   return known && isText(redirectUri) && isText(redirectHost) && typeof loopback === "boolean" && isScopes(scopes) && typeof needsSignature === "boolean";
@@ -51,10 +60,12 @@ function shownName(name: string | undefined): string | undefined {
 const LOOPBACK: readonly string[] = ["localhost", "127.0.0.1", "[::1]"];
 
 /**
- * Whether the page may open `redirect`: the address on the screen as text, with parameters added, over https or on this
- * device, with no user info, and not Klyro's own page. That one has three names on localhost.
+ * Whether the page may open `redirect`: the address on the screen as text, with parameters added. For the app that is
+ * the app's own address and no other. For any other client it is over https or on this device, with no user info, and
+ * not Klyro's own page. That one has three names on localhost.
  */
-function mayOpen(redirect: string, shown: string): boolean {
+function mayOpen(redirect: string, { kind, redirectUri: shown }: OAuthRequestView): boolean {
+  if (kind === "app") return shown === APP_REDIRECT_URI && redirect.startsWith(`${shown}?`);
   if (!redirect.startsWith(`${shown}${shown.includes("?") ? "&" : "?"}`) || !URL.canParse(redirect)) return false;
   const { protocol, hostname, port, origin, username, password } = new URL(redirect);
   if (username !== "" || password !== "" || origin === location.origin) return false;
@@ -80,8 +91,8 @@ type Stage =
   | { readonly kind: "reading"; readonly again: boolean }
   | { readonly kind: "asking"; readonly request: OAuthRequestView; readonly turn: number }
   | { readonly kind: "stopped" | "failed"; readonly message: string }
-  /** `back` is the address that opens on a click. */
-  | { readonly kind: "answered"; readonly approved: boolean; readonly host: string; readonly goes: "now" | "on-click" | "nowhere"; readonly back?: string };
+  /** `back` is the address that opens on a click; for the app it is there after Approve too. */
+  | { readonly kind: "answered"; readonly client: OAuthClientKind; readonly approved: boolean; readonly host: string; readonly goes: "now" | "on-click" | "nowhere"; readonly back?: string };
 
 function headingOf(stage: Stage): string {
   switch (stage.kind) {
@@ -89,7 +100,7 @@ function headingOf(stage: Stage): string {
     case "reading":
       return "Access to Klyro";
     case "asking":
-      return "An MCP client asks for access to Klyro";
+      return stage.request.kind === "app" ? "A client that uses the Klyro app's address asks for access to Klyro" : "An MCP client asks for access to Klyro";
     case "stopped":
     case "failed":
       return "This request cannot be answered";
@@ -229,10 +240,16 @@ function Request({ remote, takeFocus }: { remote: boolean; takeFocus: boolean })
     check("reading");
   };
 
-  const leave = (approved: boolean, { redirectUri, redirectHost: host, loopback }: OAuthRequestView, redirect: string) => {
-    if (!mayOpen(redirect, redirectUri)) return setStage({ kind: "answered", approved, host, goes: "nowhere" });
-    if (!approved && !loopback) return setStage({ kind: "answered", approved, host, goes: "on-click", back: redirect });
-    setStage({ kind: "answered", approved, host, goes: "now" });
+  const leave = (approved: boolean, request: OAuthRequestView, redirect: string) => {
+    const { kind: client, redirectHost: host, loopback } = request;
+    const answered = { kind: "answered", client, approved, host } as const;
+    if (!mayOpen(redirect, request)) return setStage({ ...answered, goes: "nowhere" });
+    if (!approved && (client === "app" || !loopback)) return setStage({ ...answered, goes: "on-click", back: redirect });
+    if (client === "app") {
+      setStage({ ...answered, goes: "now", back: redirect });
+      return openApp(redirect);
+    }
+    setStage({ ...answered, goes: "now" });
     location.replace(redirect);
   };
 
@@ -365,18 +382,19 @@ function Answer({ request, busy, onAnswer }: { request: OAuthRequestView; busy: 
       <Button variant="secondary" disabled={held || busy} onClick={() => press(() => onAnswer(false))}>
         Deny
       </Button>
-      <p>Both lead to {request.redirectHost}</p>
+      <p>Both lead to {request.kind === "app" ? "the app on this device that opens the Klyro app's address" : request.redirectHost}</p>
     </div>
   );
 }
 
-function ScopeList({ label, scopes }: { label: string; scopes: readonly OAuthScopeName[] }) {
+function ScopeList({ label, kind, scopes }: { label: string; kind: OAuthClientKind; scopes: readonly OAuthScopeName[] }) {
+  const words = kind === "app" ? APP_SCOPES : SCOPES;
   return (
     <>
       <p className="authorize-label">{label}</p>
       <ul className="authorize-scopes">
         {scopes.map((s) => (
-          <li key={s}>{SCOPES[s]}</li>
+          <li key={s}>{words[s]}</li>
         ))}
       </ul>
     </>
@@ -391,12 +409,14 @@ function standing({ client, scopes }: OAuthRequestView): string {
 
 /** The request, with `children` (the buttons) after its whole address. All of the client's text is plain text here. */
 function Asked({ request, children }: { request: OAuthRequestView; children: ReactNode }) {
-  const { client, redirectUri, redirectHost, loopback, scopes } = request;
+  const { kind, client, redirectUri, redirectHost, loopback, scopes } = request;
+  const app = kind === "app";
   const name = shownName(client.name);
   const others = client.redirectUris.filter((uri) => uri !== redirectUri);
   const registered = new Date(client.registeredAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
   return (
     <>
+      {app && <p>Klyro cannot check that it is the app: any program can ask with this address.</p>}
       <Card className="authorize-name">
         {name === undefined ? (
           <p>The client gave no name.</p>
@@ -411,13 +431,17 @@ function Asked({ request, children }: { request: OAuthRequestView; children: Rea
       </Card>
 
       <p className="authorize-label">Your answer goes to:</p>
-      <p className="authorize-host">{redirectHost}</p>
-      <p>{loopback ? "That is a program on the device this browser runs on." : "That is another host on the network, not a program on this device."}</p>
+      <p className="authorize-host">{app ? "The app on this device that opens the Klyro app's address" : redirectHost}</p>
+      {app ? (
+        <p>This device decides which app that is. Klyro cannot see it.</p>
+      ) : (
+        <p>{loopback ? "That is a program on the device this browser runs on." : "That is another host on the network, not a program on this device."}</p>
+      )}
 
       <p>{standing(request)}</p>
-      {client.scopes.length > 0 && <ScopeList label="It may already:" scopes={client.scopes} />}
-      <ScopeList label="It asks now to:" scopes={scopes} />
-      <p>None of this lets it answer a decision or change a setting.</p>
+      {client.scopes.length > 0 && <ScopeList label="It may already:" kind={kind} scopes={client.scopes} />}
+      <ScopeList label="It asks now to:" kind={kind} scopes={scopes} />
+      <p>{app ? "None of this lets it answer a decision or change anything." : "None of this lets it answer a decision or change a setting."}</p>
 
       <p>
         <strong>Approve only what you started yourself a moment ago.</strong> For anything else, close this page: that sends nothing.
@@ -452,22 +476,77 @@ function Asked({ request, children }: { request: OAuthRequestView; children: Rea
 }
 
 /** After the answer: where the page goes, or why it stays. */
-function Answered({ approved, host, goes, back }: Extract<Stage, { kind: "answered" }>) {
+function Answered({ client, approved, host, goes, back }: Extract<Stage, { kind: "answered" }>) {
+  if (client === "app" && approved && back !== undefined) return <Approved address={back} />;
   if (goes === "now") return <LoadingState label={`Going to ${host}…`} />;
   if (goes === "nowhere") {
     return (
       <ErrorState
         title="This page does not go back to the client"
-        message={`Klyro's answer leads to another address than the one that was shown, so the page does not open it.${approved ? ` The client got nothing. ${START_AGAIN}` : ""}`}
+        message={`Klyro's answer leads to another address than the one that was shown, so the page does not open it.${approved ? ` The client got nothing. ${client === "app" ? START_AGAIN_IN_APP : START_AGAIN}` : ""}`}
       />
     );
   }
   return (
     <>
       <p role="status">The client got no access. It does not know yet: it hears of it when you go back. You can also close this page.</p>
-      {back !== undefined && <GoBack host={host} address={back} />}
+      {back !== undefined && (client === "app" ? <OpenApp label="Go back to the app" address={back} /> : <GoBack host={host} address={back} />)}
     </>
   );
+}
+
+/** Opens the app's address. The page stays, whether or not the browser follows a private scheme. */
+function openApp(address: string): void {
+  try {
+    location.replace(address);
+  } catch {
+    // Some browsers throw for a scheme nothing on the device opens; the button stays for another try.
+  }
+}
+
+/** Opens the app's address on each press: the page stays open, and the browser may not have followed it before. */
+function OpenApp({ label, address }: { label: string; address: string }) {
+  const { held, press } = useHold();
+  return (
+    <div className="authorize-buttons">
+      <Button variant="secondary" disabled={held} onClick={() => press(() => openApp(address))}>
+        {label}
+      </Button>
+    </div>
+  );
+}
+
+/** After Approve for the app: the page opened the address already, and offers it again while its code counts. */
+function Approved({ address }: { address: string }) {
+  const ended = useCodeEnd();
+  if (ended) return <p role="status">The approval's code has ended. If the app did not connect, start again in the app.</p>;
+  return (
+    <>
+      <p role="status">Your answer goes to the app that opens the Klyro app's address. If no app opened, press the button within a minute.</p>
+      <OpenApp label="Open the app" address={address} />
+    </>
+  );
+}
+
+/** Whether a code that came as the component appeared has ended. */
+function useCodeEnd(): boolean {
+  const [ended, setEnded] = useState(false);
+  useEffect(() => {
+    const start = Date.now();
+    const timer = setTimeout(() => setEnded(true), CODE_MS);
+    // A phone stops the timers of a page behind the app it opened, so the time is compared too when the page comes back.
+    const shown = () => {
+      if (Date.now() - start >= CODE_MS) setEnded(true);
+    };
+    document.addEventListener("visibilitychange", shown);
+    addEventListener("focus", shown);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", shown);
+      removeEventListener("focus", shown);
+    };
+  }, []);
+  return ended;
 }
 
 /** Opens the client's address, once. */

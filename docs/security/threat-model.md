@@ -95,7 +95,7 @@ Over HTTP, a call needs a live access token for that page's own `/mcp`, read onl
 
 - **Accepted:** `klyro mcp` acts as the owner for whoever starts it. A call that already runs when its client is revoked runs to its end. An approved client's model reads text other people wrote, and can record up to 30 findings and friction entries an hour.
 
-### The OAuth server for MCP clients
+### The OAuth server for MCP clients and the mobile app
 
 A program that reaches either page registers as a client and tries to get tokens the owner did not approve, to have a code sent elsewhere, to reuse a code or token, or to mislead the owner with its name.
 
@@ -103,6 +103,9 @@ Defence: it works only while `identity.signIn` is on. A code needs a live sessio
 
 The approval page shows the host and whole address the answer goes to beside a name it says Klyro did not check, all as plain text, with the scopes held and asked for. It sends nothing without a press, holds its buttons for a second after they appear or the page comes back, reads the request again after a refusal, and stops when the sign-in ends. It opens only the address it showed, with parameters added, and after Deny for another host only on a further click ([`web/src/views/Authorize.tsx`](../../web/src/views/Authorize.tsx)).
 
+The mobile app is the client whose one address is `sh.klyro.app:/oauth/callback`, which only the Tailscale page takes, alone and as exactly this text. A client that only claims to be the app stays an MCP client: the server works the kind out from the address. The page says that Klyro cannot check that the client is the app, opens that address for this kind only, and opens no other private scheme. The app gets the scope `read` for `<origin>/api/v1` and nothing else, and each kind is refused the other's resource, so an MCP client's token reads no API route and the app's token does nothing at `/mcp`. At the API the token counts only on the Tailscale listener, after its own checks, read from the `Authorization` header and checked from disk on each request, on the GET routes that declare it; every other API address but the five open routes answers it 403 before a body is read. It never stands in for a session or a signature ([`src/web/api.ts`](../../src/web/api.ts), [`src/web/remote.ts`](../../src/web/remote.ts)).
+
+- **Accepted:** another app on the owner's phone can claim the same private scheme. PKCE keeps a code useless to it, and if it starts a request itself it still needs the owner's approval and can only read: tracks, tickets, decisions, settings and the sessions' screens. The app's token is bound to the page and not to a tailnet address, so it also works from another untagged device of the owner's.
 - **Accepted:** a name proves nothing, so the owner also sees the redirect URI. A client on another device that is approved on a phone sends the phone to its own loopback, where nothing listens; the page says which device it means. The localhost issuer is `http`, on the loopback only.
 
 ### Cryptography

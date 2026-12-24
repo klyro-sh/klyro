@@ -620,8 +620,16 @@ export interface SessionScreen {
 /** What an OAuth client may be approved for (CLIENT_SCOPES in src/identity/oauth.ts). */
 export type OAuthScopeName = "read" | "records";
 
+/** The one address of the Klyro mobile app: the server takes a client that registers exactly it as the app (clientKind in src/identity/oauth.ts), and the approval page opens no other private scheme. */
+export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
+
+/** What an OAuth client is: the mobile app, or any other client, which is an MCP client. */
+export type OAuthClientKind = "app" | "mcp";
+
 /** An OAuth client's authorization request, as `POST /oauth/request` answers it. The client's own texts are escaped, and prove nothing. */
 export interface OAuthRequestView {
+  /** Worked out from the registered address: it says where the answer goes, not who asks. */
+  readonly kind: OAuthClientKind;
   readonly client: {
     readonly id: string;
     readonly name?: string;
@@ -631,11 +639,20 @@ export interface OAuthRequestView {
     readonly scopes: readonly OAuthScopeName[];
   };
   readonly redirectUri: string;
+  /** Empty for the app, whose address has no host. */
   readonly redirectHost: string;
   readonly loopback: boolean;
   /** What this request asks for. */
   readonly scopes: readonly OAuthScopeName[];
   readonly needsSignature: boolean;
+}
+
+/** The server's version and the API's, as `GET /meta` answers them. */
+export interface MetaView {
+  readonly version: string;
+  readonly apiVersion: string;
+  /** The oldest API version a mobile app may be built for. */
+  readonly oldestAppApi: string;
 }
 
 /** A setting's value as the Settings page sends it: null as "null", text as it is, anything else as JSON. */
