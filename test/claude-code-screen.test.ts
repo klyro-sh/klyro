@@ -29,6 +29,15 @@ describe("the claude-code runtime's screen reader", () => {
     expect(reader.typedText(DIM_SCREEN)).toBeUndefined();
   });
 
+  it("says whether it found the input box, apart from what the box holds", () => {
+    for (const screen of [MENU_SCREEN, TYPED_SCREEN, EMPTY_SCREEN, DIM_SCREEN]) expect(reader.boxFound(screen)).toBe(true);
+    const [top, , ...rest] = EMPTY_SCREEN.split("\n");
+    const tall = (rows: number) => [top, ...Array.from({ length: rows }, (_, i) => `${i === 0 ? "\u276f" : " "} row`), ...rest].join("\n");
+    expect(reader.boxFound(tall(6))).toBe(true);
+    // A box it does not find still reads as nothing typed.
+    for (const screen of [tall(7), tall(30), "All done.\n", ""]) expect([reader.boxFound(screen), reader.typedText(screen)]).toEqual([false, undefined]);
+  });
+
   it("reads the permission dialog, the usage limit, the compaction ask and the busy line", () => {
     expect(reader.permissionPrompt("Do you want to proceed?")).toBe(true);
     expect(reader.permissionPrompt("All done.")).toBe(false);

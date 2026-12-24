@@ -160,7 +160,7 @@ The suite does not check:
 - **The renderer refuses a sandbox without deny rules.** `render` throws when `policy.sandbox` is set and `policy.rules` is null.
 - **Errors never hold an environment value.** An error from `ask` or `runHelper` names the command, the exit code and the last line of stderr.
 - **The probe returns only parsed values.** The version, and whether the CLI is signed in: never the CLI's own text, which may hold an email or an organisation.
-- **The input box counts as in use when in doubt.** `typedText` returns a non-empty string when it cannot tell, so Klyro never types over the owner's text.
+- **The input box counts as in use when in doubt.** `typedText` returns a non-empty string when it cannot tell, so Klyro never types over the owner's text. `boxFound` says whether the box was found at all, and returns false when it cannot tell: a message from the page is typed only into a box that was found and holds nothing.
 - **Unknown spend is unknown.** A runtime without `transcripts` has its spend reported as unknown and never as zero.
 
 ## Keep the boundaries

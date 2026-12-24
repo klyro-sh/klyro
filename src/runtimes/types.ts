@@ -329,6 +329,11 @@ export interface ScreenReader {
    * (see `typedPromptText` in src/runtimes/claude-code/screen.ts).
    */
   typedText(screen: string): string | undefined;
+  /**
+   * Whether the input box was found on this screen (styled or plain), whatever it holds.
+   * `typedText` cannot say: it may return undefined with no box. A reader that cannot tell returns false.
+   */
+  boxFound(screen: string): boolean;
   /** Whether the input box shows a menu, not typed text. */
   boxShowsMenu(screen: string): boolean;
   /** The screen for `klyro session peek`, with hidden text in the input box left out. */
