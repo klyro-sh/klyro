@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DeviceAction, DeviceRow, DevicesView, RemoteView } from "../../../../src/web/shared-admin";
+import type { ConfigView, DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
 import { Badge, Button, Card, Dialog, ErrorState, LoadingState } from "../../components";
@@ -67,8 +67,14 @@ function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
     let sent = false;
     try {
       // The server asks for a signature once the Mac has a passkey, as for removing a device's passkey.
-      // Not known while the page still reads it or could not: asked now, so nothing is signed that need not be.
-      const registered = passkey ?? (await api<RemoteView>("/api/admin/remote")).passkey.registered;
+      // Not known while the page still reads it or could not. The config view says it too, and needs no file about the
+      // devices' passkeys; without an answer it is signed, and the server says what is wrong.
+      const registered =
+        passkey ??
+        (await api<ConfigView>("/api/admin/config").then(
+          (config) => config.passkey,
+          () => true,
+        ));
       const assertion = !registered ? undefined : await signChange({ kind: "admin", action }, remote);
       sent = true;
       const answer = await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) });

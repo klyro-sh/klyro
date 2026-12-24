@@ -153,20 +153,19 @@ describe("the signed-in devices", () => {
     expect(screen.queryByText(`Revoked ${MARKUP}.`)).toBeNull();
   });
 
-  it.each([true, false])("asks whether there is a passkey when the page could not read it (one is registered: %s)", async (registered) => {
+  it.each([
+    ["one is registered", true, ["challenge", "prompt", "action"]],
+    ["none is registered", false, ["action"]],
+    ["nobody can say", undefined, ["challenge", "prompt", "action"]],
+  ])("revokes when the page could not read whether there is a passkey: %s", async (_, registered, expected) => {
+    // As when the file of the devices' passkeys does not parse: this read fails every time.
     routes["GET /api/admin/remote"] = fail(500, "no answer");
     await open();
+    routes["GET /api/admin/config"] = registered === undefined ? fail(500, "no answer") : configView({}, registered);
     await press(`Revoke ${MARKUP}`);
     await press("Revoke", question());
     await flush();
-    // Still not known: nothing is signed or sent.
-    expect(screen.getByText("Nothing changed")).toBeTruthy();
-    expect(sent()).toEqual([]);
-    routes["GET /api/admin/remote"] = { ...REMOTE, passkey: { registered } };
-    await press(`Revoke ${MARKUP}`);
-    await press("Revoke", question());
-    await flush();
-    expect(order).toEqual(registered ? ["challenge", "prompt", "action"] : ["action"]);
+    expect(order).toEqual(expected);
     expect(rows()).toHaveLength(1);
   });
 
