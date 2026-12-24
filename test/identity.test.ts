@@ -226,10 +226,10 @@ describe("IdentityStore", () => {
     const before = await readFile(w.devicesFile, "utf8");
     const broken = "AAAA";
     for (const refused of [
-      w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: broken }),
-      w.store.moveCredential(w.record.id, "new-id", broken),
+      () => w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: broken }),
+      () => w.store.moveCredential(w.record.id, "new-id", broken),
     ]) {
-      const error = await refused.then(() => undefined, (e: unknown) => e);
+      const error = await refused().then(() => undefined, (e: unknown) => e);
       expect(error).toBeInstanceOf(IdentityStoreError);
       expect((error as Error).message).toMatch(/the passkey's public key (does not decode|names no algorithm)/);
       expect(await readFile(w.devicesFile, "utf8")).toBe(before);
