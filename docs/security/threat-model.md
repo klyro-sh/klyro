@@ -83,13 +83,15 @@ Defence: remote access is off by default. The Tailscale listener answers only re
 - **Accepted:** where the owner turned `identity.signIn` off, access rests on the Tailscale identity alone: a device with the owner's Tailscale login reads every view, and with `remote.full` on uses every unsigned action, without a passkey. With sign-in on, the default, the page shows its sign-in screen until a passkey signs in ([`web/src/views/SignIn.tsx`](../../web/src/views/SignIn.tsx)). `klyro doctor` warns while it is off, and says when the full portal is open to those devices.
 - **Open:** what is already open stays open, and records do not name the actor, as on the localhost page. [klyro-sh/klyro#175](https://github.com/klyro-sh/klyro/issues/175) closes this.
 
-### The MCP server (`klyro mcp`)
+### The MCP server (`klyro mcp` and `/mcp`)
 
-An MCP client, or a model behind it, uses `klyro mcp` to read Klyro's state or write records, or is steered by text from GitHub the tools return.
+An MCP client, or a model behind it, uses `klyro mcp` or the HTTP endpoint to read Klyro's state or write records, or is steered by text from GitHub the tools return.
 
-Defence: stdio only, with no port; five read tools and two write tools for low-impact local records, which run the CLI's own functions and checks; no tool answers, approves, merges or changes switches, trust, roles or the passkey; untrusted text is escaped, including invisible Unicode; no token, signature or local path is ever returned; every Klyro session is refused it by the command, the guard and a worker's deny rules ([SPEC.md "MCP server"](../../SPEC.md#mcp-server), [`src/mcp/server.ts`](../../src/mcp/server.ts)).
+Defence: `klyro mcp` is stdio only, with no port; five read tools and two write tools for low-impact local records, which run the CLI's own functions and checks; no tool answers, approves, merges or changes switches, trust, roles or the passkey; untrusted text is escaped, including invisible Unicode; no token, signature or local path is ever returned; every Klyro session is refused it by the command, the guard and a worker's deny rules ([SPEC.md "MCP server"](../../SPEC.md#mcp-server), [`src/mcp/server.ts`](../../src/mcp/server.ts)).
 
-- **Open:** `klyro mcp` acts as the owner for whoever starts it, and there is no MCP over HTTP yet. Its authorization server and approval page are built (below); [klyro-sh/klyro#178](https://github.com/klyro-sh/klyro/issues/178) closes this.
+Over HTTP, a call needs a live access token for that page's own `/mcp`, read only from the `Authorization` header and checked from disk before the body is read and again before the call; the token's scopes decide the tools; Host and `Origin` are checked first, no answer has a CORS header, and it all answers 404 while sign-in is off. Bodies, requests at once and writes per client are limited, a write carries the client's id and not the name it chose, and no answer or log line holds a token, a body, a path or an error's own message. The owner lists and revokes clients in a terminal, which every Klyro session is refused ([`src/web/mcp.ts`](../../src/web/mcp.ts)).
+
+- **Accepted:** `klyro mcp` acts as the owner for whoever starts it. A call that already runs when its client is revoked runs to its end. An approved client's model reads text other people wrote, and can record up to 30 findings and friction entries an hour.
 
 ### The OAuth server for MCP clients
 

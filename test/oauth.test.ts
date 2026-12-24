@@ -26,7 +26,7 @@ type Changes = Record<string, string | undefined>;
 /** The localhost page with sign-in on, its passkey registered and one browser signed in. */
 async function world() {
   const log: string[] = [];
-  const s = await serve({ admin: true, config: JSON.stringify({ timeZone: "UTC", identity: { signIn: true } }), log: (line) => void log.push(line) });
+  const s = await serve({ mcp: {}, admin: true, config: JSON.stringify({ timeZone: "UTC", identity: { signIn: true } }), log: (line) => void log.push(line) });
   const key = new SoftAuthenticator(s.origin);
   const signer = new Signer({ passkeys: s.passkeys, clock: s.clock, origin: s.origin });
   await signer.register(key.register(await signer.registrationOptions()) as never);
@@ -273,7 +273,7 @@ describe("registration", () => {
     for (const word of ["secret", "logo", "marker"]) expect(text).not.toContain(word);
   });
 
-  it("reads a client with a lastSeenAt like one without, and writes none", async () => {
+  it("reads a client with a lastSeenAt like one without, and writes none for a check alone", async () => {
     const w = await world();
     const { id, access } = await w.granted();
     expect(await readFile(w.file, "utf8")).not.toContain("lastSeenAt");
@@ -309,8 +309,86 @@ describe("registration", () => {
     for (let i = 0; i < 20; i++) await w.approve(w.query(await w.client()));
     const query = w.query(await w.client());
     const answer = await w.page("answer", { query, approve: true, assertion: await w.assertion(query) });
-    expect([answer.status, answer.body.error]).toEqual([409, expect.stringContaining("klyro identity reset")]);
+    expect([answer.status, answer.body.error]).toEqual([409, expect.stringContaining("klyro identity clients revoke")]);
     expect((await w.stored()).filter((c) => c.approval !== undefined)).toHaveLength(20);
+  });
+});
+
+describe("when a client was last seen", () => {
+  const useOf = (w: World, access: string) => w.raw("POST", "/mcp", { "Content-Type": "application/json", Accept: "application/json, text/event-stream", Authorization: `Bearer ${access}` }, JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" }));
+  const seen = async (w: World) => (await w.stored())[0]?.lastSeenAt as string | undefined;
+  /** Keeps the store's lock until the returned function is called. */
+  const hold = async (w: World, id: string) => {
+    const client = await w.identity.clients.find(id, w.origin);
+    if (client === undefined) throw new Error("no such client");
+    let release = () => {};
+    const released = new Promise<boolean>((resolve) => (release = () => resolve(true)));
+    let held = () => {};
+    const holding = new Promise<void>((resolve) => (held = resolve));
+    const done = w.identity.clients.confirm(client, { credentialId: w.passkey.id, registered: () => (held(), released) });
+    await holding;
+    return async () => {
+      release();
+      await done;
+      await w.identity.clients.idle();
+    };
+  };
+
+  it("is written when the MCP endpoint accepts its token, at most once a minute", async () => {
+    const w = await world();
+    const { access } = await w.granted();
+    const start = w.clock.now();
+    const times = [];
+    for (const wait of [0, 59_000, 1_000, 59_999]) {
+      w.clock.advance(wait);
+      expect((await useOf(w, access)).status).toBe(200);
+      await w.identity.clients.idle();
+      times.push(await seen(w));
+    }
+    expect(times).toEqual([start, start, start + MINUTE, start + MINUTE].map((at) => new Date(at).toISOString()));
+    w.clock.advance(HOUR);
+    expect((await useOf(w, access)).status).toBe(401);
+    await w.identity.clients.idle();
+    expect(await seen(w)).toBe(new Date(start + MINUTE).toISOString());
+  });
+
+  it("holds up no call while the store is locked, and waits as one write", async () => {
+    const w = await world();
+    const { id, access } = await w.granted();
+    const release = await hold(w, id);
+    const change = vi.spyOn(w.identity.clients as unknown as { change: () => Promise<unknown> }, "change");
+    for (let i = 0; i < 10; i++) expect((await useOf(w, access)).status).toBe(200);
+    expect(change).toHaveBeenCalledTimes(1);
+    expect(await seen(w)).toBeUndefined();
+    await release();
+    expect(await seen(w)).toBe(new Date(w.clock.now()).toISOString());
+  });
+
+  it("brings no client back that was removed while the write waited", async () => {
+    const w = await world();
+    const { id, access } = await w.granted();
+    const release = await hold(w, id);
+    // Waits in front of the time's own write.
+    const removed = w.identity.clients.clear();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await useOf(w, access)).status).toBe(200);
+    await release();
+    await removed;
+    expect(await w.stored()).toEqual([]);
+  });
+
+  it("changes no answer when it cannot be written, and is tried again", async () => {
+    const w = await world();
+    const { access } = await w.granted();
+    const write = vi.spyOn(w.identity.clients as unknown as { write: () => Promise<void> }, "write").mockRejectedValueOnce(new Error("disk full"));
+    expect((await useOf(w, access)).status).toBe(200);
+    await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
+    await w.identity.clients.idle();
+    expect(await seen(w)).toBeUndefined();
+    expect((await useOf(w, access)).status).toBe(200);
+    await w.identity.clients.idle();
+    expect(await seen(w)).toBeDefined();
+    expect(w.log).toEqual([]);
   });
 });
 

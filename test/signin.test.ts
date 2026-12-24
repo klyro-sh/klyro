@@ -6,6 +6,7 @@ import { buildProgram } from "../src/cli.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { enrollmentStore, identityCodes, remoteKeyStore, signInConfig } from "../src/context.js";
 import { loadConfig, parseConfig } from "../src/config.js";
+import { IdentityStore } from "../src/identity/store.js";
 import type { SignInConfig } from "../src/web/server.js";
 import { API_ROUTES } from "../src/web/api.js";
 import { NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
@@ -524,6 +525,28 @@ describe("klyro inbox serve with identity.signIn on", () => {
     });
   });
 
+  it("serves /mcp with its real services, to a client's live token only", async () => {
+    await serving(async ({ port, paths, clock }) => {
+      const origin = `http://localhost:${port}`;
+      const call = (token?: string) =>
+        fetch(`${origin}/mcp`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", Accept: "application/json, text/event-stream", ...(token !== undefined ? { Authorization: `Bearer ${token}` } : {}) },
+          body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "tracks_list", arguments: {} } }),
+        });
+      const refused = await call();
+      expect([refused.status, refused.headers.get("www-authenticate")]).toEqual([401, expect.stringContaining(`${origin}/.well-known/oauth-protected-resource/mcp`)]);
+      const { clients } = new IdentityStore(paths.stateDir, clock);
+      const client = await clients.register({ origin, redirectUris: ["http://127.0.0.1:4567/callback"] });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      await clients.confirm(client, { credentialId: "key", registered: async () => true, scopes: ["read"] });
+      const tokens = await clients.startFamily(client.id, origin, { family: "fake-test-family", resource: `${origin}/mcp`, scopes: ["read"] });
+      const answer = (await (await call(tokens?.accessToken)).json()) as { result: { structuredContent: unknown } };
+      expect(answer.result.structuredContent).toEqual({ tracks: [] });
+      await vi.waitFor(async () => expect((await clients.list())[0]?.lastSeenAt).toBeDefined());
+    });
+  });
+
   it("asks for a sign-in on both listeners with a config that does not name it, the full portal on, and still serves both pages' files", async () => {
     const device = { Host: `${HOST}:8443`, "X-Forwarded-For": "100.64.0.9", "Tailscale-User-Login": "owner@example.com", Origin: `https://${HOST}:8443` };
     const get = (port: number, path: string, headers: Record<string, string>) =>
@@ -610,6 +633,7 @@ describe("klyro inbox serve with identity.signIn on", () => {
       async ({ paths, clock, remote }) => {
         port = await remote;
         expect((await call("/api/v1/now")).status).toBe(401);
+        expect((await call("/mcp", { body: {} })).status).toBe(401);
         const signer = new Signer({ remoteKeys: remoteKeyStore({ paths, clock }), clock, origin: page });
         const phone = new SoftAuthenticator(page, HOST);
         await signer.register(phone.register(await signer.registrationOptions()) as never, { label: "phone" });
