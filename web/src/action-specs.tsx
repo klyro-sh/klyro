@@ -112,6 +112,12 @@ export const specs = {
       runLabel: on ? "Prioritize" : "Remove priority",
     };
   },
+  hold: (issue: string): ActionSpec => ({
+    title: `Put ${issue} on hold?`,
+    text: "The runner does not claim it until its status is ready again.",
+    build: () => ({ kind: "ticket-status", issue, status: "held" }),
+    runLabel: "Put on hold",
+  }),
   setStatus: (issue: string, current?: string): ActionSpec => ({
     title: `Set the status of ${issue}`,
     text: "Ready needs a reviewed brief, as in the terminal.",

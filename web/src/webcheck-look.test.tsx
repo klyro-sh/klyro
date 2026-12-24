@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState, navigationProblems, stuckSideways } from "../e2e/page-checks";
+import { controlHeights, controlHeightToken, fontMissing, healthLinkUnderline, listDetailState, navigationProblems, stuckSideways } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -67,25 +67,6 @@ describe("controlHeightToken", () => {
     } finally {
       document.documentElement.removeAttribute("style");
     }
-  });
-});
-
-describe("flagGaps", () => {
-  const card = (...boxes: string[]) => `<span class="now-ticket-flags">${boxes.map((b, i) => `<span data-box="${b}">f${i}</span>`).join("")}</span>`;
-
-  it("passes flags 8px apart side by side and one above the other", () => {
-    layOut(card("0,0,40,10", "48,0,40,10", "0,18,40,10"));
-    expect(flagGaps()).toEqual([]);
-  });
-
-  it("names flags that stand too close either way", () => {
-    layOut(card("0,0,40,10", "44,0,40,10", "0,12,40,10"));
-    expect(flagGaps().map((p) => p.detail)).toEqual(['"f0" and "f1" are 4.0px apart', '"f1" and "f2" are 2.0px apart']);
-  });
-
-  it("fails a page with no two flags side by side", () => {
-    layOut(card("0,0,40,10") + card("0,0,40,10", "0,18,40,10"));
-    expect(flagGaps().map((p) => p.detail)).toEqual(["no two flags side by side"]);
   });
 });
 

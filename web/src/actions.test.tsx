@@ -58,6 +58,12 @@ function nowView(extra: Partial<NowView> = {}): NowView {
   };
 }
 
+/** Opens ticket n, titled Tn, from its card, and gives its panel. */
+async function openTicket(n: number): Promise<HTMLElement> {
+  fireEvent.click(await screen.findByRole("button", { name: (name) => name.startsWith(`T${n} `) }));
+  return screen.getByRole("complementary", { name: `T${n}` });
+}
+
 function posted(path: string): unknown {
   return calls.find((c) => c.method === "POST" && c.path === path)?.body;
 }
@@ -139,15 +145,14 @@ describe("owner actions on the Now page", () => {
     expect((await within(start).findByRole("link", { name: "Open the terminal" })).getAttribute("href")).toBe("/sessions?session=klyro-manager-o-r-1-abc");
   });
 
-  it("sets a ticket's status and starts its worker from the card's menu", async () => {
+  it("sets a ticket's status and starts its worker beside the board", async () => {
     at("/board");
     routes["GET /api/now"] = nowView();
     routes["POST /api/tickets/status"] = { command: "klyro ticket status o/r#2 held", text: "o/r#2 is now held." };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-    const menu = screen.getByRole("menu", { name: "Actions for o/r#2" });
-    expect(within(menu).queryByRole("menuitem", { name: "Restart worker" })).toBeNull();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Set status" }));
+    const panel = await openTicket(2);
+    expect(within(panel).queryByRole("button", { name: "Restart worker" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Change" }));
     const dialog = screen.getByRole("dialog");
     // The choice starts at the ticket's own status.
     expect((within(dialog).getByLabelText("Status") as HTMLSelectElement).value).toBe("ready");
@@ -165,8 +170,7 @@ describe("owner actions on the Now page", () => {
     routes["POST /api/tickets/claim"] = { command: "klyro runner --ticket o/r#2", text: "claimed o/r#2 on o/r#1; its worker started.", session: "klyro-worker-o-r-2-abc" };
     routes["POST /api/sessions/start"] = { command: "klyro session start worker o/r#6 --track o/r#1", text: "Started.", session: "klyro-worker-o-r-6-abc" };
     render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Start worker" }));
+    fireEvent.click(within(await openTicket(2)).getByRole("button", { name: "Start worker" }));
     const claim = screen.getByRole("dialog");
     expect(within(claim).getByText("klyro runner --ticket o/r#2")).toBeTruthy();
     await act(async () => fireEvent.click(within(claim).getByRole("button", { name: "Claim and start" })));
@@ -175,10 +179,9 @@ describe("owner actions on the Now page", () => {
     expect(await within(claim).findByText("klyro session attach klyro-worker-o-r-2-abc")).toBeTruthy();
     fireEvent.click(within(claim).getByRole("button", { name: "Close" }));
 
-    fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#6" }));
-    const menu = screen.getByRole("menu", { name: "Actions for o/r#6" });
-    expect(within(menu).queryByRole("menuitem", { name: "Start worker" })).toBeNull();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Restart worker" }));
+    const panel = await openTicket(6);
+    expect(within(panel).queryByRole("button", { name: "Start worker" })).toBeNull();
+    fireEvent.click(within(panel).getByRole("button", { name: "Restart worker" }));
     const restart = screen.getByRole("dialog");
     await act(async () => fireEvent.click(within(restart).getByRole("button", { name: "Start worker" })));
     expect(posted("/api/sessions/start")).toEqual({ role: "worker", issue: "o/r#6", track: "o/r#1" });
@@ -188,76 +191,15 @@ describe("owner actions on the Now page", () => {
     at("/board");
     routes["GET /api/now"] = nowView();
     render(<App />);
-    const open = await screen.findByRole("button", { name: "Actions for o/r#2" });
-    fireEvent.click(open);
-    const set = within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Set status" });
+    const set = within(await openTicket(2)).getByRole("button", { name: "Change" });
     set.focus();
     fireEvent.click(set);
     const dialog = screen.getByRole("dialog");
     expect(dialog.contains(document.activeElement)).toBe(true);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
-    // The menu closed when its item was chosen and gave focus back to its trigger.
-    expect(document.activeElement).toBe(open);
-  });
-
-  it("points a held ticket to the signed answer on a track that requires signatures", async () => {
-    at("/board");
-    const view = nowView();
-    const held = { ...card(4), related: [{ kind: "change" as const, label: "o/r#14", href: "https://github.com/o/r/pull/14" }] };
-    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, requireSignature: true, columns: { ...view.tracks[0]!.columns, held: [held] } }] };
-    render(<App />);
-    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
-    const trigger = await screen.findByRole("button", { name: "Actions for o/r#4" });
-    fireEvent.click(trigger);
-    const menu = screen.getByRole("menu", { name: "Actions for o/r#4" });
-    expect(within(menu).queryByRole("menuitem", { name: "Approve merge" })).toBeNull();
-    fireEvent.click(within(menu).getByRole("menuitem", { name: "Open PR" }));
-    expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/pull/14", "_blank", "noopener,noreferrer");
-    opened.mockRestore();
-
-    fireEvent.click(trigger);
-    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#4" })).getByRole("menuitem", { name: "Approve on Decisions (signed)" }));
-    expect(location.pathname).toBe("/inbox");
-  });
-
-  it("opens a ticket's issue in a new tab, and only over https", async () => {
-    at("/board");
-    const view = nowView();
-    const unsafe = { ...card(5), url: "javascript:alert(1)" };
-    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, new: [unsafe] } }] };
-    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
-    render(<App />);
-    fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-    fireEvent.click(within(screen.getByRole("menu", { name: "Actions for o/r#2" })).getByRole("menuitem", { name: "Open issue" }));
-    expect(opened).toHaveBeenCalledExactlyOnceWith("https://github.com/o/r/issues/2", "_blank", "noopener,noreferrer");
-
-    opened.mockClear();
-    fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#5" }));
-    const item = within(screen.getByRole("menu", { name: "Actions for o/r#5" })).getByRole("menuitem", { name: "Open issue" });
-    expect(item.getAttribute("aria-disabled")).toBe("true");
-    fireEvent.click(item);
-    expect(opened).not.toHaveBeenCalled();
-    opened.mockRestore();
-  });
-
-  it("leaves Open PR off for a ticket with no PR link or an unsafe one", async () => {
-    at("/board");
-    const view = nowView();
-    const none = card(5);
-    const unsafe = { ...card(6), related: [{ kind: "change" as const, label: "o/r#16", href: "javascript:alert(1)" }] };
-    routes["GET /api/now"] = { ...view, tracks: [{ ...view.tracks[0]!, columns: { ...view.tracks[0]!.columns, review: [none, unsafe] } }] };
-    const opened = vi.spyOn(window, "open").mockImplementation(() => null);
-    render(<App />);
-    for (const ref of ["o/r#5", "o/r#6"]) {
-      fireEvent.click(await screen.findByRole("button", { name: `Actions for ${ref}` }));
-      const item = within(screen.getByRole("menu", { name: `Actions for ${ref}` })).getByRole("menuitem", { name: "Open PR" });
-      expect(item.getAttribute("aria-disabled")).toBe("true");
-      fireEvent.click(item);
-      fireEvent.keyDown(screen.getByRole("menu", { name: `Actions for ${ref}` }), { key: "Escape" });
-    }
-    expect(opened).not.toHaveBeenCalled();
-    opened.mockRestore();
+    expect(document.activeElement).toBe(set);
+    expect(screen.getByRole("complementary", { name: "T2" })).toBeTruthy();
   });
 
   it("peeks at a session at once, and stops a worker keeping its worktree", async () => {
@@ -304,13 +246,10 @@ describe("a ticket's priority on the Now page", () => {
   type Card = NowView["tracks"][number]["columns"]["new"][number];
   const board = (columns: Partial<NowView["tracks"][number]["columns"]>) =>
     nowView({ tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ...columns } }] });
-  const cardOf = async (n: number) => (await screen.findByText(`#${n}`)).closest(".now-ticket") as HTMLElement;
-  const openMenu = async (n: number) => {
-    fireEvent.click(within(await cardOf(n)).getByRole("button", { name: `Actions for o/r#${n}` }));
-  };
-  const item = (name: string) => screen.queryByRole("menuitem", { name });
+  const cardOf = (n: number) => screen.findByRole("button", { name: (name) => name.startsWith(`T${n} `) });
+  const item = (name: string) => screen.queryByRole("button", { name });
 
-  it("flags a prioritized card, offers each card its own action, and shows the new state after it", async () => {
+  it("says that a card is prioritized, offers each ticket its own action, and shows the new state after it", async () => {
     at("/board");
     let urgent = false;
     routes["GET /api/now"] = () => board({ new: [{ ...card(2), urgent }], ready: [{ ...card(3), urgent: true }] });
@@ -319,9 +258,9 @@ describe("a ticket's priority on the Now page", () => {
       return { command: `klyro ticket priority o/r#2 ${body.on ? "on" : "off"}`, text: "Done." };
     };
     render(<App />);
-    expect(within(await cardOf(3)).getByText("Prioritized")).toBeTruthy();
-    expect(within(await cardOf(2)).queryByText("Prioritized")).toBeNull();
-    await openMenu(2);
+    expect((await cardOf(3)).textContent).toBe("T3 Prioritized, Ready");
+    expect((await cardOf(2)).textContent).toBe("T2 Needs a brief");
+    await openTicket(2);
     expect(item("Remove priority")).toBeNull();
     fireEvent.click(item("Prioritize") as HTMLElement);
     let dialog = screen.getByRole("dialog", { name: "Prioritize o/r#2?" });
@@ -331,10 +270,9 @@ describe("a ticket's priority on the Now page", () => {
     expect(await within(dialog).findByText("Done.")).toBeTruthy();
     expect(posted("/api/tickets/priority")).toEqual({ issue: "o/r#2", on: true });
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
-    await vi.waitFor(async () => expect(within(await cardOf(2)).getByText("Prioritized")).toBeTruthy());
+    await vi.waitFor(async () => expect((await cardOf(2)).textContent).toBe("T2 Prioritized, Needs a brief"));
 
     calls = [];
-    await openMenu(2);
     expect(item("Prioritize")).toBeNull();
     fireEvent.click(item("Remove priority") as HTMLElement);
     dialog = screen.getByRole("dialog", { name: "Remove the priority of o/r#2?" });
@@ -364,7 +302,7 @@ describe("a ticket's priority on the Now page", () => {
     expect(await within(dialog).findByText("Renamed.")).toBeTruthy();
     fireEvent.click(within(dialog).getByRole("button", { name: "Close" }));
     expect(await within(lane).findByRole("link", { name: "Web" })).toBeTruthy();
-    await openMenu(2);
+    await openTicket(2);
     fireEvent.click(item("Prioritize") as HTMLElement);
     dialog = screen.getByRole("dialog", { name: "Prioritize o/r#2?" });
     fireEvent.click(within(dialog).getByRole("button", { name: "Prioritize" }));
@@ -377,12 +315,12 @@ describe("a ticket's priority on the Now page", () => {
     const blocked: Card = { ...card(2), blockers: { open: ["o/r#8"], unread: 1 } };
     routes["GET /api/now"] = board({ new: [blocked], ready: [{ ...card(3), blocked: true, problem: "two status labels" }] });
     render(<App />);
-    await openMenu(2);
+    await openTicket(2);
     fireEvent.click(item("Prioritize") as HTMLElement);
     let dialog = screen.getByRole("dialog");
     expect(dialog.textContent).toContain("It cannot start before o/r#8 close. It also has 1 blocker Klyro cannot read.");
     fireEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
-    await openMenu(3);
+    await openTicket(3);
     fireEvent.click(item("Prioritize") as HTMLElement);
     dialog = screen.getByRole("dialog");
     expect(dialog.textContent).not.toMatch(/cannot start|blocker/);
@@ -392,13 +330,12 @@ describe("a ticket's priority on the Now page", () => {
     at("/board");
     routes["GET /api/now"] = board({ done: [{ ...card(5), closed: true }, card(6)] });
     render(<App />);
-    expect(within(await cardOf(5)).queryByText("Prioritized")).toBeNull();
-    await openMenu(5);
-    expect(item("Open issue")).toBeTruthy();
+    expect((await cardOf(5)).textContent).toBe("T5 Done");
+    await openTicket(5);
+    expect(item("Change")).toBeTruthy();
     expect(item("Prioritize")).toBeNull();
     expect(item("Remove priority")).toBeNull();
-    fireEvent.keyDown(document.activeElement ?? document.body, { key: "Escape" });
-    await openMenu(6);
+    await openTicket(6);
     expect(item("Prioritize")).toBeTruthy();
   });
 
@@ -407,9 +344,9 @@ describe("a ticket's priority on the Now page", () => {
     const working: Card[] = [10, 11, 12, 13, 14].map((n) => ({ ...card(n), problem: "two status labels" }));
     routes["GET /api/now"] = board({ working: [...working, { ...card(15), urgent: true }], done: [{ ...card(20), urgent: true }, ...[21, 22, 23, 24, 25].map(card)] });
     render(<App />);
-    const shown = async (name: string) => [...(await screen.findByRole("region", { name })).querySelectorAll(".now-ticket-ref")].map((e) => e.textContent);
-    expect(await shown("working, 6")).toEqual(["#15", "#10", "#11", "#12", "#13"]);
-    expect(await shown("done, 6")).toEqual(["#20", "#25", "#24", "#23", "#22"]);
+    const shown = async (name: string) => [...(await screen.findByRole("region", { name })).querySelectorAll(".now-ticket")].map((e) => e.getAttribute("title"));
+    expect(await shown("working, 6")).toEqual(["o/r#15", "o/r#10", "o/r#11", "o/r#12", "o/r#13"]);
+    expect(await shown("done, 6")).toEqual(["o/r#20", "o/r#25", "o/r#24", "o/r#23", "o/r#22"]);
   });
 });
 

@@ -1,9 +1,10 @@
-import { Component, type ReactNode, type RefObject, useEffect, useId, useRef } from "react";
+import { type RefObject, useEffect, useId, useRef } from "react";
 import type { NeedItem, NeedParts } from "../../../../src/web/shared";
 import type { OwnerAction } from "../../../../src/web/shared-actions";
 import { ActionButton } from "../../action-button";
 import { useActions } from "../../action-dialog";
 import { LinkRow } from "../../components";
+import { FocusKeeper } from "../../focus-keeper";
 import { RelatedBar } from "../../related";
 import type { Item } from "./items";
 
@@ -33,7 +34,10 @@ export function NeedDetail({ item, gone, arriving }: NeedDetailProps) {
   }, [arriving, item.id]);
 
   return (
-    <FocusKeeper to={heading}>
+    <FocusKeeper
+      keeps={(at) => heading.current?.closest("article")?.contains(at) === true || at.closest('.k-row[aria-pressed="true"]') !== null}
+      target={() => heading.current}
+    >
       <article className="inbox-need" aria-labelledby={titleId} data-item={item.id}>
         <div className="inbox-about">
           {item.label !== undefined && <p>{item.label}</p>}
@@ -141,52 +145,4 @@ function NeedBody({ parts: p, link }: { parts: NeedParts; link: string | undefin
       </ul>
     </div>
   );
-}
-
-interface FocusKeeperProps {
-  readonly to: RefObject<HTMLElement | null>;
-  readonly children: ReactNode;
-}
-
-const openDialog = () => document.querySelector("dialog[open]");
-
-/**
- * Moves the focus to `to` when an update takes away what had it: a control in the children, or the pressed row of the
- * list. While the action dialog is open that is the control that opened it, and the focus moves once the dialog closes.
- * A class, since only getSnapshotBeforeUpdate sees the page as it was before React changes it.
- */
-class FocusKeeper extends Component<FocusKeeperProps> {
-  /** The last thing clicked outside a dialog: what opened the one that is open. Safari does not focus a clicked button. */
-  private clicked: Element | null = null;
-  private waiting = false;
-
-  private readonly onClick = (event: MouseEvent) => {
-    const target = event.target instanceof Element ? event.target : null;
-    if (target?.closest("dialog") == null) this.clicked = target;
-  };
-
-  override componentDidMount() {
-    document.addEventListener("click", this.onClick, true);
-  }
-
-  override componentWillUnmount() {
-    document.removeEventListener("click", this.onClick, true);
-  }
-
-  override getSnapshotBeforeUpdate(): Element | null {
-    const at = openDialog() === null ? document.activeElement : this.clicked;
-    const own = at !== null && (this.props.to.current?.closest("article")?.contains(at) === true || at.closest('.k-row[aria-pressed="true"]') !== null);
-    return own ? at : null;
-  }
-
-  override componentDidUpdate(_props: FocusKeeperProps, _state: unknown, had: Element | null) {
-    if (had !== null && !had.isConnected) this.waiting = true;
-    if (!this.waiting || openDialog() !== null) return;
-    this.waiting = false;
-    this.props.to.current?.focus();
-  }
-
-  override render() {
-    return this.props.children;
-  }
 }
