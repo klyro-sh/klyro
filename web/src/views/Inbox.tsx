@@ -11,7 +11,7 @@ import { type Polled, usePoll } from "../usePoll";
 import { useInboxCount } from "../counts";
 import { DecisionDetail, type Status } from "./inbox/DecisionDetail";
 import { byTime, covers, headingOf, isItemId, type Item, itemsOf, needCount } from "./inbox/items";
-import { GONE, NeedDetail } from "./inbox/NeedDetail";
+import { ASKED, GONE, NeedDetail } from "./inbox/NeedDetail";
 import { type Auto, autoAfter, shownView } from "./inbox/open-decision";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./inbox.css";
@@ -132,6 +132,13 @@ function useInbox(past: boolean) {
   if (listedItem !== undefined && listedItem !== lastItem) setLastItem(listedItem);
   const item = listedItem ?? (lastItem?.id === itemId ? lastItem : undefined);
 
+  // Which decision took the open item over. Kept, since a signed answer about a folder trust takes the entry that names it out of GET /now.
+  const cover = item === undefined || listedItem !== undefined ? undefined : data?.decisions.find((v) => covers(v, entries?.find((entry) => entry.id === itemId) ?? item));
+  const [lastCover, setLastCover] = useState<{ readonly item: string; readonly decision: string }>();
+  if (item !== undefined && cover !== undefined && (lastCover?.item !== item.id || lastCover.decision !== idOf(cover))) setLastCover({ item: item.id, decision: idOf(cover) });
+  const kept = lastCover !== undefined && lastCover.item === itemId ? find(data, lastCover.decision) : undefined;
+  const asked = cover !== undefined || (kept !== undefined && groupOf(kept) !== "past");
+
   // No decision's id is an item's, so it is never looked for among them.
   const id = itemId === undefined ? openId : undefined;
 
@@ -157,8 +164,8 @@ function useInbox(past: boolean) {
     items,
     count: needCount(waiting.length, { answered: data !== undefined && entries !== undefined, whole }),
     item,
-    /** The open item left the items. */
-    itemGone: item !== undefined && listedItem === undefined,
+    /** What the open item says once it left the items. */
+    itemGone: item === undefined || listedItem !== undefined ? undefined : asked ? ASKED : GONE,
     /** GET /now has answered and has nothing by the item's id in the address. */
     itemUnknown: itemId !== undefined && item === undefined && entries !== undefined && !entries.some((entry) => entry.id === itemId),
     /** What GET /now lists that the open decision stands for. */

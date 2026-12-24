@@ -8,12 +8,14 @@ import { RelatedBar } from "../../related";
 import type { Item } from "./items";
 
 export const GONE = "This no longer needs you.";
+/** What it says instead when a decision in the list now asks the same. */
+export const ASKED = "This is now a question in the list.";
 const HEALTH = "/system?tab=health";
 
 export interface NeedDetailProps {
   readonly item: Item;
   /** It is not among the items any more: it stays as it was last seen, with nothing to press. */
-  readonly gone: boolean;
+  readonly gone: string | undefined;
   /** The item whose title takes the focus as it shows. */
   readonly arriving: RefObject<string | undefined>;
 }
@@ -44,7 +46,7 @@ export function NeedDetail({ item, gone, arriving }: NeedDetailProps) {
           {item.title ?? item.text}
         </h2>
         {item.parts !== undefined ? <NeedBody parts={item.parts} link={item.link} /> : <p className="inbox-why">{item.text}</p>}
-        {!gone && (
+        {gone === undefined && (
           <>
             {actions.length > 0 && <Actions actions={actions} />}
             {!canAct && (actions.length > 0 || item.command !== undefined) && <p className="muted">Do this on Klyro's Mac.</p>}
@@ -53,7 +55,7 @@ export function NeedDetail({ item, gone, arriving }: NeedDetailProps) {
           </>
         )}
         <p className="status" role="status" aria-live="polite">
-          {gone ? GONE : ""}
+          {gone ?? ""}
         </p>
       </article>
     </FocusKeeper>

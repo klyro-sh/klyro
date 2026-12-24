@@ -1025,6 +1025,7 @@ describe("what a decision links to", () => {
 });
 
 const NONE_LEFT = "This no longer needs you.";
+const NOW_ASKED = "This is now a question in the list.";
 const LOOKING = "Looking for what else needs you…";
 /** An entry of GET /now, `minutes` old, as the server names it. */
 const need = (id: string, minutes: number | undefined, extra: Partial<NeedItem> = {}): NeedItem => ({
@@ -1338,6 +1339,33 @@ describe("an item that is resolved", () => {
     expect(document.activeElement).toBe(document.body);
   });
 
+  it.each<[string, NeedItem, () => DecisionViewJson, string, NeedItem[]]>([
+    // The clerk's question names itself on the entry, and a signed answer takes the entry out of GET /now.
+    ["a folder trust", need("trust:w", 3, { decision: "t", actions: [terminal("w")] }), () => trust("t"), "trust", []],
+    ["a held merge", held(), () => mergeAsked("merge-1"), "disk", [held()]],
+  ])("says that %s is a question in the list while a decision asks it, and that it is over after that", async (_, entry, asked, option, afterAnswer) => {
+    const { decision: _named, ...unasked } = entry;
+    needs = [unasked];
+    await show(`/inbox?id=${encodeURIComponent(entry.id as string)}`);
+    expect([itemId(), itemSaid()]).toEqual([entry.id, ""]);
+    const said = () => {
+      expect([itemId(), inDetail().queryByRole("button"), detail()?.querySelector(".inbox-actions")]).toEqual([entry.id, null, null]);
+      return itemSaid();
+    };
+    store = [asked()];
+    needs = [entry];
+    await event();
+    expect([said(), rows().length]).toEqual([NOW_ASKED, 1]);
+    store = [answeredWith(asked(), option)];
+    needs = afterAnswer;
+    await event();
+    expect(said()).toBe(NOW_ASKED);
+    store = [actedOn(asked(), option)];
+    needs = [];
+    await event();
+    expect(said()).toBe(NONE_LEFT);
+  });
+
   it("leaves the list only, while another one is open", async () => {
     needs = two();
     await show("/inbox?id=session:m");
@@ -1363,7 +1391,7 @@ describe("one item's detail", () => {
     const item = { id: "x:1", title: "Title", ...(items[0] as NeedItem) };
     render(
       <ActionHost remote={false}>
-        <NeedDetail item={item} gone={false} arriving={{ current: undefined }} />
+        <NeedDetail item={item} gone={undefined} arriving={{ current: undefined }} />
       </ActionHost>,
     );
     const found = screen.getByText(shown, { exact: false });
