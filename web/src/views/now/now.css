@@ -1,4 +1,4 @@
-/* The Now page: the track boards, add track and the health summary. Classes start now-. */
+/* The Now page: the track boards, the open ticket, add track and the health summary. Classes start now-. */
 .now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
 .now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .now-board-head > .k-badge { margin-left: 0; }
@@ -9,14 +9,33 @@
 .now-column h3 { margin: var(--space-1) var(--space-2) var(--space-3); display: flex; justify-content: space-between; }
 .now-column-held h3 { color: var(--good); }
 .now-count { font-weight: normal; }
-.now-ticket { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
+.now-ticket { display: block; width: 100%; margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; }
 .now-ticket:hover { border-color: var(--accent); }
-.now-ticket-link { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
-.now-ticket-ref { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
-.now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-top: var(--space-2); }
-.now-ticket-flags > .k-badge { margin-left: 0; }
-.now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
-.now-ticket-related { flex: 1 1 100%; }
+.now-ticket[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.now-ticket.now-ticket-needs { border-color: var(--warn-edge); }
+.now-ticket-title, .now-ticket-state { display: block; }
+.now-ticket-state { color: var(--muted); }
+.now-ticket-needs > .now-ticket-state { color: var(--text); font-weight: var(--weight-strong); }
+
+/* The line on a ticket that is not on the board takes no room while it says nothing. */
+.now-said { margin: var(--space-4) 0; }
+.now-said:empty { margin: 0; }
+
+/* The open ticket. */
+.now-panel-about { margin: 0 0 var(--space-5); }
+.now-standing { margin: 0 0 var(--space-6); font-size: var(--text-lead); line-height: var(--leading-lead); }
+.now-actions { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
+.now-button-link { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; }
+.now-status { display: flex; align-items: center; gap: var(--space-5); min-height: var(--control-height); border-top: 1px solid var(--line); }
+.now-status-label { font-weight: var(--weight-strong); }
+.now-status-value { flex: 1 1 0; min-width: 0; color: var(--muted); text-align: right; }
+.now-missing { display: flex; align-items: center; min-height: var(--control-height); margin: 0; border-top: 1px solid var(--line); }
+
+@media (max-width: 720px) {
+  /* The open ticket is a screen of its own. */
+  .now-open > .view-head, .now-open > .now-inbox { display: none; }
+  .now-actions > li, .now-actions .k-button { width: 100%; }
+}
 
 .now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
 .now-add-track-field { flex: 1 1 14rem; min-width: 0; }

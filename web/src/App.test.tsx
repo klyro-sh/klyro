@@ -269,16 +269,16 @@ describe("over Tailscale with remote.full", () => {
           </ActionHost>,
         );
       }
-      fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
-      const menu = within(screen.getByRole("menu", { name: "Actions for o/r#2" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Parser Ready" }));
+      const panel = within(screen.getByRole("complementary", { name: "Parser" }));
       return {
         buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track"].map((name) => screen.queryByRole("button", { name }) !== null),
-        menu: ["Set status", "Start worker"].map((name) => menu.queryByRole("menuitem", { name }) !== null),
+        panel: ["Change", "Start worker"].map((name) => panel.queryByRole("button", { name }) !== null),
       };
     };
-    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true], menu: [true, true] });
+    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true], panel: [true, true] });
     cleanup();
-    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false], menu: [false, false] });
+    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false], panel: [false, false] });
   });
 
   it("keeps the Inbox and Sessions when the server sends no full, or the read fails", async () => {
@@ -1204,7 +1204,7 @@ describe("Now", () => {
     expect(screen.getByRole("link", { name: "What needs you is in the Inbox." }).getAttribute("href")).toBe("/inbox");
     expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
     expect(document.body.textContent).not.toContain("klyro-worker-o-r-7");
-    expect(within(working).getByRole("link").textContent).toContain("Parser");
+    expect(within(working).getByRole("button").textContent).toBe("Parser Building");
     expect(screen.getByText("No sessions are running.")).toBeTruthy();
   });
 
@@ -1272,10 +1272,10 @@ describe("Now", () => {
     render(<App />);
     const column = await screen.findByRole("region", { name: "review, 7" });
     const titles = within(column)
-      .getAllByRole("link")
-      .map((a) => a.textContent ?? "");
-    expect(titles.slice(0, 5).map((t) => /T\d+/.exec(t)?.[0])).toEqual(["T16", "T15", "T14", "T10", "T11"]);
-    expect(titles[5]).toBe("and 2 more");
+      .getAllByRole("button")
+      .map((b) => b.textContent ?? "");
+    expect(titles.map((t) => /T\d+/.exec(t)?.[0])).toEqual(["T16", "T15", "T14", "T10", "T11"]);
+    expect(within(column).getByRole("link").textContent).toBe("and 2 more");
   });
 
   it("shows what each worker really does, stuck ones first", async () => {
@@ -1302,12 +1302,12 @@ describe("Now", () => {
     } satisfies NowView;
     render(<App />);
     const column = await screen.findByRole("region", { name: "working, 3" });
-    const cards = within(column).getAllByRole("link").map((a) => a.textContent ?? "");
-    expect(cards).toEqual(["#3 T3waiting for permission 12 min", "#4 T4waiting on manager 5 min: Which cache?", "#2 T2working"]);
+    const cards = within(column).getAllByRole("button").map((b) => b.textContent ?? "");
+    expect(cards).toEqual(["T3 Waiting for permission 12 min", "T4 Waiting on manager 5 min: Which cache?", "T2 Building"]);
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
   });
 
-  it("puts the sessions in a named table, the card menu beside its link, states in toned badges and problems in the health list", async () => {
+  it("puts the sessions in a named table, a session's state in a toned badge and problems in the health list", async () => {
     at("/board");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
     const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
@@ -1333,14 +1333,6 @@ describe("Now", () => {
     const table = await screen.findByRole("region", { name: "All sessions" });
     const cell = within(table).getByRole("cell", { name: "waiting for permission 12 min" });
     expect(cell.querySelector(".k-badge-warn")?.textContent).toBe("waiting for permission 12 min");
-
-    const ready = screen.getByRole("region", { name: "ready, 1" });
-    const link = within(ready).getByRole("link");
-    const trigger = within(ready).getByRole("button", { name: "Actions for o/r#2" });
-    expect(link.contains(trigger)).toBe(false);
-    expect(within(link).getByText("blocked").classList.contains("k-badge-accent")).toBe(true);
-    const review = screen.getByRole("region", { name: "review, 1" });
-    expect(within(review).getByText("checks failed").classList.contains("k-badge-warn")).toBe(true);
 
     const lane = screen.getByRole("article", { name: "Track o/r#1" });
     expect(within(lane).getByText("no manager running").classList.contains("k-badge-bad")).toBe(true);
@@ -1730,7 +1722,7 @@ describe("Related bar", () => {
     ...(related !== undefined ? { related } : {}),
   });
 
-  it("shows each card's and session row's links on Now", async () => {
+  it("shows a session row's links on Now, and a card's only once it is open", async () => {
     at("/board");
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
@@ -1756,17 +1748,10 @@ describe("Related bar", () => {
     } satisfies NowView;
     render(<App />);
 
-    const bar = await screen.findByRole("list", { name: "Related to o/r#2" });
-    const card = bar.closest(".now-ticket") as HTMLElement;
-    expect(card).not.toBeNull();
-    expect((card.querySelector("a.now-ticket-link") as HTMLElement).contains(bar)).toBe(false);
-    for (const name of ["o/r#1", "o/r#2"]) expect(within(bar).getByRole("link", { name }).getAttribute("target")).toBe("_blank");
-    const worker = within(bar).getByRole("link", { name: "w-2" });
-    expect(worker.getAttribute("href")).toBe("/sessions?session=w-2");
-    expect(worker.hasAttribute("target")).toBe(false);
-    const missing = within(bar).getByText("PR", { exact: false, selector: ".related-missing" });
-    expect(missing.textContent).toBe("PR (no PR yet)");
-    expect(missing.closest("a")).toBeNull();
+    const card = await screen.findByRole("button", { name: "Parser Building" });
+    expect(within(screen.getByRole("region", { name: "working, 1" })).queryAllByRole("link")).toEqual([]);
+    fireEvent.click(card);
+    expect(within(screen.getByRole("complementary", { name: "Parser" })).getByRole("link", { name: /^Session w-2/ }).getAttribute("href")).toBe("/sessions?session=w-2");
 
     const table = screen.getByRole("region", { name: "All sessions" });
     expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
@@ -1787,10 +1772,11 @@ describe("Related bar", () => {
       health: [],
     } satisfies NowView;
     const { container } = render(<App />);
-    await screen.findByRole("list", { name: "Related to o/r#2" });
+    fireEvent.click(await screen.findByRole("button", { name: "Parser Building" }));
+    expect(screen.getByRole("complementary", { name: "Parser" }).querySelectorAll(".now-missing")).toHaveLength(2);
     expect(screen.getByRole("list", { name: "Related to w-2" })).toBeTruthy();
     for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^\s*(javascript|data|vbscript):|^\s*[/\\]{2}/i);
     for (const a of container.querySelectorAll(".related-bar a")) expect(a.getAttribute("href")).toMatch(/^(\/[^/\\]|https:\/\/)/);
-    expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(4);
+    expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(2);
   });
 });

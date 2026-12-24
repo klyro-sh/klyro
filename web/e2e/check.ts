@@ -6,10 +6,10 @@
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
  * It also fails on what the look sets that only a browser can tell
- * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the gap between flags, the
+ * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
- * with its form and every Details open (`memoryOpenProblems`), Shipped with an
+ * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
@@ -56,7 +56,6 @@ import {
   controlHeights,
   controlHeightToken,
   escapes,
-  flagGaps,
   fontMissing,
   healthLinkUnderline,
   type ListDetailState,
@@ -564,7 +563,7 @@ const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "s
 
 /**
  * The look docs/design.md sets, where only a browser can tell: the navigation is a sidebar or a phone's bar, the font loads under each page
- * policy, controls have their heights, neighbouring flags stand apart, a link in a text is
+ * policy, controls have their heights, a link in a text is
  * underlined, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
  * known-issues.json cannot allowlist one.
  */
@@ -593,7 +592,6 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       });
     }
   }
-  add("flag-gap", "/board", "light", 360, (page) => page.evaluate(flagGaps));
   for (const theme of THEMES) add("link-underline", "/board", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
   for (const width of [360, 1280]) add("list-detail", "/design", "light", width, (page) => listDetailProblems(page, "/design", width));
   for (const width of WIDTHS) {
@@ -721,6 +719,56 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   const heights = boxes.flatMap((b) => (b === null ? [] : [b.height]));
   if (heights.length === 0) return [{ selector, detail: "height: none shows" }];
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
+}
+
+/** The ticket `board-open` opens, which an entry of fixtures.ts names. */
+const BOARD_TICKET = "klyro-sh/klyro#205";
+
+/**
+ * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
+ * at each width. At 360px the ticket is a screen of its own, with its link to the Inbox, Change and its own link, and
+ * everything to tap is THUMB high. No ticket opens by itself, so the view's own check sees only the board. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function boardOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/board", theme, width, async (page) => {
+        const phone = width <= 720;
+        const found: Problem[] = phone ? await lowControls(page, ".now-ticket") : [];
+        const panel = page.locator(".k-side-panel");
+        try {
+          await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });
+          await panel.waitFor({ timeout: STEP_MS });
+        } catch {
+          found.push({ selector: ".k-side-panel", detail: `${BOARD_TICKET} does not open` });
+        }
+        await settle(page);
+        if (phone) {
+          const wanted = { "Answer in the Inbox": panel.getByRole("link", { name: "Answer in the Inbox", exact: true }), Change: panel.getByRole("button", { name: "Change", exact: true }), "the ticket's link": panel.getByRole("link", { name: /^Ticket and brief/ }) };
+          for (const [name, control] of Object.entries(wanted)) if (!(await control.isVisible())) found.push({ selector: ".k-side-panel", detail: `${name} does not show` });
+          for (const selector of [".now > .view-head h1", ".now-add-track", 'section[aria-labelledby="sessions"]', 'section[aria-labelledby="health-summary"]']) {
+            const covered = page.locator(selector);
+            if ((await covered.count()) === 0) found.push({ selector, detail: "is not on the page" });
+            else if (await covered.isVisible()) found.push({ selector, detail: "still shows over the open ticket" });
+          }
+          for (const selector of [".k-list-detail-back", ".now-actions .k-button", ".now-status", ".now-status button", ".k-side-panel .k-link-row", ".now-missing"]) found.push(...(await lowControls(page, selector)));
+        }
+        await toEnd(page, width);
+        const checks: Array<[string, Problem[]]> = [
+          ["page-scroll", await page.evaluate(pageScroll)],
+          ["escapes", await page.evaluate(escapes)],
+        ];
+        await page.evaluate(axeCore.source);
+        checks.push(["axe", await page.evaluate(axeCheck)]);
+        return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+      });
+      for (const p of problems) lines.push(`/board ${theme} ${width} board-open ${p.selector} ${p.detail}`);
+      console.log(`board-open /board ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
 }
 
 /**
@@ -1008,10 +1056,9 @@ async function selfTest(browser: Browser): Promise<string[]> {
     });
     for (const rule of rules) if (!broken.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: navigation ${rule} did not fire at ${width}`);
   }
-  // The self-test page has no Archivo, no flags and no Health link, so each of these must report it.
+  // The self-test page has no Archivo and no Health link, so each of these must report it.
   const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
     font: await page.evaluate(fontMissing),
-    "flag-gap": await page.evaluate(flagGaps),
     "link-underline": await page.evaluate(healthLinkUnderline),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
@@ -1179,6 +1226,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await memoryOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await boardOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

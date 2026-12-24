@@ -1,0 +1,91 @@
+// What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
+import { blockersText } from "../../../../src/tickets/priority-text";
+import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard } from "../../../../src/web/shared";
+import { byTime } from "../inbox/items";
+
+/** A ticket where the board has it: its card, the column it is in and the track. */
+export interface Place {
+  readonly card: TicketCard;
+  readonly status: TicketStatusName;
+  readonly board: TrackBoard;
+}
+
+/** Refs are compared ignoring case: GitHub does. */
+export const sameRef = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
+const sentence = (text: string) => (/[.!?…]$/.test(text) ? capital(text) : `${capital(text)}.`);
+
+/** Why a ticket cannot start yet, or undefined when no blocker holds it. */
+const waitsFor = ({ blockers }: TicketCard) => (blockers === undefined ? undefined : blockersText(blockers.open, blockers.unread));
+
+/** What a ticket's worker does, where that says more than its column. In review an ended turn is the rule. */
+function workerState({ activity }: TicketCard, status: TicketStatusName, now: number): string | undefined {
+  if (activity === undefined || activity.state === "working") return undefined;
+  if (status !== "working" && (status !== "review" || activity.state === "idle")) return undefined;
+  return capital(activityText(activity, now));
+}
+
+/** Where a ticket stands, in a few words. */
+export function ticketState({ card, status }: Pick<Place, "card" | "status">, now: number): string {
+  if (card.problem !== undefined) return card.problem;
+  const worker = workerState(card, status, now);
+  if (worker !== undefined) return worker;
+  switch (status) {
+    case "new":
+      return "Needs a brief";
+    case "ready":
+      return waitsFor(card) === undefined ? "Ready" : "Waits for other tickets";
+    case "working":
+      return "Building";
+    case "review":
+      return "In review";
+    case "held":
+      return card.heldReason === undefined ? "On hold" : capital(card.heldReason);
+    case "done":
+      return "Done";
+  }
+}
+
+/** A ticket's status in words, for the row that changes it. */
+export const STATUS_WORDS: Readonly<Record<TicketStatusName, string>> = { new: "New", ready: "Ready", working: "Working", review: "In review", held: "On hold", done: "Done" };
+
+/** The entry of `needsYou` that asks the owner about a ticket: a decision before any other, then the oldest. */
+export function entryFor(needsYou: readonly NeedItem[], ref: string): NeedItem | undefined {
+  const own = needsYou.filter((e) => e.ticket !== undefined && sameRef(e.ticket, ref));
+  return own.sort((a, b) => Number(b.kind === "decision") - Number(a.kind === "decision") || byTime(a.since, b.since))[0];
+}
+
+/** What comes next for a ticket; undefined where the board has nothing to add. */
+function nextStep({ card, status, board }: Place, entry: NeedItem | undefined): string | undefined {
+  if (entry !== undefined) return entry.title ?? entry.text;
+  if (card.problem !== undefined) return undefined;
+  if (board.paused && (status === "new" || status === "ready" || status === "working")) return "Its track is paused.";
+  switch (status) {
+    case "new":
+      return waitsFor(card) ?? "Its manager writes the brief.";
+    case "ready":
+      return waitsFor(card) ?? (card.blocked ? undefined : "Klyro starts it when a worker is free and its brief is reviewed.");
+    case "review":
+      // The answer does not say whether the track merges by itself, so nothing here promises a merge.
+      return "Its checks and its review come first.";
+    case "held":
+      return card.heldReason === undefined ? "The board cannot say why." : undefined;
+    case "working":
+    case "done":
+      return undefined;
+  }
+}
+
+/** Where an open ticket stands and what comes next, in sentences. */
+export function standing(place: Place, entry: NeedItem | undefined, now: number): string {
+  const { card, status } = place;
+  return [
+    card.urgent ? "Prioritized." : undefined,
+    sentence(ticketState(place, now)),
+    nextStep(place, entry),
+    card.askBeforeMerge && status !== "done" && entry === undefined ? "Klyro merges it only with your go-ahead." : undefined,
+  ]
+    .filter((part) => part !== undefined)
+    .join(" ");
+}

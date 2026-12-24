@@ -307,28 +307,6 @@ export function fontMissing(): Problem[] {
   return out;
 }
 
-/**
- * `flag-gap`: two neighbouring flags of one ticket card less than 8px apart, side by side or one
- * above the other. A page with no two flags side by side fails too: it would prove nothing.
- */
-export function flagGaps(): Problem[] {
-  const out: Problem[] = [];
-  let sideBySide = 0;
-  for (const row of document.querySelectorAll(".now-ticket-flags")) {
-    const flags = [...row.children].map((el) => ({ text: (el.textContent ?? "").trim(), r: el.getBoundingClientRect() }));
-    for (const [i, b] of flags.entries()) {
-      const a = flags[i - 1];
-      if (a === undefined) continue;
-      const sameLine = b.r.top < a.r.bottom;
-      if (sameLine) sideBySide++;
-      const gap = sameLine ? b.r.left - a.r.right : b.r.top - a.r.bottom;
-      if (gap < 7.99) out.push({ selector: ".now-ticket-flags", detail: `"${a.text}" and "${b.text}" are ${gap.toFixed(1)}px apart` });
-    }
-  }
-  if (sideBySide === 0) out.push({ selector: ".now-ticket-flags", detail: "no two flags side by side" });
-  return out;
-}
-
 /** `link-underline`: the Health link in the paragraph under Now's Health summary has no underline, or is not there. */
 export function healthLinkUnderline(): Problem[] {
   const link = document.querySelector('section[aria-labelledby="health-summary"] p a[href="/system?tab=health"]');
