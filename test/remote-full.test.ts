@@ -1862,6 +1862,20 @@ describe("the signed-in devices over Tailscale", () => {
     }
   });
 
+  it("ends the stream at once when its passkey is removed on the page, with no look of the timer", async () => {
+    const r = await signInRig({ full: true });
+    const { key } = await r.register();
+    const auth = r.bearer(await r.tokenOf(key));
+    const stream = r.call("/api/v1/events", { headers: auth });
+    while (r.open.openSessions.size === 0) await new Promise((done) => setImmediate(done));
+    await r.open.openSessions.look();
+    expect(r.open.openSessions.size).toBe(1);
+    const removed = await r.call("/api/v1/admin/action", { body: { action: { id: "remote-key-remove", key: key.id } }, headers: auth });
+    expect(removed.status, removed.body).toBe(200);
+    expect(r.open.openSessions.size).toBe(0);
+    expect((await stream).status).toBe(200);
+  });
+
   it.each([false, true])("ends the Tailscale page's stream when its passkey is removed on the Mac (remote.full %s)", async (full) => {
     const r = await signInRig({ full });
     const { key } = await r.register();

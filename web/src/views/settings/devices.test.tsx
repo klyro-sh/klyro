@@ -153,6 +153,22 @@ describe("the signed-in devices", () => {
     expect(screen.queryByText(`Revoked ${MARKUP}.`)).toBeNull();
   });
 
+  it("keeps the list after a revoke when a read that began before it answers later", async () => {
+    await open();
+    let answer: (view: unknown) => void = () => {};
+    routes[`GET ${DEVICES}`] = () => new Promise((done) => (answer = done));
+    // The tab shows again, so the card reads; the answer is held.
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(reads()).toBe(2);
+    await press(`Revoke ${MARKUP}`);
+    await press("Revoke", question());
+    await flush();
+    expect(rows()).toHaveLength(1);
+    answer({ devices: [MINE, PHONE] });
+    await flush();
+    expect(rows()).toHaveLength(1);
+  });
+
   it("says when the list cannot be read, and reads it again", async () => {
     const good = routes[`GET ${DEVICES}`];
     routes[`GET ${DEVICES}`] = fail(500, "a sign-in file does not parse");

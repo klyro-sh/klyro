@@ -22,6 +22,7 @@ import { TrackRegistry } from "../src/tracks/registry.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { type RunningRemoteServer, startRemoteServer } from "../src/web/remote.js";
 import { screenSchema } from "../src/web/schemas-terminal.js";
+import { LiveFeed } from "../src/web/feed.js";
 import { LOCAL_PAGE_CSP, refuseUpgrade, type RunningInboxServer, SECURITY_HEADERS, startInboxServer } from "../src/web/server.js";
 import { HELLO_TIMEOUT_MS, MAX_INPUT_BYTES, MAX_TERMINALS, SessionTerminals, type SessionTerminalsDeps } from "../src/web/terminal.js";
 import { watched } from "./serve-inbox.js";
@@ -983,7 +984,8 @@ describe("a web terminal and its sign-in session", () => {
     const s = await setup({ signInOn, openSignIn: signInOn, authorize: async (token, host) => (await identity?.check(token, `http://${host}`)) !== undefined });
     const store = new IdentityStore(s.dir, s.clock);
     identity = store;
-    const server = await startInboxServer({ ...signInOff(s.dir, s.clock), signInConfig: { signInOn }, openSessions: s.open.openSessions, inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
+    const feed = new LiveFeed({ store: { list: async () => [] }, registry: { list: async () => [] }, events: { read: async () => [] }, clock: s.clock, every: () => () => {} });
+    const server = await startInboxServer({ feed, ...signInOff(s.dir, s.clock), signInConfig: { signInOn }, openSessions: s.open.openSessions, inbox: s.inbox, passkeys: s.passkeys, clock: s.clock, port: 0, views: s.views, settings: s.settings, uiDir: s.uiDir, terminal: s.terminal });
     inboxServers.push(server);
     const origin = `http://localhost:${server.port}`;
     const device = await store.addDevice({ kind: "local-browser", label: "Safari", ...PASSKEY });
@@ -996,7 +998,7 @@ describe("a web terminal and its sign-in session", () => {
       return t;
     };
     const post = (path: string, bearer: string) => fetch(`${origin}/api/v1${path}`, { method: "POST", headers: { "X-Klyro": "1", Origin: origin, "Content-Type": "application/json", Authorization: `Bearer ${bearer}` }, body: "{}" });
-    return { ...s, origin: () => origin, store, device, token, dial, attach, post };
+    return { ...s, origin: () => origin, port: server.port, store, device, token, dial, attach, post };
   }
   type Rig = Awaited<ReturnType<typeof signedIn>>;
   const causes: Array<[string, (s: Rig, token: string) => Promise<unknown>]> = [
@@ -1042,7 +1044,9 @@ describe("a web terminal and its sign-in session", () => {
     const s = await signedIn();
     const token = await s.token();
     const all: Opened[] = [];
+    const accepted = nextServerSocket(s.port);
     for (let i = 0; i < MAX_TERMINALS; i++) all.push(await s.attach(token));
+    const connection = await accepted;
     await expect(s.dial()).rejects.toMatchObject({ status: 503 });
     // It hears nothing, so it answers no close and goes on typing.
     const deaf = all[0]!;
@@ -1060,7 +1064,10 @@ describe("a web terminal and its sign-in session", () => {
     expect(s.tmux.spawned).toHaveLength(MAX_TERMINALS + 1);
     expect(s.delays).toContain(2_000);
     expect(s.timers.length).toBeGreaterThan(before);
+    expect(connection.destroyed).toBe(false);
     for (const run of [...s.timers]) run();
+    // The server cut it: the client has read nothing yet.
+    expect(connection.destroyed).toBe(true);
     deaf.ws.resume();
     await deaf.closed;
     next.ws.close();
@@ -1104,20 +1111,32 @@ describe("a web terminal and its sign-in session", () => {
   it("reads each file once a look, and none for a key but for the one use a minute", async () => {
     const s = await signedIn();
     const reads: string[] = [];
-    const real = { live: s.watching.live.bind(s.watching), check: s.watching.check.bind(s.watching) };
-    s.watching.live = async (claims) => (reads.push(`live ${claims.length}`), real.live(claims));
+    // The one place the store reads each file.
+    const files = s.watching as unknown as Record<"readSessions" | "readDevices", () => Promise<unknown>>;
+    for (const name of ["readSessions", "readDevices"] as const) {
+      const read = files[name].bind(s.watching);
+      files[name] = () => (reads.push(name), read());
+    }
+    const check = s.watching.check.bind(s.watching);
     let used: Promise<unknown> = Promise.resolve();
     s.watching.check = (...args) => {
       reads.push("check");
-      const answer = real.check(...args);
+      const answer = check(...args);
       used = answer;
       return answer;
     };
     const open_ = [await s.attach(await s.token()), await s.attach(await s.token()), await s.attach(await s.token())];
+    const leave = new AbortController();
+    for (let i = 0; i < 2; i++) {
+      const stream = await fetch(`${s.origin()}/api/v1/events`, { headers: { "X-Klyro": "1", Authorization: `Bearer ${await s.token()}` }, signal: leave.signal });
+      expect(stream.status).toBe(200);
+    }
+    expect(s.open.openSessions.size).toBe(5);
+    expect(s.open.timers()).toHaveLength(1);
     await s.open.openSessions.look();
     reads.length = 0;
     await s.open.openSessions.look();
-    expect(reads).toEqual(["live 3"]);
+    expect(reads).toEqual(["readSessions", "readDevices"]);
     reads.length = 0;
     s.clock.advance(60_000);
     for (let i = 0; i < 100; i++) {
@@ -1126,8 +1145,10 @@ describe("a web terminal and its sign-in session", () => {
     }
     await until(() => keys(s.tmux).length === 100);
     expect(keys(s.tmux)).toHaveLength(100);
-    expect(reads).toEqual(["check"]);
     await used;
+    // The use reads each file to check the session, and the sessions once more under the lock to write it.
+    expect(reads).toEqual(["check", "readSessions", "readDevices", "readSessions"]);
+    leave.abort();
     for (const t of open_) t.ws.close();
     await Promise.all(open_.map((t) => t.closed));
   });
@@ -1260,12 +1281,15 @@ describe("web terminal over Tailscale", () => {
 
   it("with remote.full, closes a terminal whose session ended, held to the address it was issued to", async () => {
     const page = `https://${HOST}:8443`;
-    const causes: Array<(store: IdentityStore, token: string, dir: string) => Promise<unknown>> = [
+    const causes: Array<(store: IdentityStore, token: string, dir: string, clock: FakeClock, device: string) => Promise<unknown>> = [
       (store, token) => store.endSession(token),
       (store) => store.endAllSessions(),
       (store) => store.removeForCredential("fake-credential"),
       (store) => store.reset(),
       (_store, _token, dir) => writeFile(join(dir, "identity", "sessions.json"), "{"),
+      (_store, _token, dir) => writeFile(join(dir, "identity", "devices.json"), "{"),
+      (store, _token, _dir, _clock, device) => store.revokeDevice(device),
+      async (_store, _token, _dir, clock) => clock.advance(12 * 60 * 60_000),
     ];
     for (const cause of causes) {
       const s = await remote({ full: true, signInOn: async () => true, terminal: { openSignIn: async () => true } });
@@ -1277,7 +1301,7 @@ describe("web terminal over Tailscale", () => {
       await t.next(1);
       await s.open.turn();
       expect(t.ws.readyState).toBe(WebSocket.OPEN);
-      await cause(store, token, s.dir);
+      await cause(store, token, s.dir, s.clock, device.id);
       await s.open.turn();
       expect(await t.closed).toBe(1008);
       expect(s.tmux.ended).toBe(1);

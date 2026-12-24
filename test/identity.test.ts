@@ -7,6 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { identityCodes, NO_SIGN_IN_CODE } from "../src/context.js";
 import { PasskeyStore, type RegistrationChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.js";
+import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
@@ -508,6 +509,10 @@ describe("klyro identity", () => {
     ]);
     expect(on).not.toContain("Before turning sign-in on");
     expect(on).not.toMatch(/restart|klyro inbox serve/);
+    // The question the page asks before the same change.
+    const question = SETTINGS_HELP["identity.signIn"]?.confirm?.text;
+    expect(question).toContain("streams and terminals already open without a sign-in end within seconds");
+    expect(question).not.toMatch(/restart|klyro inbox serve/);
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
   });
 

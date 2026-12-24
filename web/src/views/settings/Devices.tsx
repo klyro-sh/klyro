@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
@@ -36,14 +36,23 @@ export function Devices({ shown, passkey }: { shown: boolean; passkey: boolean |
 function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
   const { remote } = useActions();
   const { ask } = useIdentity();
-  const polled = usePoll(() => api<DevicesView>(PATH), 60_000, { on: [], always: true });
+  // How many actions were answered: a read that started before one may still list a device it revoked.
+  const answers = useRef(0);
+  const polled = usePoll(
+    async () => {
+      const after = answers.current;
+      return { after, view: await api<DevicesView>(PATH) };
+    },
+    60_000,
+    { on: [], always: true },
+  );
   const [view, setView] = useState<DevicesView>();
   const [asking, setAsking] = useState<{ readonly action: DeviceAction; readonly device?: DeviceRow }>();
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failed>();
   const [done, setDone] = useState("");
   useEffect(() => {
-    if (polled.data !== undefined) setView(polled.data);
+    if (polled.data !== undefined && polled.data.after === answers.current) setView(polled.data.view);
   }, [polled.data]);
 
   const open = (action: DeviceAction, device?: DeviceRow) => {
@@ -60,7 +69,9 @@ function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
       // The server asks for a signature once the Mac has a passkey, as for removing a device's passkey.
       const assertion = passkey === false ? undefined : await signChange({ kind: "admin", action }, remote);
       sent = true;
-      setView(await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) }));
+      const answer = await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) });
+      answers.current++;
+      setView(answer);
       setDone(device === undefined ? "Signed out everywhere." : `Revoked ${device.label}.`);
       // This page's own session ended with it: the answer brings the sign-in screen.
       if (device === undefined || device.current) ask();

@@ -1,5 +1,5 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
-import { request } from "node:http";
+import { type IncomingMessage, request, type ServerResponse } from "node:http";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
@@ -13,6 +13,7 @@ import { MAX_LISTENERS } from "../src/web/feed.js";
 import { NEEDS_CODE, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { WebSocket } from "ws";
+import { EventEmitter } from "node:events";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
@@ -886,5 +887,23 @@ describe("an open event stream", () => {
     await Promise.all(deaf.map((d) => d.cut));
     expect(next.ended()).toBe(false);
     next.leave();
+  });
+
+  it("destroys the connection when what was sent never leaves", async () => {
+    const cuts: Array<() => void> = [];
+    const s = await devicesRig({ feedDeps: { after: (_ms, fn) => (cuts.push(fn), () => {}) } });
+    // A full connection: the end is written and never finishes.
+    const socket = Object.assign(new EventEmitter(), { destroyed: false, destroySoon: vi.fn(), destroy: vi.fn() });
+    const res = Object.assign(new EventEmitter(), { socket, writeHead: vi.fn(), write: vi.fn(), end: vi.fn() });
+    const req = Object.assign(new EventEmitter(), { headers: {} });
+    let end: () => void = () => {};
+    const served = s.feed?.serve(req as unknown as IncomingMessage, res as unknown as ServerResponse, (fn) => ((end = fn), { used: () => {}, release: () => {} }));
+    end();
+    await served;
+    expect(res.end).toHaveBeenCalledTimes(1);
+    expect(socket.destroy).not.toHaveBeenCalled();
+    expect(cuts).toHaveLength(1);
+    cuts[0]?.();
+    expect(socket.destroy).toHaveBeenCalledTimes(1);
   });
 });
