@@ -115,16 +115,48 @@ describe("a row that joins the bar", () => {
     expect(posted()).toEqual([]);
   });
 
-  it("says only that a list, a mapping and a server changed", async () => {
-    await open("/settings?section=safety", { values: { "providers.linear": '{"workspace":"acme","prefix":"APP","team":"11111111-1111-4111-8111-111111111111","repo":"o/r"}' } });
-    fireEvent.change(screen.getByLabelText(`Add to ${settingLabel(HOSTS)}`), { target: { value: "a.example" } });
-    fireEvent.click(within(rowOf(HOSTS)).getByRole("button", { name: "Add" }));
-    expect([barLine(), barCommand()]).toEqual([`${settingLabel(HOSTS)}: changed`, `klyro config set ${HOSTS} '["a.example"]'`]);
-    fireEvent.change(screen.getByLabelText("Linear team mapping prefix"), { target: { value: "ENG" } });
-    expect(barLine()).toBe("Linear team mapping: changed");
-    expect(barCommand()).toContain('"prefix":"ENG"');
+  /** The pending lines of a list, a mapping or a server, whose bar says only that it changed. */
+  const showsChanged = (key: string, command: string) => {
+    expect([barLine(), barCommand()]).toEqual([`${settingLabel(key)}: changed`, command]);
+    expect(rowOf(key).querySelector(".pending")?.textContent).toContain(SETTINGS_HELP[key]!.when);
+    expect(within(rowOf(key)).getByRole("button", { name: `Undo ${settingLabel(key)}` })).toBeTruthy();
+    expect(within(rowOf(key)).queryByRole("button", { name: "Save" })).toBeNull();
+  };
+  const isGone = (key: string) => expect([barLine(), rowOf(key).querySelector(".pending"), posted()]).toEqual([undefined, null, []]);
+
+  // The third of these, a local server, is in runtimes.test.tsx, whose config has one.
+  it("says only that a list changed, and Undo or the saved items take the bar away", async () => {
+    await open("/settings?section=safety", { values: { [HOSTS]: '["b.example"]' } });
+    const add = () => {
+      fireEvent.change(screen.getByLabelText(`Add to ${settingLabel(HOSTS)}`), { target: { value: "a.example" } });
+      fireEvent.click(within(rowOf(HOSTS)).getByRole("button", { name: "Add" }));
+      showsChanged(HOSTS, `klyro config set ${HOSTS} '["b.example","a.example"]'`);
+    };
+    add();
+    await click(undoOf(HOSTS)!);
+    isGone(HOSTS);
+    expect(within(rowOf(HOSTS)).getAllByRole("button", { name: /^Remove / })).toHaveLength(1);
+    expect(within(rowOf(HOSTS)).getByRole("button", { name: /^Remove .*b\.example/ })).toBeTruthy();
+    add();
+    fireEvent.click(within(rowOf(HOSTS)).getByRole("button", { name: /^Remove .*a\.example/ }));
+    isGone(HOSTS);
+  });
+
+  it("says only that the mapping changed, and Undo or the saved text takes the bar away", async () => {
+    const mapping = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };
+    await open("/settings?section=general", { values: { "providers.linear": JSON.stringify(mapping) } });
+    const prefix = () => screen.getByLabelText("Linear team mapping prefix") as HTMLInputElement;
+    const change = () => {
+      fireEvent.change(prefix(), { target: { value: "ENG" } });
+      showsChanged("providers.linear", configCommand("providers.linear", JSON.stringify({ ...mapping, prefix: "ENG" })));
+    };
+    change();
     await click(barButton("Undo"));
-    expect((screen.getByLabelText("Linear team mapping prefix") as HTMLInputElement).value).toBe("APP");
+    isGone("providers.linear");
+    expect(prefix().value).toBe("APP");
+    change();
+    fireEvent.change(prefix(), { target: { value: "APP" } });
+    isGone("providers.linear");
   });
 
   it("with an error has no command and cannot be saved, while another can be chosen and saved", async () => {

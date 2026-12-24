@@ -8,7 +8,7 @@ import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { settingLabel } from "./SettingRow";
-import { barCommand, saveKey, saveOf } from "./test-bar";
+import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -210,6 +210,26 @@ describe("the runtimes in Safety", () => {
     await press(key);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(bodies()).toEqual(once(key, value));
+  });
+
+  it("says only that a local server changed, and Undo or the saved model takes the bar away", async () => {
+    const key = "runtimes.desk.local";
+    const field = () => screen.getByLabelText("desk: Local server model") as HTMLInputElement;
+    const gone = () => expect([barLine(), rowOf(key).querySelector(".pending"), bodies()]).toEqual([undefined, null, []]);
+    const change = () => {
+      type(field(), "big");
+      expect([barLine(), barCommand()]).toEqual([`${settingLabel(key)}: changed`, configCommand(key, local({ server: "openai-compatible", model: "big", baseUrl: ADDRESS }))]);
+      expect(rowOf(key).querySelector(".pending")?.textContent).toContain(settingHelp(key)?.when);
+      expect(within(rowOf(key)).queryByRole("button", { name: "Save" })).toBeNull();
+    };
+    await open();
+    change();
+    await click(within(rowOf(key)).getByRole("button", { name: `Undo ${settingLabel(key)}` }));
+    gone();
+    expect(field().value).toBe("tiny");
+    change();
+    type(field(), "tiny");
+    gone();
   });
 
   it("offers no Save for a local server the server would refuse", async () => {
