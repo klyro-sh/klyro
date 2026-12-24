@@ -8,7 +8,7 @@ import {
   type DecisionsResponse,
   type DecisionViewJson,
   FEED_CHANGES,
-
+  type MetaView,
   type NowView,
   type OAuthRequestView,
   REMOTE_CONTROL,
@@ -497,6 +497,7 @@ const authorizationQuery = z.string().max(8000).describe("The query of the autho
 export const oauthQueryBody = z.strictObject({ query: authorizationQuery }).meta({ id: "OAuthQueryRequest" });
 export const oauthRequestSchema = z
   .strictObject({
+    kind: z.enum(["app", "mcp"]).describe("app for a client that registered the Klyro mobile app's address, mcp for any other; the server works it out from that address, and it does not prove who asks"),
     client: z.strictObject({
       id: z.string(),
       name: z.string().optional().describe("The name the client gave itself, control characters escaped; it proves nothing. Absent when it gave none"),
@@ -505,7 +506,7 @@ export const oauthRequestSchema = z
       scopes: z.array(z.enum(CLIENT_SCOPES)).describe("The scopes the owner approved it for already; empty for a client not approved yet"),
     }),
     redirectUri: z.string().describe("Where this request's answer goes"),
-    redirectHost: z.string().describe("Its host, and its port where it names one"),
+    redirectHost: z.string().describe("Its host, and its port where it names one; empty for the mobile app's address, which has none"),
     loopback: z.boolean().describe("Whether that host is this machine"),
     scopes: z.array(z.enum(CLIENT_SCOPES)).describe("The scopes this request asks for"),
     needsSignature: z.boolean().describe("Whether approving needs a passkey signature: for a new client, or a scope it was not approved for"),
@@ -513,6 +514,14 @@ export const oauthRequestSchema = z
   .meta({ id: "OAuthRequest" });
 export const oauthAnswerBody = z.strictObject({ query: authorizationQuery, approve: z.boolean(), assertion: webauthnResponse.optional() }).meta({ id: "OAuthAnswerRequest" });
 export const oauthRedirectSchema = z.strictObject({ redirect: z.string().describe("Where the browser goes next: the client's redirect URI with a code, or with an error after Deny") }).meta({ id: "OAuthRedirect" });
+
+export const metaSchema = z
+  .strictObject({
+    version: z.string().describe("Klyro's version, as `klyro --version` prints it"),
+    apiVersion: z.string().describe("The API version this server serves"),
+    oldestAppApi: z.string().describe("The oldest API version a mobile app may be built for"),
+  })
+  .meta({ id: "Meta" });
 
 /** One setting's help (src/web/shared-settings-help.ts). */
 const settingHelpSchema = z
@@ -550,6 +559,7 @@ export type SchemaChecks = [
   Assert<Matches<z.infer<typeof settingHelpSchema>, SettingHelp>>,
   Assert<Matches<z.infer<typeof identitySchema>, IdentityView>>,
   Assert<Matches<z.infer<typeof oauthRequestSchema>, OAuthRequestView>>,
+  Assert<Matches<z.infer<typeof metaSchema>, MetaView>>,
   // Decisions are open objects: only the schema's side must fit the type.
   Assert<[Mutable<z.infer<typeof decisionsSchema>>] extends [Mutable<DecisionsResponse>] ? true : false>,
   Assert<[Mutable<z.infer<typeof decisionViewSchema>>] extends [Mutable<DecisionViewJson>] ? true : false>,

@@ -18,7 +18,7 @@ import { RegistryError } from "../tracks/registry.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView, ShippedDetails } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
@@ -504,6 +504,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       await deps.feed.serve(req, res, (end) => deps.openSessions.open(claimOf(req, page), end));
       return STREAMED;
     },
+    getMeta: async () => META,
     getOpenApi: async ({ res }) => {
       res.writeHead(200, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8" });
       res.end(openApiText());

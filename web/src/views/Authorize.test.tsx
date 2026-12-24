@@ -16,6 +16,7 @@ const QUERY = "?response_type=code&client_id=c1&state=s%201%2F%26&redirect_uri=h
 const PAGE = `/oauth/authorize${QUERY}`;
 const LOCAL = "http://127.0.0.1:4567/cb";
 const WEB = "https://a.example/cb";
+const APP = "sh.klyro.app:/oauth/callback";
 const CODE = "fake-test-code";
 const HEADING = "An MCP client asks for access to Klyro";
 
@@ -30,6 +31,7 @@ const logged = vi.fn();
 type Changes = Partial<Omit<OAuthRequestView, "client">> & { client?: Partial<OAuthRequestView["client"]> };
 /** A new client that asks for both scopes on a loopback address. */
 const request = ({ client, ...rest }: Changes = {}): OAuthRequestView => ({
+  kind: "mcp",
   client: { id: "c1", name: "Test client", registeredAt: "2026-12-14T09:58:00.000Z", redirectUris: [LOCAL], scopes: [], ...client },
   redirectUri: LOCAL,
   redirectHost: "127.0.0.1:4567",
@@ -44,6 +46,9 @@ const nameless = (): OAuthRequestView => {
   return { ...rest, client: unnamed };
 };
 const web = (changes: Changes = {}) => request({ redirectUri: WEB, redirectHost: "a.example", loopback: false, ...changes, client: { redirectUris: [WEB], ...changes.client } });
+/** A new client of the Klyro app's address, as the server answers it. */
+const app = (changes: Changes = {}) =>
+  request({ kind: "app", redirectUri: APP, redirectHost: "", loopback: false, scopes: ["read"], ...changes, client: { name: "Klyro", redirectUris: [APP], ...changes.client } });
 const known = (changes: Changes = {}) => request({ needsSignature: false, ...changes, client: { scopes: ["read", "records"], ...changes.client } });
 
 const identity = (): IdentityView => ({ signIn: server.signIn, passkey: true, signedIn: server.live && calls.at(-1)?.headers.Authorization === `Bearer ${TOKEN}`, recovery: "How to get back in." });
@@ -632,6 +637,103 @@ describe("an attempt whose page is gone", () => {
   });
 });
 
+describe("a client of the Klyro app's address", () => {
+  const again = () => named("Open the app");
+  const approved = `${APP}?code=${CODE}`;
+  const denied = `${APP}?error=access_denied`;
+  beforeEach(() => {
+    routes["POST /api/oauth/answer"] = ({ approve }: { approve: boolean }) => ({ redirect: approve ? approved : denied });
+  });
+
+  it("is shown by where its answer goes, in order, with no host", async () => {
+    await ready(app());
+    expect(heading().textContent).toBe("A client that uses the Klyro app's address asks for access to Klyro");
+    const parts = [
+      "A client that uses the Klyro app's address asks for access to Klyro",
+      "Klyro cannot check that it is the app",
+      "The client calls itself this. Klyro did not check it:Klyro",
+      "Your answer goes to:The app on this device that opens the Klyro app's address",
+      "This client is new",
+      "It asks now to:Read your tracks and tickets, what shipped, your decisions, your settings and Klyro's updates, and your sessions with everything on their screens.",
+      "None of this lets it answer a decision or change anything.",
+      "Approve only what you started yourself a moment ago.",
+      `The whole address your answer goes to:${APP}`,
+      "Approve with your passkeyDeny",
+      "Both lead to the app on this device that opens the Klyro app's address",
+      "It registered no other address.",
+    ];
+    const places = parts.map((part) => text().indexOf(part));
+    expect(places, parts.filter((_p, i) => places[i] === -1).join(" | ")).not.toContain(-1);
+    expect(places).toEqual([...places].sort((a, b) => a - b));
+    expect(document.querySelector(".authorize-host")?.textContent).not.toBe("");
+    for (const gone of ["MCP client", "another host", "a program on the device"]) expect(text()).not.toContain(gone);
+  });
+
+  it("gets its approval at once, and again from a button that is off for a second and goes with the code", async () => {
+    await ready(app());
+    await click(approve());
+    expect(sent("answer")[0]?.body).toMatchObject({ query: QUERY, approve: true });
+    expect(opened.mock.calls).toEqual([[approved]]);
+    expect(heading().textContent).toBe("Access was approved");
+    expect(again()?.disabled).toBe(true);
+    await click(again());
+    await wait(999);
+    await click(again());
+    expect(opened).toHaveBeenCalledTimes(1);
+    await wait(1);
+    await click(again());
+    expect(opened.mock.calls).toEqual([[approved], [approved]]);
+    await wait(58_999);
+    expect(again()).not.toBeNull();
+    await wait(1);
+    expect(screen.queryAllByRole("button")).toHaveLength(0);
+    expect(text()).toContain("start again in the app");
+    expect(document.documentElement.outerHTML).not.toContain(CODE);
+    expect(opened).toHaveBeenCalledTimes(2);
+  });
+
+  it("has no button when the page comes back after the code ended, though its timers stood still", async () => {
+    const clock = vi.spyOn(Date, "now");
+    const start = Date.now();
+    clock.mockReturnValue(start);
+    await ready(app({ needsSignature: false }));
+    await click(approve());
+    clock.mockReturnValue(start + 59_999);
+    act(() => void dispatchEvent(new Event("focus")));
+    expect(again()).not.toBeNull();
+    clock.mockReturnValue(start + 60_000);
+    act(() => void document.dispatchEvent(new Event("visibilitychange")));
+    expect(again()).toBeNull();
+    expect(text()).toContain("start again in the app");
+  });
+
+  it("keeps the approval and the button when the browser throws for the address", async () => {
+    opened.mockImplementationOnce(() => {
+      throw new Error("unknown protocol");
+    });
+    await ready(app({ needsSignature: false }));
+    await click(approve());
+    expect(heading().textContent).toBe("Access was approved");
+    expect(screen.queryAllByRole("alert")).toHaveLength(0);
+    await wait(1_000);
+    await click(again());
+    expect(opened.mock.calls).toEqual([[approved], [approved]]);
+  });
+
+  it.each([false, true])("hears of a denial only on a press (loopback %s)", async (loopback) => {
+    await ready(app({ loopback }));
+    await click(deny());
+    expect(heading().textContent).toBe("Access was denied");
+    await wait(999);
+    await click(back());
+    expect(opened).not.toHaveBeenCalled();
+    await wait(1);
+    expect(back()?.textContent).toBe("Go back to the app");
+    await click(back());
+    expect(opened.mock.calls).toEqual([[denied]]);
+  });
+});
+
 describe("the address it opens", () => {
   it.each([
     ["https://host/cb", "https://host/cb?code=x"],
@@ -670,6 +772,30 @@ describe("the address it opens", () => {
       await ready(known({ redirectUri, loopback }));
       await click(press());
       expect(alerts()).toContain("This page does not go back to the client");
+      expect(screen.queryAllByRole("button")).toHaveLength(0);
+      cleanup();
+    }
+    expect(opened).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["mcp", APP, `${APP}?code=x`],
+    ["app", "myapp://cb", "myapp://cb?code=x"],
+    ["app", "sh.klyro.app:/other", "sh.klyro.app:/other?code=x"],
+    ["app", APP, "sh.klyro.app:/other?code=x"],
+    ["app", APP, `${APP}/more?code=x`],
+    ["app", APP, `${APP}&code=x`],
+    ["app", APP, APP],
+    ["app", APP, "https://a.example/cb?code=x"],
+    ["app", WEB, `${WEB}?code=x`],
+    ["app", "javascript:alert(1)", "javascript:alert(1)?code=x"],
+  ] as const)("does not open for a client of the kind %s with %s the answer %s", async (kind, redirectUri, redirect) => {
+    routes["POST /api/oauth/answer"] = { redirect };
+    for (const press of [approve, deny]) {
+      await ready(app({ kind, redirectUri, needsSignature: false }));
+      await click(press());
+      expect(alerts()).toContain("This page does not go back to the client");
+      if (press === approve && kind === "app") expect(alerts()).toContain("Start again in the app.");
       expect(screen.queryAllByRole("button")).toHaveLength(0);
       cleanup();
     }

@@ -1,6 +1,5 @@
 import { writeFile } from "node:fs/promises";
 import { spawn } from "node:child_process";
-import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Command, Option } from "commander";
@@ -40,14 +39,10 @@ import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { KLYRO_VERSION } from "./version.js";
 
 const SIGN_IN_OWNER_ONLY = "Only the owner changes sign-in to Klyro's web app, in a terminal or on the Settings page; a Klyro session never does.";
 const OPEN_STREAMS_END = "Streams and terminals already open without a sign-in end within seconds.";
-
-function packageVersion(): string {
-  const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
-  return pkg.version;
-}
 
 export interface ProgramDeps extends ContextDeps {
   readonly out: (text: string) => void;
@@ -102,7 +97,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   const program = new Command()
     .name("klyro")
     .description("The autonomous engineering orchestration layer. Klyro coordinates AI coding agents, engineering workflows and development infrastructure to take work from an engineering objective to a verified, merged change.")
-    .version(packageVersion())
+    .version(KLYRO_VERSION)
     // --version counts only before the command: a passkey id after it may start with -V.
     .enablePositionalOptions()
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).

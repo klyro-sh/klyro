@@ -64,6 +64,15 @@ describe("the versioned API", () => {
     expect(doc.paths["/settings/help"]?.get).toMatchObject({ operationId: "getSettingsHelp", "x-klyro-remote": "read" });
   });
 
+  it("marks exactly the routes the mobile app's token opens, all of them reads over Tailscale", () => {
+    const doc = buildOpenApi() as { paths: Record<string, Record<string, any>> };
+    const marked = Object.entries(doc.paths).flatMap(([path, ops]) => Object.entries(ops).filter(([, op]) => "x-klyro-app-scope" in op).map(([method, op]) => `${method} ${path} ${op["x-klyro-app-scope"]}`));
+    const open = ["/now", "/now/waiting", "/shipped", "/shipped/details", "/tracks/names", "/settings", "/settings/help", "/updates", "/decisions", "/sessions", "/sessions/{name}/screen", "/away", "/openapi.json", "/meta"];
+    expect(marked.sort()).toEqual(open.map((path) => `get ${path} read`).sort());
+    for (const route of API_ROUTES.filter((r) => r.appScope !== undefined)) expect([route.method, route.remote], route.id).toEqual(["GET", "read"]);
+    expect(API_ROUTES.find((r) => r.id === "getMeta")).toMatchObject({ path: "/meta", remote: "read" });
+  });
+
   it("refuses a server whose handlers disagree with the table", () => {
     const all = Object.fromEntries(API_ROUTES.map((r) => [r.id, async () => undefined]));
     expect(() => assertHandlers(all, "local")).toThrow("must not handle postSignChallenge");

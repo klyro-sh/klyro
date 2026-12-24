@@ -934,6 +934,7 @@ const longAddress = loopbackAddress.padEnd(500, "callback");
 export const AUTHORIZE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: SIGN_IN_RECOVERY } satisfies IdentityView,
   "POST /api/oauth/request": {
+    kind: "mcp",
     client: { id: "c1", name: "\\u200b".repeat(80), registeredAt: "2026-12-14T09:58:00.000Z", redirectUris: [longAddress, "https://app.example/callback"], scopes: [] },
     redirectUri: longAddress,
     redirectHost: "127.0.0.1:4567",

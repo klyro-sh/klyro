@@ -635,8 +635,27 @@ export interface SessionScreen {
 /** What an OAuth client may be approved for (CLIENT_SCOPES in src/identity/oauth.ts). */
 export type OAuthScopeName = "read" | "records";
 
+/** The one address of the Klyro mobile app: the server takes a client that registers exactly it as the app (clientKind), and the approval page opens no other private scheme. */
+export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
+
+/** What an OAuth client is: the mobile app, or any other client, which is an MCP client. */
+export type OAuthClientKind = "app" | "mcp";
+
+/** What the mobile app may be granted, and so the only scope a route may ask of its token (`appScope` in src/web/api.ts). */
+export type AppScope = "read";
+
+/** What a client is. Only its registered address decides, never what else it sent, and the kind is not stored. */
+export function clientKind(client: { readonly redirectUris: readonly string[] }): OAuthClientKind {
+  return client.redirectUris.length === 1 && client.redirectUris[0] === APP_REDIRECT_URI ? "app" : "mcp";
+}
+
+/** How long an OAuth code counts. The approval page offers the app's address, which holds one, no longer than this. */
+export const CODE_MS = 60_000;
+
 /** An OAuth client's authorization request, as `POST /oauth/request` answers it. The client's own texts are escaped, and prove nothing. */
 export interface OAuthRequestView {
+  /** Worked out from the registered address: it says where the answer goes, not who asks. */
+  readonly kind: OAuthClientKind;
   readonly client: {
     readonly id: string;
     readonly name?: string;
@@ -646,11 +665,20 @@ export interface OAuthRequestView {
     readonly scopes: readonly OAuthScopeName[];
   };
   readonly redirectUri: string;
+  /** Empty for the app, whose address has no host. */
   readonly redirectHost: string;
   readonly loopback: boolean;
   /** What this request asks for. */
   readonly scopes: readonly OAuthScopeName[];
   readonly needsSignature: boolean;
+}
+
+/** The server's version and the API's, as `GET /meta` answers them. */
+export interface MetaView {
+  readonly version: string;
+  readonly apiVersion: string;
+  /** The oldest API version a mobile app may be built for. */
+  readonly oldestAppApi: string;
 }
 
 /** A setting's value as the Settings page sends it: null as "null", text as it is, anything else as JSON. */
