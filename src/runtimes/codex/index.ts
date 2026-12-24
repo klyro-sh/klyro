@@ -48,6 +48,12 @@ function unsupported(): never {
   throw new Error(NO_SESSIONS);
 }
 
+/** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. */
+export interface CodexDeps {
+  readonly stateDir?: string;
+  readonly env?: Env;
+}
+
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
  * the probe. Its screen reader reads Codex's own screens, and its transcript
@@ -57,7 +63,7 @@ function unsupported(): never {
  * security policy and tries it with `codex sandbox`, though no session gets it
  * yet. Every other session member refuses.
  */
-export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
+export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {
   return {
     id,
     kind: "codex",
@@ -77,7 +83,7 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: renderCodexSessionSettings,
       sandboxRequired: true,
-      sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run),
+      sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: ["login"],

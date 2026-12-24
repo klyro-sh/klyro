@@ -23,7 +23,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
-// The real check makes its files in the owner's state folder, so no doctor test runs it.
+// The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
 vi.mock("../src/runtimes/codex/session-readiness.js", () => ({ sessionSandboxReadiness: vi.fn(async () => { throw new Error("a doctor test ran the Codex session check"); }) }));
 
 const viewerBody = {
@@ -105,9 +105,12 @@ describe("runDoctor", () => {
   it("shows Codex's own sandbox check for a worker bound to it, and that none starts on a no, guard-only or not", async () => {
     const readiness = vi.mocked(sessionSandboxReadiness);
     readiness.mockClear();
+    let used = "";
     const rows = async (support: { ok: boolean; detail: string }, whenUnavailable: string, role = "worker") => {
       // A new cache each time: doctor keeps the answer for an hour.
-      const d = await deps();
+      const made = await deps();
+      const d = { ...made, env: { ...made.env, PATH: "/klyro-test/bin" } };
+      used = d.paths.stateDir;
       if (role === "worker") readiness.mockResolvedValueOnce(support);
       await mkdir(dirname(d.paths.configFile), { recursive: true });
       await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex", command: "cx-cli" } }, sessions: { [role]: { runtime: "cx" }, sandbox: { whenUnavailable } } }));
@@ -119,7 +122,7 @@ describe("runDoctor", () => {
     expect(yes.sandbox).toEqual({ name: "sandbox", status: "ok", detail: "it held" });
     expect(yes.runtime).toMatchObject(refusal);
     expect(yes.runtime?.detail).not.toContain("os-sandbox");
-    expect(readiness).toHaveBeenCalledExactlyOnceWith("cx-cli", "darwin", expect.any(Function));
+    expect(readiness).toHaveBeenCalledExactlyOnceWith("cx-cli", "darwin", expect.any(Function), { stateDir: used, path: "/klyro-test/bin" });
     for (const whenUnavailable of ["refuse", "guard-only"]) {
       const no = await rows({ ok: false, detail: "it did not hold" }, whenUnavailable);
       expect(no.sandbox).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });

@@ -638,7 +638,7 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
       fixes: [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))],
     };
   }
-  const runtime = resolveRuntime(config, roleRuntime(config, "worker"));
+  const runtime = resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env });
   const support = await cachedReadiness(deps, runtime);
   if (!support.ok) {
     if (runtime.security.sandboxRequired === true) {

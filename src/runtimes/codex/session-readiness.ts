@@ -36,26 +36,26 @@ export interface CheckListener {
 }
 
 export interface SessionReadinessOptions {
-  readonly stateDir: string;
+  /** Klyro's state folder; the environment's without it. */
+  readonly stateDir?: string | undefined;
+  /** The `PATH` Codex runs with; this process's without it. */
+  readonly path?: string | undefined;
   /** Where every session may write, so a session could change the disposable files there. */
-  readonly tempFolders: readonly string[];
-  readonly listen: () => Promise<CheckListener>;
+  readonly tempFolders?: readonly string[];
+  readonly listen?: () => Promise<CheckListener>;
 }
 
-/** The place and the listener of a real check. */
-const realOptions = (): SessionReadinessOptions => ({ stateDir: resolvePaths().stateDir, tempFolders: ["/tmp", "/var/tmp", tmpdir()], listen: listenLocally });
-
-/** The runtime's `sandboxReadiness`. Never throws. Only tests set `options`. */
-export async function sessionSandboxReadiness(command: string, platform: NodeJS.Platform, run: Runner, options?: SessionReadinessOptions): Promise<SandboxSupport> {
+/** The runtime's `sandboxReadiness`. Never throws. Only tests set `tempFolders` and `listen`. */
+export async function sessionSandboxReadiness(command: string, platform: NodeJS.Platform, run: Runner, options: SessionReadinessOptions = {}): Promise<SandboxSupport> {
   try {
-    const { stateDir, tempFolders, listen } = options ?? realOptions();
+    const { stateDir = resolvePaths().stateDir, path = process.env.PATH, tempFolders = ["/tmp", "/var/tmp", tmpdir()], listen = listenLocally } = options;
     const parent = await checkParent(stateDir, tempFolders, platform);
     if (parent === undefined) return { ok: false, detail: NO_PLACE_TO_CHECK };
     const listener = await listen();
     try {
       const root = await mkdtemp(join(parent, "klyro-codex-session-"));
       try {
-        if (await sessionIsHeld(command, platform, run, root, listener)) return { ok: true, detail: SESSIONS_HELD };
+        if (await sessionIsHeld(command, platform, run, path, root, listener)) return { ok: true, detail: SESSIONS_HELD };
       } finally {
         await rm(root, { recursive: true, force: true });
       }
@@ -92,7 +92,7 @@ const checkPolicy = (stateDir: string): SecurityPolicy => ({
 });
 
 /** One run in the disposable folder `root`, a real path. */
-async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Runner, root: string, listener: CheckListener): Promise<boolean> {
+async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Runner, path: string | undefined, root: string, listener: CheckListener): Promise<boolean> {
   const worktree = join(root, "state", "worktrees", "klyro", "check", "1");
   const home = join(root, "home");
   const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home);
@@ -110,7 +110,7 @@ async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Ru
   await listener.reach();
   const result = await run(command, ["sandbox", "--profile", name, "--", process.execPath, join(import.meta.dirname, "session-check.js"), String(listener.port)], {
     cwd: worktree,
-    env: { PATH: process.env.PATH, HOME: home, CODEX_HOME: codexHome },
+    env: { PATH: path, HOME: home, CODEX_HOME: codexHome },
     timeoutMs: 15_000,
   });
   if (result.code !== 0 || result.stdout !== SESSION_HELD) return false;

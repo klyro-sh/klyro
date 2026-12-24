@@ -100,7 +100,7 @@ describe("the call", () => {
       seen = { program, args, options: options!, p, profile: await readFile(join(p.codexHome, `${args[2]}.config.toml`), "utf8"), codexHome: await readdir(p.codexHome) };
       for (const path of mayWrite(p)) await writeFile(path, TEXT);
       return HELD;
-    }, { stateDir, tempFolders: [], listen: async () => listener });
+    }, { stateDir, path: "/klyro-test/bin", tempFolders: [], listen: async () => listener });
     expect(support).toEqual(YES);
 
     const { program, args, options, p, profile, codexHome } = seen!;
@@ -109,7 +109,7 @@ describe("the call", () => {
     expect(program).toBe("cx-cli");
     expect(name).toMatch(/^klyro-[0-9a-f]{16}$/);
     expect(args).toEqual(["sandbox", "--profile", name, "--", process.execPath, join(import.meta.dirname, "../src/runtimes/codex/session-check.js"), String(PORT)]);
-    expect(options).toEqual({ cwd: join(p.root, "state/worktrees/klyro/check/1"), env: { PATH: process.env.PATH, HOME: p.home, CODEX_HOME: p.codexHome }, timeoutMs: 15_000 });
+    expect(options).toEqual({ cwd: join(p.root, "state/worktrees/klyro/check/1"), env: { PATH: "/klyro-test/bin", HOME: p.home, CODEX_HOME: p.codexHome }, timeoutMs: 15_000 });
     expect(codexHome).toEqual([`${name}.config.toml`]);
 
     const state = join(p.root, "state");

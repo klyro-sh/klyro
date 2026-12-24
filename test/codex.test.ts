@@ -7,14 +7,14 @@ import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
 import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
-import { resolveRuntime } from "../src/runtimes/index.js";
+import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { tempDir, tempPaths } from "./helpers.js";
 
 it("keeps Claude as the default and rejects unknown runtime values", () => {
   expect(parseConfig({}).defaultRuntime).toBe("claude-code");
   expect(() => parseConfig({ sessions: { runtime: "other" } })).toThrow();
 });
-const codex = () => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx");
+const codex = (deps: RuntimeDeps = {}) => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx", deps);
 
 it("refuses every session member but the policy with one clear sentence", async () => {
   const runtime = codex();
@@ -34,15 +34,10 @@ it("refuses every session member but the policy with one clear sentence", async 
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });
 
-it("tries its sandbox under the state folder the environment names, and starts no Codex when that is in a temp folder", async () => {
+it("tries its sandbox under the state folder it was given, and starts no Codex when that is in a temp folder", async () => {
   const run = vi.fn<Runner>();
   // The test's own folder is in `tmpdir()`, so the check goes no further, and never to the owner's state folder.
-  vi.stubEnv("KLYRO_STATE_DIR", await tempDir());
-  try {
-    expect(await codex().security.sandboxReadiness("darwin", run)).toEqual({ ok: false, detail: NO_PLACE_TO_CHECK });
-  } finally {
-    vi.unstubAllEnvs();
-  }
+  expect(await codex({ stateDir: await tempDir() }).security.sandboxReadiness("darwin", run)).toEqual({ ok: false, detail: NO_PLACE_TO_CHECK });
   expect(run).not.toHaveBeenCalled();
 });
 
