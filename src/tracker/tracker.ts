@@ -24,6 +24,14 @@ export class StatusConflictError extends Error {
   }
 }
 
+/** The tracker did not say how the request that opens a ticket ended: it may have worked. */
+export class TicketWriteUnconfirmedError extends Error {
+  constructor(detail: string, options?: ErrorOptions) {
+    super(`the tracker did not confirm the write: ${detail}`, options);
+    this.name = "TicketWriteUnconfirmedError";
+  }
+}
+
 export interface ReadResult<T> {
   readonly value: T;
   /** False when GitHub was rate limited and this is the last good answer. */
@@ -134,6 +142,13 @@ export interface Tracker {
   createTicket(track: TicketRef, repo: { owner: string; repo: string }, title: string, body: string): Promise<TicketRef>;
   /** Opens a new ticket on no track; `klyro finding promote` prints and records its link, so it is returned. */
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
+  /**
+   * Opens a ticket on no track and without any mark of Klyro's, for
+   * `klyro worker follow-up`, with one request that is never repeated after a
+   * failure. Throws a TicketWriteUnconfirmedError when the tracker does not say
+   * whether the ticket was opened, and the tracker's own error when it refused.
+   */
+  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]>;
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void>;
   /** Closes a ticket as completed, for a change that merged without closing it. */

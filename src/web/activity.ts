@@ -90,7 +90,8 @@ export const RECORDED_ROUTES: Readonly<Record<string, RecordedRoute>> = {
   postDevices: {
     subject: ({ body }) => {
       const { action } = body as z.infer<typeof devicesBody>;
-      return action.id === "device-revoke" ? `${action.id} ${action.device}` : action.id;
+      if (action.id === "device-revoke") return `${action.id} ${action.device}`;
+      return action.id === "client-revoke" ? `${action.id} ${action.client}` : action.id;
     },
   },
   postHealthAction: { subject: ({ body }) => (body as z.infer<typeof healthActionBody>).action },
