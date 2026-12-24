@@ -6,7 +6,7 @@ import { DEFAULT_SWITCHES, SWITCH_NAMES } from "../src/tracks/registry.js";
 import { configFields } from "../src/web/admin.js";
 import type { ConfigField } from "../src/web/shared-admin.js";
 import { configChangeSigned, SIGNED_SWITCHES } from "../src/web/shared-admin.js";
-import { type SettingHelp, settingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/shared-settings-help.js";
+import { RUNTIME_SETTINGS, type SettingHelp, settingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/shared-settings-help.js";
 
 /**
  * The catalogue checked against the schema, the switches and the signed lists.
@@ -151,6 +151,15 @@ describe("settingHelp", () => {
       expect(help?.related.filter((related) => settingHelp(related) === undefined), key).toEqual([]);
     }
     expect(settingHelp("runtimes.any.plugin")?.confirm?.value).toBe(false);
+  });
+
+  it("says for each setting which kinds have it, as the config view lists them", () => {
+    const fields = configFields(parseConfig(raw), raw).map((f) => f.key);
+    for (const setting of RUNTIME_SETTINGS) {
+      const kinds = Object.entries(raw.runtimes).flatMap(([id, { kind }]) => (fields.includes(`runtimes.${id}.${setting}`) ? [kind] : []));
+      expect(kinds.length, setting).toBeGreaterThan(0);
+      expect(settingHelp(`runtimes.any.${setting}`)?.what, setting).toContain(`Only a runtime of the kind ${kinds.join(" or ")} has this setting.`);
+    }
   });
 
   it("gives the catalogue's own entry for its keys, and none for what is no setting", () => {

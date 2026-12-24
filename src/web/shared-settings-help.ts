@@ -1183,7 +1183,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Klyro plugin`,
-        what: `Loads Klyro's Claude Code plugin into every session on the runtime ${id}: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads.`,
+        what: `Loads Klyro's Claude Code plugin into every session on the runtime ${id}: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads. Only a runtime of the kind claude-code has this setting.`,
         when: "Leave it on. Turn it off only to debug a session without Klyro's plugin.",
         default: "true: every session on it loads the plugin.",
         options: onOff("Sessions on it load Klyro's rules, playbooks, helpers and guard.", "Sessions on it start without them: no guard, and no Klyro playbook."),
@@ -1195,7 +1195,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Permission mode`,
-        what: `Passed to Claude Code as --permission-mode for every session on the runtime ${id}: how much a session may do without asking.`,
+        what: `Passed to Claude Code as --permission-mode for every session on the runtime ${id}: how much a session may do without asking. Only a runtime of the kind claude-code has this setting.`,
         when: "Change it only when you know which prompts you want sessions to skip or keep.",
         default: "null: Claude Code's own default mode.",
         options: PERMISSION_OPTIONS,
@@ -1207,7 +1207,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Command`,
-        what: `The program Klyro runs for the runtime ${id}: a name on PATH or an absolute path. A session that already runs keeps the program it started with.`,
+        what: `The program Klyro runs for the runtime ${id}: a name on PATH or an absolute path. A session that already runs keeps the program it started with. Only a runtime of the kind claude-code or codex has this setting.`,
         when: "Set it when this runtime's program is installed under another name or outside PATH.",
         default: "The kind's own program, found on PATH: claude for claude-code, codex for codex.",
         confirm: { text: `Whatever runs on the runtime ${id} will run the program named here, as you and with your sign-in. Change it?` },
@@ -1218,7 +1218,7 @@ function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
       return {
         ...common,
         title: `${id}: Local server`,
-        what: `The server on this machine that the runtime ${id} asks, and its model: rec with its model flint, or an openai-compatible one with a model and an address on this machine. klyro local-ask and the blind pick can use it; no session runs on it.`,
+        what: `The server on this machine that the runtime ${id} asks, and its model: rec with its model flint, or an openai-compatible one with a model and an address on this machine. klyro local-ask and the blind pick can use it; no session runs on it. Only a runtime of the kind local-pi has this setting.`,
         when: "Change it when the server listens on another port or you want another of its models.",
         default: "None: a local-pi runtime always names its server.",
         confirm: { text: `klyro local-ask, and the blind pick if it uses the runtime ${id}, will send their prompts to this server and model. Change it?` },
