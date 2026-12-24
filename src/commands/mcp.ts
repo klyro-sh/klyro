@@ -2,7 +2,8 @@ import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import type { Command } from "commander";
 import { type KlyroConfig, loadConfig, runtimeEntries } from "../config.js";
-import { type ContextDeps, mcpServices, serveRecordStore } from "../context.js";
+import { type ContextDeps, createInbox, mcpServices, serveRecordStore } from "../context.js";
+import type { Decision } from "../decisions/model.js";
 import { resolveRuntime } from "../runtimes/index.js";
 import { createMcpServer, type McpWriteServices, runMcpServer } from "../mcp/server.js";
 import { addFriction } from "./extras.js";
@@ -26,6 +27,12 @@ export function mcpWriteServices(deps: ContextDeps, session = OWNER): McpWriteSe
     addFinding: (input) => addFinding(deps, input, session),
     addFriction: (input) => addFriction(deps, input, session),
   };
+}
+
+/** `decision_withdraw`'s write: only a decision still without an answer, checked under the store's lock. */
+export async function withdrawOpenDecision(deps: ContextDeps, id: string, reason: string): Promise<Decision> {
+  const { inbox } = await createInbox(deps);
+  return inbox.store.withdraw(id, reason, { answerAt: undefined, keepDeclined: true });
 }
 
 /** A path as a shell reads it: single-quoted when it holds anything but letters, digits and `/._-`. */
@@ -60,12 +67,13 @@ const processStdio = (): McpStdio => ({ input: process.stdin, output: process.st
 
 /**
  * `klyro mcp`: the MCP server for the owner's own MCP client, over stdio. Its tools
- * read tracks, tickets and decisions, and write only findings and friction entries.
+ * read tracks, tickets and decisions, write findings and friction entries, and withdraw
+ * an open decision once the owner typed a code in the client's dialog.
  */
 export function registerMcpCommands(program: Command, deps: ContextDeps, io: CommandIo & { readonly stdio?: McpStdio }): void {
   program
     .command("mcp")
-    .description("Serve Klyro's MCP server over stdio, for your own MCP client: reads, plus findings and friction entries")
+    .description("Serve Klyro's MCP server over stdio, for your own MCP client: reads, findings, friction entries, and withdrawing a decision with a code you type")
     .option("--install", "print the command that connects each configured AI runtime that is an MCP client to it; changes nothing")
     .option("--http", "with --install: the command for a client on another device, over Tailscale")
     .action(async (options: { install?: boolean; http?: boolean }) => {
@@ -90,7 +98,8 @@ export function registerMcpCommands(program: Command, deps: ContextDeps, io: Com
       }
       // stdout is the protocol channel: nothing else is written to it.
       const stdio = io.stdio ?? processStdio();
-      await runMcpServer(createMcpServer({ ...mcpServices(deps), ...mcpWriteServices(deps) }), stdio.input, stdio.output);
+      const server = createMcpServer({ ...mcpServices(deps), ...mcpWriteServices(deps) }, undefined, { withdraw: { write: (id, reason) => withdrawOpenDecision(deps, id, reason) } });
+      await runMcpServer(server, stdio.input, stdio.output);
       // A read still pending past the grace wait holds a socket or a child process open; the server
       // is closed, so the process ends here, once what it wrote to stdout has gone out.
       await new Promise<void>((resolve) => stdio.output.write("", () => resolve()));
