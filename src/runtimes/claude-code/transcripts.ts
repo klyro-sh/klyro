@@ -1,11 +1,13 @@
 import { constants, createReadStream } from "node:fs";
-import { lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
+import { lstat, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { isNotFound } from "../../fsutil.js";
 import type { Env } from "../../paths.js";
-import { safeText, tableText } from "../../text.js";
+import { safeText } from "../../text.js";
+import { lastEntryReader, NODE_FILES, TRANSCRIPT_SCAN_BYTES, type TranscriptFileHandle, type TranscriptFileSystem } from "../last-entry.js";
+import { helperTypeText, modelId, tokenCount } from "../transcript-fields.js";
 import type { TranscriptFile, TranscriptSource, UsageLine } from "../types.js";
 
 /**
@@ -88,10 +90,6 @@ export function parseTranscriptLine(line: string): TranscriptLine | undefined {
   }
 }
 
-/** The most bytes `lastEntryAt` reads back from a transcript's end. */
-export const TRANSCRIPT_SCAN_BYTES = 2 * 1024 * 1024;
-/** One backward read: the size of `TAIL_BYTES` in `src/quality/proof.ts`. */
-const SCAN_CHUNK_BYTES = 64 * 1024;
 /** The `progress` kinds that report the session's own work. */
 const WORK_PROGRESS: ReadonlySet<string> = new Set(["bash_progress", "agent_progress", "mcp_progress"]);
 /** Text Claude Code writes as a user line for a slash command or bash mode (`!`): not the session's work. */
@@ -122,104 +120,12 @@ export function isActivityEntry(line: TranscriptLine): boolean {
   return false;
 }
 
-/** What `lastEntryAt` needs from an open file. */
-export interface TranscriptFileHandle {
-  stat(): Promise<{ isFile(): boolean; ino: number; size: number; mtimeMs: number }>;
-  read(buffer: Uint8Array, offset: number, length: number, position: number): Promise<{ bytesRead: number }>;
-  close(): Promise<void>;
-}
-
-/** The file opens `lastEntryAt` makes; `node:fs/promises` by default, a counting wrapper in tests. */
-export interface TranscriptFileSystem {
-  open(path: string, flags: number): Promise<TranscriptFileHandle>;
-}
-
-const nodeTranscriptFileSystem: TranscriptFileSystem = { open: (path, flags) => open(path, flags) };
-
-/** Each file's last scan: the time of its last activity entry, or undefined for none, kept while its inode and size stay the same. */
-const scans = new Map<string, { readonly ino: number; readonly size: number; readonly at: number | undefined }>();
-/** Sessions come and go; past this many files the oldest scan is dropped. */
-const SCAN_CACHE_LIMIT = 1000;
-
 /**
- * When a transcript last recorded the session's work: the time of its last
- * activity entry (`isActivityEntry`), never later than the file's
- * modification time. A file touched, or grown only by a compaction or hook
- * output, keeps the time of its last real entry. With no activity entry
- * within TRANSCRIPT_SCAN_BYTES of the end, it is the modification time.
- * Undefined when the file cannot be opened or is not a regular file: a FIFO
- * or device is never read. It returns only a time, so no transcript text
- * leaves it, and it swallows read errors.
+ * When a transcript last recorded the session's work (`isActivityEntry`): a
+ * file touched, or grown only by a compaction or hook output, keeps the time
+ * of its last real entry. `lastEntryReader` says how it is read.
  */
-export async function lastEntryAt(file: string, fs: TranscriptFileSystem = nodeTranscriptFileSystem): Promise<number | undefined> {
-  let handle: TranscriptFileHandle;
-  try {
-    // O_NONBLOCK: opening a FIFO for reading must not wait for a writer.
-    handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
-  } catch {
-    return undefined;
-  }
-  try {
-    const info = await handle.stat();
-    if (!info.isFile()) return undefined;
-    const kept = scans.get(file);
-    let at: number | undefined;
-    if (kept !== undefined && kept.ino === info.ino && kept.size === info.size) {
-      at = kept.at;
-    } else {
-      try {
-        at = await scanBack(handle, info.size);
-      } catch {
-        return info.mtimeMs;
-      }
-      scans.delete(file);
-      if (scans.size >= SCAN_CACHE_LIMIT) scans.delete(scans.keys().next().value as string);
-      scans.set(file, { ino: info.ino, size: info.size, at });
-    }
-    return at === undefined ? info.mtimeMs : Math.min(at, info.mtimeMs);
-  } catch {
-    return undefined;
-  } finally {
-    await handle.close().catch(() => undefined);
-  }
-}
-
-/** The time of the last activity entry, reading back from `size` in chunks, at most TRANSCRIPT_SCAN_BYTES in all. */
-async function scanBack(handle: TranscriptFileHandle, size: number): Promise<number | undefined> {
-  let end = size;
-  let scanned = 0;
-  // The start of a line whose beginning lies in a chunk not read yet.
-  let carry: Buffer = Buffer.alloc(0);
-  while (end > 0 && scanned < TRANSCRIPT_SCAN_BYTES) {
-    const length = Math.min(SCAN_CHUNK_BYTES, end, TRANSCRIPT_SCAN_BYTES - scanned);
-    const start = end - length;
-    const chunk = Buffer.alloc(length);
-    let got = 0;
-    while (got < length) {
-      const { bytesRead } = await handle.read(chunk, got, length - got, start + got);
-      if (bytesRead === 0) break;
-      got += bytesRead;
-    }
-    scanned += length;
-    end = start;
-    const data = Buffer.concat([chunk.subarray(0, got), carry]);
-    // Unless the file's start was reached, the text before the first newline may be cut.
-    const cut = start === 0 ? -1 : data.indexOf(0x0a);
-    if (start > 0 && cut === -1) {
-      carry = data;
-      continue;
-    }
-    carry = data.subarray(0, cut + 1 > 0 ? cut : 0);
-    const lines = data.subarray(cut + 1).toString("utf8").split("\n");
-    for (let i = lines.length - 1; i >= 0; i--) {
-      const text = lines[i] ?? "";
-      if (text.trim() === "") continue;
-      const line = parseTranscriptLine(text);
-      if (line !== undefined && isActivityEntry(line)) return Date.parse(line.timestamp as string);
-    }
-  }
-  return undefined;
-}
+export const lastEntryAt = lastEntryReader(parseTranscriptLine, isActivityEntry);
 
 /** The id inside the notice Claude Code writes when a background shell ends: `<task-notification>…<task-id>ID</task-id>`. */
 const TASK_ENDED = /^\s*<task-notification>[\s\S]*?<task-id>([A-Za-z0-9_-]{1,100})<\/task-id>/;
@@ -238,6 +144,8 @@ function endedShell(line: TranscriptLine): string | undefined {
   return typeof notice === "string" ? TASK_ENDED.exec(notice)?.[1] : undefined;
 }
 
+/** Sessions come and go; past this many files the oldest read is dropped. */
+const SHELL_READS_LIMIT = 1000;
 /** Each file's last read: when each shell that has not ended started, kept while its inode and size stay the same. */
 const shellReads = new Map<string, { readonly ino: number; readonly size: number; readonly startedAt: readonly number[] }>();
 
@@ -249,7 +157,7 @@ const shellReads = new Map<string, { readonly ino: number; readonly size: number
  * counts as ended. The file is read again only once it changed. Only a count
  * leaves it. 0 when the file cannot be read or is not a regular file.
  */
-export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = nodeTranscriptFileSystem): Promise<number> {
+export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = NODE_FILES): Promise<number> {
   let handle: TranscriptFileHandle;
   try {
     handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
@@ -287,7 +195,7 @@ export async function runningBackgroundShells(file: string, since: number, fs: T
     }
     const startedAt = [...running.values()];
     shellReads.delete(file);
-    if (shellReads.size >= SCAN_CACHE_LIMIT) shellReads.delete(shellReads.keys().next().value as string);
+    if (shellReads.size >= SHELL_READS_LIMIT) shellReads.delete(shellReads.keys().next().value as string);
     shellReads.set(file, { ino: info.ino, size: info.size, startedAt });
     return count(startedAt);
   } catch {
@@ -334,17 +242,7 @@ export async function helperType(transcript: string): Promise<string> {
   } catch {
     // Missing or broken: its tokens still count.
   }
-  if (typeof type !== "string" || type.trim() === "") return "unknown";
-  return tableText([...type.slice(0, 120)].slice(0, 60).join(""));
-}
-
-function tokens(value: unknown): number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : 0;
-}
-
-/** A model id as a report may print it: transcript text, so only a few characters stay and it is cut. Undefined when it is no text. */
-function modelId(value: unknown): string | undefined {
-  return typeof value === "string" && value !== "" ? value.replace(/[^A-Za-z0-9._:/@-]/gu, "?").slice(0, 60) : undefined;
+  return helperTypeText(type);
 }
 
 /** Every line of `text` that parses as a JSON object, reduced to the fields a consumer may use. */
@@ -372,10 +270,10 @@ export function usageLines(text: string): UsageLine[] {
       ...(counted !== undefined
         ? {
             usage: {
-              input: tokens(counted.input_tokens),
-              cacheCreation: tokens(counted.cache_creation_input_tokens),
-              cacheRead: tokens(counted.cache_read_input_tokens),
-              output: tokens(counted.output_tokens),
+              input: tokenCount(counted.input_tokens),
+              cacheCreation: tokenCount(counted.cache_creation_input_tokens),
+              cacheRead: tokenCount(counted.cache_read_input_tokens),
+              output: tokenCount(counted.output_tokens),
             },
           }
         : {}),

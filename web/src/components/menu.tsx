@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, IconButton } from "./button";
 import { classes } from "./classes";
 
@@ -60,6 +60,8 @@ export type MenuItem = {
 export type MenuProps = {
   /** The trigger's accessible name and the menu's aria-label; the trigger's text without an icon. */
   label: string;
+  /** Names the trigger and the menu in place of `label`, which it must hold, where several menus show one label. */
+  accessibleName?: string | undefined;
   /** Makes the trigger an IconButton showing this icon. */
   icon?: ReactNode;
   items: readonly MenuItem[];
@@ -67,7 +69,7 @@ export type MenuProps = {
 };
 
 /** A button that opens a list of actions in a popover. */
-export function Menu({ label, icon, items, className }: MenuProps) {
+export function Menu({ label, accessibleName, icon, items, className }: MenuProps) {
   const id = useId();
   const menuId = `${id}-menu`;
   const [open, setOpen] = useState(false);
@@ -75,6 +77,9 @@ export function Menu({ label, icon, items, className }: MenuProps) {
   const panelRef = useRef<HTMLDivElement>(null);
   // Whether the menu was open when the trigger was pressed: a light dismiss from that same press must not reopen it.
   const openAtPress = useRef<boolean | undefined>(undefined);
+
+  // The item that last had the focus: a new label makes a new button, which would leave the focus nowhere.
+  const lastItem = useRef<Element | null>(null);
 
   const trigger = () => rootRef.current?.querySelector<HTMLButtonElement>(":scope > button") ?? null;
   const close = () => {
@@ -110,6 +115,13 @@ export function Menu({ label, icon, items, className }: MenuProps) {
     panel.addEventListener("toggle", onToggle);
     return () => panel.removeEventListener("toggle", onToggle);
   }, [open]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!open || panel === null || lastItem.current?.isConnected !== false) return;
+    lastItem.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) (enabledItems(panel)[0] ?? allItems(panel)[0])?.focus();
+  }, [open, items]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = event.currentTarget;
@@ -163,16 +175,16 @@ export function Menu({ label, icon, items, className }: MenuProps) {
   return (
     <span ref={rootRef} className={classes("k-menu-root", className)}>
       {icon !== undefined ? (
-        <IconButton label={label} {...triggerProps}>
+        <IconButton label={accessibleName ?? label} {...triggerProps}>
           {icon}
         </IconButton>
       ) : (
-        <Button variant="secondary" size="sm" {...triggerProps}>
+        <Button variant="secondary" size="sm" aria-label={accessibleName} {...triggerProps}>
           {label}
         </Button>
       )}
       {open && (
-        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={label} onKeyDown={onKeyDown}>
+        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={accessibleName ?? label} onFocus={(event) => (lastItem.current = event.target)} onKeyDown={onKeyDown}>
           {items.map((item, index) => (
             <button
               key={`${index}-${item.label}`}

@@ -46,7 +46,7 @@ function currentMark(path: PlacePath, place: PlacePath | undefined): "page" | "t
 }
 
 function Count({ path, counts }: { path: PlacePath; counts: Counts }) {
-  if (path === "/inbox" && counts.inbox !== undefined) return <Counted count={counts.inbox} words="waiting" />;
+  if (path === "/inbox" && counts.inbox !== undefined) return <Counted count={counts.inbox} words="need you" />;
   if (path === "/sessions" && counts.sessions !== undefined) return <Counted count={counts.sessions} words="workers running" />;
   if (path === "/system?tab=health" && counts.toFix !== undefined) return <span className="side-count">{` ${counts.toFix} to fix`}</span>;
   return null;

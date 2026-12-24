@@ -286,6 +286,17 @@ export function controlHeightToken(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
 }
 
+/** `session-open`: the box `selector` finds is not there, or does not scroll sideways inside itself. */
+export function stuckSideways(selector: string): Problem[] {
+  const box = document.querySelector(selector);
+  if (box === null) return [{ selector, detail: "missing" }];
+  const before = box.scrollLeft;
+  box.scrollLeft = before + 40;
+  const moved = box.scrollLeft > before;
+  box.scrollLeft = before;
+  return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
+}
+
 /** `font`: the page's text is not set in Archivo, or no Archivo face has loaded. */
 export function fontMissing(): Problem[] {
   const out: Problem[] = [];
@@ -296,34 +307,25 @@ export function fontMissing(): Problem[] {
   return out;
 }
 
-/**
- * `flag-gap`: two neighbouring flags of one ticket card less than 8px apart, side by side or one
- * above the other. A page with no two flags side by side fails too: it would prove nothing.
- */
-export function flagGaps(): Problem[] {
-  const out: Problem[] = [];
-  let sideBySide = 0;
-  for (const row of document.querySelectorAll(".now-ticket-flags")) {
-    const flags = [...row.children].map((el) => ({ text: (el.textContent ?? "").trim(), r: el.getBoundingClientRect() }));
-    for (const [i, b] of flags.entries()) {
-      const a = flags[i - 1];
-      if (a === undefined) continue;
-      const sameLine = b.r.top < a.r.bottom;
-      if (sameLine) sideBySide++;
-      const gap = sameLine ? b.r.left - a.r.right : b.r.top - a.r.bottom;
-      if (gap < 7.99) out.push({ selector: ".now-ticket-flags", detail: `"${a.text}" and "${b.text}" are ${gap.toFixed(1)}px apart` });
-    }
-  }
-  if (sideBySide === 0) out.push({ selector: ".now-ticket-flags", detail: "no two flags side by side" });
-  return out;
+/** `link-underline`: the pull request's link in the text of a stuck review, open on the Inbox, has no underline, or is not there. */
+export function textLinkUnderline(): Problem[] {
+  const selector = "p.inbox-need-head a";
+  const link = document.querySelector(selector);
+  if (link === null) return [{ selector, detail: "not in the open item's text" }];
+  const line = getComputedStyle(link).textDecorationLine;
+  return line.includes("underline") ? [] : [{ selector, detail: `text-decoration-line is ${line}` }];
 }
 
-/** `link-underline`: the Health link in the paragraph under Now's Health summary has no underline, or is not there. */
-export function healthLinkUnderline(): Problem[] {
-  const link = document.querySelector('section[aria-labelledby="health-summary"] p a[href="/system?tab=health"]');
-  if (link === null) return [{ selector: 'a[href="/system?tab=health"]', detail: "not under the Health summary" }];
-  const line = getComputedStyle(link).textDecorationLine;
-  return line.includes("underline") ? [] : [{ selector: 'a[href="/system?tab=health"]', detail: `text-decoration-line is ${line}` }];
+/** `board-open`: the first row with stages does not show its five columns side by side, in their order. */
+export function boardColumns(): Problem[] {
+  const row = document.querySelector(".now-board-headed");
+  const boxes = [row?.querySelector(".now-track"), ...(row?.querySelectorAll(".now-stage") ?? [])].flatMap((e) => (e ? [e.getBoundingClientRect()] : []));
+  if (boxes.length !== 5) return [{ selector: ".now-board-headed", detail: `columns: ${boxes.length}, not 5` }];
+  const beside = boxes.every((box, i) => {
+    const before = boxes[i - 1];
+    return box.width > 0 && (before === undefined || (box.left >= before.right && Math.abs(box.top - before.top) <= 1));
+  });
+  return beside ? [] : [{ selector: ".now-board-headed", detail: "columns: not side by side" }];
 }
 
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */

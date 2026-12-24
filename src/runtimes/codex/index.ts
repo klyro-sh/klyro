@@ -4,17 +4,18 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
-import { DEFAULT_SCREEN_READER } from "../default-screen.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
+import { CODEX_SCREEN } from "./screen.js";
+import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
-/** What a read-only helper needs, and no more: without `pre-tool-hook` no session role runs on Codex. */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["tool-limits", "helper-confinement"]);
+/** What a read-only helper needs, and the session files' reader: without `pre-tool-hook` no session role runs on Codex. */
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -39,9 +40,11 @@ function unsupported(): never {
 
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
- * the probe. Its hook adapter reads and answers Codex's hook calls, but no
- * session registers them yet (klyro-sh/klyro#630), so `pre-tool-hook` stays
- * undeclared. Every other session member refuses.
+ * the probe. Its screen reader reads Codex's own screens, and its transcript
+ * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
+ * reads and answers Codex's hook calls, but no session registers them yet
+ * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. Every other
+ * session member refuses.
  */
 export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
   return {
@@ -51,13 +54,14 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
-    screen: DEFAULT_SCREEN_READER,
+    screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     delivery: { rulesAppendix: null, plan: unsupported, prepare: unsupported },
     launchArgs: unsupported,
     launchOptions: unsupported,
     promptArgs: unsupported,
     parseLaunchArgs: () => undefined,
+    transcripts: (env, home) => codexTranscripts(env, home),
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: unsupported,

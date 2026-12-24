@@ -9,6 +9,7 @@ const TAKES_EFFECT: Readonly<Record<SettingHelp["takesEffect"], string>> = {
   now: "now: the next command or scheduled run reads it",
   "next-session": "for sessions started after the change",
   restart: "once klyro inbox serve restarts",
+  "remote-setup": "the next time remote access is set up; if it is on, turn it off first",
 };
 
 /**

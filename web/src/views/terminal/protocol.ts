@@ -1,4 +1,7 @@
-import type { RelatedLink, SessionRow } from "../../../../src/web/shared";
+import { duration, type RelatedLink, type SessionRow, type WorkerCount } from "../../../../src/web/shared";
+
+/** The width up to which tokens.css and components.css lay the page out for a phone. */
+export const PHONE_QUERY = "(max-width: 720px)";
 
 /** Waits between reconnects to a session's terminal; the last one repeats. */
 export const BACKOFF_MS = [1_000, 2_000, 4_000, 8_000, 15_000] as const;
@@ -27,7 +30,7 @@ export function screenPath(name: string, ansi: boolean): string {
   return `/api/v1/sessions/${encodeURIComponent(name)}/screen${ansi ? "?ansi=1" : ""}`;
 }
 
-/** The pane bar's links, from the server's related list: a manager's track or a worker's ticket, and the PR; only https URLs. */
+/** The header's links, from the server's related list: a manager's track or a worker's ticket, and the PR; only https URLs. */
 export function paneLinks(row: SessionRow): { issue?: string; pr?: string } {
   const related: readonly RelatedLink[] = row.related ?? [];
   const issue = httpsOnly(related.find((r) => r.kind === (row.role === "manager" ? "track" : "ticket"))?.href);
@@ -66,12 +69,73 @@ export function groupByTrack(rows: readonly SessionRow[]): TrackGroup[] {
 
 export const STORED_SESSION = "klyro.session";
 
-/** The session to show: `?session=` first, else the one last shown, each only while it is listed. */
-export function chooseSession(rows: readonly SessionRow[], search: string, stored: string | null): string | undefined {
-  const listed = (name: string | null) => name !== null && rows.some((r) => r.name === name);
-  const asked = new URLSearchParams(search).get("session");
-  if (listed(asked)) return asked ?? undefined;
-  return listed(stored) ? (stored ?? undefined) : undefined;
+/** The session to show: the one the address asks for, else the one last shown; only a listed one, and never another than the one asked for. */
+export function chooseSession(rows: readonly SessionRow[], asked: string | undefined, stored: string | null): string | undefined {
+  const name = asked ?? stored;
+  return rows.find((r) => r.name === name)?.name;
+}
+
+export type SessionDot = "good" | "warn" | "bad" | "idle";
+
+/** What a session does, in words, and its dot: the Sessions page's row and header. The server's `detail` is not in it. */
+export function sessionState(row: SessionRow, now: number): { words: string; dot: SessionDot } {
+  const doing = row.activity?.state;
+  const since = Date.parse(row.activity?.since ?? "");
+  const time = Number.isNaN(since) ? undefined : duration(now - since);
+  const lasting = (words: string) => (time === undefined ? words : `${words}, for ${time}`);
+  const ended = (state: string | undefined) => state === "exited" || state === "gone";
+  if (ended(row.state) || ended(doing)) return { words: "Ended", dot: "idle" };
+  switch (doing) {
+    case "working":
+      // No time: its `since` is the last sign of life, not the start of the work.
+      return { words: "Working", dot: "good" };
+    case "waiting-permission":
+      return { words: lasting("Waiting for permission"), dot: "warn" };
+    case "waiting-input":
+      return { words: lasting("Waiting for an answer"), dot: "warn" };
+    case "waiting-manager":
+      return { words: lasting("Waiting for its manager"), dot: "warn" };
+    case "idle":
+      if (row.role !== "worker") return { words: "Waiting for events", dot: "idle" };
+      return { words: time === undefined ? "Its turn ended" : `Its turn ended ${time} ago`, dot: "idle" };
+    case "retrying":
+      return { words: "Trying again after an API error", dot: "warn" };
+    case "stalled":
+      return { words: time === undefined ? "Stalled" : `Stalled for ${time}`, dot: "bad" };
+    case "quiet":
+      return { words: `Quiet for ${time ?? "a while"}`, dot: "bad" };
+  }
+  if (doing === "needs-trust" || row.state === "needs-trust") return { words: "Waits for you to trust its folder", dot: "warn" };
+  if (doing === undefined && row.state === "needs-attention") return { words: "Waiting for a choice", dot: "warn" };
+  if (doing === undefined && row.state === "running") return { words: "Running", dot: "idle" };
+  return { words: doing ?? row.state, dot: "idle" };
+}
+
+/** What a session works on: its ticket's title, else its ref. */
+export function sessionTitle(row: SessionRow): string {
+  if (row.role === "manager") return "Manager";
+  if (row.role === "triage") return "Daily triage";
+  return row.title ?? row.ref;
+}
+
+/**
+ * The session as the terminal's lines name it, so that keys do not go to the wrong one: its title and its track, as
+ * "Manager (Portal)". Where another listed session reads the same, a worker's ref or the track's ref is added.
+ */
+export function sessionLabel(row: SessionRow, rows: readonly SessionRow[], names: { nameOf(ref: string): string; withRef(ref: string): string }): string {
+  const others = rows.filter((r) => r.name !== row.name);
+  const title = sessionTitle(row);
+  const withTicket = row.role === "worker" && title !== row.ref && others.some((r) => sessionTitle(r) === title) ? `${title} ${row.ref}` : title;
+  const { track } = row;
+  if (track === undefined) return withTicket;
+  // The owner may give two tracks one name.
+  const shared = others.some((r) => r.track !== undefined && r.track.toLowerCase() !== track.toLowerCase() && names.nameOf(r.track) === names.nameOf(track));
+  return `${withTicket} (${shared ? names.withRef(track) : names.nameOf(track)})`;
+}
+
+/** "5 of 8 workers", with the sleeping ones when there are any. */
+export function workersLine({ taken, limit, asleep }: WorkerCount): string {
+  return `${taken} of ${limit} workers${asleep > 0 ? `, ${asleep} asleep` : ""}`;
 }
 
 /** Opens a link from the terminal only when it is http or https, in a new tab that cannot reach this page. */

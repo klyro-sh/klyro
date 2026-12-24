@@ -11,11 +11,22 @@ import { RUNTIME_ENV_CREDENTIALS } from "../runtimes/credentials.js";
 /** Control characters, and those a deny rule reads as a pattern. */
 export const PATTERN_CHARACTERS = /[\x00-\x1f*?[\]\\]/;
 
-/** The credential files `env` names, without those no deny rule can name: a relative folder is another one in each session. */
+/**
+ * Why no deny rule can name a file in the folder that `variable` names: a
+ * relative folder is another one in each session. Undefined for a folder one
+ * can name, and for no folder at all: an empty value counts as unset.
+ */
+export function namedFolderProblem(variable: string, folder: string | undefined): string | undefined {
+  if (folder === undefined || folder === "") return undefined;
+  if (!isAbsolute(folder)) return `${variable} is a relative path`;
+  return PATTERN_CHARACTERS.test(folder) ? `${variable} holds a character that deny rules read as a pattern` : undefined;
+}
+
+/** The credential files `env` names, without those no deny rule can name. */
 function namedBy(env: Env): string[] {
   return RUNTIME_ENV_CREDENTIALS.flatMap(({ variable, file }) => {
     const folder = env[variable];
-    return folder !== undefined && isAbsolute(folder) && !PATTERN_CHARACTERS.test(folder) ? [join(folder, file)] : [];
+    return folder && namedFolderProblem(variable, folder) === undefined ? [join(folder, file)] : [];
   });
 }
 

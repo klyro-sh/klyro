@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, flagGaps, fontMissing, healthLinkUnderline, listDetailState, navigationProblems } from "../e2e/page-checks";
+import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, navigationProblems, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -70,25 +70,6 @@ describe("controlHeightToken", () => {
   });
 });
 
-describe("flagGaps", () => {
-  const card = (...boxes: string[]) => `<span class="now-ticket-flags">${boxes.map((b, i) => `<span data-box="${b}">f${i}</span>`).join("")}</span>`;
-
-  it("passes flags 8px apart side by side and one above the other", () => {
-    layOut(card("0,0,40,10", "48,0,40,10", "0,18,40,10"));
-    expect(flagGaps()).toEqual([]);
-  });
-
-  it("names flags that stand too close either way", () => {
-    layOut(card("0,0,40,10", "44,0,40,10", "0,12,40,10"));
-    expect(flagGaps().map((p) => p.detail)).toEqual(['"f0" and "f1" are 4.0px apart', '"f1" and "f2" are 2.0px apart']);
-  });
-
-  it("fails a page with no two flags side by side", () => {
-    layOut(card("0,0,40,10") + card("0,0,40,10", "0,18,40,10"));
-    expect(flagGaps().map((p) => p.detail)).toEqual(["no two flags side by side"]);
-  });
-});
-
 describe("fontMissing", () => {
   const withFaces = (...faces: Array<{ family: string; status: string }>) => Object.defineProperty(document, "fonts", { value: new Set(faces), configurable: true });
 
@@ -105,16 +86,34 @@ describe("fontMissing", () => {
   });
 });
 
-describe("healthLinkUnderline", () => {
-  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/system?tab=health" style="${style}">Every check</a></p></section>`;
+describe("textLinkUnderline", () => {
+  const page = (style: string) => `<p class="inbox-need-head">PR <a href="https://github.com/o/r/pull/1" style="${style}">r#1</a> waits</p>`;
 
   it("passes an underlined link and names one without, or a missing one", () => {
     layOut(page("text-decoration-line: underline"));
-    expect(healthLinkUnderline()).toEqual([]);
+    expect(textLinkUnderline()).toEqual([]);
     layOut(page("text-decoration-line: none"));
-    expect(healthLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
+    expect(textLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
     layOut("");
-    expect(healthLinkUnderline()).toHaveLength(1);
+    expect(textLinkUnderline()).toHaveLength(1);
+  });
+});
+
+describe("boardColumns", () => {
+  const row = (boxes: readonly string[]) => {
+    const [track = "", ...stages] = boxes;
+    layOut(`<article class="now-board now-board-headed"><header class="now-track" data-box="${track}"></header>${stages.map((b) => `<section class="now-stage" data-box="${b}"></section>`).join("")}</article>`);
+    return boardColumns().map((p) => p.detail);
+  };
+  const beside = ["0,0,100,90", "110,0,100,50", "220,0,100,50", "330,0,100,50", "440,0,100,50"];
+
+  it("passes five columns side by side, and names a stage under another, one that overlaps and a missing one", () => {
+    expect(row(beside)).toEqual([]);
+    expect(row([...beside.slice(0, 4), "110,60,100,50"])).toEqual(["columns: not side by side"]);
+    expect(row([...beside.slice(0, 4), "400,0,100,50"])).toEqual(["columns: not side by side"]);
+    expect(row(beside.slice(0, 4))).toEqual(["columns: 4, not 5"]);
+    layOut("");
+    expect(boardColumns()).toHaveLength(1);
   });
 });
 
@@ -207,5 +206,20 @@ describe("listDetailState", () => {
       document.querySelector<HTMLElement>(`.k-list-detail ${selector}`)?.focus();
       expect(listDetailState("chosen")?.focus).toBe(name);
     }
+  });
+});
+
+describe("session-open's own checks", () => {
+  it("fails for a box that is missing or does not scroll sideways, and leaves one that does where it was", () => {
+    layOut('<div id="box"></div>');
+    const box = document.querySelector("#box") as HTMLElement;
+    let left = 0;
+    let most = 0;
+    Object.defineProperty(box, "scrollLeft", { get: () => left, set: (n: number) => (left = Math.min(n, most)) });
+    expect(stuckSideways("#none")).toEqual([{ selector: "#none", detail: "missing" }]);
+    expect(stuckSideways("#box")).toHaveLength(1);
+    most = 300;
+    expect(stuckSideways("#box")).toEqual([]);
+    expect(left).toBe(0);
   });
 });

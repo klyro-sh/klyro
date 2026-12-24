@@ -26,6 +26,13 @@ import { FakeClock, tempPaths } from "./helpers.js";
 import { runtimeDisplayNames } from "./runtime-names.js";
 
 describe("config", () => {
+  it("has identity.signIn on unless the config says false, with no config file too", async () => {
+    expect((await loadConfig((await tempPaths()).configFile)).config.identity.signIn).toBe(true);
+    for (const [raw, on] of [[{}, true], [{ identity: {} }, true], [{ identity: { signIn: true } }, true], [{ identity: { signIn: false } }, false]] as const) {
+      expect(parseConfig(raw).identity.signIn, JSON.stringify(raw)).toBe(on);
+    }
+  });
+
   it("defaults github.budgetGuardPercent to 20, takes 0 to 50, and refuses -1, 51 and 20.5", () => {
     expect(parseConfig({}).github.budgetGuardPercent).toBe(20);
     for (const value of [0, 50]) expect(parseConfig({ github: { budgetGuardPercent: value } }).github.budgetGuardPercent).toBe(value);
@@ -308,6 +315,11 @@ describe("config", () => {
     const codeHost = explainSetting("providers.codeHost").text;
     expect(codeHost).toContain("Risk: high");
     expect(codeHost).toContain("Confirmation: Klyro will open, check and merge the changes of every repo not listed per repo on this code host. Change it?");
+
+    const port = await explain("remote.port");
+    expect(failed).toBe(0);
+    expect(port).toMatch(/Takes effect: .*remote access is set up.*\(src\/remote\/admin\.ts\)/);
+    expect(port).toContain("turn remote access off");
 
     const nope = await explain("nope");
     expect(failed).toBe(1);

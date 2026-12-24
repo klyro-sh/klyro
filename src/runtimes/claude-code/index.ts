@@ -89,5 +89,6 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     signInArgs: CLAUDE_SIGN_IN_ARGS,
     probe: (run) => claudeProbe(command, run),
     mcpAddArgv: (server) => [command, "mcp", "add", "--transport", "stdio", "--scope", "user", "klyro", "--", ...server],
+    mcpAddHttpArgv: (url) => [CLAUDE_CODE_DEFAULTS.command, "mcp", "add", "--transport", "http", "--scope", "user", "klyro", url],
   };
 }

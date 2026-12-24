@@ -17,3 +17,20 @@ export function stubOs(dark: boolean): { set(next: boolean): void } {
     },
   };
 }
+
+/** A stubbed matchMedia for the width of narrow.ts, for the web app's tests: no other query matches. Gives what changes the width. */
+export function stubWidth(narrow: boolean): (next: boolean) => void {
+  let now = narrow;
+  const listeners = new Set<() => void>();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return query === "(max-width: 720px)" && now;
+    },
+    addEventListener: (_: string, l: () => void) => listeners.add(l),
+    removeEventListener: (_: string, l: () => void) => listeners.delete(l),
+  }));
+  return (next) => {
+    now = next;
+    for (const l of listeners) l();
+  };
+}

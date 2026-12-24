@@ -26,9 +26,10 @@ export type SettingRisk = "low" | "high";
  * When a change applies:
  * - "now": the next command or scheduled run that reads it (each reads the config afresh);
  * - "next-session": sessions started after the change; running sessions keep what they started with;
- * - "restart": once `klyro inbox serve` restarts.
+ * - "restart": once `klyro inbox serve` restarts;
+ * - "remote-setup": when `klyro remote setup` next adds a route, so once remote access was turned off and is set up.
  */
-export type SettingTakesEffect = "now" | "next-session" | "restart";
+export type SettingTakesEffect = "now" | "next-session" | "restart" | "remote-setup";
 
 /** One value a setting takes, and what it means. */
 export interface SettingOption {
@@ -73,6 +74,12 @@ export interface SettingHelp {
 }
 
 export type SettingsHelp = Readonly<Record<string, SettingHelp>>;
+
+/** How a saved remote port comes into use, for both ports. */
+const REMOTE_PORT_STEPS =
+  "To use the new port, turn remote access off if it is on, then set it up. " +
+  "When the Tailscale address changes, its port included, each device registers its passkey again with a new code. " +
+  "Turn off reports a route it left: run klyro remote off again once Tailscale runs, or, for a route that stays, remove it in tailscale serve yourself or set up on a free port with klyro remote setup --https-port <port>.";
 
 const EFFORT_OPTIONS: readonly SettingOption[] = [
   { value: "low", text: "Fastest and cheapest; little thinking before acting." },
@@ -522,8 +529,8 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Inbox ----
   "inbox.port": {
     title: "Web app port",
-    what: "The local port the web app is served on, at http://localhost:<port>.",
-    when: "Change it when another program already uses the port.",
+    what: "The local port the web app is served on, at http://localhost:<port>. After a change the page answers at the new address once klyro inbox serve restarts, and no longer at the old one. While passkey sign-in is on, each browser signs in there again with its passkey.",
+    when: "Change it when another program already uses the port. If the new port is taken, neither this page nor the Tailscale page comes up: run klyro config set inbox.port <port> with a free port in a terminal on Klyro's Mac, then restart klyro inbox serve.",
     default: "6767.",
     units: "port",
     range: { min: 1024, max: 65535 },
@@ -701,27 +708,27 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.port": {
     title: "Remote backend port",
-    what: "The loopback port tailscale serve proxies to; nothing else reaches it.",
-    when: "Change it when another program already uses the port.",
+    what: "The loopback port tailscale serve proxies to; nothing else reaches it. Set up reads it, and Klyro listens on the port of the route that set up recorded, so saving a new one moves nothing by itself.",
+    when: `Change it when another program already uses the port. ${REMOTE_PORT_STEPS}`,
     default: "6780.",
     units: "port",
     range: { min: 1024, max: 65535 },
     risk: "high",
-    confirm: { text: "Remote access will listen on another local port. Change it?" },
-    takesEffect: "now",
-    source: "src/remote/access.ts",
+    confirm: { text: "The next set up of remote access will use this local port; saving it changes no route that is there now. Change it?" },
+    takesEffect: "remote-setup",
+    source: "src/remote/admin.ts",
     related: ["remote.enabled", "inbox.port"],
   },
   "remote.httpsPort": {
     title: "Remote HTTPS port",
-    what: "The HTTPS port klyro remote setup uses when 443 is taken in your own serve config.",
-    when: "Change it when 8443 is taken too.",
+    what: "The HTTPS port klyro remote setup tries when 443 is taken in your own serve config. It is read only when set up adds a route: a route in place keeps its port, so saving a new one moves nothing by itself.",
+    when: `Change it when 8443 is taken too. ${REMOTE_PORT_STEPS}`,
     default: "8443.",
     units: "port",
     range: { min: 1, max: 65535 },
     risk: "high",
-    confirm: { text: "Remote access will be served on another HTTPS port. Change it?" },
-    takesEffect: "now",
+    confirm: { text: "The next set up of remote access that adds a route will try this HTTPS port when 443 is taken; saving it changes no route that is there now. Change it?" },
+    takesEffect: "remote-setup",
     source: "src/remote/admin.ts",
     related: ["remote.enabled", "remote.port"],
   },
@@ -732,7 +739,7 @@ const CONFIG_HELP: SettingsHelp = {
     default: "false: only Decisions, Sessions, More and the OAuth approval page are served remotely.",
     options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions, More and the OAuth approval page over Tailscale."),
     risk: "high",
-    confirm: { value: true, text: "Anyone holding an unlocked device signed in to your Tailscale login will control Klyro, the web terminal included. Turn the full portal on?" },
+    confirm: { value: true, text: "While remote access is on, anyone holding an unlocked device signed in to your Tailscale login can then use the whole portal: every owner action (starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings) and the web terminal, which runs commands on Klyro's Mac as you. While identity.signIn is on, the device also needs a passkey sign-in; while it is off, it needs none. Turn the full portal on?" },
     takesEffect: "now",
     source: "src/remote/access.ts",
     related: ["remote.enabled"],
@@ -742,13 +749,12 @@ const CONFIG_HELP: SettingsHelp = {
   "identity.signIn": {
     title: "Passkey sign-in",
     what: "Asks for your passkey on the localhost page and the Tailscale page: without a signed-in session, every API call and the web terminal are refused. On the Tailscale page a device needs a code for its first sign-in: from klyro identity code for a passkey it has, or from klyro remote enroll to register one. A change counts within 5 seconds.",
-    when: "Turn it on so a program that can reach the port, such as a Klyro session, cannot act as you.",
-    default: "false: neither page asks for a sign-in.",
+    when: "Leave it on, so a program that can reach the port, such as a Klyro session, cannot act as you. Turn it off only when a program of your own must call the API, or while you cannot sign in: any local program, and any device let in over Tailscale, can then act as you.",
+    default: "true: both pages ask for a passkey sign-in.",
     options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
-      value: true,
-      text: "Check first that the registered passkey is yours. This page asks for sign-in at its next refused request, and the first sign-in needs a code from klyro identity code. On the Tailscale page a device needs a code for its first sign-in too. klyro config set identity.signIn false turns sign-in off again. Streams and terminals open elsewhere stay open until klyro inbox serve restarts. Turn sign-in on?",
+      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open stay open until klyro inbox serve restarts. Change it?",
     },
     takesEffect: "now",
     source: "src/context.ts",
@@ -837,7 +843,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.tracker": {
     title: "Tracker",
     what: "Whether Klyro also runs Linear tracks, whose refs start with linear:. GitHub tracks keep working either way, and pull requests stay on GitHub.",
-    when: "Select Linear after configuring the team mapping and owner-only key.",
+    when: "Select Linear after setting the team mapping, providers.linear in All settings, and the owner-only key.",
     default: "github: GitHub Issues only.",
     options: [{ value: "github", text: "GitHub Issues only." }, { value: "linear", text: "GitHub Issues, and the issues of the mapped Linear team." }],
     risk: "high",

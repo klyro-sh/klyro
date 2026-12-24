@@ -296,7 +296,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
 }
 
 /**
- * What `klyro mcp`'s tools read. The track service and the inbox are each built
+ * What the MCP server's tools read, over stdio and over HTTP. The track service and the inbox are each built
  * on first use and kept, the service until the Linear settings change; a failure is dropped, so the next call tries again.
  * Starting the server signs in to nothing, and `tracks_list` never does.
  */
@@ -476,8 +476,7 @@ const SIGN_IN_REREAD_MS = 5_000;
  * Whether both pages need sign-in, read from config.json at most every 5
  * seconds, so a change needs no restart. It fails closed: a read that fails
  * keeps the last value, and with none yet sign-in counts as on. A missing file
- * means the defaults only at the first read or while sign-in was off;
- * otherwise deleting it would turn sign-in off.
+ * means the default, which is on.
  */
 export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFile">; readonly clock?: Clock }, load: typeof loadConfig = loadConfig): SignInConfig {
   const clock = deps.clock ?? systemClock;
@@ -487,8 +486,7 @@ export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFil
   const read = async (): Promise<void> => {
     const at = clock.now();
     try {
-      const { config, exists } = await load(deps.paths.configFile);
-      if (exists || readAt === undefined || last === false) last = config.identity.signIn;
+      last = (await load(deps.paths.configFile)).config.identity.signIn;
     } catch {
       // The last value stands; `klyro doctor` reports the config.
     }

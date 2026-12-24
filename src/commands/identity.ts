@@ -1,16 +1,23 @@
 import type { Command } from "commander";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, identityCodes, identityStore } from "../context.js";
+import { MIN_ID_PREFIX, type OAuthClient } from "../identity/oauth.js";
 import { Refusal } from "../refusal.js";
 import { refuseInSession } from "../owner-only.js";
+import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
 const OWNER_ONLY = "run `klyro identity` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 
+const SIGN_IN_OFF = "Sign-in is off, so no client can connect: `klyro config set identity.signIn true` turns it on.";
+
+/** The name a client chose, which nobody checked, or that it chose none. */
+const nameOf = (client: OAuthClient): string => (client.name === undefined ? "(no name)" : `"${safeText(client.name)}"`);
+
 /**
  * `klyro identity …`: the owner's way into passkey sign-in (SPEC "Identity").
  * Only the owner, typing in a terminal outside every Klyro session, makes a
- * code or resets sign-in.
+ * code, resets sign-in, or lists and revokes OAuth clients.
  */
 export function registerIdentityCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
@@ -31,7 +38,7 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
     if (!signIn.signIn) print("Sign-in is off: the code works only once `klyro config set identity.signIn true` turned it on.");
   };
 
-  const identity = program.command("identity").description("Passkey sign-in to Klyro's web app: codes and reset (the owner only, in a terminal)");
+  const identity = program.command("identity").description("Passkey sign-in to Klyro's web app: codes, OAuth clients and reset (the owner only, in a terminal)");
 
   identity
     .command("code")
@@ -49,5 +56,34 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
       await identityStore(deps).reset();
       print("Forgot every sign-in device and session, and every OAuth client with its tokens.");
       await printCode();
+    });
+
+  const clients = identity
+    .command("clients")
+    .description("List the OAuth clients you approved and the ones that wait")
+    .action(async () => {
+      ownerOnly();
+      const all = await identityStore(deps).clients.list();
+      const approved = all.filter((c) => c.approval !== undefined);
+      const waiting = all.filter((c) => c.approval === undefined);
+      print(approved.length === 0 ? "No approved clients." : "Approved clients:");
+      for (const c of approved) print(`  ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}  ${c.approval?.scopes.join(" ")}  approved ${c.approval?.at}  ${c.lastSeenAt === undefined ? "never seen" : `last seen ${c.lastSeenAt}`}`);
+      if (waiting.length > 0) print("Waiting for your approval:");
+      for (const c of waiting) print(`  ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}  registered ${c.registeredAt}`);
+      if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);
+    });
+
+  clients
+    .command("revoke <id>")
+    .description(`Remove a client and its tokens; the first ${MIN_ID_PREFIX} or more characters of its id are enough`)
+    .action(async (id: string) => {
+      ownerOnly();
+      if (id.length < MIN_ID_PREFIX) throw new Refusal(`give the client's id, or at least its first ${MIN_ID_PREFIX} characters; \`klyro identity clients\` lists them`);
+      const removed = await identityStore(deps).clients.remove(id);
+      if ("matches" in removed) {
+        throw new Refusal(`${removed.matches === 0 ? "no client has" : `${removed.matches} clients have`} an id that starts with ${safeText(id)}, so nothing changed; \`klyro identity clients\` lists them`);
+      }
+      print(`Removed ${removed.approval === undefined ? "the waiting client" : "the client"} ${removed.id}  ${nameOf(removed)}  ${safeText(removed.origin)}, with its tokens.`);
+      if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);
     });
 }

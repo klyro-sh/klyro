@@ -328,7 +328,15 @@ export class SessionRestore {
     if ("fail" in conversation) return conversation;
     const role = record.role === "worker" ? "worker" : "manager";
     return {
-      start: { runtime: runtimeId, argv: runtime.resumeArgs(launch.argv, conversation.id), cwd: launch.cwd, env: { ...launch.env }, prompt: RESTORE_PROMPT[role] },
+      start: {
+        runtime: runtimeId,
+        argv: runtime.resumeArgs(launch.argv, conversation.id),
+        launchArgv: [...launch.argv],
+        settingsSha256: launch.settingsSha256,
+        cwd: launch.cwd,
+        env: { ...launch.env },
+        prompt: RESTORE_PROMPT[role],
+      },
     };
   }
 

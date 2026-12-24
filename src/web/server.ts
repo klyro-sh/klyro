@@ -19,6 +19,7 @@ import { checkAdditions, RoleError } from "../roles.js";
 import type { RolesView, ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
+import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
@@ -115,6 +116,8 @@ export interface InboxServerDeps {
   readonly identityCodes: Pick<EnrollmentStore, "take">;
   /** Whether the page needs sign-in. Required, as the two above: missing wiring must not leave the page open. */
   readonly signInConfig: SignInConfig;
+  /** The MCP endpoint's services and counts, one for the localhost and Tailscale listeners; absent, `/mcp` answers 404. */
+  readonly mcp?: McpHttp;
   /** Where the server reports what it could not do after a change succeeded; absent, standard error. */
   readonly log?: (line: string) => void;
   /** 0 picks a free port (tests). */
@@ -142,9 +145,10 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
   let port = deps.port;
   let signer: Signer | undefined;
   let authServer: AuthorizationServer | undefined;
+  let mcpEndpoint: McpEndpoint | undefined;
   const handler = (req: IncomingMessage, res: ServerResponse) => {
-    if (signer === undefined || authServer === undefined) return send(res, 503, { error: "starting" });
-    handle(req, res, { ...deps, port, signer, authServer }).catch((error: unknown) => {
+    if (signer === undefined || authServer === undefined || mcpEndpoint === undefined) return send(res, 503, { error: "starting" });
+    handle(req, res, { ...deps, port, signer, authServer, mcpEndpoint }).catch((error: unknown) => {
       if (!res.headersSent) send(res, 500, { error: (error as Error).message });
     });
   };
@@ -170,9 +174,10 @@ export async function startInboxServer(deps: InboxServerDeps): Promise<RunningIn
     },
   );
   const local = new Signer({ passkeys: deps.passkeys, clock: deps.clock, origin: `http://localhost:${port}` });
-  const authorization = new AuthorizationServer(deps, local, localPage({ ...deps, port }));
+  const page = localPage({ ...deps, port });
   signer = local;
-  authServer = authorization;
+  authServer = new AuthorizationServer(deps, local, page);
+  mcpEndpoint = new McpEndpoint(deps, page);
   // Passkeys registered before owner rulings used them get their public copies here; a stale or orphan copy is fixed.
   await syncOwnerKeys(deps);
   return {
@@ -235,6 +240,7 @@ export interface Handling extends InboxServerDeps {
 interface LocalHandling extends Handling {
   /** This page's OAuth endpoints and routes. One for the server's life: it holds the codes. */
   readonly authServer: AuthorizationServer;
+  readonly mcpEndpoint: McpEndpoint;
 }
 
 /** Sign-in on the localhost page: its passkey is the local one, and its sessions are bound to no address. */
@@ -267,6 +273,7 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
 
   // Before the pages and the API: an OAuth client sends no X-Klyro and has no session.
   if (await deps.authServer.handle(req, res, url.pathname)) return;
+  if (await deps.mcpEndpoint.handle(req, res)) return;
   if (method === "GET" && apiPath(url.pathname) === undefined) {
     const moved = movedPage(url.pathname, url.search);
     // Passkeys are bound to the name "localhost", never to an address.
@@ -477,8 +484,8 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return { decisions: withDecisionRelated(views.reverse()), passkey: await deps.signer.registered() };
     },
     getSessions: async () => {
-      const rows = await deps.views.sessionRows();
-      return { sessions: rows.rows, ...(rows.error !== undefined ? { error: rows.error } : {}) };
+      const { rows, ...rest } = await deps.views.sessionRows();
+      return { sessions: rows, ...rest };
     },
     getEvents: async ({ req, res }) => {
       if (deps.feed === undefined) throw new HttpError(404, "not found");

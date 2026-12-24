@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { z } from "zod";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { RESULT_ACCEPTED_KEY, SKIPPABLE_GATES } from "../gates.js";
-import { ACTIVITY_STATES } from "../sessions/activity.js";
+import { ACTIVITY_STATES } from "../sessions/activity-states.js";
 
 const headSince = z.strictObject({ head: z.string(), since: z.number() });
 

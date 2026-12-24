@@ -3,7 +3,8 @@ import { join } from "node:path";
 import { afterEach } from "vitest";
 import { Inbox } from "../src/decisions/inbox.js";
 import { PasskeyStore } from "../src/decisions/passkey.js";
-import { identityCodes, signInConfig } from "../src/context.js";
+import { mcpWriteServices } from "../src/commands/mcp.js";
+import { type ContextDeps, identityCodes, signInConfig } from "../src/context.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -15,6 +16,8 @@ import { rolesView } from "../src/roles.js";
 import { WebViews } from "../src/web/views.js";
 import { LiveFeed } from "../src/web/feed.js";
 import { type RunningInboxServer, type SignInConfig, startInboxServer } from "../src/web/server.js";
+import { McpHttp } from "../src/web/mcp.js";
+import type { McpServices } from "../src/mcp/server.js";
 import { type AdminService, configFields } from "../src/web/admin.js";
 import { resolvePaths } from "../src/paths.js";
 import type { UpdatesService } from "../src/updates.js";
@@ -22,12 +25,28 @@ import { IdentityStore } from "../src/identity/store.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 const servers: RunningInboxServer[] = [];
+const stores: IdentityStore[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
+  // So that no write of a client's last use runs once the test's folder is gone.
+  for (const s of stores.splice(0)) await s.clients.idle();
 });
 
+/** The MCP endpoint's services over a test's folder: the real writes, and reads that sign in to nothing. `overrides` stand in for any of them. */
+export function mcpOver(at: { readonly dir: string; readonly clock: FakeClock; readonly registry: TrackRegistry; readonly inbox: Inbox }, overrides: Partial<McpServices> = {}): McpHttp {
+  const deps = { env: {}, paths: { ...resolvePaths({}, at.dir), stateDir: at.dir }, clock: at.clock } as unknown as ContextDeps;
+  const tracks = async () => {
+    throw new Error("not signed in to GitHub");
+  };
+  return new McpHttp({
+    reads: { registry: at.registry, tracks, inbox: async () => at.inbox, ...overrides },
+    writes: (session) => ({ ...mcpWriteServices(deps, session), ...overrides }),
+    clock: at.clock,
+  });
+}
+
 /** The localhost page's server over a folder of its own, closed after the test. */
-export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; log?: (line: string) => void } = {}) {
+export async function serve(options: { onAnswered?: (id: string) => void; ui?: boolean; updates?: UpdatesService; feed?: boolean; admin?: boolean; switches?: Record<string, string>; config?: string | null; signInConfig?: SignInConfig; mcp?: Partial<McpServices>; log?: (line: string) => void } = {}) {
   const dir = await tempDir();
   const uiDir = join(dir, "ui");
   if (options.ui !== false) {
@@ -40,7 +59,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
   }
   const clock = new FakeClock();
   const configFile = join(dir, "config.json");
-  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC" }));
+  if (options.config !== null) await writeFile(configFile, options.config ?? JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
   const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(configFile));
   await registry.add(parseTicketRef("o/r#1"), new Date(0));
   for (const [name, value] of Object.entries(options.switches ?? {})) await registry.setSwitch(parseTicketRef("o/r#1"), name, value);
@@ -76,6 +95,8 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
   });
   const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {} }) : undefined;
   const identity = new IdentityStore(dir, clock);
+  stores.push(identity);
+  const mcp = options.mcp === undefined ? undefined : mcpOver({ dir, clock, registry, inbox }, options.mcp);
   // Codes as `klyro identity code` makes them.
   const codes = identityCodes({ paths: { ...resolvePaths({}, dir), stateDir: dir }, clock });
   // The passkey replace route is an admin route that calls no admin service; the config routes call only this.
@@ -100,6 +121,7 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     identity,
     identityCodes: codes,
     signInConfig: options.signInConfig ?? signInConfig({ paths: { configFile }, clock }),
+    ...(mcp !== undefined ? { mcp } : {}),
     ...(options.admin === true ? { admin } : {}),
     ...(options.log !== undefined ? { log: options.log } : {}),
   });

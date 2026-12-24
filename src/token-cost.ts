@@ -2,6 +2,7 @@ import { readFile, realpath, stat } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import type { KlyroEvent } from "./events/bus.js";
 import { isNotFound } from "./fsutil.js";
+import { countResult, groupHelperRuns, type HelperRunGroup, readHelperRuns } from "./helper-runs.js";
 import { parseTicketRef, ticketAtPath, ticketIdentity, ticketPathSegments } from "./refs.js";
 import { TRANSCRIPT_ROLES, type TranscriptRole, type TranscriptSources } from "./runtimes/index.js";
 import type { TranscriptFile, TranscriptSource } from "./runtimes/types.js";
@@ -62,6 +63,8 @@ export interface TokenCost {
   readonly unknownRoles: readonly Role[];
   /** The runtime ids of `unknownRoles`. */
   readonly unknownRoleIds: Readonly<Partial<Record<Role, string>>>;
+  /** The period's runs through `klyro helper` that started; their spend is unknown. */
+  readonly helperRuns: readonly HelperRunGroup[] | "unreadable";
 }
 
 /** Why nothing could be read: the error code and the folder. */
@@ -184,6 +187,7 @@ export async function readTokenCost(input: {
     noUsage,
     unknownRoles: ROLES.filter((role) => unknownRoles.includes(role)),
     unknownRoleIds: Object.fromEntries(TRANSCRIPT_ROLES.filter((role) => unknownRoles.includes(ROW[role])).map((role) => [ROW[role], roleIds[role]])),
+    helperRuns: await readHelperRuns(stateDir, now, input.days).then((runs) => groupHelperRuns(runs.filter((run) => run.result !== "refused")), () => "unreadable" as const),
   };
 }
 
@@ -216,8 +220,21 @@ export function tokenCostLines(cost: TokenCost | TokenCostUnavailable): string[]
     ...(cost.unknownBefore > 0 && !workersUnknown ? ["", `The period before is incomplete: no transcript found for ${count(cost.unknownBefore, "ticket")}.`] : []),
     ...(cost.unreadable > 0 ? ["", `${count(cost.unreadable, "transcript")} could not be read.`] : []),
     ...(cost.noUsage.length > 0 ? ["", `Spend unknown, runtime ${cost.noUsage.map(safeText).join(", ")} reports no token usage.`] : []),
+    ...helperRunsLine(cost.helperRuns),
     ...byRuntimeLines(cost),
   ];
+}
+
+/** The spend no transcript shows: a helper run through `klyro helper` saves none. */
+function helperRunsLine(groups: TokenCost["helperRuns"]): string[] {
+  const line = (text: string) => ["", `Spend unknown, helpers run through klyro helper: ${text}.`];
+  if (groups === "unreadable") return line("helper-runs.jsonl could not be read");
+  if (groups.length === 0) return [];
+  const part = ({ helper, runtime, runs }: HelperRunGroup): string => {
+    const failed = countResult(runs, "failed");
+    return `${helper} on ${runtime} (${count(runs.length, "run")}${failed > 0 ? `, ${failed} failed` : ""})`;
+  };
+  return line(groups.map(part).join(", "));
 }
 
 /** The report's second table; nothing when no request was summed, as when every role is unknown. */

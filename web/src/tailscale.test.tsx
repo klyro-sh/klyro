@@ -127,14 +127,16 @@ const config = (key: string, value: string) => ({ action: { kind: "settings", ch
 const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
 
 const removeDevice = () => click(button(card("Remote access"), "Remove"));
-/** Beside its command: on the localhost page the Full portal row has a Turn off of its own. */
 const turnOff = () => click(button(within(card("Remote access")).getByText("klyro remote off").parentElement as HTMLElement, "Turn off"));
 
 /** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */
 const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
   { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7", "[data-setting]"), ...config("github.checksApp.id", "7") },
   { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => click(screen.getByLabelText(settingLabel("janitor.docker"))), ...config("janitor.docker", "false") },
-  { name: "a field of All settings", path: "/settings?section=advanced", change: () => save("inbox.port default", "6800", ".row"), ...config("inbox.port", "6800") },
+  { name: "a field of All settings", path: "/settings?section=advanced", change: () => save("maxWorkingSessions default", "7", ".row"), ...config("maxWorkingSessions", "7") },
+  { name: "the web app's port in Access", path: "/settings?section=access", change: () => save(settingLabel("inbox.port"), "6800", "[data-setting]"), ...config("inbox.port", "6800") },
+  { name: "the runner's interval in General", path: "/settings", change: () => save(settingLabel("runner.intervalMinutes"), "10", "[data-setting]"), ...config("runner.intervalMinutes", "10") },
+  { name: "the tracker in General", path: "/settings", change: () => save(settingLabel("providers.tracker"), "linear", "[data-setting]"), ...config("providers.tracker", "linear") },
   { name: "a setting fix in Health", path: "/system?tab=health", change: () => click(screen.getByRole("button", { name: "Keep the bypass" })), ...config("github.acceptedBypass", '["o/r"]') },
   {
     name: "a role's prompt",
@@ -221,9 +223,9 @@ describe("a ticket's priority", () => {
     routes["GET /api/now"] = now;
     at("/board");
     render(<App remote />);
-    await click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
+    await click(await screen.findByRole("button", { name: "Two Needs a brief" }));
     // The page offers its actions once it has read that `remote.full` is on.
-    await click(await screen.findByRole("menuitem", { name: "Prioritize" }));
+    await click(await screen.findByRole("button", { name: "Prioritize" }));
     const dialog = screen.getByRole("dialog");
     await click(within(dialog).getByRole("button", { name: "Prioritize" }));
     return dialog;
@@ -314,7 +316,8 @@ describe("what stays on the Mac", () => {
       expect(controls(row) === 0, f.key).toBe(onMac);
       if (onMac) expect(row.querySelector("code")?.textContent, f.key).toBe(f.value);
     }
-    for (const key of ["defaultRuntime", "runtimes", "inbox.blindPickRuntime", "sessions.worker.runtime", "remote.full", "identity.signIn"]) expect(kept).toContain(key);
+    for (const key of ["defaultRuntime", "runtimes", "inbox.blindPickRuntime", "sessions.worker.runtime", "sessions.agentRuntimes.klyro-code-reviewer"]) expect(kept).toContain(key);
+    expect(kept.filter((key) => /^(remote|identity)\./.test(key))).toEqual([]);
   });
 
   it("keeps every control on the localhost page", async () => {
@@ -331,8 +334,8 @@ describe("what stays on the Mac", () => {
     const remote = card("Remote access");
     expect(within(remote).getAllByRole("button").map((b) => b.textContent)).toEqual(["Turn off", "Remove"]);
     expect(remote.querySelector("input")).toBeNull();
-    // Set up with its port, Generate a code, and the Full portal switch.
-    expect(within(remote).getAllByText(SENTENCE)).toHaveLength(3);
+    // Set up with its port, and Generate a code.
+    expect(within(remote).getAllByText(SENTENCE)).toHaveLength(2);
     for (const command of ["remote setup", "remote enroll", "config set"]) expect(remote.textContent).not.toContain(command);
     expect(remote.textContent).toContain("a one-time code from Access on Klyro's Mac");
 
@@ -341,6 +344,20 @@ describe("what stays on the Mac", () => {
     expect(within(mac).getByText(SENTENCE)).toBeTruthy();
     expect(mac.textContent).toContain(registered ? `Klyro's Mac has a passkey, since ${new Date("2026-12-14T10:00:00Z").toLocaleString()}.` : "Klyro's Mac has no passkey.");
     expect(mac.textContent).not.toContain("klyro passkey remove");
+  });
+
+  it.each([true, false])("shows the rows of remote access and sign-in without a control, and no notice in Access (a passkey on the Mac: %s)", async (registered) => {
+    serve(registered, configView({ "remote.enabled": "true", "remote.login": '"o@example.com"', "remote.full": "true", "remote.port": "6790" }, registered));
+    await open("/settings?section=access");
+    const values = { "remote.enabled": "On", "remote.login": "o@example.com", "remote.full": "On", "remote.port": "6790", "remote.httpsPort": "8443", "identity.signIn": "On" };
+    for (const [key, value] of Object.entries(values)) {
+      expect(rowOf(key).querySelector(".setting-value")?.textContent, key).toBe(value);
+      expect(within(rowOf(key)).getByText(SENTENCE), key).toBeTruthy();
+      expect(controls(rowOf(key)), key).toBe(0);
+      expect(rowOf(key).querySelector("code"), key).toBeNull();
+    }
+    expect(controls(rowOf("inbox.port"))).toBeGreaterThan(0);
+    expect(card("Access settings").querySelector("p.notice")).toBeNull();
   });
 
   it("keeps the reason of a Health fix, without its button and command", async () => {

@@ -119,7 +119,7 @@ flowchart LR
 | Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
-| Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Now, Shipped, Settings and Updates views, on `http://localhost:6767`. |
+| Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Board, Shipped, Settings and Updates views, on `http://localhost:6767`. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
@@ -165,7 +165,7 @@ The wizard builds Klyro, then goes through each step and asks before it changes 
 2. **`klyro` on your `PATH`,** with `npm link`.
 3. **Settings:** your time zone, how many workers may run at once, and a free port for the inbox page.
 4. **Scheduled jobs** with `klyro install`, then a `klyro doctor` check.
-5. **Your passkey,** registered on the inbox page with Touch ID.
+5. **Your passkey,** registered on the inbox page with Touch ID. The page asks for a one-time code first; the wizard offers to print it with `klyro identity code`.
 6. **A first track** (with GitHub, an issue whose sub-issues are its tickets) and its manager session.
 7. **Your phone,** over Tailscale (optional).
 
@@ -200,9 +200,10 @@ Run `klyro install` from the same shell setup you normally use. The jobs keep th
 
 The wizard can do the first three steps for you; these are the same steps by hand, with GitHub as the tracker and code host.
 
-1. Open the inbox and register your passkey. On a Mac this is Touch ID.
+1. Print a one-time code, then open the inbox and register your passkey with it. On a Mac this is Touch ID. The code works once, within 10 minutes.
 
    ```bash
+   klyro identity code
    klyro inbox url
    ```
 
@@ -228,16 +229,16 @@ The wizard can do the first three steps for you; these are the same steps by han
    klyro runner
    ```
 
-Then watch the Now page. Questions wait under Decisions, and each change merges once the clerk finds it green, approved and settled.
+Then watch the Board. What needs you waits in the Inbox, and each change merges once the clerk finds it green, approved and settled.
 
 ## The web app
 
-`klyro inbox serve` runs as a kept-alive job and serves a React app on `http://localhost:6767` (`inbox.port`). It answers only on the loopback address.
+`klyro inbox serve` runs as a kept-alive job and serves a React app on `http://localhost:6767` (`inbox.port`). It answers only on the loopback address, and asks you to sign in with your passkey. The first sign-in of a passkey it does not know yet needs a code from `klyro identity code`, run in a terminal outside Klyro sessions. `klyro config set identity.signIn false` turns sign-in off, which lets any local program act as you.
 
 | View | What it shows |
 | --- | --- |
-| **Now** | What needs you, each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
-| **Decisions** | The inbox. Answer, and sign with your passkey when the decision needs it. |
+| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options; on a phone, a track picker and the stages under each other. Each ticket opens beside the board with where it stands, its actions and its links. |
+| **Inbox** | Everything that needs you, beside the open one: questions, merges to approve, stuck sessions, sign-ins and failed setup checks. Answer or act there, and sign with your passkey when a decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
 | **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |
@@ -248,6 +249,8 @@ The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI documen
 
 An MCP client you start, such as your own Claude Code, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. Klyro's own sessions cannot start it; they use the CLI.
 
+A client on another device connects over HTTP, through Tailscale. It needs passkey sign-in (`klyro config set identity.signIn true`) and remote access (`klyro remote setup`). Run `klyro mcp --install --http` here and the line it prints there; the client then opens Klyro's page, where you approve it with your passkey. It gets the same tools, within the scopes you approved, and its writes carry its own id. `klyro identity clients` lists the clients, and `klyro identity clients revoke <id>` removes one.
+
 ## Your phone, over Tailscale
 
 Remote access is off by default. To reach Klyro from your phone:
@@ -257,7 +260,7 @@ klyro remote setup
 klyro remote status
 ```
 
-`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
+`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey, which signs it in too. A phone whose passkey was registered before Klyro kept a record of sign-in devices signs in once with a code from `klyro identity code` instead. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
 
 `klyro remote off` turns it off and removes only the route Klyro added.
 

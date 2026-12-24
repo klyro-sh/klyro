@@ -11,11 +11,21 @@ Klyro runs every session, helper agent and one-shot model call through one inter
 | Command lines | `launchArgs`, `promptArgs`, `parseLaunchArgs`, `launchOptions`, `ask`, `resumeArgs`, `runHelper`: a session's start and resume, the one-shot ask, and a helper agent as its own process | `src/runtimes/claude-code/argv.ts`; `launchOptions` is in `src/runtimes/claude-code/index.ts` | Only `resumeArgs` (present exactly when `resume` is declared) and `runHelper` |
 | Hooks | `hooks`: reads the runtime's hook calls as Klyro's events and writes Klyro's replies; a kind with hooks is also listed in `src/runtimes/hook-adapters.ts` | `src/runtimes/claude-code/hooks.ts` | No |
 | Screen | `screen`: reads a session's state, input box, menus and folder-trust prompt off its terminal | `src/runtimes/claude-code/screen.ts` and `src/runtimes/claude-code/trust-prompt.ts` | No |
-| Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts` | Yes; required with `transcripts-with-usage` |
+| Transcripts | `transcripts`: finds the session records and reads their token use | `src/runtimes/claude-code/transcripts.ts`, `src/runtimes/codex/transcripts.ts` | Yes; required with `transcripts-with-usage` |
 | Security | `security`: names the credential files, renders the security policy and says whether the sandbox can run | `src/runtimes/claude-code/settings.ts`, `src/runtimes/claude-code/sandbox.ts` and `src/runtimes/claude-code/credentials.ts` | No |
 | Delivery | `delivery`: gives a session the rules, skills, owner's additions and helper agents, without the agents its input's `leaveOut` names (they run on another runtime, through `klyro helper`) | `src/runtimes/claude-code/plugin.ts` and `src/runtimes/claude-code/rules.ts` | No |
+| Session setup | `sessionEnv`: the variables its sessions need beside Klyro's own; `prepareSession`: writes what a session reads at its start (see [Prepare a session](#prepare-a-session)) | None | Yes, both |
 | Catalog | `catalog`: the models and effort levels | `src/runtimes/claude-code/index.ts` | No |
-| Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`, `askIsolation`: whether the CLI is installed, new enough and signed in, how to connect it to an MCP server, and whether its one-shot isolation holds | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` is in `src/runtimes/claude-code/index.ts`; it has no `askIsolation` | Only `mcpAddArgv` and `askIsolation` |
+| Probe | `probe`, `installHint`, `signInArgs`, `mcpAddArgv`, `mcpAddHttpArgv`, `askIsolation`: whether the CLI is installed, new enough and signed in, how to connect it to an MCP server that a command starts or that is at an address, and whether its one-shot isolation holds | `src/runtimes/claude-code/probe.ts`; `mcpAddArgv` and `mcpAddHttpArgv` are in `src/runtimes/claude-code/index.ts`; it has no `askIsolation` | Only `mcpAddArgv`, `mcpAddHttpArgv` and `askIsolation` |
+
+### Prepare a session
+
+Klyro gives a session its command line and one settings file. A runtime whose CLI needs more has two optional members:
+
+- `sessionEnv(stateDir)` gives the variables its sessions need. Klyro sets them for tmux and stores them in the launch record, so they may hold no secret. A restore compares them with the record, so the value must be the same for a first start and a later check, whatever a start created in the state folder. A name that starts with `KLYRO_`, or is `PATH`, `HOME` or `COMPOSE_PROJECT_NAME`, makes the start fail, and so does one that is not letters, digits and `_`, or that starts with a digit.
+- `prepareSession(input)` writes what the session reads at its start, such as a config file. Klyro calls it right before each first start, resume and restart, with the launch command line (never a resumed one), the role, the folder, the parsed settings file, the state and home folders, the `PATH` the session gets, and Klyro's Node and `dist/bin.js`. It may run again for a session that has run before, so it writes the same files over. It returns `{ warnings }`, which Klyro shows the owner, and throws with a text for the owner when the session may not start. Then nothing starts, and a restart does not stop the running session.
+
+On a resume and a restart the settings come only from bytes whose hash matches the launch record, so a changed settings file never reaches `prepareSession`.
 
 ## Capabilities
 
@@ -48,7 +58,7 @@ SPEC.md's hard requirements are that a runtime can probe, launch a session, run 
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
 
-A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits` and `helper-confinement`, and its session members throw. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits`, `helper-confinement` and, since it can read Codex's session files, `transcripts-with-usage`, and the members that start a session throw. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
 
 `src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
@@ -95,7 +105,7 @@ A hook command names the runtime kind that sends the call: `klyro hook <name> --
 
 On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
 
-Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session.
+Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session. It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
 
 **The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
 
@@ -109,10 +119,10 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
-- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `ask` case.
+- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `screen` and `ask` cases.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
-Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
+Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. Codex's, in `test/fixtures/codex/`, are built from the snapshots in its source, not recorded, and say so. A fixture holds no real account name, email, token or home folder: replace them before you commit.
 
 | Case | What it checks |
 | --- | --- |
@@ -133,6 +143,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `ask isolation` | `askIsolation`, where the runtime has it, fails when its CLI fails or does not start. |
 | `confined helper` | A runtime with `helper-confinement` has `runHelper` and `helperIsolation`; the prompt is in no argument, a failing CLI gives an error and a failed check, and nothing stays in the state folder. |
 | `delivery` | `plan` writes nothing and names the folder `prepare` builds, the owner's additions are in it, and the rules appendix exists. |
+| `session environment` | `sessionEnv`, where the runtime has it, gives the same variables again, also before anything exists in the state folder, names each with letters, digits and `_`, and takes over none of Klyro's. |
 | `transcripts` | A session's transcript is found, its token use read, and its conversation resumed only from its own folder. |
 
 The suite does not check:
@@ -153,7 +164,7 @@ The suite does not check:
 
 ## Keep the boundaries
 
-`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`; Codex's hook adapter may name the hook fields too. A new kind adds the same checks for its own command, flags and screen text.
+`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`; Codex's hook adapter may name the hook fields too, and its screen reader three texts both CLIs show. Codex's own screen text stays inside `src/runtimes/codex/`. A new kind adds the same checks for its own command, flags and screen text.
 
 ## Before you open the PR
 

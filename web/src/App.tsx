@@ -6,7 +6,7 @@ import type { DecisionsResponse } from "../../src/web/shared";
 import { ActionHost } from "./action-dialog";
 import { ApiError, api } from "./api";
 import { AwayProvider } from "./away";
-import { ErrorState, LoadingState } from "./components";
+import { ErrorState, LoadingState, ToastHost } from "./components";
 import { CountsProvider, useCounts } from "./counts";
 import { type Identity, IdentityProvider, isSignedIn, needsSignIn, useIdentity } from "./identity";
 import { Navigation } from "./Navigation";
@@ -14,8 +14,8 @@ import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES,
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
 import { Authorize } from "./views/Authorize";
-import { Decisions } from "./views/Decisions";
 import { Design } from "./views/Design";
+import { Inbox } from "./views/Inbox";
 import { Memory } from "./views/Memory";
 import { More } from "./views/More";
 import { Now } from "./views/Now";
@@ -264,21 +264,23 @@ function Page({ remote }: { remote: boolean }) {
       <AwayProvider>
         <CountsProvider known={known} health={all}>
           <TrackNamesProvider>
-            <ViewTitle path={path} written={known && path === "/board"} />
-            <div className="app">
-              <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
-              <main>
-                {known && path === "/board" && <Now />}
-                {known && path === "/inbox" && <Decisions />}
-                {known && path === "/shipped" && <Shipped />}
-                {known && path === "/settings" && <Settings />}
-                {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
-                {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
-                {known && path === "/memory" && <Memory />}
-                {known && path === "/design" && <Design />}
-                {known && path === "/more" && <More go={go} />}
-              </main>
-            </div>
+            <ViewTitle path={path} />
+            <ToastHost>
+              <div className="app">
+                <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
+                <main>
+                  {known && path === "/board" && <Now />}
+                  {known && path === "/inbox" && <Inbox />}
+                  {known && path === "/shipped" && <Shipped />}
+                  {known && path === "/settings" && <Settings />}
+                  {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
+                  {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
+                  {known && path === "/memory" && <Memory />}
+                  {known && path === "/design" && <Design />}
+                  {known && path === "/more" && <More go={go} />}
+                </main>
+              </div>
+            </ToastHost>
           </TrackNamesProvider>
         </CountsProvider>
       </AwayProvider>
@@ -292,11 +294,11 @@ function Logo() {
   return <img src={theme === "dark" ? logoDark : logo} alt="Klyro" width={94} height={30} />;
 }
 
-/** The tab's title: the count of what waits in the Inbox, then the view. `written` is for the Board, which writes its own count. */
-function ViewTitle({ path, written }: { path: ViewPath; written: boolean }) {
+/** The tab's title: the count of what needs the owner, then the view. */
+function ViewTitle({ path }: { path: ViewPath }) {
   const { inbox } = useCounts();
   useEffect(() => {
-    if (!written) document.title = tabTitle(path, inbox);
-  }, [path, written, inbox]);
+    document.title = tabTitle(path, inbox);
+  }, [path, inbox]);
   return null;
 }

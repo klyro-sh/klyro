@@ -32,6 +32,8 @@ const session = (name: string, role: string, state: string): SessionRow => ({ na
 const health = (...statuses: HealthCheck["status"][]): HealthView => ({ at: "2026-12-23T10:00:00Z", passkey: false, checks: statuses.map((status, i) => ({ name: `check ${i}`, status, detail: "d" })), fixes: [] });
 const now = (waiting: number): NowView => ({ at: "2026-12-23T10:00:00Z", needsYou: Array.from({ length: waiting }, (_, i) => ({ kind: "session", text: `item ${i}` })), tracks: [], sessions: [], health: [] });
 
+/** What GET /now/waiting answers. */
+const waiting = (count: number) => ({ at: "2026-12-23T10:00:00Z", waiting: count });
 const TWO_OPEN = { decisions: [decision("a"), decision("b"), decision("c", true)], passkey: true };
 const THREE_RUNNING = {
   sessions: [session("w1", "worker", "running"), session("w2", "worker", "running"), session("w3", "worker", "running"), session("w4", "worker", "exited"), session("m", "manager", "running")],
@@ -49,6 +51,7 @@ beforeEach(() => {
     "GET /api/memory": { repos: [], facts: [] },
     "GET /api/settings": SETTINGS_VIEW,
     "GET /api/now": now(0),
+    "GET /api/now/waiting": waiting(0),
   };
   vi.useFakeTimers({ toFake: ["setInterval", "clearInterval", "setTimeout", "clearTimeout"] });
   stubFetch(
@@ -82,7 +85,7 @@ async function tick(ms: number): Promise<void> {
   await flush();
 }
 async function send(type: string): Promise<void> {
-  stream?.enqueue(new TextEncoder().encode(`id: 1\nevent: ${type}\ndata: {"type":"${type}"}\n\n`));
+  stream?.enqueue(new TextEncoder().encode(`id: 1\nevent: ${type}\ndata: ${JSON.stringify(type === "sessions" || type === "tracks" ? { type: "changed", what: type } : { type })}\n\n`));
   await flush();
   await tick(300);
 }
@@ -137,25 +140,25 @@ describe("the places", () => {
 
 describe("the counts", () => {
   const all = () => {
-    routes["GET /api/decisions"] = TWO_OPEN;
+    routes["GET /api/now/waiting"] = waiting(2);
     routes["GET /api/sessions"] = THREE_RUNNING;
     routes["GET /api/health"] = health("fail", "warn", "fail", "ok");
   };
 
-  it("counts open decisions, running workers and failed checks, with words for a screen reader", async () => {
+  it("counts what needs the owner, running workers and failed checks, with words for a screen reader", async () => {
     all();
     await show("/shipped");
-    expect([texts()[0], texts()[2], texts()[5]]).toEqual(["Inbox 2 waiting", "Sessions 3 workers running", "System 2 to fix"]);
-    expect([...document.querySelectorAll("nav .side-count .sr-only")].map((s) => s.textContent)).toEqual([" waiting", " workers running"]);
+    expect([texts()[0], texts()[2], texts()[5]]).toEqual(["Inbox 2 need you", "Sessions 3 workers running", "System 2 to fix"]);
+    expect([...document.querySelectorAll("nav .side-count .sr-only")].map((s) => s.textContent)).toEqual([" need you", " workers running"]);
     expect(document.title).toBe("(2) Shipped · Klyro");
   });
 
   it.each<[string, () => void]>([
     ["zero", () => {}],
-    ["a 500", () => void Object.assign(routes, { "GET /api/decisions": fail(500, "x"), "GET /api/sessions": fail(500, "x"), "GET /api/health": fail(500, "x") })],
+    ["a 500", () => void Object.assign(routes, { "GET /api/now/waiting": fail(500, "x"), "GET /api/sessions": fail(500, "x"), "GET /api/health": fail(500, "x") })],
     ["a sessions answer with an error", () => void Object.assign(routes, { "GET /api/sessions": { ...THREE_RUNNING, error: "tmux" } })],
-    ["a success that is not Klyro's", () => void Object.assign(routes, { "GET /api/decisions": {}, "GET /api/sessions": {}, "GET /api/health": {} })],
-    ["no answer yet", () => void Object.assign(routes, Object.fromEntries(["decisions", "sessions", "health"].map((r) => [`GET /api/${r}`, () => new Promise(() => {})])))],
+    ["a success that is not Klyro's", () => void Object.assign(routes, { "GET /api/now/waiting": {}, "GET /api/sessions": {}, "GET /api/health": {} })],
+    ["no answer yet", () => void Object.assign(routes, Object.fromEntries(["now/waiting", "sessions", "health"].map((r) => [`GET /api/${r}`, () => new Promise(() => {})])))],
   ])("shows the labels only for %s", async (_name, prepare) => {
     prepare();
     await show("/shipped");
@@ -166,7 +169,7 @@ describe("the counts", () => {
   it("drops each count, and the title's, after a good read followed by a 500", async () => {
     all();
     await show("/shipped");
-    for (const r of ["decisions", "sessions", "health"]) routes[`GET /api/${r}`] = fail(500, "x");
+    for (const r of ["now/waiting", "sessions", "health"]) routes[`GET /api/${r}`] = fail(500, "x");
     await send("decision");
     expect(texts()[0]).toBe("Inbox");
     expect(document.title).toBe("Shipped · Klyro");
@@ -183,15 +186,16 @@ describe("the counts", () => {
     expect([texts()[2], texts()[5]]).toEqual(["Sessions 2 workers running", "System"]);
     await tick(9 * 60_000);
     expect(texts()[5]).toBe("System 1 to fix");
-    // The stream reports decisions, so an open one needs no timer.
-    expect([loads("/api/decisions"), loads("/api/health")]).toEqual([1, 2]);
+    // A ticket or a setup check that needs the owner sends no event either.
+    expect([loads("/api/now/waiting"), loads("/api/health")]).toEqual([3, 2]);
   });
 
-  it("reads the decisions every 60 seconds while the stream is down", async () => {
-    events = "refused";
+  it.each(["decision", "session", "sessions", "tracks"])("reads what needs the owner again on a %s event, and not the decisions", async (what) => {
     await show("/shipped");
-    await tick(60_000);
-    expect(loads("/api/decisions")).toBe(2);
+    routes["GET /api/now/waiting"] = waiting(3);
+    await send(what);
+    expect(texts()[0]).toBe("Inbox 3 need you");
+    expect([loads("/api/now/waiting"), loads("/api/decisions")]).toEqual([2, 0]);
   });
 
   it("shares one request between the reads of one turn, and never joins one already sent", async () => {
@@ -204,23 +208,27 @@ describe("the counts", () => {
     expect(loads("/api/health")).toBe(3);
   });
 
-  it("reads /api/now on the Board only", async () => {
-    for (const path of ["/inbox", "/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/system?tab=improve", "/settings", "/more", "/design"]) {
+  it("reads /api/now on the Inbox and the Board only", async () => {
+    for (const path of ["/sessions", "/shipped", "/memory", "/system", "/system?tab=updates", "/system?tab=improve", "/settings", "/more", "/design"]) {
       await show(path);
       expect(loads("/api/now"), path).toBe(0);
       cleanup();
     }
-    await show("/board");
-    expect(loads("/api/now")).toBe(1);
+    for (const [i, path] of ["/inbox", "/board"].entries()) {
+      await show(path);
+      expect(loads("/api/now"), path).toBe(i + 1);
+      cleanup();
+    }
   });
 
   it("never asks for the checks over Tailscale with remote.full off, on any page", async () => {
     routes["GET /api/decisions"] = { ...TWO_OPEN, remote: true, full: false };
+    routes["GET /api/now/waiting"] = waiting(2);
     routes["GET /api/sessions"] = THREE_RUNNING;
     for (const path of ["/inbox", "/sessions", "/more"]) {
       await show(path, true);
       await tick(10 * 60_000);
-      expect(texts(), path).toEqual(["Inbox 2 waiting", "Sessions 3 workers running", "More"]);
+      expect(texts(), path).toEqual(["Inbox 2 need you", "Sessions 3 workers running", "More"]);
       cleanup();
     }
     expect(loads("/api/health")).toBe(0);
@@ -247,17 +255,34 @@ describe("the tab title", () => {
     expect(document.title).toBe(`${label} · Klyro`);
   });
 
-  it("keeps the Board's own count, also after the Inbox count changes", async () => {
+  it("has the server's count on the Board too, whatever the Board read", async () => {
     routes["GET /api/now"] = now(4);
+    routes["GET /api/now/waiting"] = waiting(2);
     await show("/board");
-    expect(document.title).toBe("(4) Board · Klyro");
+    expect([texts()[0], document.title]).toEqual(["Inbox 2 need you", "(2) Board · Klyro"]);
+  });
+
+  it("has the open Inbox's own number while the page knows one, and the server's again after it", async () => {
+    routes["GET /api/now/waiting"] = waiting(3);
     routes["GET /api/decisions"] = TWO_OPEN;
+    const click = async (name: RegExp) => {
+      await act(async () => within(screen.getByRole("navigation", { name: "Views" })).getByRole("link", { name }).click());
+      await flush();
+    };
+    const count = () => [texts()[0], document.title];
+    await show("/shipped");
+    expect(count()).toEqual(["Inbox 3 need you", "(3) Shipped · Klyro"]);
+    await click(/^Inbox/);
+    expect(count()).toEqual(["Inbox 2 need you", "(2) Inbox · Klyro"]);
+    routes["GET /api/decisions"] = { decisions: [], passkey: true };
     await send("decision");
-    expect(texts()[0]).toBe("Inbox 2 waiting");
-    expect(document.title).toBe("(4) Board · Klyro");
-    routes["GET /api/now"] = now(0);
-    await send("session");
-    expect(document.title).toBe("Board · Klyro");
+    expect(count()).toEqual(["Inbox", "Inbox · Klyro"]);
+    await click(/^Shipped/);
+    expect(count()).toEqual(["Inbox 3 need you", "(3) Shipped · Klyro"]);
+    // A page that cannot say how many shows the server's count.
+    routes["GET /api/now"] = fail(500, "x");
+    await click(/^Inbox/);
+    expect([screen.getByRole("heading", { level: 1 }).textContent, ...count()]).toEqual(["Inbox", "Inbox 3 need you", "(3) Inbox · Klyro"]);
   });
 });
 

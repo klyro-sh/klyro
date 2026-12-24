@@ -224,6 +224,7 @@ describe("the claude-code runtime's probe", () => {
     expect(runtime.installHint).toBe("install Claude Code: https://docs.claude.com/en/docs/claude-code/setup");
     expect(runtime.signInArgs).toEqual(["auth", "login"]);
     expect(runtime.mcpAddArgv?.(["/n", "/b", "mcp"])).toEqual(["claude", "mcp", "add", "--transport", "stdio", "--scope", "user", "klyro", "--", "/n", "/b", "mcp"]);
+    expect(runtime.mcpAddHttpArgv?.("https://x/mcp")).toEqual(["claude", "mcp", "add", "--transport", "http", "--scope", "user", "klyro", "https://x/mcp"]);
   });
 
   it("is not installed on code 127 or another failure, and then runs nothing else", async () => {
@@ -279,6 +280,8 @@ describe("the claude-code runtime's probe", () => {
     await custom.probe(f.run);
     expect(f.calls.map((c) => c[0])).toEqual(["/opt/cc/bin/claude", "/opt/cc/bin/claude"]);
     expect(custom.mcpAddArgv?.([])[0]).toBe("/opt/cc/bin/claude");
+    // For another device, where this machine's path means nothing.
+    expect(custom.mcpAddHttpArgv?.("https://x/mcp")[0]).toBe("claude");
   });
 });
 

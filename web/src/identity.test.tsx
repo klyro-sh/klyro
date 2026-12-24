@@ -62,7 +62,7 @@ describe("the first read of /api/identity", () => {
     expect(calls[0]?.headers["X-Klyro"]).toBe("1");
 
     await act(async () => answers[0]?.(OFF));
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
     expect(screen.getByRole("navigation", { name: "Views" })).toBeTruthy();
   });
 
@@ -71,10 +71,10 @@ describe("the first read of /api/identity", () => {
     ["a 404", undefined],
     ["a 500", fail(500, "identity broke")],
     ["a network error", () => Promise.reject(new TypeError("identity broke"))],
-  ])("%s shows Now, with no alert from that read", async (_name, answer) => {
+  ])("%s shows the Board, with no alert from that read", async (_name, answer) => {
     if (answer !== undefined) routes["GET /api/identity"] = answer;
     render(<App />);
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
     await flush();
     for (const alert of screen.queryAllByRole("alert")) expect(alert.textContent).not.toMatch(/identity/);
   });
@@ -116,7 +116,7 @@ describe("how often it is read", () => {
     if (token !== undefined) storeToken(token);
     routes["GET /api/identity"] = fail(401, "sign in first");
     render(<App />);
-    await screen.findByRole("heading", { name: "Now" });
+    await screen.findByRole("heading", { name: "Board" });
     await flush();
     expect(reads()).toHaveLength(1);
   });
@@ -124,7 +124,7 @@ describe("how often it is read", () => {
   it("is at most two for five 401s at once", async () => {
     routes["GET /api/identity"] = OFF;
     render(<App />);
-    await screen.findByRole("heading", { name: "Now" });
+    await screen.findByRole("heading", { name: "Board" });
     await flush();
     const before = reads().length;
     routes["GET /api/refused"] = fail(401, "sign in first");
@@ -212,7 +212,7 @@ describe("the screen in place of the page", () => {
     within(screen.getByRole("banner")).queryByRole("status", { name: "Connection" }),
   ].map((part) => part !== null);
 
-  /** The page with Now, the chip, the stream and an open dialog. */
+  /** The page with the Board, the chip, the stream and an open dialog. */
   async function open(view: IdentityView): Promise<void> {
     routes["GET /api/identity"] = view;
     routes["GET /api/away"] = { away: false, hours: null, timeZone: "UTC" };
@@ -228,7 +228,7 @@ describe("the screen in place of the page", () => {
   async function replaced(): Promise<void> {
     const heading = await screen.findByRole("heading", HEADING);
     await flush();
-    expect(screen.queryByRole("heading", { name: "Now" })).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Board" })).toBeNull();
     expect(parts()).toEqual([false, false, false]);
     expect(screen.queryByRole("navigation")).toBeNull();
     expect(document.querySelector("dialog")).toBeNull();
@@ -288,7 +288,7 @@ describe("while the screen shows", () => {
     expect(reads()).toHaveLength(3);
     routes["GET /api/identity"] = OFF;
     focus();
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
     const open = reads().length;
     focus();
     visible();

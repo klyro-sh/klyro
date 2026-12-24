@@ -46,6 +46,8 @@ export interface LaunchCurrent {
   readonly command: string;
   /** That runtime's own settings its argv carries (`launchOptions()`), such as Claude Code's permission mode. */
   readonly options: Readonly<Record<string, string | null>>;
+  /** That runtime's own variables (`sessionEnv`), empty when it has none. */
+  readonly sessionEnv: Readonly<Record<string, string>>;
   /** Whether a start of this role now would turn the Bash sandbox on. */
   readonly sandbox: boolean;
   /** The sha256 of `settingsBytes(sessionSettingsJson(…))` now. */
@@ -131,9 +133,10 @@ function check(record: LaunchRecord, registryRecord: SessionRecord, current: Lau
   if (registryRecord.plugin !== (generated ? plugin : undefined)) return mismatch;
   // 9. Its settings file.
   if (parsed.settingsFile !== settingsFile(current.stateDir, name)) return mismatch;
-  // 10. Exactly the variables launch sets. A manager's two folder variables come together; a record written before Klyro set them has neither.
+  // 10. Exactly the variables launch sets, the runtime's own included. A manager's two folder variables come together; a record written before Klyro set them has neither.
   const folders = role === "manager" && (Object.hasOwn(record.env, "KLYRO_CONFIG_DIR") || Object.hasOwn(record.env, "KLYRO_STATE_DIR"));
   const env: Record<string, string> = {
+    ...current.sessionEnv,
     KLYRO_SESSION: registryRecord.name,
     KLYRO_ROLE: role,
     KLYRO_REF: registryRecord.ref,

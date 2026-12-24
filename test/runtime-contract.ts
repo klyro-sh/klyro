@@ -546,6 +546,25 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
     },
   },
   {
+    name: "session environment",
+    async run({ runtime }) {
+      const { sessionEnv } = runtime;
+      if (sessionEnv === undefined) return;
+      await inTempDir(async (dir) => {
+        const stateDir = join(dir, "state");
+        const first = sessionEnv(stateDir);
+        // A start creates files there, and a later check compares with what the start recorded.
+        await mkdir(join(stateDir, "sessions"), { recursive: true });
+        expect(sessionEnv(stateDir), "the same variables again").toEqual(first);
+        for (const [name, value] of Object.entries(first)) {
+          expect(name, "a variable name").toMatch(/^[A-Za-z_][A-Za-z0-9_]*$/);
+          expect(name, "a variable that is not Klyro's").not.toMatch(/^(KLYRO_.*|PATH|HOME|COMPOSE_PROJECT_NAME)$/);
+          expect(typeof value, name).toBe("string");
+        }
+      });
+    },
+  },
+  {
     name: "transcripts",
     async run({ runtime, transcripts }) {
       if (!has(runtime, "transcripts-with-usage")) return;
@@ -633,9 +652,14 @@ export function isolateEach(): void {
 }
 
 /** The cases a runtime that answers one-shot asks only still owes; the others need a session member it refuses. */
-export const ONE_SHOT_CASES: readonly RuntimeCase[] = RUNTIME_CASES.filter((c) => ["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"].includes(c.name));
-// A renamed case must not leave the list unseen.
-if (ONE_SHOT_CASES.length !== 6) throw new Error(`ONE_SHOT_CASES names 6 cases, but only ${ONE_SHOT_CASES.length} exist`);
+export const ONE_SHOT_CASES: readonly RuntimeCase[] = casesNamed(["identity", "capabilities match members", "credential files", "probe", "ask isolation", "confined helper"]);
+
+/** The cases with these names; a renamed case must not leave a list unseen, so a name without one throws. */
+export function casesNamed(names: readonly string[]): readonly RuntimeCase[] {
+  const missing = names.filter((name) => !RUNTIME_CASES.some((c) => c.name === name));
+  if (missing.length > 0) throw new Error(`the list names ${names.length} cases, but the contract has none called ${missing.join(", ")}`);
+  return RUNTIME_CASES.filter((c) => names.includes(c.name));
+}
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */
 export function runtimeContract(label: string, make: () => RuntimeWorld | Promise<RuntimeWorld>, cases: readonly RuntimeCase[] = RUNTIME_CASES): void {

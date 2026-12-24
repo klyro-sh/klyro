@@ -1,9 +1,11 @@
-import { type ReactNode, useEffect, useId, useReducer, useState, useSyncExternalStore } from "react";
+import { type ReactNode, useEffect, useId, useReducer, useState } from "react";
 import { duration, type RelatedLink, type ShippedDetails, type ShippedItem, type ShippedView } from "../../../src/web/shared";
 import { api } from "../api";
 import { ErrorState, FactList, type FactListProps, LinkRow, ListDetail, ListRow, LoadingState, Select, SidePanel, useChosen } from "../components";
 import { dayOf } from "../day";
-import { type TrackNames, useTrackNames } from "../track-names";
+import { useNarrow } from "../narrow";
+import { trackOptions } from "../track-choices";
+import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import "./shipped.css";
 
@@ -33,15 +35,6 @@ function entriesOf(data: ShippedView | undefined): Entry[] {
       return { item, id: free(ids, ref ?? dated, item.at), key: free(keys, dated, item.at) };
     }),
   );
-}
-
-const NARROW = "(max-width: 720px)";
-const narrowNow = () => typeof matchMedia !== "function" || matchMedia(NARROW).matches;
-function onNarrow(changed: () => void): () => void {
-  if (typeof matchMedia !== "function") return () => {};
-  const query = matchMedia(NARROW);
-  query.addEventListener("change", changed);
-  return () => query.removeEventListener("change", changed);
 }
 
 /** Draws the page again each minute, so that "Today" does not outlive its day while no event comes. */
@@ -93,7 +86,7 @@ function keep(kept: Kept, { id, entries, loaded, narrow }: Seen): Kept {
 function useOpenItem(entries: readonly Entry[], loaded: boolean) {
   const chosen = useChosen("item");
   const id = chosen.id;
-  const narrow = useSyncExternalStore(onNarrow, narrowNow);
+  const narrow = useNarrow();
   const [stored, setKept] = useState<Kept>({ auto: undefined, held: undefined });
   // Set while rendering, so that no frame shows the old item. It settles in one pass: `keep` gives its own answer back.
   const kept = keep(stored, { id, entries, loaded, narrow });
@@ -141,7 +134,7 @@ export function Shipped() {
             className="shipped-filter"
             label="Track"
             value={track ?? ""}
-            options={[{ value: "", label: "All tracks" }, ...trackOptions(entries, track, names)]}
+            options={[{ value: "", label: "All tracks" }, ...trackOptions([...(track === undefined ? [] : [track]), ...entries.map((e) => e.item.track)], names)]}
             onChange={(value) => {
               setTrack(value === "" ? undefined : value);
               close();
@@ -169,16 +162,6 @@ export function Shipped() {
 }
 
 const mergedText = (count: number) => `${count === 0 ? "Nothing" : count} merged in 7 days`;
-
-/** The tracks with an item in the list, and the chosen one, by short name; tracks that share a name show their ref too. */
-function trackOptions(entries: readonly Entry[], chosen: string | undefined, { nameOf, withRef }: TrackNames): Array<{ value: string; label: string }> {
-  const refs = new Map(chosen === undefined ? [] : [[chosen.toLowerCase(), chosen]]);
-  for (const { item } of entries) if (!refs.has(item.track.toLowerCase())) refs.set(item.track.toLowerCase(), item.track);
-  const all = [...refs.values()];
-  return all
-    .map((ref) => ({ value: ref, label: all.some((other) => other !== ref && same(nameOf(other), nameOf(ref))) ? withRef(ref) : nameOf(ref) }))
-    .sort((a, b) => a.label.localeCompare(b.label));
-}
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 const timeOf = (at: string, timeZone: string) => new Date(at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", timeZone });

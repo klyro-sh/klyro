@@ -7,6 +7,7 @@ import { trackRegistry } from "../src/context.js";
 import { runProcess } from "../src/exec.js";
 import { parseTicketRef } from "../src/refs.js";
 import { type KlyroEvent, trackKey } from "../src/events/bus.js";
+import { helperRunsFile } from "../src/helper-runs.js";
 import { writeScorecard } from "../src/scorecard.js";
 import { claudeTranscripts } from "../src/runtimes/claude-code/transcripts.js";
 import { resolveRuntime, transcriptSources } from "../src/runtimes/index.js";
@@ -506,9 +507,9 @@ describe("the report's places", () => {
     expect(await s.cli("stats", "--cost")).toContain("\n| Worker | claude-code | unknown | 1 | 1 | 2 | 3 | 6 | 0 |\n");
   });
 
-  it("refuses a report without --cost and a bad period", async () => {
+  it("refuses no report, both reports and a bad period", async () => {
     const s = await setup();
-    await expect(s.cli("stats")).rejects.toThrow("--cost is the only report");
+    for (const args of [[], ["--cost", "--helpers"]]) await expect(s.cli("stats", ...args)).rejects.toThrow("choose one report: `klyro stats --cost` or `klyro stats --helpers`");
     for (const days of ["0", "91", "x"]) await expect(s.cli("stats", "--cost", "--days", days)).rejects.toThrow("--days must be a whole number from 1 to 90");
   });
 
@@ -599,6 +600,51 @@ describe("a runtime that reports no token usage", () => {
     const lines = tokenCostLines(cost);
     expect(lines.join("\n")).not.toContain("reports no token usage");
     expect(tokenCostLines({ ...cost, noUsage: ["fake"] })).toEqual([...lines, "", "Spend unknown, runtime fake reports no token usage."]);
+  });
+});
+
+describe("helpers run through klyro helper", () => {
+  const run = (helper: string, runtime: string, result: string, at = NOW - DAY) => ({ at, ms: 1_000, session: "s1", role: "worker", ref: "o/r#2", helper, runtime, result });
+  const put = (stateDir: string, runs: readonly object[]) => writeFile(helperRunsFile(stateDir), runs.map((r) => `${JSON.stringify(r)}\n`).join(""));
+
+  it("adds one line for the runs that started, and changes nothing else", async () => {
+    const w = await world();
+    await w.session(w.worker("o/r/2"), "w", [request(FROM + DAY)]);
+    const read = async () => tokenCostLines({ ...(await w.read()), noUsage: ["fake"] });
+    const without = await read();
+    await put(w.stateDir, [run("klyro-code-reviewer", "cx", "refused"), run("klyro-code-reviewer", "cx", "ok", FROM - 1)]);
+    expect(await read()).toEqual(without);
+    await put(w.stateDir, [
+      { ...run("klyro-security-reviewer", "second", "stopped"), role: "triage", ref: "friction" },
+      ...["ok", "failed", "failed", "stopped", "refused"].map((result) => run("klyro-code-reviewer", "cx", result)),
+    ]);
+    const lines = await read();
+    const line = "Spend unknown, helpers run through klyro helper: klyro-code-reviewer on cx (4 runs, 2 failed), klyro-security-reviewer on second (1 run).";
+    const at = without.indexOf("Spend unknown, runtime fake reports no token usage.") + 1;
+    expect(at).toBeGreaterThan(0);
+    expect(lines).toEqual([...without.slice(0, at), "", line, ...without.slice(at)]);
+  });
+
+  it("says so when the record is there and cannot be read", async () => {
+    const line = "Spend unknown, helpers run through klyro helper: helper-runs.jsonl could not be read.";
+    const w = await world();
+    await mkdir(helperRunsFile(w.stateDir));
+    expect(tokenCostLines(await w.read())).toContain(line);
+    const linked = await world();
+    await writeFile(join(linked.stateDir, "other"), "");
+    await symlink(join(linked.stateDir, "other"), helperRunsFile(linked.stateDir));
+    expect(tokenCostLines(await linked.read())).toContain(line);
+  });
+
+  it("is in the scorecard's section too", async () => {
+    const w = await world();
+    await put(w.stateDir, [run("klyro-code-reviewer", "cx", "ok")]);
+    const empty = { list: async () => [] };
+    const { text } = await writeScorecard({
+      registry: empty, events: { read: async () => [] }, decisions: empty, friction: { read: async () => [] }, findings: empty,
+      clock: new FakeClock(), stateDir: w.stateDir, timeZone: "UTC", transcripts: claudeOnly(w.projectsDir),
+    });
+    expect(text?.split("## Token cost")[1]).toContain("\nSpend unknown, helpers run through klyro helper: klyro-code-reviewer on cx (1 run).\n");
   });
 });
 

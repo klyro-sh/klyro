@@ -68,7 +68,8 @@ describe("the System page", () => {
 
   it.each(["/system", "/system?tab=x"])("shows Health at %s", async (path) => {
     await show(path);
-    expect([selected(), headings(), tabHeading()]).toEqual([["Health"], ["System"], "Health"]);
+    await waitFor(() => expect(tabHeading()).toBe("No checks ran"));
+    expect([selected(), headings()]).toEqual([["Health"], ["System"]]);
   });
 
   it("puts another tab in the address with one history entry, and follows popstate back", async () => {

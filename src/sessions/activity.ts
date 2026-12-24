@@ -8,6 +8,7 @@ import type { ScreenReader } from "../runtimes/types.js";
 import type { ActivityJson } from "../web/shared.js";
 import { CLAUDE_NOTIFICATION_NEEDS } from "../runtimes/claude-code/hooks.js";
 import type { NotificationNeed } from "../runtimes/types.js";
+import type { ActivityState } from "./activity-states.js";
 import { API_ERROR_WORDS, API_ERRORS, type ApiErrorWord } from "./api-errors.js";
 
 /**
@@ -91,21 +92,6 @@ export function notificationNeed(type: string | undefined): NotificationNeed {
   if (NOTIFICATION_NEEDS.has(type)) return type as NotificationNeed;
   return (Object.hasOwn(CLAUDE_NOTIFICATION_NEEDS, type) ? CLAUDE_NOTIFICATION_NEEDS[type] : undefined) ?? "other";
 }
-
-export const ACTIVITY_STATES = [
-  "working",
-  "waiting-permission",
-  "waiting-input",
-  "waiting-manager",
-  "idle",
-  "retrying",
-  "stalled",
-  "quiet",
-  "needs-trust",
-  "exited",
-  "gone",
-] as const;
-export type ActivityState = (typeof ACTIVITY_STATES)[number];
 
 export interface SessionActivity {
   readonly state: ActivityState;

@@ -1,37 +1,65 @@
-/* The Now page: what needs the owner, the track boards, add track and the health summary. Classes start now-. */
-.now-needs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.now-need { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--warn-edge); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); display: flex; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
-.now-need > * { min-width: 0; overflow-wrap: anywhere; }
-.now-need-held { border-left-color: var(--good); }
-.now-need-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.now-need-body { flex: 1 1 100%; min-width: 0; }
-.now-need-head { margin: 0; font-weight: var(--weight-strong); }
-.now-need-reason { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); color: var(--muted); }
+/* The Board: a row per track with its stages, a phone's stages over all tracks, and the open ticket. Classes start now-. */
+.now-tools { flex-wrap: wrap; }
+/* The rows follow the width the list has, which an open ticket makes smaller. */
+.now-tracks { container-type: inline-size; }
+.now-board { padding: var(--space-6) 0; border-bottom: 1px solid var(--line); }
+.now-track { min-width: 0; margin-bottom: var(--space-5); overflow-wrap: anywhere; }
+.now-track > h2 { margin: 0; }
+.now-track > h2 > a { color: var(--text); text-decoration: none; }
+.now-track p { margin: var(--space-1) 0 0; font-size: var(--text-sm); }
+.now-manager::first-letter { text-transform: uppercase; }
+.now-unread { color: var(--bad); }
+.now-track-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-top: var(--space-4); }
+.now-stages { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr)); gap: var(--space-5); }
+.now-stage { position: relative; min-width: 0; }
+.now-stage > h3 { margin: 0 0 var(--space-3); color: var(--muted); }
+.now-more { display: flex; flex-wrap: wrap; gap: 0 var(--space-5); }
+.now-count { margin: 0; font-variant-numeric: tabular-nums; }
+.now-merged { margin: 0 0 var(--space-3); }
+.now-nothing { margin: 0; }
 
-.now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
-.now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
-.now-board-head > .k-badge { margin-left: 0; }
-.now-board-head > a { min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
-.now-manager { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); margin-left: auto; }
-.now-columns { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 10rem), 1fr)); gap: var(--space-4); }
-.now-column { min-width: 0; min-height: 4rem; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-3); }
-.now-column h3 { margin: var(--space-1) var(--space-2) var(--space-3); display: flex; justify-content: space-between; }
-.now-column-held h3 { color: var(--good); }
-.now-count { font-weight: normal; }
-.now-ticket { display: flex; flex-wrap: wrap; align-items: start; gap: var(--space-3); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); margin-bottom: var(--space-3); font-size: var(--text-sm); }
+@container (min-width: 56rem) {
+  .now-board { display: grid; grid-template-columns: 11rem minmax(0, 1fr); gap: var(--space-5); }
+  .now-track { margin-bottom: 0; }
+  .now-stages { grid-template-columns: repeat(3, minmax(0, 1fr)) 8rem; }
+  /* The first row's headings stand above every column; the others are there for screen readers. */
+  .now-board:not(.now-board-headed) .now-stage > h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+}
+
+.now-ticket { display: block; width: 100%; margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; }
 .now-ticket:hover { border-color: var(--accent); }
-.now-ticket-link { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--text); text-decoration: none; }
-.now-ticket-ref { color: var(--muted); font-family: var(--font-mono); font-size: var(--text-sm); }
-.now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-top: var(--space-2); }
-.now-ticket-flags > .k-badge { margin-left: 0; }
-.now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
-.now-ticket-related, .now-need-related { flex: 1 1 100%; }
+.now-ticket[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
+.now-ticket.now-ticket-needs { border-color: var(--warn-edge); }
+.now-ticket-title, .now-ticket-state { display: block; }
+.now-ticket-state { color: var(--muted); }
+.now-ticket-needs > .now-ticket-state { color: var(--text); font-weight: var(--weight-strong); }
 
-.now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
-.now-add-track-field { flex: 1 1 14rem; min-width: 0; }
-.now-add-track .command { min-width: 0; overflow-wrap: anywhere; }
+/* A phone: the track picker, the stages under each other, and the options as buttons. */
+.now-phone { overflow-wrap: anywhere; }
+.now-phone h2 { margin: var(--space-6) 0 var(--space-3); }
+.now-number { color: var(--muted); font-weight: normal; }
+.now-aside > p, .now-aside .now-unread > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.now-aside .k-button { width: 100%; margin-top: var(--space-4); }
+.now-aside > .k-error-state { margin: var(--space-4) 0 0; }
+.now-aside .now-issue-link, .now-aside .session-terminal-link { display: inline-flex; align-items: center; min-height: var(--control-height); }
+.now-aside .session-terminal-link { display: flex; justify-content: center; margin-top: var(--space-4); }
 
-.now-health { list-style: none; margin: 0; padding: 0; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
-.now-health > li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-4); padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); font-size: var(--text-sm); }
-.now-health > li:last-child { border-bottom: none; }
-.now-health-detail { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); min-width: 0; overflow-wrap: anywhere; color: var(--muted); }
+/* The line on a ticket that is not on the board takes no room while it says nothing. */
+.now-said { margin: var(--space-4) 0; }
+.now-said:empty { margin: 0; }
+
+/* The open ticket. */
+.now-panel-about { margin: 0 0 var(--space-5); }
+.now-standing { margin: 0 0 var(--space-6); font-size: var(--text-lead); line-height: var(--leading-lead); }
+.now-actions { list-style: none; margin: 0 0 var(--space-6); padding: 0; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
+.now-button-link { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; text-decoration: none; }
+.now-status { display: flex; align-items: center; gap: var(--space-5); min-height: var(--control-height); border-top: 1px solid var(--line); }
+.now-status-label { font-weight: var(--weight-strong); }
+.now-status-value { flex: 1 1 0; min-width: 0; color: var(--muted); text-align: right; }
+.now-missing { display: flex; align-items: center; min-height: var(--control-height); margin: 0; border-top: 1px solid var(--line); }
+
+@media (max-width: 720px) {
+  /* The open ticket is a screen of its own. */
+  .now-open > .view-head { display: none; }
+  .now-actions > li, .now-actions .k-button { width: 100%; }
+}

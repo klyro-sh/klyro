@@ -129,8 +129,9 @@ export async function readOnlyHelper(deps: Pick<HelperDeps, "pluginDir">, name: 
 
 /**
  * Runs one read-only helper to its reply, on the runtime asked for and on no
- * other. Throws a refusal, with nothing started, when a check fails; a run
- * that failed is the result's `error`.
+ * other. It throws only with nothing started: a refusal when a check fails, or
+ * the error that kept it from preparing the run. Whatever goes wrong from the
+ * runtime's start on is the result's `error`.
  */
 export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): Promise<AskResult> {
   const { prompt, helper: { agent, tools }, session: { record, settingsFile: settings } } = request;
@@ -166,7 +167,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   const helperPluginDir = await helperPlugin(deps, refuse);
   // The last await before the start: a signal that came during the checks starts nothing.
   deps.signal.throwIfAborted();
-  return runtime.runHelper(deps.run, {
+  const input = {
     command: start.file,
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
@@ -178,7 +179,12 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     env: helperEnv(deps, record, start.path),
     timeoutMs: HELPER_TIMEOUT_MS,
     signal: deps.signal,
-  });
+  };
+  try {
+    return await runtime.runHelper(deps.run, input);
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error) };
+  }
 }
 
 /** The folders the session can write, and the caller's `PATH` without them: where a program it asks for may be looked up. */

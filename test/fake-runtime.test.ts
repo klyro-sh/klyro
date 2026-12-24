@@ -21,6 +21,12 @@ const BARE = RUNTIME_CAPABILITIES.filter((capability) => capability !== "pre-too
 runtimeContract("the fake runtime", () => ({ ...fakeWorld(fakeRuntime()), id: "fake" }));
 runtimeContract("a fake runtime with only its guard and deny rules", () => ({ ...fakeWorld(fakeRuntime({ id: "bare", lacks: BARE })), id: "bare" }));
 
+runtimeContract(
+  "a fake runtime with variables of its own",
+  () => fakeWorld({ ...fakeRuntime(), sessionEnv: (stateDir) => ({ FAKE_AGENT_HOME: `${stateDir}/fake-agent` }) }),
+  RUNTIME_CASES.filter(({ name }) => name === "session environment"),
+);
+
 // The fake carries Claude Code's kind (see fakeRuntime), so a case that chose by kind would treat it as Claude Code.
 describe("no case but identity reads the runtime's kind", () => {
   isolateEach();
