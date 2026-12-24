@@ -3,7 +3,7 @@
  * (klyro-sh/klyro#701): a part that could not be read must never pass for
  * "not required", or a manager lets workers push commits that cannot merge.
  */
-import { describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createGitHubClient } from "../src/github/client.js";
 import { readBranchProtection } from "../src/github/protection.js";
 
@@ -40,8 +40,19 @@ async function read(rules: readonly unknown[], protection: Answer) {
     return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { "content-type": "application/json" } });
   }) as typeof globalThis.fetch;
   const client = createGitHubClient({ token: "t", fetch, throttle: false, onWarn: () => {} });
-  return { protection: await readBranchProtection(client, "o", "r"), requests };
+  const pending = readBranchProtection(client, "o", "r");
+  // The client waits between its tries after a 500.
+  await vi.runAllTimersAsync();
+  return { protection: await pending, requests };
 }
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe("readBranchProtection: signed commits", () => {
   it.each<[string, readonly unknown[], Answer, string]>([
