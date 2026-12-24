@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision open on one (`inboxOpenProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -41,6 +41,7 @@ import {
   AUTHORIZE_QUERY,
   CLOCK,
   FIXTURES,
+  INBOX_FIXTURES,
   OPEN_SESSION,
   SIGN_IN_FIXTURES,
   sessionScreen,
@@ -238,6 +239,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
 
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "/inbox": INBOX_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
@@ -759,6 +761,53 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `inbox-open`: /inbox at 360px with the trust decision open must not scroll sideways, let nothing past its edge, and
+ * break no axe rule; the decision is a screen of its own, with its options as wide as the page, and everything to tap
+ * is THUMB high. On a phone no decision opens by itself, so the view's own check there sees only the list. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/inbox", theme, 360, async (page) => {
+      const found = [...(await lowControls(page, ".inbox .k-row")), ...(await lowControls(page, ".inbox button"))];
+      const item = page.locator(".inbox-decision");
+      try {
+        await page.locator(".inbox .k-row", { hasText: "Trust the folder" }).click({ timeout: STEP_MS });
+        await item.waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".inbox-decision", detail: "the trust decision does not open" });
+      }
+      await settle(page);
+      for (const name of ["Sign: Trust the folder", "Sign: Do not trust it", "Withdraw"]) {
+        if (!(await item.getByRole("button", { name, exact: true }).isVisible())) found.push({ selector: ".inbox-decision", detail: `the button ${name} does not show` });
+      }
+      if (!(await item.getByRole("heading", { name: "What Klyro checked" }).isVisible())) found.push({ selector: ".inbox-decision", detail: "What Klyro checked does not show" });
+      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open decision" });
+      for (const selector of [".k-list-detail-back", ".inbox-decision button", ".inbox-select"]) found.push(...(await lowControls(page, selector)));
+      const narrow = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("button[data-option]")].flatMap((b) => {
+          const [own, room] = [b.getBoundingClientRect().width, b.parentElement?.getBoundingClientRect().width ?? 0];
+          return own < room - 1 ? [`width: ${own}px, under its container's ${room}px`] : [];
+        }),
+      );
+      found.push(...narrow.map((detail) => ({ selector: "button[data-option]", detail })));
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-open ${p.selector} ${p.detail}`);
+    console.log(`inbox-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
+/**
  * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
@@ -1092,6 +1141,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await shippedOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

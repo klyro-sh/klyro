@@ -238,7 +238,7 @@ Then watch the Now page. Questions wait under Decisions, and each change merges 
 | View | What it shows |
 | --- | --- |
 | **Now** | What needs you, each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
-| **Decisions** | The inbox. Answer, and sign with your passkey when the decision needs it. |
+| **Inbox** | The questions that wait for you, beside the open one. Answer, and sign with your passkey when the decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
 | **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |

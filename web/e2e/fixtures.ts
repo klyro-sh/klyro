@@ -29,6 +29,8 @@ import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
+const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
 /** AT and EARLIER as the friction log writes a time: UTC, with no zone. */
 const LOG_AT = "2026-12-14 09:30:00";
 const LOG_EARLIER = "2026-12-14 08:05:00";
@@ -232,10 +234,44 @@ export const decisions = {
   passkey: true,
 } satisfies DecisionsResponse;
 
+const longOpen = decision("track-147-pin-age", LONG_TITLE, "open");
+/** The older of the two open ones, so it opens by itself on a wide window, and `inbox-open` opens it on a phone. */
+const trustOpen = {
+  ...longOpen,
+  decision: {
+    ...longOpen.decision,
+    postedAt: DAY_BEFORE,
+    blindPick: { state: "done", picked: "trust", reason: "The folder holds only the ticket's own branch." },
+    posted: {
+      ...longOpen.decision.posted,
+      id: "trust-folder-4242",
+      session: "clerk",
+      question: "Trust the folder of the worker on the release check?",
+      why: "The worker waits at the folder-trust prompt, and its branch changes a file that runs when a session starts.",
+      evidence: [
+        { fact: "The branch is the one Klyro made for this ticket", source: LONG_BRANCH },
+        { fact: "It changes one file that runs when a session starts", source: ".claude/settings.json" },
+      ],
+      options: [
+        { id: "trust", label: "Trust the folder", effect: "The worker starts within about 10 minutes.", example: LONG_BRANCH },
+        { id: "dont-trust", label: "Do not trust it", effect: "The worker stops, and its manager hears why.", example: "The ticket goes back to its manager." },
+      ],
+      recommended: "trust",
+      recommendedBecause: "Only this ticket's worker wrote to the branch.",
+      meanwhile: "The ticket waits.",
+      askFirst: "trust-folder",
+    },
+  },
+} as const;
+
+/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. The shared list's count shows beside Inbox on every page. */
+const inboxDecisions = {
+  decisions: [longOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  passkey: true,
+} satisfies DecisionsResponse;
+
 const shippedTrack = { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" } as const;
 const shippedTicket = { kind: "ticket", label: REF, href: "https://github.com/klyro-sh/klyro/issues/167" } as const;
-/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
-const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
 
 export const shipped = {
   days: [
@@ -718,6 +754,9 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };
+
+/** The shared answers with the Inbox's own decisions. */
+export const INBOX_FIXTURES: Readonly<Record<string, unknown>> = { ...FIXTURES, "/api/decisions": inboxDecisions };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
 const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;
