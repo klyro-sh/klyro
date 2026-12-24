@@ -26,6 +26,8 @@
 @media (max-width: 720px) {
   .k-field.setting-search { flex-basis: 100%; }
 }
+/* On a phone: the sections, a row each. */
+.setting-sections { border-bottom: 1px solid var(--line); }
 .setting-results { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
 .setting-results li { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4); }
 /* A value longer than its field shows that it is cut. */

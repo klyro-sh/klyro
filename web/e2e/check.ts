@@ -14,7 +14,7 @@
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above, and Safety with the form that adds a runtime filled
+ * page fails a check above, a section of Settings on a phone (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
@@ -665,6 +665,29 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
     const found = await helperRuntimeAt(browser, HELPER_RUNTIME_VIEW, width);
     lines.push(...found);
     console.log(`helper-runtime ${HELPER_RUNTIME_VIEW} light ${width}: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
+  }
+  return lines;
+}
+
+/** A section of Settings with rows of every kind. At 360px `/settings` is the list of the sections, so its own check sees no row there. */
+const SECTION_VIEW = "/settings?section=general";
+
+/**
+ * `settings-section`: SECTION_VIEW at 360px passes every check of checkPage, and its controls have their heights
+ * (`sizeProblems`). No screenshot, and known-issues.json cannot allowlist it.
+ */
+async function settingsSectionProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const own: Problem[] = [];
+    const failures = await checkPage(browser, SECTION_VIEW, theme, 360, async (page) => {
+      own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
+      // On the list the checks would prove nothing.
+      if (!(await page.locator(".setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
+    });
+    const found = [...own.map((p) => `${SECTION_VIEW} ${theme} 360 settings-section ${p.selector} ${p.detail}`), ...failures.map(line)];
+    lines.push(...found);
+    console.log(`settings-section ${SECTION_VIEW} ${theme} 360: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
   }
   return lines;
 }
@@ -1545,6 +1568,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await helperRuntimeProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await settingsSectionProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

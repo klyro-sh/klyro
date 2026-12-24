@@ -22,7 +22,7 @@ const FIELD_TEXT = 16;
 /** How long one step of the run may take. */
 const STEP_MS = 5_000;
 
-/** The place where `thumb` and `field-text` do not run yet: klyro-sh/klyro#461 rebuilds the page and turns them on. */
+/** The place where `thumb` measures only Back in an open item, and `field-text` does not run there: klyro-sh/klyro#678 makes the rest of a section high enough and turns them on. */
 const NOT_MEASURED = "/settings";
 
 /** Something the run opens in a place's list with a tap, and closes with Back. */
@@ -33,6 +33,11 @@ export interface PhoneItem {
   readonly row: string;
   /** What shows once it is open. */
   readonly shows: readonly string[];
+  /**
+   * The Back of an item that is a page of its own, with an address. It is then opened twice, and closed with this Back and
+   * with the browser's: each time it opens at its top with the focus on Back, and leaves the focus on its row, in sight.
+   */
+  readonly back?: string;
 }
 
 /** What a place or a tab must show before it is checked, and what is opened there. */
@@ -52,6 +57,10 @@ export interface PhonePlace extends PhoneScreen {
   readonly items?: readonly PhoneItem[];
   readonly tabs?: ReadonlyArray<PhoneScreen & { readonly name: string }>;
 }
+
+/** The last row of Settings' list of sections, and a section's Back. */
+const LAST_SECTION = '.setting-sections > .k-link-row[href="/settings?section=history"]';
+const SECTION_BACK = ".setting-back";
 
 /** The places in the order the run goes through them. */
 export const PHONE_PLACES: readonly PhonePlace[] = [
@@ -91,7 +100,12 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       { name: "Improve", path: "/system?tab=improve", content: [".improve-start", ".improve-digest"], details: "[role=tabpanel] details" },
     ],
   },
-  { from: "more", path: "/settings", content: [".settings-body"] },
+  {
+    from: "more",
+    path: "/settings",
+    content: [LAST_SECTION],
+    items: [{ name: "the section History", row: LAST_SECTION, shows: ['main h1:text-is("History")', SECTION_BACK], back: SECTION_BACK }],
+  },
 ];
 
 /** What the run needs of check.ts. */
@@ -230,12 +244,37 @@ async function openDetails(page: Page, selector: string, name: string): Promise<
   }
 }
 
-async function openItem(page: Page, item: PhoneItem): Promise<void> {
+/** Waits until `selector` itself has the focus, not something in it or around it. */
+async function focused(page: Page, selector: string, detail: string): Promise<void> {
+  await step(selector, detail, () => page.locator(selector).first().and(page.locator(":focus")).waitFor({ timeout: STEP_MS }));
+}
+
+async function openItem({ page, tools }: Run, item: PhoneItem): Promise<void> {
   await step(item.row, `${item.name} does not open`, async () => {
     await page.locator(item.row).first().tap({ timeout: STEP_MS });
     for (const selector of item.shows) await page.locator(selector).first().waitFor({ timeout: STEP_MS });
   });
   await loaded(page, item.name);
+  if (item.back === undefined) return;
+  await focused(page, item.back, `${item.name} opens with no focus on Back`);
+  await tools.settle(page);
+  const top = await page.evaluate(() => scrollY);
+  if (top !== 0) throw new Stuck(item.back, `${item.name} opens ${top}px down, not at its top`);
+}
+
+/** Closes an item that is a page of its own, with its Back or the browser's, and looks where that leaves the owner. */
+async function leaveItem({ page, tools }: Run, item: PhoneItem, back: string, by: "Back" | "the browser's Back"): Promise<void> {
+  await step(back, `${item.name} does not close with ${by}`, async () => {
+    if (by === "Back") await page.locator(back).tap({ timeout: STEP_MS });
+    else await page.goBack({ waitUntil: "commit", timeout: STEP_MS });
+    await page.locator(back).waitFor({ state: "detached", timeout: STEP_MS });
+    await page.locator(item.row).first().waitFor({ timeout: STEP_MS });
+  });
+  await focused(page, item.row, `${item.name} leaves no focus on its row after ${by}`);
+  await tools.settle(page);
+  const row = await page.locator(item.row).first().boundingBox();
+  const bar = await page.locator('nav[aria-label="Views"]').boundingBox();
+  if (row === null || bar === null || row.y < 0 || row.y + row.height > bar.y) throw new Stuck(item.row, `${item.name} leaves its row out of sight after ${by}`);
 }
 
 async function closeItem(page: Page, item: PhoneItem): Promise<void> {
@@ -246,14 +285,22 @@ async function closeItem(page: Page, item: PhoneItem): Promise<void> {
   });
 }
 
+/** `thumb` for one Back. */
+async function lowBack(page: Page, back: string): Promise<Problem[]> {
+  const height = (await page.locator(back).boundingBox())?.height ?? 0;
+  return height < THUMB ? [{ selector: back, detail: `${height}px high, under ${THUMB}px` }] : [];
+}
+
 /** Every check on the page as it stands, then the bar with the page scrolled to its end. */
-async function measure({ page, tools }: Run, place: PhonePlace): Promise<PhoneProblem[]> {
+async function measure({ page, tools }: Run, place: PhonePlace, open?: PhoneItem): Promise<PhoneProblem[]> {
   await tools.settle(page);
   const found: Array<[PhoneProblem["check"], Problem[]]> = [
     ["page-scroll", await page.evaluate(pageScroll)],
     ["escapes", await page.evaluate(escapes)],
   ];
-  if (place.path !== NOT_MEASURED) {
+  if (place.path === NOT_MEASURED && open !== undefined) {
+    found.push(["thumb", open.back === undefined ? [] : await lowBack(page, open.back)]);
+  } else {
     found.push(["thumb", await page.evaluate(lowTargets, THUMB)]);
     found.push(["field-text", await page.evaluate(smallFieldText, FIELD_TEXT)]);
   }
@@ -270,8 +317,8 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
   const seen = new Set<string>();
   let measured = 0;
   // What shows in more than one state is one problem, named with the first.
-  const check = async (when?: string) => {
-    for (const p of await measure(run, place)) {
+  const check = async (when?: string, open?: PhoneItem) => {
+    for (const p of await measure(run, place, open)) {
       const key = `${p.check} ${p.selector} ${p.detail}`;
       if (!seen.has(key)) problems.push(when === undefined ? p : { ...p, detail: `${p.detail} (${when})` });
       seen.add(key);
@@ -299,9 +346,15 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
       await check(`on ${tab.name}, with everything open`);
     }
     for (const item of place.items ?? []) {
-      await openItem(page, item);
-      await check(`with ${item.name} open`);
-      await closeItem(page, item);
+      await openItem(run, item);
+      await check(`with ${item.name} open`, item);
+      if (item.back === undefined) {
+        await closeItem(page, item);
+        continue;
+      }
+      await leaveItem(run, item, item.back, "Back");
+      await openItem(run, item);
+      await leaveItem(run, item, item.back, "the browser's Back");
     }
   } catch (error) {
     if (!(error instanceof Stuck)) throw error;
@@ -335,13 +388,19 @@ export async function strayProblems(tools: PhoneTools, url: string): Promise<Pho
   }
 }
 
-/** A table that is wrong on purpose, for the self-test: a place with no link, an item that does not open, one that does not close, and a place that is right. */
+/** A table that is wrong on purpose, for the self-test: a place with no link, an item that does not open, one that does not close, one whose row is not what takes the focus back, and a place that is right. */
 export const BROKEN_PLACES: readonly PhonePlace[] = [
   { from: "load", path: "/inbox", content: [".inbox .k-row"], items: [{ name: "a heading", row: ".inbox h1", shows: [".inbox-decision"] }] },
   { from: "bar", path: "/nowhere", content: ["main"] },
   { from: "bar", path: "/board", content: [".now-phone .now-ticket"], items: [{ name: "an item with no Back", row: ".now h1", shows: [".now-phone"] }] },
+  {
+    from: "more",
+    path: "/settings",
+    content: [LAST_SECTION],
+    items: [{ name: "a label inside its row", row: `${LAST_SECTION} > .k-link-row-label`, shows: ['main h1:text-is("History")', SECTION_BACK], back: SECTION_BACK }],
+  },
   { from: "bar", path: "/more", content: [".more-places"] },
 ];
 
 /** What `BROKEN_PLACES` must give: the one step each place stops at, or none. */
-export const BROKEN_STEPS: ReadonlyArray<string | undefined> = ["a heading does not open", "/nowhere is not reached: its link cannot be tapped", "an item with no Back does not close", undefined];
+export const BROKEN_STEPS: ReadonlyArray<string | undefined> = ["a heading does not open", "/nowhere is not reached: its link cannot be tapped", "an item with no Back does not close", "a label inside its row leaves no focus on its row after Back", undefined];

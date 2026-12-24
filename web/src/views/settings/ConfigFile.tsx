@@ -3,6 +3,7 @@ import { ErrorState, LoadingState } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { WITHOUT_ROW } from "./areas";
 import { HowChanged } from "./ConfigSection";
+import { SectionHeading } from "./SectionHeading";
 import { helpOf, settingLabel } from "./SettingRow";
 
 /** The config file as the server read it, and how each key with no row on this page is changed. It changes nothing itself. */
@@ -10,9 +11,7 @@ export function ConfigFile({ config: { view, error } }: { config: ConfigSource }
   const { remote } = useActions();
   return (
     <section aria-labelledby="config-file">
-      <h2 id="config-file" className="k-sr-only">
-        Config file
-      </h2>
+      <SectionHeading id="config-file">Config file</SectionHeading>
       <p className="muted small">
         What the config file holds{remote && ", on Klyro's Mac"}. A key that is not in it has its default. The other sections change its settings, and so does <code>klyro config set</code> in a terminal.
       </p>

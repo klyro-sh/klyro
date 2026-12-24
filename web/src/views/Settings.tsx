@@ -1,9 +1,9 @@
-import { type MouseEvent, type RefObject, useEffect, useRef, useState } from "react";
+import { type MouseEvent, useEffect, useRef, useState } from "react";
 import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Badge, Card, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
+import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
@@ -11,10 +11,13 @@ import { usePoll } from "../usePoll";
 import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, settingHref, withRuntimes } from "./settings/areas";
+import { AREAS, areaOf, CONFIG_FILE, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import { Safety } from "./settings/Safety";
-import { confirmed, DraftRow, firstControl, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import { SectionHeading } from "./settings/SectionHeading";
+import { SectionList } from "./settings/SectionList";
+import { confirmed, DraftRow, helpOf, invalid, optionText, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
+import { useArrival, usePlace, useWidthFocus } from "./settings/use-place";
 import { invalidTime } from "./settings/validate";
 import "./settings/settings.css";
 
@@ -25,109 +28,17 @@ interface Result {
   readonly error: boolean;
 }
 
-/** The section a key with no row leads to. */
-const CONFIG_FILE = "Config file";
-
-/** The page shows one section at a time, under its tab, named in its address (`?section=`, or by the setting `?setting=` names). */
-export const SECTIONS = [
-  ...AREAS.map(({ id, label }) => ({ id, label })),
-  { id: "advanced", label: CONFIG_FILE },
-  { id: "history", label: "History" },
-] as const;
-export type SectionId = (typeof SECTIONS)[number]["id"];
-
-/** The id of a section that is gone, and the one that holds its rows now: an old link still opens them. */
-const FORMER_SECTIONS: ReadonlyMap<string, SectionId> = new Map([["feedback", "housekeeping"]]);
-
-const sectionHref = (id: string) => `/settings?section=${id}`;
-
-/** Where the page is. Each read of the address makes a new object, so opening the same address again shows its row again. */
-interface Place {
-  readonly section: SectionId;
-  /** The setting the address names, when a section here has a row for it, and the track or helper agent it is for. */
-  readonly setting?: string | undefined;
-  readonly scope?: string | undefined;
-  /** The owner came here from a search result, which is gone now: the focus must land somewhere. */
-  readonly followed: boolean;
-}
-
-function readPlace(followed: boolean): Place {
-  const params = new URLSearchParams(location.search);
-  const setting = params.get("setting") ?? undefined;
-  const area = setting === undefined ? undefined : areaOf(setting);
-  if (area !== undefined) return { section: area, setting, scope: params.get("in") ?? undefined, followed };
-  const named = params.get("section") ?? "";
-  return { section: FORMER_SECTIONS.get(named) ?? SECTIONS.find((s) => s.id === named)?.id ?? "general", followed };
-}
-
-/** The page's place, from its address, and the search that hides it; going anywhere clears the search. */
-function usePlace() {
-  const [place, setPlace] = useState(() => readPlace(false));
-  const [query, setQuery] = useState("");
-  const searching = query.trim() !== "";
-  useEffect(() => {
-    const onPop = () => {
-      setPlace(readPlace(false));
-      setQuery("");
-    };
-    addEventListener("popstate", onPop);
-    return () => removeEventListener("popstate", onPop);
-  }, []);
-  const open = (href: string) => {
-    if (location.pathname + location.search !== href) history.pushState(null, "", href);
-    setPlace(readPlace(searching));
-    setQuery("");
-  };
-  const go = (event: MouseEvent<HTMLAnchorElement>, href: string) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || event.button !== 0) return;
-    event.preventDefault();
-    open(href);
-  };
-  return { place, query, setQuery, searching, open, go };
-}
-
-/** Opens, scrolls to and focuses the row a place names; false while the page has no such row. It never changes the setting. */
-function showRow(page: HTMLElement, { setting, scope }: Place): boolean {
-  // Compared, never put in a selector: the address may hold anything. A scope with no row must not fall back on another track's switch.
-  const row = [...page.querySelectorAll<HTMLElement>("[data-setting]")].find((r) => r.dataset.setting === setting && (scope === undefined || r.dataset.scope === scope));
-  if (row === undefined) return false;
-  const card = row.closest("details");
-  if (card !== null) card.open = true;
-  row.scrollIntoView({ block: "center" });
-  // A row the Tailscale page only shows has no control: it takes the focus itself.
-  (firstControl(row) ?? row).focus({ preventScroll: true });
-  return true;
-}
-
-const OWNER_ACTS = ["pointerdown", "keydown", "wheel"] as const;
-
-/** Shows each new place's row once, waiting for a row that loads late until the owner does something. */
-function useShownRow(page: RefObject<HTMLElement | null>, place: Place): void {
-  useEffect(() => {
-    const root = page.current;
-    if (root === null || (place.setting !== undefined && showRow(root, place))) return;
-    if (place.followed) root.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
-    if (place.setting === undefined) return;
-    const observer = new MutationObserver(() => {
-      if (showRow(root, place)) stop();
-    });
-    const stop = () => {
-      observer.disconnect();
-      for (const type of OWNER_ACTS) removeEventListener(type, stop, true);
-    };
-    observer.observe(root, { childList: true, subtree: true });
-    for (const type of OWNER_ACTS) addEventListener(type, stop, { capture: true, passive: true });
-    return stop;
-  }, [page, place]);
-}
-
 const FIND = "Find a setting";
 
-export function Settings() {
-  const { place, query, setQuery, searching, open, go } = usePlace();
-  const { section } = place;
+/** `moved` says that the owner came here inside the app, not with a page load. */
+export function Settings({ moved = false }: { moved?: boolean }) {
+  const { place, narrow, listed, alone, query, setQuery, searching, open, go, back } = usePlace(moved);
+  // The list counts as no section, so what a section reads only while it shows waits for it.
+  const section = listed ? undefined : (place.section ?? "general");
   const page = useRef<HTMLElement>(null);
-  useShownRow(page, place);
+  const heading = useRef<HTMLHeadingElement>(null);
+  useArrival(page, heading, place, narrow);
+  useWidthFocus(page, heading, narrow);
   const polled = usePoll(() => api<SettingsView>("/api/settings"), 60_000, { on: ["config", "switches", "away"] });
   const [result, setResult] = useState<Result>();
   const [view, setView] = useState<SettingsView>();
@@ -192,9 +103,16 @@ export function Settings() {
 
   return (
     <section className="view" ref={page}>
+      {alone && (
+        <Button variant="text" className="setting-back" onClick={back}>
+          Back
+        </Button>
+      )}
       <div className="view-head">
-        <h1>Settings</h1>
-        {view !== undefined && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
+        <h1 ref={heading} tabIndex={-1}>
+          {alone ? SECTIONS.find((s) => s.id === section)?.label : "Settings"}
+        </h1>
+        {view !== undefined && !alone && <TextField type="search" className="setting-search" label={FIND} labelHidden placeholder={FIND} value={query} onChange={(e) => setQuery(e.target.value)} />}
       </div>
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
@@ -207,13 +125,15 @@ export function Settings() {
             {searching && (hits.length === 1 ? "1 setting matches." : `${hits.length} settings match.`)}
           </p>
           {searching && <SearchResults hits={hits} go={go} />}
-          {/* Hidden, not unmounted, so drafts survive a search. The wrapper has no class: a display of its own would win over the attribute. */}
-          <div hidden={searching}>
-            {/* Tabs shows only the chosen tab's panel. Every tab has the same element as its panel, so choosing another one takes no section off the page. */}
+          {listed && !searching && <SectionList go={go} />}
+          {/* Hidden, not unmounted, so drafts survive a search and a phone's list. The wrapper has no class: a display of its own would win over the attribute. */}
+          <div hidden={listed || searching}>
+            {/* Tabs shows only the chosen tab's panel. Every tab has the same element as its panel, so choosing another one takes no section off the page, and nor does a change of width. */}
             <Tabs
               label="Settings"
               tabs={SECTIONS.map(({ id, label }) => ({ id, label, panel: sections }))}
-              selected={section}
+              listHidden={narrow}
+              selected={section ?? "general"}
               onSelect={(id) => {
                 if (id !== section) open(sectionHref(id));
               }}
@@ -252,9 +172,7 @@ export type Defaults = SettingsView["defaults"];
 function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; defaults: Defaults; apply: Apply }) {
   return (
     <section aria-labelledby="track-switches">
-      <h2 id="track-switches" className="k-sr-only">
-        Tracks
-      </h2>
+      <SectionHeading id="track-switches">Tracks</SectionHeading>
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
@@ -267,9 +185,7 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
 function History({ log }: { log: SettingsView["log"] }) {
   return (
     <section aria-labelledby="changes">
-      <h2 id="changes" className="k-sr-only">
-        History
-      </h2>
+      <SectionHeading id="changes">History</SectionHeading>
       {log.length === 0 ? (
         <EmptyState title="No changes yet." />
       ) : (
@@ -308,9 +224,7 @@ function ConfigRow({ setting, saved, defaults, nullable, field, apply }: { setti
 function General({ settings, defaults, apply, config }: { settings: WebSettings; defaults: Defaults; apply: Apply; config: ConfigSource }) {
   return (
     <section aria-labelledby="general">
-      <h2 id="general" className="k-sr-only">
-        General
-      </h2>
+      <SectionHeading id="general">General</SectionHeading>
       <Appearance />
       <div className="setting-list">
         <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />

@@ -204,10 +204,15 @@ function Page({ remote }: { remote: boolean }) {
     before.current = screen.kind;
   }, [screen.kind]);
   const path = viewFor(address, remote, full);
+  // Whether the owner went anywhere inside the app since the page loaded.
+  const moved = useRef(false);
   const tab = systemTab(path);
 
   useEffect(() => {
-    const onPop = () => setAddress(here());
+    const onPop = () => {
+      moved.current = true;
+      setAddress(here());
+    };
     addEventListener("popstate", onPop);
     return () => removeEventListener("popstate", onPop);
   }, []);
@@ -221,6 +226,7 @@ function Page({ remote }: { remote: boolean }) {
 
   const openPlace = (to: ViewPath) => {
     history.pushState(null, "", to);
+    moved.current = true;
     setAddress(to);
   };
   const go = (event: MouseEvent<HTMLAnchorElement>, to: ViewPath) => {
@@ -272,7 +278,7 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/board" && <Now />}
                   {known && path === "/inbox" && <Inbox />}
                   {known && path === "/shipped" && <Shipped />}
-                  {known && path === "/settings" && <Settings />}
+                  {known && path === "/settings" && <Settings moved={moved.current} />}
                   {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
                   {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
                   {known && path === "/memory" && <Memory />}

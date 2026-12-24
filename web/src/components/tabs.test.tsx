@@ -99,4 +99,18 @@ describe("Tabs", () => {
     expect(screen.getByRole("tabpanel", { name: "General" }).textContent).toBe("General settings");
     expect(onSelect).not.toHaveBeenCalled();
   });
+
+  it("leaves out the tablist with listHidden, and keeps the panel's element when that changes", () => {
+    const at = (listHidden: boolean) => <Tabs label="Settings" tabs={TABS} selected="tracks" onSelect={() => {}} listHidden={listHidden} />;
+    const { rerender } = render(at(false));
+    const panel = screen.getByRole("tabpanel");
+    rerender(at(true));
+    for (const role of ["tablist", "tab", "tabpanel"]) expect(screen.queryByRole(role), role).toBeNull();
+    expect(document.querySelector(".k-tabpanel")).toBe(panel);
+    expect(["role", "aria-labelledby", "tabindex"].filter((name) => panel.hasAttribute(name))).toEqual([]);
+    expect(panel.textContent).toBe("Track settings");
+    rerender(at(false));
+    expect(screen.getByRole("tabpanel", { name: "Tracks" })).toBe(panel);
+    expect(panel.tabIndex).toBe(0);
+  });
 });

@@ -81,15 +81,17 @@ export const GENERAL_GROUPS = [
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
 
 /**
- * The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds.
+ * The settings areas this page shows row by row, each with what a phone's list says of it (`holds`) and the catalogue keys
+ * (src/web/shared-settings-help.ts) it has.
  * The keys in an area's `groups` are built on the config view (ConfigSection.tsx), an area's
  * other keys on the page's own settings. A key in no area is in WITHOUT_ROW.
  */
 export const AREAS = [
-  { id: "general", label: "General", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
+  { id: "general", label: "General", holds: "Theme, workers at once, time zone, away hours, providers", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
   {
     id: "roles",
     label: "Roles",
+    holds: "Runtime, model, effort and instructions of each role",
     keys: [
       "defaultRuntime",
       ...(["manager", "worker", "triage"] as const).flatMap((role) => ["model", "effort", "autoCompactPercent", "remoteControl"].map((name) => `sessions.${role}.${name}`)),
@@ -102,11 +104,24 @@ export const AREAS = [
       ...Object.keys(SETTINGS_HELP).filter((key) => key.startsWith("sessions.agentRuntimes.")),
     ],
   },
-  { id: "tracks", label: "Tracks", keys: SWITCHES.map((name) => `track.${name}`) },
-  { id: "safety", label: "Safety", groups: SAFETY_GROUPS, keys: keysOf(SAFETY_GROUPS) },
-  { id: "housekeeping", label: "Housekeeping", groups: HOUSEKEEPING_GROUPS, keys: keysOf(HOUSEKEEPING_GROUPS) },
-  { id: "access", label: "Access", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
-] as const satisfies ReadonlyArray<{ id: string; label: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
+  { id: "tracks", label: "Tracks", holds: "The switches of each track", keys: SWITCHES.map((name) => `track.${name}`) },
+  { id: "safety", label: "Safety", holds: "Sandbox, AI runtimes, what Klyro asks you first", groups: SAFETY_GROUPS, keys: keysOf(SAFETY_GROUPS) },
+  { id: "housekeeping", label: "Housekeeping", holds: "Clean-up, snapshots, updates, daily triage", groups: HOUSEKEEPING_GROUPS, keys: keysOf(HOUSEKEEPING_GROUPS) },
+  { id: "access", label: "Access", holds: "Passkey, remote access, signed-in devices", groups: ACCESS_GROUPS, keys: keysOf(ACCESS_GROUPS) },
+] as const satisfies ReadonlyArray<{ id: string; label: string; holds: string; keys: readonly string[]; groups?: readonly SettingGroup[] }>;
+
+/** The section a key with no row leads to. */
+export const CONFIG_FILE = "Config file";
+
+/** The page shows one section at a time, under its tab or on a phone as a screen of its own, named in its address (`?section=`, or by the setting `?setting=` names). */
+export const SECTIONS = [
+  ...AREAS.map(({ id, label, holds }) => ({ id, label, holds })),
+  { id: "advanced", label: CONFIG_FILE, holds: "The file as Klyro reads it" },
+  { id: "history", label: "History", holds: "What changed, and from where" },
+] as const;
+export type SectionId = (typeof SECTIONS)[number]["id"];
+
+export const sectionHref = (id: string) => `/settings?section=${id}`;
 
 /** Every key that has a row with no control, from the groups above. */
 export const SHOWN_ONLY: ReadonlyMap<string, ShownOnly> = new Map(
@@ -145,7 +160,7 @@ export function areaOf(key: string): AreaId | undefined {
 
 /** A setting's own address, or Config file for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
 export function settingHref(key: string, scope?: string): string {
-  if (areaOf(key) === undefined) return "/settings?section=advanced";
+  if (areaOf(key) === undefined) return sectionHref("advanced");
   return `/settings?setting=${encodeURIComponent(key)}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`;
 }
 
