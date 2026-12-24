@@ -133,7 +133,7 @@ async function load(address: string, { narrow = true, state = null }: { narrow?:
 const setWidth = (narrow: boolean) => act(async () => resize(narrow));
 const travelled = (by: number) => act(async () => travel(by));
 const title = () => screen.getByRole("heading", { level: 1 }).textContent;
-const row = (name: string) => screen.getByRole("link", { name: new RegExp(`^${name} `) });
+const row = (name: string) => screen.getByRole("link", { name: (text) => text.startsWith(`${name} `) });
 const backButton = () => screen.getByRole("button", { name: "Back" });
 const search = () => screen.getByLabelText("Find a setting") as HTMLInputElement;
 const tap = (element: HTMLElement) => act(async () => void fireEvent.click(element));
