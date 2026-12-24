@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Checkbox, Select, TextField, Toggle } from "./index";
+import type { FieldContext } from "./fields";
+import { Checkbox, ListField, NumberField, Select, TextField, Toggle } from "./index";
 
 afterEach(cleanup);
 
@@ -169,5 +170,51 @@ describe("Checkbox and Toggle", () => {
     expect(screen.getByRole("switch", { name: "Switch" }).classList.contains("k-toggle")).toBe(true);
     expect(screen.getByLabelText("Box").hasAttribute("role")).toBe(false);
     expect(screen.getByRole("checkbox", { name: "Box" }).classList.contains("k-checkbox")).toBe(true);
+  });
+});
+
+describe("labelHidden and describedBy", () => {
+  const nothing = () => {};
+  const CONTROLS = [
+    ["TextField", (p: FieldContext) => <TextField label="Name" hint="A hint" {...p} />],
+    ["Select", (p: FieldContext) => <Select label="Name" hint="A hint" options={OPTIONS} value="a" onChange={nothing} {...p} />],
+    ["Toggle", (p: FieldContext) => <Toggle label="Name" hint="A hint" checked={false} onChange={nothing} {...p} />],
+    ["NumberField", (p: FieldContext) => <NumberField label="Name" hint="A hint" value="1" onChange={nothing} {...p} />],
+  ] as const;
+
+  it.each(CONTROLS)("%s hides the text and keeps the name, and lists further descriptions first", (_, control) => {
+    render(
+      <>
+        <p id="one">One.</p>
+        <p id="two">Two.</p>
+        {control({ labelHidden: true, describedBy: "one two" })}
+      </>,
+    );
+    const field = screen.getByLabelText("Name");
+    expect(screen.getByText("Name").className).toBe("k-sr-only");
+    expect(field.closest(".k-sr-only")).toBeNull();
+    expect(describedBy(field)).toEqual(["One.", "Two.", "A hint"]);
+  });
+
+  it.each(CONTROLS)("%s shows its label without them", (_, control) => {
+    render(control({}));
+    expect(screen.getByText("Name").className).toBe("k-label");
+    expect(describedBy(screen.getByLabelText("Name"))).toEqual(["A hint"]);
+  });
+
+  it("ListField names and describes its group, and its add field keeps its label", () => {
+    const list = (p: FieldContext) => <ListField label="Hosts" items={["a"]} onChange={nothing} {...p} />;
+    const { rerender } = render(list({}));
+    expect(screen.getByText("Hosts").className).toBe("k-label");
+    rerender(
+      <>
+        <p id="one">One.</p>
+        {list({ labelHidden: true, describedBy: "one" })}
+      </>,
+    );
+    expect(screen.getByText("Hosts").className).toBe("k-sr-only");
+    expect(describedBy(screen.getByRole("group", { name: "Hosts" }))).toEqual(["One."]);
+    expect(screen.getByText("Add to Hosts").className).toBe("k-label");
+    expect(describedBy(screen.getByLabelText("Add to Hosts"))).toEqual([]);
   });
 });

@@ -10,6 +10,7 @@ import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
+import { CHANGED, expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -137,11 +138,9 @@ describe("the rows", () => {
     expect(rows("General")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", ...GENERAL]);
     expect([...part("General").querySelectorAll(".setting-list > h3")].map((h) => h.textContent)).toEqual(["Runner", "Providers"]);
     for (const key of KEYS) {
-      const help = SETTINGS_HELP[key]!;
       expect(document.querySelectorAll(`[data-setting="${key}"]`), key).toHaveLength(1);
       expect(document.getElementById(`config-${key}`), key).toBeNull();
-      expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
-      expect(within(rowOf(key)).getByText(`Default: ${help.default}`), key).toBeTruthy();
+      expectRow(rowOf(key), key);
       expect(within(rowOf(key)).getByRole("link", { name: `Link to ${settingLabel(key)}`, hidden: true }).getAttribute("href")).toBe(`/settings?setting=${key}`);
     }
   });
@@ -195,8 +194,8 @@ describe("the rows that are only shown", () => {
     for (const key of ["remote.enabled", "remote.login"]) for (const name of ["Set up", "Turn off"]) expect(rowOf(key).textContent, key).toContain(name);
     expect([...rowOf("providers.repoCodeHosts").querySelectorAll(".setting-value li")].map((li) => li.textContent)).toEqual(["o/a: github", "o/b: github"]);
     expect(rowOf("providers.repoCodeHosts").querySelector("code")?.textContent).toMatch(/^klyro config set providers\.repoCodeHosts '.*<.*'$/);
-    expect(within(rowOf("providers.repoCodeHosts")).getByText("changed")).toBeTruthy();
-    expect(within(rowOf("providers.codeHost")).queryByText("changed")).toBeNull();
+    expect(within(rowOf("providers.repoCodeHosts")).getByText(CHANGED)).toBeTruthy();
+    expect(within(rowOf("providers.codeHost")).queryByText(CHANGED)).toBeNull();
   });
 
   it("say None for no code host per repo", async () => {
@@ -438,10 +437,10 @@ describe("passkey sign-in", () => {
 
   it("is marked as changed while off, and Reset asks before it turns it on", async () => {
     await open();
-    expect(within(rowOf(SIGN_IN)).queryByText("changed")).toBeNull();
+    expect(within(rowOf(SIGN_IN)).queryByText(CHANGED)).toBeNull();
     cleanup();
     await open({ values: { [SIGN_IN]: "false" } });
-    expect(within(rowOf(SIGN_IN)).getByText("changed")).toBeTruthy();
+    expect(within(rowOf(SIGN_IN)).getByText(CHANGED)).toBeTruthy();
     await click(button(rowOf(SIGN_IN), `Reset ${settingLabel(SIGN_IN)} to default`));
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(SIGN_IN));
     expect(sent()).toEqual(signedAndPosted(SIGN_IN, "true"));
@@ -466,7 +465,7 @@ describe("the runner and the tracker", () => {
     expect([...rowOf(TRACKER).querySelectorAll("option")].map((o) => o.value)).toEqual(["github", "linear"]);
     for (const { value: id, text } of SETTINGS_HELP[TRACKER]?.options ?? []) {
       type(TRACKER, id);
-      expect(rowOf(TRACKER).querySelector(".k-hint")?.textContent).toBe(text);
+      expect(rowOf(TRACKER).querySelector('[id$="-chosen"]')?.textContent).toBe(text);
     }
     agree = false;
     await click(button(rowOf(TRACKER), "Save"));

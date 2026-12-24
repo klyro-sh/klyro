@@ -22,8 +22,8 @@ const FIELD_TEXT = 16;
 /** How long one step of the run may take. */
 const STEP_MS = 5_000;
 
-/** The place where `thumb` measures only Back in an open item, and `field-text` does not run there: klyro-sh/klyro#678 makes the rest of a section high enough and turns them on. */
-const NOT_MEASURED = "/settings";
+/** The sections of Settings where `thumb` measures only Back, and `field-text` does not run: klyro-sh/klyro#682 makes the rest of each high enough and turns them on. */
+const NOT_MEASURED: ReadonlySet<string> = new Set(["roles", "tracks", "access", "advanced", "history"]);
 
 /** Something the run opens in a place's list with a tap, and closes with Back. */
 export interface PhoneItem {
@@ -38,6 +38,10 @@ export interface PhoneItem {
    * with the browser's: each time it opens at its top with the focus on Back, and leaves the focus on its row, in sight.
    */
   readonly back?: string;
+  /** Every `details` this finds in the open item is opened with a tap, and the item is then measured again; none is a problem. */
+  readonly details?: string;
+  /** For a section of Settings: its id. */
+  readonly section?: string;
 }
 
 /** What a place or a tab must show before it is checked, and what is opened there. */
@@ -54,13 +58,28 @@ export interface PhonePlace extends PhoneScreen {
   readonly from: "load" | "bar" | "more";
   /** A form behind a button: the button's name, and what shows once it is pressed. */
   readonly form?: { readonly button: string; readonly shows: string };
+  /** A search on the place: its field, a word to type and what shows then. The field is emptied before an item is opened. */
+  readonly search?: { readonly field: string; readonly word: string; readonly shows: string };
   readonly items?: readonly PhoneItem[];
   readonly tabs?: ReadonlyArray<PhoneScreen & { readonly name: string }>;
 }
 
-/** The last row of Settings' list of sections, and a section's Back. */
-const LAST_SECTION = '.setting-sections > .k-link-row[href="/settings?section=history"]';
+/** The row of a section in Settings' list, the last one, and a section's Back. */
+const sectionRow = (id: string) => `.setting-sections > .k-link-row[href="/settings?section=${id}"]`;
+const LAST_SECTION = sectionRow("history");
 const SECTION_BACK = ".setting-back";
+
+/** A section of Settings, opened from the list; `details` are those of its rows. */
+const section = (id: string, name: string, details?: string): PhoneItem => ({
+  name: `the section ${name}`,
+  row: sectionRow(id),
+  shows: [`main h1:text-is("${name}")`, SECTION_BACK],
+  back: SECTION_BACK,
+  section: id,
+  ...(details === undefined ? {} : { details }),
+});
+/** What a section's rows hold one press away. */
+const SECTION_DETAILS = ".settings-body > div:not([hidden]) details";
 
 /** The places in the order the run goes through them. */
 export const PHONE_PLACES: readonly PhonePlace[] = [
@@ -104,7 +123,8 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
     from: "more",
     path: "/settings",
     content: [LAST_SECTION],
-    items: [{ name: "the section History", row: LAST_SECTION, shows: ['main h1:text-is("History")', SECTION_BACK], back: SECTION_BACK }],
+    search: { field: ".setting-search input", word: "merge", shows: ".setting-results a" },
+    items: [section("general", "General", SECTION_DETAILS), section("safety", "Safety", SECTION_DETAILS), section("housekeeping", "Housekeeping", SECTION_DETAILS), section("history", "History")],
   },
 ];
 
@@ -292,13 +312,13 @@ async function lowBack(page: Page, back: string): Promise<Problem[]> {
 }
 
 /** Every check on the page as it stands, then the bar with the page scrolled to its end. */
-async function measure({ page, tools }: Run, place: PhonePlace, open?: PhoneItem): Promise<PhoneProblem[]> {
+async function measure({ page, tools }: Run, open?: PhoneItem): Promise<PhoneProblem[]> {
   await tools.settle(page);
   const found: Array<[PhoneProblem["check"], Problem[]]> = [
     ["page-scroll", await page.evaluate(pageScroll)],
     ["escapes", await page.evaluate(escapes)],
   ];
-  if (place.path === NOT_MEASURED && open !== undefined) {
+  if (open?.section !== undefined && NOT_MEASURED.has(open.section)) {
     found.push(["thumb", open.back === undefined ? [] : await lowBack(page, open.back)]);
   } else {
     found.push(["thumb", await page.evaluate(lowTargets, THUMB)]);
@@ -318,7 +338,7 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
   let measured = 0;
   // What shows in more than one state is one problem, named with the first.
   const check = async (when?: string, open?: PhoneItem) => {
-    for (const p of await measure(run, place, open)) {
+    for (const p of await measure(run, open)) {
       const key = `${p.check} ${p.selector} ${p.detail}`;
       if (!seen.has(key)) problems.push(when === undefined ? p : { ...p, detail: `${p.detail} (${when})` });
       seen.add(key);
@@ -345,9 +365,26 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
       await openDetails(page, tab.details, `the tab ${tab.name}`);
       await check(`on ${tab.name}, with everything open`);
     }
+    if (place.search !== undefined) {
+      const { field, word, shows } = place.search;
+      await step(shows, `the search for "${word}" on ${place.path} finds nothing`, async () => {
+        await page.locator(field).tap({ timeout: STEP_MS });
+        await page.locator(field).fill(word, { timeout: STEP_MS });
+        await page.locator(shows).first().waitFor({ timeout: STEP_MS });
+      });
+      await check(`with the search for "${word}"`);
+      await step(field, `the search on ${place.path} cannot be emptied`, async () => {
+        await page.locator(field).fill("", { timeout: STEP_MS });
+        await page.locator(shows).first().waitFor({ state: "detached", timeout: STEP_MS });
+      });
+    }
     for (const item of place.items ?? []) {
       await openItem(run, item);
       await check(`with ${item.name} open`, item);
+      if (item.details !== undefined) {
+        await openDetails(page, item.details, item.name);
+        await check(`with ${item.name} and everything in it open`, item);
+      }
       if (item.back === undefined) {
         await closeItem(page, item);
         continue;

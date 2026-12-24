@@ -9,6 +9,7 @@ import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
+import { CHANGED, expectRow } from "./test-row";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -150,9 +151,7 @@ describe("the Safety section", () => {
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
     expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "What Klyro asks you first", "Before a merge"]);
     for (const key of KEYS) {
-      const help = SETTINGS_HELP[key]!;
-      expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
-      expect(within(rowOf(key)).getByText(`Default: ${help.default}`)).toBeTruthy();
+      expectRow(rowOf(key), key);
       expect(resetOf(key).disabled, key).toBe(true);
       expect(within(rowOf(key)).getByRole("link", { name: `Link to ${settingLabel(key)}` }).getAttribute("href")).toBe(`/settings?setting=${key}`);
       expect(resultOf(key)?.textContent, key).toBe("");
@@ -168,7 +167,7 @@ describe("the Safety section", () => {
   it("shows the guard off, and changed, when that is the value in use", async () => {
     await open(undefined, configView({ [GUARD]: "false" }));
     expect(field(GUARD).checked).toBe(false);
-    expect(within(rowOf(GUARD)).getByText("changed")).toBeTruthy();
+    expect(within(rowOf(GUARD)).getByText(CHANGED)).toBeTruthy();
   });
 
   it("shows a saved value as text, never as markup", async () => {

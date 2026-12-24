@@ -18,6 +18,8 @@ import {
   ListRow,
   LoadingState,
   Menu,
+  NumberField,
+  type NumberFieldProps,
   SaveBar,
   Select,
   SidePanel,
@@ -82,6 +84,11 @@ const noSpaces = (item: string) => (item.includes(" ") ? "Must be a host, with n
 function ListDemo({ initial, ...rest }: Omit<ListFieldProps, "items" | "onChange"> & { initial: readonly string[] }) {
   const [items, setItems] = useState<readonly string[]>(initial);
   return <ListField {...rest} items={items} onChange={setItems} />;
+}
+
+function NumberDemo({ initial, ...rest }: Omit<NumberFieldProps, "value" | "onChange" | "min" | "max"> & { initial: string }) {
+  const [value, setValue] = useState(initial);
+  return <NumberField {...rest} min={1} max={20} value={value} onChange={setValue} />;
 }
 
 function RetryDemo() {
@@ -262,6 +269,13 @@ export const DEMOS: Readonly<Record<string, readonly Demo[]>> = {
     { state: "focus", force: "focus", Example: () => <SelectDemo state="focus" /> },
     { state: "disabled", Example: () => <SelectDemo state="disabled" disabled /> },
     { state: "error", Example: () => <SelectDemo state="error" error="Pick a theme." /> },
+  ],
+  NumberField: [
+    { state: "default", Example: () => <NumberDemo label="Workers (default)" initial="3" /> },
+    { state: "focus", force: "focus", Example: () => <NumberDemo label="Workers (focus)" initial="3" /> },
+    { state: "at an end", Example: () => <NumberDemo label="Workers (at an end)" initial="20" /> },
+    { state: "disabled", Example: () => <NumberDemo label="Workers (disabled)" initial="3" disabled /> },
+    { state: "error", Example: () => <NumberDemo label="Workers (error)" initial="21" error="Must be a whole number from 1 to 20." /> },
   ],
   Checkbox: [
     { state: "default", Example: () => <CheckDemo toggle={false} state="default" /> },

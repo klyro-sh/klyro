@@ -10,6 +10,7 @@ import { areaOf, AREAS, settingHref, SHOWN_ONLY } from "./areas";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
+import { CHANGED, expectRow } from "./test-row";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -91,13 +92,9 @@ describe("Settings rows", () => {
         const row = document.querySelector<HTMLElement>(`[data-setting="${key}"]`);
         expect(row, key).not.toBeNull();
         expect(row!.closest<HTMLElement>(".settings-body > div")?.hidden, key).toBe(false);
-        const help = SETTINGS_HELP[key]!;
-        expect(row!.querySelector(".setting-help")?.textContent, key).toContain(help.what);
-        expect(within(row!).getByText(`Default: ${help.default}`)).toBeTruthy();
-        const scope = row!.dataset.scope;
-        // These rows only show their value (access.test.tsx).
-        if (SHOWN_ONLY.has(key)) continue;
-        within(row!).getByRole("button", { name: `Reset ${settingLabel(key, scope)} to default`, hidden: true });
+        const name = key === "sessions.agents" ? "Model" : key.startsWith("sessions.agentRuntimes.") ? "Runtime" : undefined;
+        expectRow(row!, key, name === undefined ? {} : { name });
+        if (!SHOWN_ONLY.has(key) && !["awayHours", "providers.linear"].includes(key)) within(row!).getAllByLabelText(settingLabel(key, row!.dataset.scope));
       }
     }
   });
@@ -109,7 +106,7 @@ describe("Settings rows", () => {
     render(<App />);
     await screen.findByLabelText("Most workers at once");
     const row = rowOf("Most workers at once");
-    expect(within(row).getByText("changed")).toBeTruthy();
+    expect(within(row).getByText(CHANGED)).toBeTruthy();
     fireEvent.click(within(row).getByRole("button", { name: "Reset Most workers at once to default" }));
     expect(within(row).getByText("klyro config set maxWorkingSessions 3")).toBeTruthy();
     await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
@@ -122,7 +119,7 @@ describe("Settings rows", () => {
     render(<App />);
     await screen.findByLabelText("Most workers at once");
     const row = rowOf("Most workers at once");
-    expect(within(row).queryByText("changed")).toBeNull();
+    expect(within(row).queryByText(CHANGED)).toBeNull();
     expect((within(row).getByRole("button", { name: "Reset Most workers at once to default" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
