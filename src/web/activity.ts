@@ -142,7 +142,10 @@ export interface Recording {
  * Runs a route's handler and, for a recorded action, writes its line before
  * the answer goes out. A request that `refused` says was turned down writes
  * none; any other error may come after the change was made, so it writes one
- * with `ok: false`. Nothing here changes the action, its answer or its error.
+ * with `ok: false`. So does an answer whose own `ok` is false: in the answer
+ * of a recorded route that field means the action failed, and nothing else
+ * (test/activity-routes.test.ts lists the routes that answer with one).
+ * Nothing here changes the action, its answer or its error.
  */
 export async function recorded(recording: Recording, action: string, context: RouteContext, run: () => Promise<unknown>, refused: (error: unknown) => boolean): Promise<unknown> {
   const { log } = recording;

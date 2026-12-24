@@ -1,8 +1,8 @@
 import { describe, expect, it } from "vitest";
-import type { ActivityLog } from "../src/activity-log.js";
+import { z } from "zod";
+import { ActivityLog } from "../src/activity-log.js";
 import { RECORDED_ROUTES, recorded, type Recording, UNRECORDED_ROUTES } from "../src/web/activity.js";
 import { API_ROUTES, type RouteContext } from "../src/web/api.js";
-import { ActivityLog as RealLog } from "../src/activity-log.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
 /** Stands in every free text field and value: none of it may reach a line. */
@@ -64,9 +64,16 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postRemoteEnroll: [{ body: { assertion: ASSERTION }, subject: undefined }],
 };
 
+/** The names of an answer's own fields, in each of its shapes. */
+function topLevelFields(schema: z.core.JSONSchema.BaseSchema, defs = schema.$defs ?? {}): string[] {
+  const named = defs[schema.$ref?.replace("#/$defs/", "") ?? ""];
+  const shapes = [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])] as z.core.JSONSchema.BaseSchema[];
+  return [...Object.keys(schema.properties ?? {}), ...[...(named !== undefined ? [named] : []), ...shapes].flatMap((shape) => topLevelFields(shape, defs))];
+}
+
 /** Runs one request through `recorded` with a real log, sign-in off, and gives its lines. */
 async function linesOf(action: string, sample: { body: unknown; params?: Record<string, string> }, log?: Pick<ActivityLog, "append">) {
-  const real = new RealLog({ stateDir: await tempDir(), clock: new FakeClock() });
+  const real = new ActivityLog({ stateDir: await tempDir(), clock: new FakeClock() });
   const reported: string[] = [];
   const recording: Recording = {
     log: log ?? real,
@@ -94,13 +101,24 @@ describe("the recorded actions", () => {
   });
 
   it.each(Object.entries(SAMPLES))("names what %s was done to, and nothing the request says besides", async (action, samples) => {
+    const schema = API_ROUTES.find((r) => r.id === action)?.body;
     for (const sample of samples) {
-      const { entries } = await linesOf(action, sample);
+      // As `dispatch` parses it: a field renamed in the schema fails here, not only in the log.
+      const { entries } = await linesOf(action, { ...sample, body: schema?.parse(sample.body) });
       expect(entries).toEqual([
         { at: "2026-12-10T12:00:00.000Z", actor: { client: "local-browser", device: null }, signed: false, action, ...(sample.subject !== undefined ? { subject: sample.subject } : {}), ok: true },
       ]);
       expect(JSON.stringify(entries)).not.toContain(M);
     }
+  });
+
+  it("takes an answer's own ok for whether the action succeeded, which only these routes answer with", () => {
+    const withOk = API_ROUTES.filter((r) => {
+      if (!Object.hasOwn(RECORDED_ROUTES, r.id) || typeof r.response === "string") return false;
+      return topLevelFields(z.toJSONSchema(r.response, { io: "output", unrepresentable: "any" })).includes("ok");
+    });
+    // A route added here must mean "the action failed" by `ok: false`: `recorded` logs it so.
+    expect(withOk.map((r) => r.id)).toEqual(["postHealthAction"]);
   });
 
   it("writes no line for an unrecorded route, or a request that changes nothing", async () => {
