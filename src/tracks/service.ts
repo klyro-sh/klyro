@@ -15,7 +15,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { isUrgent } from "../tracker/marks.js";
 import { traitsFor } from "../tracker/traits.js";
 import { trackerFor, type Trackers } from "../tracker/registry.js";
-import type { SetStatusOptions, TicketBrief, TicketConversation, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { ListedTicket, SetStatusOptions, TicketBrief, TicketConversation, TicketWithParent, Tracker } from "../tracker/tracker.js";
 
 export interface TrackServiceDeps {
   readonly trackers: Trackers;
@@ -141,6 +141,17 @@ export class TrackService {
   /** A ticket's title, body and all its comments, for `klyro worker issue`. */
   readConversation(ref: TicketRef): Promise<TicketConversation> {
     return this.tracker(ref).readConversation(ref);
+  }
+
+  /** The open tickets of the ref's repo that the owner's login opened, for `klyro worker follow-up`. The tracker may list older ones than `since` too. */
+  async openedByOwner(ref: TicketRef, since: string): Promise<ListedTicket[]> {
+    const tracker = this.tracker(ref);
+    return tracker.listOpenBy(parseRepo(ticketRepo(ref)), await tracker.owner(), since);
+  }
+
+  /** Opens a ticket on no track in the ref's repo, for `klyro worker follow-up`. */
+  createFollowUp(ref: TicketRef, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    return this.tracker(ref).createFollowUp(parseRepo(ticketRepo(ref)), title, body);
   }
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {

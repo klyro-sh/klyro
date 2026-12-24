@@ -103,9 +103,9 @@ class NewestCommentFirst extends FakeTracker {
 }
 
 describe("the tracker contract", () => {
-  it("has 16 cases with distinct names", () => {
-    expect(TRACKER_CASES).toHaveLength(16);
-    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(16);
+  it("has 17 cases with distinct names", () => {
+    expect(TRACKER_CASES).toHaveLength(17);
+    expect(new Set(TRACKER_CASES.map((c) => c.name)).size).toBe(17);
   });
 });
 
