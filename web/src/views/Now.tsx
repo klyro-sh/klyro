@@ -62,21 +62,21 @@ function useHeadingOnClose(heading: RefObject<HTMLHeadingElement | null>, open: 
   });
 }
 
-/** What the owner opened in one stage. */
-interface Opened {
+/** How far the owner expanded one stage. */
+interface Expanded {
   /** How often "N more" was pressed. */
   readonly presses: number;
   /** How many times 20 cards show under the count; 0 while it is closed. */
-  readonly counted: number;
+  readonly countPages: number;
 }
-const CLOSED: Opened = { presses: 0, counted: 0 };
+const COLLAPSED: Expanded = { presses: 0, countPages: 0 };
 
-/** What is opened, by track and stage. The page holds it, so that it outlives each answer and every press draws the page again. */
-function useOpenedStages() {
-  const [opened, setOpened] = useState<ReadonlyMap<string, Opened>>(new Map());
+/** What is expanded, by track and stage. The page holds it, so that it outlives each answer and every press draws the page again. */
+function useExpandedStages() {
+  const [expanded, setExpanded] = useState<ReadonlyMap<string, Expanded>>(new Map());
   return {
-    of: (key: string) => opened.get(key) ?? CLOSED,
-    set: (key: string, next: Partial<Opened>) => setOpened((now) => new Map(now).set(key, { ...(now.get(key) ?? CLOSED), ...next })),
+    of: (key: string) => expanded.get(key) ?? COLLAPSED,
+    set: (key: string, next: Partial<Expanded>) => setExpanded((now) => new Map(now).set(key, { ...(now.get(key) ?? COLLAPSED), ...next })),
   };
 }
 
@@ -91,7 +91,7 @@ export function Now() {
   useActions();
   const { nameOf, withRef } = useTrackNames();
   const { opened, unknown, isOpen, open, close } = useOpenTicket(data);
-  const stages = useOpenedStages();
+  const expanded = useExpandedStages();
   const heading = useRef<HTMLHeadingElement>(null);
   useHeadingOnClose(heading, opened !== undefined);
 
@@ -134,7 +134,7 @@ export function Now() {
                     now={Date.parse(data.at)}
                     merged={shipped.error === undefined ? lastMerged(shipped.data, t.ref) : undefined}
                     headed={t === headed}
-                    opened={stages}
+                    expanded={expanded}
                     isOpen={isOpen}
                     onOpen={open}
                   />
@@ -173,11 +173,11 @@ interface TrackProps extends CardsProps {
   readonly merged: string | undefined;
   /** The first row with stages, whose headings stand above the columns. */
   readonly headed: boolean;
-  readonly opened: ReturnType<typeof useOpenedStages>;
+  readonly expanded: ReturnType<typeof useExpandedStages>;
 }
 
 /** One track: its name, its manager and options, and its tickets in four stages. */
-function Track({ board, name, needsYou, sessions, merged, headed, opened, ...cards }: TrackProps) {
+function Track({ board, name, needsYou, sessions, merged, headed, expanded, ...cards }: TrackProps) {
   const id = useId();
   return (
     <article className={headed ? "now-board now-board-headed" : "now-board"} aria-labelledby={id}>
@@ -195,7 +195,7 @@ function Track({ board, name, needsYou, sessions, merged, headed, opened, ...car
         <div className="now-stages">
           {stagesOf(board, needsYou).map((stage) => {
             const key = `${board.ref} ${stage.id}`;
-            return <StageCards key={stage.id} id={key} stage={stage} track={name} opened={opened.of(key)} onChange={(next) => opened.set(key, next)} merged={stage.id === "shipped" ? merged : undefined} {...cards} />;
+            return <StageCards key={stage.id} id={key} stage={stage} track={name} expanded={expanded.of(key)} onChange={(next) => expanded.set(key, next)} merged={stage.id === "shipped" ? merged : undefined} {...cards} />;
           })}
         </div>
       )}
@@ -219,19 +219,19 @@ interface StageProps extends CardsProps {
   readonly id: string;
   readonly stage: Stage;
   readonly track: string;
-  readonly opened: Opened;
-  readonly onChange: (next: Partial<Opened>) => void;
+  readonly expanded: Expanded;
+  readonly onChange: (next: Partial<Expanded>) => void;
   readonly merged: string | undefined;
 }
 
-function StageCards({ id, stage, track, opened, onChange, merged, ...cards }: StageProps) {
+function StageCards({ id, stage, track, expanded, onChange, merged, ...cards }: StageProps) {
   const listId = useId();
-  const shown = shownAfter(stage, opened.presses);
+  const shown = shownAfter(stage, expanded.presses);
   const hidden = stage.cards.length - shown;
   // It is there only while it would hide something.
-  const fewer = opened.presses > 0 && stage.cards.length > shownAfter(stage, 0);
-  const counted = opened.counted * NEXT_SHOWN;
-  const more = stage.counted.length - counted;
+  const fewer = expanded.presses > 0 && stage.cards.length > shownAfter(stage, 0);
+  const countShown = expanded.countPages * NEXT_SHOWN;
+  const more = stage.counted.length - countShown;
   const part = (name: Part) => ({ "data-stage": id, "data-part": name });
   return (
     <section className="now-stage" aria-label={`${stage.name}, ${track}`}>
@@ -240,7 +240,7 @@ function StageCards({ id, stage, track, opened, onChange, merged, ...cards }: St
       {(hidden > 0 || fewer) && (
         <div className="now-more">
           {hidden > 0 && (
-            <Button variant="text" {...part("more")} onClick={() => onChange({ presses: opened.presses + 1 })}>
+            <Button variant="text" {...part("more")} onClick={() => onChange({ presses: expanded.presses + 1 })}>
               {hidden} more
             </Button>
           )}
@@ -255,16 +255,16 @@ function StageCards({ id, stage, track, opened, onChange, merged, ...cards }: St
         (stage.counted.length === 0 ? (
           <p className="now-count">{stage.count}</p>
         ) : (
-          <Button variant="text" className="now-count" aria-expanded={opened.counted > 0} aria-controls={opened.counted > 0 ? listId : undefined} {...part("count")} onClick={() => onChange({ counted: opened.counted > 0 ? 0 : 1 })}>
+          <Button variant="text" className="now-count" aria-expanded={expanded.countPages > 0} aria-controls={expanded.countPages > 0 ? listId : undefined} {...part("count")} onClick={() => onChange({ countPages: expanded.countPages > 0 ? 0 : 1 })}>
             {stage.count}
           </Button>
         ))}
       {stage.count !== undefined && merged !== undefined && <p className="muted small now-merged">Last merged {ago(merged)}</p>}
-      {opened.counted > 0 && stage.counted.length > 0 && (
+      {expanded.countPages > 0 && stage.counted.length > 0 && (
         <div id={listId} role="group" aria-label={stage.count}>
-          <Tickets list={stage.counted.slice(0, counted)} {...cards} />
+          <Tickets list={stage.counted.slice(0, countShown)} {...cards} />
           {more > 0 && (
-            <Button variant="text" {...part("more-counted")} onClick={() => onChange({ counted: opened.counted + 1 })}>
+            <Button variant="text" {...part("more-counted")} onClick={() => onChange({ countPages: expanded.countPages + 1 })}>
               {more} more
             </Button>
           )}
