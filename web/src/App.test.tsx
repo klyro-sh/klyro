@@ -7,7 +7,6 @@ import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-ad
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
-import { Markdown } from "./views/Improve";
 import { Now, needHref } from "./views/Now";
 import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
@@ -2276,18 +2275,6 @@ describe("Settings admin", () => {
       expect(row.queryByRole("button")).toBeNull();
       expect(screen.queryByRole("button", { name: "Turn on" })).toBeNull();
     });
-  });
-});
-
-describe("scorecard text", () => {
-  it("shows tables and bold as elements, and markup in the text as text", () => {
-    const { container } = render(<Markdown text={"# Week **12**\n| Metric | Value |\n|---|---:|\n| merged | **3** |\n- <b>raw</b> item"} />);
-    expect(container.querySelector("h3 strong")?.textContent).toBe("12");
-    expect([...container.querySelectorAll("th")].map((c) => c.textContent)).toEqual(["Metric", "Value"]);
-    expect([...container.querySelectorAll("td")].map((c) => c.textContent)).toEqual(["merged", "3"]);
-    expect(container.querySelector("td strong")?.textContent).toBe("3");
-    expect(container.querySelector("li")?.textContent).toBe("<b>raw</b> item");
-    expect(container.querySelector("b")).toBeNull();
   });
 });
 

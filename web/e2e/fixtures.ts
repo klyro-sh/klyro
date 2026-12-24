@@ -29,6 +29,9 @@ import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** AT and EARLIER as the friction log writes a time: UTC, with no zone. */
+const LOG_AT = "2026-12-14 09:30:00";
+const LOG_EARLIER = "2026-12-14 08:05:00";
 /** The time every webcheck page reads as now (check.ts sets it), half an hour after AT, so relative times never change between runs. */
 export const CLOCK = "2026-12-14T10:00:00.000Z";
 
@@ -462,27 +465,28 @@ export const improve = {
   friction: [
     {
       id: "f1",
-      at: AT,
+      at: LOG_AT,
       session: `klyro-worker-${TOKEN}`,
       what: LONG_TITLE,
       workaround: "Pinned the older release",
       cause: "The brief named a new release",
       status: "open",
-      detail: "",
+      detail: `Seen in ${LONG_BRANCH}`,
     },
     {
       id: "f2",
-      at: EARLIER,
+      at: LOG_EARLIER,
       session: "klyro-manager-klyro-sh-klyro-147",
       what: "slow: the search took a minute",
       workaround: "Waited",
-      cause: "",
-      status: "handled",
-      detail: "",
-      handled: { outcome: "fixed", detail: "Cached the search", at: AT, by: "triage" },
+      cause: "-",
+      status: "worked-around",
+      detail: "-",
+      handled: { outcome: "fixed", detail: "Cached the search", at: LOG_AT, by: "triage" },
     },
+    { id: "f3", at: LOG_EARLIER, session: `klyro-worker-${TOKEN}`, what: "The sandbox refused a local port", workaround: "-", cause: "-", status: "expected", detail: "listen EPERM" },
   ],
-  pending: 1,
+  pending: 3,
   runs: [
     { startedAt: AT, pending: 2, handled: { fixed: 1 }, acted: 1, usage: { requests: 4, inputTokens: 12000, outputTokens: 800 } },
     { startedAt: EARLIER, pending: 0, handled: {}, acted: 0 },

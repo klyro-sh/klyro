@@ -11,7 +11,8 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`), and a helper agent's runtime at its own address
+ * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
+ * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above. Last, it opens three sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
@@ -756,7 +757,6 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
-
 /**
  * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
@@ -830,6 +830,52 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         }
       }
     }
+  }
+  return lines;
+}
+
+/** The kinds of `details` on the Improve tab. */
+const IMPROVE_DETAILS = [".improve-more", ".improve-handled", ".improve-runs", ".improve-scorecard", ".improve-digest"] as const;
+
+/**
+ * `improve-open`: /system?tab=improve at 360px with every `details` open must not scroll sideways, let nothing past its
+ * edge, and break no axe rule; each kind of `details` is there, its buttons and summaries are THUMB high, and Start
+ * triage is as wide as the tab. The view's own check sees them closed. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
+ */
+async function improveOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const view = "/system?tab=improve";
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, view, theme, 360, async (page) => {
+      const found: Problem[] = [];
+      try {
+        // The digest comes from a request of its own.
+        await page.locator(".improve-digest").waitFor({ timeout: STEP_MS });
+      } catch {
+        // Reported below, as any other kind that is missing.
+      }
+      await page.evaluate(() => {
+        for (const details of document.querySelectorAll<HTMLDetailsElement>("[role=tabpanel] details")) details.open = true;
+      });
+      await settle(page);
+      for (const selector of IMPROVE_DETAILS) if ((await page.locator(`${selector}[open]`).count()) === 0) found.push({ selector, detail: "details: the page has none" });
+      found.push(...(await lowControls(page, "[role=tabpanel] button")), ...(await lowControls(page, "[role=tabpanel] summary")));
+      const start = await page.getByRole("button", { name: "Start triage" }).boundingBox();
+      const tab = await page.locator("[role=tabpanel] > .view").boundingBox();
+      if (start === null || tab === null) found.push({ selector: ".improve-start", detail: "width: Start triage does not show" });
+      else if (start.width < tab.width - 1) found.push({ selector: ".improve-start", detail: `width: Start triage is ${start.width}px wide, under the tab's ${tab.width}px` });
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`${view} ${theme} 360 improve-open ${p.selector} ${p.detail}`);
+    console.log(`improve-open ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -1050,6 +1096,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await sessionOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await improveOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

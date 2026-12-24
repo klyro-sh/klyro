@@ -1,0 +1,32 @@
+/* The System page's Improve tab: what waits, the friction log, the findings and the reports. Classes start improve-. */
+.improve-intro { max-width: 72ch; margin: var(--space-3) 0 0; }
+.improve-start { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); margin: var(--space-6) 0; overflow-wrap: anywhere; }
+
+.improve-list { list-style: none; margin: 0; padding: 0; }
+.improve-list > li, .improve-report { padding: var(--space-5) 0; border-top: 1px solid var(--line); overflow-wrap: anywhere; }
+.improve-list > li > p, .improve-text > p { max-width: 72ch; margin: 0; }
+.improve-list > li > p + p, .improve-text > p + p { margin-top: var(--space-2); }
+
+.improve-row { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3) var(--space-7); }
+.improve-text { min-width: 0; }
+.improve-text > h4 { margin: 0 0 var(--space-1); font-size: var(--text-md); font-weight: var(--weight-strong); }
+.improve-actions { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 0 var(--space-6); max-width: 50%; }
+
+.improve-more { margin-top: var(--space-2); font-size: var(--text-sm); }
+.improve-more > summary { width: fit-content; color: var(--muted); cursor: pointer; }
+.improve-more > .k-facts { max-width: 40rem; margin-top: var(--space-4); }
+
+.improve-group > summary { display: flex; align-items: center; gap: var(--space-4); width: fit-content; min-height: var(--control-height); font-weight: var(--weight-strong); cursor: pointer; list-style: none; }
+.improve-group > summary::-webkit-details-marker { display: none; }
+.improve-group > summary::before { content: ""; width: 0.5em; height: 0.5em; margin: 0 var(--space-2); border: solid var(--muted); border-width: 0 2px 2px 0; transform: rotate(-45deg); }
+.improve-group[open] > summary::before { transform: rotate(45deg); }
+.improve-more > summary:focus-visible, .improve-group > summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.improve-group > .improve-list { padding-left: var(--space-7); }
+.improve-group h5 { margin: var(--space-6) 0 var(--space-2); font-size: var(--text-md); font-weight: var(--weight-strong); }
+
+@media (max-width: 720px) {
+  .improve-start { flex-direction: column; align-items: stretch; }
+  .improve-row { flex-direction: column; align-items: flex-start; }
+  .improve-actions { justify-content: flex-start; max-width: 100%; }
+  .improve-more > summary { min-height: var(--control-height); align-content: center; }
+}
