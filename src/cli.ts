@@ -40,6 +40,7 @@ import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
 
 const SIGN_IN_OWNER_ONLY = "Only the owner changes sign-in to Klyro's web app, in a terminal or on the Settings page; a Klyro session never does.";
@@ -61,9 +62,11 @@ export interface ProgramDeps extends ContextDeps {
   readonly mcpStdio?: McpStdio;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
+  /** Whether the command runs at a terminal, so that the owner's changes leave a line in the activity log. Absent, none does. */
+  readonly atTerminal?: () => boolean;
 }
 
-function defaultDeps(): ProgramDeps {
+export function defaultDeps(): ProgramDeps {
   return {
     env: process.env,
     paths: resolvePaths(),
@@ -81,6 +84,7 @@ function defaultDeps(): ProgramDeps {
         child.on("error", () => resolve(127));
         child.on("exit", (code) => resolve(code ?? 1));
       }),
+    atTerminal: () => atTerminal(process.stdin, process.stdout),
   };
 }
 
@@ -92,8 +96,17 @@ function commandPath(command: Command): string {
   return names.join(" ");
 }
 
-export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
-  const { paths } = deps;
+export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
+  const { paths } = given;
+  const err = given.err ?? ((text: string) => process.stderr.write(text));
+  const activity = new TerminalActivity({ ...given, err });
+  const deps: ProgramDeps = {
+    ...given,
+    fail: () => {
+      activity.noteFailure();
+      given.fail();
+    },
+  };
   const root = deps.root ?? CLONE_ROOT;
   const program = new Command()
     .name("klyro")
@@ -102,7 +115,14 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
     // --version counts only before the command: a passkey id after it may start with -V.
     .enablePositionalOptions()
     // The GitHub budget record names the command that spent each call (src/github/budget.ts).
-    .hook("preAction", (_program, action) => setBudgetCommand(commandPath(action)));
+    .hook("preAction", (_program, action) => {
+      const path = commandPath(action);
+      setBudgetCommand(path);
+      activity.note(path, action);
+    });
+  // Not a postAction hook: commander runs none after an action that threw.
+  const parse = program.parseAsync.bind(program);
+  program.parseAsync = (argv, options) => activity.run(() => parse(argv, options));
 
   program
     .command("doctor")
@@ -293,7 +313,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });
   registerDecisionCommands(program, deps, {
     out: deps.out,
-    err: deps.err ?? ((text) => process.stderr.write(text)),
+    err,
     fail: deps.fail,
     stdin: deps.stdin ?? readStdin,
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
