@@ -8,6 +8,7 @@ import { clerkStateStore, type ContextDeps, createRestore, createSessionService,
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.js";
+import { openFollowUp } from "../sessions/follow-up.js";
 import { reportResult } from "../sessions/report.js";
 import { workerSelf } from "../sessions/worker-self.js";
 import { withoutBrief } from "../tickets/brief.js";
@@ -294,6 +295,21 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
       const safe = safePrinter(io);
       if (options.json === true) return safe.printJson(issueJson(ref, issue));
       for (const line of issueLines(ref, issue)) safe.print(line);
+    });
+
+  worker
+    .command("follow-up")
+    .description("Open an issue for work this worker leaves out, in its own ticket's repo and tracker, on no track; the same command run again opens no second one")
+    .requiredOption("--title <text>", "the issue's title, one plain line")
+    .requiredOption("--body-file <file>", "the issue's text: the plain name of a file in the top folder of this worker's worktree (run from there)")
+    .allowExcessArguments(false)
+    .action(async (options: { title: string; bodyFile: string }) => {
+      print(
+        await openFollowUp(
+          { env: deps.env, stateDir: deps.paths.stateDir, ...(deps.cwd !== undefined ? { cwd: deps.cwd } : {}), clock: deps.clock ?? systemClock, tracks: () => createTrackService(deps) },
+          options,
+        ),
+      );
     });
 
   worker

@@ -108,7 +108,7 @@ export const operations = {
     z.object({ issueLabelCreate: z.object({ success: z.literal(true), issueLabel: withId }) }),
     "mutation Label($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { success issueLabel { id } } }",
   ),
-  createIssue: operation<Input<{ teamId: string; stateId: string; title: string; description: string; parentId?: string }>>()(
+  createIssue: operation<Input<{ teamId: string; stateId?: string; title: string; description: string; parentId?: string }>>()(
     z.object({ issueCreate: z.object({ success: z.literal(true), issue: issueSchema }) }),
     `mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
   ),

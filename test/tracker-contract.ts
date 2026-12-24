@@ -89,6 +89,21 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
     },
   },
   {
+    name: "create follow-up",
+    async run({ tracker, owner }) {
+      const { ref, url } = await tracker.createFollowUp(REPO, "A title", "A body\n\nof two parts");
+      expect(url).toBe(ticketUrl(ref));
+      expect(await tracker.readText(ref)).toEqual({ title: "A title", body: "A body\n\nof two parts", closed: false, status: { status: "new" } });
+      const { ticket, parent } = await tracker.readTicket(ref);
+      expect(ticket.labels).toEqual([]);
+      expect(parent).toBeUndefined();
+      const listed = await tracker.listOpenBy(REPO, owner, "2026-01-01T00:00:00Z");
+      expect(listed).toHaveLength(1);
+      expectSame(listed[0]?.ref, ref);
+      expect(listed[0]).toMatchObject({ body: "A body\n\nof two parts", url });
+    },
+  },
+  {
     name: "track marks",
     async run({ tracker }) {
       const { ref } = await tracker.createUnlinked(REPO, "Track", "");

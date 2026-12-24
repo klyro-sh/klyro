@@ -9,6 +9,7 @@ import { fetchViewer, type GitHubClient } from "./client.js";
 import {
   closeIssue,
   commentOnIssue,
+  createFollowUpIssue,
   createNewIssue,
   createTicket,
   fetchIssueBrief,
@@ -111,6 +112,10 @@ export class GitHubTracker implements Tracker {
 
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
     return createNewIssue(this.client, repo, title, body);
+  }
+
+  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    return createFollowUpIssue(this.client, repo, title, body);
   }
 
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
