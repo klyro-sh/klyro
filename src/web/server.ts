@@ -322,7 +322,8 @@ function toStandardError(line: string): void {
  * Origin and JSON rules for a POST, its body schema, then its handler.
  * Both servers use it, with their own handlers. A remote side refuses the
  * routes it does not serve (servesRoute) before anything else. It is the one
- * place that writes the activity log (`recorded` in activity.ts).
+ * place that writes the web app's lines in the activity log (`recorded` in
+ * activity.ts); those of terminal commands are written in terminal-activity.ts.
  */
 export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide, recording: Recording): Promise<void> {
   const method = req.method ?? "GET";
@@ -353,8 +354,12 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
   }
 }
 
-/** How `dispatch` answers an error it knows; any other is the listener's to answer. */
-function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
+/**
+ * How `dispatch` answers an error it knows; any other is the listener's to
+ * answer. A status below 500 is a refusal, for the activity log's lines of
+ * terminal commands too (terminal-activity.ts).
+ */
+export function errorAnswer(error: unknown): { readonly status: number; readonly message: string } | undefined {
   if (error instanceof HttpError) return { status: error.status, message: error.message };
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };

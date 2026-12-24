@@ -471,7 +471,7 @@ export function identityStore(deps: Pick<ContextDeps, "paths" | "clock">): Ident
   return new IdentityStore(deps.paths.stateDir, deps.clock ?? systemClock);
 }
 
-/** Who made each change in the web app, in `<state>/activity-log.jsonl`. */
+/** Who made each change in the web app or with a command in a terminal, in `<state>/activity-log.jsonl`. */
 export function activityLog(deps: Pick<ContextDeps, "paths" | "clock">): ActivityLog {
   return new ActivityLog({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
 }
