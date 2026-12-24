@@ -1100,7 +1100,8 @@ describe("a web terminal and its sign-in session", () => {
       const typed = keys(s.tmux).length;
       t.ws.send(Buffer.from("a"), { binary: true });
       await until(() => keys(s.tmux).length > typed);
-      while ((await seen()) !== s.clock.now()) await tick();
+      // The fake clock moves on when something sleeps on it, so within the minute, not at the same moment.
+      while (!(s.clock.now() - (await seen()) < 60_000)) await tick();
     }
     expect(t.ws.readyState).toBe(WebSocket.OPEN);
     s.clock.advance(12 * 60 * 60_000);

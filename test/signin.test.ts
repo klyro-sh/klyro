@@ -759,7 +759,8 @@ describe("an open event stream", () => {
   const listen = (port: number, token?: string, deaf = false) =>
     new Promise<Stream>((resolve, reject) => {
       const headers = { Host: `localhost:${port}`, "X-Klyro": "1", ...(token !== undefined ? { Authorization: `Bearer ${token}` } : {}) };
-      const req = request({ host: "127.0.0.1", port, path: "/api/v1/events", headers }, (res) => {
+      // A connection of its own: a pooled one may be the one a stream before it was just ended on.
+      const req = request({ host: "127.0.0.1", port, path: "/api/v1/events", headers, agent: false }, (res) => {
         let over = false;
         const cut = new Promise<void>((done) => res.socket.once("close", () => done()));
         res.on("end", () => (over = true));
