@@ -258,6 +258,20 @@ describe("the open ticket", () => {
     expect(pressed()).toEqual([cardOf(2, 1)]);
   });
 
+  it("forgets the clicked track once the ticket has closed", async () => {
+    await show(view([track(1, { ready: [card(2)] }), track(5, { ready: [card(2)] })]));
+    await press(cardOf(2, 1));
+    expect(pressed()).toEqual([cardOf(2, 1)]);
+    await press(inPanel().getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(panel()).toBeNull());
+    // The browser's Forward: the address names the ticket again, with no click.
+    await act(async () => {
+      history.replaceState(null, "", "/board?ticket=o%2Fr%232");
+      dispatchEvent(new PopStateEvent("popstate"));
+    });
+    expect(pressed()).toEqual([cardOf(2, 0)]);
+  });
+
   it("takes the first track for a ref that the address names", async () => {
     await show(view([track(1, { ready: [card(2)] }), track(5, { ready: [card(2)] })]), "/board?ticket=o%2Fr%232");
     expect(pressed()).toEqual([cardOf(2, 0)]);
