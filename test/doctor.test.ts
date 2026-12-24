@@ -1676,7 +1676,10 @@ describe("the github check's token reads of track repos", () => {
     }
 
     it("passes when the key reaches the configured workspace and team", async () => {
-      expect(await linearCheck({ key: "fake\n" })).toMatchObject({ check: { status: "ok" }, asked: 1 });
+      const { check, asked } = await linearCheck({ key: "fake\n" });
+      expect(check).toMatchObject({ status: "ok" });
+      expect(check?.fixes).toBeUndefined();
+      expect(asked).toBe(1);
     });
 
     it("leaves a missing mapping to the config check, which names the fields", async () => {
@@ -1692,18 +1695,25 @@ describe("the github check's token reads of track repos", () => {
       ["a key others can read", { key: "fake", mode: 0o644 }, "chmod 600"],
       ["a key of two lines", { key: "fake\nsecond" }, "on one line"],
     ])("fails on %s and asks Linear nothing", async (_, options, detail) => {
-      expect(await linearCheck(options)).toMatchObject({ check: { status: "fail", detail: expect.stringContaining(detail) }, asked: 0 });
+      const { check, asked } = await linearCheck(options);
+      expect(check).toMatchObject({ status: "fail", detail: expect.stringContaining(detail) });
+      expect(check?.fixes).toBeUndefined();
+      expect(asked).toBe(0);
     });
 
     it.each([
-      ["another workspace", () => Response.json({ data: { ...signedIn, viewer: { organization: { urlKey: "another" } } } }), "fail", "The key's workspace is another"],
-      ["another team", () => Response.json({ data: { ...signedIn, team: { id: linear.team, key: "ENG" } } }), "fail", "the team's prefix ENG"],
-      ["a used up rate limit", () => new Response("", { status: 429 }), "warn", "not checked: Linear's rate limit is used up"],
-      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "check the key in linear.key"],
-      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "check the key in linear.key"],
-      ["HTTP 500", () => new Response("", { status: 500 }), "fail", "Could not read the Linear team"],
-    ])("reports %s", async (_, answer, status, detail) => {
-      expect((await linearCheck({ key: "fake", answer })).check).toMatchObject({ status, detail: expect.stringContaining(detail) });
+      ["another workspace", () => Response.json({ data: { ...signedIn, viewer: { organization: { urlKey: "another" } } } }), "fail", "The key's workspace is another", true],
+      ["another team", () => Response.json({ data: { ...signedIn, team: { id: linear.team, key: "ENG" } } }), "fail", "the team's prefix ENG", true],
+      ["another team's id", () => Response.json({ data: { ...signedIn, team: { id: "22222222-2222-4222-8222-222222222222", key: "APP" } } }), "fail", "Check workspace, team and prefix in providers.linear", true],
+      ["a used up rate limit", () => new Response("", { status: 429 }), "warn", "not checked: Linear's rate limit is used up", false],
+      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "check the key in linear.key", false],
+      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "check the key in linear.key", false],
+      ["HTTP 500", () => new Response("", { status: 500 }), "fail", "Could not read the Linear team", false],
+    ])("reports %s, with a link to the mapping only where Linear answers with another one", async (_, answer, status, detail, linked) => {
+      const { check } = await linearCheck({ key: "fake", answer });
+      expect(check).toMatchObject({ status, detail: expect.stringContaining(detail) });
+      const link = { kind: "page", page: "/settings", setting: "providers.linear", label: 'Open "Linear team mapping" in Settings', command: "klyro config explain providers.linear" };
+      expect(check?.fixes).toEqual(linked ? [link] : undefined);
     });
   });
 

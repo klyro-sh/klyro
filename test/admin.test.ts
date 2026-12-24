@@ -428,7 +428,7 @@ describe("Improve: findings", () => {
   });
 });
 
-describe("All settings", () => {
+describe("the config keys", () => {
   it("covers every key in the config schema, with its type", () => {
     const fields = configFields(parseConfig({ timeZone: "UTC" }), { timeZone: "UTC" });
     const keys = fields.map((f) => f.key);
@@ -442,7 +442,7 @@ describe("All settings", () => {
     const byKey = new Map(fields.map((f) => [f.key, f]));
     expect(byKey.get("maxWorkingSessions")).toMatchObject({ type: "integer", min: 1, max: 20, group: "general", set: false, value: "3" });
     expect(byKey.get("timeZone")).toMatchObject({ type: "string", set: true, value: '"UTC"' });
-    expect(byKey.get("runtimes")).toMatchObject({ type: "object", default: "{}", signed: true });
+    expect(byKey.get("runtimes")).toMatchObject({ type: "object", default: "{}", signed: true, readOnly: "Change a runtime under Safety in Settings." });
     expect(byKey.get("defaultRuntime")).toMatchObject({ type: "string", default: '"claude-code"', signed: true });
     expect(byKey.get("sessions.worker.runtime")).toMatchObject({ type: "string", nullable: true, signed: true });
     // The old keys are still read but the page never sets them: runtimes.claude-code does.
@@ -716,6 +716,23 @@ describe("All settings", () => {
       expect(JSON.parse(await file())).toMatchObject({ maxWorkingSessions: 7, runtimes: { cx: { kind: "codex", command: "/new/codex" } } });
     });
 
+    it("are never set whole from a page, signed, unsigned or with no passkey", async () => {
+      const { s, post, file, log } = await rig();
+      const whole = { key: "runtimes", value: '{"cx":{"kind":"codex"}}' };
+      const before = await file();
+      const refused = { status: 400, body: { error: "runtimes: Change a runtime under Safety in Settings." } };
+      expect(await s.api("/api/admin/config", whole)).toMatchObject(refused);
+      expect(await post(whole)).toMatchObject(refused);
+      expect(await file()).toBe(before);
+      expect(await log()).toEqual([]);
+      const view = configViewSchema.parse((await s.api("/api/admin/config")).body);
+      expect(view.fields.find((f) => f.key === "runtimes")?.value).toBe(JSON.stringify(RUNTIMES));
+      const fresh = await serve();
+      const untouched = await readFile(fresh.configFile, "utf8");
+      expect(await fresh.api("/api/admin/config", whole)).toMatchObject(refused);
+      expect(await readFile(fresh.configFile, "utf8")).toBe(untouched);
+    });
+
     it("take only the first of two signed adds of one id", async () => {
       const { s, sign, runtimes } = await rig();
       const other = { key: ADD.key, value: '{"kind":"codex","command":"/opt/other"}' };
@@ -831,6 +848,49 @@ describe("All settings", () => {
     expect((await s.api("/api/admin/config", { key: "sessions.agents", value: "{}" })).status).toBe(400);
   });
 
+  it.each<[string, RawConfig]>([
+    ["old keys and a version", { version: 1, sessions: { claude: "/opt/claude", plugin: false }, timeZone: "UTC" }],
+    [
+      "keys of every group, in its own order, and an empty one",
+      {
+        watchdog: { capPerHour: 2 }, gates: {}, janitor: { docker: false }, updates: { auto: true }, snapshots: { keepDays: 7 }, memoryDigest: { at: "08:00" }, selfImprovement: { fixes: "prs" }, github: { acceptedBypass: ["o/r"] },
+        qualityGate: { semgrepConfig: "p/x" }, remote: { port: 6781 }, inbox: { port: 6790 }, identity: { signIn: false }, runner: { intervalMinutes: 10 }, sessions: { sandbox: { writable: ["/a"] } }, runtimes: { cx: { kind: "codex" } },
+        providers: { linear: { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "O/r" } }, sensitivePaths: ["x"], timeZone: "UTC",
+      },
+    ],
+  ])("sends the config file's own content for %s, also in the answer to a change", async (_, raw) => {
+    const s = await serve();
+    await writeFile(s.configFile, JSON.stringify(raw));
+    await writeFile(join(s.dir, "linear.key"), "fake-test-token", { mode: 0o600 });
+    const before = (await s.api("/api/admin/config")).body;
+    expect(configViewSchema.parse(before).file).toBe(JSON.stringify(raw, null, 2));
+    expect(JSON.stringify(before)).not.toContain("fake-test-token");
+    const changed = await s.api("/api/admin/config", { key: "maxWorkingSessions", value: "5" });
+    expect(changed.status).toBe(200);
+    const { file } = configViewSchema.parse(changed.body.config);
+    expect(JSON.parse(file)).toEqual({ ...raw, maxWorkingSessions: 5 });
+    expect(JSON.parse(file)).toEqual(JSON.parse(await readFile(s.configFile, "utf8")));
+  });
+
+  it("sends {} as the content of no config file", async () => {
+    const s = await serve();
+    await rm(s.configFile);
+    expect((await s.api("/api/admin/config")).body.file).toBe("{}");
+  });
+
+  it.each([
+    ["is not JSON", "{ nope"],
+    ["has an unknown key", '{"nope":"fake-test-token"}'],
+    ["does not load", '{"defaultRuntime":"nope"}'],
+  ])("answers the error and no content for a config file that %s", async (_, text) => {
+    const s = await serve();
+    await writeFile(s.configFile, text);
+    const { status, body } = await s.api("/api/admin/config");
+    expect(status).toBeGreaterThanOrEqual(400);
+    expect(Object.keys(body)).toEqual(["error"]);
+    expect(body.error).not.toContain("fake-test-token");
+  });
+
   it("refuses a parent key, signed or not, so a whole object cannot replace a signed key under it", async () => {
     const s = await serve();
     const key = await s.register();
@@ -888,7 +948,7 @@ describe("All settings", () => {
     await s.register();
     expect((await s.api("/api/admin/config", { key: "janitor.disposableIgnored", value: '["*"]' })).status).toBe(403);
     expect((await s.api("/api/admin/config", { key: "selfImprovement.repo", value: '"o/other"' })).status).toBe(403);
-    for (const [key, value] of [["runtimes", '{"claude-code":{"kind":"claude-code","command":"/opt/claude"}}'], ["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
+    for (const [key, value] of [["defaultRuntime", '"claude-code"'], ["sessions.worker.runtime", '"claude-code"'], ["inbox.blindPickRuntime", '"claude-code"']]) {
       expect((await s.api("/api/admin/config", { key, value })).status, key).toBe(403);
     }
   });

@@ -390,7 +390,7 @@ const CONFIG_HELP: SettingsHelp = {
   runtimes: {
     title: "Runtimes",
     what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. The id claude-code exists without an entry, with Claude Code's defaults.",
-    when: "Add an entry to change how Claude Code runs, to configure a second install under another id, to add Codex for the blind pick or a reviewer, or to add a local model.",
+    when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick or a reviewer, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
     confirm: { text: "This changes which program every session on these runtimes runs and with what permissions, and it can turn Klyro's guard off. Change the runtimes?" },
@@ -847,7 +847,7 @@ const CONFIG_HELP: SettingsHelp = {
   "providers.tracker": {
     title: "Tracker",
     what: "Whether Klyro also runs Linear tracks, whose refs start with linear:. GitHub tracks keep working either way, and pull requests stay on GitHub.",
-    when: "Select Linear after setting the team mapping, providers.linear in All settings, and the owner-only key.",
+    when: "Select Linear after setting the Linear team mapping (providers.linear, under Providers in General in Settings) and the owner-only key.",
     default: "github: GitHub Issues only.",
     options: [{ value: "github", text: "GitHub Issues only." }, { value: "linear", text: "GitHub Issues, and the issues of the mapped Linear team." }],
     risk: "high",

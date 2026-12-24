@@ -1,4 +1,6 @@
-import { CLOCK_TIME, isLocalAddress, isRepoName, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "../../../../src/patterns.js";
+import { parseRepoName } from "../../../../src/github/refs.js";
+import { WORKSPACE } from "../../../../src/linear/refs.js";
+import { CLOCK_TIME, isLocalAddress, isRepoName, LINEAR_PREFIX, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID, UUID } from "../../../../src/patterns.js";
 import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
@@ -146,6 +148,37 @@ export function invalidLocal({ server, model, baseUrl }: LocalDraft): { readonly
   return {
     ...(LOCAL_MODEL.test(model.trim()) ? {} : { model: "Must be a model name of letters, digits, ., _, :, / or -, at most 160 characters." }),
     ...(isLocalAddress(baseUrl.trim()) ? {} : { baseUrl: "Must be an address on this machine, such as http://127.0.0.1:8080/v1." }),
+  };
+}
+
+/** The fields of `providers.linear`, in the order the server writes them. */
+export const MAPPING_FIELDS = ["workspace", "prefix", "team", "repo"] as const;
+export type MappingField = (typeof MAPPING_FIELDS)[number];
+/** The Linear mapping as its fields hold it. */
+export type MappingDraft = Readonly<Record<MappingField, string>>;
+
+/** The `providers.linear` value a draft stands for: the server keeps the repo in lower case. */
+export function mappingValue({ workspace, prefix, team, repo }: MappingDraft): MappingDraft {
+  return { workspace: workspace.trim(), prefix: prefix.trim(), team: team.trim(), repo: repo.trim().toLowerCase() };
+}
+
+/** The rule of the server's own check, which takes more owners than GitHub's names allow. */
+function isMappedRepo(repo: string): boolean {
+  try {
+    return parseRepoName(repo) === repo;
+  } catch {
+    return false;
+  }
+}
+
+/** The messages for the fields of a mapping the server would refuse, checked as mappingSchema (src/linear/config.ts) checks them. */
+export function invalidMapping(draft: MappingDraft): Partial<Record<MappingField, string>> {
+  const { workspace, prefix, team, repo } = mappingValue(draft);
+  return {
+    ...(WORKSPACE.test(workspace) ? {} : { workspace: "Must be the workspace's URL name: lowercase letters, digits or -, and not only digits." }),
+    ...(LINEAR_PREFIX.test(prefix) ? {} : { prefix: "Must be capital letters and digits, starting with a letter, such as APP." }),
+    ...(UUID.test(team) ? {} : { team: "Must be the team's UUID, such as 11111111-1111-4111-8111-111111111111." }),
+    ...(isMappedRepo(repo) ? {} : { repo: "Must be owner/repo." }),
   };
 }
 

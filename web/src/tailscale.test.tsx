@@ -10,7 +10,7 @@ import { App } from "./App";
 import { api, ApiError } from "./api";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
-import { AREAS, inConfigSection } from "./views/settings/areas";
+import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 
@@ -123,6 +123,12 @@ const save = async (label: string, value: string, scope: string) => {
   fireEvent.change(input, { target: { value } });
   await click(button(input.closest(scope) as HTMLElement, "Save"));
 };
+const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };
+async function saveMapping() {
+  const row = rowOf("providers.linear");
+  for (const [name, value] of Object.entries(MAPPING)) fireEvent.change(within(row).getByLabelText(new RegExp(`^Linear team mapping ${name}`)), { target: { value } });
+  await click(button(row, "Save"));
+}
 const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, route: "/api/admin/config", body: { key, value } });
 const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
 
@@ -133,7 +139,7 @@ const turnOff = () => click(button(within(card("Remote access")).getByText("klyr
 const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
   { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7", "[data-setting]"), ...config("github.checksApp.id", "7") },
   { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => click(screen.getByLabelText(settingLabel("janitor.docker"))), ...config("janitor.docker", "false") },
-  { name: "a field of All settings", path: "/settings?section=advanced", change: () => save("maxWorkingSessions default", "7", ".row"), ...config("maxWorkingSessions", "7") },
+  { name: "the Linear mapping in General", path: "/settings?setting=providers.linear", change: () => saveMapping(), ...config("providers.linear", JSON.stringify(MAPPING)) },
   { name: "the web app's port in Access", path: "/settings?section=access", change: () => save(settingLabel("inbox.port"), "6800", "[data-setting]"), ...config("inbox.port", "6800") },
   { name: "the runner's interval in General", path: "/settings", change: () => save(settingLabel("runner.intervalMinutes"), "10", "[data-setting]"), ...config("runner.intervalMinutes", "10") },
   { name: "the tracker in General", path: "/settings", change: () => save(settingLabel("providers.tracker"), "linear", "[data-setting]"), ...config("providers.tracker", "linear") },
@@ -181,7 +187,7 @@ describe("a change signed with this device's passkey", () => {
     expect(sent().map((c) => c.path)).toEqual(["/api/sign/challenge"]);
   });
 
-  it.each(CHANGES.filter((c) => c.route !== "/api/admin/config" || c.name === "a field of All settings"))("sends $name unsigned while the Mac has no passkey", async ({ path, change, route, body }) => {
+  it.each(CHANGES.filter((c) => c.route !== "/api/admin/config" || c.name === "a row of Housekeeping"))("sends $name unsigned while the Mac has no passkey", async ({ path, change, route, body }) => {
     serve(false);
     await open(path);
     await change();
@@ -302,23 +308,23 @@ describe("what stays on the Mac", () => {
     expect(value("sessions.worker.runtime")?.textContent).toBe("Default (claude-code)");
     expect(value("sessions.agentRuntimes.klyro-code-reviewer")?.textContent).toBe("In the session that calls it");
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
+  });
 
-    const all = card("All settings");
-    const fields = view.fields.filter((f) => !inConfigSection(f.key));
-    const shown = [...all.querySelectorAll<HTMLElement>("details .row")];
-    expect(shown).toHaveLength(fields.length);
-    const kept: string[] = [];
-    for (const f of fields) {
-      const row = shown.find((r) => r.firstElementChild?.firstChild?.textContent === f.key);
-      if (row === undefined) throw new Error(`no field for ${f.key}`);
-      const onMac = configStaysOnMac(f.key);
-      if (onMac) kept.push(f.key);
-      expect(row.textContent?.includes(SENTENCE), f.key).toBe(onMac);
-      expect(controls(row) === 0, f.key).toBe(onMac);
-      if (onMac) expect(row.querySelector("code")?.textContent, f.key).toBe(f.value);
+  it.each([true, false])("shows the config file as the Mac's page does, with no control (a passkey on the Mac: %s)", async (registered) => {
+    const view = configView({ runtimes: '{"second":{"kind":"codex"}}', timeZone: '"UTC"' }, registered);
+    serve(registered, view);
+    routes["GET /api/identity"] = { signIn: false, passkey: true, signedIn: false, recovery: "" };
+    const shown: string[] = [];
+    for (const remote of [false, true]) {
+      await open("/settings?section=advanced", remote);
+      const file = card("Config file");
+      expect(controls(file)).toBe(0);
+      expect(file.textContent?.includes("on Klyro's Mac. A key")).toBe(remote);
+      shown.push(file.querySelector("pre")?.textContent ?? "");
+      cleanup();
     }
-    for (const key of ["defaultRuntime", "runtimes", "inbox.blindPickRuntime", "sessions.worker.runtime", "sessions.agentRuntimes.klyro-code-reviewer"]) expect(kept).toContain(key);
-    expect(kept.filter((key) => /^(remote|identity)\./.test(key))).toEqual([]);
+    expect(shown).toEqual([view.file, view.file]);
+    expect(sent()).toEqual([]);
   });
 
   it.each([true, false])("shows every runtime's rows with no control, form or Remove (a passkey on the Mac: %s)", async (registered) => {

@@ -159,24 +159,10 @@ describe("the Safety section", () => {
     }
   });
 
-  it("leaves its keys out of All settings, which keeps every other key", async () => {
-    const view = configView();
-    const extra = { key: "providers.linear", group: "providers", type: "object", nullable: true, value: "null", default: "null", set: false, signed: true } as const;
-    await open("/settings?section=advanced", { ...view, fields: [...view.fields, extra] });
-    const all = screen.getByRole("heading", { name: "All settings" }).closest("section") as HTMLElement;
-    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-maxWorkingSessions", "config-providers.linear"]);
-    expect(within(all).getByText(/those under Safety/)).toBeTruthy();
-    expect(findRow("providers.linear")).toBeNull();
-    expect(all.textContent).not.toContain("gates.");
-  });
-
   it("says where a runtime is added, removed and picked for a role", async () => {
     await open();
     const note = safety().querySelector("h2 + p") as HTMLElement;
     for (const text of ["Runtimes", "add and remove", "Sessions & roles"]) expect(note.textContent).toContain(text);
-    expect(note.textContent).not.toContain("All settings");
-    const hint = (document.getElementById("config-runtimes")?.closest(".row") as HTMLElement).textContent;
-    for (const text of ["own settings", "adds and removes", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
   });
 
   it("shows the guard off, and changed, when that is the value in use", async () => {
@@ -255,12 +241,10 @@ describe("reading the config", () => {
     expect(items(HOSTS)).toEqual(["b.example"]);
   });
 
-  it("shares a save with All settings", async () => {
+  it("shares a save with the other sections", async () => {
     await open();
-    const workers = screen.getByLabelText(/maxWorkingSessions/) as HTMLInputElement;
-    routes["POST /api/admin/config"] = { command: "klyro config set maxWorkingSessions 7", config: configView({ maxWorkingSessions: "7", [HOSTS]: '["a.example"]' }) };
-    fireEvent.change(workers, { target: { value: "7" } });
-    await click(within(workers.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
+    routes["POST /api/admin/config"] = { command: "klyro config set janitor.docker false", config: configView({ "janitor.docker": "false", [HOSTS]: '["a.example"]' }) };
+    await click(field("janitor.docker"));
     expect(items(HOSTS)).toEqual(["a.example"]);
   });
 });
@@ -451,67 +435,6 @@ describe("the Claude Code rows", () => {
     expect(confirm).toHaveBeenCalledTimes(3);
     for (const key of [GUARD, MODE, COMMAND]) expect(resultOf(key)?.textContent).toContain(`Not changed: ${key} needs your passkey`);
     expect(sentBodies()).toEqual([]);
-  });
-});
-
-describe("All settings", () => {
-  const all = (key: string) => document.getElementById(`config-${key}`) as HTMLInputElement;
-  const allRow = (key: string) => within(all(key).closest(".row") as HTMLElement);
-  const saveAll = (key: string) => click(allRow(key).getByRole("button", { name: "Save", hidden: true }));
-  const status = () => screen.getByRole("heading", { name: "All settings", hidden: true }).closest("section")?.querySelector('p[role="status"]')?.textContent;
-  const RUNTIMES_VALUE = '{"second":{"kind":"claude-code"}}';
-  const more = (key: string, type: "string" | "boolean", value: string) => ({ key, group: "general", type, nullable: false, value, default: value, set: false, signed: true }) as const;
-  const openAll = () => {
-    const view = configView();
-    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"')] });
-  };
-
-  it.each([
-    ["defaultRuntime", "second"],
-    ["runtimes", RUNTIMES_VALUE],
-  ])("asks before it saves %s: a no keeps the draft, a yes signs and posts it", async (key, value) => {
-    await openAll();
-    fireEvent.change(all(key), { target: { value } });
-    agree = false;
-    await saveAll(key);
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
-    expect(sentBodies()).toEqual([]);
-    expect(all(key).value).toBe(value);
-    agree = true;
-    await saveAll(key);
-    expect(sentBodies().map(({ path, body }) => [path, body])).toEqual([
-      ["/api/admin/sign", { action: { kind: "config", key, value } }],
-      ["/api/admin/config", { key, value, assertion: { id: "cred" } }],
-    ]);
-  });
-
-  it("asks nothing for a key without a question", async () => {
-    await openAll();
-    fireEvent.change(all("maxWorkingSessions"), { target: { value: "7" } });
-    await saveAll("maxWorkingSessions");
-    expect(confirm).not.toHaveBeenCalled();
-    expect(sentTo("/api/admin/config")).toHaveLength(1);
-  });
-
-  it("keeps the draft of runtimes and says why when the server refuses it", async () => {
-    await openAll();
-    routes["POST /api/admin/config"] = fail(400, "the server says no");
-    fireEvent.change(all("runtimes"), { target: { value: RUNTIMES_VALUE } });
-    await saveAll("runtimes");
-    expect(status()).toBe("Not changed: the server says no");
-    expect(all("runtimes").value).toBe(RUNTIMES_VALUE);
-  });
-
-  it("shares each save of the guard and of runtimes with the other", async () => {
-    await open();
-    const off = '{"claude-code":{"kind":"claude-code","plugin":false}}';
-    routes["POST /api/admin/config"] = { command: "x", config: configView({ [GUARD]: "false", runtimes: off }) };
-    await click(field(GUARD));
-    expect(all("runtimes").value).toBe(off);
-    routes["POST /api/admin/config"] = { command: "y", config: configView() };
-    fireEvent.change(all("runtimes"), { target: { value: "{}" } });
-    await saveAll("runtimes");
-    expect(field(GUARD).checked).toBe(true);
   });
 });
 

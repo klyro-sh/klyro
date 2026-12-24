@@ -355,20 +355,19 @@ describe("over Tailscale with remote.full", () => {
       routes["POST /api/sign/challenge"] = fail(403, REFUSED);
     };
 
-    it("shows the refusal when All settings saves a key, and sends nothing", async () => {
+    it("shows the refusal when a config row saves a key, and sends nothing", async () => {
       base();
-      at("/settings?section=advanced");
+      at("/settings?section=housekeeping");
       routes["GET /api/admin/config"] = {
         configFile: "/c",
         stateDir: "/s",
         passkey: true,
-        fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
+        fields: [{ key: "janitor.docker", group: "janitor", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false }],
+        file: "{}",
       } satisfies ConfigView;
       render(<App remote />);
-      const input = await screen.findByLabelText(/maxWorkingSessions/);
-      fireEvent.change(input, { target: { value: "7" } });
-      const row = (input as HTMLElement).closest(".row") as HTMLElement;
-      await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+      const input = await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
+      await act(async () => fireEvent.click(input));
       expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
     });
@@ -403,22 +402,21 @@ describe("over Tailscale with remote.full", () => {
   });
 
   it("shows the server's refusal of a key the local passkey guards", async () => {
-    const refused = "maxWorkingSessions needs your passkey, which signs only on the localhost page on Klyro's machine";
-    at("/settings?section=advanced");
+    const refused = "janitor.docker needs your passkey, which signs only on the localhost page on Klyro's machine";
+    at("/settings?section=housekeeping");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true, full: true };
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/config"] = {
       configFile: "/c",
       stateDir: "/s",
       passkey: false,
-      fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
+      fields: [{ key: "janitor.docker", group: "janitor", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false }],
+      file: "{}",
     } satisfies ConfigView;
     routes["POST /api/admin/config"] = fail(403, refused);
     render(<App remote />);
-    const input = await screen.findByLabelText(/maxWorkingSessions/);
-    fireEvent.change(input, { target: { value: "7" } });
-    const row = (input as HTMLElement).closest(".row") as HTMLElement;
-    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
+    const docker = await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
+    await act(async () => fireEvent.click(docker));
     expect(await screen.findByText(`Not changed: ${refused}`)).toBeTruthy();
   });
 
@@ -1589,25 +1587,25 @@ describe("Settings admin", () => {
     configFile: "/h/.config/klyro/config.json",
     stateDir: "/h/.local/state/klyro",
     passkey: false,
-    fields: [{ key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "3", set: false, signed: false }],
+    fields: [{ key: "janitor.docker", group: "janitor", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false }],
+    file: "{}",
   };
 
-  it("shows both addresses, the config paths, and changes any key with the command it runs", async () => {
+  it("shows both addresses, the config paths, and changes a key with the command it runs", async () => {
     at("/settings?section=advanced");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = remote;
     routes["GET /api/admin/config"] = config;
-    routes["POST /api/admin/config"] = { command: "klyro config set maxWorkingSessions 7", config };
+    routes["POST /api/admin/config"] = { command: "klyro config set janitor.docker false", config };
     render(<App />);
     expect(await screen.findByText("https://mac.tail1234.ts.net:8443/inbox")).toBeTruthy();
     expect(screen.getByText("http://localhost:6767/inbox")).toBeTruthy();
     expect(await screen.findByText("/h/.config/klyro/config.json")).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/maxWorkingSessions/), { target: { value: "7" } });
-    expect(screen.getByText("klyro config set maxWorkingSessions 7")).toBeTruthy();
-    const row = (screen.getByLabelText(/maxWorkingSessions/) as HTMLElement).closest(".row") as HTMLElement;
-    await act(async () => fireEvent.click(within(row).getByRole("button", { name: "Save" })));
-    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "maxWorkingSessions", value: "7" });
-    expect(await screen.findByText("Ran: klyro config set maxWorkingSessions 7")).toBeTruthy();
+    const docker = screen.getByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
+    expect(screen.getByText("klyro config set janitor.docker false")).toBeTruthy();
+    await act(async () => fireEvent.click(docker));
+    expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "janitor.docker", value: "false" });
+    expect(await screen.findByText("Ran: klyro config set janitor.docker false")).toBeTruthy();
   });
 
   it("needs the passkey to remove a device key once one is registered, and sends nothing without it", async () => {

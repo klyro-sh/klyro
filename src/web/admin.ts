@@ -475,7 +475,7 @@ export class AdminService {
 
   async config(passkey: boolean): Promise<ConfigView> {
     const { config, raw } = await loadConfig(this.deps.configFile);
-    return { configFile: this.deps.configFile, stateDir: this.deps.stateDir, fields: configFields(config, raw), passkey };
+    return { configFile: this.deps.configFile, stateDir: this.deps.stateDir, fields: configFields(config, raw), file: JSON.stringify(raw, null, 2), passkey };
   }
 
   async passkey(): Promise<PasskeyStatus> {
@@ -583,12 +583,17 @@ type JsonSchema = {
 };
 
 /** Keys edited in another section, shown read-only here. */
-const ELSEWHERE: Readonly<Record<string, string>> = { "sessions.agents": "Set each helper agent's model in the Roles section." };
+const ELSEWHERE: Readonly<Record<string, string>> = {
+  "sessions.agents": "Set each helper agent's model in the Roles section.",
+  // Each runtime and each of its settings is a key of its own, so no write from a page replaces every runtime at once.
+  runtimes: "Change a runtime under Safety in Settings.",
+};
 
 /**
  * Every setting in the config schema, in the schema's order and groups, with
- * the type, choices and range the schema allows: the All settings section
- * builds its inputs from these, so a new setting shows up without page work.
+ * the type, choices and range the schema allows: the Settings page builds its
+ * rows from these. A key with no row there needs a place in WITHOUT_ROW
+ * (web/src/views/settings/areas.ts).
  */
 export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: RuntimeOf = configRuntimeOf(config)): ConfigField[] {
   const root = z.toJSONSchema(configSchema, { io: "input", unrepresentable: "any" }) as JsonSchema;

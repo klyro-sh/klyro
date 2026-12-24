@@ -25,10 +25,13 @@ interface Result {
   readonly error: boolean;
 }
 
+/** The section a key with no row leads to. */
+const CONFIG_FILE = "Config file";
+
 /** The page shows one section at a time, named in its address (`?section=`, or by the setting `?setting=` names). */
 export const SECTIONS = [
   ...AREAS.map(({ id, label }) => ({ id, label })),
-  { id: "advanced", label: "All settings" },
+  { id: "advanced", label: CONFIG_FILE },
   { id: "history", label: "Recent changes" },
 ] as const;
 export type SectionId = (typeof SECTIONS)[number]["id"];
@@ -223,7 +226,7 @@ function SearchResults({ hits, go }: { hits: readonly string[]; go: (event: Mous
               <a href={settingHref(key)} onClick={(e) => go(e, settingHref(key))}>
                 {helpOf(key).title}
               </a>
-              <span className="muted small">{AREAS.find((area) => area.id === areaOf(key))?.label ?? "All settings"}</span>
+              <span className="muted small">{AREAS.find((area) => area.id === areaOf(key))?.label ?? CONFIG_FILE}</span>
             </li>
           ))}
         </ul>

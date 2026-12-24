@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
 import { configChangeSigned } from "../../../../src/web/shared-admin";
 import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
-import { ACCESS_GROUPS, areaOf, AREAS, GENERAL_GROUPS, inConfigSection, searchSettings, type SettingGroup, settingHref, SHOWN_ONLY, withRuntimes } from "./areas";
+import { ACCESS_GROUPS, areaOf, AREAS, GENERAL_GROUPS, searchSettings, type SettingGroup, settingHref, SHOWN_ONLY, withRuntimes } from "./areas";
 
 describe("settings areas", () => {
   const keys = AREAS.flatMap((area) => [...area.keys] as string[]);
@@ -83,10 +83,10 @@ describe("settings areas", () => {
     ]);
   });
 
-  it("holds the seven keys of Access, and the four of General's config groups after its own three", () => {
+  it("holds the seven keys of Access, and the five of General's config groups after its own three", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("access")).toEqual(["remote.enabled", "remote.login", "remote.full", "remote.port", "remote.httpsPort", "inbox.port", "identity.signIn"]);
-    expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.codeHost", "providers.repoCodeHosts"]);
+    expect(keysOf("general")).toEqual(["maxWorkingSessions", "timeZone", "awayHours", "runner.intervalMinutes", "providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"]);
     for (const key of [...keysOf("access"), ...keysOf("general")]) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
@@ -99,11 +99,6 @@ describe("settings areas", () => {
     expect(keys.filter((key, i) => keys.indexOf(key) !== i)).toEqual([]);
   });
 
-  it("knows the keys of the groups built on the config view, and no other", () => {
-    for (const key of ["sensitivePaths", "janitor.enabled", "selfImprovement.repo", "inbox.port", "remote.full", "runner.intervalMinutes", "providers.tracker"]) expect(inConfigSection(key), key).toBe(true);
-    for (const key of ["maxWorkingSessions", "sessions.worker.model", "sessions.agentRuntimes.klyro-code-reviewer", "runtimes", "providers.linear", "nonsense"]) expect(inConfigSection(key), key).toBe(false);
-  });
-
   it("names the area of a key, and none for a key no area shows", () => {
     expect(areaOf("track.autoMerge")).toBe("tracks");
     expect(areaOf("maxWorkingSessions")).toBe("general");
@@ -114,7 +109,6 @@ describe("settings areas", () => {
     for (const key of ["runtimes", "runtimes.second", "runtimes.second.kind", "runtimes.Bad.plugin", "runtimes.second.plugin.x"]) expect(areaOf(key), key).toBeUndefined();
     for (const setting of ["plugin", "permissionMode", "command", "local"]) {
       expect(areaOf(`runtimes.second.${setting}`), setting).toBe("safety");
-      expect(inConfigSection(`runtimes.second.${setting}`), setting).toBe(true);
       expect(settingHref(`runtimes.second.${setting}`)).toBe(`/settings?setting=runtimes.second.${setting}`);
     }
     expect(areaOf("defaultRuntime")).toBe("roles");
@@ -123,13 +117,14 @@ describe("settings areas", () => {
 });
 
 describe("settingHref", () => {
-  it("names the setting and its scope, encoded, and All settings for a key with no area", () => {
+  it("names the setting and its scope, encoded, and Config file for a key with no area", () => {
     expect(settingHref("track.autoMerge", "o/r#1")).toBe("/settings?setting=track.autoMerge&in=o%2Fr%231");
     expect(settingHref("sessions.network.allow")).toBe("/settings?setting=sessions.network.allow");
     expect(settingHref("runtimes.claude-code.plugin")).toBe("/settings?setting=runtimes.claude-code.plugin");
     expect(settingHref("sessions.agentRuntimes.klyro-code-reviewer")).toBe("/settings?setting=sessions.agentRuntimes.klyro-code-reviewer");
     expect(settingHref("maxWorkingSessions")).toBe("/settings?setting=maxWorkingSessions");
     expect(settingHref("janitor.enabled")).toBe("/settings?setting=janitor.enabled");
+    expect(settingHref("providers.linear")).toBe("/settings?setting=providers.linear");
     expect(settingHref("runtimes")).toBe("/settings?section=advanced");
   });
 });

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
-import { adminCommand, configCommand } from "../../../src/web/shared-admin";
+import { adminCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { Table } from "../components";
 import { ago, api, apiOrNoAnswer, NoAnswerError } from "../api";
@@ -9,13 +9,14 @@ import { createPasskey, registerPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
-import { type SectionId, useDraft } from "./Settings";
-import { ACCESS_GROUPS, inConfigSection } from "./settings/areas";
+import type { SectionId } from "./Settings";
+import { ACCESS_GROUPS } from "./settings/areas";
+import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices, keyKindText } from "./settings/Devices";
-import { OnMac, useStaysOnMac } from "./settings/on-mac";
+import { OnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
-import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
+import type { SettingResult as Result } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
 export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void, () => Promise<void>] {
@@ -67,7 +68,7 @@ export function useConfig(): ConfigSource {
 }
 
 /**
- * The Settings page's admin sections: every config key, the passkey, and
+ * The Settings page's admin sections: the config file, the passkey, and
  * remote access. Each change shows the `klyro` command it runs; a change
  * that weakens a safety check is signed with the passkey once one exists.
  */
@@ -103,7 +104,7 @@ export function AdminSections({
   return (
     <>
       <div hidden={section !== "advanced"}>
-        <AllSettings config={config} />
+        <ConfigFile config={config} />
       </div>
       <div hidden={section !== "access"}>
         <SignOut />
@@ -113,181 +114,6 @@ export function AdminSections({
         <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
       </div>
     </>
-  );
-}
-
-function AllSettings({ config }: { config: ConfigSource }) {
-  const { view, error } = config;
-  const [result, setResult] = useState<Result>();
-  const save = async (field: ConfigField, value: string) => {
-    if (confirmed(field.key, value)) setResult(await config.save(field, value));
-  };
-
-  const groups = new Map<string, ConfigField[]>();
-  for (const f of view?.fields ?? []) if (!inConfigSection(f.key)) groups.set(f.group, [...(groups.get(f.group) ?? []), f]);
-  return (
-    <section aria-labelledby="all-settings">
-      <h2 id="all-settings">All settings</h2>
-      <p className="muted small">
-        Every key in the config file but those under Safety, Housekeeping, Feedback and Access, and under Runner and Providers in General, as <code>klyro config set</code> changes it. Keys marked "passkey" weaken a safety check, so they need your passkey once one is registered.
-      </p>
-      {view !== undefined && (
-        <div className="card">
-          <div className="row">
-            <span>Config file</span>
-            <code>{view.configFile}</code>
-          </div>
-          <div className="row">
-            <span>State folder</span>
-            <code>{view.stateDir}</code>
-          </div>
-          <p className="muted small">
-            The same as <code>klyro config path</code>.
-          </p>
-        </div>
-      )}
-      <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
-        {result?.text ?? ""}
-      </p>
-      {error !== undefined && <p className="status error">Could not load the settings: {error}</p>}
-      {[...groups].map(([group, fields]) => (
-        <details className="card" key={group}>
-          <summary>{group}</summary>
-          <div className="form">
-            {fields.map((f) => (
-              <Field key={f.key} field={f} save={save} />
-            ))}
-          </div>
-        </details>
-      ))}
-    </section>
-  );
-}
-
-/** The text a field's input holds for a value, given as JSON. */
-function draftOf(field: ConfigField, json: string): string {
-  const value = JSON.parse(json) as unknown;
-  if (field.type === "list") return Array.isArray(value) ? value.map(String).join("\n") : "";
-  if (field.type === "object") return json;
-  if (value === null) return field.type === "enum" ? "null" : "";
-  return String(value);
-}
-
-/** The value `klyro config set` gets for a draft: JSON for every type but plain text. */
-function submitted(field: ConfigField, draft: string): string {
-  const text = draft.trim();
-  if (field.type === "list") return JSON.stringify(text.split("\n").map((l) => l.trim()).filter((l) => l !== ""));
-  if ((field.type === "string" || field.type === "integer" || field.type === "number") && field.nullable && text === "") return "null";
-  if (field.type === "string") {
-    // A text that reads as JSON (a number, true, null) is sent quoted, so it stays text.
-    try {
-      if (typeof JSON.parse(text) !== "string") return JSON.stringify(text);
-    } catch {
-      // plain text
-    }
-  }
-  return text;
-}
-
-/** A submitted value as JSON, to compare with the one in use. */
-function asJson(value: string): string {
-  try {
-    return JSON.stringify(JSON.parse(value));
-  } catch {
-    return JSON.stringify(value);
-  }
-}
-
-function Field({ field, save }: { field: ConfigField; save: (field: ConfigField, value: string) => Promise<void> }) {
-  const [draft, setDraft] = useDraft(draftOf(field, field.value));
-  const staysOnMac = useStaysOnMac();
-  const id = `config-${field.key}`;
-  const value = submitted(field, draft);
-  const changed = asJson(value) !== field.value;
-  const label = (
-    <>
-      {field.key}
-      {field.signed && <span className="badge ask">passkey</span>}
-      {!field.set && <span className="muted small"> default</span>}
-    </>
-  );
-  const hints = [
-    field.type === "list" ? `one per line${field.choices !== undefined ? `; any of ${field.choices.join(", ")}` : ""}` : "",
-    field.type === "object" ? "JSON" : "",
-    field.key === "runtimes" ? "each runtime's own settings are under Safety, which also adds and removes a runtime, and shows the values an old key sets for claude-code" : "",
-    field.min !== undefined || field.max !== undefined ? `${field.min ?? ""}–${field.max ?? ""}` : "",
-    field.default !== undefined ? `default ${field.default}` : "",
-  ].filter((h) => h !== "");
-  if (staysOnMac(field.key)) {
-    return (
-      <div className="row">
-        <span>{label}</span>
-        <div className="control">
-          <code>{field.value}</code> <OnMac />
-          {hints.length > 0 && <p className="muted small">{hints.join("; ")}</p>}
-        </div>
-      </div>
-    );
-  }
-  if (field.readOnly !== undefined) {
-    return (
-      <div className="row">
-        <span>{label}</span>
-        <div className="control">
-          <code>{field.value}</code>
-          <span className="muted small">{field.readOnly}</span>
-        </div>
-      </div>
-    );
-  }
-  let input;
-  if (field.type === "boolean") {
-    input = <input id={id} type="checkbox" checked={draft === "true"} onChange={(e) => setDraft(String(e.target.checked))} />;
-  } else if (field.type === "enum") {
-    input = (
-      <select id={id} value={draft} onChange={(e) => setDraft(e.target.value)}>
-        {field.nullable && <option value="null">unset</option>}
-        {(field.choices ?? []).map((c) => (
-          <option key={c} value={c}>
-            {c}
-          </option>
-        ))}
-      </select>
-    );
-  } else if (field.type === "integer" || field.type === "number") {
-    input = (
-      <input
-        id={id}
-        type="number"
-        className="narrow"
-        step={field.type === "integer" ? 1 : "any"}
-        {...(field.min !== undefined ? { min: field.min } : {})}
-        {...(field.max !== undefined ? { max: field.max } : {})}
-        value={draft}
-        onChange={(e) => setDraft(e.target.value)}
-      />
-    );
-  } else if (field.type === "list") {
-    input = <textarea id={id} rows={Math.min(8, Math.max(2, draft.split("\n").length))} value={draft} onChange={(e) => setDraft(e.target.value)} />;
-  } else {
-    input = <input id={id} type="text" placeholder={field.nullable ? "unset" : ""} value={draft} onChange={(e) => setDraft(e.target.value)} />;
-  }
-  return (
-    <div className="row">
-      <label htmlFor={id}>{label}</label>
-      <div className="control">
-        {input}
-        {hints.length > 0 && <span className="muted small">{hints.join("; ")}</span>}
-        {changed && (
-          <div className="pending">
-            <code>{configCommand(field.key, value)}</code>
-            <button type="button" onClick={() => void save(field, value)}>
-              Save
-            </button>
-          </div>
-        )}
-      </div>
-    </div>
   );
 }
 

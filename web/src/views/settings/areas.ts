@@ -79,15 +79,15 @@ export const ACCESS_GROUPS = [
 /** The groups of General built on the config view, below its other rows. */
 export const GENERAL_GROUPS = [
   { title: "Runner", keys: ["runner.intervalMinutes"] },
-  { title: "Providers", keys: ["providers.tracker", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
+  { title: "Providers", keys: ["providers.tracker", "providers.linear", "providers.codeHost", "providers.repoCodeHosts"], shown: PROVIDERS_SHOWN },
 ] as const satisfies readonly SettingGroup[];
 
 const keysOf = (groups: readonly SettingGroup[]): readonly string[] => groups.flatMap((group) => group.keys);
 
 /**
  * The settings areas this page shows row by row, each with the catalogue keys (src/web/shared-settings-help.ts) it holds.
- * The keys in an area's `groups` are built on the config view (ConfigSection.tsx), so All settings leaves them out;
- * an area's other keys are in both places.
+ * The keys in an area's `groups` are built on the config view (ConfigSection.tsx), an area's
+ * other keys on the page's own settings. A key in no area is in WITHOUT_ROW.
  */
 export const AREAS = [
   { id: "general", label: "General", groups: GENERAL_GROUPS, keys: ["maxWorkingSessions", "timeZone", "awayHours", ...keysOf(GENERAL_GROUPS)] },
@@ -124,6 +124,14 @@ export function shownOnly(field: ConfigField): ShownOnly | undefined {
   return shown?.when === undefined || shown.when(field) ? shown : undefined;
 }
 
+/** Every config key with no row on the page, and how each is changed: Config file lists them. */
+export const WITHOUT_ROW: Readonly<Record<string, ShownOnly>> = {
+  runtimes: {
+    how: () => "Safety has a row for each setting of each runtime, and adds and removes a runtime. To set them all at once, run this in a terminal on Klyro's Mac:",
+    command: '{"<id>":{"kind":"<kind>"}}',
+  },
+};
+
 export type AreaId = (typeof AREAS)[number]["id"];
 
 /** Whether the key is a setting of a runtime other than the built-in one, configured or not. */
@@ -140,12 +148,7 @@ export function areaOf(key: string): AreaId | undefined {
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
 }
 
-/** Whether a group built on the config view shows the key, so All settings does not. */
-export function inConfigSection(key: string): boolean {
-  return ofOtherRuntime(key) || AREAS.some((area) => "groups" in area && keysOf(area.groups).includes(key));
-}
-
-/** A setting's own address, or All settings for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
+/** A setting's own address, or Config file for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
 export function settingHref(key: string, scope?: string): string {
   if (areaOf(key) === undefined) return "/settings?section=advanced";
   return `/settings?setting=${encodeURIComponent(key)}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`;
