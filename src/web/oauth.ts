@@ -9,7 +9,7 @@ import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
 import { API_PREFIX, type Handlers, HttpError, type RouteContext, SECURITY_HEADERS } from "./api.js";
 import type { oauthAnswerBody, oauthQueryBody, oauthRequestSchema } from "./schemas.js";
-import { APP_REDIRECT_URI, clientKind, CODE_MS, type OAuthClientKind } from "./shared.js";
+import { APP_REDIRECT_URI, type AppScope, clientKind, CODE_MS, type OAuthClientKind } from "./shared.js";
 import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded } from "./signin.js";
 
 /**
@@ -22,7 +22,7 @@ import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded
 const MAX_OAUTH_BODY = 16 * 1024;
 
 /** The most a client of each kind gets. */
-const KIND_SCOPES: Readonly<Record<OAuthClientKind, readonly OAuthScope[]>> = { app: ["read"], mcp: CLIENT_SCOPES };
+const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read"], mcp: CLIENT_SCOPES };
 
 /** How long a used code is remembered, so that a second use ends the tokens it gave. */
 const USED_CODE_MS = 60 * 60_000;

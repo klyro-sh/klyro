@@ -1,6 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { z } from "zod";
-import type { OAuthScope } from "../identity/oauth.js";
 import { marksFor } from "../tracker/marks.js";
 import { KLYRO_VERSION } from "../version.js";
 import {
@@ -97,7 +96,7 @@ import {
   remoteViewSchema,
   signedBody,
 } from "./schemas-admin.js";
-import type { MetaView } from "./shared.js";
+import type { AppScope, MetaView } from "./shared.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -144,7 +143,7 @@ export interface ApiRoute {
   /** What Tailscale serves, where the policy's default text would be wrong for this route. */
   readonly remoteNote?: string;
   /** The scope with which the mobile app's access token opens this route on the Tailscale page; absent, no access token does. */
-  readonly appScope?: OAuthScope;
+  readonly appScope?: AppScope;
 }
 
 /** What Tailscale serves on the local-only routes whose changes the Mac's passkey guards (remoteMode in server.ts). */
@@ -281,7 +280,7 @@ export const OPEN_ROUTE_IDS: readonly string[] = ["getIdentity", "postSignInOpti
 export type RouteParams = Readonly<Record<string, string>>;
 
 /** The scope the mobile app's token needs for this request, or undefined where no access token counts: another method or path too. */
-export function appScopeOf(method: string, pathname: string): OAuthScope | undefined {
+export function appScopeOf(method: string, pathname: string): AppScope | undefined {
   const path = apiPath(pathname);
   return path === undefined ? undefined : matchRoute(method, path).route?.appScope;
 }
