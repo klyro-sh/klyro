@@ -28,13 +28,9 @@ const servers: RunningInboxServer[] = [];
 const stores: IdentityStore[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
-  for (const s of stores.splice(0)) await clientWritesDone(s);
+  // So that no write of a client's last use runs once the test's folder is gone.
+  for (const s of stores.splice(0)) await s.clients.idle();
 });
-
-/** Waits for the client store's own writes no request waits for, so none runs once the test's folder is gone. */
-export async function clientWritesDone(identity: IdentityStore): Promise<void> {
-  await identity.clients.removeForCredential("no such credential").catch(() => {});
-}
 
 /** The MCP endpoint's services over a test's folder: the real writes, and reads that sign in to nothing. `overrides` stand in for any of them. */
 export function mcpOver(at: { readonly dir: string; readonly clock: FakeClock; readonly registry: TrackRegistry; readonly inbox: Inbox }, overrides: Partial<McpServices> = {}): McpHttp {

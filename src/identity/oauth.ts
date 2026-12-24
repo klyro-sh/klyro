@@ -144,6 +144,11 @@ export class OAuthClientStore {
     }
   }
 
+  /** Resolves once every change asked for so far has ended, `noteSeen`'s too, which no request waits for. */
+  async idle(): Promise<void> {
+    await this.queue;
+  }
+
   /** Records a client that waits for approval, or answers in how many seconds a place may be free. */
   async register(input: NewOAuthClient): Promise<OAuthClient | { readonly retryAfter: number }> {
     return this.change(async (clients) => {

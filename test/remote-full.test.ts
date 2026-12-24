@@ -34,7 +34,7 @@ import { configCommand, REMOTE_SIGN_IN_RECOVERY } from "../src/web/shared-admin.
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
-import { clientWritesDone, mcpOver } from "./serve-inbox.js";
+import { mcpOver } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -53,7 +53,7 @@ const servers: Array<RunningInboxServer | RunningRemoteServer> = [];
 const stores: IdentityStore[] = [];
 afterEach(async () => {
   for (const s of servers.splice(0)) await s.close();
-  for (const s of stores.splice(0)) await clientWritesDone(s);
+  for (const s of stores.splice(0)) await s.clients.idle();
 });
 
 /**

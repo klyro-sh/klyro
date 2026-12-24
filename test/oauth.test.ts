@@ -9,7 +9,7 @@ import { Signer } from "../src/decisions/passkey.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { API_ROUTES, OPEN_ROUTE_IDS } from "../src/web/api.js";
 import { checkAccessToken } from "../src/web/oauth.js";
-import { clientWritesDone, serve } from "./serve-inbox.js";
+import { serve } from "./serve-inbox.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const MINUTE = 60_000;
@@ -330,7 +330,7 @@ describe("when a client was last seen", () => {
     return async () => {
       release();
       await done;
-      await clientWritesDone(w.identity);
+      await w.identity.clients.idle();
     };
   };
 
@@ -342,13 +342,13 @@ describe("when a client was last seen", () => {
     for (const wait of [0, 59_000, 1_000, 59_999]) {
       w.clock.advance(wait);
       expect((await useOf(w, access)).status).toBe(200);
-      await clientWritesDone(w.identity);
+      await w.identity.clients.idle();
       times.push(await seen(w));
     }
     expect(times).toEqual([start, start, start + MINUTE, start + MINUTE].map((at) => new Date(at).toISOString()));
     w.clock.advance(HOUR);
     expect((await useOf(w, access)).status).toBe(401);
-    await clientWritesDone(w.identity);
+    await w.identity.clients.idle();
     expect(await seen(w)).toBe(new Date(start + MINUTE).toISOString());
   });
 
@@ -383,10 +383,10 @@ describe("when a client was last seen", () => {
     const write = vi.spyOn(w.identity.clients as unknown as { write: () => Promise<void> }, "write").mockRejectedValueOnce(new Error("disk full"));
     expect((await useOf(w, access)).status).toBe(200);
     await vi.waitFor(() => expect(write).toHaveBeenCalledTimes(1));
-    await clientWritesDone(w.identity);
+    await w.identity.clients.idle();
     expect(await seen(w)).toBeUndefined();
     expect((await useOf(w, access)).status).toBe(200);
-    await clientWritesDone(w.identity);
+    await w.identity.clients.idle();
     expect(await seen(w)).toBeDefined();
     expect(w.log).toEqual([]);
   });
