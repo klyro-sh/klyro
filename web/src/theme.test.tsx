@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubOs } from "./test-media";
 import { App } from "./App";
 import { appliedTheme, getTheme, onThemeChange, setTheme } from "./theme";
-import { Appearance } from "./views/Appearance";
+import { ThemeRow } from "./views/ThemeRow";
 import { describedBy } from "./views/settings/test-row";
 
 // xterm.js needs a real browser's layout; the header is what is tested here.
@@ -37,7 +37,7 @@ describe("the Theme setting", () => {
 
   it("applies and keeps Dark, and System removes the attribute", () => {
     stubOs(false);
-    render(<Appearance />);
+    render(<ThemeRow />);
     expect(theme().value).toBe("system");
 
     choose("dark");
@@ -55,7 +55,7 @@ describe("the Theme setting", () => {
     localStorage.setItem("klyro.theme", "light");
     // What web/public/theme.js does before first paint.
     document.documentElement.dataset.theme = "light";
-    render(<Appearance />);
+    render(<ThemeRow />);
     expect(theme().value).toBe("light");
     act(() => setTheme("dark"));
     expect(theme().value).toBe("dark");
@@ -72,7 +72,7 @@ describe("the Theme setting", () => {
       },
     });
     stubOs(false);
-    render(<Appearance />);
+    render(<ThemeRow />);
     expect(theme().value).toBe("system");
     choose("dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
@@ -81,7 +81,7 @@ describe("the Theme setting", () => {
   });
 
   it("offers System, Light and Dark in a row like a setting's, described by the hint", () => {
-    const { container } = render(<Appearance />);
+    const { container } = render(<ThemeRow />);
     expect([...theme().options].map((o) => o.textContent)).toEqual(["System", "Light", "Dark"]);
     expect(describedBy(theme())).toEqual(["Applies to this browser only. System follows your device's light or dark setting."]);
     const row = container.querySelector(".setting-row.setting-row-field")!;

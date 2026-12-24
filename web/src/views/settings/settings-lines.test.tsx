@@ -107,6 +107,7 @@ describe("the sections of Settings without boxes", () => {
     ["sessions.agentRuntimes.klyro-code-reviewer", undefined, "Code reviewer runtime", "setting-role"],
     ["sessions.agents", MARKUP, `${MARKUP} Model`, "setting-role"],
   ])("opens and focuses %s at its address", async (setting, scope, label, kind) => {
+    const original = Object.getOwnPropertyDescriptor(Element.prototype, "scrollIntoView");
     Object.defineProperty(Element.prototype, "scrollIntoView", { value: vi.fn(), configurable: true, writable: true });
     try {
       at(`/settings?setting=${setting}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`);
@@ -115,7 +116,8 @@ describe("the sections of Settings without boxes", () => {
       await waitFor(() => expect(document.activeElement).toBe(control));
       expect(control.closest<HTMLDetailsElement>(`details.${kind}`)?.open).toBe(true);
     } finally {
-      Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      if (original === undefined) Reflect.deleteProperty(Element.prototype, "scrollIntoView");
+      else Object.defineProperty(Element.prototype, "scrollIntoView", original);
     }
   });
 

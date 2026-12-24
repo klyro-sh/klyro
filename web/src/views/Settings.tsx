@@ -9,7 +9,6 @@ import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AdminSections, type ConfigSource, useConfig, useRemote } from "./Admin";
-import { Appearance } from "./Appearance";
 import { Roles } from "./Roles";
 import { AREAS, areaOf, CONFIG_FILE, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
@@ -19,6 +18,7 @@ import { SectionList } from "./settings/SectionList";
 import { confirmed, DraftRow, helpOf, invalid, SettingLinks, SettingRow, settingLabel, useDraft } from "./settings/SettingRow";
 import { useArrival, usePlace, useWidthFocus } from "./settings/use-place";
 import { invalidTime } from "./settings/validate";
+import { ThemeRow } from "./ThemeRow";
 import "./settings/settings.css";
 
 export { useDraft };
@@ -226,7 +226,7 @@ function General({ settings, defaults, apply, config }: { settings: WebSettings;
     <section aria-labelledby="general">
       <SectionHeading id="general">General</SectionHeading>
       <div className="setting-list">
-        <Appearance />
+        <ThemeRow />
         <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />

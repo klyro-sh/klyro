@@ -11,7 +11,7 @@ const OPTIONS = THEME_CHOICES.map((choice) => ({ value: choice, label: THEME_LAB
  * It writes localStorage and data-theme through theme.ts and sends no request, so it
  * never goes through the settings service and needs no passkey or remote signature.
  */
-export function Appearance() {
+export function ThemeRow() {
   const choice = useSyncExternalStore(onThemeChange, getTheme);
   return (
     <PageRow name="Theme" sentence="Applies to this browser only. System follows your device's light or dark setting.">
