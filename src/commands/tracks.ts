@@ -44,8 +44,8 @@ async function bodyFileHere(file: string, cwd: string): Promise<string> {
   return path;
 }
 
-/** Said when the host left out whether signed commits are required and gave no reason. */
-const SIGNATURES_UNSAID = "the host did not say whether signed commits are required";
+/** Said when there is no reason from the host: its answer left it out, or the branch has more rules than one read gives. */
+const SIGNATURES_UNSAID = "the host did not say whether signed commits are required, or the branch has more rules than Klyro reads";
 
 /** Whether `branch` of `repo` takes only signed commits, on one line. */
 function signaturesLine(repo: string, branch: string, signatures: BranchProtection["signatures"], reason: string | null): string {

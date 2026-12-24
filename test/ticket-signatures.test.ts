@@ -9,9 +9,10 @@ import { FakeGitHub, type FakeProtection } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempPaths } from "./helpers.js";
 
 const TOKEN = "fake-test-token";
-const UNSAID = "the host did not say whether signed commits are required";
+const UNSAID = "the host did not say whether signed commits are required, or the branch has more rules than Klyro reads";
 const FORBIDDEN = "classic protection needs admin access to read";
 
+const FULL_PAGE: FakeProtection["rulesets"] = [{ id: 8, name: "many", rules: Array.from({ length: 100 }, () => ({ type: "deletion" })), bypass_actors: [] }];
 const SIGNED: FakeProtection["rulesets"] = [{ id: 7, name: "main", rules: [{ type: "required_signatures" }], bypass_actors: [] }];
 
 function world(protection: Partial<FakeProtection> = {}, options: { branch?: string; repoMissing?: boolean } = {}) {
@@ -59,6 +60,7 @@ describe("klyro ticket signatures", () => {
     ["not required", {}, "signed commits are not required", { signatures: "not-required", reason: null }],
     ["not known after a 403", { classic: "forbidden" }, `not known whether signed commits are required, which is not a no: ${FORBIDDEN}`, { signatures: "not-known", reason: FORBIDDEN }],
     ["not known after a 404 that hides why", { classic: "hidden" }, `not known whether signed commits are required, which is not a no: ${UNSAID}`, { signatures: "not-known", reason: UNSAID }],
+    ["not known with more rules than are read", { rulesets: FULL_PAGE }, `not known whether signed commits are required, which is not a no: ${UNSAID}`, { signatures: "not-known", reason: UNSAID }],
   ])("%s", async (_case, protection, answer, json) => {
     const w = world(protection);
     expect(await w.klyro("o/r#1")).toBe(`o/r trunk: ${answer}\n`);
