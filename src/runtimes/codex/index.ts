@@ -39,9 +39,10 @@ function unsupported(): never {
 
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
- * the probe. Its screen reader reads Codex's own screens. Its hook adapter reads and answers Codex's hook calls, but no
- * session registers them yet (klyro-sh/klyro#630), so `pre-tool-hook` stays
- * undeclared. Every other session member refuses.
+ * the probe. Its screen reader reads Codex's own screens. Its hook adapter
+ * reads and answers Codex's hook calls, but no session registers them yet
+ * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. Every other
+ * session member refuses.
  */
 export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
   return {

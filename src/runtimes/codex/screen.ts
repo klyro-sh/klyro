@@ -10,7 +10,7 @@
  */
 
 import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
-import type { ScreenReader } from "../types.js";
+import type { ScreenReader, ScreenState } from "../types.js";
 
 /** What Codex shows, dim, in an input box that holds no text. */
 const PLACEHOLDER = "Ask Codex to do anything";
@@ -69,8 +69,6 @@ function styledRows(screen: string): Row[] {
   while (rows.length > 0 && rows.at(-1)?.text.trim() === "") rows.pop();
   return rows.map(({ text, dim }) => ({ text: text.replace(/\r$/, ""), dim }));
 }
-
-const bottomTexts = (screen: string): string[] => styledRows(screen).slice(-BOTTOM_ROWS).map((row) => row.text);
 
 /** A run of option rows and the indented rows that carry on a description. */
 interface OptionBlock {
@@ -140,46 +138,53 @@ function isEmptyBox({ text, dim }: Row): boolean {
   return dim.slice(start, start + PLACEHOLDER.length).every(Boolean);
 }
 
-/** The index of the input box's row: the last one in the bottom rows with a mark, or -1. */
-function boxIndex(rows: readonly Row[]): number {
-  const at = rows.findLastIndex((row) => MARK.test(row.text));
-  return at >= rows.length - BOTTOM_ROWS ? at : -1;
+/** One reading of a screen, which every function of the reader below works from. */
+interface Reading {
+  readonly rows: readonly Row[];
+  /** The index of the input box's row: the last one in the bottom rows with a mark, or -1. */
+  readonly boxAt: number;
+  readonly menu: Menu | undefined;
+  readonly state: ScreenState;
+  /** Whether the screen proves that the input box is empty. */
+  readonly empty: boolean;
 }
 
-function state(screen: string): ReturnType<ScreenReader["state"]> {
-  const menu = menuIn(bottomTexts(screen));
-  if (menu === undefined) return "running";
-  return menu.kind === "trust" ? "needs-trust" : "menu";
-}
-
-function typedText(screen: string): string | undefined {
+function read(screen: string): Reading {
   const rows = styledRows(screen);
-  const box = rows[boxIndex(rows)];
-  return state(screen) === "running" && box !== undefined && isEmptyBox(box) ? undefined : UNREAD;
+  const top = Math.max(0, rows.length - BOTTOM_ROWS);
+  const menu = menuIn(rows.slice(top).map((row) => row.text));
+  const lastMark = rows.findLastIndex((row) => MARK.test(row.text));
+  const boxAt = lastMark >= top ? lastMark : -1;
+  const box = rows[boxAt];
+  return {
+    rows,
+    boxAt,
+    menu,
+    state: menu === undefined ? "running" : menu.kind === "trust" ? "needs-trust" : "menu",
+    empty: menu === undefined && box !== undefined && isEmptyBox(box),
+  };
 }
 
 function peek(screen: string): string {
-  const rows = styledRows(screen);
-  const at = boxIndex(rows);
-  const out = rows.map((row, i) => printable(i === at && isEmptyBox(row) ? row.text.slice(0, 1) : row.text));
+  const { rows, boxAt, menu, empty } = read(screen);
+  const out = rows.map((row, i) => printable(i === boxAt && isEmptyBox(row) ? row.text.slice(0, 1) : row.text));
   let verdict: string;
-  if (state(screen) !== "running") verdict = INPUT_BOX.menu;
-  else if (at === -1) verdict = INPUT_BOX.notFound;
-  else if (typedText(screen) !== undefined) verdict = INPUT_BOX.typed;
-  else verdict = INPUT_BOX.empty;
+  if (menu !== undefined) verdict = INPUT_BOX.menu;
+  else if (boxAt === -1) verdict = INPUT_BOX.notFound;
+  else verdict = empty ? INPUT_BOX.empty : INPUT_BOX.typed;
   return [...out, verdict].join("\n");
 }
 
 /** Codex CLI's screen reader. */
 export const CODEX_SCREEN: ScreenReader = {
-  state,
+  state: (screen) => read(screen).state,
   // The usage banner's options spend the owner's money or write to their workspace's owner, so no session picks one.
   menuOptions(screen) {
-    const menu = menuIn(bottomTexts(screen));
+    const { menu } = read(screen);
     return menu?.kind === "ordinary" ? [...menu.options] : [];
   },
-  typedText,
-  boxShowsMenu: (screen) => state(screen) !== "running",
+  typedText: (screen) => (read(screen).empty ? undefined : UNREAD),
+  boxShowsMenu: (screen) => read(screen).menu !== undefined,
   peek,
   permissionPrompt: (bottom) => PERMISSION_TITLE.test(plainScreen(bottom)),
   usageLimit: (tail) => USAGE_LIMIT.test(plainScreen(tail)),
