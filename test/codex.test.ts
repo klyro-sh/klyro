@@ -1,24 +1,26 @@
 import { lstat, mkdir, readdir, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
+import type { Runner } from "../src/exec.js";
 import { codexProbe, MIN_CODEX_VERSION } from "../src/runtimes/codex/cli.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { probeSandbox, profileArgs, profileName, readOnlyProfile } from "../src/runtimes/codex/sandbox.js";
-import { resolveRuntime } from "../src/runtimes/index.js";
+import { NO_PLACE_TO_CHECK } from "../src/runtimes/codex/session-readiness.js";
+import { resolveRuntime, type RuntimeDeps } from "../src/runtimes/index.js";
 import { tempDir, tempPaths } from "./helpers.js";
 
 it("keeps Claude as the default and rejects unknown runtime values", () => {
   expect(parseConfig({}).defaultRuntime).toBe("claude-code");
   expect(() => parseConfig({ sessions: { runtime: "other" } })).toThrow();
 });
-const codex = () => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx");
+const codex = (deps: RuntimeDeps = {}) => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx", deps);
 
 it("refuses every session member but the policy with one clear sentence", async () => {
   const runtime = codex();
   const refusal = "Codex runs no sessions, only one-shot prompts and read-only helpers";
   const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: "" };
-  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "os-sandbox", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
   // Its hooks are read, but none is registered, so no session runs on them.
@@ -26,11 +28,17 @@ it("refuses every session member but the policy with one clear sentence", async 
   // The policy is rendered, though no session gets it yet.
   const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] } as const;
   expect(runtime.security.render(policy)).toEqual(policy);
-  expect(await runtime.security.sandboxReadiness("darwin", async () => ({ code: 0, stdout: "", stderr: "" }))).toEqual({ ok: false, detail: refusal });
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
   // Its session files are read, though Klyro starts none.
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
+});
+
+it("tries its sandbox under the state folder it was given, and starts no Codex when that is in a temp folder", async () => {
+  const run = vi.fn<Runner>();
+  // The test's own folder is in `tmpdir()`, so the check goes no further, and never to the owner's state folder.
+  expect(await codex({ stateDir: await tempDir() }).security.sandboxReadiness("darwin", run)).toEqual({ ok: false, detail: NO_PLACE_TO_CHECK });
+  expect(run).not.toHaveBeenCalled();
 });
 
 /** Whether the capability gate would let a session start that no permission profile holds. */

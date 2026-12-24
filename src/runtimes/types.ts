@@ -219,6 +219,8 @@ export interface RuntimeSecurity {
   readonly credentialPaths: readonly string[];
   /** The settings the runtime is started with. */
   render(policy: SecurityPolicy): Record<string, unknown>;
+  /** Set where the sandbox holds the deny rules too: no worker starts without it, whatever `sessions.sandbox.whenUnavailable` says. */
+  readonly sandboxRequired?: boolean;
   /** Whether this runtime can get the OS sandbox here. */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }

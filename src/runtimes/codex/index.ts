@@ -12,18 +12,20 @@ import { CODEX_HOOKS } from "./hooks.js";
 import { CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
+import { sessionSandboxReadiness } from "./session-readiness.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
 /**
- * What a read-only helper needs, the session files' reader, and the file rules, which a session's permission
- * profile holds (src/runtimes/codex/session-profile.ts). Without `pre-tool-hook` no session role runs on Codex.
- * Until `launchArgs` starts Codex with that profile (klyro-sh/klyro#630), nothing holds the file rules, and the
+ * What a read-only helper needs, the session files' reader, and the file rules and the OS sandbox, which a session's
+ * permission profile holds (src/runtimes/codex/session-profile.ts) and `sandboxReadiness` tries
+ * (src/runtimes/codex/session-readiness.ts). Without `pre-tool-hook` no session role runs on Codex.
+ * Until `launchArgs` starts Codex with that profile (klyro-sh/klyro#630), nothing holds a session to them, and the
  * missing `pre-tool-hook` is what keeps every session role off Codex. test/codex.test.ts enforces that order: it
  * fails when `pre-tool-hook` is declared here while a launch throws or passes no `--profile`.
  */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -46,16 +48,22 @@ function unsupported(): never {
   throw new Error(NO_SESSIONS);
 }
 
+/** Where the sandbox check makes its files and finds Codex: the caller's state folder and environment, else this process's. */
+export interface CodexDeps {
+  readonly stateDir?: string;
+  readonly env?: Env;
+}
+
 /**
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
  * the probe. Its screen reader reads Codex's own screens, and its transcript
  * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
  * reads and answers Codex's hook calls, but no session registers them yet
  * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. It renders the
- * security policy, though no session gets it yet. Every other session member
- * refuses.
+ * security policy and tries it with `codex sandbox`, though no session gets it
+ * yet. Every other session member refuses.
  */
-export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
+export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {
   return {
     id,
     kind: "codex",
@@ -74,7 +82,8 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: renderCodexSessionSettings,
-      sandboxReadiness: async () => ({ ok: false, detail: NO_SESSIONS }),
+      sandboxRequired: true,
+      sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: ["login"],

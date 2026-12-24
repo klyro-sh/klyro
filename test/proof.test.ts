@@ -698,11 +698,11 @@ describe("the worker's sandbox", () => {
 
 /**
  * The suites whose text starts a real HTTP server, itself or through
- * test/serve-inbox.ts, sorted. The pattern is written so this file's own
+ * test/serve-inbox.ts, sorted. `listenLocally` is the Codex session check's listener. The pattern is written so this file's own
  * source does not match it.
  */
 function bindingSuites(entries: { path: string; text: string }[]): string[] {
-  const binds = /\b(startInboxServer|startRemoteServer|createServer)\(|\.listen\(|from "\.\/serve-inbox\.js"/;
+  const binds = /\b(startInboxServer|startRemoteServer|createServer|listenLocally)\(|\.listen\(|from "\.\/serve-inbox\.js"/;
   return entries
     .filter((e) => binds.test(e.text))
     .map((e) => e.path)
@@ -758,7 +758,7 @@ describe("Klyro's own proof settings", () => {
     expect(JSON.parse(text)).toEqual({
       version: 1,
       command: ["./zuke", "proof"],
-      tests: ["test/!(admin.test.ts|inbox-server.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
+      tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|inbox-server.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
     });
   });
 

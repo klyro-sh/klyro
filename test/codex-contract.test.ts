@@ -101,21 +101,17 @@ it("a list that names a case the contract does not have throws", () => {
   expect(() => casesNamed(["screen", "a renamed case"])).toThrow("the list names 2 cases, but the contract has none called a renamed case");
 });
 
-describe("the security policy with os-sandbox declared too", () => {
+describe("the security policy with os-sandbox declared", () => {
   isolateEach();
   const policyCase = () => RUNTIME_CASES.find((c) => c.name === "security policy") ?? expect.fail("no security policy case");
-  const withSandbox = () => {
-    const made = world();
-    return { ...made, runtime: { ...made.runtime, capabilities: new Set([...made.runtime.capabilities, "os-sandbox" as const]) } };
-  };
 
   it("passes the contract, so the reader reads the sandbox part", async () => {
-    expect(world().runtime.capabilities.has("os-sandbox")).toBe(false);
-    await policyCase().run(withSandbox());
+    expect(world().runtime.capabilities.has("os-sandbox")).toBe(true);
+    await policyCase().run(world());
   });
 
   it("fails when the sandbox part is lost", async () => {
-    const made = withSandbox();
+    const made = world();
     const { security } = made.runtime;
     const lossy = { ...security, render: (policy: Parameters<typeof security.render>[0]) => ({ ...security.render(policy), sandbox: null }) };
     await expect(policyCase().run({ ...made, runtime: { ...made.runtime, security: lossy } })).rejects.toThrow();

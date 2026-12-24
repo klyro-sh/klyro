@@ -621,7 +621,7 @@ function checkProviders(config: KlyroConfig | undefined, inUse: readonly Tracker
   return { status: "ok", detail: `tracker ${tracker}, code host ${codeHost}${repos}; in use: ${ids}` };
 }
 
-/** Whether workers get Claude Code's Bash sandbox here, and a Claude Code new enough for Klyro's settings. */
+/** Whether workers get their runtime's sandbox here, as the runtime's own check says. */
 async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -638,8 +638,12 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
       fixes: [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))],
     };
   }
-  const support = await cachedReadiness(deps, resolveRuntime(config, roleRuntime(config, "worker")));
+  const runtime = resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env });
+  const support = await cachedReadiness(deps, runtime);
   if (!support.ok) {
+    if (runtime.security.sandboxRequired === true) {
+      return { status: "fail", detail: `${support.detail}; no worker starts without it, whatever sessions.sandbox.whenUnavailable says` };
+    }
     return options.whenUnavailable === "refuse"
       ? { status: "fail", detail: `${support.detail}; no worker starts until it is fixed (or set sessions.sandbox.whenUnavailable to "guard-only")` }
       : { status: "warn", detail: `${support.detail}; workers run with the guard and deny rules only (sessions.sandbox.whenUnavailable is "guard-only")` };

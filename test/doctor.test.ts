@@ -21,6 +21,10 @@ import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
+import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+
+// The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
+vi.mock("../src/runtimes/codex/session-readiness.js", () => ({ sessionSandboxReadiness: vi.fn(async () => { throw new Error("a doctor test ran the Codex session check"); }) }));
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -96,6 +100,39 @@ describe("runDoctor", () => {
     const off = await rows(false);
     expect(off("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
     expect(off("sandbox")).toMatchObject({ status: "warn", detail: expect.stringContaining("off (sessions.sandbox.enabled)") });
+  });
+
+  it("shows Codex's own sandbox check for a worker bound to it, and that none starts on a no, guard-only or not", async () => {
+    const readiness = vi.mocked(sessionSandboxReadiness);
+    readiness.mockClear();
+    let used = "";
+    const rows = async (support: { ok: boolean; detail: string }, whenUnavailable: string, role = "worker") => {
+      // A new cache each time: doctor keeps the answer for an hour.
+      const made = await deps();
+      const d = { ...made, env: { ...made.env, PATH: "/klyro-test/bin" } };
+      used = d.paths.stateDir;
+      if (role === "worker") readiness.mockResolvedValueOnce(support);
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex", command: "cx-cli" } }, sessions: { [role]: { runtime: "cx" }, sandbox: { whenUnavailable } } }));
+      const checks = await runDoctor(d);
+      return { sandbox: checks.find((r) => r.name === "sandbox"), runtime: checks.find((r) => r.name === "runtime cx") };
+    };
+    const refusal = { status: "fail", detail: expect.stringContaining("worker cannot run on runtime cx: it lacks pre-tool-hook") };
+    const yes = await rows({ ok: true, detail: "it held" }, "refuse");
+    expect(yes.sandbox).toEqual({ name: "sandbox", status: "ok", detail: "it held" });
+    expect(yes.runtime).toMatchObject(refusal);
+    expect(yes.runtime?.detail).not.toContain("os-sandbox");
+    expect(readiness).toHaveBeenCalledExactlyOnceWith("cx-cli", "darwin", expect.any(Function), { stateDir: used, path: "/klyro-test/bin" });
+    for (const whenUnavailable of ["refuse", "guard-only"]) {
+      const no = await rows({ ok: false, detail: "it did not hold" }, whenUnavailable);
+      expect(no.sandbox).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });
+      expect(no.runtime).toMatchObject(refusal);
+    }
+    readiness.mockClear();
+    const { sandbox } = await rows({ ok: true, detail: "" }, "refuse", "triage");
+    expect(sandbox?.detail).toContain("Claude Code");
+    await runDoctor(await deps());
+    expect(readiness).not.toHaveBeenCalled();
   });
 
   it("passes every check on a healthy setup", async () => {

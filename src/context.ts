@@ -399,7 +399,7 @@ export async function createSessionService(deps: ContextDeps): Promise<SessionSe
     sandbox: {
       configDir: deps.paths.configDir,
       // Probed once, when the first worker starts: the OS sandbox and Claude Code's version.
-      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker")).security.sandboxReadiness(process.platform, deps.run)),
+      support: () => (support ??= resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env }).security.sandboxReadiness(process.platform, deps.run)),
     },
   });
 }
