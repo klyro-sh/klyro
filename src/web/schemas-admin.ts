@@ -1,10 +1,12 @@
 import { z } from "zod";
+import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
 import { approveMergeAction } from "./schemas-actions.js";
 import { deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
+  type ActivityView,
   type ConfigView,
   type DevicesView,
   HEALTH_ACTIONS,
@@ -26,7 +28,7 @@ import {
 import type { STALL_CAUSES } from "../pipeline/state.js";
 
 /**
- * Bodies and answers of the admin routes (Health, Improve, and the All
+ * Bodies and answers of the admin routes (Health, Improve, Activity, and the All
  * settings, Passkey and Remote access sections of Settings). None of these
  * routes is served over Tailscale unless `remote.full` is on, and the
  * local-always ones never are.
@@ -198,6 +200,31 @@ export const memoryRulingChallengeSchema = z.strictObject({ options: webauthnOpt
 export const memoryRetireChallengeSchema = z.strictObject({ options: webauthnOptionsSchema, retire: retireContent }).meta({ id: "MemoryRetireChallenge" });
 export const memoryRulingResultSchema = z.strictObject({ id: z.string(), text: z.string() }).meta({ id: "MemoryRulingResult" });
 
+const activityClient = z.enum(ACTIVITY_CLIENTS);
+const activityRow = z
+  .strictObject({
+    at: iso,
+    client: activityClient,
+    device: z.string().optional(),
+    signed: z.boolean(),
+    action: z.string().meta({ description: "A route's id, or a command's names for `cli`; a line of another version may hold any name." }),
+    subject: z.string().optional(),
+    ok: z.boolean().meta({ description: "False when the action failed or may be incomplete." }),
+  })
+  .meta({ id: "ActivityRow" });
+const activityDevice = z
+  .strictObject({ id: z.string(), label: z.string().optional().meta({ description: "Its label now; absent for a device that is no longer registered." }) })
+  .meta({ id: "ActivityDevice" });
+export const activityViewSchema = z
+  .strictObject({
+    entries: z.array(activityRow),
+    more: z.boolean().meta({ description: "Whether an older line matches too." }),
+    clients: z.array(activityClient).meta({ description: "The clients any line has, whatever the filter." }),
+    devices: z.array(activityDevice).meta({ description: "The devices any line has, whatever the filter, in the order of their newest lines." }),
+    devicesUnread: z.literal(true).optional().meta({ description: "The devices' labels could not be read." }),
+  })
+  .meta({ id: "ActivityView" });
+
 const configField = z
   .strictObject({
     key: z.string(),
@@ -324,6 +351,7 @@ export type AdminSchemaChecks = [
   Assert<Matches<z.infer<typeof memoryRulingChallengeSchema>, MemoryRulingChallenge>>,
   Assert<Matches<z.infer<typeof memoryRetireChallengeSchema>, MemoryRetireChallenge>>,
   Assert<Matches<z.infer<typeof memoryRulingResultSchema>, MemoryRulingResult>>,
+  Assert<Matches<z.infer<typeof activityViewSchema>, ActivityView>>,
   Assert<Matches<z.infer<typeof configViewSchema>, ConfigView>>,
   Assert<Matches<z.infer<typeof remoteViewSchema>, RemoteView>>,
   Assert<Matches<z.infer<typeof passkeyStatus>, PasskeyStatus>>,

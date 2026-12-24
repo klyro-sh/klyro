@@ -102,14 +102,14 @@ describe("the rows of /more", () => {
     routes["GET /api/shipped"] = () => new Promise(() => {});
     routes["GET /api/health"] = () => new Promise(() => {});
     await show();
-    expect([value("Shipped"), value("System")]).toEqual(["Merged tickets", "Health, Updates and Improve"]);
+    expect([value("Shipped"), value("System")]).toEqual(["Merged tickets", "Health, Updates, Improve and Activity"]);
   });
 
   it("says it after a first read that fails", async () => {
     routes["GET /api/shipped"] = fail(500, "x");
     routes["GET /api/health"] = fail(500, "x");
     await show();
-    expect([value("Shipped"), value("System")]).toEqual(["Merged tickets", "Health, Updates and Improve"]);
+    expect([value("Shipped"), value("System")]).toEqual(["Merged tickets", "Health, Updates, Improve and Activity"]);
   });
 
   it("says it after a good read followed by one that fails", async () => {
@@ -122,7 +122,7 @@ describe("the rows of /more", () => {
     await tick(300);
     expect([value("Shipped"), value("System")]).toEqual(["Merged tickets", "No check failed"]);
     await tick(10 * 60_000);
-    expect(value("System")).toBe("Health, Updates and Improve");
+    expect(value("System")).toBe("Health, Updates, Improve and Activity");
   });
 
   it("reads the checks again after 10 minutes, not after 9, and Shipped on no timer while the stream is open", async () => {

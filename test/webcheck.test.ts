@@ -100,12 +100,12 @@ describe("webcheck's known issues", () => {
 
 describe("webcheck's paths", () => {
   it("checks the System page's other tabs, /design, the sign-in screens, the approval page and the empty Inbox, which the navigation does not link to", () => {
-    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+    expect(check.UNLISTED_VIEWS).toEqual(["/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
   });
 
   it("adds each unlisted view after the navigation's views, once", () => {
-    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
-    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+    expect(check.checkedPaths(["/board", "/inbox"])).toEqual(["/board", "/inbox", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
+    expect(check.checkedPaths(["/board", "/design"])).toEqual(["/board", "/design", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"]);
   });
 
   it("opens the approval page's address with a query for /authorize, on localhost", () => {

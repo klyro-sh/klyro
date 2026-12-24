@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { type IncomingHttpHeaders, request } from "node:http";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -492,11 +492,11 @@ describe("remote.full on", () => {
     }
   });
 
-  it("hands over exactly the 36 local-only routes' handlers", async () => {
+  it("hands over exactly the 37 local-only routes' handlers", async () => {
     const r = await serve({ full: true });
     const handlers = r.local.fullRemote(new Signer({ remoteKeys: r.remoteKeys, clock: r.clock, origin: ORIGIN }), { origin: ORIGIN, onHost: () => true, peer: () => DEVICE, kind: "remote-browser", passkey: async () => undefined, recovery: "" });
     expect(new Set(Object.keys(handlers))).toEqual(new Set(LOCAL_ONLY.map((x) => x.id)));
-    expect(Object.keys(handlers)).toHaveLength(36);
+    expect(Object.keys(handlers)).toHaveLength(37);
     expect(LOCAL_ALWAYS.map((x) => x.id).sort()).toEqual(["postAdminChallenge", "postPasskeyReplace", "postPromptChallenge", "postRemoteEnroll"]);
   });
 
@@ -1973,7 +1973,7 @@ const CLOSED_TO_APP = [
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
-  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "postPasskeyReplace", "postRemoteEnroll",
+  "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "getDevices", "postDevices", "getActivity", "postPasskeyReplace", "postRemoteEnroll",
 ];
 const NOT_FOR_APP = { error: "the app's access token does not open this address" };
 const SIGN_IN_FIRST = { error: "sign in first" };
@@ -2425,11 +2425,42 @@ describe("the activity log", () => {
     };
     const macLine = (action: string, subject: string | undefined, signed: boolean, ok = true) => ({ actor: { client: "local-browser", device: macDevice }, signed, action, ...(subject !== undefined ? { subject } : {}), ok });
     const phoneLine = (action: string, subject: string | undefined, signed: boolean, ok = true) => ({ actor: { client: "remote-browser", device: phoneDevice }, signed, action, ...(subject !== undefined ? { subject } : {}), ok });
-    return { ...r, macKey, phoneKey, mac, phone, phoneSigns, macSigns, lines, macLine, phoneLine, macDevice, phoneDevice };
+    return { ...r, macKey, phoneKey, mac, phone, phoneSigns, macSigns, lines, macLine, phoneLine, macDevice, phoneDevice, macAuth, phoneAuth };
   }
   type Rig = Awaited<ReturnType<typeof activityRig>>;
   const ASK_FIRST = { askFirst: "production", kind: "approval" };
   const digestOf = async (r: Rig, id: string) => (await r.inbox.store.get(id)).digest;
+
+  it("answers the Activity tab on both pages, to a session only, and leaves no line for reading it", async () => {
+    const r = await activityRig({ macPasskey: false });
+    expect((await r.mac("/sessions/stop", { session: "klyro-worker-x" })).status).toBe(200);
+    await r.activity.append({ actor: { client: "cli", device: null }, signed: false, action: "track set", subject: "/Users/someone/x", ok: true });
+    const before = await readFile(r.activity.file, "utf8");
+    const near = await r.call("/api/v1/admin/activity", { port: r.local.port, headers: r.macAuth });
+    expect(near.status, near.body).toBe(200);
+    expect(near.json()).toMatchObject({
+      entries: [{ client: "cli", subject: "/Users/someone/x" }, { client: "local-browser", device: r.macDevice, subject: "klyro-worker-x" }],
+      devices: [{ id: r.macDevice, label: "localhost browser" }],
+    });
+    const far = await r.call("/api/v1/admin/activity?client=cli", { headers: r.phoneAuth });
+    expect([far.status, far.json().entries.map((e: { subject: string }) => e.subject)]).toEqual([200, ["<path>"]]);
+    for (const query of ["client=robot", "device=", `device=${"d".repeat(101)}`]) expect((await r.call(`/api/v1/admin/activity?${query}`, { headers: r.phoneAuth })).status, query).toBe(400);
+    for (const init of [{}, { port: r.local.port }]) {
+      const out = await r.call("/api/v1/admin/activity", init);
+      expect([out.status, out.json()]).toEqual([401, SIGN_IN_FIRST]);
+    }
+    expect(await readFile(r.activity.file, "utf8")).toBe(before);
+  });
+
+  it("answers the Activity tab with 500 and no path for a log it cannot read, and with 404 on a server with no log", async () => {
+    const r = await serve();
+    await symlink(join(r.dir, "elsewhere"), r.activity.file);
+    const broken = await r.call("/api/v1/admin/activity", { port: r.local.port });
+    expect([broken.status, broken.json()]).toEqual([500, { error: "the activity log could not be read; Klyro's log has the reason" }]);
+    expect(r.localLog.filter((l) => l.startsWith("The activity log could not be read: "))).toHaveLength(1);
+    const none = await serve({ activity: false });
+    expect((await none.call("/api/v1/admin/activity", { port: none.local.port })).status).toBe(404);
+  });
 
   it("names the browser and the device of each action on the localhost page", async () => {
     const r = await activityRig({ macPasskey: false });

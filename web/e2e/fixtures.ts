@@ -25,7 +25,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ActivityView, ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -657,6 +657,24 @@ export const improve = {
   ],
 } satisfies ImproveView;
 
+const LONG_DEVICE = "0b9f7c1e-1111-4222-8333-444455556666";
+const PHONE_DEVICE = "7d2a90b4-1111-4222-8333-444455556666";
+/** A line from each page and from a terminal, on two days, one of them of a device that is gone; an older line matches too. */
+export const activity = {
+  entries: [
+    { at: AT, client: "remote-browser", device: PHONE_DEVICE, signed: true, action: "postDecisionAnswer", subject: `merge-${TOKEN}`, ok: true },
+    { at: AT, client: "cli", signed: false, action: "track set", subject: `${LONG_REF} autoMerge`, ok: true },
+    { at: EARLIER, client: "local-browser", device: LONG_DEVICE, signed: false, action: "postSessionStop", subject: `klyro-worker-${TOKEN}-${TOKEN}`, ok: false },
+    { at: EARLIER, client: "local-browser", device: LONG_DEVICE, signed: true, action: "postConfig", subject: "gates.autoMerge", ok: false },
+    { at: DAY_BEFORE, client: "remote-browser", device: "c41e55aa-1111-4222-8333-444455556666", signed: false, action: "postAway", ok: true },
+    { at: DAY_BEFORE, client: "local-browser", signed: false, action: "someNewRoute", subject: "klyro-sh/klyro#167", ok: true },
+  ],
+  more: true,
+  clients: ["local-browser", "remote-browser", "cli"],
+  // A label is at most 80 characters.
+  devices: [{ id: PHONE_DEVICE, label: "Phone" }, { id: LONG_DEVICE, label: "b".repeat(80) }, { id: "c41e55aa-1111-4222-8333-444455556666" }],
+} satisfies ActivityView;
+
 export const memoryDigest = {
   enabled: true,
   at: "06:00",
@@ -892,6 +910,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/improve": improve,
   "/api/improve/memory-digest": memoryDigest,
   "/api/memory": memory,
+  "/api/admin/activity": activity,
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };
