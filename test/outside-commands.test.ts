@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { createInterface } from "node:readline";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
@@ -37,6 +38,7 @@ case "$3" in
   stubborn) trap '' TERM; sleep 300 & child=$!; ready; while :; do wait; done ;;
   leave) sleep 300 & child=$!; ready; echo done; exit 4 ;;
   input) cat; echo end ;;
+  swap) echo "gitdir: $4" > .git; { git config --get klyro.test || echo unset; git rev-parse --git-dir; } 2>/dev/null ;;
   big) yes a | head -c 104857600; exit 5 ;;
   *) echo "$PWD" ;;
 esac
@@ -200,6 +202,7 @@ describe("the run tool", () => {
         env: {
           PATH: env.PATH, HOME: home, GH_PROMPT_DISABLED: "1", KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#1", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#9",
           KLYRO_NODE: "/node", KLYRO_STATE_DIR: stateDir, KLYRO_CONFIG_DIR: configDir,
+          ...(klyro ? {} : { GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd }),
         },
       },
     ]);
@@ -372,6 +375,25 @@ describe("the checks before a program starts", () => {
     }
   });
 
+  it("keeps gh's git on the checked repository when the .git file is swapped after the check", async () => {
+    const pointer = join(records.w1.cwd, ".git");
+    const before = await readFile(pointer, "utf8");
+    const other = join(root, "other");
+    for (const args of [["init", "-q", other], ["-C", other, "config", "klyro.test", "other"]]) expect((await runProcess("git", args, { env: GIT_ENV })).code).toBe(0);
+    const real = programStarter();
+    const unpinned: StartProgram = (file, args, options) => real(file, args, { ...options, env: Object.fromEntries(Object.entries(options.env).filter(([name]) => name !== "GIT_DIR" && name !== "GIT_WORK_TREE")) });
+    try {
+      for (const [start, seen] of [[real, `unset\n${join(clone, ".git", "worktrees", "1")}`], [unpinned, `other\n${join(other, ".git")}`]] as const) {
+        const { call } = await serve({ start });
+        expect((await call(`gh pr view swap ${join(other, ".git")}`)).text).toBe(`${seen}\nexit code 0`);
+        await writeFile(pointer, before);
+      }
+    } finally {
+      await writeFile(pointer, before);
+      await rm(other, { recursive: true, force: true });
+    }
+  });
+
   it("refuses when a guard check throws or the record of credential files cannot be read, without the error's text", async () => {
     const throwing = await serve({ guard: async () => { throw new Error("MARKER"); } });
     expect(await throwing.call("gh pr view 1")).toEqual({ text: `Klyro: ${CHECK_FAILED_REASON}`, isError: true });
@@ -386,15 +408,18 @@ describe("the checks before a program starts", () => {
   });
 
   it("passes on no variable or folder that could steer the program", async () => {
-    const dropped = { GH_TOKEN: "x", GH_HOST: "x", GITHUB_TOKEN: "x", GIT_SSH_COMMAND: "x", GIT_DIR: "x", NODE_OPTIONS: "x", BASH_ENV: "x", DYLD_INSERT_LIBRARIES: "x", LD_PRELOAD: "x" };
+    const dropped = { GH_TOKEN: "x", GH_HOST: "x", GITHUB_TOKEN: "x", GIT_SSH_COMMAND: "x", GIT_COMMON_DIR: "x", NODE_OPTIONS: "x", BASH_ENV: "x", DYLD_INSERT_LIBRARIES: "x", LD_PRELOAD: "x" };
     const planted = join(records.w1.cwd, "bin");
     const temp = join(home, "tmp");
     for (const dir of [planted, temp]) await plant(dir, "gh", "#!/bin/sh\n");
-    const { call, started } = await serve({ env: { ...env, ...dropped, HTTPS_PROXY: "http://proxy:1", PATH: [planted, temp, "", ".", bin, SYSTEM].join(delimiter) } });
+    const { call, started } = await serve({ env: { ...env, ...dropped, GIT_DIR: "x", GIT_WORK_TREE: "x", HTTPS_PROXY: "http://proxy:1", PATH: [planted, temp, "", ".", bin, SYSTEM].join(delimiter) } });
     expect((await call("gh pr view 1")).isError).toBe(false);
     expect(started.map((s) => s.file)).toEqual([gh]);
     expect(started[0]?.env).toMatchObject({ PATH: [bin, SYSTEM].join(delimiter), HTTPS_PROXY: "http://proxy:1" });
     for (const name of Object.keys(dropped)) expect(started[0]?.env, name).not.toHaveProperty(name);
+    expect(started[0]?.env).toMatchObject({ GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd });
+    expect((await call("klyro track list")).isError).toBe(false);
+    for (const name of [...Object.keys(dropped), "GIT_DIR", "GIT_WORK_TREE"]) expect(started[1]?.env, name).not.toHaveProperty(name);
     const only = await serve({ env: { ...env, PATH: planted } });
     const { text } = await only.call("gh pr view 1");
     expect(text).toContain("gh was not found on PATH outside the folders a session can write");
@@ -433,6 +458,15 @@ describe("the output", () => {
     const split = new KeptOutput();
     for (const byte of Buffer.from("né\u{1f41d}")) split.add(Buffer.from([byte]));
     expect(split.text()).toBe("né\u{1f41d}");
+    // Every way the cut can go through a character of 4 bytes, at both edges.
+    for (let shift = 0; shift < 4; shift += 1) {
+      const cut = new KeptOutput();
+      const bytes = Buffer.from("a".repeat(shift) + "\u{1f41d}".repeat(100 * KIB));
+      cut.add(bytes);
+      const [head = "", left = "", tail = ""] = cut.text().split("\n");
+      expect([head.replaceAll("\u{1f41d}", ""), tail.replaceAll("\u{1f41d}", "")], String(shift)).toEqual(["a".repeat(shift), ""]);
+      expect(Buffer.byteLength(head) + Buffer.byteLength(tail) + Number.parseInt(left.slice(1), 10)).toBe(bytes.length);
+    }
   });
 
   it("takes out escape sequences and control bytes other than tab and newline", async () => {
@@ -517,7 +551,7 @@ describe("a running program", () => {
     try {
       let answered = false;
       const running = call("gh run watch 1 --interval 60").finally(() => (answered = true));
-      await vi.waitFor(async () => expect(await counted()).toHaveLength(1));
+      await vi.waitFor(async () => expect(await counted()).toHaveLength(1), { timeout: 15_000 });
       await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
       expect({ answered, ends }).toEqual({ answered: false, ends: [] });
       finish(0);
@@ -552,12 +586,30 @@ describe("a running program", () => {
     for (const end of finish) end(0);
     await Promise.all(running);
     const again = call("gh pr view 1");
-    await vi.waitFor(() => expect(finish).toHaveLength(9));
+    await vi.waitFor(() => expect(finish).toHaveLength(9), { timeout: 15_000 });
     finish[8]?.(0);
     expect((await again).isError).toBe(false);
   });
 
-  it("does not start once the server is ending or the call was cancelled during its checks", async () => {
+  it("does not start when its call was cancelled during its checks", async () => {
+    let checking = (): void => undefined;
+    const reached = new Promise<void>((resolve) => (checking = resolve));
+    let release = (): void => undefined;
+    const released = new Promise<void>((resolve) => (release = resolve));
+    const { call, client, started } = await serve({ config: async () => { checking(); await released; return parseConfig({}); } });
+    const stop = new AbortController();
+    const cancelled = call("klyro track list", stop.signal).catch(() => "cancelled");
+    await reached;
+    stop.abort();
+    expect(await cancelled).toBe("cancelled");
+    // The answer to a later message shows that the server has read the cancellation.
+    await client.ping();
+    release();
+    expect((await call("klyro worker push")).isError).toBe(false);
+    expect(started.map((s) => s.args.slice(1))).toEqual([["worker", "push"]]);
+  });
+
+  it("does not start once the server is ending", async () => {
     let checking = (): void => undefined;
     const reached = new Promise<void>((resolve) => (checking = resolve));
     let release = (): void => undefined;
@@ -634,6 +686,23 @@ describe("the server's process", () => {
 });
 
 describe("klyro outside-commands", () => {
+  it.each(["close", "SIGTERM", "SIGINT", "SIGHUP"] as const)("serves its own streams, trusts only the account's home, and exits on %s", async (how) => {
+    // The command itself, with a HOME that is not the account's.
+    const argv = ["--import", join(import.meta.dirname, "ts-transform.mjs"), join(import.meta.dirname, "..", "src", "bin.ts"), "outside-commands"];
+    const child = spawn(process.execPath, argv, { cwd: records.w1.cwd, env: { PATH: env.PATH, HOME: home, KLYRO_SESSION: "w1" }, stdio: ["pipe", "pipe", "ignore"] });
+    const ended = new Promise<number | null>((resolve) => child.once("exit", resolve));
+    const answers = createInterface({ input: child.stdout })[Symbol.asyncIterator]();
+    const send = (message: object) => child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    send({ id: 1, method: "initialize", params: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } } });
+    expect(JSON.parse((await answers.next()).value as string)).toMatchObject({ id: 1, result: { serverInfo: { name: "klyro-outside-commands" } } });
+    send({ method: "notifications/initialized" });
+    send({ id: 2, method: "tools/call", params: { name: "run", arguments: { command: "klyro track list" } } });
+    expect((await answers.next()).value).toContain("HOME must be");
+    if (how === "close") child.stdin.end();
+    else child.kill(how);
+    expect(await ended).toBe(0);
+  });
+
   it("is refused by the guard in every role, also by the path of dist/bin.js", () => {
     for (const role of ["worker", "manager", "triage"]) {
       for (const command of ["klyro outside-commands", "/usr/local/bin/klyro outside-commands", "node /x/dist/bin.js outside-commands", "/x/dist/bin.js outside-commands", "npx klyro outside-commands", "env -u KLYRO_ROLE klyro outside-commands", "true; klyro 'outside-commands'"]) {

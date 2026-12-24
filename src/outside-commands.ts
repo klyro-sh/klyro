@@ -57,17 +57,15 @@ function patternOf(pattern: string): RegExp {
 const LISTED = EXCLUDED_COMMANDS.map(patternOf);
 const DENIED = WORKER_DENY.map(patternOf);
 
-/** A piece of a call the guard let through: a gap, a quoted text, `\'`, plain characters, or the `#` of a reference. */
-const PIECE = /([ \t]+)|'([^']*)'|(\\')|([A-Za-z0-9_./:,=@+%-]+|(?<=[A-Za-z0-9_.-])#(?=[0-9]))/y;
-
-/** The arguments `sh` would give the program, or undefined for a text with anything but the pieces above. */
+/** The arguments `sh` would give the program, or undefined for a text with anything but the pieces it knows. */
 function cut(text: string): string[] | undefined {
   if (text.includes("\0")) return undefined;
+  // A gap, a quoted text, `\'`, plain characters, or the `#` of a reference.
+  const next = /([ \t]+)|'([^']*)'|(\\')|([A-Za-z0-9_./:,=@+%-]+|(?<=[A-Za-z0-9_.-])#(?=[0-9]))/y;
   const args: string[] = [];
   let word: string | undefined;
-  PIECE.lastIndex = 0;
-  while (PIECE.lastIndex < text.length) {
-    const piece = PIECE.exec(text);
+  while (next.lastIndex < text.length) {
+    const piece = next.exec(text);
     if (piece === null) return undefined;
     const [, gap, quoted, quote, plain] = piece;
     if (gap === undefined) {
@@ -105,6 +103,24 @@ function shown(bytes: Buffer): string {
   return bytes.toString("utf8").replaceAll("\ufffd", "?").replace(ESCAPES, "").replace(CONTROLS, "");
 }
 
+/** How many bytes at the end of `bytes` begin a UTF-8 character that is cut off there. */
+function cutAtEnd(bytes: Buffer): number {
+  for (let n = 1; n <= Math.min(3, bytes.length); n += 1) {
+    const byte = bytes[bytes.length - n] ?? 0;
+    if ((byte & 0xc0) === 0x80) continue;
+    const length = byte >= 0xf0 ? 4 : byte >= 0xe0 ? 3 : byte >= 0xc0 ? 2 : 1;
+    return length > n ? n : 0;
+  }
+  return 0;
+}
+
+/** How many bytes at the start of `bytes` end a UTF-8 character that began before them. */
+function cutAtStart(bytes: Buffer): number {
+  let n = 0;
+  while (n < 3 && ((bytes[n] ?? 0) & 0xc0) === 0x80) n += 1;
+  return n;
+}
+
 /** A program's output as it comes, holding only the first and the last 128 KiB. */
 export class KeptOutput {
   private readonly head = Buffer.alloc(KEPT_HALF);
@@ -132,7 +148,9 @@ export class KeptOutput {
     if (this.written <= KEPT_HALF) return shown(Buffer.concat([head, this.tail.subarray(0, this.written)]));
     const at = this.written % KEPT_HALF;
     const tail = Buffer.concat([this.tail.subarray(at), this.tail.subarray(0, at)]);
-    return `${shown(head)}\n[${this.written - KEPT_HALF} bytes left out]\n${shown(tail)}`;
+    // A character that the cut goes through is left out whole.
+    const [end, start] = [cutAtEnd(head), cutAtStart(tail)];
+    return `${shown(head.subarray(0, head.length - end))}\n[${this.written - KEPT_HALF + end + start} bytes left out]\n${shown(tail.subarray(start))}`;
   }
 }
 
@@ -364,15 +382,15 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   }
   const { program } = repoAccess.github.cli;
   if (name !== program) throw new Refusal(NOT_LISTED_REASON);
-  // Both are only looked up here. `git` checks the worktree before the other can start.
+  // Both are only looked up here, since the worktree check needs a `git` that the session cannot have planted.
   const [file, git] = await Promise.all([program, "git"].map(async (wanted) => {
     const found = await safeCommand(wanted, path, roots, wanted);
     return "file" in found ? found.file : undefined;
   }));
-  if (git !== undefined) await requireOwnWorktree(deps, record, git, env);
-  const missing = file === undefined ? program : git === undefined ? "git" : undefined;
-  if (file === undefined || missing !== undefined) throw new Refusal(`${missing} was not found on PATH outside the folders a session can write, so ${program} was not started.`);
-  return { file, args, cwd, env };
+  const admin = git === undefined ? undefined : await requireOwnWorktree(deps, record, git, env);
+  if (file === undefined || admin === undefined) throw new Refusal(`${file === undefined ? program : "git"} was not found on PATH outside the folders a session can write, so ${program} was not started.`);
+  // The worktree's `.git` file, which the worker can rewrite, was only compared: git gets the folder that was checked and never follows it.
+  return { file, args, cwd, env: { ...env, GIT_DIR: admin, GIT_WORK_TREE: cwd } };
 }
 
 /** What the guard says of the call, asked as the hook asks it, for the session of the record. Any error refuses the call. */
@@ -387,8 +405,8 @@ async function guardReason(deps: OutsideCommandsDeps, budget: BudgetGuardModule,
   }
 }
 
-/** Refuses unless the session's folder is its worktree of Klyro's clone, with a git config that names no program. */
-async function requireOwnWorktree(deps: OutsideCommandsDeps, record: SessionRecord, git: string, env: Readonly<Record<string, string>>): Promise<void> {
+/** Refuses unless the session's folder is its worktree of Klyro's clone, with a git config that names no program. Returns the worktree's git folder in the clone. */
+async function requireOwnWorktree(deps: OutsideCommandsDeps, record: SessionRecord, git: string, env: Readonly<Record<string, string>>): Promise<string> {
   const refuse = (problem: string) => new Refusal(`the worktree cannot be trusted, so nothing was started: ${problem}`);
   if (record.worktree === undefined) throw refuse("the session's record names none");
   const { repoDir } = record.worktree;
@@ -397,9 +415,10 @@ async function requireOwnWorktree(deps: OutsideCommandsDeps, record: SessionReco
   if (typeof trusted === "string") throw refuse(trusted);
   const guarded = await guardRepo(run, repoDir, trusted.admin);
   if ("problem" in guarded) throw refuse(guarded.problem);
+  return trusted.admin;
 }
 
-/** A helper's environment, but git finds the worktree, no variable of the GitHub CLI passes, and the CLI asks nothing. */
+/** A helper's environment, but without its `GIT_DIR`, so a `klyro` command finds the worktree itself; no variable of the GitHub CLI passes, and the CLI asks nothing. */
 function programEnv(deps: OutsideCommandsDeps, record: SessionRecord, path: string): Record<string, string> {
   const own = Object.entries(sessionProgramEnv(deps, record, path)).filter(([name]) => !name.startsWith("GH_") && !name.startsWith("GITHUB_"));
   return { ...Object.fromEntries(own), GH_PROMPT_DISABLED: "1" };
