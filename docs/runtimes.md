@@ -95,7 +95,7 @@ A hook command names the runtime kind that sends the call: `klyro hook <name> --
 
 On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
 
-Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session.
+Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session. It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
 
 **The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
 
@@ -109,10 +109,10 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
-- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `ask` case.
+- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `screen` and `ask` cases.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
-Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. A fixture holds no real account name, email, token or home folder: replace them before you commit.
+Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. Codex's, in `test/fixtures/codex/`, are built from the snapshots in its source, not recorded, and say so. A fixture holds no real account name, email, token or home folder: replace them before you commit.
 
 | Case | What it checks |
 | --- | --- |
@@ -153,7 +153,7 @@ The suite does not check:
 
 ## Keep the boundaries
 
-`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`; Codex's hook adapter may name the hook fields too. A new kind adds the same checks for its own command, flags and screen text.
+`test/runtime-seam.test.ts` keeps Claude Code's command, flags, screen text, hook fields, transcript folders and settings keys inside `src/runtimes/claude-code/`; Codex's hook adapter may name the hook fields too, and its screen reader three texts both CLIs show. Codex's own screen text stays inside `src/runtimes/codex/`. A new kind adds the same checks for its own command, flags and screen text.
 
 ## Before you open the PR
 

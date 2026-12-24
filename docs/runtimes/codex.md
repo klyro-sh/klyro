@@ -89,4 +89,6 @@ Restore the two `inbox` values you noted, or remove the keys if they were not th
 
 ## How it is built
 
-The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe and the isolation checks. The members only a session needs refuse with `Codex runs no sessions, only one-shot prompts and read-only helpers`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
+The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe, the isolation checks, the hook adapter and the screen reader. Codex still runs no sessions: the members that would start one refuse with `Codex runs no sessions, only one-shot prompts and read-only helpers`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
+
+The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. Klyro does not answer Codex's folder-trust prompt: you answer it by hand.

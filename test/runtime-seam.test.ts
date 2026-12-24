@@ -67,12 +67,14 @@ const SCREEN_STRINGS = [
 ];
 
 /**
- * The only exemption: src/pipeline/trust.ts's action and decision texts name
- * Claude Code's trust option until klyro-sh/klyro#265, so its lines may
- * contain "I trust this folder" and no other entry.
+ * The only exemptions: src/pipeline/trust.ts's action and decision texts name
+ * Claude Code's trust option until klyro-sh/klyro#630, so its lines may
+ * contain "I trust this folder" and no other entry; and Codex words three of
+ * its own texts as Claude Code does, so its screen reader may hold those.
  */
 const SCREEN_EXEMPT: Readonly<Record<string, readonly string[]>> = {
   "src/pipeline/trust.ts": ["I trust this folder"],
+  "src/runtimes/codex/screen.ts": ["Do you want to", "usage limit reached", "you've hit your"],
 };
 
 /** The non-comment lines of `text` that hold Claude Code's screen text, as `<path>:<line> <entry>`, unless the file may. */
@@ -115,7 +117,7 @@ describe("Claude Code's screen modules stay behind the runtime seam", () => {
 });
 
 describe("Claude Code's screen text stays behind the runtime seam", () => {
-  it("is named in src/ only under src/runtimes/claude-code/, and in src/pipeline/trust.ts only as the trust option", async () => {
+  it("is named in src/ only under src/runtimes/claude-code/, but for the texts SCREEN_EXEMPT lists per file", async () => {
     const hits: string[] = [];
     for (const file of await sources(join(ROOT, "src"))) {
       hits.push(...screenHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
@@ -125,6 +127,14 @@ describe("Claude Code's screen text stays behind the runtime seam", () => {
 
   it("fails on another entry in src/pipeline/trust.ts", () => {
     expect(screenHits("src/pipeline/trust.ts", "const X = /esc to interrupt/;")).toEqual(["src/pipeline/trust.ts:1 esc to interrupt"]);
+  });
+
+  it("passes the three texts Codex shares in its screen reader, and no other entry there or in another Codex file", () => {
+    for (const text of ["Do you want to", "usage limit reached", "you've hit your"]) {
+      expect(screenHits("src/runtimes/codex/screen.ts", `const X = /${text}/;`), text).toEqual([]);
+      expect(screenHits("src/runtimes/codex/index.ts", `const X = /${text}/;`), text).toEqual([`src/runtimes/codex/index.ts:1 ${text}`]);
+    }
+    expect(screenHits("src/runtimes/codex/screen.ts", "const X = /esc to interrupt/;")).toEqual(["src/runtimes/codex/screen.ts:1 esc to interrupt"]);
   });
 
   it("passes the same text in a comment, and the trust option in src/pipeline/trust.ts", () => {
@@ -414,6 +424,32 @@ describe("Codex's command and flags stay behind the runtime seam", () => {
   it("passes a comment, the runtime's own folder and the kind's name", () => {
     expect(codexHits("src/elsewhere.ts", '// "codex exec"\nif (kind === "codex") return;')).toEqual([]);
     expect(codexHits("src/runtimes/codex/index.ts", 'const f = "--ephemeral";')).toEqual([]);
+  });
+});
+
+/** Codex's screen text: its placeholder, trust prompt and busy row, as a case-sensitive substring of a non-comment line. */
+const CODEX_SCREEN_STRINGS = ["Ask Codex to do anything", "Trust and continue", "Folder access", "to interrupt)"];
+
+/** The non-comment lines of `text` that hold Codex's screen text, as `<path>:<line> <entry>`, outside its own folder. */
+function codexScreenHits(path: string, text: string): string[] {
+  if (path.startsWith(CODEX_FOLDER)) return [];
+  return text.split("\n").flatMap((line, i) => (isComment(line) ? [] : CODEX_SCREEN_STRINGS.filter((s) => line.includes(s)).map((s) => `${path}:${i + 1} ${s}`)));
+}
+
+describe("Codex's screen text stays behind the runtime seam", () => {
+  it("is named in src/ only under src/runtimes/codex/", async () => {
+    const hits: string[] = [];
+    for (const file of await sources(join(ROOT, "src"))) hits.push(...codexScreenHits(relative(ROOT, file).split(sep).join("/"), await readFile(file, "utf8")));
+    expect(hits).toEqual([]);
+  });
+
+  it("fails on each text outside the folder, and passes a comment and the folder itself", () => {
+    for (const text of CODEX_SCREEN_STRINGS) {
+      expect(codexScreenHits("src/sessions/service.ts", `a\nconst x = "${text}";`), text).toEqual([`src/sessions/service.ts:2 ${text}`]);
+      expect(codexScreenHits("src/runtimes/claude-code/screen.ts", `const x = "${text}";`), text).toEqual([`src/runtimes/claude-code/screen.ts:1 ${text}`]);
+      expect(codexScreenHits("src/sessions/service.ts", `// ${text}`), text).toEqual([]);
+      expect(codexScreenHits("src/runtimes/codex/screen.ts", `const x = "${text}";`), text).toEqual([]);
+    }
   });
 });
 

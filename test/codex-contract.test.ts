@@ -3,7 +3,9 @@ import { describe, expect, it, vi } from "vitest";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import type { ProbeRun } from "../src/runtimes/types.js";
-import { isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
+import { plainScreen } from "../src/sessions/screen-redact.js";
+import { APPROVE_COMMAND, BUSY, EMPTY, PLACEHOLDER, TRUST, TYPED } from "./fixtures/codex/screens-0.180.0.js";
+import { casesNamed, isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
 
 // The helper check's temp folder is the one each case watches: a worker's sandbox refuses /tmp.
 vi.mock("../src/runtimes/codex/temp-root.js", () => ({ get HELPER_TEMP_ROOT() { return tmpdir(); } }));
@@ -25,7 +27,7 @@ const codexCli =
 
 const MARKER = "codexgarbagemarker";
 
-/** `codex` runs no sessions, so its world has no hooks, screens or settings to read back. */
+/** `codex` runs no sessions, so its world has no hooks or settings to read back. */
 function world(): RuntimeWorld {
   const answer = (reply: string) => ({
     code: 0,
@@ -39,7 +41,16 @@ function world(): RuntimeWorld {
     id: "cx",
     promptOf: () => undefined,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },
-    screens: { typed: "", empty: "", menu: { screen: "", options: [] }, boxMenu: "", running: "", hidden: null, trust: null },
+    screens: {
+      typed: TYPED,
+      empty: EMPTY,
+      menu: { screen: plainScreen(APPROVE_COMMAND), options: [1, 2, 3] },
+      boxMenu: APPROVE_COMMAND,
+      running: BUSY,
+      hidden: { screen: EMPTY, text: PLACEHOLDER },
+      // Read as needs-trust; "trust prompt" is not run, since Klyro never answers it.
+      trust: { screen: TRUST, folder: "/workspace/project", home: "/home/owner" },
+    },
     answer,
     helperAnswer: (args, reply) => (args[0] === "sandbox" ? { code: 0, stdout: HELPER_ISOLATED, stderr: "" } : answer(reply)),
     probe: {
@@ -51,7 +62,12 @@ function world(): RuntimeWorld {
   };
 }
 
-runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...RUNTIME_CASES.filter((c) => c.name === "ask")]);
+runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask"])]);
+
+it("a list that names a case the contract does not have throws", () => {
+  expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);
+  expect(() => casesNamed(["screen", "a renamed case"])).toThrow("the list names 2 cases, but the contract has none called a renamed case");
+});
 
 describe("a runtime that declares helper-confinement", () => {
   isolateEach();

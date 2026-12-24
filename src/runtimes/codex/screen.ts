@@ -1,0 +1,201 @@
+/**
+ * Reading a Codex CLI session's screen: its input box, the menu at its bottom
+ * (an approval, a question, the usage banner or the folder-trust prompt), its
+ * busy row and its usage-limit text. Read from Codex's source at 0.180.0, not
+ * from a running Codex.
+ *
+ * It holds back when unsure: only a screen that proves the input box empty,
+ * by its placeholder drawn dim, reads as nothing typed. Every other screen
+ * reads as typed text, so Klyro types nothing into it.
+ */
+
+import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
+import type { ScreenReader, ScreenState } from "../types.js";
+
+/** What Codex shows, dim, in an input box that holds no text. */
+const PLACEHOLDER = "Ask Codex to do anything";
+/** What `typedText` returns for every box not proven empty: a fixed text, never the screen's own. */
+const UNREAD = "unread input";
+/** How many rows from the bottom are read. */
+const BOTTOM_ROWS = 25;
+
+/** The input box's or a sent message's mark, in the first column. `!` is shell mode, `»` the Ultra effort. */
+const MARK = /^[›»!](?: |$)/;
+/** A menu's option row: spaces, the `›` cursor on the selected one, a number, a dot and a space. */
+const OPTION = /^( *(› *)?)(\d{1,2})\. /;
+const CONFIRM_KEY = /\b(?:enter|a number)\b/i;
+const CONFIRM_WORD = /\b(?:confirm|select|continue|submit|choose)\b/i;
+const LEAVE_KEY = /\besc\b/i;
+const LEAVE_WORD = /\b(?:cancel|back|quit|dismiss)\b/i;
+/**
+ * The key line of the usage banner, the one menu shown above an input box: a
+ * row that starts with the first text, or holds the second anywhere, since a
+ * narrow terminal wraps it onto a row of its own.
+ */
+const BANNER_KEYS = /(?:^\s*press a number to choose)|(?:\btype to continue\b)/i;
+
+const TRUST_HEADING = "Folder access";
+const TRUST_OPTION = "Trust and continue";
+/** The first options of the folder-access screens: trust it, open it without trust, open a task that was trusted before. */
+const TRUST_OPTIONS = [TRUST_OPTION, "Open restricted", "Open existing task"];
+
+const PERMISSION_TITLE =
+  /Would you like to (?:run the following command\?|make the following edits\?|grant these permissions\?|send input to)|Do you want to approve network access to/;
+const USAGE_LIMIT = /you['\u2019]ve hit your usage limit|usage limit reached|out of credits|you hit your spend cap/i;
+/** The busy row's `(12s • esc to interrupt)`; its key can be remapped. */
+const BUSY = /\(\d[\dhms ]* • [^()•]+ to interrupt\)/;
+
+/** A row's text, and whether each of its characters is drawn dim. */
+interface Row {
+  readonly text: string;
+  readonly dim: readonly boolean[];
+}
+
+/** The screen's rows without escape sequences and without the blank ones at its bottom. */
+function styledRows(screen: string): Row[] {
+  const rows: { text: string; dim: boolean[] }[] = [];
+  let row = { text: "", dim: [] as boolean[] };
+  for (const { text, dim } of styledText(screen)) {
+    for (const [i, part] of text.split("\n").entries()) {
+      if (i > 0) {
+        rows.push(row);
+        row = { text: "", dim: [] };
+      }
+      row.text += part;
+      for (let k = 0; k < part.length; k++) row.dim.push(dim);
+    }
+  }
+  rows.push(row);
+  while (rows.length > 0 && rows.at(-1)?.text.trim() === "") rows.pop();
+  return rows.map(({ text, dim }) => ({ text: text.replace(/\r$/, ""), dim }));
+}
+
+/** A run of option rows and the indented rows that carry on a description. */
+interface OptionBlock {
+  readonly first: number;
+  last: number;
+  cursor: boolean;
+  readonly options: { readonly n: number; text: string }[];
+}
+
+function optionBlocks(rows: readonly string[]): OptionBlock[] {
+  const blocks: OptionBlock[] = [];
+  let block: OptionBlock | undefined;
+  let numberColumn = 0;
+  for (const [i, row] of rows.entries()) {
+    const match = OPTION.exec(row);
+    if (match !== null) {
+      if (block === undefined) blocks.push((block = { first: i, last: i, cursor: false, options: [] }));
+      numberColumn = (match[1] ?? "").length;
+      block.cursor ||= match[2] !== undefined;
+      block.options.push({ n: Number(match[3]), text: row.slice(match[0].length).trim() });
+      block.last = i;
+      continue;
+    }
+    const option = block?.options.at(-1);
+    // Deeper than the number: a key line right under the options is not.
+    if (block !== undefined && option !== undefined && row.search(/\S/) > numberColumn) {
+      option.text += ` ${row.trim()}`;
+      block.last = i;
+    } else block = undefined;
+  }
+  return blocks;
+}
+
+const isKeyLine = (row: string): boolean => (CONFIRM_KEY.test(row) && CONFIRM_WORD.test(row)) || (LEAVE_KEY.test(row) && LEAVE_WORD.test(row));
+
+interface Menu {
+  readonly kind: "trust" | "usage-banner" | "ordinary";
+  readonly options: readonly number[];
+}
+
+/**
+ * The menu at the bottom of the screen: the last option block that holds the
+ * cursor and has a key line below it. An input box or a sent message below it
+ * means the rows are text of the session, unless the usage banner's key line
+ * comes first.
+ */
+function menuIn(rows: readonly string[]): Menu | undefined {
+  for (const block of optionBlocks(rows).reverse()) {
+    if (!block.cursor) continue;
+    const below = rows.slice(block.last + 1).filter((row) => row.trim() !== "");
+    const coveredByMark = below.some((row) => MARK.test(row));
+    const banner = (coveredByMark ? below.slice(0, 1) : below).some((row) => BANNER_KEYS.test(row));
+    if (!banner && (coveredByMark || !below.some(isKeyLine))) continue;
+    // When unsure, call it the trust prompt: a session may answer an ordinary menu, but only the owner answers this one.
+    const trust =
+      rows.slice(0, block.first).some((row) => row.trim() === TRUST_HEADING) ||
+      block.options.some(({ text }) => TRUST_OPTIONS.some((option) => text.startsWith(option)));
+    return { kind: trust ? "trust" : banner ? "usage-banner" : "ordinary", options: block.options.map(({ n }) => n) };
+  }
+  return undefined;
+}
+
+/** Whether a mark's row is an input box that takes text and holds none: a mark that is not dim, then the placeholder, all of it dim. */
+function isEmptyBox({ text, dim }: Row): boolean {
+  if (!/^[›»] /.test(text) || dim[0] === true || text.slice(1).trim() !== PLACEHOLDER) return false;
+  const start = text.indexOf(PLACEHOLDER);
+  return dim.slice(start, start + PLACEHOLDER.length).every(Boolean);
+}
+
+/** One reading of a screen, which every function of the reader below works from. */
+interface Reading {
+  readonly rows: readonly Row[];
+  /** The index of the input box's row: the last one in the bottom rows with a mark, or -1. */
+  readonly boxAt: number;
+  readonly menu: Menu | undefined;
+  readonly state: ScreenState;
+  /** Whether the screen proves that the input box is empty. */
+  readonly empty: boolean;
+}
+
+function read(screen: string): Reading {
+  const rows = styledRows(screen);
+  const top = Math.max(0, rows.length - BOTTOM_ROWS);
+  const menu = menuIn(rows.slice(top).map((row) => row.text));
+  const lastMark = rows.findLastIndex((row) => MARK.test(row.text));
+  const boxAt = lastMark >= top ? lastMark : -1;
+  const box = rows[boxAt];
+  return {
+    rows,
+    boxAt,
+    menu,
+    state: menu === undefined ? "running" : menu.kind === "trust" ? "needs-trust" : "menu",
+    empty: menu === undefined && box !== undefined && isEmptyBox(box),
+  };
+}
+
+function peek(screen: string): string {
+  const { rows, boxAt, menu, empty } = read(screen);
+  const out = rows.map((row, i) => printable(i === boxAt && isEmptyBox(row) ? row.text.slice(0, 1) : row.text));
+  let verdict: string;
+  if (menu !== undefined) verdict = INPUT_BOX.menu;
+  else if (boxAt === -1) verdict = INPUT_BOX.notFound;
+  else verdict = empty ? INPUT_BOX.empty : INPUT_BOX.typed;
+  return [...out, verdict].join("\n");
+}
+
+/** Codex CLI's screen reader. */
+export const CODEX_SCREEN: ScreenReader = {
+  state: (screen) => read(screen).state,
+  // The usage banner's options spend the owner's money or write to their workspace's owner, so no session picks one.
+  menuOptions(screen) {
+    const { menu } = read(screen);
+    return menu?.kind === "ordinary" ? [...menu.options] : [];
+  },
+  typedText: (screen) => (read(screen).empty ? undefined : UNREAD),
+  boxShowsMenu: (screen) => read(screen).menu !== undefined,
+  peek,
+  permissionPrompt: (bottom) => PERMISSION_TITLE.test(plainScreen(bottom)),
+  usageLimit: (tail) => USAGE_LIMIT.test(plainScreen(tail)),
+  // Codex compacts by itself and never asks for it.
+  compactAsk: () => false,
+  statusLine: (line) => BUSY.test(plainScreen(line)),
+  trust: {
+    // Klyro's way of answering expects the cursor on the option that does not trust, and Codex starts on the one that does (klyro-sh/klyro#630).
+    read: () => [{ check: "d", text: "(d) Codex's folder-trust prompt is answered by hand" }],
+    option: TRUST_OPTION,
+    noOption: "Quit",
+    keys: { toTrust: "Down", confirm: "Enter" },
+  },
+};

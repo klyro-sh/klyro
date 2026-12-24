@@ -1,0 +1,348 @@
+import { mkdir } from "node:fs/promises";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { parseConfig } from "../src/config.js";
+import { DEFAULT_SCREEN_READER, resolveRuntime } from "../src/runtimes/index.js";
+import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
+import { CODEX_SCREEN as reader } from "../src/runtimes/codex/screen.js";
+import { recordActivity } from "../src/sessions/activity.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
+import { plainScreen, styledText } from "../src/sessions/screen-redact.js";
+import { SessionService, type TmuxHost } from "../src/sessions/service.js";
+import { EMPTY_SCREEN as CLAUDE_EMPTY } from "./fixtures/claude-code/screens-2.1.346.js";
+import * as codex from "./fixtures/codex/screens-0.180.0.js";
+import { FakeClock, tempDir } from "./helpers.js";
+
+const { bold, box, dim, EMPTY_BOX, PLACEHOLDER, rows, sent, withBox } = codex;
+const UNREAD = "unread input";
+
+/** Text of the session that looks like a menu's parts, each above an input box. */
+const LIST = ["• Do this:", "", "  1. first", "  2. second"];
+const SENT_LIST = [sent("1. do this")];
+const QUOTED_KEYS = ["• It says:", "", "  Press enter to confirm or esc to cancel"];
+const LOOK_ALIKES = withBox(EMPTY_BOX, ...LIST, "", ...SENT_LIST, "", ...QUOTED_KEYS);
+
+/** A sample plain and styled, as the two kinds of capture give it. */
+const both = (screen: string) => [plainScreen(screen), screen];
+
+describe("Codex's input box", () => {
+  it.each([
+    ["alone", codex.EMPTY],
+    ["below a finished answer", withBox(EMPTY_BOX, "• All done.")],
+    ["below a busy row", codex.BUSY],
+    ["with the Ultra effort's mark", withBox(box(dim(PLACEHOLDER), "»"), "• All done.")],
+    ["on a coloured background", withBox(`\x1b[1;48;2;41;41;41m›\x1b[0;48;2;41;41;41m \x1b[2m${PLACEHOLDER}\x1b[0m`)],
+  ])("is empty with the dim placeholder %s", (_name, screen) => {
+    expect(reader.typedText(screen)).toBeUndefined();
+    expect(reader.state(screen)).toBe("running");
+    expect(reader.boxShowsMenu(screen)).toBe(false);
+  });
+
+  it.each([
+    ["typed text", codex.TYPED],
+    ["the placeholder's words typed", withBox(box(PLACEHOLDER))],
+    ["the placeholder's words typed on a colour with a 2 in it", withBox(box(`\x1b[38;2;2;2;2m${PLACEHOLDER}\x1b[0m`))],
+    ["a placeholder with its first character not dim", withBox(box(`A${dim(PLACEHOLDER.slice(1))}`))],
+    ["a placeholder with its last character not dim", withBox(box(`${dim(PLACEHOLDER.slice(0, -1))}g`))],
+    ["text after the placeholder", withBox(box(`${dim(PLACEHOLDER)} now`))],
+    ["a second typed row under an empty first one", rows(box(""), "  second row", "", "  ? for shortcuts")],
+    ["shell mode", codex.SHELL],
+    ["an empty shell mode", withBox(box(dim(PLACEHOLDER), "!"))],
+    ["a dim mark", withBox(`${dim("›")} ${dim(PLACEHOLDER)}`)],
+    ["disabled input", codex.DISABLED],
+    ["another placeholder", withBox(box(dim("Ask a follow-up question")))],
+    ["a pasted-content element", codex.PASTED],
+    ["a / popup", codex.SLASH_POPUP],
+    ["an approval menu", codex.APPROVE_COMMAND],
+    ["the usage banner above an empty input box", codex.USAGE_BANNER],
+    ["typed text after the Ultra effort's mark", withBox(box("fix it", "»"))],
+    ["a sent message as the last mark", rows(EMPTY_BOX, "", sent("fix it"), "", "• On it.")],
+    ["a sent message with the placeholder's words", rows(sent(PLACEHOLDER), "", "• On it.")],
+    ["the empty box captured without styles", plainScreen(codex.EMPTY)],
+    ["an empty box above the last 25 rows", rows(EMPTY_BOX, ...Array.from({ length: 25 }, (_, i) => `  row ${i}`))],
+    ["an empty screen", ""],
+    ["Claude Code's empty box", CLAUDE_EMPTY],
+  ])("is not proven empty by %s, and the screen's text is not returned", (_name, screen) => {
+    expect(reader.typedText(screen)).toBe(UNREAD);
+  });
+});
+
+describe("Codex's menus", () => {
+  it.each([
+    ["a command", codex.APPROVE_COMMAND, [1, 2, 3]],
+    ["an edit", codex.APPROVE_EDIT, [1, 2, 3]],
+    ["permissions", codex.APPROVE_PERMISSIONS, [1, 2, 3, 4]],
+    ["network access", codex.APPROVE_NETWORK, [1, 2, 3, 4]],
+    ["input to a terminal", codex.APPROVE_INPUT, [1, 2]],
+  ])("reads the approval of %s, plain and styled", (_name, sample, options) => {
+    for (const screen of both(sample)) {
+      expect(reader.state(screen)).toBe("menu");
+      expect(reader.menuOptions(screen)).toEqual(options);
+      expect(reader.boxShowsMenu(screen)).toBe(true);
+      expect(reader.permissionPrompt(screen)).toBe(true);
+    }
+  });
+
+  it("keeps every option of a menu whose descriptions go on over a second row", () => {
+    for (const screen of both(codex.LONG_DESCRIPTIONS)) {
+      expect(reader.state(screen)).toBe("menu");
+      expect(reader.menuOptions(screen)).toEqual([1, 2, 3]);
+      expect(reader.permissionPrompt(screen)).toBe(false);
+    }
+  });
+
+  it("reads the approval form of an MCP tool, whose cursor is indented", () => {
+    for (const screen of both(codex.MCP_APPROVAL)) {
+      expect(reader.state(screen)).toBe("menu");
+      expect(reader.menuOptions(screen)).toEqual([1, 2, 3, 4]);
+    }
+  });
+
+  it("reads the usage banner above an empty input box as a menu without options", () => {
+    for (const screen of [...both(codex.USAGE_BANNER), ...both(codex.USAGE_BANNER_NARROW)]) {
+      expect(reader.state(screen)).toBe("menu");
+      expect(reader.menuOptions(screen)).toEqual([]);
+      expect(reader.boxShowsMenu(screen)).toBe(true);
+    }
+  });
+
+  it("gives no options for the usage banner without an input box in view", () => {
+    const screen = rows("› 1. View usage", "", "  Press a number to choose · esc to dismiss · type to continue");
+    expect(reader.state(screen)).toBe("menu");
+    expect(reader.menuOptions(screen)).toEqual([]);
+  });
+
+  it("takes key lines in any letter case, with only a confirm key or only a leave key, and none without a key", () => {
+    const menu = (keys: string) => rows("› 1. One", "  2. Two", "", keys);
+    for (const keys of ["  ENTER to Submit", "  Esc back", "  enter select", "  esc to dismiss"]) expect(reader.menuOptions(menu(keys)), keys).toEqual([1, 2]);
+    for (const keys of ["  center select", "  enter the room", "  escape back", "  select one"]) expect(reader.state(menu(keys)), keys).toBe("running");
+  });
+
+  it.each([
+    ["a numbered list in an answer", LIST],
+    ["a sent message that starts with a number", SENT_LIST],
+    ["an answer that quotes the key line", QUOTED_KEYS],
+    ["all three in that order", [...LIST, "", ...SENT_LIST, "", ...QUOTED_KEYS]],
+    ["an answer that imitates a whole menu", ["  › 1. Yes", "    2. No", "", "  Press enter to confirm or esc to cancel"]],
+  ])("does not take %s above an input box for a menu", (_name, above) => {
+    for (const screen of both(withBox(EMPTY_BOX, ...above))) {
+      expect(reader.state(screen)).toBe("running");
+      expect(reader.menuOptions(screen)).toEqual([]);
+      expect(reader.boxShowsMenu(screen)).toBe(false);
+    }
+  });
+
+  it("does not take a list without a cursor for a menu", () => {
+    expect(reader.state(rows("  1. One", "  2. Two", "", "  Press enter to confirm or esc to cancel"))).toBe("running");
+  });
+});
+
+describe("Codex's folder-trust prompt", () => {
+  it.each([
+    ["on a wide screen", codex.TRUST],
+    ["40 columns wide", codex.TRUST_NARROW],
+    ["with the heading out of view", codex.TRUST_NO_HEADING],
+    ["with its option wrapped", rows("› 1. Trust and", "     continue", "  2. Quit", "  enter continue · esc quit")],
+    ["to open a folder restricted", codex.OPEN_RESTRICTED],
+    ["to open an existing task", codex.OPEN_EXISTING],
+    ["known by its heading alone", rows("  Folder access", "  /workspace/project", "", "› 1. Something new", "  2. Quit", "", "  enter continue · esc quit")],
+  ])("is needs-trust %s, with no options", (_name, sample) => {
+    for (const screen of both(sample)) {
+      expect(reader.state(screen)).toBe("needs-trust");
+      expect(reader.menuOptions(screen)).toEqual([]);
+      expect(reader.typedText(screen)).toBe(UNREAD);
+    }
+  });
+
+  it("is not seen in an answer with the same words above an input box", () => {
+    const quoted = plainScreen(codex.TRUST).trimEnd().split("\n").map((row) => `  ${row}`);
+    for (const screen of both(withBox(EMPTY_BOX, ...quoted))) expect(reader.state(screen)).toBe("running");
+  });
+
+  it("always reads with a problem, so no key is pressed on it", () => {
+    for (const cursor of ["no", "trust"] as const) {
+      expect(reader.trust.read(codex.TRUST, "/workspace/project", "/home/owner", cursor)).toEqual([{ check: "d", text: "(d) Codex's folder-trust prompt is answered by hand" }]);
+    }
+  });
+});
+
+describe("Codex's other screen text", () => {
+  it("knows its usage limit, and not the warning before it", () => {
+    for (const text of ["■ You've hit your usage limit.", "■ You\u2019ve hit your usage limit.", "■ Usage limit reached. Try again later.", "■ Your workspace is out of credits.", "■ You hit your spend cap."]) {
+      expect(reader.usageLimit(text), text).toBe(true);
+    }
+    for (const text of ["Approaching rate limits", "All done."]) expect(reader.usageLimit(text), text).toBe(false);
+  });
+
+  it("knows its busy row, whatever the word, the key and the text after it", () => {
+    for (const row of [
+      "• Working (12s • esc to interrupt)",
+      "• Working (12s • esc to interrupt) · 1 background terminal running · /ps to view",
+      "Working (1m 02s • ctrl + c to interrupt)",
+      `${dim("•")} Analyzing ${dim("(1h 02m 03s • esc to interrupt)")}`,
+    ]) {
+      expect(reader.statusLine(row), row).toBe(true);
+    }
+    for (const row of ["PASS test/a.test.ts (12s)", "• Working (12s)", "press esc to interrupt"]) expect(reader.statusLine(row), row).toBe(false);
+  });
+
+  it("never asks for a compaction", () => {
+    expect(reader.compactAsk("context low, run /compact")).toBe(false);
+  });
+});
+
+describe("Codex's peek", () => {
+  const last = (screen: string) => reader.peek(screen).split("\n").at(-1);
+
+  it("leaves the placeholder out of an empty box and says nothing is typed", () => {
+    const out = reader.peek(withBox(EMPTY_BOX, "• All done."));
+    expect(out).not.toContain(PLACEHOLDER);
+    expect(out.split("\n").slice(0, 3)).toEqual(["• All done.", "", "›"]);
+    expect(out.endsWith("\nInput box: nothing typed.")).toBe(true);
+    expect(reader.peek(codex.USAGE_BANNER)).not.toContain(PLACEHOLDER);
+  });
+
+  it("says what else the box holds", () => {
+    expect(last(codex.TYPED)).toBe("Input box: text typed and not sent.");
+    expect(reader.peek(codex.TYPED)).toContain("› short");
+    for (const screen of [codex.APPROVE_COMMAND, codex.MCP_APPROVAL, codex.USAGE_BANNER, codex.TRUST]) expect(last(screen)).toBe("Input box: shows a menu, not typed text.");
+    for (const screen of ["All done.\n", ""]) expect(last(screen)).toBe("Input box: not found on this screen.");
+  });
+
+  it("ends with the same texts as Claude Code's reader", () => {
+    expect(last(codex.EMPTY)).toBe(CLAUDE_CODE_SCREEN.peek(CLAUDE_EMPTY).split("\n").at(-1));
+  });
+
+  it("lets no escape sequence or control byte through", () => {
+    const out = reader.peek(withBox(EMPTY_BOX, "\x1b]52;c;c2VjcmV0\x07a\x1b]8;;http://x\x1b\\link\x1b]8;;\x1b\\", "\x1b[2Jb\x9b2Jc\x07\x08", "unfinished \x1b]0;title", bold("d")));
+    expect(out).not.toMatch(/[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+    expect(out).not.toMatch(/c2VjcmV0|http|title/);
+    expect(out).toContain("alink");
+  });
+});
+
+it("reads a row of 100,000 characters in linear time", () => {
+  const long = ["(", "(1 ", "(1 • a", "(1 • a to interrupt", " ", "enter ", "a number ", "\u001b[2m", "\u001b]", "1. ", "› ", "you've hit your ", "Would you like to "].flatMap((part) => {
+    const row = part.repeat(Math.ceil(100_000 / part.length));
+    return [row, `› 1. ${row}\n${row}\n  enter select`];
+  });
+  for (const screen of long) {
+    const started = performance.now();
+    reader.typedText(screen);
+    reader.menuOptions(screen);
+    reader.peek(screen);
+    reader.permissionPrompt(screen);
+    reader.usageLimit(screen);
+    reader.statusLine(screen);
+    expect(performance.now() - started, JSON.stringify(screen.slice(0, 20))).toBeLessThan(1_000);
+  }
+});
+
+describe("styledText", () => {
+  it("gives each piece its dim flag and foreground palette index, across rows", () => {
+    const pieces = [...styledText("a\x1b[2;38;5;240mb\nc\x1b[22;31md\x1b[95me\x1b[38;2;2;2;2mf\x1b[38:5:7mg\x1b[48;5;2mh\x1b[39mi\x1b[0mj")];
+    expect(pieces).toEqual([
+      { text: "a", dim: false, foreground: undefined },
+      { text: "b\nc", dim: true, foreground: 240 },
+      { text: "d", dim: false, foreground: 1 },
+      { text: "e", dim: false, foreground: 13 },
+      { text: "f", dim: false, foreground: undefined },
+      { text: "g", dim: false, foreground: 7 },
+      { text: "h", dim: false, foreground: 7 },
+      { text: "i", dim: false, foreground: undefined },
+      { text: "j", dim: false, foreground: undefined },
+    ]);
+  });
+});
+
+describe("the codex runtime's reader", () => {
+  it("is Codex's own, and the default stays Claude Code's", () => {
+    const config = parseConfig({ runtimes: { cx: { kind: "codex" } } });
+    expect(resolveRuntime(config, "cx").screen).toBe(reader);
+    expect(DEFAULT_SCREEN_READER).toBe(CLAUDE_CODE_SCREEN);
+  });
+});
+
+describe("the session service with Codex's reader", () => {
+  const NAME = "klyro-worker-o-r-2-abcdef";
+
+  /** A service over one idle worker whose tmux shows `screen`; a capture without styles gets it plain. `keys` holds all that was typed or pressed. */
+  async function setup(screen: string) {
+    const stateDir = await tempDir();
+    const cwd = join(stateDir, "work");
+    await mkdir(cwd);
+    const clock = new FakeClock();
+    const startedAt = new Date(clock.now() - 60_000).toISOString();
+    const registry = new SessionRegistry(join(stateDir, "sessions.json"), { clock });
+    await registry.put({ name: NAME, role: "worker", ref: "o/r#2", cwd, startedAt });
+    const keys: string[] = [];
+    const press = async (_name: string, key: string) => void keys.push(key);
+    const tmux: TmuxHost = {
+      newSession: async () => {},
+      list: async () => [{ name: NAME, alive: true, createdAt: "" }],
+      send: press,
+      sendKey: press,
+      sendNamedKey: press,
+      capture: async (_name, _lines, options) => (options?.styles === true ? screen : plainScreen(screen)),
+      kill: async () => true,
+      attachCommand: () => [],
+    };
+    const svc = new SessionService({
+      tmux,
+      workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} },
+      registry,
+      config: parseConfig({}),
+      stateDir,
+      clock,
+      env: {},
+      home: stateDir,
+      screens: () => ({ reader, runtimeName: "Codex CLI" }),
+    });
+    return { svc, keys, cwd, startedAt, stateDir, clock };
+  }
+
+  /** The same with an activity record that says the session is idle. */
+  async function idle(screen: string) {
+    const made = await setup(screen);
+    await recordActivity(made.stateDir, NAME, { event: "stop" }, made.clock.now());
+    return made;
+  }
+
+  it("types /compact on an empty box", async () => {
+    const { svc, keys } = await idle(codex.EMPTY);
+    await svc.compact(NAME);
+    expect(keys).toEqual(["/compact"]);
+  });
+
+  it.each([
+    ["a menu", codex.APPROVE_COMMAND, /needs-attention/],
+    ["typed text", codex.TYPED, /text typed/],
+    ["a screen that cannot be read", "All done.\n", /text typed/],
+  ])("types nothing for compact on %s", async (_name, screen, error) => {
+    const { svc, keys } = await idle(screen);
+    await expect(svc.compact(NAME)).rejects.toThrow(error);
+    expect(keys).toEqual([]);
+  });
+
+  it("presses the digit of an ordinary menu, and nothing on look-alikes, the banner or the trust prompt", async () => {
+    const menu = await setup(codex.APPROVE_COMMAND);
+    await menu.svc.choose(NAME, 1);
+    expect(menu.keys).toEqual(["1"]);
+    for (const [screen, error] of [
+      [LOOK_ALIKES, /shows no menu/],
+      [codex.USAGE_BANNER, /shows no menu/],
+      [codex.TRUST, /only the owner answers that/],
+      [codex.TRUST_NO_HEADING, /only the owner answers that/],
+    ] as const) {
+      const { svc, keys } = await setup(screen);
+      await expect(svc.choose(NAME, 1)).rejects.toThrow(error);
+      expect(keys).toEqual([]);
+    }
+  });
+
+  it("presses no key for answerTrust", async () => {
+    const { svc, keys, cwd, startedAt } = await setup(codex.TRUST);
+    await expect(svc.answerTrust(NAME, { folder: cwd, role: "worker", startedAt })).rejects.toThrow(/Codex's folder-trust prompt is answered by hand/);
+    expect(keys).toEqual([]);
+  });
+});
