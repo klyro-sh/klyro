@@ -16,7 +16,8 @@
 .now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-top: var(--space-2); }
 .now-ticket-flags > .k-badge { margin-left: 0; }
 .now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
-.now-ticket-related, 
+.now-ticket-related { flex: 1 1 100%; }
+
 .now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
 .now-add-track-field { flex: 1 1 14rem; min-width: 0; }
 .now-add-track .command { min-width: 0; overflow-wrap: anywhere; }

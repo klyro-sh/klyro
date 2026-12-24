@@ -19,7 +19,7 @@ export function covers(view: DecisionViewJson, entry: NeedItem): boolean {
 export function itemsOf(entries: readonly NeedItem[], decisions: readonly DecisionViewJson[]): Item[] {
   return entries
     .filter((entry) => entry.kind !== "decision" && !decisions.some((view) => covers(view, entry)))
-    .map((entry, i) => ({ ...entry, id: entry.id ?? `item:${i}` }))
+    .map((entry) => ({ ...entry, id: entry.id ?? `item:${entry.kind}:${entry.text}` }))
     .sort((a, b) => byTime(a.since, b.since));
 }
 
