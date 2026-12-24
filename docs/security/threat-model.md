@@ -69,7 +69,8 @@ Defence: the server listens on the loopback only and answers only Host `localhos
 
 - **Accepted:** where the owner turned `identity.signIn` off, any local process that sends `X-Klyro: 1` is trusted as the owner for every unsigned call. Sign-in is on by default, also with no config file, and only the owner turns it off; `klyro doctor` warns while it is off ([`src/doctor.ts`](../../src/doctor.ts), `checkIdentity`).
 - **Accepted:** while remote access is on and the owner turned `identity.signIn` off, a local process can reach the Tailscale listener on loopback and forge the `X-Forwarded-For` and `Tailscale-User-Login` headers `tailscale serve` sets (`admit` in [`src/web/remote.ts`](../../src/web/remote.ts)). With sign-in on, the default, that listener needs a session token too, which no header gives. `klyro doctor` warns while it is off.
-- **Open:** on both pages, a stream or terminal already open stays open after sign-in is turned on, after sign-out and after its passkey is removed, until it closes or its listener stops, and records do not say which actor made a change. [klyro-sh/klyro#175](https://github.com/klyro-sh/klyro/issues/175) closes this.
+- **Accepted:** while sign-in is on, a stream or terminal ends with its session on both pages: at once after an action on the page, within 5 seconds when another process ended the session, and within 10 seconds of sign-in being turned on. Keys typed in that time still arrive ([SPEC.md "Identity"](../../SPEC.md#identity), [`src/web/open-sessions.ts`](../../src/web/open-sessions.ts)).
+- **Open:** records do not say which actor made a change. [klyro-sh/klyro#626](https://github.com/klyro-sh/klyro/issues/626) closes this.
 
 ### The remote portal over Tailscale
 
@@ -81,7 +82,8 @@ Defence: remote access is off by default. The Tailscale listener answers only re
 - **Accepted:** when the file system lets Klyro neither rewrite nor delete the devices' copy, sessions that read only it still count a removed device's rulings; the removal says so and names the file to delete. As before, a process that can write Klyro's state folder outside the sandbox can replace the copies.
 - **Accepted:** one signature from a phone can loosen a gate for every track without its own switch. With `gates.requireSignature` off, later "ask me first" answers and `POST /tickets/approve-merge` need no signature on those tracks, over Tailscale too ([SPEC.md "Gates"](../../SPEC.md#gates) names the answers that always need one); with `gates.autoMerge` on, green and approved PRs merge without asking. Removing the device's passkey does not set the gate back; the owner does. The change is in `settings.log` with `by: "remote"`, and each skipped gate is recorded.
 - **Accepted:** where the owner turned `identity.signIn` off, access rests on the Tailscale identity alone: a device with the owner's Tailscale login reads every view, and with `remote.full` on uses every unsigned action, without a passkey. With sign-in on, the default, the page shows its sign-in screen until a passkey signs in ([`web/src/views/SignIn.tsx`](../../web/src/views/SignIn.tsx)). `klyro doctor` warns while it is off, and says when the full portal is open to those devices.
-- **Open:** what is already open stays open, and records do not name the actor, as on the localhost page. [klyro-sh/klyro#175](https://github.com/klyro-sh/klyro/issues/175) closes this.
+- **Accepted:** revoking a device leaves its passkey registered, so a lost device can still sign what it is asked to until the owner removes the passkey, and the MCP clients it approved keep their access. The page says both before a revoke. What is open ends with its session, as on the localhost page.
+- **Open:** records do not name the actor, as on the localhost page. [klyro-sh/klyro#626](https://github.com/klyro-sh/klyro/issues/626) closes this.
 
 ### The MCP server (`klyro mcp` and `/mcp`)
 
