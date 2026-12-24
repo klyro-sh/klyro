@@ -9,15 +9,18 @@ import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
+import { IdentityStoreError } from "../identity/common.js";
+import type { OAuthClient } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
 import { isNotFound } from "../fsutil.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
+import { safeText } from "../text.js";
 import { RegistryError } from "../tracks/registry.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
-import type { RolesView, ShippedDetails } from "./shared.js";
+import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
@@ -70,7 +73,7 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, configChangeSigned, configStaysOnMac, type ConfigView, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
 import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
@@ -408,7 +411,7 @@ function localMode(deps: Handling): HandlerMode {
 }
 
 /** The admin actions a phone may sign: each only takes access away or stops something. */
-const PHONE_ACTIONS: ReadonlySet<string> = new Set(["remote-off", "remote-key-remove", "uninstall", "device-revoke", "sign-out-everywhere"]);
+const PHONE_ACTIONS: ReadonlySet<string> = new Set(["remote-off", "remote-key-remove", "uninstall", "device-revoke", "client-revoke", "sign-out-everywhere"]);
 
 /** Whether an action is made only on the localhost page once the Mac has a passkey, whatever signs it (SPEC "Remote signing"). */
 function staysOnMac(action: SignedAction): boolean {
@@ -760,6 +763,23 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
   if (field.readOnly !== undefined) throw new HttpError(400, `${key}: ${field.readOnly}`);
 }
 
+/** An approved client as the Access page shows it; none for one that waits. Field by field: the stored client holds hashes and a credential id. */
+function clientRow({ id, name, origin, redirectUris, approval, lastSeenAt }: OAuthClient): ClientRow[] {
+  if (approval === undefined) return [];
+  return [
+    {
+      id,
+      ...(name !== undefined ? { name: safeText(name) } : {}),
+      kind: clientKind({ redirectUris }),
+      page: new URL(origin).hostname === "localhost" ? "localhost" : "tailscale",
+      redirectUris: redirectUris.map(safeText),
+      scopes: approval.scopes,
+      approvedAt: approval.at,
+      ...(lastSeenAt !== undefined ? { lastSeenAt } : {}),
+    },
+  ];
+}
+
 /** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed. */
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
 
@@ -795,27 +815,56 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
     await signed(action, assertion, what);
   };
+  const log = deps.log ?? toStandardError;
+  // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
+  const clientRows = async (): Promise<ClientRow[] | undefined> => {
+    try {
+      return (await deps.identity.clients.list()).flatMap(clientRow);
+    } catch (error) {
+      log(`the OAuth clients could not be read, so the Access page does not list them: ${(error as Error).message}`);
+      return undefined;
+    }
+  };
+  const revokeClient = async (id: string): Promise<void> => {
+    // Only this text leaves the machine; the reason names a local path.
+    const unreadable = (error: unknown): HttpError => {
+      log(`the OAuth clients could not be read, so client ${id.slice(0, 8)} was not revoked: ${(error as Error).message}`);
+      return new HttpError(500, "the OAuth clients could not be read, so nothing was revoked; Klyro's log has the reason");
+    };
+    const { clients } = deps.identity;
+    const all = await clients.list().catch((error: unknown) => Promise.reject(unreadable(error)));
+    const approved = all.some((c) => c.id === id && c.approval !== undefined);
+    // It reads the file again under its lock: a client that went in between matches nothing.
+    const removed = !approved
+      ? undefined
+      : await clients.remove(id).catch((error: unknown) => Promise.reject(error instanceof IdentityStoreError ? unreadable(error) : error));
+    if (removed === undefined || "matches" in removed) throw new Refusal(`no approved client has the id ${id}; it may be revoked already`);
+  };
   const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
     const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
+    const clients = await clientRows();
     return {
       devices: rows.map(({ device, sessions, current }) => ({ id: device.id, kind: device.kind, label: device.label, enrolledAt: device.enrolledAt, lastSeenAt: device.lastSeenAt, sessions, current, ...algorithmKind(device.alg) })),
+      ...(clients !== undefined ? { clients } : {}),
     };
   };
   return {
     getDevices: async ({ req }) => devicesView(req),
-    // Both actions only take access away, so they are signed as removing a device's passkey is.
+    // Each action only takes access away, so they are signed as removing a device's passkey is.
     postDevices: async ({ req, body }) => {
       const { action, assertion } = body as z.infer<typeof devicesBody>;
       const what = deviceActionText(action);
       await signed({ kind: "admin", action }, assertion, what);
       try {
         if (action.id === "sign-out-everywhere") await deps.identity.endAllSessions();
+        else if (action.id === "client-revoke") await revokeClient(action.client);
         else if (!(await deps.identity.revokeDevice(action.device))) throw new Refusal(`no device has the id ${action.device}; it may be revoked already`);
       } finally {
         await deps.openSessions.look();
       }
       // It is done: a log that cannot be written must not read as a refusal.
-      await deps.settings.record(mode.by, `the Access page: ${what} (no CLI command)`).catch((error: unknown) => deps.log?.(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      const command = action.id === "client-revoke" ? "klyro identity clients revoke" : "no CLI command";
+      await deps.settings.record(mode.by, `the Access page: ${what} (${command})`).catch((error: unknown) => deps.log?.(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
       return devicesView(req);
     },
     getHealth: async ({ query }) => admin.health(query.get("refresh") === "1"),

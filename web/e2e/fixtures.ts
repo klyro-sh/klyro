@@ -979,11 +979,15 @@ const phoneImprove = {
   findings: improve.findings.map((f, i) => (i === 0 ? { ...f, related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }] } : f)),
 } satisfies ImproveView;
 
-/** The devices signed in to either page: one whose label is long, and this phone. */
+/** The devices signed in to either page: one whose label is long, and this phone. The approved clients: one whose name and address are long, and the app. */
 const phoneDevices = {
   devices: [
     { id: "d1", kind: "local-browser", label: LONG_TITLE, enrolledAt: EARLIER, lastSeenAt: EARLIER, sessions: 0, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
     { id: "d2", kind: "remote-browser", label: "Phone", enrolledAt: EARLIER, lastSeenAt: AT, sessions: 1, current: true, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
+  ],
+  clients: [
+    { id: "0b9f7c1e-1111-4222-8333-444455556666", name: LONG_TITLE, kind: "mcp", page: "localhost", redirectUris: [`https://client.example.com/${TOKEN}/callback`, "http://127.0.0.1:4567/callback"], scopes: ["read", "records"], approvedAt: EARLIER, lastSeenAt: AT },
+    { id: "1c8e6d2f-1111-4222-8333-444455556666", kind: "app", page: "tailscale", redirectUris: ["sh.klyro.app:/oauth/callback"], scopes: ["read"], approvedAt: EARLIER },
   ],
 } satisfies DevicesView;
 

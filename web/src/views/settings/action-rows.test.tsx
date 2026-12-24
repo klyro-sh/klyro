@@ -3,7 +3,7 @@
 // The upper part of Access: a row for each thing to do, with what the owner must see outside its More.
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeviceRow, IdentityView, RemoteView } from "../../../../src/web/shared-admin";
+import type { ClientRow, DeviceRow, IdentityView, RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { storeToken } from "../../session";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
@@ -368,6 +368,29 @@ describe("a press", () => {
       [remote ? "/api/sign/challenge" : "/api/admin/sign", { action: { kind: "admin", action } }],
       ["/api/admin/devices", { action, assertion: { id: "fake-assertion" } }],
     ]);
+  });
+
+  it.each([false, true])("on a client's Revoke names it, signs and posts its id, and a no sends nothing (over Tailscale: %s)", async (remote) => {
+    const editor = { id: "aaaaaaaa-1111-4222-8333-444455556666", name: "Editor", kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"], scopes: ["read"], approvedAt: since } as const satisfies ClientRow;
+    routes["GET /api/admin/devices"] = { devices: DEVICES, clients: [editor] };
+    routes["POST /api/admin/devices"] = { devices: DEVICES, clients: [] };
+    await open({ remote });
+    const own = row("Editor", part("Approved clients"));
+    expect(more(own)?.open).toBe(false);
+    expect(more(own)?.querySelector("summary")?.textContent).toBe("More about Editor");
+    expect(describedBy(within(own).getByRole("button", { name: "Revoke Editor" }))).toEqual([expect.stringMatching(/^The page on Klyro's Mac · read · approved .* · never seen$/)]);
+    await press("Revoke Editor");
+    await press("Cancel", screen.getByRole("dialog", { name: "Revoke Editor?" }));
+    expect(sent()).toEqual([]);
+    await press("Revoke Editor");
+    await press("Revoke", screen.getByRole("dialog"));
+    await flush();
+    const action = { id: "client-revoke", client: editor.id };
+    expect(sent()).toEqual([
+      [remote ? "/api/sign/challenge" : "/api/admin/sign", { action: { kind: "admin", action } }],
+      ["/api/admin/devices", { action, assertion: { id: "fake-assertion" } }],
+    ]);
+    expect(part("Approved clients").textContent).toContain("No client is approved.");
   });
 
   it("on Set up posts the typed port, which its command follows", async () => {

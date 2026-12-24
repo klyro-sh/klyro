@@ -2346,10 +2346,59 @@ describe("the signed-in devices over Tailscale", () => {
     expect(await r.logged()).toContainEqual({ by: "remote", command: `the Access page: revoking device ${other.id.slice(0, 8)} (no CLI command)` });
   });
 
+  it("lists the approved clients on a phone and revokes one of either page with the phone's own signature, never the Mac's", async () => {
+    const r = await appRig({ full: true });
+    const app = await r.granted();
+    await r.stored(`http://localhost:${r.local.port}`, ["http://127.0.0.1:4567/callback"], `http://localhost:${r.local.port}/mcp`);
+    const mac = await r.registerLocal();
+    const auth = r.bearer(r.session);
+    const list = await r.call(DEVICES, { headers: auth });
+    expect(list.status, list.body).toBe(200);
+    const clients = list.json().clients as Array<{ id: string; kind: string; page: string }>;
+    expect(clients.map((c) => [c.kind, c.page])).toEqual([["app", "tailscale"], ["mcp", "localhost"]]);
+    expect(clients[0]?.id).toBe(app.id);
+    expect((await r.read("/api/v1/now", app.access)).status).toBe(200);
+    await r.identity.clients.idle();
+
+    for (const [i, { id }] of clients.entries()) {
+      const action = { id: "client-revoke", client: id };
+      const issued = async () => (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "admin", action } }, headers: auth })).json();
+      const before = await readFile(r.file, "utf8");
+      for (const assertion of [undefined, mac.sign(await issued())]) {
+        expect((await r.call(DEVICES, { body: { action, ...(assertion !== undefined ? { assertion } : {}) }, headers: auth })).status).toBe(403);
+      }
+      expect(await readFile(r.file, "utf8")).toBe(before);
+      const done = await r.call(DEVICES, { body: { action, assertion: r.second.sign(await issued()) }, headers: auth });
+      expect(done.status, done.body).toBe(200);
+      expect(done.json().clients.map((c: { id: string }) => c.id)).toEqual(clients.slice(i + 1).map((c) => c.id));
+      expect((await r.logged()).at(-1)).toEqual({ by: "remote", command: `the Access page: revoking client ${id.slice(0, 8)} (klyro identity clients revoke)` });
+    }
+    expect((await r.read("/api/v1/now", app.access)).status).toBe(401);
+    expect((await r.refresh(app.id, app.refresh)).status).not.toBe(200);
+    expect((await r.call(DEVICES, { headers: auth })).json().devices).toHaveLength(list.json().devices.length);
+  });
+
+  it("tells a phone no path when the clients' file cannot be read", async () => {
+    const r = await appRig({ full: true });
+    const { id } = await r.granted();
+    await r.registerLocal();
+    const auth = r.bearer(r.session);
+    const action = { id: "client-revoke", client: id };
+    const issued = (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "admin", action } }, headers: auth })).json();
+    await writeFile(r.file, "{");
+    const list = await r.call(DEVICES, { headers: auth });
+    expect([list.status, Object.keys(list.json())]).toEqual([200, ["devices"]]);
+    const failed = await r.call(DEVICES, { body: { action, assertion: r.second.sign(issued) }, headers: auth });
+    expect([failed.status, failed.json()]).toEqual([500, { error: "the OAuth clients could not be read, so nothing was revoked; Klyro's log has the reason" }]);
+    expect(r.localLog.filter((l) => l.includes("the OAuth clients could not be read"))).toHaveLength(2);
+    expect(await readFile(r.file, "utf8")).toBe("{");
+    expect(await r.logged()).toEqual([]);
+  });
+
   it("refuses both routes with remote.full off", async () => {
     const r = await signInRig({ full: false });
     const auth = r.bearer(await r.tokenOf((await r.register()).key));
-    for (const init of [{}, { body: { action: { id: "sign-out-everywhere" } } }]) {
+    for (const init of [{}, { body: { action: { id: "sign-out-everywhere" } } }, { body: { action: { id: "client-revoke", client: "00000000-0000-4000-8000-000000000000" } } }]) {
       const refused = await r.call(DEVICES, { ...init, headers: auth });
       expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
     }
@@ -2472,6 +2521,20 @@ describe("the activity log", () => {
     const action = { id: "device-revoke", device: r.macDevice };
     expect((await r.phone("/admin/devices", { action, assertion: await r.phoneSigns({ kind: "admin", action }) })).status).toBe(200);
     expect(await r.lines()).toEqual([r.phoneLine("postDevices", `device-revoke ${r.macDevice}`, true)]);
+  });
+
+  it("names a revoked client by its id alone, unsigned with no passkey on the Mac, on both pages", async () => {
+    const r = await activityRig({ macPasskey: false });
+    for (const [post, line] of [[r.mac, r.macLine], [r.phone, r.phoneLine]] as const) {
+      const client = await r.identity.clients.register({ origin: ORIGIN, name: "MARKER", redirectUris: ["http://127.0.0.1:4567/callback"] });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      await r.identity.clients.confirm(client, { credentialId: r.phoneKey.id, registered: async () => true, scopes: ["read"] });
+      const done = await post("/admin/devices", { action: { id: "client-revoke", client: client.id } });
+      expect(done.status, done.body).toBe(200);
+      expect(done.json().clients).toEqual([]);
+      expect(await r.lines()).toEqual([line("postDevices", `client-revoke ${client.id}`, false)]);
+    }
+    expect(JSON.stringify(await r.logged())).not.toContain("MARKER");
   });
 
   it("names no device while sign-in is off, whatever token the request carries", async () => {

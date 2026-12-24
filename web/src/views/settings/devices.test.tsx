@@ -2,7 +2,7 @@
 // @vitest-environment-options {"url": "http://localhost:6767/settings?section=access"}
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DeviceRow, IdentityView, RemoteView } from "../../../../src/web/shared-admin";
+import type { ClientRow, DeviceRow, IdentityView, RemoteView } from "../../../../src/web/shared-admin";
 import { App } from "../../App";
 import { storedToken, storeToken } from "../../session";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
@@ -39,8 +39,8 @@ beforeEach(() => {
     "GET /api/admin/config": configView({}, true),
     "GET /api/events": () => new Promise(() => {}),
     "GET /api/away": { away: false, hours: null, timeZone: "UTC" },
-    [`GET ${DEVICES}`]: { devices: [MINE, PHONE] },
-    [`POST ${DEVICES}`]: () => (order.push("action"), { devices: [MINE] }),
+    [`GET ${DEVICES}`]: { devices: [MINE, PHONE], clients: [] },
+    [`POST ${DEVICES}`]: () => (order.push("action"), { devices: [MINE], clients: [] }),
     "POST /api/admin/sign": () => (order.push("challenge"), { challenge: "abc" }),
     "POST /api/sign/challenge": () => (order.push("challenge"), { challenge: "abc" }),
   };
@@ -70,7 +70,7 @@ const press = (name: string, within_: HTMLElement = document.body) => act(async 
 const question = () => screen.getByRole("dialog");
 const sent = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 const reads = () => calls.filter((c) => c.path === DEVICES && c.body === undefined).length;
-const KEEPS = ["Approved MCP clients keep their access", "klyro identity clients revoke <id>", "remove the passkey that approved them", "klyro identity reset"];
+const KEEPS = ["Approved clients keep their access", "revoke one under Approved clients on this page", "remove the passkey that approved them", "klyro identity reset"];
 
 describe("the signed-in devices", () => {
   it("lists each with its page, its times and its state in words, marks this one, and shows a label as text", async () => {
@@ -92,6 +92,7 @@ describe("the signed-in devices", () => {
         { ...MINE, id: "id-safe", label: "Laptop", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
         PHONE,
       ],
+      clients: [],
     };
     await open();
     const [classical, safe, unknown] = rows().map((r) => r.textContent);
@@ -106,10 +107,10 @@ describe("the signed-in devices", () => {
 
   it("shows the new key's kind once the Mac's passkey is replaced, without waiting for the next read", async () => {
     const mine = { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } };
-    routes[`GET ${DEVICES}`] = { devices: [mine] };
+    routes[`GET ${DEVICES}`] = { devices: [mine], clients: [] };
     routes["POST /api/admin/passkey/replace"] = { options: { challenge: "abc" } };
     routes["POST /api/passkey/register"] = () => {
-      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }] };
+      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }], clients: [] };
       return { registered: true };
     };
     vi.stubGlobal("confirm", () => true);
@@ -124,6 +125,7 @@ describe("the signed-in devices", () => {
     await open();
     await press(`Revoke ${MARKUP}`);
     for (const text of ["signed out at once", "one-time code", "can still sign answers", "remove its passkey under Remote access", ...KEEPS]) expect(question().textContent).toContain(text);
+    expect(question().textContent).not.toContain("clients revoke");
     expect(question().textContent).not.toContain("this page signs out");
     await press("Cancel", question());
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -132,6 +134,7 @@ describe("the signed-in devices", () => {
     await press("Cancel", question());
     await press("Sign out everywhere");
     for (const text of ["Every browser", "with its passkey, without a code", ...KEEPS]) expect(question().textContent).toContain(text);
+    expect(question().textContent).not.toContain("clients revoke");
     await press("Cancel", question());
     expect(sent()).toEqual([]);
     expect(passkey.get).not.toHaveBeenCalled();
@@ -160,7 +163,7 @@ describe("the signed-in devices", () => {
   ])("brings the sign-in screen after %s, with no view left", async (_what, button, yes, action) => {
     routes[`POST ${DEVICES}`] = () => {
       routes["GET /api/identity"] = OUT;
-      return { devices: [] };
+      return { devices: [], clients: [] };
     };
     await open();
     await press(button);
@@ -215,7 +218,7 @@ describe("the signed-in devices", () => {
     await press("Revoke", question());
     await flush();
     expect(rows()).toHaveLength(1);
-    answer({ devices: [MINE, PHONE] });
+    answer({ devices: [MINE, PHONE], clients: [] });
     await flush();
     expect(rows()).toHaveLength(1);
   });
@@ -243,5 +246,134 @@ describe("the signed-in devices", () => {
     await flush();
     expect(reads()).toBe(0);
     expect(screen.queryByText("Signed-in devices")).toBeNull();
+  });
+});
+
+describe("the approved clients", () => {
+  const client = (id: string, more: Partial<ClientRow> = {}): ClientRow => ({ id: `${id}-1111-4222-8333-444455556666`, kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"], scopes: ["read", "records"], approvedAt: at0, ...more });
+  const MCP = client("aaaaaaaa", { name: "Editor", lastSeenAt: at0 });
+  const APP = client("bbbbbbbb", { name: "Klyro", kind: "app", page: "tailscale", scopes: ["read"], redirectUris: ["sh.klyro.app:/oauth/callback"] });
+  const both = { devices: [MINE, PHONE], clients: [MCP, APP] };
+  const REVOKE = { id: "client-revoke", client: MCP.id };
+  const section = () => screen.getByRole("heading", { level: 2, name: "Approved clients" }).closest("section") as HTMLElement;
+  /** The rows only: a client's addresses are list items too. */
+  const clients = () => [...screen.getByRole("list", { name: "Approved clients" }).children] as HTMLElement[];
+  /** Opens the page with these clients; `undefined` is an answer without them. */
+  async function openWith(list: readonly ClientRow[] | undefined, remote = false) {
+    routes[`GET ${DEVICES}`] = { devices: [MINE, PHONE], ...(list !== undefined ? { clients: list } : {}) };
+    await open(remote);
+  }
+  const names = () => clients().map((c) => c.querySelector("bdi")?.textContent);
+
+  it("lists each with its name, kind, page, scopes and times, and its id and addresses in More", async () => {
+    await openWith(both.clients);
+    const [mcp, app] = clients().map((c) => c.textContent);
+    expect(mcp).toMatch(/^Editor MCP client.*The page on Klyro's Mac · read, records · approved .* ago · last seen .* ago/);
+    expect(app).toMatch(/^Klyro Mobile app.*The page over Tailscale · read · approved .* ago · never seen/);
+    const more = clients()[0]?.querySelector(".setting-about");
+    for (const text of [MCP.id, "http://127.0.0.1:4567/callback", "The client chose its name. Klyro did not check it."]) expect(more?.textContent).toContain(text);
+    expect(section().querySelector("a")).toBeNull();
+    expect(section().textContent).toContain("The programs you approved to use Klyro.");
+  });
+
+  it("shows a name as text, with what cannot be seen as its code point", async () => {
+    await openWith([
+      client("aaaaaaaa", { name: MARKUP }),
+      client("bbbbbbbb", { name: "a\u202Eb" }),
+      client("cccccccc", { name: "\u3164" }),
+      client("dddddddd", { name: "\\u200b" }),
+      client("eeeeeeee"),
+    ]);
+    expect(names()).toEqual([MARKUP, "a\\u202eb", "(no name)", "\\u200b", "(no name)"]);
+    expect(section().querySelector("b")).toBeNull();
+  });
+
+  it("names each Revoke button apart: with the id's start when there is no name or another client shows the same", async () => {
+    await openWith([client("aaaaaaaa", { name: "Editor" }), client("bbbbbbbb", { name: "Editor" }), client("cccccccc"), client("dddddddd", { name: "Other" })]);
+    expect(within(section()).getAllByRole("button").map((b) => b.getAttribute("aria-label"))).toEqual(["Revoke Editor (aaaaaaaa)", "Revoke Editor (bbbbbbbb)", "Revoke (no name) (cccccccc)", "Revoke Other"]);
+  });
+
+  it("asks before a revoke, and sends nothing on Cancel", async () => {
+    await openWith(both.clients);
+    await press("Revoke Editor");
+    expect(screen.getByRole("dialog", { name: "Revoke Editor?" })).toBeDefined();
+    for (const text of ["aaaaaaaa", "its tokens end at once", "register and be approved again", "signs no browser out"]) expect(question().textContent).toContain(text);
+    expect(question().textContent).not.toContain("keep their access");
+    await press("Cancel", question());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent()).toEqual([]);
+    expect(passkey.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["localhost", false, "/api/admin/sign"],
+    ["Tailscale", true, "/api/sign/challenge"],
+  ])("revokes on the %s page: the challenge, the prompt, then exactly the signed action", async (_page, remote, signs) => {
+    routes[`POST ${DEVICES}`] = () => (order.push("action"), { devices: [MINE, PHONE], clients: [APP] });
+    await openWith(both.clients, remote);
+    const asked = calls.filter((c) => c.path === "/api/identity").length;
+    await press("Revoke Editor");
+    await press("Revoke", question());
+    await flush();
+    expect(order).toEqual(["challenge", "prompt", "action"]);
+    expect(sent()).toEqual([
+      [signs, { action: { kind: "admin", action: REVOKE } }],
+      [DEVICES, { action: REVOKE, assertion: { id: "fake-assertion" } }],
+    ]);
+    expect(names()).toEqual(["Klyro"]);
+    expect(rows()).toHaveLength(2);
+    expect(screen.getByText("Revoked Editor.")).toBeDefined();
+    expect(calls.filter((c) => c.path === "/api/identity")).toHaveLength(asked);
+    expect(screen.queryByRole("heading", { name: "Sign in to Klyro" })).toBeNull();
+  });
+
+  it.each([
+    ["a cancelled prompt", () => void passkey.get.mockRejectedValueOnce(dismissed()), "Nothing changed"],
+    ["a 409", () => void (routes[`POST ${DEVICES}`] = fail(409, "no approved client has the id")), "Nothing changed"],
+    ["a 500", () => void (routes[`POST ${DEVICES}`] = fail(500, "the OAuth clients could not be read")), "This may not have been done"],
+  ])("keeps the list after %s, and says so as for a device", async (_what, arrange, title) => {
+    arrange();
+    await openWith(both.clients);
+    await press("Revoke Editor");
+    await press("Revoke", question());
+    await flush();
+    expect(screen.getByRole("alert").textContent).toContain(title);
+    expect(names()).toEqual(["Editor", "Klyro"]);
+    expect(screen.queryByText("Revoked Editor.")).toBeNull();
+  });
+
+  it("says that no client is approved, beside the devices", async () => {
+    await openWith([]);
+    expect(section().textContent).toContain("No client is approved.");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("says that the clients could not be read, and what says why, beside the devices", async () => {
+    await openWith(undefined);
+    const alert = within(section()).getByRole("alert");
+    expect(alert.textContent).toContain("The clients could not be read");
+    expect(alert.textContent).toContain("klyro identity clients in a terminal on Klyro's machine");
+    expect(section().textContent).not.toContain("No client is approved.");
+    expect(rows()).toHaveLength(2);
+  });
+
+  it("shows nothing of its own while the first read runs or after it failed", async () => {
+    let answer: (view: unknown) => void = () => {};
+    routes[`GET ${DEVICES}`] = () => new Promise((done) => (answer = done));
+    render(<App />);
+    const devices = (await screen.findByRole("heading", { name: "Signed-in devices" })).closest("section") as HTMLElement;
+    expect(within(devices).getAllByText("Loading…")).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Approved clients" })).toBeNull();
+    answer(both);
+    await flush();
+    expect(names()).toEqual(["Editor", "Klyro"]);
+    cleanup();
+
+    routes[`GET ${DEVICES}`] = fail(500, "a sign-in file does not parse");
+    render(<App />);
+    expect((await screen.findAllByRole("alert")).map((a) => a.textContent)).toEqual([expect.stringContaining("The devices could not be read")]);
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
+    expect(screen.queryByRole("heading", { name: "Approved clients" })).toBeNull();
   });
 });

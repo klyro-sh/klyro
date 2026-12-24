@@ -2730,7 +2730,7 @@
     "/admin/devices": {
       "get": {
         "operationId": "getDevices",
-        "summary": "The devices signed in to either page: when each was added and last seen, its live sessions, and which one asks",
+        "summary": "The devices signed in to either page: when each was added and last seen, its live sessions, and which one asks; and the approved OAuth clients, left out when they cannot be read",
         "description": "Refused over Tailscale unless `remote.full` is on.",
         "x-klyro-remote": "local-only",
         "responses": {
@@ -2758,7 +2758,7 @@
       },
       "post": {
         "operationId": "postDevices",
-        "summary": "Revoke one device, or sign out everywhere, and answer the new list; signed once a passkey is registered; 409 for a device that is not there",
+        "summary": "Revoke one device or one approved OAuth client, or sign out everywhere, and answer the new lists; signed once a passkey is registered; 409 for a device or a client that is not there",
         "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -3040,6 +3040,25 @@
             "required": [
               "id",
               "device"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "client-revoke"
+              },
+              "client": {
+                "type": "string",
+                "format": "uuid",
+                "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+              }
+            },
+            "required": [
+              "id",
+              "client"
             ],
             "additionalProperties": false
           },
@@ -4398,6 +4417,71 @@
               ],
               "additionalProperties": false
             }
+          },
+          "clients": {
+            "description": "The approved OAuth clients; left out when they could not be read",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "description": "As the client gave it, escaped; Klyro did not check it. Left out when it gave none",
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "app",
+                    "mcp"
+                  ],
+                  "description": "The mobile app, by its address, or an MCP client"
+                },
+                "page": {
+                  "type": "string",
+                  "enum": [
+                    "localhost",
+                    "tailscale"
+                  ],
+                  "description": "The page it was approved on"
+                },
+                "redirectUris": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "scopes": {
+                  "type": "array",
+                  "items": {
+                    "type": "string",
+                    "enum": [
+                      "read",
+                      "records"
+                    ]
+                  }
+                },
+                "approvedAt": {
+                  "type": "string",
+                  "description": "ISO 8601 time"
+                },
+                "lastSeenAt": {
+                  "description": "Left out when it was never seen",
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "kind",
+                "page",
+                "redirectUris",
+                "scopes",
+                "approvedAt"
+              ],
+              "additionalProperties": false
+            }
           }
         },
         "required": [
@@ -4426,6 +4510,25 @@
                 "required": [
                   "id",
                   "device"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
+                    "const": "client-revoke"
+                  },
+                  "client": {
+                    "type": "string",
+                    "format": "uuid",
+                    "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "client"
                 ],
                 "additionalProperties": false
               },
@@ -7728,6 +7831,25 @@
                         "required": [
                           "id",
                           "device"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "client-revoke"
+                          },
+                          "client": {
+                            "type": "string",
+                            "format": "uuid",
+                            "pattern": "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}|00000000-0000-0000-0000-000000000000|ffffffff-ffff-ffff-ffff-ffffffffffff)$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "client"
                         ],
                         "additionalProperties": false
                       },

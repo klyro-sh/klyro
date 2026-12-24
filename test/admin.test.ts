@@ -1257,12 +1257,15 @@ describe("remote access", () => {
     return { key, identity, origin, phone, tablet, page, localId: local.id, remove };
   }
 
-  it("signs a revoke and signing out everywhere, each for itself only", async () => {
+  it("signs a device's revoke, a client's and signing out everywhere, each for itself only", async () => {
     const s = await serve();
     const d = await signedInDevices(s);
     const key = d.key;
     const device = (await d.identity.devices())[0]?.id ?? "";
-    const actions = [{ id: "device-revoke", device }, { id: "sign-out-everywhere" }];
+    const client = await d.identity.clients.register({ origin: d.origin, redirectUris: ["http://127.0.0.1:4567/callback"] });
+    if ("retryAfter" in client) throw new Error("no place for a client");
+    await d.identity.clients.confirm(client, { credentialId: "tabletkey12345", registered: async () => true, scopes: ["read"] });
+    const actions = [{ id: "device-revoke", device }, { id: "client-revoke", client: client.id }, { id: "sign-out-everywhere" }];
     const others = [{ id: "remote-key-remove", key: device }, { id: "remote-key-remove", key: "phonekey123456" }];
     for (const action of actions) {
       for (const signed of [...others, ...actions.filter((a) => a !== action)]) {
@@ -1271,12 +1274,14 @@ describe("remote access", () => {
       }
     }
     expect(await d.identity.devices()).toHaveLength(3);
+    expect(await d.identity.clients.list()).toHaveLength(1);
     for (const action of actions) {
       const done = await s.api("/api/admin/devices", { action, assertion: await s.sign(key, { kind: "admin", action }) });
       expect(done.status, JSON.stringify(done.body)).toBe(200);
     }
     expect((await d.identity.devices()).map((x) => x.credentialId)).toEqual(["tabletkey12345", d.localId]);
     expect(await d.identity.check(d.tablet.token, d.origin)).toBeUndefined();
+    expect(await d.identity.clients.list()).toEqual([]);
   });
 
   it("removes a device key's sign-in with it, and leaves every other device's", async () => {

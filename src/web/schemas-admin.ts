@@ -2,7 +2,7 @@ import { z } from "zod";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
 import { approveMergeAction } from "./schemas-actions.js";
-import { deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
+import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
   type ActionResult,
   type ConfigView,
@@ -260,6 +260,7 @@ export const adminActionSchema = z
     z.strictObject({ id: z.literal("remote-enroll") }),
     uninstallAction,
     deviceRevokeAction,
+    clientRevokeAction,
     signOutEverywhereAction,
   ])
   .meta({ id: "AdminAction" });
@@ -281,7 +282,7 @@ export const adminActionBody = z
 export const adminResultSchema = z
   .strictObject({ command: z.string(), lines: z.array(z.string()), remote: remoteViewSchema })
   .meta({ id: "AdminResult" });
-/** The devices signed in to either page. No token, hash, credential id, public key or address is in it. */
+/** The devices signed in to either page, and the OAuth clients the owner approved. No token, hash, credential id, public key, network address or client's origin is in it. */
 export const devicesSchema = z
   .strictObject({
     devices: z.array(
@@ -296,11 +297,26 @@ export const devicesSchema = z
         keyKind,
       }),
     ),
+    clients: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          name: z.string().optional().describe("As the client gave it, escaped; Klyro did not check it. Left out when it gave none"),
+          kind: z.enum(["app", "mcp"]).describe("The mobile app, by its address, or an MCP client"),
+          page: z.enum(["localhost", "tailscale"]).describe("The page it was approved on"),
+          redirectUris: z.array(z.string()),
+          scopes: z.array(z.enum(["read", "records"])),
+          approvedAt: iso,
+          lastSeenAt: iso.optional().describe("Left out when it was never seen"),
+        }),
+      )
+      .optional()
+      .describe("The approved OAuth clients; left out when they could not be read"),
   })
   .meta({ id: "Devices" });
-/** Revoke one device or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
+/** Revoke one device or one approved client, or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
 export const devicesBody = z
-  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
+  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, clientRevokeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
   .meta({ id: "DevicesRequest" });
 export const enrollResultSchema = z
   .strictObject({ command: z.string(), code: z.string(), expires: iso, url: z.string(), remote: remoteViewSchema })
