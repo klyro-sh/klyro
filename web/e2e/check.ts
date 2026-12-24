@@ -213,13 +213,13 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
-  "/inbox-empty": "/inbox",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
   "/tailscale/session": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
+  "/inbox-empty": "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
 const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
@@ -873,6 +873,43 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
 }
 
 /**
+ * `inbox-empty`: /inbox with nothing waiting. At 360px the heading, the sentence and the link show, the picture has
+ * loaded and is 120px high, and the link and each row of "Moving without you" are THUMB high. Wider, the list has the
+ * whole width and the open item's column does not show. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      const problems = await readPage(browser, "/inbox-empty", theme, width, async (page) => {
+        const found: Problem[] = [];
+        if (width > 720) {
+          if (await page.locator(".inbox .k-list-detail-item").isVisible()) found.push({ selector: ".k-list-detail-item", detail: "the open item's column shows" });
+          const [list, room] = await Promise.all([".inbox .k-list-detail-list", ".inbox .k-list-detail"].map((selector) => page.locator(selector).boundingBox({ timeout: STEP_MS })));
+          const [own, whole] = [list?.width ?? 0, room?.width ?? 0];
+          if (whole === 0 || own < whole - 1) found.push({ selector: ".k-list-detail-list", detail: `width: ${own}px, under its container's ${whole}px` });
+          return found;
+        }
+        for (const selector of [".inbox-moving .k-link-row", ".inbox-shipped"]) found.push(...(await lowControls(page, selector)));
+        if (!(await page.getByRole("heading", { level: 1, name: "Nothing needs you" }).isVisible())) found.push({ selector: ".inbox h1", detail: "Nothing needs you does not show" });
+        if (!(await page.getByText("Klyro asks here when it needs you.", { exact: true }).isVisible())) found.push({ selector: ".inbox-nothing > p", detail: "the sentence does not show" });
+        if (!(await page.getByRole("link", { name: "See what shipped" }).isVisible())) found.push({ selector: ".inbox-shipped", detail: "the link does not show" });
+        const picture = await page.evaluate(() => {
+          const image = document.querySelector<HTMLImageElement>(".inbox-nothing > img");
+          return image === null ? undefined : { loaded: image.complete && image.naturalWidth > 0, height: image.getBoundingClientRect().height };
+        });
+        if (picture?.loaded !== true) found.push({ selector: ".inbox-nothing > img", detail: "the picture has not loaded" });
+        else if (Math.abs(picture.height - 120) > 0.5) found.push({ selector: ".inbox-nothing > img", detail: `height: ${picture.height}px, not 120px` });
+        return found;
+      });
+      for (const p of problems) lines.push(`/inbox-empty ${theme} ${width} inbox-empty ${p.selector} ${p.detail}`);
+      console.log(`inbox-empty /inbox-empty ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/**
  * `inbox-item`: the same for /inbox with the item that asks for a merge approval open: its main button shows and is as
  * wide as its container, the heading and Past answers do not show, and everything to tap is THUMB high.
  */
@@ -911,43 +948,6 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
     });
     for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-item ${p.selector} ${p.detail}`);
     console.log(`inbox-item /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
-  }
-  return lines;
-}
-
-/**
- * `inbox-empty`: /inbox with nothing waiting. At 360px the heading, the sentence and the link show, the picture has
- * loaded and is 120px high, and the link and each row of "Moving without you" are THUMB high. Wider, the list has the
- * whole width and the open item's column does not show. Not in CHECKS, so known-issues.json cannot allowlist it.
- */
-async function inboxEmptyProblems(browser: Browser): Promise<string[]> {
-  const lines: string[] = [];
-  for (const theme of THEMES) {
-    for (const width of WIDTHS) {
-      const problems = await readPage(browser, "/inbox-empty", theme, width, async (page) => {
-        const found: Problem[] = [];
-        if (width > 720) {
-          if (await page.locator(".inbox .k-list-detail-item").isVisible()) found.push({ selector: ".k-list-detail-item", detail: "the open item's column shows" });
-          const [list, room] = await Promise.all([".inbox .k-list-detail-list", ".inbox .k-list-detail"].map((selector) => page.locator(selector).boundingBox({ timeout: STEP_MS })));
-          const [own, whole] = [list?.width ?? 0, room?.width ?? 0];
-          if (whole === 0 || own < whole - 1) found.push({ selector: ".k-list-detail-list", detail: `width: ${own}px, under its container's ${whole}px` });
-          return found;
-        }
-        for (const selector of [".inbox-moving .k-link-row", ".inbox-shipped"]) found.push(...(await lowControls(page, selector)));
-        if (!(await page.getByRole("heading", { level: 1, name: "Nothing needs you" }).isVisible())) found.push({ selector: ".inbox h1", detail: "Nothing needs you does not show" });
-        if (!(await page.getByText("Klyro asks here when it needs you.", { exact: true }).isVisible())) found.push({ selector: ".inbox-nothing > p", detail: "the sentence does not show" });
-        if (!(await page.getByRole("link", { name: "See what shipped" }).isVisible())) found.push({ selector: ".inbox-shipped", detail: "the link does not show" });
-        const picture = await page.evaluate(() => {
-          const image = document.querySelector<HTMLImageElement>(".inbox-nothing > img");
-          return image === null ? undefined : { loaded: image.complete && image.naturalWidth > 0, height: image.getBoundingClientRect().height };
-        });
-        if (picture?.loaded !== true) found.push({ selector: ".inbox-nothing > img", detail: "the picture has not loaded" });
-        else if (Math.abs(picture.height - 120) > 0.5) found.push({ selector: ".inbox-nothing > img", detail: `height: ${picture.height}px, not 120px` });
-        return found;
-      });
-      for (const p of problems) lines.push(`/inbox-empty ${theme} ${width} inbox-empty ${p.selector} ${p.detail}`);
-      console.log(`inbox-empty /inbox-empty ${theme} ${width}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
-    }
   }
   return lines;
 }
