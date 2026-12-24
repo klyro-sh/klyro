@@ -986,6 +986,10 @@ describe("guardBash", () => {
     ["cat ~/.local/state/klyro/passkey.json", "worker"],
     ["cat ~/.local/state/klyro/remote-keys.json", "manager"],
     ["cat ~/.local/state/klyro/remote-enroll.json", "manager"],
+    ["cat ~/.local/state/klyro/codex-home/auth.json", "worker"],
+    ["echo x > ~/.local/state/klyro/codex-home/auth.json", "manager"],
+    ['cat "$HOME/.local/state/klyro/codex-home/auth.json"', "manager"],
+    ["cat '/Users/me/.local/state/klyro/codex-home/auth.json'", "triage"],
     ["klyro remote enroll", "manager"],
     ["klyro remote keys remove abc123", "manager"],
     ["klyro remote setup --https-port 9443", "manager"],
@@ -1539,6 +1543,12 @@ describe("guardBash", () => {
     const state = { ...context, stateDir: "/data/klyro-state" };
     expect(guardBash("cat /data/klyro-state/decisions/d-1.json", "worker", state)).toMatch(/credentials/);
     expect(guardBash("cat /data/klyro-state/events/o__r__1.jsonl", "worker", state)).toBeUndefined();
+    for (const command of ["cat /data/klyro-state/codex-home/auth.json", "echo x >/data/klyro-state/codex-home/auth.json", 'cp "/data/klyro-state/codex-home/auth.json" x']) {
+      expect(guardBash(command, "manager", state), command).toMatch(/credentials/);
+    }
+    for (const command of ["ls /data/klyro-state/codex-home", "ls ~/.local/state/klyro/codex-home/", "cat /data/klyro-state/codex-home/config.toml"]) {
+      expect(guardBash(command, "manager", state), command).toBeUndefined();
+    }
     expect(guardBash("cat ~/.npmrc", "worker", context)).toMatch(/credentials/);
     expect(guardBash("cat ~/.yarnrc.yml", "worker", context)).toMatch(/credentials/);
   });

@@ -1218,6 +1218,7 @@ describe("klyro check report", () => {
         join(stateDir, "decisions", "d-1.json"),
         join(stateDir, "remote-keys.json"),
         join(stateDir, "clerk.json"),
+        join(stateDir, "codex-home", "auth.json"),
         join(configDir, "config.json"),
         join(w.home, ".ssh", "id_x"),
       ];

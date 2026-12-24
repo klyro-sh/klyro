@@ -89,6 +89,18 @@ describe("buildSessionSettings", () => {
     }
   });
 
+  it("keeps every role's file tools from the Codex sign-in and from changing the Codex home folder, by both names, and leaves the rest readable", () => {
+    const state = base.stateDir.slice(1);
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const worker = role === "worker";
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: worker, failIfUnavailable: worker, realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      expect(deny.filter((rule) => rule.includes("/codex-home"))).toEqual([
+        ...["Read", "Edit"].flatMap((tool) => [state, "private/state"].map((dir) => `${tool}(//${dir}/codex-home/auth.json)`)),
+        ...[state, "private/state"].map((dir) => `Edit(//${dir}/codex-home/**)`),
+      ]);
+    }
+  });
+
   it("keeps every role's file tools from editing the repo memory, by both names, and leaves it readable", () => {
     const state = base.stateDir.slice(1);
     for (const role of ["manager", "worker", "triage"] as const) {

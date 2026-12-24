@@ -3,7 +3,7 @@ import { dirname, join } from "node:path";
 import { expect, it, vi } from "vitest";
 import type { Runner } from "../src/exec.js";
 import { resolvePaths } from "../src/paths.js";
-import { askProfile, codexHomeProblem, probeSandbox } from "../src/runtimes/codex/sandbox.js";
+import { askProfile, codexHomeProblem, helperProfile, probeSandbox } from "../src/runtimes/codex/sandbox.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
 import { tempDir, tempPaths } from "./helpers.js";
 
@@ -85,11 +85,19 @@ it("denies the ask the sign-in file its own CODEX_HOME names, and each one recor
   const env = { HOME: join(base, "home"), KLYRO_STATE_DIR: stateDir };
   for (const folder of [undefined, ""]) {
     expect(codexHomeProblem({ CODEX_HOME: folder })).toBeUndefined();
-    expect(Object.keys(askProfile({ ...env, CODEX_HOME: folder })).filter((path) => path.endsWith("auth.json") && !path.includes("/home/"))).toEqual(["/klyro-test/before/auth.json"]);
+    expect(Object.keys(askProfile({ ...env, CODEX_HOME: folder })).filter((path) => path.endsWith("auth.json") && !/\/(?:codex-)?home\//.test(path))).toEqual(["/klyro-test/before/auth.json"]);
   }
   expect(askProfile({ ...env, CODEX_HOME: join(base, "link") })).toMatchObject({
     [join(base, "link", "auth.json")]: "deny",
     [join(await realpath(real), "auth.json")]: "deny",
     "/klyro-test/before/auth.json": "deny",
   });
+});
+
+it("denies the sign-in of Klyro's own Codex sessions to an ask and to a helper, and nothing else in their folder", async () => {
+  const base = await realpath(await tempDir());
+  const env = { HOME: join(base, "home"), KLYRO_STATE_DIR: join(base, "state") };
+  for (const profile of [askProfile(env), helperProfile(env).filesystem]) {
+    expect(Object.entries(profile).filter(([path]) => path.includes("codex-home"))).toEqual([[join(base, "state", "codex-home", "auth.json"), "deny"]]);
+  }
 });

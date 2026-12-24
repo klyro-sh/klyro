@@ -76,6 +76,14 @@ export function remoteOwnerKeysFile(stateDir: string): string {
   return join(stateDir, REMOTE_OWNER_KEYS_NAME);
 }
 
+/**
+ * The home folder of Klyro's own Codex sessions, `<state>/codex-home`, with
+ * their sign-in (src/runtimes/codex/home.ts): the one place its path is spelt.
+ */
+export function codexHomeDir(stateDir: string): string {
+  return join(stateDir, "codex-home");
+}
+
 /** The config file in a config folder; the guard hook, which gets only the folder, finds it the same way. */
 export function configFileIn(configDir: string): string {
   return join(configDir, "config.json");

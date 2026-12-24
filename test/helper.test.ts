@@ -900,6 +900,10 @@ describe("klyro helper refuses, with nothing started", () => {
     const { cwd } = records.s1;
     await symlink(settingsFile(stateDir, "w1"), join(cwd, "settings.md"));
     await refused([HELPER, "--file", "settings.md"], /settings\.md is a protected Klyro or credential path; klyro helper reads only/);
+    const signIn = join(stateDir, "codex-home", "auth.json");
+    await mkdir(dirname(signIn), { recursive: true });
+    await writeFile(signIn, "DUMMY");
+    await refused([HELPER, "--file", signIn], /auth\.json is a protected Klyro or credential path/);
     expect((await runProcess("mkfifo", [join(cwd, "fifo")])).code).toBe(0);
     await refused([HELPER, "--file", "fifo"], /fifo is not a regular file/);
     await refused([HELPER, "--file", "none.md"], /none\.md does not exist/);
