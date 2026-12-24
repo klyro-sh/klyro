@@ -10,4 +10,5 @@
 @media (max-width: 720px) {
   /* Two classes, since styles.css loads later and .head-tools would win. */
   .head-tools.updates-tools { flex-direction: column; align-items: stretch; width: 100%; }
+  .updates-entry > .small > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
 }

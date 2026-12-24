@@ -30,4 +30,5 @@
   .health-row > .k-button { max-width: 100%; }
   .health-group > summary { grid-template-columns: auto minmax(0, 1fr) auto; }
   .health-group-labels { grid-column: 2 / -1; grid-row: 2; }
+  .health-list .pending > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
 }

@@ -17,7 +17,8 @@
  * page fails a check above, and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
- * when one scrolls sideways.
+ * when one scrolls sideways, and goes through the whole portal by touch as the
+ * owner does on a phone (`phoneProblems`, phone.ts).
  *
  * No port is bound: every http://localhost request is answered in-process
  * through `context.route` (the Tailscale pages at an https origin of their own), with dist/ui's files under the server's own
@@ -47,6 +48,7 @@ import {
   INBOX_FIXTURES,
   LONG_REPO,
   OPEN_SESSION,
+  PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
   sessionScreen,
   TAILSCALE_FIXTURES,
@@ -66,12 +68,15 @@ import {
   textLinkUnderline,
   type ListDetailState,
   listDetailState,
+  lowTargets,
   navigationProblems,
   overlap,
   pageScroll,
   type Problem,
+  smallFieldText,
   stuckSideways,
 } from "./page-checks.ts";
+import { BROKEN_PLACES, BROKEN_STEPS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
   appendSummary,
   baselineError,
@@ -223,6 +228,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
   "/tailscale/access": "/settings?section=access",
   "/inbox-empty": "/inbox",
+  [PHONE_VIEW]: "/inbox",
 };
 /** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
 const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
@@ -239,7 +245,7 @@ export function viewAddress(view: string): string {
 
 /** The origin `view` opens on: the Tailscale page's own, or the localhost page's. */
 export function viewOrigin(view: string): string {
-  return view === "/signin-tailscale" || (TAILSCALE_VIEWS as readonly string[]).includes(view) ? TAILSCALE_ORIGIN : ORIGIN;
+  return view === "/signin-tailscale" || view === PHONE_VIEW || (TAILSCALE_VIEWS as readonly string[]).includes(view) ? TAILSCALE_ORIGIN : ORIGIN;
 }
 
 /** What a view must show before it is checked and shot: its buttons are off for a moment after they appear. */
@@ -255,6 +261,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
+  [PHONE_VIEW]: PHONE_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -324,9 +331,9 @@ async function launch(): Promise<Browser> {
   }
 }
 
-async function open(browser: Browser, theme: Theme, width: number): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
+async function open(browser: Browser, theme: Theme, width: number, { height = HEIGHT, touch = false }: { height?: number; touch?: boolean } = {}): Promise<{ context: BrowserContext; page: Page; errors: string[] }> {
   // A fixed locale and time zone, so dates the views format, and selectors that quote them, match on any machine.
-  const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height: HEIGHT }, locale: "en-US", timezoneId: "UTC" });
+  const context = await browser.newContext({ colorScheme: theme, reducedMotion: "reduce", viewport: { width, height }, hasTouch: touch, locale: "en-US", timezoneId: "UTC" });
   // A fixed clock, so relative times such as "5 min ago" read the same on every run.
   await context.clock.setFixedTime(CLOCK);
   const page = await context.newPage();
@@ -731,9 +738,6 @@ async function memoryOpenProblems(browser: Browser): Promise<string[]> {
   }
   return lines;
 }
-
-/** The least height of a control a thumb must hit, in px. */
-const THUMB = 44;
 
 /** One problem per element of `selector` under THUMB high, and one when the page shows none. */
 async function lowControls(page: Page, selector: string): Promise<Problem[]> {
@@ -1227,6 +1231,64 @@ async function healthLinkProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** What phone.ts needs of this file. */
+function phoneTools(browser: Browser): PhoneTools {
+  return {
+    origin: viewOrigin(PHONE_VIEW),
+    // No isMobile: with it Chrome zooms out a page that is too wide, and page-scroll could miss it.
+    open: (theme) => open(browser, theme, PHONE_WIDTH, { height: PHONE_HEIGHT, touch: true }),
+    answer: (route, label) => answer(route, PHONE_VIEW, label),
+    settle,
+    toEnd: (page) => toEnd(page, PHONE_WIDTH),
+  };
+}
+
+/**
+ * `phone-run`: the portal gone through by touch on a phone, in both themes: each place of PHONE_PLACES from the bar or
+ * More, with its items, tabs and details open. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function phoneProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const { path, problems } of await phoneRun(phoneTools(browser), theme, PHONE_PLACES)) {
+      for (const p of problems) lines.push(`${path} ${theme} ${PHONE_WIDTH} phone-run ${p.selector} ${p.check}: ${p.detail}`);
+      console.log(`phone-run ${path} ${theme} ${PHONE_WIDTH}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+    }
+  }
+  return lines;
+}
+
+/** What the self-test page must have `thumb` and `field-text` report, by id, and nothing else whose id starts with `fine-`. */
+const LOW_TARGETS = ["#low-button", "#low-list-link", "#low-dated-link", "#low-checkbox"] as const;
+const SMALL_FIELDS = ["#small-field"] as const;
+/** Where the self-test sends a page of the run: an address nobody can have. */
+const STRAY_URL = "https://example.invalid/";
+
+/** What `phone-run` and its two checks fail to report on the self-test page, on a wrong table, and for a request that leaves the origin. */
+async function phoneSelfTest(browser: Browser): Promise<string[]> {
+  const missed: string[] = [];
+  const found = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
+    thumb: { problems: await page.evaluate(lowTargets, THUMB), wanted: LOW_TARGETS },
+    "field-text": { problems: await page.evaluate(smallFieldText, 16), wanted: SMALL_FIELDS },
+  }));
+  for (const [name, { problems, wanted }] of Object.entries(found)) {
+    const named = problems.map((p) => p.selector);
+    for (const id of wanted) if (!named.includes(id)) missed.push(`webcheck self-test: ${name} did not report ${id}`);
+    for (const id of named) if (id.startsWith("#fine-")) missed.push(`webcheck self-test: ${name} reported ${id}, which is right`);
+  }
+
+  const tools = phoneTools(browser);
+  const reports = await phoneRun(tools, "light", BROKEN_PLACES);
+  BROKEN_STEPS.forEach((wanted, i) => {
+    const report = reports[i];
+    const steps = report?.problems.filter((p) => p.check === "step").map((p) => p.detail) ?? [];
+    if (steps.join("; ") !== (wanted ?? "")) missed.push(`webcheck self-test: phone-run said "${steps.join("; ")}" of ${BROKEN_PLACES[i]?.path}, not "${wanted ?? ""}"`);
+    if (wanted === undefined && (report?.measured ?? 0) === 0) missed.push(`webcheck self-test: phone-run did not check ${BROKEN_PLACES[i]?.path} after the places that failed`);
+  });
+  if (!(await strayProblems(tools, STRAY_URL)).some((p) => p.check === "origin" && p.detail === `asked for ${STRAY_URL}`)) missed.push(`webcheck self-test: origin did not report ${STRAY_URL}`);
+  return missed;
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -1277,6 +1339,7 @@ async function selfTest(browser: Browser): Promise<string[]> {
   }
   for (const wanted of LIST_DETAIL_EXPECTS) if (!lists.includes(wanted)) missed.push(`webcheck self-test: list-detail did not report: ${wanted}`);
   for (const l of lists) if (l.endsWith("the demo is missing")) missed.push(`webcheck self-test: list-detail found no demo: ${l}`);
+  missed.push(...(await phoneSelfTest(browser)));
   return missed;
 }
 
@@ -1487,6 +1550,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await tailscaleProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await phoneProblems(browser)) {
       problems.push(l);
       console.error(l);
     }
