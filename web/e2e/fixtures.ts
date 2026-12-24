@@ -214,6 +214,51 @@ export const now = {
   ],
 } satisfies NowView;
 
+/** A track of the Board's own fixtures that could not be read, with no earlier copy. */
+const UNREAD_TRACK = "klyro-sh/klyro#148";
+const short = (n: number, title: string, extra: Partial<TicketCard> = {}): TicketCard => ({ ...card(`klyro-sh/klyro#${n}`, title, `https://github.com/klyro-sh/klyro/issues/${n}`), ...extra });
+const noColumns = { new: [], ready: [], working: [], review: [], held: [], done: [] };
+
+/** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back and one that could not be read. */
+const boardNow = {
+  ...now,
+  tracks: [
+    {
+      ref: TRACK,
+      title: LONG_TITLE,
+      url: "https://github.com/klyro-sh/klyro/issues/147",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: {
+        new: [short(201, "Write down what the scorecard counts"), short(211, "Wait for the settings page", { blockers: { open: [LONG_REF], unread: 0 } })],
+        ready: [card(LONG_REF, LONG_TITLE, LONG_URL), short(202, "Name every job on the Health page"), short(212, "Start after the release", { blocked: true, blockers: { open: [REF], unread: 0 } }), prioritized],
+        working: [
+          ...column(203),
+          short(213, "Keep the terminal at 80 columns", { activity: { state: "stalled", since: EARLIER } }),
+          ...[214, 215, 216, 217, 218].map((n) => short(n, `Move part ${n - 213} of the settings`)),
+        ],
+        // board-open opens the held one: an entry asks for its merge, and it has no pull request.
+        review: [short(204, "Check a merge twice")],
+        held: [short(205, "Add a short ticket"), short(219, "Wait for the owner's machine")],
+        done: Array.from({ length: 41 }, (_, i) => short(100 + i, `Shipped ticket ${i + 1}`)),
+      },
+    },
+    { ref: UNREAD_TRACK, title: "A track that cannot be read", url: "https://github.com/klyro-sh/klyro/issues/148", paused: false, requireSignature: false, fresh: false, error: `GitHub answered 502 for ${TOKEN}`, columns: noColumns },
+    {
+      ref: LONG_REF,
+      title: "A short track",
+      url: LONG_URL,
+      paused: true,
+      requireSignature: false,
+      fresh: false,
+      fetchedAt: EARLIER,
+      columns: { ...noColumns, ready: [short(302, "Read the limit from the answer")], review: [short(304, "Say when a copy is old")], done: [short(306, "Keep the last good copy")] },
+    },
+  ],
+} satisfies NowView;
+
 /** The number beside Inbox on every page but the Inbox, which counts its own. */
 const waiting = { at: AT, waiting: 1 } satisfies WaitingView;
 
@@ -803,6 +848,15 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
 
 /** The shared answers with the Inbox's own decisions. */
 export const INBOX_FIXTURES: Readonly<Record<string, unknown>> = { ...FIXTURES, "/api/decisions": inboxDecisions };
+
+/** The shared answers with the Board's own tracks, their names and what they merged. */
+export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/now": boardNow,
+  "/api/tracks/names": { names: [...trackNames.names, { ref: UNREAD_TRACK, name: "Provider errors", set: true }] } satisfies TrackNamesView,
+  // Every track's events were read, so each says when it last merged.
+  "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
+};
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
 const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;

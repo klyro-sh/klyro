@@ -1,40 +1,24 @@
-import { useState } from "react";
-import { actionCommand } from "../../../../src/web/shared-actions";
 import { useActions } from "../../action-dialog";
-import { Button, TextField } from "../../components";
+import { Button } from "../../components";
 
 /** Runs a parent issue as a track, as `klyro track add` does. */
 export function AddTrack() {
-  const { ask } = useActions();
-  const [issue, setIssue] = useState("");
-  const trimmed = issue.trim();
+  const { ask, canAct } = useActions();
+  if (!canAct) return null;
   return (
-    <form
-      className="now-add-track"
-      onSubmit={(e) => {
-        e.preventDefault();
-        if (trimmed === "") return;
+    <Button
+      variant="secondary"
+      onClick={() =>
         ask({
-          title: `Add ${trimmed} as a track`,
+          title: "Add a track",
           text: "Labels the issue klyro:track and runs its sub-issues as tickets here.",
-          build: () => ({ kind: "track-add", issue: trimmed }),
+          fields: [{ name: "issue", label: "Issue", type: "text", placeholder: "owner/repo#123 or the issue's URL" }],
+          build: ({ issue }) => (typeof issue === "string" && issue.trim() !== "" ? { kind: "track-add", issue: issue.trim() } : undefined),
           runLabel: "Add track",
-        });
-        setIssue("");
-      }}
+        })
+      }
     >
-      <TextField
-        label="Add a track"
-        className="now-add-track-field"
-        type="text"
-        value={issue}
-        placeholder="owner/repo#123 or the issue's URL"
-        onChange={(e) => setIssue(e.target.value)}
-      />
-      <Button type="submit" disabled={trimmed === ""}>
-        Add track
-      </Button>
-      {trimmed !== "" && <code className="command">{actionCommand({ kind: "track-add", issue: trimmed })}</code>}
-    </form>
+      Add a track
+    </Button>
   );
 }

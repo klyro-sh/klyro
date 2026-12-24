@@ -154,7 +154,7 @@ describe("signing in with the passkey", () => {
     type(` ${CODE} `);
     await press(await signInButton());
     expect(sent("/api/signin")[0]?.body).toEqual({ assertion: { id: "fake-assertion" }, code: CODE });
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
   });
 
   it("opens the page when sign-in was turned off meanwhile", async () => {
@@ -163,7 +163,7 @@ describe("signing in with the passkey", () => {
     routes["POST /api/signin/options"] = fail(409, "sign-in is off (`identity.signIn`)");
     server.signIn = false;
     await press(button);
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
     expect(screen.queryByRole("heading", HEADING)).toBeNull();
   });
 
@@ -205,7 +205,7 @@ describe("registering a passkey with a code", () => {
       { path: "/api/passkey/register", body: { response: { id: "fake-registration" } } },
     ]);
     expect(storedToken()).toBe(TOKEN);
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
   });
 
   it("keeps the code after a 403 from the options", async () => {
@@ -306,7 +306,7 @@ describe("after the token is stored", () => {
     await press(screen.getByRole("button", { name: "Try again" }));
     expect(calls[again]?.path).toBe("/api/identity");
     expect(attempts()).toHaveLength(2);
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
   });
 
   it("says to try again when the server does not know the session", async () => {
@@ -318,7 +318,7 @@ describe("after the token is stored", () => {
     expect((await signInButton()).disabled).toBe(false);
     server.live = true;
     await press(await signInButton());
-    expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "Board" })).toBeTruthy();
   });
 });
 
