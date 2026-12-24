@@ -7,7 +7,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { realProveQueue } from "../quality/prove-queue.js";
@@ -144,12 +144,16 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (kind === "scenario") return reportScenario(text, options.file, ticket, dir);
       if (kind === "proof") return reportProof(text, options.file, ticket, dir);
       const parsed = parseFindings(text);
-      if (parsed.file === undefined) {
+      const invalid = (problems: readonly string[]) => {
         print(`${options.file} is not a valid findings file; nothing was reported:`);
-        for (const problem of parsed.problems) print(safeText(problem));
-        return io.fail();
-      }
-      await reportFindings(kind, parsed.file, ticket(), dir);
+        for (const problem of problems) print(safeText(problem));
+        io.fail();
+      };
+      if (parsed.file === undefined) return invalid(parsed.problems);
+      const ref = ticket();
+      const problems = followUpProblems(parsed.file, ref);
+      if (problems.length > 0) return invalid(problems);
+      await reportFindings(kind, parsed.file, ref, dir);
     });
 
   /** The ticket's open PR by the owner, read fresh from GitHub, whose head this worktree must be at. */
