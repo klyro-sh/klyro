@@ -955,7 +955,7 @@ describe("the clerk and held findings", () => {
       return { w, after };
     };
 
-    it("does not count as waiting while the owner has a question on its head, and starts the wait over once it is answered fix", async () => {
+    it("does not count as waiting while the owner has a question on its head, and starts the wait over once the owner answers 'fix'", async () => {
       const { w, after } = await waits();
       await after(0);
       expect((await w.questions()).map((d) => d.status)).toEqual(["open"]);
