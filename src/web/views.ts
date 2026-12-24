@@ -282,6 +282,8 @@ export class WebViews {
     }
     for (const s of sessions.rows) {
       if (s.state === "needs-trust") {
+        // The owner answered about this very run of the session; the clerk has yet to act on it. Once it has, a session still at its prompt has its item again.
+        if (decisions.some((d) => answered.has(d.posted.id) && d.posted.trust?.session === s.name && d.posted.trust.startedAt === s.startedAt)) continue;
         // Also the terminal's way in, should the page's terminal not be at hand.
         // Only when the clerk's question for this session waits in Decisions.
         const asked = decisions.some((d) => d.status === "open" && d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";

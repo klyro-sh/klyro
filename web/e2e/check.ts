@@ -10,7 +10,7 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), the Inbox with a decision open on one (`inboxOpenProblems`), a session opened over Tailscale
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`), a session opened over Tailscale
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
@@ -773,7 +773,7 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
       const found = [...(await lowControls(page, ".inbox .k-row")), ...(await lowControls(page, ".inbox button"))];
       const item = page.locator(".inbox-decision");
       try {
-        await page.locator(".inbox .k-row", { hasText: "Trust the folder" }).click({ timeout: STEP_MS });
+        await page.locator(".inbox .k-row", { hasText: "Trust the folder of the worker on the release check?" }).click({ timeout: STEP_MS });
         await item.waitFor({ timeout: STEP_MS });
       } catch {
         found.push({ selector: ".inbox-decision", detail: "the trust decision does not open" });
@@ -803,6 +803,49 @@ async function inboxOpenProblems(browser: Browser): Promise<string[]> {
     });
     for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-open ${p.selector} ${p.detail}`);
     console.log(`inbox-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
+/**
+ * `inbox-item`: the same for /inbox with the item that asks for a merge approval open: its main button shows and is as
+ * wide as its container, the heading and Past answers do not show, and everything to tap is THUMB high.
+ */
+async function inboxItemProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/inbox", theme, 360, async (page) => {
+      const found: Problem[] = [];
+      const item = page.locator(".inbox-need");
+      try {
+        await page.locator(".inbox .k-row", { hasText: "Merge Add a short ticket?" }).click({ timeout: STEP_MS });
+        await item.waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".inbox-need", detail: "the item does not open" });
+      }
+      await settle(page);
+      if (!(await item.getByRole("button", { name: "Approve merge", exact: true }).isVisible())) found.push({ selector: ".inbox-need", detail: "the button Approve merge does not show" });
+      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open item" });
+      for (const selector of [".k-list-detail-back", ".inbox-need button", ".inbox-need a"]) found.push(...(await lowControls(page, selector)));
+      const main = ".inbox-actions > .k-button-primary";
+      const narrow = await page.evaluate((selector) => {
+        const button = document.querySelector<HTMLElement>(selector);
+        if (button === null) return ["width: none shows"];
+        const [own, room] = [button.getBoundingClientRect().width, button.parentElement?.getBoundingClientRect().width ?? 0];
+        return own < room - 1 ? [`width: ${own}px, under its container's ${room}px`] : [];
+      }, main);
+      found.push(...narrow.map((detail) => ({ selector: main, detail })));
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-item ${p.selector} ${p.detail}`);
+    console.log(`inbox-item /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
   }
   return lines;
 }
@@ -1146,6 +1189,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await inboxOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxItemProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

@@ -2349,7 +2349,7 @@ describe("Needs you: what each item is called", () => {
   describe("a session at its folder-trust prompt", () => {
     const TRUST = { id: "trust:klyro-worker-o-r-7", label: "Folder trust", title: "Trust the folder of the worker on o/r#7?", ticket: "o/r#7" };
 
-    it("names its trust question while that waits, and not after", async () => {
+    it("names its trust question while that waits, is none while a signed answer waits for the clerk, and is back after", async () => {
       const w = await world();
       const item = async () => find(w, TRUST.id);
       expect(await item()).toEqual([TRUST]);
@@ -2358,13 +2358,44 @@ describe("Needs you: what each item is called", () => {
       await w.store.answer("trust-w-1", { chosen: "trust", ...signed });
       expect(await item()).toEqual([{ ...TRUST, decision: "trust-w-1" }]);
       w.setSettled(true);
-      expect(await item()).toEqual([TRUST]);
+      expect(await item()).toEqual([]);
       w.setSettled(false);
       await w.store.acted("trust-w-1", "trust");
       expect(await item()).toEqual([TRUST]);
       await w.store.post(trustQuestion({ id: "trust-w-2" }));
       await w.store.withdraw("trust-w-2", "restarted");
       expect(await item()).toEqual([TRUST]);
+    });
+
+    it.each(["trust", "dont-trust"])("leaves the view and the count while the signed answer %s about this run waits for the clerk, and only then", async (chosen) => {
+      const w = await world();
+      const seen = async () => {
+        const { needsYou } = await w.views.now();
+        expect((await w.views.waiting()).waiting).toBe(needsYou.filter((n) => n.decision === undefined).length);
+        return needsYou.filter((n) => n.id === TRUST.id).length;
+      };
+      const options = ["trust", "dont-trust"].map((id) => ({ id, label: id, effect: "e", example: "x" }));
+      await w.store.post(trustQuestion({ options }));
+      expect(await seen()).toBe(1);
+      await w.store.answer("trust-w-1", { chosen, ...signed });
+      expect(await seen()).toBe(1);
+      w.setSettled(true);
+      expect(await seen()).toBe(0);
+      // The clerk marks the decision before it presses, and the press can fail.
+      await w.store.acted("trust-w-1", chosen);
+      expect(await seen()).toBe(1);
+    });
+
+    it("stays beside a signed answer about an earlier run, and after its question was withdrawn", async () => {
+      const w = await world();
+      w.setSettled(true);
+      await w.store.post(trustQuestion({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: iso(1000) } }));
+      await w.store.answer("trust-w-1", { chosen: "trust", ...signed });
+      expect(await find(w, TRUST.id)).toEqual([TRUST]);
+      await w.store.post(trustQuestion({ id: "trust-w-2" }));
+      await w.store.withdraw("trust-w-2", "restarted");
+      expect(await find(w, TRUST.id)).toEqual([TRUST]);
+      expect((await w.views.waiting()).waiting).toBe((await w.views.now()).needsYou.filter((n) => n.decision === undefined).length);
     });
 
     it("does not name a question about an earlier run of the session, or about another session", async () => {

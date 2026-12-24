@@ -264,7 +264,7 @@ function Page({ remote }: { remote: boolean }) {
       <AwayProvider>
         <CountsProvider known={known} health={all}>
           <TrackNamesProvider>
-            <ViewTitle path={path} written={known && path === "/board"} />
+            <ViewTitle path={path} />
             <ToastHost>
               <div className="app">
                 <Navigation brand={brand} place={placeOf(path)} all={all} go={go} />
@@ -294,11 +294,11 @@ function Logo() {
   return <img src={theme === "dark" ? logoDark : logo} alt="Klyro" width={94} height={30} />;
 }
 
-/** The tab's title: the count of what waits in the Inbox, then the view. `written` is for the Board, which writes its own count. */
-function ViewTitle({ path, written }: { path: ViewPath; written: boolean }) {
+/** The tab's title: the count of what needs the owner, then the view. */
+function ViewTitle({ path }: { path: ViewPath }) {
   const { inbox } = useCounts();
   useEffect(() => {
-    if (!written) document.title = tabTitle(path, inbox);
-  }, [path, written, inbox]);
+    document.title = tabTitle(path, inbox);
+  }, [path, inbox]);
   return null;
 }

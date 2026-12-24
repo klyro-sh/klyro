@@ -23,6 +23,7 @@ import type {
   TicketCard,
   TrackNamesView,
   UpdatesView,
+  WaitingView,
 } from "../../src/web/shared.ts";
 import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
@@ -133,9 +134,15 @@ const STUCK_PARTS = {
 export const now = {
   at: AT,
   needsYou: [
-    { kind: "decision", text: LONG_TITLE, link: "/inbox" },
+    { id: "track-147-pin-age", kind: "decision", label: "Decision", title: LONG_TITLE, text: `Decision: ${LONG_TITLE}`, link: "/inbox", track: TRACK, ticket: LONG_REF, since: EARLIER, related: [] },
     {
+      id: `trust:klyro-worker-${TOKEN}`,
       kind: "session",
+      label: "Folder trust",
+      title: `Trust the folder of the worker on ${LONG_TITLE}?`,
+      track: TRACK,
+      ticket: LONG_REF,
+      since: EARLIER,
       text: `${LONG_REF} waits for you to trust its folder`,
       command: `tmux -L klyro attach -t klyro-worker-${TOKEN}`,
       actions: [{ id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` }],
@@ -148,13 +155,35 @@ export const now = {
       ],
     },
     {
+      id: `review:${LONG_REPO}#4243`,
       kind: "ticket",
+      label: "Stuck review",
+      title: `Get the review of ${LONG_TITLE} going again?`,
+      track: TRACK,
+      ticket: LONG_REF,
+      since: AT,
       text: [STUCK_PARTS.before + STUCK_PARTS.ref + STUCK_PARTS.after, ...STUCK_PARTS.reason].join(" "),
       link: `https://github.com/${LONG_REPO}/pull/4243`,
       parts: STUCK_PARTS,
       actions: [
         { id: "open-terminal", label: "Open terminal", session: `klyro-worker-${TOKEN}` },
         { id: "peek", label: "Peek", session: `klyro-worker-${TOKEN}` },
+      ],
+      related: [{ kind: "ticket", label: LONG_REF, href: LONG_URL }],
+    },
+    {
+      id: "held:klyro-sh/klyro#205",
+      kind: "held",
+      label: "Merge",
+      title: "Merge Add a short ticket?",
+      track: TRACK,
+      ticket: "klyro-sh/klyro#205",
+      text: "klyro-sh/klyro#205 waits for your merge approval: Add a short ticket",
+      link: "https://github.com/klyro-sh/klyro/issues/205",
+      actions: [{ id: "approve-merge", label: "Approve merge", issue: "klyro-sh/klyro#205" }],
+      related: [
+        { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" },
+        { kind: "ticket", label: "klyro-sh/klyro#205", href: "https://github.com/klyro-sh/klyro/issues/205" },
       ],
     },
   ],
@@ -187,6 +216,9 @@ export const now = {
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
 } satisfies NowView;
+
+/** The number beside Inbox on every page but the Inbox, which counts its own. */
+const waiting = { at: AT, waiting: 1 } satisfies WaitingView;
 
 const decision = (id: string, question: string, status: "open" | "answered") =>
   ({
@@ -264,7 +296,7 @@ const trustOpen = {
   },
 } as const;
 
-/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. The shared list's count shows beside Inbox on every page. */
+/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. */
 const inboxDecisions = {
   decisions: [longOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
   passkey: true,
@@ -737,6 +769,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/identity": identity,
   "/api/away": away,
   "/api/now": now,
+  "/api/now/waiting": waiting,
   "/api/tracks/names": trackNames,
   "/api/decisions": decisions,
   "/api/shipped": shipped,

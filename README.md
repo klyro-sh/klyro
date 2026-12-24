@@ -229,7 +229,7 @@ The wizard can do the first three steps for you; these are the same steps by han
    klyro runner
    ```
 
-Then watch the Now page. Questions wait under Decisions, and each change merges once the clerk finds it green, approved and settled.
+Then watch the Now page. What needs you waits in the Inbox, and each change merges once the clerk finds it green, approved and settled.
 
 ## The web app
 
@@ -237,8 +237,8 @@ Then watch the Now page. Questions wait under Decisions, and each change merges 
 
 | View | What it shows |
 | --- | --- |
-| **Now** | What needs you, each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
-| **Inbox** | The questions that wait for you, beside the open one. Answer, and sign with your passkey when the decision needs it. |
+| **Now** | Each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
+| **Inbox** | Everything that needs you, beside the open one: questions, merges to approve, stuck sessions, sign-ins and failed setup checks. Answer or act there, and sign with your passkey when a decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
 | **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |

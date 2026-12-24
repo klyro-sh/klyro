@@ -4,8 +4,8 @@ import { specs } from "./action-specs";
 import { Button } from "./components";
 import "./views/sessions.css";
 
-/** One button the server offered; open-terminal is a link to the Sessions page's terminal. */
-export function ActionButton({ action }: { action: OwnerAction }) {
+/** One button the server offered; open-terminal is a link to the Sessions page's terminal. `primary` makes it the main button of what it stands in. */
+export function ActionButton({ action, primary = false }: { action: OwnerAction; primary?: boolean }) {
   const { ask, canAct } = useActions();
   const session = action.session ?? "";
   const issue = action.issue ?? "";
@@ -40,7 +40,7 @@ export function ActionButton({ action }: { action: OwnerAction }) {
     }
   };
   return (
-    <Button variant="secondary" size="sm" onClick={() => ask(spec())}>
+    <Button variant={primary ? "primary" : "secondary"} size={primary ? "md" : "sm"} onClick={() => ask(spec())}>
       {action.label}
     </Button>
   );

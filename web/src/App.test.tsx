@@ -7,7 +7,7 @@ import type { ConfigView, HealthView, RemoteView } from "../../src/web/shared-ad
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { ActionHost } from "./action-dialog";
 import { App, isRemote, viewFor } from "./App";
-import { Now, needHref } from "./views/Now";
+import { Now } from "./views/Now";
 import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 
@@ -25,7 +25,7 @@ let routes: Record<string, unknown> = {};
 
 beforeEach(() => {
   calls = [];
-  routes = {};
+  routes = { "GET /api/now": { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView };
   stubFetch(
     () => routes,
     () => calls,
@@ -93,7 +93,7 @@ describe("app", () => {
     routes["GET /api/decisions"] = { decisions: [], passkey: true };
     routes["GET /api/shipped"] = { days: [], timeZone: "UTC", total: 0 };
     render(<App />);
-    expect(await screen.findByText("No decision waits for you")).toBeTruthy();
+    expect(await screen.findByText("Nothing needs you")).toBeTruthy();
     expect(screen.getByRole("link", { name: "Inbox" }).getAttribute("aria-current")).toBe("page");
 
     fireEvent.click(screen.getByRole("link", { name: "Shipped" }));
@@ -240,7 +240,7 @@ describe("over Tailscale with remote.full", () => {
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
       at: new Date().toISOString(),
-      needsYou: [{ kind: "session", text: "klyro-worker-o-r-7 waits", actions: [{ id: "peek", label: "Peek", session: "klyro-worker-o-r-7" }] }],
+      needsYou: [],
       tracks: [
         {
           ref: "o/r#1",
@@ -269,24 +269,23 @@ describe("over Tailscale with remote.full", () => {
           </ActionHost>,
         );
       }
-      expect(await screen.findByText("klyro-worker-o-r-7 waits")).toBeTruthy();
-      fireEvent.click(screen.getByRole("button", { name: "Actions for o/r#2" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Actions for o/r#2" }));
       const menu = within(screen.getByRole("menu", { name: "Actions for o/r#2" }));
       return {
-        buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track", "Peek"].map((name) => screen.queryByRole("button", { name }) !== null),
+        buttons: ["Run runner", "Run clerk", "Start manager", "Pause", "Remove track"].map((name) => screen.queryByRole("button", { name }) !== null),
         menu: ["Set status", "Start worker"].map((name) => menu.queryByRole("menuitem", { name }) !== null),
       };
     };
-    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true, true], menu: [true, true] });
+    expect(await show(true)).toEqual({ buttons: [true, true, true, true, true], menu: [true, true] });
     cleanup();
-    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false, false], menu: [false, false] });
+    expect(await show(false)).toEqual({ buttons: [false, false, false, false, false], menu: [false, false] });
   });
 
   it("keeps the Inbox and Sessions when the server sends no full, or the read fails", async () => {
     at("/settings");
     routes["GET /api/decisions"] = { decisions: [], passkey: false, remote: true };
     render(<App remote />);
-    expect(await screen.findByText("No decision waits for you")).toBeTruthy();
+    expect(await screen.findByText("Nothing needs you")).toBeTruthy();
     expect(navLinks()).toEqual(["Inbox", "Sessions", "More"]);
     cleanup();
     at("/inbox");
@@ -302,8 +301,7 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: [], tracks: [], sessions: [], health: [] } satisfies NowView;
     render(<App />);
     expect(await screen.findByRole("heading", { name: "Now" })).toBeTruthy();
-    // The one read is the Inbox count's.
-    expect(calls.filter((c) => c.path === "/api/decisions")).toHaveLength(1);
+    expect(calls.filter((c) => c.path === "/api/decisions")).toEqual([]);
   });
 
   it("shows session actions and the live terminal with full on, and the read-only screen without it", async () => {
@@ -488,7 +486,7 @@ describe("Header", () => {
 
 describe("addresses", () => {
   const PAGES = [
-    ["Inbox", "/inbox", "No decision waits for you"],
+    ["Inbox", "/inbox", "Nothing needs you"],
     ["Board", "/board", "Now"],
     ["Sessions", "/sessions", "Sessions"],
     ["Shipped", "/shipped", "Nothing merged in 7 days"],
@@ -551,7 +549,7 @@ describe("addresses", () => {
   });
 
   it("shows Health for /system with no tab or an unknown one, and the Inbox for an unknown address", async () => {
-    for (const [path, head, label] of [["/system", "System", "System"], ["/system?tab=x", "System", "System"], ["/nowhere", "No decision waits for you", "Inbox"]] as const) {
+    for (const [path, head, label] of [["/system", "System", "System"], ["/system?tab=x", "System", "System"], ["/nowhere", "Nothing needs you", "Inbox"]] as const) {
       at(path);
       render(<App />);
       await waitFor(() => expect(heading(), path).toBe(head));
@@ -1180,7 +1178,7 @@ describe("Settings roles: runtimes", () => {
 });
 
 describe("Now", () => {
-  it("shows what needs the owner and each track's tickets by status", async () => {
+  it("shows each track's tickets by status, and leads to the Inbox for what needs the owner, with no text of it", async () => {
     at("/board");
     const empty = { new: [], ready: [], working: [], review: [], held: [], done: [] };
     const now: NowView = {
@@ -1202,8 +1200,10 @@ describe("Now", () => {
     };
     routes["GET /api/now"] = now;
     render(<App />);
-    expect(await screen.findByText("klyro session attach klyro-worker-o-r-7")).toBeTruthy();
-    const working = screen.getByRole("region", { name: "working, 1" });
+    const working = await screen.findByRole("region", { name: "working, 1" });
+    expect(screen.getByRole("link", { name: "What needs you is in the Inbox." }).getAttribute("href")).toBe("/inbox");
+    expect(screen.queryByRole("heading", { name: "Needs you" })).toBeNull();
+    expect(document.body.textContent).not.toContain("klyro-worker-o-r-7");
     expect(within(working).getByRole("link").textContent).toContain("Parser");
     expect(screen.getByText("No sessions are running.")).toBeTruthy();
   });
@@ -1278,25 +1278,7 @@ describe("Now", () => {
     expect(titles[5]).toBe("and 2 more");
   });
 
-  it("shows a stall watchdog item with Peek and Open terminal, and no Send", async () => {
-    at("/board");
-    const at0 = Date.parse("2026-12-10T12:00:00Z");
-    const text = "klyro-manager-o-r-1 has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it";
-    const session = "klyro-manager-o-r-1";
-    routes["GET /api/now"] = {
-      at: new Date(at0).toISOString(),
-      needsYou: [{ kind: "session", text, actions: [{ id: "peek", label: "Peek", session, role: "manager" }, { id: "open-terminal", label: "Open terminal", session, role: "manager" }] }],
-      tracks: [],
-      sessions: [],
-      health: [],
-    } satisfies NowView;
-    render(<App />);
-    expect(await screen.findByText(text)).toBeTruthy();
-    expect(screen.getByRole("button", { name: /Peek/ })).toBeTruthy();
-    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
-  });
-
-  it("shows what each worker really does, stuck ones first, and counts what needs the owner in the title", async () => {
+  it("shows what each worker really does, stuck ones first", async () => {
     at("/board");
     const at0 = Date.parse("2026-12-10T12:00:00Z");
     const ago = (min: number) => new Date(at0 - min * 60_000).toISOString();
@@ -1323,8 +1305,6 @@ describe("Now", () => {
     const cards = within(column).getAllByRole("link").map((a) => a.textContent ?? "");
     expect(cards).toEqual(["#3 T3waiting for permission 12 min", "#4 T4waiting on manager 5 min: Which cache?", "#2 T2working"]);
     expect(screen.getByRole("cell", { name: "waiting for permission 12 min" })).toBeTruthy();
-    // Set in an effect, which can run after the column is on the page.
-    await waitFor(() => expect(document.title).toBe("(1) Board · Klyro"));
   });
 
   it("puts the sessions in a named table, the card menu beside its link, states in toned badges and problems in the health list", async () => {
@@ -1370,103 +1350,6 @@ describe("Now", () => {
     const badge = within(problem).getByText("fail");
     expect(badge.classList.contains("k-badge-bad")).toBe(true);
     expect(within(problem).getByText("gh").tagName).toBe("STRONG");
-  });
-
-  /** Renders the Now view alone (no header logo, so a stray `img` is the item's) with these Needs-you items, and returns the `li` that shows `shown`. */
-  async function needs(items: NowView["needsYou"], shown: string): Promise<HTMLElement> {
-    at("/board");
-    routes["GET /api/now"] = { at: new Date().toISOString(), needsYou: items, tracks: [], sessions: [], health: [] } satisfies NowView;
-    render(
-      <ActionHost remote={false}>
-        <Now />
-      </ActionHost>,
-    );
-    const found = await screen.findByText(shown, { exact: false });
-    const li = found.closest("li.now-need");
-    if (!(li instanceof HTMLElement)) throw new Error("no Needs-you item");
-    return li;
-  }
-
-  it("lays out a stuck review", async () => {
-    const reason = ["AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).", "6 review rounds."];
-    const text = 'Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). 6 review rounds.';
-    const li = await needs(
-      [
-        {
-          kind: "ticket",
-          text,
-          link: "https://github.com/o/r/pull/10",
-          parts: { before: "Parser (r#2): PR ", ref: "r#10", after: ' "Fix the cache", raised 25 min ago.', reason },
-          actions: [
-            { id: "open-terminal", label: "Open terminal", session: "w-2" },
-            { id: "peek", label: "Peek", session: "w-2" },
-          ],
-        },
-      ],
-      "6 review rounds.",
-    );
-    const body = li.querySelector(".now-need-body");
-    if (!(body instanceof HTMLElement)) throw new Error("no body");
-    const links = body.querySelectorAll("a");
-    expect(links).toHaveLength(1);
-    const a = links[0]!;
-    expect(a.textContent).toBe("r#10");
-    expect(a.getAttribute("href")).toBe("https://github.com/o/r/pull/10");
-    expect(a.getAttribute("target")).toBe("_blank");
-    expect(a.getAttribute("rel")).toBe("noopener noreferrer");
-    expect(body.querySelector(".now-need-head")?.textContent).toBe('Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago.');
-    expect([...body.querySelectorAll(".now-need-reason > li")].map((r) => r.textContent)).toEqual(reason);
-    const actions = li.querySelector(".now-need-actions");
-    if (!(actions instanceof HTMLElement)) throw new Error("no actions");
-    expect(within(actions).getByRole("link", { name: "Open terminal" })).toBeTruthy();
-    expect(within(actions).getByRole("button", { name: /Peek/ })).toBeTruthy();
-    expect(body.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
-    expect([...li.querySelectorAll("a")].some((x) => x.textContent === text)).toBe(false);
-  });
-
-  it("keeps other Needs-you items as they were", async () => {
-    const li = await needs([{ kind: "ticket", text: "o/r#2: checks failed", link: "https://github.com/o/r/issues/2" }], "o/r#2: checks failed");
-    const link = within(li).getByRole("link", { name: "o/r#2: checks failed" });
-    expect(link.getAttribute("target")).toBe("_blank");
-    expect(link.getAttribute("rel")).toBe("noreferrer");
-    expect(li.querySelector(".now-need-body")).toBeNull();
-  });
-
-  it("renders a stuck review's texts as text", async () => {
-    const before = "<script>alert(1)</script> (r#2): PR ";
-    const img = '<img src=x onerror="alert(1)">';
-    const li = await needs(
-      [{ kind: "ticket", text: `${before}r#10, raised 1 min ago. ${img}`, link: "javascript:alert(1)", parts: { before, ref: "r#10", after: ", raised 1 min ago.", reason: [img] } }],
-      "raised 1 min ago.",
-    );
-    const body = li.querySelector(".now-need-body");
-    if (!(body instanceof HTMLElement)) throw new Error("no body");
-    expect(body.querySelector("a")).toBeNull();
-    expect(within(body).getByText("r#10").tagName).toBe("SPAN");
-    expect(body.querySelector(".now-need-head")?.textContent).toBe("<script>alert(1)</script> (r#2): PR r#10, raised 1 min ago.");
-    expect(body.querySelector(".now-need-reason > li")?.textContent).toBe(img);
-    expect(document.querySelector("img")).toBeNull();
-    expect(document.querySelector("li.now-need script")).toBeNull();
-  });
-
-  it("links the short PR ref only to an https URL or a Klyro route", () => {
-    const refused = ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<b>x</b>", "//evil.example/x", "/\\evil.example", "http://github.com/o/r/pull/1", "github.com/o/r/pull/1", "/\t/evil.example", " https://github.com/o/r", "https://github.com/o/r\n", "", "/api/now"];
-    for (const link of refused) expect(needHref(link)).toBeUndefined();
-    expect(needHref(undefined)).toBeUndefined();
-    expect(needHref("https://github.com/o/r/pull/10")).toEqual({ href: "https://github.com/o/r/pull/10", tab: true });
-    expect(needHref("/inbox")).toEqual({ href: "/inbox", tab: false });
-  });
-
-  it("links a Klyro route in this tab, and shows no link without one", async () => {
-    const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["6 review rounds."] };
-    const li = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/inbox", parts }], "raised 2 min ago.");
-    const a = li.querySelector(".now-need-body a");
-    expect(a?.getAttribute("href")).toBe("/inbox");
-    expect(a?.hasAttribute("target")).toBe(false);
-    expect(a?.hasAttribute("rel")).toBe(false);
-    cleanup();
-    const bare = await needs([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. 6 review rounds.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
-    expect(bare.querySelector(".now-need-body a")).toBeNull();
   });
 });
 
@@ -1847,7 +1730,7 @@ describe("Related bar", () => {
     ...(related !== undefined ? { related } : {}),
   });
 
-  it("shows each card's, Needs-you item's and session row's links on Now", async () => {
+  it("shows each card's and session row's links on Now", async () => {
     at("/board");
     routes["GET /api/now"] = {
       at: new Date().toISOString(),
@@ -1885,10 +1768,6 @@ describe("Related bar", () => {
     expect(missing.textContent).toBe("PR (no PR yet)");
     expect(missing.closest("a")).toBeNull();
 
-    const need = screen.getByText("w-2 waits").closest("li.now-need") as HTMLElement;
-    const needBar = within(need).getByRole("list", { name: "Related" });
-    expect(within(needBar).getByRole("link", { name: "w-2" })).toBeTruthy();
-
     const table = screen.getByRole("region", { name: "All sessions" });
     expect(within(table).getByRole("columnheader", { name: "Related" })).toBeTruthy();
     expect(within(table).getByRole("list", { name: "Related to w-2" })).toBeTruthy();
@@ -1912,6 +1791,6 @@ describe("Related bar", () => {
     expect(screen.getByRole("list", { name: "Related to w-2" })).toBeTruthy();
     for (const a of container.querySelectorAll("a")) expect(a.getAttribute("href") ?? "").not.toMatch(/^\s*(javascript|data|vbscript):|^\s*[/\\]{2}/i);
     for (const a of container.querySelectorAll(".related-bar a")) expect(a.getAttribute("href")).toMatch(/^(\/[^/\\]|https:\/\/)/);
-    expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(6);
+    expect(container.querySelectorAll(".related-bar .related-missing").length).toBe(4);
   });
 });

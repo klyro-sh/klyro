@@ -22,7 +22,7 @@ const missing: RelatedLink = { kind: "track", label: REF, missing: "no link" };
 
 const now = (paused = false, related: readonly RelatedLink[] = []): NowView => ({
   at: AT,
-  needsYou: [{ kind: "session", text: "a session waits", related }],
+  needsYou: [{ kind: "session", id: "session:s", text: "a session waits", related }],
   tracks: [{ ref: REF, title: TITLE, url: URL_1, paused, requireSignature: true, fresh: true, columns: empty }],
   sessions: [],
   health: [],
@@ -142,7 +142,7 @@ const places: readonly Place[] = [
   { place: "Shipped's track", view: "/shipped", at: () => document.querySelector(".shipped-track") },
   { place: "a decision's line", view: "/inbox", at: () => document.querySelector(".inbox-track") },
   { place: "Settings' track card", view: "/settings?section=tracks", at: () => screen.getByRole("region", { name: `Track ${REF}` }).querySelector("summary strong") },
-  { place: "a Related bar's track link", view: "/board", routes: { "GET /api/now": now(false, [link]) }, at: () => within(related()).getByRole("link") },
+  { place: "a Related bar's track link", view: "/inbox?id=session:s", routes: { "GET /api/now": now(false, [link]) }, at: () => within(related()).getByRole("link") },
 ];
 
 describe("a track's short name", () => {
@@ -208,7 +208,7 @@ describe("a track's short name", () => {
   it("changes only a linked track in a Related bar", async () => {
     const ticket: RelatedLink = { kind: "ticket", label: REF, href: URL_1 };
     routes["GET /api/now"] = now(false, [missing, { ...link, href: "javascript:alert(1)" }, ticket]);
-    await show("/board");
+    await show("/inbox?id=session:s");
     const [gone, unsafe] = [...document.querySelectorAll(".related-missing")];
     expect([gone?.textContent, gone?.getAttribute("title")]).toEqual([`${REF} (no link)`, "no link"]);
     expect([unsafe?.textContent, unsafe?.getAttribute("title")]).toEqual([`${REF} (link is not safe)`, "link is not safe"]);

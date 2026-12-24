@@ -9,7 +9,7 @@ import { type NeedItem, type SessionRow, TICKET_STATUSES, type TrackBoard } from
 
 /**
  * What each "Needs you" item is called: its id, label and title, and the track,
- * ticket and start it is about (SPEC "Web UI", Now). A title is a decision's
+ * ticket and start it is about (SPEC "Web UI", Inbox). A title is a decision's
  * question or the fixed words here with a ticket's title, a track's name or a
  * check's name in them; it never holds an error, a path or a screen's text,
  * which stay in the item's `text`. No model is called.

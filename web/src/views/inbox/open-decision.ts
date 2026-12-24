@@ -1,17 +1,20 @@
-// The rules for which decision the Inbox has open and what it shows of it, without React.
-import type { DecisionViewJson } from "../../../../src/web/shared";
+// The rules for what the Inbox has open by itself and what it shows of an open decision, without React.
+import type { DecisionsResponse, DecisionViewJson } from "../../../../src/web/shared";
 import { groupOf } from "../../decision-groups";
 
-/** The id of the decision that opened by itself: undefined before the first answer, null once that is over for good. */
+export const idOf = (view: DecisionViewJson) => view.decision.posted.id;
+export const find = (list: DecisionsResponse | undefined, id: string | undefined) => list?.decisions.find((v) => idOf(v) === id);
+
+/** The id of the decision or item that opened by itself: undefined before the first answer, null once that is over for good. */
 export type Auto = string | null | undefined;
 
 export interface Seen {
-  /** The address names a decision. */
+  /** The address names one. */
   readonly named: boolean;
-  /** The first read was answered. */
+  /** The first read of the decisions and that of the items have answered or failed. */
   readonly loaded: boolean;
   readonly narrow: boolean;
-  /** The id of the oldest open decision. */
+  /** The id of the oldest open decision or item. */
   readonly oldest: string | undefined;
 }
 

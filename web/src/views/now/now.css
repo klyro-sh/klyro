@@ -1,13 +1,4 @@
-/* The Now page: what needs the owner, the track boards, add track and the health summary. Classes start now-. */
-.now-needs { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-3); }
-.now-need { min-width: 0; background: var(--panel); border: 1px solid var(--line); border-left: 4px solid var(--warn-edge); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); display: flex; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap; }
-.now-need > * { min-width: 0; overflow-wrap: anywhere; }
-.now-need-held { border-left-color: var(--good); }
-.now-need-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.now-need-body { flex: 1 1 100%; min-width: 0; }
-.now-need-head { margin: 0; font-weight: var(--weight-strong); }
-.now-need-reason { list-style: none; margin: var(--space-2) 0 0; padding: 0; display: grid; gap: var(--space-1); color: var(--muted); }
-
+/* The Now page: the track boards, add track and the health summary. Classes start now-. */
 .now-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
 .now-board-head { display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-4); }
 .now-board-head > .k-badge { margin-left: 0; }
@@ -25,7 +16,7 @@
 .now-ticket-flags { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); margin-top: var(--space-2); }
 .now-ticket-flags > .k-badge { margin-left: 0; }
 .now-flag, .now-ticket-ref { min-width: 0; overflow-wrap: anywhere; }
-.now-ticket-related, .now-need-related { flex: 1 1 100%; }
+.now-ticket-related { flex: 1 1 100%; }
 
 .now-add-track { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); margin: var(--space-4) 0 var(--space-6); }
 .now-add-track-field { flex: 1 1 14rem; min-width: 0; }

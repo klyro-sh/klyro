@@ -62,15 +62,19 @@ function posted(path: string): unknown {
   return calls.find((c) => c.method === "POST" && c.path === path)?.body;
 }
 
-describe("owner actions on the Now page", () => {
+describe("owner actions on an Inbox item", () => {
+  beforeEach(() => void (routes["GET /api/decisions"] = { decisions: [], passkey: true }));
+  /** The open item, once its text shows. */
+  const opened = async (text: string) => (await screen.findByText(text, { selector: "article h2" })).closest("article") as HTMLElement;
+
   it("turns a Needs-you item's action into a button that shows the command, runs it and says what it ran", async () => {
-    at("/board");
+    at("/inbox");
     routes["GET /api/now"] = nowView({
       needsYou: [{ kind: "held", text: "o/r#4 waits for your merge approval: T4", link: "/inbox", actions: [{ id: "approve-merge", label: "Approve merge", issue: "o/r#4" }] }],
     });
     routes["POST /api/tickets/approve-merge"] = { command: "klyro ticket approve-merge o/r#4", text: "Approved o/r#4 at abc1234." };
     render(<App />);
-    const need = (await screen.findByText("o/r#4 waits for your merge approval: T4")).closest("li") as HTMLElement;
+    const need = await opened("o/r#4 waits for your merge approval: T4");
     fireEvent.click(within(need).getByRole("button", { name: "Approve merge" }));
     const dialog = screen.getByRole("dialog", { name: "Approve the merge of o/r#4?" });
     expect(within(dialog).getByText("klyro ticket approve-merge o/r#4")).toBeTruthy();
@@ -82,7 +86,7 @@ describe("owner actions on the Now page", () => {
   });
 
   it("offers a worker's stop options from its role, whatever the session is named", async () => {
-    at("/board");
+    at("/inbox");
     routes["GET /api/now"] = nowView({
       needsYou: [
         { kind: "session", text: "w-odd went quiet", actions: [{ id: "stop", label: "Stop", session: "w-odd", role: "worker" }] },
@@ -90,24 +94,27 @@ describe("owner actions on the Now page", () => {
       ],
     });
     render(<App />);
-    fireEvent.click(within((await screen.findByText("w-odd went quiet")).closest("li") as HTMLElement).getByRole("button", { name: "Stop" }));
+    fireEvent.click(within(await opened("w-odd went quiet")).getByRole("button", { name: "Stop" }));
     expect(within(screen.getByRole("dialog", { name: "Stop w-odd?" })).getByLabelText("Keep the worktree and branch for a later start")).toBeTruthy();
     fireEvent.keyDown(screen.getByRole("dialog"), { key: "Escape" });
-    fireEvent.click(within(screen.getByText("klyro-worker-like went quiet").closest("li") as HTMLElement).getByRole("button", { name: "Stop" }));
+    fireEvent.click(screen.getByRole("button", { name: /^klyro-worker-like went quiet/ }));
+    fireEvent.click(within(await opened("klyro-worker-like went quiet")).getByRole("button", { name: "Stop" }));
     expect(within(screen.getByRole("dialog", { name: "Stop klyro-worker-like?" })).queryByLabelText("Keep the worktree and branch for a later start")).toBeNull();
   });
 
   it("links a session's terminal, never a command to type", async () => {
-    at("/board");
+    at("/inbox");
     routes["GET /api/now"] = nowView({
       needsYou: [{ kind: "session", text: "klyro-worker-o-r-7 waits for you to trust its folder", actions: [{ id: "open-terminal", label: "Open terminal", session: "klyro-worker-o-r-7" }] }],
     });
     render(<App />);
-    const need = (await screen.findByText("klyro-worker-o-r-7 waits for you to trust its folder")).closest("li") as HTMLElement;
+    const need = await opened("klyro-worker-o-r-7 waits for you to trust its folder");
     expect(within(need).getByRole("link", { name: "Open terminal" }).getAttribute("href")).toBe("/sessions?session=klyro-worker-o-r-7");
     expect(within(need).queryByText(/klyro session attach/)).toBeNull();
   });
+});
 
+describe("owner actions on the Now page", () => {
   it("adds a track from the form, starts a track's manager and says how to answer the trust prompt", async () => {
     at("/board");
     routes["GET /api/now"] = nowView();
