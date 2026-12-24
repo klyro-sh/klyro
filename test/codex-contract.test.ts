@@ -4,7 +4,8 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
-import type { ProbeRun } from "../src/runtimes/types.js";
+import { type CodexSessionSettings, codexSessionSettingsSchema } from "../src/runtimes/codex/session-settings.js";
+import type { DenyRule, ProbeRun } from "../src/runtimes/types.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { APPROVE_COMMAND, BUSY, EMPTY, PLACEHOLDER, TRUST, TYPED } from "./fixtures/codex/screens-0.180.0.js";
 import { casesNamed, isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
@@ -29,7 +30,13 @@ const codexCli =
 
 const MARKER = "codexgarbagemarker";
 
-/** `codex` runs no sessions, so its world has no hooks or settings to read back. */
+/** The rendered object, read back; undefined for anything else, since a reader never throws. */
+const readSettings = (settings: Record<string, unknown>): CodexSessionSettings | undefined => codexSessionSettingsSchema.safeParse(settings).data;
+
+const sameRule = (a: DenyRule, b: DenyRule) =>
+  a.kind === "command" ? b.kind === "command" && a.pattern === b.pattern : b.kind === a.kind && a.path === b.path;
+
+/** `codex` runs no sessions, so its world has no hooks to read back. */
 function world(): RuntimeWorld {
   const answer = (reply: string) => ({
     code: 0,
@@ -60,7 +67,15 @@ function world(): RuntimeWorld {
       signedOut: codexCli("Not logged in"),
       garbage: { run: async () => ({ code: 0, stdout: `${MARKER} out`, stderr: `${MARKER} err` }), marker: MARKER },
     },
-    security: { denies: () => false, sandbox: () => null },
+    security: {
+      denies: (settings, rule) => readSettings(settings)?.rules?.some((known) => sameRule(known, rule)) ?? false,
+      sandbox(settings) {
+        const sandbox = readSettings(settings)?.sandbox;
+        if (!sandbox) return null;
+        return { hosts: sandbox.allowedHosts, writable: sandbox.writable, outside: sandbox.outsideCommands, failIfUnavailable: sandbox.failIfUnavailable };
+      },
+      ownMcpAddresses: (settings) => readSettings(settings)?.ownMcpAddresses ?? [],
+    },
     transcripts: {
       async write(home, cwd, { input, output }) {
         const id = "01990000-0000-7000-8000-00000000000a";
@@ -79,11 +94,32 @@ function world(): RuntimeWorld {
   };
 }
 
-runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask", "transcripts"])]);
+runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask", "transcripts", "security policy"])]);
 
 it("a list that names a case the contract does not have throws", () => {
   expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);
   expect(() => casesNamed(["screen", "a renamed case"])).toThrow("the list names 2 cases, but the contract has none called a renamed case");
+});
+
+describe("the security policy with os-sandbox declared too", () => {
+  isolateEach();
+  const policyCase = () => RUNTIME_CASES.find((c) => c.name === "security policy") ?? expect.fail("no security policy case");
+  const withSandbox = () => {
+    const made = world();
+    return { ...made, runtime: { ...made.runtime, capabilities: new Set([...made.runtime.capabilities, "os-sandbox" as const]) } };
+  };
+
+  it("passes the contract, so the reader reads the sandbox part", async () => {
+    expect(world().runtime.capabilities.has("os-sandbox")).toBe(false);
+    await policyCase().run(withSandbox());
+  });
+
+  it("fails when the sandbox part is lost", async () => {
+    const made = withSandbox();
+    const { security } = made.runtime;
+    const lossy = { ...security, render: (policy: Parameters<typeof security.render>[0]) => ({ ...security.render(policy), sandbox: null }) };
+    await expect(policyCase().run({ ...made, runtime: { ...made.runtime, security: lossy } })).rejects.toThrow();
+  });
 });
 
 describe("a runtime that declares helper-confinement", () => {

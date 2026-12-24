@@ -1,0 +1,61 @@
+import { z } from "zod";
+import type { DenyRule, SecurityPolicy } from "../types.js";
+
+/**
+ * Codex's rendering of Klyro's session security policy: the policy itself, as
+ * one plain object in a fixed order. Codex has no single file that says all
+ * of it. src/runtimes/codex/session-profile.ts makes the permission profile
+ * from this object; the command rules, the commands that run outside the
+ * sandbox and the settings of the role are here by name for the code that
+ * starts a session (klyro-sh/klyro#630).
+ */
+
+const rule = z.discriminatedUnion("kind", [
+  z.strictObject({ kind: z.enum(["read", "edit"]), path: z.string() }),
+  z.strictObject({ kind: z.literal("command"), pattern: z.string() }),
+]);
+
+/** What `renderCodexSessionSettings` gives. Strict, so a part of a policy that a reader does not know is never passed over. */
+export const codexSessionSettingsSchema = z.strictObject({
+  role: z.enum(["manager", "worker", "triage"]),
+  autoCompactPercent: z.number().nullable(),
+  remoteControl: z.string(),
+  ownMcpAddresses: z.array(z.discriminatedUnion("kind", [
+    z.strictObject({ kind: z.literal("localhost"), port: z.number() }),
+    z.strictObject({ kind: z.literal("domain"), domain: z.string(), path: z.string() }),
+  ])),
+  rules: z.array(rule).nullable(),
+  sandbox: z.strictObject({
+    writable: z.array(z.string()),
+    allowedHosts: z.array(z.string()),
+    outsideCommands: z.array(z.string()),
+    failIfUnavailable: z.boolean(),
+  }).nullable(),
+});
+export type CodexSessionSettings = z.infer<typeof codexSessionSettingsSchema>;
+
+const ruleOf = (from: DenyRule): z.infer<typeof rule> =>
+  from.kind === "command" ? { kind: from.kind, pattern: from.pattern } : { kind: from.kind, path: from.path };
+
+/**
+ * The settings of one session. Key and list order are part of their hash in
+ * the launch record. Throws on a policy with an OS sandbox and no deny rules,
+ * which `buildSecurityPolicy` never builds.
+ */
+export function renderCodexSessionSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses, rules, sandbox }: SecurityPolicy): CodexSessionSettings {
+  if (rules === null && sandbox !== null) throw new Error("A session security policy with an OS sandbox needs its deny rules; Klyro built an inconsistent policy.");
+  return {
+    role,
+    autoCompactPercent,
+    remoteControl,
+    ownMcpAddresses: ownMcpAddresses.map((address) =>
+      address.kind === "localhost" ? { kind: address.kind, port: address.port } : { kind: address.kind, domain: address.domain, path: address.path }),
+    rules: rules === null ? null : rules.map(ruleOf),
+    sandbox: sandbox === null ? null : {
+      writable: [...sandbox.writable],
+      allowedHosts: [...sandbox.allowedHosts],
+      outsideCommands: [...sandbox.outsideCommands],
+      failIfUnavailable: sandbox.failIfUnavailable,
+    },
+  };
+}

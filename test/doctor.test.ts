@@ -90,7 +90,7 @@ describe("runDoctor", () => {
       return (name: string) => checks.find((r) => r.name === name);
     };
     const on = await rows(true);
-    expect(on("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook") });
+    expect(on("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
     expect(on("runtime claude-code")?.status).toBe("ok");
     expect(on("sandbox")?.status).toBe("ok");
     const off = await rows(false);
