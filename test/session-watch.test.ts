@@ -26,7 +26,8 @@ import { SessionService } from "../src/sessions/service.js";
 import type { TmuxSession } from "../src/sessions/tmux.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
-import { claudeTranscripts, lastEntryAt, runningBackgroundShells, TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/claude-code/transcripts.js";
+import { claudeTranscripts, lastEntryAt, runningBackgroundShells } from "../src/runtimes/claude-code/transcripts.js";
+import { TRANSCRIPT_SCAN_BYTES, type TranscriptFileSystem } from "../src/runtimes/last-entry.js";
 import { activityText, duration } from "../src/web/shared.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 

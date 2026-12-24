@@ -1,4 +1,6 @@
+import { mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
@@ -59,10 +61,25 @@ function world(): RuntimeWorld {
       garbage: { run: async () => ({ code: 0, stdout: `${MARKER} out`, stderr: `${MARKER} err` }), marker: MARKER },
     },
     security: { denies: () => false, sandbox: () => null },
+    transcripts: {
+      async write(home, cwd, { input, output }) {
+        const id = "01990000-0000-7000-8000-00000000000a";
+        const folder = join(home, "codex-home", "sessions", "2026", "12", "10");
+        const path = join(folder, `rollout-2026-12-10T12-00-00-${id}.jsonl`);
+        const usage = { input_tokens: input, cached_input_tokens: 0, output_tokens: output, reasoning_output_tokens: 0, total_tokens: input + output };
+        const lines = [
+          { type: "session_meta", payload: { session_id: id, id, cwd } },
+          { type: "token_usage_record", payload: { thread_id: id, session_id: id, response_id: "resp-1", model: "gpt-x", usage, turn_token_usage: usage, thread_token_usage: usage } },
+        ];
+        await mkdir(folder, { recursive: true });
+        await writeFile(path, lines.map((line) => `${JSON.stringify({ timestamp: "2026-12-10T12:00:00.000Z", ...line })}\n`).join(""));
+        return { env: { CODEX_HOME: join(home, "codex-home") }, path, id };
+      },
+    },
   };
 }
 
-runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask"])]);
+runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask", "transcripts"])]);
 
 it("a list that names a case the contract does not have throws", () => {
   expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);
