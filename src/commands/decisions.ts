@@ -221,6 +221,8 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const admin = createAdminService(deps, views, passkeys);
       const onAnswered = clerkAfterMergeAnswer(() => clerkOnce(deps, { dryRun: false }), print);
       const identity = identityStore(deps);
+      // Before the server answers, so that what was signed in or approved before this version is no notice.
+      await identity.notices.seed(print);
       const codes = identityCodes(deps);
       // One for both listeners, so a client's counts outlive a restart of the Tailscale one.
       const mcp = new McpHttp({ reads: mcpServices(deps), writes: (session) => mcpWriteServices(deps, session), clock });

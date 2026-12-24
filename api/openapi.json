@@ -2808,7 +2808,7 @@
       },
       "post": {
         "operationId": "postDevices",
-        "summary": "Revoke one device or one approved OAuth client, or sign out everywhere, and answer the new lists; signed once a passkey is registered; 409 for a device or a client that is not there",
+        "summary": "Revoke one device or one approved OAuth client, confirm a new one so that the Inbox stops showing it, or sign out everywhere, and answer the new lists; signed once a passkey is registered; 409 for a device or a client that is not there, and for a new device that may not confirm",
         "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
@@ -3217,6 +3217,24 @@
             "required": [
               "id",
               "client"
+            ],
+            "additionalProperties": false
+          },
+          {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "const": "settle-notice"
+              },
+              "notice": {
+                "type": "string",
+                "pattern": "^(?:device|client):[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+              }
+            },
+            "required": [
+              "id",
+              "notice"
             ],
             "additionalProperties": false
           },
@@ -4695,6 +4713,24 @@
                 "properties": {
                   "id": {
                     "type": "string",
+                    "const": "settle-notice"
+                  },
+                  "notice": {
+                    "type": "string",
+                    "pattern": "^(?:device|client):[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+                  }
+                },
+                "required": [
+                  "id",
+                  "notice"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string",
                     "const": "sign-out-everywhere"
                   }
                 },
@@ -5924,7 +5960,8 @@
               "held",
               "session",
               "ticket",
-              "health"
+              "health",
+              "access"
             ]
           },
           "text": {
@@ -6209,7 +6246,8 @@
               "start-worker",
               "start-manager",
               "approve-merge",
-              "set-status"
+              "set-status",
+              "settle-notice"
             ]
           },
           "label": {
@@ -6228,6 +6266,9 @@
             "type": "string"
           },
           "status": {
+            "type": "string"
+          },
+          "notice": {
             "type": "string"
           }
         },
@@ -8008,6 +8049,24 @@
                         "required": [
                           "id",
                           "client"
+                        ],
+                        "additionalProperties": false
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "id": {
+                            "type": "string",
+                            "const": "settle-notice"
+                          },
+                          "notice": {
+                            "type": "string",
+                            "pattern": "^(?:device|client):[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$"
+                          }
+                        },
+                        "required": [
+                          "id",
+                          "notice"
                         ],
                         "additionalProperties": false
                       },

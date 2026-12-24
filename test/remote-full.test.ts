@@ -2378,6 +2378,52 @@ describe("the signed-in devices over Tailscale", () => {
     expect((await r.call(DEVICES, { headers: auth })).json().devices).toHaveLength(list.json().devices.length);
   });
 
+  it("confirms with the phone's own signature, never the Mac's, and refuses a phone that is new itself", async () => {
+    const r = await signInRig({ full: true });
+    const { key, answer } = await r.register();
+    const auth = r.bearer(answer.json().token);
+    const [phone] = await r.identity.devices();
+    const mac = await r.registerLocal();
+    const other = await r.identity.addDevice({ kind: "remote-browser", label: "tablet", credentialId: "fake-credential", publicKey: key.publicKey });
+    const act = async (id: string, by?: SoftAuthenticator) => {
+      const action = { id: "settle-notice", notice: `device:${id}` };
+      const issued = (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "admin", action } }, headers: auth })).json();
+      return r.call(DEVICES, { body: { action, ...(by !== undefined ? { assertion: by.sign(issued) } : {}) }, headers: auth });
+    };
+    const text = () => readFile(r.identity.notices.file, "utf8").catch(() => undefined);
+    for (const by of [undefined, mac]) expect((await act(other.id, by)).status).toBe(403);
+    expect(await text()).toBeUndefined();
+    // Another device is confirmed, so this one may not speak for the owner.
+    const known = JSON.stringify({ version: 1, settled: [`device:${other.id}`] });
+    await writeFile(r.identity.notices.file, known);
+    const refused = await act(phone?.id ?? "", key);
+    expect([refused.status, refused.json().error]).toEqual([409, expect.stringContaining("this device is new itself")]);
+    expect([await text(), await r.logged()]).toEqual([known, []]);
+    // With none confirmed and no browser on the Mac, the first phone does.
+    await rm(r.identity.notices.file);
+    const done = await act(other.id, key);
+    expect(done.status, done.body).toBe(200);
+    expect(JSON.parse((await text()) ?? "").settled).toEqual([`device:${other.id}`, `device:${phone?.id}`]);
+    expect(await r.logged()).toEqual([{ by: "remote", command: `the Inbox: confirming device ${other.id.slice(0, 8)} (no CLI command)` }]);
+  });
+
+  it.each([true, false])("lets a new browser on the Mac confirm itself while a phone is confirmed (remote.full %s)", async (full) => {
+    const r = await signInRig({ full });
+    await r.register();
+    const [phone] = await r.identity.devices();
+    await writeFile(r.identity.notices.file, JSON.stringify({ version: 1, settled: [`device:${phone?.id}`] }));
+    const port = r.local.port;
+    const mac = await r.registerLocal();
+    const issued = (await r.call("/api/v1/signin/options", { port, body: {} })).json();
+    const token = (await r.call("/api/v1/signin", { port, body: { assertion: mac.sign(issued), code: await r.identityCode() } })).json().token;
+    const own = (await r.identity.devices()).find((d) => d.kind === "local-browser");
+    const action = { id: "settle-notice", notice: `device:${own?.id}` };
+    const challenge = (await r.call("/api/v1/admin/sign", { port, body: { action: { kind: "admin", action } }, headers: r.bearer(token) })).json();
+    const done = await r.call(DEVICES, { port, body: { action, assertion: mac.sign(challenge) }, headers: r.bearer(token) });
+    expect(done.status, done.body).toBe(200);
+    expect(await r.identity.notices.open()).toEqual([]);
+  });
+
   it("tells a phone no path when the clients' file cannot be read", async () => {
     const r = await appRig({ full: true });
     const { id } = await r.granted();
@@ -2398,7 +2444,7 @@ describe("the signed-in devices over Tailscale", () => {
   it("refuses both routes with remote.full off", async () => {
     const r = await signInRig({ full: false });
     const auth = r.bearer(await r.tokenOf((await r.register()).key));
-    for (const init of [{}, { body: { action: { id: "sign-out-everywhere" } } }, { body: { action: { id: "client-revoke", client: "00000000-0000-4000-8000-000000000000" } } }]) {
+    for (const init of [{}, { body: { action: { id: "sign-out-everywhere" } } }, { body: { action: { id: "settle-notice", notice: "device:00000000-0000-4000-8000-000000000000" } } }, { body: { action: { id: "client-revoke", client: "00000000-0000-4000-8000-000000000000" } } }]) {
       const refused = await r.call(DEVICES, { ...init, headers: auth });
       expect([refused.status, refused.json().error]).toEqual([403, NOT_SERVED]);
     }
@@ -2566,6 +2612,15 @@ describe("the activity log", () => {
       expect(await r.lines()).toEqual([line("postDevices", `client-revoke ${client.id}`, false)]);
     }
     expect(JSON.stringify(await r.logged())).not.toContain("MARKER");
+  });
+
+  it("names a confirmed device by its id alone, unsigned with no passkey on the Mac, on both pages", async () => {
+    const r = await activityRig({ macPasskey: false });
+    const notice = (id: string | undefined) => ({ action: { id: "settle-notice", notice: `device:${id}` } });
+    expect((await r.mac("/admin/devices", notice(r.phoneDevice))).status).toBe(200);
+    expect(await r.lines()).toEqual([r.macLine("postDevices", `settle-notice device:${r.phoneDevice}`, false)]);
+    expect((await r.phone("/admin/devices", notice(r.macDevice))).status).toBe(200);
+    expect(await r.lines()).toEqual([r.phoneLine("postDevices", `settle-notice device:${r.macDevice}`, false)]);
   });
 
   it("names no device while sign-in is off, whatever token the request carries", async () => {

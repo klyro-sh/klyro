@@ -10,7 +10,7 @@ import type { Inbox } from "../decisions/inbox.js";
 import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
-import type { OAuthClient } from "../identity/oauth.js";
+import { clientPage, type OAuthClient } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -60,7 +60,7 @@ import type {
   trackNameBody,
   withdrawBody,
 } from "./schemas-actions.js";
-import { actionCommand, type ActionResult } from "./shared-actions.js";
+import { actionCommand, type CommandResult } from "./shared-actions.js";
 import type { AdminService, RulingSigner } from "./admin.js";
 import type {
   adminActionBody,
@@ -411,8 +411,8 @@ function localMode(deps: Handling): HandlerMode {
   };
 }
 
-/** The admin actions a phone may sign: each only takes access away or stops something. */
-const PHONE_ACTIONS: ReadonlySet<string> = new Set(["remote-off", "remote-key-remove", "uninstall", "device-revoke", "client-revoke", "sign-out-everywhere"]);
+/** The admin actions a phone may sign: each only takes access away or stops something, but for `settle-notice`, which takes none away and gives none either. */
+const PHONE_ACTIONS: ReadonlySet<string> = new Set(["remote-off", "remote-key-remove", "uninstall", "device-revoke", "client-revoke", "settle-notice", "sign-out-everywhere"]);
 
 /** Whether an action is made only on the localhost page once the Mac has a passkey, whatever signs it (SPEC "Remote signing"). */
 function staysOnMac(action: SignedAction): boolean {
@@ -585,7 +585,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return { command: result.command, settings: await deps.views.settings() };
     },
     // Here, not in PortalActions, which does not know where a change comes from (mode.by). Unsigned, as adding and removing a track are.
-    postTrackName: async ({ body }): Promise<ActionResult> => {
+    postTrackName: async ({ body }): Promise<CommandResult> => {
       const input = body as z.infer<typeof trackNameBody>;
       const { name, command } = await deps.settings.setTrackName(input.issue, input.name, mode.by);
       const track = formatTicketRef(parseTicketRef(input.issue));
@@ -765,14 +765,15 @@ export function needListedKey(view: Pick<ConfigView, "fields">, key: string): vo
 }
 
 /** An approved client as the Access page shows it; none for one that waits. Field by field: the stored client holds hashes and a credential id. */
-function clientRow({ id, name, origin, redirectUris, approval, lastSeenAt }: OAuthClient): ClientRow[] {
+function clientRow(client: OAuthClient): ClientRow[] {
+  const { id, name, redirectUris, approval, lastSeenAt } = client;
   if (approval === undefined) return [];
   return [
     {
       id,
       ...(name !== undefined ? { name: safeText(name) } : {}),
-      kind: clientKind({ redirectUris }),
-      page: new URL(origin).hostname === "localhost" ? "localhost" : "tailscale",
+      kind: clientKind(client),
+      page: clientPage(client),
       redirectUris: redirectUris.map(safeText),
       scopes: approval.scopes,
       approvedAt: approval.at,
@@ -852,6 +853,30 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     }
     if ("matches" in removed) throw gone();
   };
+  /** Whether it changed anything; false for a notice settled before. */
+  const settleNotice = async (req: IncomingMessage, notice: string): Promise<boolean> => {
+    if (!(await signInNeeded(deps))) throw new Refusal("sign-in is off, so there is nothing to confirm");
+    // Asked again here: the session may have ended since the request was let in.
+    const caller = async () => {
+      const claim = claimOf(req, deps.page);
+      return claim === undefined ? undefined : (await deps.identity.live([claim]))[0]?.device;
+    };
+    const result = await deps.identity.notices.settle(notice, caller);
+    switch (result.state) {
+      case "settled":
+        return result.changed;
+      case "gone":
+        throw new Refusal("there is no such device or client to confirm; it may be revoked already");
+      case "new-device":
+        throw new Refusal("this device is new itself; confirm it on Klyro's Mac or from a device you confirmed before, or first revoke the devices you no longer use in Settings > Access");
+      case "no-device":
+        throw new HttpError(403, "your sign-in ended, so nothing was confirmed; sign in again");
+      case "clients-unreadable":
+        // Only this text leaves the machine; the reason names a local path.
+        log(`the OAuth clients could not be read, so ${deviceActionText({ id: "settle-notice", notice })} was not done: ${result.error.message}`);
+        throw new HttpError(500, "the OAuth clients could not be read, so nothing was confirmed; Klyro's log has the reason");
+    }
+  };
   const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
     const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
     const clients = await clientRows();
@@ -862,21 +887,26 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   };
   return {
     getDevices: async ({ req }) => devicesView(req),
-    // Each action only takes access away, so it is signed as removing a device's passkey is.
+    // Each action only takes access away, or confirms a new device or client, so it is signed as removing a device's passkey is.
     postDevices: async ({ req, body }) => {
       const { action, assertion } = body as z.infer<typeof devicesBody>;
       const what = deviceActionText(action);
       await signed({ kind: "admin", action }, assertion, what);
-      try {
-        if (action.id === "sign-out-everywhere") await deps.identity.endAllSessions();
-        else if (action.id === "client-revoke") await revokeClient(action.client);
-        else if (!(await deps.identity.revokeDevice(action.device))) throw new Refusal(`no device has the id ${action.device}; it may be revoked already`);
-      } finally {
-        await deps.openSessions.look();
+      if (action.id === "settle-notice") {
+        if (!(await settleNotice(req, action.notice))) return devicesView(req);
+      } else {
+        try {
+          if (action.id === "sign-out-everywhere") await deps.identity.endAllSessions();
+          else if (action.id === "client-revoke") await revokeClient(action.client);
+          else if (!(await deps.identity.revokeDevice(action.device))) throw new Refusal(`no device has the id ${action.device}; it may be revoked already`);
+        } finally {
+          await deps.openSessions.look();
+        }
       }
       // It is done: a log that cannot be written must not read as a refusal.
+      const page = action.id === "settle-notice" ? "the Inbox" : "the Access page";
       const command = action.id === "client-revoke" ? "klyro identity clients revoke" : "no CLI command";
-      await deps.settings.record(mode.by, `the Access page: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      await deps.settings.record(mode.by, `${page}: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
       return devicesView(req);
     },
     getHealth: async ({ query }) => admin.health(query.get("refresh") === "1"),

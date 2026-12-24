@@ -53,6 +53,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
   postDevices: [
     { body: { action: { id: "device-revoke", device: DEVICE }, assertion: ASSERTION }, subject: `device-revoke ${DEVICE}` },
     { body: { action: { id: "client-revoke", client: DEVICE }, assertion: ASSERTION }, subject: `client-revoke ${DEVICE}` },
+    { body: { action: { id: "settle-notice", notice: `client:${DEVICE}` }, assertion: ASSERTION }, subject: `settle-notice client:${DEVICE}` },
     { body: { action: { id: "sign-out-everywhere" }, assertion: ASSERTION }, subject: "sign-out-everywhere" },
   ],
   postHealthAction: [{ body: { action: "uninstall", assertion: ASSERTION }, subject: "uninstall" }],

@@ -1,33 +1,41 @@
 import type { ActionRequest, ActionResult, AwayResult } from "../../src/web/shared-actions";
 import { api, ApiError } from "./api";
 import { signWithPasskey } from "./passkey";
-import { signChange } from "./signed-config";
+import { type SignRequest, signChange } from "./signed-config";
 
-/** Approves a merge, signed when the Mac has a passkey. Every error says whether something can have been approved. */
-async function approveMerge(issue: string, remote: boolean, passkey: boolean): Promise<ActionResult> {
+/** What a signed action says when it did not go through: that nothing happened, or that the page cannot tell. */
+interface Failed {
+  readonly nothing: string;
+  readonly unclear: string;
+}
+export const NOT_APPROVED: Failed = { nothing: "Nothing was approved", unclear: "It is not clear whether the merge was approved" };
+export const NOT_CONFIRMED: Failed = { nothing: "Nothing was confirmed", unclear: "It is not clear whether it was confirmed" };
+
+/** Sends an action, signed when the Mac has a passkey. Every error says whether it can have been done. */
+async function signedAction<T>(what: SignRequest, send: (assertion: { assertion?: unknown }) => Promise<T>, failed: Failed, remote: boolean, passkey: boolean): Promise<T> {
   let assertion: unknown;
   try {
-    if (passkey) assertion = await signChange({ kind: "approve-merge", issue }, remote);
+    if (passkey) assertion = await signChange(what, remote);
   } catch (e) {
-    throw new Error(nothingApproved(e), { cause: e });
+    throw new Error(nothingDone(failed, e), { cause: e });
   }
   try {
-    return await api("/api/tickets/approve-merge", { issue, ...(assertion !== undefined ? { assertion } : {}) });
+    return await send(assertion !== undefined ? { assertion } : {});
   } catch (e) {
-    // A refusal approved nothing. A lost answer or a server error may have come after the approval was saved.
-    if (e instanceof ApiError && e.status < 500) throw new Error(nothingApproved(e), { cause: e });
-    throw new Error(`It is not clear whether the merge was approved: ${(e as Error).message}`, { cause: e });
+    // A refusal did nothing. A lost answer or a server error may have come after it was saved.
+    if (e instanceof ApiError && e.status < 500) throw new Error(nothingDone(failed, e), { cause: e });
+    throw new Error(`${failed.unclear}: ${(e as Error).message}`, { cause: e });
   }
 }
 
-/** Why an approval did not go through. */
-export function nothingApproved(error: unknown): string {
-  return `Nothing was approved: ${(error as Error).message}`;
+/** Why a signed action did nothing. */
+export function nothingDone(failed: Failed, error: unknown): string {
+  return `${failed.nothing}: ${(error as Error).message}`;
 }
 
 /**
- * The route and body each action sends; the server answers with the command it ran.
- * `passkey` is whether the Mac has one (`macPasskey`); only approving a merge goes by it.
+ * The route and body each action sends; the server answers with the command it ran, where there is one.
+ * `passkey` is whether the Mac has one (`macPasskey`); only approving a merge and confirming a new device or client go by it.
  */
 export async function runAction(request: ActionRequest, remote = false, passkey = false): Promise<ActionResult> {
   switch (request.kind) {
@@ -52,7 +60,12 @@ export async function runAction(request: ActionRequest, remote = false, passkey 
     case "ticket-status":
       return api("/api/tickets/status", { issue: request.issue, status: request.status });
     case "approve-merge":
-      return approveMerge(request.issue, remote, passkey);
+      return signedAction({ kind: "approve-merge", issue: request.issue }, (assertion) => api("/api/tickets/approve-merge", { issue: request.issue, ...assertion }), NOT_APPROVED, remote, passkey);
+    case "settle-notice": {
+      const action = { id: "settle-notice", notice: request.notice } as const;
+      await signedAction({ kind: "admin", action }, (assertion) => api("/api/admin/devices", { action, ...assertion }), NOT_CONFIRMED, remote, passkey);
+      return { text: "Confirmed." };
+    }
     case "ticket-priority": {
       // Over Tailscale, as away mode: signed by a remote passkey over exactly this ticket and value.
       const change = { issue: request.issue, on: request.on };

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { MAX_MESSAGE } from "./shared.js";
 import { NEED_ACTIONS } from "./shared-actions.js";
-import type { ActionResult, AwayResult, AwayView } from "./shared-actions.js";
+import type { AwayResult, AwayView, CommandResult } from "./shared-actions.js";
 import type { Assert, Matches } from "./schema-checks.js";
 
 /**
@@ -17,7 +17,7 @@ const issue = z.string().trim().min(1).max(300);
 const session = z.string().trim().min(1).max(120);
 
 export const ownerActionSchema = z
-  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional() })
+  .strictObject({ id: z.enum(NEED_ACTIONS), label: z.string(), session: z.string().optional(), role: z.string().optional(), issue: z.string().optional(), track: z.string().optional(), status: z.string().optional(), notice: z.string().optional() })
   .meta({ id: "OwnerAction" });
 
 export const actionResultSchema = z
@@ -82,7 +82,7 @@ export const awayResultSchema = z.strictObject({ command: z.string(), away: away
 
 // Compile-time checks (schema-checks.ts): each answer schema describes the type the page reads.
 export type ActionSchemaChecks = [
-  Assert<Matches<z.infer<typeof actionResultSchema>, ActionResult>>,
+  Assert<Matches<z.infer<typeof actionResultSchema>, CommandResult>>,
   Assert<Matches<z.infer<typeof awaySchema>, AwayView>>,
   Assert<Matches<z.infer<typeof awayResultSchema>, AwayResult>>,
 ];

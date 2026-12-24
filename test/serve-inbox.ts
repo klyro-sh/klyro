@@ -97,6 +97,9 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
   const roles = {
     view: async () => rolesView({ pluginDir: pluginDir(), configDir, config: (await loadConfig(configFile)).config, passkey: (await passkeys.read()) !== undefined }),
   };
+  const identity = new IdentityStore(dir, clock);
+  stores.push(identity);
+  const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
   const views = new WebViews({
     registry,
     tracks: async () => {
@@ -110,10 +113,9 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
     config: async () => (await loadConfig(configFile)).config,
     settings,
     clock,
+    notices: async () => ((await signIn.signInOn()) ? identity.notices.open() : []),
   });
   const feed = options.feed === true ? new LiveFeed({ store: inbox.store, registry, events, clock, every: () => () => {}, ...options.feedDeps }) : undefined;
-  const identity = new IdentityStore(dir, clock);
-  stores.push(identity);
   const mcp = options.mcp === undefined ? undefined : mcpOver({ dir, clock, registry, inbox }, options.mcp);
   // Codes as `klyro identity code` makes them.
   const codes = identityCodes({ paths: { ...resolvePaths({}, dir), stateDir: dir }, clock });
@@ -124,7 +126,6 @@ export async function serve(options: { onAnswered?: (id: string) => void; ui?: b
       return { configFile, stateDir: dir, fields: configFields(config, raw), passkey };
     },
   } as unknown as AdminService;
-  const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
   const open = watched({ identity, signInConfig: signIn, clock });
   const start = (port: number) => startInboxServer({
     openSessions: open.openSessions,

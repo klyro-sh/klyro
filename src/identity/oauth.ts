@@ -337,6 +337,11 @@ export class OAuthClientStore {
   }
 }
 
+/** The page a client registered on, and so the one it was approved on. */
+export function clientPage({ origin }: Pick<OAuthClient, "origin">): "localhost" | "tailscale" {
+  return new URL(origin).hostname === "localhost" ? "localhost" : "tailscale";
+}
+
 function iso(ms: number): string {
   return new Date(ms).toISOString();
 }

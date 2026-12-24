@@ -38,7 +38,7 @@ export const ACTION_WORDS: Readonly<Record<string, string>> = {
   postMemoryForget: "Retired a fact",
   postMemoryRuling: "Made an owner ruling",
   postAdminAction: "Changed remote access",
-  postDevices: "Revoked devices or signed out everywhere",
+  postDevices: "Confirmed or revoked a device or client, or signed out everywhere",
   postHealthAction: "Ran a maintenance action",
   postOAuthAnswer: "Approved an OAuth client",
   postRunner: "Ran the runner",

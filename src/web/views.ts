@@ -3,12 +3,13 @@ import { stoppedOnLogin, workGoesOn } from "../pipeline/login-resume.js";
 import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
+import type { Notice } from "../identity/notices.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion } from "../pipeline/clerk.js";
-import { NeedNames, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
+import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline/state.js";
@@ -99,6 +100,8 @@ export interface WebViewDeps {
   readonly openPulls?: () => Promise<ReadonlyMap<string, string>>;
   /** Each ticket's failed CI run on its PR's current head (ci-runs.json matched against clerk.json): lowercased ticket ref to its GitHub Actions run URL. */
   readonly ciRuns?: () => Promise<ReadonlyMap<string, string>>;
+  /** The new devices and OAuth clients the owner has not confirmed; none while sign-in is off. */
+  readonly notices?: () => Promise<readonly Notice[]>;
   /** What GitHub knows about a merged PR and its ticket, read or kept, when the owner opens a shipped item. */
   readonly shippedDetail?: (pr: ChangeRef, ticket: TicketRef | undefined) => Promise<ShippedGitHub>;
 }
@@ -209,6 +212,7 @@ export class WebViews {
     for (const d of waitingDecisions) {
       needsYou.push({ kind: "decision", text: `Decision: ${d.posted.question}`, link: "/inbox", ...names.decision(d), related: [...ticketNeedRelated(d.posted.track, d.posted.ticket, sessions.rows, pulls, runs, d.posted.pr), decisionLink(d.posted.id)] });
     }
+    for (const notice of await (this.deps.notices?.() ?? Promise.resolve([]))) needsYou.push(noticeNeed(notice));
     // Ready tickets the runner holds behind a stalled worker are not items of their own: the
     // manager has an `overlap` event for each, and the stall clears or escalates by itself.
     // The stalled session's own item names them. None when the waits cannot be read.

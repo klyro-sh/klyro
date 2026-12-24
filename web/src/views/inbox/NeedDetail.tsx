@@ -9,6 +9,7 @@ import { RelatedBar } from "../../related";
 import type { Item } from "./items";
 
 const HEALTH = "/system?tab=health";
+const ACCESS = "/settings?section=access";
 
 export interface NeedDetailProps {
   readonly item: Item;
@@ -51,7 +52,7 @@ export function NeedDetail({ item, gone, arriving }: NeedDetailProps) {
           <>
             {actions.length > 0 && <Actions actions={actions} />}
             {!canAct && (actions.length > 0 || item.command !== undefined) && <p className="muted">Do this on Klyro's Mac.</p>}
-            {item.parts === undefined && <ItemLink link={item.link} health={canAct} />}
+            {item.parts === undefined && <ItemLink link={item.link} full={canAct} />}
             {item.command !== undefined && <Command command={item.command} />}
           </>
         )}
@@ -70,7 +71,7 @@ function Actions({ actions }: { actions: readonly OwnerAction[] }) {
     <div className="inbox-buttons inbox-actions">
       {actions.map((a, i) => (
         // By what it does, so that a button never turns into another one under the pointer or the focus.
-        <ActionButton key={[a.id, a.session, a.issue, a.status].join(" ")} action={a} primary={i === main} />
+        <ActionButton key={[a.id, a.session, a.issue, a.status, a.notice].join(" ")} action={a} primary={i === main} />
       ))}
     </div>
   );
@@ -96,12 +97,14 @@ function Command({ command }: { command: string }) {
   );
 }
 
-/** Where to deal with the item. `health` is whether this listener serves the Health page. */
-function ItemLink({ link, health }: { link: string | undefined; health: boolean }) {
+/** Where to deal with the item. `full` is whether this listener serves the Health and Settings pages. */
+function ItemLink({ link, full }: { link: string | undefined; full: boolean }) {
   const target = needHref(link);
   if (target === undefined) return null;
+  // Its button says already that this is done on Klyro's Mac.
+  if (target.href === ACCESS) return full ? <LinkRow label="Open Access" to={ACCESS} /> : null;
   if (target.href !== HEALTH) return <LinkRow label="Open its page" to={target.href} />;
-  return health ? <LinkRow label="Open Health" to={HEALTH} /> : <p className="muted">Health is on Klyro's Mac.</p>;
+  return full ? <LinkRow label="Open Health" to={HEALTH} /> : <p className="muted">Health is on Klyro's Mac.</p>;
 }
 
 /** Where the short PR ref may point: an https URL (a new tab) or a Klyro route (this tab). Re-checks the server's link; undefined means plain text. */

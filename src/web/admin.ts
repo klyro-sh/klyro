@@ -23,7 +23,7 @@ import { latestDigest, parseDigest } from "../memory-digest.js";
 import { cleanFact, cleanShort, type Fact, lastSeen, liveRepeat, type MemoryStore, memoryRepos, newFactId, pickFacts, type RulingChecks, rulingChecks, rulingStanding, rulingsFirst, searchTerms } from "../memory.js";
 import type { KeyFile, Signer } from "../decisions/passkey.js";
 import { parseRepoName } from "../github/refs.js";
-import { type ActionResult as OwnerActionResult, actionCommand } from "./shared-actions.js";
+import { actionCommand, type CommandResult } from "./shared-actions.js";
 import { reportsDir } from "../scorecard.js";
 import type { TriageRun } from "../triage-cost.js";
 import {
@@ -356,7 +356,7 @@ export class AdminService {
     reason: string,
     signed: { readonly at?: string | undefined; readonly assertion?: unknown },
     signer: RulingSigner,
-  ): Promise<OwnerActionResult> {
+  ): Promise<CommandResult> {
     try {
       const repo = parseRepoName(repoText);
       const facts = await this.deps.memory.facts(repo);

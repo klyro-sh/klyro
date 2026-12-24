@@ -256,6 +256,8 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
   const client = retryingOnce(() => signIn(deps));
   const clock = deps.clock ?? systemClock;
   const cache = createReadCache(deps.paths.cacheDir, clock);
+  const identity = identityStore(deps);
+  const signInSetting = signInConfig(deps);
   const shipped = new ShippedReader({ client, cache, clock, issueTtlMs: TRACK_TTL_MS });
   return new WebViews({
     registry: trackRegistry(deps.paths),
@@ -291,6 +293,7 @@ export function createWebViews(deps: ContextDeps, inbox: Inbox): WebViews {
       return pulls;
     },
     ciRuns: () => ciRunLinks(deps.paths.stateDir, clerkStateStore(deps)),
+    notices: async () => ((await signInSetting.signInOn()) ? identity.notices.open() : []),
     shippedDetail: (pr, ticket) => shipped.read(pr, ticket),
   });
 }

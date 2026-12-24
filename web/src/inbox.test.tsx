@@ -1079,6 +1079,7 @@ const need = (id: string, minutes: number | undefined, extra: Partial<NeedItem> 
 /** The entry GET /now has for an open decision itself. */
 const entryOf = (id: string): NeedItem => need(id, 5, { kind: "decision", label: "Decision" });
 const APPROVE = { id: "approve-merge", label: "Approve merge", issue: "o/r#4" } as const;
+const NOTICE = { id: "settle-notice", label: "It was me", notice: "device:0f0f0f0f-1111-4222-8333-444444444444" } as const;
 const terminal = (session: string) => ({ id: "open-terminal", label: "Open terminal", session }) as const;
 const peek = (session: string) => ({ id: "peek", label: "Peek", session }) as const;
 const held = (extra: Partial<NeedItem> = {}) => need("held:o/r#4", 3, { kind: "held", label: "Merge", ticket: "o/r#4", track: "o/r#1", actions: [APPROVE], ...extra });
@@ -1234,6 +1235,7 @@ describe("an open item", () => {
     ["a failed check", need("check:gh", undefined, { kind: "health", link: "/system?tab=health" }), { link: "Open Health" }],
     ["an unreadable track", need("track:o/r#1", undefined, { kind: "health", link: "https://github.com/o/r/issues/1" }), { link: "Open its page" }],
     ["the clerk's record", need("clerk:record", undefined, { kind: "health", label: "Klyro" }), {}],
+    ["a new device", need(NOTICE.notice, 1, { kind: "access", label: "New device", link: "/settings?section=access", actions: [NOTICE] }), { main: "It was me", link: "Open Access" }],
     ["a finding", need("finding:o/r#10", 1, { kind: "ticket", label: "Finding", link: "https://github.com/o/r/pull/10" }), { link: "Open its page" }],
     ["a failed merge question", need("merge-question:o/r#10", undefined, { kind: "ticket", label: "Merge", link: "https://github.com/o/r/pull/10", parts: PARTS, actions: [terminal("w"), peek("w")] }), {}],
   ])("shows %s with its texts, links, buttons and command", async (_, entry, { main: mainButton, dialog, link }) => {
@@ -1307,6 +1309,7 @@ describe("an open item", () => {
       held({ actions: [terminal("w"), APPROVE] }),
       need("trust:w", 2, { command: "klyro session attach w", actions: [terminal("w")] }),
       need("check:gh", 1, { kind: "health", link: "/system?tab=health" }),
+      need(NOTICE.notice, 1, { kind: "access", link: "/settings?section=access", actions: [NOTICE] }),
     ];
     const away = () => inDetail().queryByText("Do this on Klyro's Mac.") !== null;
     await show("/inbox", "wide", true);
@@ -1315,6 +1318,8 @@ describe("an open item", () => {
     expect([inDetail().queryByRole("link", { name: "Open terminal" }) !== null, away()]).toEqual([true, !full]);
     await click(itemRow("check:gh"));
     expect([inDetail().queryByRole("link", { name: "Open Health" }) !== null, inDetail().queryByText("Health is on Klyro's Mac.") !== null, away()]).toEqual([full, !full, false]);
+    await click(itemRow(NOTICE.notice));
+    expect([inDetail().queryByRole("button", { name: "It was me" }) !== null, inDetail().queryByRole("link", { name: "Open Access" }) !== null, away()]).toEqual([full, full, !full]);
   });
 });
 

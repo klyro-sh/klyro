@@ -37,6 +37,8 @@ export function ActionButton({ action, primary = false }: { action: OwnerAction;
         return specs.approveMerge(issue);
       case "set-status":
         return specs.setStatus(issue, action.status);
+      case "settle-notice":
+        return specs.settleNotice(action.notice ?? "");
     }
   };
   return (
