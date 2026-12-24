@@ -55,7 +55,7 @@ export class McpHttp {
     };
   }
 
-  /** The tools' services for one client: its writes carry its id, never the name it chose, and are limited. */
+  /** The tools' services for one client: its writes carry its id, never the name it chose, and are limited. The limit is on calls, so one that fails counts too. */
   servicesFor(client: string): McpServices {
     const writes = this.deps.writes(`mcp:${client}`);
     return {
@@ -147,12 +147,12 @@ export class McpEndpoint {
 
   /** The client whose live token for this page the request carries. */
   private async client(req: IncomingMessage): Promise<AcceptedClient> {
-    const sent = /^Bearer(?:\s+(.*))?$/i.exec(req.headers.authorization ?? "");
-    const found = sent === null ? undefined : await checkAccessToken(this.deps, sent[1] ?? "", this.resource);
+    const sent = bearerToken(req.headers.authorization ?? "");
+    const found = sent === undefined ? undefined : await checkAccessToken(this.deps, sent, this.resource);
     // Asked after the token, which does not count either while sign-in is off.
     if (!(await signInNeeded(this.deps))) throw notFound();
     if (found !== undefined) return found;
-    if (sent === null) throw new OAuthError(401, "invalid_request", "an access token is needed", this.challenge(CLIENT_SCOPES));
+    if (sent === undefined) throw new OAuthError(401, "invalid_request", "an access token is needed", this.challenge(CLIENT_SCOPES));
     throw new OAuthError(401, "invalid_token", "the access token does not count here", this.challenge(CLIENT_SCOPES, "invalid_token"));
   }
 
@@ -169,6 +169,12 @@ export class McpEndpoint {
     const parts = [...(error !== undefined ? [`error="${error}"`] : []), `resource_metadata="${this.metadataUrl}"`, `scope="${scopes.join(" ")}"`];
     return { "WWW-Authenticate": `Bearer ${parts.join(", ")}` };
   }
+}
+
+/** What an `Authorization` header gives as its bearer token, maybe empty; undefined for another scheme or none. */
+function bearerToken(header: string): string | undefined {
+  const [scheme = ""] = header.split(" ", 1);
+  return scheme.toLowerCase() === "bearer" ? header.slice(scheme.length).trim() : undefined;
 }
 
 /** The body as one JSON value. MCP dropped batches, so an array is refused; what else is no JSON-RPC message the SDK refuses. */
@@ -200,10 +206,12 @@ async function answer(req: IncomingMessage, res: ServerResponse, url: string, me
     await server.connect(transport);
     const response = await transport.handleRequest(new Request(url, { method: "POST", headers }), { parsedBody: message });
     const text = await response.text();
+    // Before the headers go out, so that a failure here still gets the fixed 500.
+    const body = response.status === 400 ? withoutData(text) : text;
     if (res.destroyed) return;
     const type = response.headers.get("content-type");
     res.writeHead(response.status, { ...SECURITY_HEADERS, ...(type !== null ? { "Content-Type": type } : {}) });
-    res.end(response.status === 400 ? withoutData(text) : text);
+    res.end(body);
   } finally {
     await server.close();
   }

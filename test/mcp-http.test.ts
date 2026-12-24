@@ -5,6 +5,7 @@ import type { OAuthClientProvider } from "@modelcontextprotocol/sdk/client/auth.
 import { UnauthorizedError } from "@modelcontextprotocol/sdk/client/auth.js";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
+import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { OAuthClientInformationMixed, OAuthTokens } from "@modelcontextprotocol/sdk/shared/auth.js";
 import { Protocol } from "@modelcontextprotocol/sdk/shared/protocol.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -345,13 +346,14 @@ describe("the checks before a call", () => {
     const inAddress = await w.post(undefined, message, {}, `/mcp?access_token=${token}`);
     expect([inAddress.status, inAddress.text.includes(token)]).toEqual([400, false]);
     expect((await w.post(token, message)).status).toBe(200);
-    expect(list).toHaveBeenCalledTimes(1);
+    expect((await w.post(undefined, message, { Authorization: `bearer  ${token}` })).status).toBe(200);
+    expect(list).toHaveBeenCalledTimes(2);
     w.clock.advance(HOUR);
     expect((await w.post(token, message)).headers["www-authenticate"]).toBe(refused(w, "read records", "invalid_token"));
     await writeFile(join(w.dir, "identity", "oauth.json"), "{");
     const unread = await w.post(token, message);
     expect([unread.status, unread.headers["www-authenticate"]]).toEqual([401, refused(w, "read records", "invalid_token")]);
-    expect(list).toHaveBeenCalledTimes(1);
+    expect(list).toHaveBeenCalledTimes(2);
   });
 
   it("run again once the body is read", async () => {
@@ -564,7 +566,11 @@ describe("errors", () => {
     const notification = await w.post(token, { jsonrpc: "2.0", method: "notifications/initialized", params: { what: "marker" } });
     expect([notification.status, notification.body]).toEqual([400, { jsonrpc: "2.0", error: { code: -32700, message: "Parse error" }, id: null }]);
     expect(w.log).toEqual(["An MCP request over HTTP failed."]);
-    for (const text of [...answers.map((a) => a.text), request.text, notification.text, ...w.log]) {
+    vi.spyOn(WebStandardStreamableHTTPServerTransport.prototype, "handleRequest").mockResolvedValueOnce(new Response(SECRET, { status: 400 }));
+    const unreadable = await w.call(token, "finding_add", marked);
+    expect([unreadable.status, unreadable.body.error]).toEqual([500, "server_error"]);
+    expect(w.log).toEqual(["An MCP request over HTTP failed.", "An MCP request over HTTP failed."]);
+    for (const text of [...answers.map((a) => a.text), request.text, notification.text, unreadable.text, ...w.log]) {
       for (const word of ["fake-test-secret", "/Users", "marker", token]) expect(text).not.toContain(word);
     }
   });
