@@ -426,8 +426,9 @@ async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name
   try {
     newest = await newestSnapshot(dir);
   } catch (error) {
-    // Such as a file in the folder's place, or a folder Klyro may not read.
-    return { status: "fail", detail: (error as Error).message, fixes: [settingLink("snapshots.dir")] };
+    // Only the file system's own refusal points at the setting, such as a file in the folder's place, or a folder Klyro may not read.
+    if (error instanceof Error && "syscall" in error) return { status: "fail", detail: error.message, fixes: [settingLink("snapshots.dir")] };
+    throw error;
   }
   if (newest === undefined) {
     const born = await stat(deps.paths.stateDir).then((s) => s.birthtimeMs || s.mtimeMs, () => now);
