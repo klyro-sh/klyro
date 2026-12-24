@@ -5,6 +5,7 @@
  * so the browser bundle can use it.
  */
 
+import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { RelatedLink } from "./shared.js";
 
@@ -447,12 +448,12 @@ export function switchChangeSigned(name: string, value: string): boolean {
 
 // ---- Passkey and remote access ----
 
-export interface PasskeyStatus {
+export interface PasskeyStatus extends WithKeyKind {
   readonly registered: boolean;
   readonly registeredAt?: string;
 }
 
-export interface RemoteKeyRow {
+export interface RemoteKeyRow extends WithKeyKind {
   readonly id: string;
   readonly label: string;
   readonly origin: string;
@@ -476,7 +477,7 @@ export interface RemoteView {
 }
 
 /** One device signed in to either page: the record of one passkey, which browsers that share a synced passkey share. */
-export interface DeviceRow {
+export interface DeviceRow extends WithKeyKind {
   readonly id: string;
   /** The page it is for: the localhost page's or the Tailscale page's. */
   readonly kind: "local-browser" | "remote-browser";

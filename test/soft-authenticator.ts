@@ -1,14 +1,15 @@
 import { createHash, generateKeyPairSync, type KeyObject, randomBytes, sign } from "node:crypto";
 
 /**
- * A software passkey for tests: real ES256 keys, real authenticator data
- * and signatures, so the server's real WebAuthn checks run against it.
+ * A software passkey for tests: real ES256 or ML-DSA-44 keys, real
+ * authenticator data and signatures, so the server's real WebAuthn checks run
+ * against it.
  */
 export class SoftAuthenticator {
   readonly credentialId = randomBytes(16);
   private readonly privateKey: KeyObject;
-  private readonly x: Buffer;
-  private readonly y: Buffer;
+  /** The COSE public key: what a registration carries and the key files store. */
+  private readonly cose: Buffer;
   counter = 0;
   /** Set to false to act like a key that skipped Touch ID. */
   userVerified = true;
@@ -16,33 +17,51 @@ export class SoftAuthenticator {
   constructor(
     readonly origin = "http://localhost:6767",
     readonly rpId = "localhost",
+    readonly algorithm: "ES256" | "ML-DSA-44" = "ES256",
   ) {
+    if (algorithm === "ML-DSA-44") {
+      const { privateKey, publicKey } = generateKeyPairSync("ml-dsa-44");
+      this.privateKey = privateKey;
+      // The raw key is the last 1312 bytes of its SPKI form.
+      const raw = publicKey.export({ format: "der", type: "spki" }).subarray(-1312);
+      this.cose = cbor(
+        new Map<number, unknown>([
+          [1, 7],
+          [3, -48],
+          [-1, raw],
+        ]),
+      );
+      return;
+    }
     const { privateKey, publicKey } = generateKeyPairSync("ec", { namedCurve: "P-256" });
     this.privateKey = privateKey;
     const jwk = publicKey.export({ format: "jwk" });
-    this.x = Buffer.from(jwk.x ?? "", "base64url");
-    this.y = Buffer.from(jwk.y ?? "", "base64url");
+    this.cose = cbor(
+      new Map<number, unknown>([
+        [1, 2],
+        [3, -7],
+        [-1, 1],
+        [-2, Buffer.from(jwk.x ?? "", "base64url")],
+        [-3, Buffer.from(jwk.y ?? "", "base64url")],
+      ]),
+    );
   }
 
   get id(): string {
     return this.credentialId.toString("base64url");
   }
 
+  /** The public key as `passkey.json` and `remote-keys.json` store it. */
+  get publicKey(): string {
+    return this.cose.toString("base64url");
+  }
+
   /** What navigator.credentials.create() returns, as JSON. */
   register(options: { challenge: string }): RegistrationJson {
     const clientDataJSON = this.clientData("webauthn.create", options.challenge);
-    const cose = cbor(
-      new Map<number, unknown>([
-        [1, 2],
-        [3, -7],
-        [-1, 1],
-        [-2, this.x],
-        [-3, this.y],
-      ]),
-    );
     const idLength = Buffer.alloc(2);
     idLength.writeUInt16BE(this.credentialId.length);
-    const authData = Buffer.concat([this.authData(0x40), Buffer.alloc(16), idLength, this.credentialId, cose]);
+    const authData = Buffer.concat([this.authData(0x40), Buffer.alloc(16), idLength, this.credentialId, this.cose]);
     const attestationObject = cbor(
       new Map<string, unknown>([
         ["fmt", "none"],
@@ -68,7 +87,8 @@ export class SoftAuthenticator {
     this.counter += 1;
     const clientDataJSON = this.clientData("webauthn.get", overrides.challenge ?? options.challenge, overrides.origin);
     const authData = this.authData(0);
-    const signature = sign("sha256", Buffer.concat([authData, createHash("sha256").update(clientDataJSON).digest()]), this.privateKey);
+    // ML-DSA takes the message itself, with no separate digest.
+    const signature = sign(this.algorithm === "ES256" ? "sha256" : null, Buffer.concat([authData, createHash("sha256").update(clientDataJSON).digest()]), this.privateKey);
     return {
       id: this.id,
       rawId: this.id,

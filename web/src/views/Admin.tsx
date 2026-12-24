@@ -12,7 +12,7 @@ import { PasskeyNotice } from "./PasskeyNotice";
 import { type SectionId, useDraft } from "./Settings";
 import { ACCESS_GROUPS, inConfigSection } from "./settings/areas";
 import { ConfigSection } from "./settings/ConfigSection";
-import { Devices } from "./settings/Devices";
+import { Devices, keyKindText } from "./settings/Devices";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
 import { confirmed, type SettingResult as Result } from "./settings/SettingRow";
@@ -84,8 +84,11 @@ export function AdminSections({
   setRemote: (view: RemoteView) => void;
   reload: () => Promise<void>;
 }) {
+  // How often the Mac's passkey changed on this page: the signed-in devices follow a new one.
+  const [passkeyChanges, setPasskeyChanges] = useState(0);
   // Both views say whether a passkey is registered, and the event stream may be down.
   const passkeyChanged = async () => {
+    setPasskeyChanges((n) => n + 1);
     await Promise.all([reload(), config.reload()]);
   };
   // The Remote access card shows what a remote.* row changes, and reads it again without waiting for the event stream.
@@ -104,7 +107,7 @@ export function AdminSections({
       </div>
       <div hidden={section !== "access"}>
         <SignOut />
-        <Devices shown={section === "access"} passkey={remote?.passkey.registered} />
+        <Devices shown={section === "access"} passkey={remote?.passkey.registered} changes={passkeyChanges} />
         <PasskeySection remote={remote} reload={passkeyChanged} />
         <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
         <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
@@ -289,11 +292,20 @@ function Field({ field, save }: { field: ConfigField; save: (field: ConfigField,
   );
 }
 
+/** Shown where a card has a classical key, once: nothing is wrong, and how to replace it one day. */
+const CLASSICAL = "A classical key works as before. Most devices cannot make another kind yet, and nothing needs to be done now.";
+const MAY_BE_CLASSICAL = "Klyro asks for a quantum-safe key first, but the browser and the authenticator choose, so the new key may be classical again. This card then shows what it is.";
+
 function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; reload: () => Promise<void> }) {
   const [result, setResult] = useState<Result>();
   const status = remote?.passkey;
   const signIn = useIdentity().view?.signIn === true;
   const onTailscale = useActions().remote;
+  const explanation = status?.keyKind?.quantumSafe === false && (
+    <p className="muted small">
+      {CLASSICAL} To replace it later with a device that can make a quantum-safe key, {onTailscale ? "do it on Klyro's Mac, under Access" : "use Replace"}. {MAY_BE_CLASSICAL} Answers the old key signed then stop counting as signed, and owner rulings it signed become ordinary facts. The MCP clients it approved keep their access.
+    </p>
+  );
 
   const register = async () => {
     try {
@@ -306,7 +318,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   };
 
   const replace = async () => {
-    if (!confirm("Replace your passkey? You sign once with the current one, then register the new one. Answers signed with the old one stop counting as signed.")) return;
+    if (!confirm("Replace your passkey? You sign once with the current one, then register the new one. The new key may be classical again. Answers signed with the old one stop counting as signed, and owner rulings it signed become ordinary facts.")) return;
     try {
       const assertion = await signChange({ kind: "admin", action: { id: "passkey-replace" } }, onTailscale);
       const answer = await api<{ options: unknown }>("/api/admin/passkey/replace", { assertion });
@@ -328,12 +340,18 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
         {status === undefined ? (
           <p className="muted">Loading…</p>
         ) : onTailscale ? (
-          <p>
-            {status.registered ? `Klyro's Mac has a passkey${status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}.` : "Klyro's Mac has no passkey."} <OnMac />
-          </p>
+          <>
+            <p>
+              {status.registered ? `Klyro's Mac has a passkey${status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}.` : "Klyro's Mac has no passkey."} <OnMac />
+            </p>
+            {status.registered && <p>Its key: {keyKindText(status)}.</p>}
+            {explanation}
+          </>
         ) : status.registered ? (
           <>
             <p>A passkey is registered{status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}. It signs risky answers and the changes on this page that weaken a safety check.</p>
+            <p>Its key: {keyKindText(status)}.</p>
+            {explanation}
             <p className="inline">
               <button type="button" onClick={() => void replace()}>
                 Replace
@@ -366,6 +384,24 @@ const REMOTE_OFF_QUESTION = "Turn remote access off? Your devices stop reaching 
 function setUpQuestion(full: boolean): string {
   if (!full) return "Turn remote access on? Devices signed in to your Tailscale login can then read Klyro and answer decisions.";
   return "Turn remote access on? Full portal over Tailscale is on, so the whole portal opens: devices signed in to your Tailscale login can then use every owner action and the web terminal, which runs commands on this Mac as you. While passkey sign-in is on, a device also needs a passkey sign-in; while it is off, it needs none.";
+}
+
+/**
+ * Explains classical keys under Device passkeys: that they work as before, how to replace one later, and what that costs.
+ * The order it gives matters: while a device's passkey is still registered, the browser is told not to make another, so
+ * the owner removes it before they register the device again.
+ */
+function ClassicalDevices({ onTailscale }: { onTailscale: boolean }) {
+  return (
+    <>
+      <p className="muted small">
+        {CLASSICAL} To replace one later, for a device that can make a quantum-safe key, have Klyro's Mac at hand. First remove the passkey under Device passkeys, then register the device again with a new code from {onTailscale ? "Access on Klyro's Mac" : "here"}. {MAY_BE_CLASSICAL}
+      </p>
+      <p className="muted small">
+        Removing has a cost: answers the passkey signed stop counting as signed, owner rulings it signed become ordinary facts, and the MCP clients it approved lose their access. The device is signed out at once and gets back in only with a new code. Revoking a device under Signed-in devices does not replace its passkey.
+      </p>
+    </>
+  );
 }
 
 function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteView | undefined; setRemote: (view: RemoteView) => void; reload: () => Promise<void>; config: ConfigSource }) {
@@ -503,6 +539,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                   Code <strong>{code.code}</strong>: open <a href={code.url}>{code.url}</a> on your device before {new Date(code.expires).toLocaleTimeString()} and enter it there. It is shown only now.
                 </p>
               )}
+              {remote.keys.some((k) => k.keyKind?.quantumSafe === false) && <ClassicalDevices onTailscale={onTailscale} />}
               {remote.keys.length === 0 ? (
                 <p className="empty">No remote passkeys.</p>
               ) : (
@@ -521,6 +558,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                         </>
                       ),
                     },
+                    { key: "key", header: "Key", render: (k) => keyKindText(k) },
                     { key: "page", header: "Page", render: (k) => k.origin },
                     { key: "registered", header: "Registered", render: (k) => ago(k.registeredAt) },
                     {
@@ -531,7 +569,7 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
                           type="button"
                           className="secondary"
                           title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
-                          onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts.`)}
+                          onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.`)}
                         >
                           Remove
                         </button>

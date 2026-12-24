@@ -85,6 +85,41 @@ describe("the signed-in devices", () => {
     expect(screen.getByRole("heading", { name: "Device passkeys" })).toBeDefined();
   });
 
+  it("says in words whether each key is classical or quantum-safe, with its algorithm, or that it is not known", async () => {
+    routes[`GET ${DEVICES}`] = {
+      devices: [
+        { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } },
+        { ...MINE, id: "id-safe", label: "Laptop", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
+        PHONE,
+      ],
+    };
+    await open();
+    const [classical, safe, unknown] = rows().map((r) => r.textContent);
+    expect(classical).toContain("classical, ES256");
+    expect(classical).not.toContain("quantum-safe");
+    expect(safe).toContain("quantum-safe, ML-DSA-44");
+    expect(safe).not.toContain("classical");
+    expect(unknown).toContain("algorithm not known");
+    expect(unknown).not.toMatch(/classical|quantum-safe/);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("shows the new key's kind once the Mac's passkey is replaced, without waiting for the next read", async () => {
+    const mine = { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } };
+    routes[`GET ${DEVICES}`] = { devices: [mine] };
+    routes["POST /api/admin/passkey/replace"] = { options: { challenge: "abc" } };
+    routes["POST /api/passkey/register"] = () => {
+      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }] };
+      return { registered: true };
+    };
+    vi.stubGlobal("confirm", () => true);
+    await open();
+    await press("Replace");
+    await flush();
+    expect(screen.getByText("Replaced the passkey.")).toBeDefined();
+    expect(rows()[0]?.textContent).toContain("quantum-safe, ML-DSA-44");
+  });
+
   it("asks before a revoke: what it does, what it leaves, and nothing is sent on a no", async () => {
     await open();
     await press(`Revoke ${MARKUP}`);
