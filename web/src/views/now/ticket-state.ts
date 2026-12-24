@@ -1,7 +1,7 @@
 // What the board says of a ticket, on its card and in its panel, in fixed words and without React. No model writes them.
 import { blockersText } from "../../../../src/tickets/priority-text";
 import { activityText, type NeedItem, type TicketCard, type TicketStatusName, type TrackBoard } from "../../../../src/web/shared";
-import { byTime } from "../inbox/items";
+import { byTime } from "../../by-time";
 
 /** A ticket where the board has it: its card, the column it is in and the track. */
 export interface Place {

@@ -1,6 +1,6 @@
 // Which tickets of a track stand in which stage of the Board, in what order, and what its counts say. Without React.
 import { type NeedItem, type NowView, type ShippedView, TICKET_STATUSES, type TicketCard, type TicketStatusName, type TrackBoard } from "../../../../src/web/shared";
-import { byTime } from "../inbox/items";
+import { byTime } from "../../by-time";
 import { entryFor, type Place, sameRef } from "./ticket-state";
 
 /** A stage shows this many cards at first, and always all that need the owner. */

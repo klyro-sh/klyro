@@ -1,4 +1,5 @@
 // The rules for which entries of GET /now the Inbox lists beside its decisions, and what its heading says, without React.
+import { byTime } from "../../by-time";
 import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
 import { groupOf, kindOf } from "../../decision-groups";
 
@@ -21,12 +22,6 @@ export function itemsOf(entries: readonly NeedItem[], decisions: readonly Decisi
     .filter((entry) => entry.kind !== "decision" && !decisions.some((view) => covers(view, entry)))
     .map((entry) => ({ ...entry, id: entry.id ?? `item:${entry.kind}:${entry.text}` }))
     .sort((a, b) => byTime(a.since, b.since));
-}
-
-/** Orders two ISO times, the older first and none last. */
-export function byTime(a: string | undefined, b: string | undefined): number {
-  const [x, y] = [a, b].map((at) => (at === undefined ? Number.POSITIVE_INFINITY : Date.parse(at))) as [number, number];
-  return x < y ? -1 : x > y ? 1 : 0;
 }
 
 export interface Read {

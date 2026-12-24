@@ -34,7 +34,7 @@ export interface CardsProps {
 }
 
 export interface StageProps extends CardsProps {
-  /** Names the track and the stage, for the focus. */
+  /** For the focus: no other stage on the page has it. A row's holds its track; a phone shows each stage once, whatever is picked. */
   readonly id: string;
   readonly stage: Stage;
   /** The name of a card's track, where the cards stand under more than one. */
