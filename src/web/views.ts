@@ -4,7 +4,7 @@ import { LOGIN_PROBLEM } from "../sessions/api-errors.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import type { Clock } from "../clock.js";
 import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
-import { ASK_FIRST_GATES, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
+import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import { CLERK_SESSION, errorReason, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion, reviewStuckPull } from "../pipeline/clerk.js";
@@ -52,6 +52,7 @@ import {
   WEB_CONFIG_KEYS,
   type WebConfigKey,
   type WorkerCount,
+  MANAGER_GATES,
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
@@ -1113,6 +1114,9 @@ export function withDecisionRelated<T extends { readonly decision: { readonly po
   return views.map((v) => ({ ...v, related: decisionRelated(v.decision.posted) }));
 }
 
+/** Typed from the config's gates, so one added there and not to the page's list does not compile. */
+const managerGates: { readonly [K in DecidableAskFirst]: `gates.${(typeof ASK_FIRST_GATES)[K]}` } = MANAGER_GATES;
+
 /**
  * The settings that can change when Klyro asks this decision's question, picked by what the decision is and never by
  * its text, which a session may have written. None for a question no setting changes.
@@ -1121,7 +1125,7 @@ export function decisionSettings(decision: Pick<Decision, "posted">): DecisionSe
   const { askFirst, track, trust } = decision.posted;
   if (isClerkMergeQuestion(decision)) return [{ key: "track.autoMerge", track }, { key: "gates.sensitiveExcept" }];
   if (isClerkAcceptQuestion(decision)) return [{ key: "gates.acceptResults" }];
-  if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: `gates.${ASK_FIRST_GATES[askFirst]}` }];
+  if (askFirst === "message-people" || askFirst === "breaking-changes") return [{ key: managerGates[askFirst] }];
   // The gate covers worker folders only: a manager's folder always asks.
   if (trust?.role === "worker") return [{ key: "gates.folderTrust" }];
   return [];

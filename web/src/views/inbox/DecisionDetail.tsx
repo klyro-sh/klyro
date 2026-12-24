@@ -1,5 +1,5 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DecisionSetting, DecisionViewJson, NeedItem } from "../../../../src/web/shared";
+import { type DecisionSetting, type DecisionViewJson, MANAGER_GATES, type NeedItem } from "../../../../src/web/shared";
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { useActions } from "../../action-dialog";
 import { Button, FactList, type FactListProps, TextField } from "../../components";
@@ -253,8 +253,7 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
   );
 }
 
-/** The gates that let a track's managers decide, and nobody else. */
-const MANAGER_GATES: readonly string[] = ["gates.messagePeople", "gates.breakingChanges"];
+const managerGates: readonly string[] = Object.values(MANAGER_GATES);
 
 /** Links to the settings that can change when Klyro asks this. A key with no help in this page's catalogue is left out. */
 function Settings({ settings = [] }: { settings: readonly DecisionSetting[] | undefined }) {
@@ -273,7 +272,7 @@ function Settings({ settings = [] }: { settings: readonly DecisionSetting[] | un
           </li>
         ))}
       </ul>
-      {known.some(({ key }) => MANAGER_GATES.includes(key)) && <p className="muted">It covers a track's managers only: a worker and the triage always ask.</p>}
+      {known.some(({ key }) => managerGates.includes(key)) && <p className="muted">It covers a track's managers only: a worker and the triage always ask.</p>}
     </div>
   );
 }

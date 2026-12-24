@@ -465,6 +465,9 @@ export interface DecisionJson {
   readonly withdrawn?: { readonly reason: string; readonly at: string; readonly by?: "clerk" | undefined };
 }
 
+/** The gate of each "ask first" item that lets a track's managers decide, and nobody else. src/web/views.ts checks it against the config's. */
+export const MANAGER_GATES = { "message-people": "gates.messagePeople", "breaking-changes": "gates.breakingChanges" } as const;
+
 /** A setting that can change when Klyro asks a question: its key in the catalogue and, for a track's switch, the track. */
 export interface DecisionSetting {
   readonly key: string;
