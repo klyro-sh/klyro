@@ -70,9 +70,12 @@ export class OpenSessions {
   /** Ends what is no longer let in. Resolves after a look that began after this call, so a change made before it counts. */
   look(): Promise<void> {
     if (this.running === undefined) {
-      this.running = this.lookNow().finally(() => {
-        this.running = undefined;
-      });
+      // It never rejects: the look that waits for this one, and every later one, must still run.
+      this.running = this.lookNow()
+        .catch((error: unknown) => this.deps.log?.(`the look at what is open failed: ${(error as Error).message}`))
+        .finally(() => {
+          this.running = undefined;
+        });
       return this.running;
     }
     this.next ??= this.running.then(() => {
@@ -86,7 +89,8 @@ export class OpenSessions {
     const entries = [...this.entries];
     if (entries.length === 0 || !(await this.signInOn())) return;
     const claimed = entries.flatMap((entry) => (entry.claim !== undefined ? [{ entry, claim: entry.claim }] : []));
-    const live = claimed.length === 0 ? [] : await this.deps.identity.live(claimed.map((c) => c.claim));
+    // What cannot be read lets nobody in.
+    const live = claimed.length === 0 ? [] : await this.deps.identity.live(claimed.map((c) => c.claim)).catch(() => []);
     const kept = new Set<Entry>();
     claimed.forEach(({ entry }, i) => {
       const session = live[i];

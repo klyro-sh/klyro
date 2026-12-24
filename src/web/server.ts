@@ -134,7 +134,7 @@ export interface RunningInboxServer {
   readonly port: number;
   readonly url: string;
   /** Makes the handlers of the local-only routes for a Tailscale listener while `remote.full` is on (fullRemoteHandlers), with that listener's own signer and sign-in page. */
-  readonly fullRemote: (remote: Signer, page?: SignInPage) => Handlers;
+  readonly fullRemote: (remote: Signer, page: SignInPage) => Handlers;
   /** The config keys `POST /admin/config` takes, for the Tailscale listener's challenges. */
   readonly listedConfig: () => Promise<Pick<ConfigView, "fields">>;
   close(): Promise<void>;

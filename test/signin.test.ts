@@ -889,6 +889,24 @@ describe("an open event stream", () => {
     next.leave();
   });
 
+  it("ends when the sessions cannot be asked about, and goes on looking after that", async () => {
+    const s = await devicesRig();
+    const mine = await listen(s.server.port, s.mine);
+    await s.open.turn();
+    vi.spyOn(s.identity, "live").mockRejectedValueOnce(new Error("no"));
+    // The second look waits for the one that fails.
+    await Promise.all([s.open.openSessions.look(), s.open.openSessions.look()]);
+    await settle(mine.ended);
+    expect(mine.ended()).toBe(true);
+    const others = await listen(s.server.port, s.others);
+    await s.open.turn();
+    expect(others.ended()).toBe(false);
+    await outside(s).endSession(s.others);
+    await s.open.turn();
+    await settle(others.ended);
+    expect(others.ended()).toBe(true);
+  });
+
   it("destroys the connection when what was sent never leaves", async () => {
     const cuts: Array<() => void> = [];
     const s = await devicesRig({ feedDeps: { after: (_ms, fn) => (cuts.push(fn), () => {}) } });
