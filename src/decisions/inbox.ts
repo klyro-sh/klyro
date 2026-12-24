@@ -90,8 +90,8 @@ export class Inbox {
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
-   * result acceptance), `finding-` (a held review finding) or `close-track-` (a finished track), are posted only by Klyro's clerk (`clerk: true`),
-   * never by a session.
+   * result acceptance), `finding-` (a held review finding) or `close-track-` (a finished track), or whose session is
+   * "clerk", such as the merge question, are posted only by Klyro's clerk (`clerk: true`), never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
     if (options.clerk !== true) refuseClerkOnly(input);
@@ -299,6 +299,9 @@ function refuseClerkOnly(input: unknown): void {
   if (claimsReservedPrefix(input, "close-track-")) {
     throw new DecisionError(`only Klyro's clerk asks the owner to close a finished track; a session cannot post a decision whose id starts with "close-track-"`);
   }
+  if (claimsClerkSession(input)) {
+    throw new DecisionError('only Klyro\'s clerk posts as "clerk"; a session posts a decision under its own name');
+  }
 }
 
 /**
@@ -333,6 +336,13 @@ function claimsReservedPrefix(input: unknown, prefix: string): boolean {
   if (input === null || typeof input !== "object") return false;
   const id = (input as Record<string, unknown>).id;
   return typeof id === "string" && id.trim().toLowerCase().startsWith(prefix);
+}
+
+/** Whether input someone wants to post names the clerk as who asks. The schema trims the session, so this does too. */
+function claimsClerkSession(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  const { session } = input as Record<string, unknown>;
+  return typeof session === "string" && session.trim().toLowerCase() === "clerk";
 }
 
 /** The event text for an answered trust decision: the clerk acts on it, not the manager. */

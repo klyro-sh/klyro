@@ -148,7 +148,7 @@ describe("the Safety section", () => {
     const names = [...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent);
     expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Feedback", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
-    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Claude Code", "Before a merge"]);
+    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "What Klyro asks you first", "Before a merge"]);
     for (const key of KEYS) {
       const help = SETTINGS_HELP[key]!;
       expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
@@ -161,22 +161,22 @@ describe("the Safety section", () => {
 
   it("leaves its keys out of All settings, which keeps every other key", async () => {
     const view = configView();
-    const extra = { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true } as const;
+    const extra = { key: "providers.linear", group: "providers", type: "object", nullable: true, value: "null", default: "null", set: false, signed: true } as const;
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, extra] });
     const all = screen.getByRole("heading", { name: "All settings" }).closest("section") as HTMLElement;
-    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-maxWorkingSessions", "config-gates.autoMerge"]);
+    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-maxWorkingSessions", "config-providers.linear"]);
     expect(within(all).getByText(/those under Safety/)).toBeTruthy();
-    expect(findRow("gates.autoMerge")).toBeNull();
+    expect(findRow("providers.linear")).toBeNull();
+    expect(all.textContent).not.toContain("gates.");
   });
 
-  it("says which runtime its Claude Code settings are for, and where another's are set", async () => {
+  it("says where a runtime is added, removed and picked for a role", async () => {
     await open();
     const note = safety().querySelector("h2 + p") as HTMLElement;
-    expect(note.textContent).toContain("All settings");
-    expect(note.textContent).not.toContain("not here yet");
-    expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["claude-code", "runtimes"]);
+    for (const text of ["Runtimes", "add and remove", "Sessions & roles"]) expect(note.textContent).toContain(text);
+    expect(note.textContent).not.toContain("All settings");
     const hint = (document.getElementById("config-runtimes")?.closest(".row") as HTMLElement).textContent;
-    for (const text of ["guard", "permission mode", "command", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
+    for (const text of ["own settings", "adds and removes", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
   });
 
   it("shows the guard off, and changed, when that is the value in use", async () => {
@@ -461,9 +461,9 @@ describe("All settings", () => {
   const status = () => screen.getByRole("heading", { name: "All settings", hidden: true }).closest("section")?.querySelector('p[role="status"]')?.textContent;
   const RUNTIMES_VALUE = '{"second":{"kind":"claude-code"}}';
   const more = (key: string, type: "string" | "boolean", value: string) => ({ key, group: "general", type, nullable: false, value, default: value, set: false, signed: true }) as const;
-  const openAll = (merge = "false") => {
+  const openAll = () => {
     const view = configView();
-    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("gates.autoMerge", "boolean", merge)] });
+    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"')] });
   };
 
   it.each([
@@ -483,17 +483,6 @@ describe("All settings", () => {
       ["/api/admin/sign", { action: { kind: "config", key, value } }],
       ["/api/admin/config", { key, value, assertion: { id: "cred" } }],
     ]);
-  });
-
-  it.each([
-    ["true", "false"],
-    ["false", "true"],
-  ])("asks before gates.autoMerge is set to %s, since its question names no value", async (value, saved) => {
-    await openAll(saved);
-    fireEvent.click(all("gates.autoMerge"));
-    await saveAll("gates.autoMerge");
-    expect(confirm).toHaveBeenCalledExactlyOnceWith(question("gates.autoMerge"));
-    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "gates.autoMerge", value }]);
   });
 
   it("asks nothing for a key without a question", async () => {
@@ -634,6 +623,86 @@ describe("the question before a change", () => {
     expect(confirm).not.toHaveBeenCalled();
     expect(sentTo("/api/admin/sign")).toEqual([{ action: { kind: "config", key, value: "true" } }]);
     expect(sentTo("/api/admin/config")).toEqual([{ key, value: "true", assertion: { id: "cred" } }]);
+  });
+});
+
+describe("the gates", () => {
+  const TRUST = "gates.folderTrust";
+  const choose = (key: string, value: string) => async () => {
+    type(key, value);
+    await press(key);
+  };
+  const trust = async () => {
+    add(TRUST, "o/r");
+    await press(TRUST);
+  };
+  const untrust = async () => {
+    await click(within(rowOf(TRUST)).getByRole("button", { name: /^Remove o\/r/ }));
+    await press(TRUST);
+  };
+  /** Each gate with a value that is not its default, as saved and as sent, and how the owner changes it there and back. */
+  const switched = (key: string, value: "true" | "false") => [key, value, value, () => click(field(key)), value === "true" ? "false" : "true", () => click(field(key))] as const;
+  const chosen = (key: string, value: string) => [key, `"${value}"`, value, choose(key, value), "ask", choose(key, "ask")] as const;
+  const GATES: ReadonlyArray<readonly [key: string, saved: string, sent: string, loosen: () => Promise<unknown>, back: string, tighten: () => Promise<unknown>]> = [
+    switched("gates.autoMerge", "true"),
+    switched("gates.holdNewDependencies", "false"),
+    switched("gates.requireSignature", "false"),
+    chosen("gates.acceptResults", "auto"),
+    chosen("gates.messagePeople", "decide"),
+    chosen("gates.breakingChanges", "decide"),
+    [TRUST, '["o/r"]', '["o/r"]', trust, "[]", untrust],
+  ];
+  const ways = GATES.flatMap(([key, saved, sent, loosen, back, tighten]) => [
+    { key, way: "looser", values: {}, value: sent, change: loosen },
+    { key, way: "back to its default", values: { [key]: saved }, value: back, change: tighten },
+  ]);
+
+  it.each(ways)("asks before $key goes $way, and sends nothing when declined", async ({ key, values, change }) => {
+    agree = false;
+    await open(undefined, configView(values));
+    await change();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
+    expect(sentBodies()).toEqual([]);
+    expect(resultOf(key)?.textContent).toBe("");
+  });
+
+  it.each(ways)("signs and posts once when $key goes $way", async ({ key, values, value, change }) => {
+    await open(undefined, configView(values));
+    await change();
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
+    expect(sentBodies().map(({ path, body }) => [path, body])).toEqual([
+      ["/api/admin/sign", { action: { kind: "config", key, value } }],
+      ["/api/admin/config", { key, value, assertion: { id: "cred" } }],
+    ]);
+    expect(resultOf(key)?.textContent).toBe(`Ran: ${configCommand(key, value)}`);
+  });
+
+  it.each(GATES)("%s needs a passkey, and sends nothing without one", async (key, _saved, _sent, loosen) => {
+    routes["GET /api/admin/remote"] = remoteView(false);
+    await open(undefined, configView({}, false));
+    await loosen();
+    expect(resultOf(key)?.textContent).toMatch(/^Not changed: gates\.\w+ needs your passkey/);
+    expect(sentBodies()).toEqual([]);
+  });
+
+  it.each([...GATES.map(([key, saved]) => [key, saved] as const), ["gates.sensitiveExcept", '["build.ts"]'] as const])("marks %s only while it is looser than its default", async (key, saved) => {
+    const view = configView({ [key]: saved });
+    await open(undefined, { ...view, fields: view.fields.map((f) => (f.key === key ? { ...f, looser: true } : f)) });
+    expect(within(rowOf(key)).getByText("looser than default")).toBeTruthy();
+    expect(screen.getAllByText("looser than default")).toHaveLength(1);
+    cleanup();
+    await open(undefined, configView());
+    expect(screen.queryByText("looser than default")).toBeNull();
+  });
+
+  it("refuses a repository in upper case or listed twice, and sends nothing", async () => {
+    await open(undefined, configView({ [TRUST]: '["o/r"]' }));
+    add(TRUST, "O/r");
+    expect(rowOf(TRUST).textContent).toContain("Must be owner/repo in lower case.");
+    add(TRUST, "o/r");
+    expect(rowOf(TRUST).textContent).toContain("o/r is already in the list.");
+    expect(saveOf(TRUST)).toBeNull();
+    expect(sentBodies()).toEqual([]);
   });
 });
 

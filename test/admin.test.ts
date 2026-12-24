@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
-import { ownerKeyFile, PasskeyStore } from "../src/decisions/passkey.js";
+import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
@@ -13,6 +13,7 @@ import { FrictionLog } from "../src/friction.js";
 import { MemoryStore, memoryFile } from "../src/memory.js";
 import { DIGEST_COST, digestFile, memoryDigest } from "../src/memory-digest.js";
 import { clerkStateStore } from "../src/context.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { ClerkStateStore, emptyState } from "../src/pipeline/state.js";
 import { reportsDir } from "../src/scorecard.js";
@@ -24,10 +25,10 @@ import { AdminService, configFields, type InProcessAction } from "../src/web/adm
 import { ADMIN_ROUTE_IDS, API_ROUTES } from "../src/web/api.js";
 import { configViewSchema, healthSchema, improveSchema, memoryDigestSchema, memoryViewSchema, remoteViewSchema } from "../src/web/schemas-admin.js";
 import { type RunningInboxServer, startInboxServer } from "../src/web/server.js";
-import { configChangeSigned, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
+import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { pluginDir } from "../src/plugin/hooks.js";
-import { FakeClock, tempDir } from "./helpers.js";
+import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
 const HOST = "mac.tail1234.ts.net";
@@ -143,6 +144,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
     identityCodes: new EnrollmentStore(join(stateDir, "identity", "enroll.json"), clock),
     // Off whatever the config holds: some tests here break the file on purpose, which turns the real reader on.
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(dir, clock), signInConfig: { signInOn: async () => false }, clock }),
   };
   const server = await startInboxServer(serverDeps);
   servers.push(server);
@@ -173,7 +175,7 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
 
 describe("admin routes", () => {
   it("are all local-only or local-always: none is served over Tailscale without remote.full", () => {
-    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll"];
+    const admin = ["getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling", "getConfig", "postConfig", "getRemote", "postAdminChallenge", "postAdminAction", "postPasskeyReplace", "postRemoteEnroll", "getDevices", "postDevices"];
     expect([...ADMIN_ROUTE_IDS].sort()).toEqual([...admin].sort());
     for (const id of admin) expect(["local-only", "local-always"], id).toContain(API_ROUTES.find((r) => r.id === id)?.remote);
   });
@@ -520,7 +522,7 @@ describe("All settings", () => {
       expect(fields.filter((f) => f.key.startsWith("runtimes."))).toHaveLength(3);
     });
 
-    it("show the value in use, whichever key sets it, and only for the id claude-code", () => {
+    it("show the value in use, whichever key sets it, and an old one only for the id claude-code", () => {
       const wanted = {
         [COMMAND]: ['"/opt/claude"', '"claude"', true],
         [MODE]: ['"plan"', "null", true],
@@ -532,8 +534,9 @@ describe("All settings", () => {
       expect(fieldsOf(old).find((f) => f.key === "runtimes")).toMatchObject({ value: "{}", set: false });
       for (const key of ["sessions.claude", "sessions.permissionMode", "sessions.plugin"]) expect(fieldsOf(old).some((f) => f.key === key), key).toBe(false);
       expect(shown({ runtimes: { "claude-code": { kind: "claude-code", ...settings } } })).toEqual(wanted);
-      // Another runtime's settings are neither listed nor taken for claude-code's.
-      expect(shown({ runtimes: { second: { kind: "claude-code", ...settings } } })).toEqual(shown({}));
+      // Another runtime's settings are not taken for claude-code's, nor an old key for another runtime's.
+      expect(shown({ runtimes: { second: { kind: "claude-code", ...settings } } })).toMatchObject(shown({}));
+      expect(shown({ ...old, runtimes: { second: { kind: "claude-code" } } })["runtimes.second.command"]).toEqual(['"claude"', '"claude"', false]);
     });
 
     it("show a null permission mode as set, from the new key and from the old one", () => {
@@ -597,9 +600,13 @@ describe("All settings", () => {
       const key = await s.register();
       const signed = async (change: { key: string; value: string }) => s.api("/api/admin/config", { ...change, assertion: await s.sign(key, { kind: "config", ...change }) });
       const unlisted: Record<string, string> = {
-        "runtimes.claude-code": '{"kind":"claude-code","plugin":false}',
         "runtimes.claude-code.kind": "claude-code",
-        "runtimes.second.plugin": "false",
+        "runtimes.second.kind": "codex",
+        "runtimes.second.nope": "1",
+        "runtimes.second.local": '{"server":"rec","model":"flint"}',
+        "runtimes.second.plugin.x": "false",
+        "runtimes.Second": '{"kind":"codex"}',
+        "runtimes.other.plugin": "false",
         "sessions.plugin": "false",
         "sessions.permissionMode": "plan",
         "sessions.claude": "/opt/claude",
@@ -612,6 +619,125 @@ describe("All settings", () => {
       expect((await signed({ key: COMMAND, value: '""' })).status).toBe(400);
       expect(await readFile(s.configFile, "utf8")).toBe(before);
     });
+  });
+
+  describe("the other runtimes", () => {
+    const LOCAL = { server: "openai-compatible", model: "m", baseUrl: "http://127.0.0.1:8080/v1" };
+    const RUNTIMES = { second: { kind: "claude-code", permissionMode: "plan" }, cx: { kind: "codex", command: "/opt/codex" }, desk: { kind: "local-pi", local: LOCAL } };
+    /** The server with these runtimes and a passkey; `post` sends a change with a signature over `over`, its own by default. */
+    async function rig() {
+      const s = await serve();
+      await writeFile(s.configFile, JSON.stringify({ timeZone: "UTC", runtimes: RUNTIMES }));
+      const key = await s.register();
+      const sign = (change: { key: string; value: string }) => s.sign(key, { kind: "config", ...change });
+      const post = async (change: { key: string; value: string }, over = change) => s.api("/api/admin/config", { ...change, assertion: await sign(over) });
+      const file = () => readFile(s.configFile, "utf8");
+      const log = async () => (await readFile(join(s.stateDir, "settings.log"), "utf8").catch(() => "")).split("\n").filter((line) => line !== "");
+      return { s, sign, post, file, log, runtimes: async () => JSON.parse(await file()).runtimes as Record<string, unknown> };
+    }
+    const ADD = { key: "runtimes.new", value: '{"kind":"codex"}' };
+    const REMOVE = { key: "runtimes.second", value: "null" };
+
+    it("have each their own settings listed after claude-code's, in the config's order", () => {
+      const raw = { runtimes: RUNTIMES };
+      const fields = configFields(parseConfig(raw), raw);
+      const at = fields.findIndex((f) => f.key === "runtimes");
+      expect(fields.slice(at + 4, at + 9).map((f) => [f.key, f.type, f.value, f.default, f.set])).toEqual([
+        ["runtimes.second.command", "string", '"claude"', '"claude"', false],
+        ["runtimes.second.permissionMode", "enum", '"plan"', "null", true],
+        ["runtimes.second.plugin", "boolean", "true", "true", false],
+        ["runtimes.cx.command", "string", '"/opt/codex"', '"codex"', true],
+        ["runtimes.desk.local", "object", JSON.stringify(LOCAL), undefined, true],
+      ]);
+      expect(fields.filter((f) => f.key.startsWith("runtimes."))).toHaveLength(8);
+      expect(fields.filter((f) => f.key.startsWith("runtimes.")).every((f) => f.signed)).toBe(true);
+    });
+
+    it.each([
+      ADD,
+      REMOVE,
+      { key: "runtimes.second.command", value: "/opt/claude" },
+      { key: "runtimes.second.permissionMode", value: "null" },
+      { key: "runtimes.second.plugin", value: "false" },
+      { key: "runtimes.cx.command", value: "codex-next" },
+      { key: "runtimes.desk.local", value: '{"server":"rec","model":"flint"}' },
+    ])("change $key to $value only with a single-use signature over exactly it", async (change) => {
+      const { s, sign, post, file, log } = await rig();
+      const before = await file();
+      expect((await s.api("/api/admin/config", change)).status).toBe(403);
+      expect((await post(change, { key: "runtimes.last", value: change.value })).status).toBe(403);
+      expect((await post(change, { key: change.key, value: '{"kind":"claude-code"}' })).status).toBe(403);
+      expect(await file()).toBe(before);
+      expect(await log()).toEqual([]);
+      const assertion = await sign(change);
+      const done = await s.api("/api/admin/config", { ...change, assertion });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+      const after = await file();
+      expect(after).not.toBe(before);
+      expect(await log()).toHaveLength(1);
+      expect((await s.api("/api/admin/config", { ...change, assertion })).status).toBe(403);
+      expect(await file()).toBe(after);
+    });
+
+    it("are not changed while no passkey exists", async () => {
+      const s = await serve();
+      const before = JSON.stringify({ timeZone: "UTC", runtimes: RUNTIMES });
+      await writeFile(s.configFile, before);
+      for (const change of [ADD, REMOVE, { key: "runtimes.second.plugin", value: "false" }]) expect((await s.api("/api/admin/config", change)).status, change.key).toBe(409);
+      expect(await readFile(s.configFile, "utf8")).toBe(before);
+    });
+
+    it("refuse an entry for an id that is there, and a bad one, signed, and leave the file as it was", async () => {
+      const { post, file, log } = await rig();
+      const before = await file();
+      const refused: [string, string, number][] = [
+        ["runtimes.claude-code", '{"kind":"claude-code","plugin":false}', 409],
+        ["runtimes.claude-code", "null", 400],
+        ["runtimes.second", '{"kind":"claude-code","plugin":false}', 409],
+        ["runtimes.new", "null", 400],
+        ["runtimes.new", '{"kind":"nope"}', 400],
+        ["runtimes.new", '{"kind":"codex","plugin":false}', 400],
+        ["runtimes.new", '{"kind":"codex","nope":1}', 400],
+        ["runtimes.new", "5", 400],
+        ["runtimes.constructor", '{"kind":"codex"}', 400],
+      ];
+      for (const [key, value, status] of refused) expect((await post({ key, value })).status, `${key} ${value}`).toBe(status);
+      expect((await post({ key: "runtimes.second", value: '{"kind":"codex"}' })).body.error).toContain("configured already");
+      expect(await file()).toBe(before);
+      expect(await log()).toEqual([]);
+    });
+
+    it.each([ADD, REMOVE])("keep a change of another setting made since the page read ($key)", async (change) => {
+      const { s, post, file } = await rig();
+      await s.api("/api/admin/config");
+      const between = JSON.parse(await file()) as { runtimes: Record<string, object> };
+      await writeFile(s.configFile, JSON.stringify({ ...between, maxWorkingSessions: 7, runtimes: { ...between.runtimes, cx: { kind: "codex", command: "/new/codex" } } }));
+      expect((await post(change)).status).toBe(200);
+      expect(JSON.parse(await file())).toMatchObject({ maxWorkingSessions: 7, runtimes: { cx: { kind: "codex", command: "/new/codex" } } });
+    });
+
+    it("take only the first of two signed adds of one id", async () => {
+      const { s, sign, runtimes } = await rig();
+      const other = { key: ADD.key, value: '{"kind":"codex","command":"/opt/other"}' };
+      const signatures = [await sign(ADD), await sign(other)];
+      const answers = await Promise.all([ADD, other].map((change, i) => s.api("/api/admin/config", { ...change, assertion: signatures[i] })));
+      expect(answers.map((a) => a.status).sort()).toEqual([200, 409]);
+      const won = answers[0]?.status === 200 ? ADD : other;
+      expect((await runtimes()).new).toEqual(JSON.parse(won.value));
+    });
+  });
+
+  it("are added once by a page and replaced only in a terminal", async () => {
+    const paths = await tempPaths();
+    const settings = new SettingsService({ configFile: paths.configFile, logFile: join(paths.stateDir, "settings.log"), clock: new FakeClock(0), registry: undefined as never });
+    const entries = ['{"kind":"codex"}', '{"kind":"codex","command":"/opt/codex"}'];
+    const both = await Promise.allSettled(entries.map((entry) => settings.setConfig("runtimes.new", entry, "page")));
+    expect(both.map((r) => r.status).sort()).toEqual(["fulfilled", "rejected"]);
+    const stored = async () => (JSON.parse(await readFile(paths.configFile, "utf8")) as { runtimes: { new: unknown } }).runtimes.new;
+    expect(JSON.stringify(await stored())).toBe(entries[both.findIndex((r) => r.status === "fulfilled")]);
+    expect(await settings.setConfig("runtimes.new", '{"kind":"claude-code"}', "cli")).toMatchObject({ removed: false });
+    expect(await stored()).toEqual({ kind: "claude-code" });
+    expect(await settings.setConfig("runtimes.new", "null", "page")).toEqual({ value: undefined, command: "klyro config set runtimes.new null", removed: true });
   });
 
   it("marks the keys that weaken a safety check", () => {
@@ -913,6 +1039,72 @@ describe("passkey", () => {
   });
 });
 
+describe("the kind of each passkey", () => {
+  const ORIGIN = `https://${HOST}:8443`;
+  const at = new Date(0).toISOString();
+  /** A COSE key {1: 2, 3: -35}: it decodes, and names an algorithm the inventory does not. */
+  const ES384 = Buffer.from([0xa2, 0x01, 0x02, 0x03, 0x38, 0x22]).toString("base64url");
+  const local = (publicKey: string) => JSON.stringify({ id: "mackey123456", publicKey, counter: 0, registeredAt: at });
+  const device = (id: string, publicKey: string) => ({ kind: "webauthn", id, publicKey, counter: 0, rpId: HOST, origin: ORIGIN, label: id, registeredAt: at });
+  const NONE = [undefined, undefined];
+  const kinds = async (s: Awaited<ReturnType<typeof serve>>) => {
+    const answer = await s.api("/api/admin/remote");
+    expect(answer.status).toBe(200);
+    const view = remoteViewSchema.parse(answer.body);
+    return { mac: [view.passkey.keyKind?.algorithm, view.passkey.keyKind?.quantumSafe], keys: view.keys.map((k) => [k.id, k.keyKind?.algorithm, k.keyKind?.quantumSafe]), text: JSON.stringify(answer.body) };
+  };
+
+  it("comes from the stored keys, without the fields for one that is not known, and changes no file", async () => {
+    const s = await serve();
+    const [es256, mlDsa] = [new SoftAuthenticator(ORIGIN, HOST).publicKey, new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44").publicKey];
+    const identity = new IdentityStore(s.stateDir, s.clock);
+    await identity.addDevice({ kind: "remote-browser", label: "known", credentialId: "known", publicKey: mlDsa });
+    await identity.addDevice({ kind: "remote-browser", label: "unknown", credentialId: "unknown", publicKey: ES384 });
+    const files = [join(s.dir, "passkey.json"), join(s.stateDir, "remote-keys.json"), join(s.stateDir, "identity", "devices.json")] as const;
+    const bytes = () => Promise.all(files.map((f) => readFile(f, "utf8")));
+    await writeFile(files[0], local(es256));
+    await writeFile(files[1], JSON.stringify({ keys: [device("classical", es256), device("broken", "x"), device("unnamed", ES384), device("safe", mlDsa)] }));
+    const before = await bytes();
+
+    const view = await kinds(s);
+    expect(view.mac).toEqual(["ES256", false]);
+    expect(view.keys).toEqual([["classical", "ES256", false], ["broken", ...NONE], ["unnamed", ...NONE], ["safe", "ML-DSA-44", true]]);
+    for (const hidden of [es256, mlDsa, ES384, "mackey123456", "publicKey"]) expect(view.text).not.toContain(hidden);
+    const devices = (await s.api("/api/admin/devices")).body.devices as DeviceRow[];
+    expect(devices.map((d) => [d.label, d.keyKind?.algorithm, d.keyKind?.quantumSafe])).toEqual([["known", "ML-DSA-44", true], ["unknown", ...NONE]]);
+    expect(await bytes()).toEqual(before);
+
+    for (const unknown of ["x", ES384]) {
+      await writeFile(files[0], local(unknown));
+      const again = await kinds(s);
+      expect([again.mac, again.keys]).toEqual([NONE, view.keys]);
+    }
+  });
+
+  it("is the new key's after a replacement, for the passkey and its device, with no new field in a file", async () => {
+    const s = await serve();
+    const old = await s.register();
+    const identity = new IdentityStore(s.stateDir, s.clock);
+    await identity.addDevice({ kind: "local-browser", label: "Safari", credentialId: old.id, publicKey: old.publicKey });
+    expect((await kinds(s)).mac).toEqual(["ES256", false]);
+    const replace = await s.api("/api/admin/passkey/replace", { assertion: await s.sign(old, { kind: "admin", action: { id: "passkey-replace" } }) });
+    const next = new SoftAuthenticator(s.origin, "localhost", "ML-DSA-44");
+    expect((await s.api("/api/passkey/register", { response: next.register(replace.body.options as { challenge: string }) })).status).toBe(200);
+    expect((await kinds(s)).mac).toEqual(["ML-DSA-44", true]);
+    expect((await s.api("/api/admin/devices")).body.devices).toMatchObject([{ label: "Safari", keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }]);
+    const record = JSON.parse(await readFile(join(s.dir, "passkey.json"), "utf8")) as Record<string, unknown>;
+    expect(Object.keys(record).sort()).toEqual(["counter", "id", "publicKey", "registeredAt", "transports"]);
+    const [row] = (JSON.parse(await readFile(identity.devicesFile, "utf8")) as { devices: Array<Record<string, unknown>> }).devices;
+    expect(Object.keys(row ?? {}).sort()).toEqual(["alg", "credentialId", "enrolledAt", "id", "kind", "label", "lastSeenAt", "scopes"]);
+
+    const phone = new SoftAuthenticator(ORIGIN, HOST, "ML-DSA-44");
+    const signer = new Signer({ remoteKeys: s.remoteKeys, passkeys: s.passkeys, clock: s.clock, origin: ORIGIN });
+    await signer.register(phone.register(await signer.registrationOptions()) as never);
+    const [key] = (JSON.parse(await readFile(join(s.stateDir, "remote-keys.json"), "utf8")) as { keys: Array<Record<string, unknown>> }).keys;
+    expect(Object.keys(key ?? {}).sort()).toEqual(["counter", "id", "kind", "label", "origin", "publicKey", "registeredAt", "rpId", "transports"]);
+  });
+});
+
 describe("an assertion that cannot be read", () => {
   it("is refused as a wrong signature is on every signed route, and changes and runs nothing", async () => {
     const s = await serve();
@@ -1002,8 +1194,30 @@ describe("remote access", () => {
       const action = { id: "remote-key-remove", key: start };
       return s.api("/api/admin/action", { action, assertion: await s.sign(key, { kind: "admin", action }) });
     };
-    return { identity, origin, phone, tablet, page, localId: local.id, remove };
+    return { key, identity, origin, phone, tablet, page, localId: local.id, remove };
   }
+
+  it("signs a revoke and signing out everywhere, each for itself only", async () => {
+    const s = await serve();
+    const d = await signedInDevices(s);
+    const key = d.key;
+    const device = (await d.identity.devices())[0]?.id ?? "";
+    const actions = [{ id: "device-revoke", device }, { id: "sign-out-everywhere" }];
+    const others = [{ id: "remote-key-remove", key: device }, { id: "remote-key-remove", key: "phonekey123456" }];
+    for (const action of actions) {
+      for (const signed of [...others, ...actions.filter((a) => a !== action)]) {
+        const refused = await s.api("/api/admin/devices", { action, assertion: await s.sign(key, { kind: "admin", action: signed }) });
+        expect(refused.status, JSON.stringify([action, signed])).toBe(403);
+      }
+    }
+    expect(await d.identity.devices()).toHaveLength(3);
+    for (const action of actions) {
+      const done = await s.api("/api/admin/devices", { action, assertion: await s.sign(key, { kind: "admin", action }) });
+      expect(done.status, JSON.stringify(done.body)).toBe(200);
+    }
+    expect((await d.identity.devices()).map((x) => x.credentialId)).toEqual(["tabletkey12345", d.localId]);
+    expect(await d.identity.check(d.tablet.token, d.origin)).toBeUndefined();
+  });
 
   it("removes a device key's sign-in with it, and leaves every other device's", async () => {
     const s = await serve();

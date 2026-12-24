@@ -15,6 +15,7 @@ import { trackRegistry } from "../src/context.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
@@ -160,10 +161,40 @@ describe("passkey signing", () => {
     await expect(w.signer.registrationOptions()).rejects.toThrow(/already registered/);
   });
 
-  it("offers the inventory's passkey algorithms, in its order", async () => {
+  const TAILNET = "mac.tail1234.ts.net";
+  /** A device's signer on the Tailscale page, with a key store of its own. */
+  function remoteSigner(w: Awaited<ReturnType<typeof world>>) {
+    const remoteKeys = new RemoteKeyStore(join(w.dir, "remote-keys.json"), w.clock);
+    return new Signer({ remoteKeys, passkeys: w.passkeys, clock: w.clock, origin: `https://${TAILNET}:8443` });
+  }
+
+  it("offers the inventory's passkey algorithms, in its order, for a first passkey, a replacement and a device", async () => {
     const w = await world();
-    const options = await w.signer.registrationOptions();
-    expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-48, -8, -7, -257]);
+    const first = await w.signer.registrationOptions();
+    await w.signer.register(new SoftAuthenticator().register(first) as never);
+    for (const options of [first, await w.signer.replaceOptions(), await remoteSigner(w).registrationOptions()]) {
+      expect(options.pubKeyCredParams.map((p) => p.alg)).toEqual([-48, -8, -7, -257]);
+    }
+  });
+
+  it.each(["localhost", TAILNET])("registers an ML-DSA-44 passkey on %s and takes its signature, but not one with a byte changed", async (rpId) => {
+    const w = await world();
+    const local = rpId === "localhost";
+    const signer = local ? w.signer : remoteSigner(w);
+    const key = new SoftAuthenticator(local ? "http://localhost:6767" : `https://${TAILNET}:8443`, rpId, "ML-DSA-44");
+    await signer.register(key.register(await signer.registrationOptions()) as never);
+    const { decision } = await w.store.post(sampleDecision({ id: "merge-x", askFirst: "merge" }));
+
+    const changed = key.sign(await signer.answerOptions(decision, "disk", ""));
+    const bytes = Buffer.from(changed.response.signature, "base64url");
+    expect(bytes).toHaveLength(2420);
+    bytes[100] = (bytes[100] ?? 0) ^ 1;
+    changed.response.signature = bytes.toString("base64url");
+    await expect(signer.verifyAnswer(decision, "disk", "", changed as never)).rejects.toThrow(/does not verify/);
+
+    const signature = await signer.verifyAnswer(decision, "disk", "", key.sign(await signer.answerOptions(decision, "disk", "")) as never);
+    const answered = await w.store.answer("merge-x", { chosen: "disk", by: "page", signature });
+    if (local) expect(await checkSignedAnswer(answered, w.passkeys)).toEqual({ state: "signed" });
   });
 
   it("refuses a passkey whose algorithm is outside the inventory", async () => {
@@ -339,6 +370,30 @@ describe("trust-folder decisions", () => {
     expect(reads).toBe(1);
   });
 
+  it("posts as the clerk only with the clerk's option, whatever the id, and leaves merge- to sessions", async () => {
+    const w = await world();
+    const blindPick = vi.fn(async () => ({ state: "failed" as const, error: "off" }));
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      registry: { list: async () => [] },
+      events: { append: async () => [] as never, read: async () => [] },
+      blindPick,
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const noId = sampleDecision({ important: true });
+    for (const session of ["clerk", " clerk ", "Clerk"]) {
+      for (const post of [{ ...noId, id: "merge-1-x" }, { ...noId, id: "other" }, noId]) {
+        await expect(inbox.post({ ...post, session }), `${session} ${JSON.stringify("id" in post)}`).rejects.toThrow('only Klyro\'s clerk posts as "clerk"');
+      }
+    }
+    expect(await w.store.list()).toEqual([]);
+    expect(blindPick).not.toHaveBeenCalled();
+    expect((await inbox.post({ ...noId, id: "merge-1-x", session: "clerk" }, { clerk: true })).created).toBe(true);
+    expect((await inbox.post({ ...noId, id: "merge-2-x" })).decision.posted.id).toBe("merge-2-x");
+  });
+
   it("posts a decision whose id starts with accept- only with the clerk's option, in any case", async () => {
     const w = await world();
     const inbox = new Inbox({
@@ -481,6 +536,15 @@ describe("an unsigned answer to an ask-first decision", () => {
     };
     return { paths, store, inbox, klyro, log: () => events.read(track) };
   }
+
+  it("is not asked in the clerk's name from the command line", async () => {
+    const w = await answerWorld("false");
+    const file = join(dirname(w.paths.configFile), "posted.json");
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, JSON.stringify(sampleDecision({ id: "merge-1-x", session: "Clerk" })));
+    await expect(w.klyro("decision", "post", "--file", file)).rejects.toThrow('only Klyro\'s clerk posts as "clerk"');
+    expect((await w.store.list()).map((d) => d.posted.id)).toEqual(["deploy"]);
+  });
 
   it("is taken with requireSignature off, and leaves a gate-skipped event beside the answer's", async () => {
     const w = await answerWorld("false");

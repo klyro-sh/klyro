@@ -52,6 +52,7 @@ import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from 
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
 import { TRACK_TTL_MS, WebViews } from "./web/views.js";
+import { OpenSessions } from "./web/open-sessions.js";
 import { SessionTerminals, type SessionTerminalsDeps } from "./web/terminal.js";
 import { UPDATE_FILES, UpdatesService, updateDir } from "./updates.js";
 import { reportsDir } from "./scorecard.js";
@@ -105,7 +106,7 @@ export function sessionRegistry(paths: KlyroPaths): SessionRegistry {
 }
 
 /** The web terminal: sessions' screens and their WebSocket, for the registry's sessions only. */
-export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "log" | "spawn" | "after">): SessionTerminals {
+export function sessionTerminals(deps: ContextDeps, options: Pick<SessionTerminalsDeps, "signInOn" | "openSessions" | "log" | "spawn" | "after">): SessionTerminals {
   const identity = identityStore(deps);
   return new SessionTerminals({
     ...options,
@@ -504,6 +505,11 @@ export function signInConfig(deps: { readonly paths: Pick<KlyroPaths, "configFil
     return last;
   };
   return { signInOn: async () => (await fresh()) ?? true };
+}
+
+/** What ends the open event streams and web terminals of both pages with their sessions; one for the whole `klyro inbox serve`. */
+export function openSessions(deps: Pick<ContextDeps, "paths" | "clock">, options: { readonly signInConfig: SignInConfig; readonly log?: (line: string) => void }): OpenSessions {
+  return new OpenSessions({ ...options, identity: identityStore(deps), clock: deps.clock ?? systemClock });
 }
 
 /** One-time codes from `klyro identity code`, in `<state>/identity/enroll.json`. */

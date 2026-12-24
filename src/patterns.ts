@@ -15,3 +15,15 @@ export function isRepoName(text: string): boolean {
 export const REPO_NUMBER = /^[A-Za-z0-9-]+\/[A-Za-z0-9._-]+#[1-9][0-9]*$/;
 /** A 24-hour time as HH:MM. */
 export const CLOCK_TIME = /^([01]\d|2[0-3]):[0-5]\d$/;
+/** A runtime id, as `runtimes` keys one. */
+export const RUNTIME_ID = /^[a-z][a-z0-9-]{0,31}$/;
+/** Names no part of a config key may be, since every object has them. */
+export const RESERVED_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+/** The model an `openai-compatible` local server is asked for. */
+export const LOCAL_MODEL = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,159}$/;
+/** The form of a local server's address; `isLocalAddress` also checks its port. */
+const LOCAL_ADDRESS = /^http:\/\/(?:127\.0\.0\.1|\[::1\]):[1-9]\d{0,4}\/v1$/;
+/** Whether `text` is an OpenAI-compatible base URL on this machine's loopback, with its port and /v1. */
+export function isLocalAddress(text: string): boolean {
+  return LOCAL_ADDRESS.test(text) && URL.canParse(text);
+}

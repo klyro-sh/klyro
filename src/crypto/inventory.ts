@@ -42,6 +42,19 @@ export interface CryptoAlgorithm {
   readonly coseId?: number;
 }
 
+/** What the pages say of a passkey's key. */
+export interface KeyKind {
+  /** The algorithm's name in the inventory, such as ES256. */
+  readonly algorithm: string;
+  /** Whether it resists an attacker with a large quantum computer; false is a classical key. */
+  readonly quantumSafe: boolean;
+}
+
+/** Something with a passkey's key; `keyKind` is left out when Klyro does not know the key's algorithm. */
+export interface WithKeyKind {
+  readonly keyKind?: KeyKind;
+}
+
 export const CRYPTO_INVENTORY = [
   {
     // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes.
@@ -90,6 +103,7 @@ export const CRYPTO_INVENTORY = [
       "src/identity/common.ts",
       "src/identity/oauth.ts",
       "src/identity/store.ts",
+      "src/mcp/server.ts",
       "src/memory.ts",
       "src/quality/prove-queue.ts",
       "src/runtimes/claude-code/plugin.ts",

@@ -7,6 +7,7 @@ import { buildProgram } from "../src/cli.js";
 import { identityCodes, NO_SIGN_IN_CODE } from "../src/context.js";
 import { PasskeyStore, type RegistrationChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { EnrollmentError, EnrollmentStore } from "../src/decisions/remote-keys.js";
+import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { IdentityStore, IdentityStoreError } from "../src/identity/store.js";
 import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
@@ -220,6 +221,21 @@ describe("IdentityStore", () => {
     expect((await w.store.devices()).map((d) => [d.credentialId, d.alg])).toEqual([["new-id", -7]]);
   });
 
+  it("refuses a key that does not decode, for a new device and for a moved one, and changes nothing", async () => {
+    const w = await world();
+    const before = await readFile(w.devicesFile, "utf8");
+    const broken = "AAAA";
+    for (const refused of [
+      () => w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: broken }),
+      () => w.store.moveCredential(w.record.id, "new-id", broken),
+    ]) {
+      const error = await refused().then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(IdentityStoreError);
+      expect((error as Error).message).toMatch(/the passkey's public key (does not decode|names no algorithm)/);
+      expect(await readFile(w.devicesFile, "utf8")).toBe(before);
+    }
+  });
+
   it("ends only the session its token names", async () => {
     const w = await world();
     const first = await w.store.startSession(w.device.id, ORIGIN);
@@ -240,6 +256,127 @@ describe("IdentityStore", () => {
     expect(await w.store.check(tokens[0] ?? "", ORIGIN)).toBeUndefined();
     expect(await w.store.check(tokens[1] ?? "", ORIGIN)).toBeDefined();
     expect(await w.store.check(tokens[20] ?? "", ORIGIN)).toBeDefined();
+  });
+});
+
+describe("IdentityStore, revoking and signing out everywhere", () => {
+  const MINUTE = 60_000;
+  /** Two records of one passkey and one of another, each with a session, and an approved client of the first. */
+  async function two() {
+    const w = await world();
+    const twin = await w.store.addDevice({ kind: "local-browser", label: "Safari again", credentialId: w.record.id, publicKey: w.record.publicKey });
+    const other = await w.store.addDevice({ kind: "remote-browser", label: "phone", credentialId: "phone-key", publicKey: w.record.publicKey });
+    const mine = (await w.store.startSession(w.device.id, ORIGIN)).token;
+    const twins = (await w.store.startSession(twin.id, ORIGIN)).token;
+    const others = (await w.store.startSession(other.id, "https://phone", "100.64.0.7")).token;
+    const clientsFile = join(w.stateDir, "identity", "oauth.json");
+    await writeFile(clientsFile, '{"kept":"as it is"}');
+    const bytes = () => Promise.all([w.devicesFile, w.sessionsFile, clientsFile, join(w.stateDir, "passkey.json")].map((f) => readFile(f, "utf8")));
+    return { ...w, twin, other, mine, twins, others, bytes, lastSeen: async (id: string) => (await w.store.deviceUse()).find((d) => d.device.id === id)?.device.lastSeenAt };
+  }
+  const iso = (ms: number) => new Date(ms).toISOString();
+
+  it("revokes a device with every record of its passkey and their sessions, and nothing of another device", async () => {
+    const w = await two();
+    const [, , clients, passkey] = await w.bytes();
+    const before = new IdentityStore(w.stateDir, w.clock);
+    expect(await w.store.revokeDevice(w.device.id)).toBe(true);
+    expect((await w.store.devices()).map((d) => d.id)).toEqual([w.other.id]);
+    for (const store of [w.store, before]) {
+      expect(await store.check(w.mine, ORIGIN)).toBeUndefined();
+      expect(await store.check(w.twins, ORIGIN)).toBeUndefined();
+      expect(await store.check(w.others, "https://phone", "100.64.0.7")).toBeDefined();
+    }
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toHaveLength(1);
+    expect((await w.bytes()).slice(2)).toEqual([clients, passkey]);
+    await expect(w.store.startSession(w.device.id, ORIGIN)).rejects.toThrow("no such device");
+  });
+
+  it("changes no byte for an id no device has, a short one included, and makes no folder", async () => {
+    const w = await two();
+    const before = await w.bytes();
+    for (const id of ["nope", w.device.id.slice(0, 8), ""]) expect(await w.store.revokeDevice(id)).toBe(false);
+    expect(await w.bytes()).toEqual(before);
+    const empty = await tempDir();
+    const store = new IdentityStore(empty, w.clock);
+    expect(await store.revokeDevice("nope")).toBe(false);
+    await store.endAllSessions();
+    expect(await readdir(empty)).toEqual([]);
+  });
+
+  it("signs out both pages everywhere, keeps devices and clients, and takes a sign-in that ends just after", async () => {
+    const w = await two();
+    const [, , clients] = await w.bytes();
+    await w.store.endAllSessions();
+    expect(await w.store.live([{ token: w.mine, origin: ORIGIN }, { token: w.others, origin: "https://phone", peer: "100.64.0.7" }])).toEqual([undefined, undefined]);
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toEqual([]);
+    expect(await w.store.devices()).toHaveLength(3);
+    expect((await w.bytes())[2]).toBe(clients);
+    const { token } = await w.store.startSession(w.device.id, ORIGIN);
+    expect(await w.store.check(token, ORIGIN)).toBeDefined();
+  });
+
+  it("knows when a device was last seen to a minute, also after its session ended in any way", async () => {
+    const ends: Array<[string, (w: Awaited<ReturnType<typeof two>>) => Promise<void>]> = [
+      ["still open", async () => {}],
+      ["signed out", (w) => w.store.endSession(w.mine)],
+      ["signed out everywhere", (w) => w.store.endAllSessions()],
+      ["dropped by the 21st", async (w) => {
+        for (let i = 0; i < 20; i++) await w.store.startSession(w.other.id, ORIGIN);
+        expect(await w.store.check(w.mine, ORIGIN)).toBeUndefined();
+      }],
+    ];
+    for (const [name, end] of ends) {
+      const w = await two();
+      let used = 0;
+      for (const step of [50_000, 30_000, 59_000]) {
+        w.clock.advance(step);
+        used = w.clock.now();
+        expect(await w.store.check(w.mine, ORIGIN)).toBeDefined();
+      }
+      w.clock.advance(HOUR);
+      await end(w);
+      const seen = Date.parse((await w.lastSeen(w.device.id)) ?? "");
+      expect(used - seen, name).toBeLessThan(MINUTE);
+      expect(used - seen, name).toBeGreaterThanOrEqual(0);
+      expect(seen, name).toBeGreaterThan(Date.parse(w.device.enrolledAt));
+      expect(await w.lastSeen(w.twin.id), name).toBe(iso(Date.parse(w.device.enrolledAt)));
+    }
+  });
+
+  it("signs out though the devices cannot be read", async () => {
+    const w = await two();
+    await writeFile(w.devicesFile, "{");
+    await w.store.endSession(w.mine);
+    expect(JSON.parse(await readFile(w.sessionsFile, "utf8")).sessions).toHaveLength(2);
+    expect(await readFile(w.devicesFile, "utf8")).toBe("{");
+  });
+
+  it("asks whether sessions live without a write and without lengthening them, and lets nobody in when a file does not parse", async () => {
+    const w = await two();
+    const claims = [{ token: w.mine, origin: ORIGIN }, { token: w.mine, origin: "http://other" }, { token: w.others, origin: "https://phone", peer: "100.64.0.8" }, { token: "short", origin: ORIGIN }];
+    const before = await w.bytes();
+    for (let i = 0; i < 12; i++) {
+      expect((await w.store.live(claims)).map((s) => s?.device)).toEqual([w.device.id, undefined, undefined, undefined]);
+      w.clock.advance(HOUR);
+    }
+    expect((await w.store.live(claims))[0]).toBeUndefined();
+    expect(await w.bytes()).toEqual(before);
+    for (const file of ["devicesFile", "sessionsFile"] as const) {
+      const v = await two();
+      await writeFile(v[file], "{");
+      expect(await v.store.live([{ token: v.mine, origin: ORIGIN }]), file).toEqual([undefined]);
+    }
+  });
+
+  it("lists each device with its live sessions and marks the caller's", async () => {
+    const w = await two();
+    await w.store.startSession(w.device.id, ORIGIN);
+    const rows = async (caller?: Parameters<IdentityStore["deviceUse"]>[0]) => (await w.store.deviceUse(caller)).map((d) => [d.device.id, d.sessions, d.current]);
+    expect(await rows({ token: w.mine, origin: ORIGIN })).toEqual([[w.device.id, 2, true], [w.twin.id, 1, false], [w.other.id, 1, false]]);
+    expect((await rows({ token: w.mine, origin: "http://other" })).some((r) => r[2])).toBe(false);
+    w.clock.advance(12 * HOUR);
+    expect((await rows()).map((r) => r[1])).toEqual([0, 0, 0]);
   });
 });
 
@@ -382,10 +519,15 @@ describe("klyro identity", () => {
       "Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.",
       "If none is registered, register the first one on the page with a code from klyro identity code.",
       "Only if the registered one is not yours, turn sign-in off again: klyro config set identity.signIn false. Then remove that passkey: klyro passkey remove.",
-      expect.stringContaining("klyro inbox serve"),
+      "Streams and terminals already open without a sign-in end within seconds.",
       "",
     ]);
     expect(on).not.toContain("Before turning sign-in on");
+    expect(on).not.toMatch(/restart|klyro inbox serve/);
+    // The question the page asks before the same change.
+    const question = SETTINGS_HELP["identity.signIn"]?.confirm?.text;
+    expect(question).toContain("streams and terminals already open without a sign-in end within seconds");
+    expect(question).not.toMatch(/restart|klyro inbox serve/);
     expect(await k.run("config", "set", "identity.signIn", "false")).toBe("identity.signIn = false\nTakes effect within 5 seconds.\n");
   });
 

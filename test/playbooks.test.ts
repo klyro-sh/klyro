@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -1829,6 +1829,47 @@ describe("a worker's commands that run outside its sandbox", () => {
       expect(filled).not.toContain("<");
       expect(guardBash(filled, "worker")).toBeUndefined();
       expect(PULL_BRANCH_REASON).toContain(`\`${shown[0]}\``);
+    });
+  });
+
+  describe("gh --attach", () => {
+    const attached = [
+      ...["--attach a.png", "--attach=a.png", "'--attach' a.png", "--at'tach' a.png", "'--attach=a b.png'", "--attach 'a.png#The page'", "--attach a.png --attach b.png"].map(
+        (option) => `gh pr create --head klyro/12 --title x --body y ${option}`,
+      ),
+      "gh pr comment 12 --body x --attach a.png",
+      "gh pr edit 12 --attach a.png",
+      "gh pr review 12 --comment --body x --attach a.png",
+      "gh issue create --title x --body y --attach a.png",
+      "gh issue comment 12 --body x --attach a.png",
+      "ls && gh pr comment 12 --body x --attach a.png",
+    ];
+
+    it.each(attached)("is refused for a worker: %j", (command) => {
+      expect(guardBash(command, "worker")).toBe(GH_ATTACH_REASON);
+    });
+
+    it.each(attached)("is left to every other role: %j", (command) => {
+      for (const role of ["manager", "triage", undefined]) expect(guardBash(command, role), role).toBeUndefined();
+    });
+
+    it.each([
+      "gh pr create --head klyro/12 --title 'use --attach here' --body-file b.md",
+      "gh pr comment 12 --body 'no --attach= needed'",
+      "gh pr comment 12 --body '--attach is not used'",
+      "gh pr view 12 --json attachments",
+      "git commit -m '--attach'",
+    ])("passes a call that only mentions it: %j", (command) => {
+      expect(guardBash(command, "worker")).toBeUndefined();
+    });
+
+    it.each(["env gh pr comment 12 --body x --attach a.png", "(gh pr comment 12 --body x --attach a.png)"])("stays refused behind another word: %j", (command) => {
+      expect(guardBash(command, "worker")).toBeDefined();
+    });
+
+    it("is named in the worker playbook", async () => {
+      const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+      expect(worker).toContain("A `gh` call takes no `--attach`: describe the picture in the text, or name the file if it is in the repository.");
     });
   });
 

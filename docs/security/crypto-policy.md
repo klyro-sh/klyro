@@ -12,6 +12,7 @@ Every network hop Klyro controls or configures negotiates the hybrid post-quantu
 
 - **Klyro's own TLS client.** Node 26's default (`tls.DEFAULT_ECDH_CURVE` is `auto`, on OpenSSL 3.5 or newer) negotiates X25519MLKEM768, and Klyro's code never narrows it. [`test/key-exchange.test.ts`](../../test/key-exchange.test.ts) runs a handshake in memory and reads the group; [`test/crypto-policy.test.ts`](../../test/crypto-policy.test.ts) refuses any file under `src/` or `web/src/` that sets `ecdhCurve` or assigns `DEFAULT_ECDH_CURVE`.
 - **The remote portal.** `klyro doctor` (and the Health page) has a `key exchange` check: it connects to the portal's ts.net endpoint with [`src/remote/key-exchange.ts`](../../src/remote/key-exchange.ts), as Node's default client, and warns when the group is not X25519MLKEM768. It shows what Node's client negotiated, not what each browser chose.
+- **Clients on the owner's devices.** The mobile app and MCP clients that reach Klyro over Tailscale are expected to use a TLS client that offers X25519MLKEM768. Klyro cannot see or refuse another group, since `tailscale serve` ends the TLS, so nothing checks what such a client negotiated.
 - **GitHub.** Klyro's calls to GitHub offer the same default; GitHub chooses its own group.
 
 ### Symmetric keys, MACs and hashes
@@ -38,7 +39,7 @@ One exception: enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHABET`
 
 ### Signatures Klyro makes
 
-A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. Klyro makes none today: every signature it checks (a passkey's) is made by an authenticator. Moving signatures to ML-DSA is klyro-sh/klyro#179.
+A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. One exception: the JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm. Klyro makes no other signature today: every signature it checks (a passkey's) is made by an authenticator. Any other signature it comes to make follows this rule.
 
 ### Passkey algorithms
 
@@ -50,14 +51,20 @@ Every stored key and credential records its algorithm and has a way to rotate it
 
 | Store | Path | Algorithm recorded | Rotation |
 | --- | --- | --- | --- |
-| Local passkey | `passkey.json` | Only inside the stored COSE public key (its `alg`, key 3) | Replaced on the Settings page, signed by the current passkey; or removed with `klyro passkey remove` and registered again |
-| Remote passkeys | `remote-keys.json`, public copy `memory/remote-owner-keys.json` | Only inside each stored COSE public key | `klyro remote keys remove <id>`, then enroll the device again |
+| Local passkey | `passkey.json` | Inside the stored COSE public key (its `alg`, label 3) | Replaced on the Settings page, signed by the current passkey; or removed with `klyro passkey remove` and registered again |
+| Remote passkeys | `remote-keys.json`, public copy `memory/remote-owner-keys.json` | Inside each stored COSE public key (its `alg`, label 3) | `klyro remote keys remove <id>`, then enroll the device again |
 | Enrollment code | `remote-enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro remote enroll` replaces it |
+| Signed-in devices | `identity/devices.json` | Explicitly: each device's record holds the COSE id of its passkey's algorithm (`alg`) | Follows the passkey: replacing the Mac's passkey updates it, removing a passkey removes its devices; a revoke or `klyro identity reset` removes the record |
 | Sign-in sessions | `identity/sessions.json` | Explicitly: each session holds the SHA-256 of its token (`hash`), never the token | Signing out ends one session; `klyro identity reset` ends them all. A session ends 12 hours idle or 7 days after sign-in |
 | OAuth clients | `identity/oauth.json` | Explicitly: each token and each token family's name is held as its SHA-256 (`hash`, `refresh`, `name`), never as itself; codes are held only in memory, as a hash | A refresh replaces the refresh token; `/oauth/revoke` ends a client's tokens; `klyro identity clients revoke`, removing the passkey that approved a client, or `klyro identity reset`, removes it. An access token lasts 1 hour, a refresh token 30 days |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |
 
-Recording the passkey algorithm as its own field changes the stored formats; klyro-sh/klyro#179 adds it when signatures change.
+A passkey's algorithm is read from its COSE key and has no field of its own in `passkey.json`, `remote-keys.json` or their public copies:
+
+- Every key ever stored names its algorithm there, and it is the value signatures are checked with, so it cannot differ from the key as a second field could.
+- Those files are read with strict schemas, so with a new field an older Klyro could not read the owner's passkeys after a revert.
+
+Settings > Access shows the algorithm of each passkey and signed-in device, and whether it is classical or quantum-safe by the inventory. A key that does not decode, or an algorithm the inventory does not name, is shown as not known. One function reads the algorithm: `coseAlgorithm` in [`src/crypto/passkey-algorithm.ts`](../../src/crypto/passkey-algorithm.ts).
 
 ## Cannot be post-quantum yet
 
@@ -76,7 +83,7 @@ One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts),
 | Algorithm | Primitive | Used in | Quantum-safe |
 | --- | --- | --- | --- |
 | sha256 | hash | Decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes: `src/away.ts`, `src/decisions/model.ts`, `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/findings-promote.ts`, `src/github/linked-cache.ts`, `src/github/search-cache.ts`, `src/identity/common.ts`, `src/linear/tracker.ts`, `src/pipeline/acceptance.ts`, `src/pipeline/finished-track.ts`, `src/pipeline/held-findings.ts`, `src/pipeline/merge-hold.ts`, `src/pipeline/overlaps.ts`, `src/pipeline/repo-trust.ts`, `src/pipeline/runner.ts`, `src/pipeline/trust.ts`, `src/quality/scenario.ts`, `src/runtimes/claude-code/plugin.ts`, `src/sessions/activity.ts`, `src/sessions/service.ts`, `src/tickets/brief.ts`, `src/tracks/service.ts` | yes |
-| CSPRNG | drbg | Passkey challenges, enrollment codes, sign-in tokens, record ids, temporary file names, the token in the proof queue's lock file, Codex permission profile names: `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/doctor.ts`, `src/findings.ts`, `src/friction.ts`, `src/fsutil.ts`, `src/identity/common.ts`, `src/identity/oauth.ts`, `src/identity/store.ts`, `src/memory.ts`, `src/quality/prove-queue.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/sandbox.ts`, `src/sessions/tmux.ts` | yes |
+| CSPRNG | drbg | Passkey challenges, enrollment codes, sign-in tokens, record ids, temporary file names, the token in the proof queue's lock file, Codex permission profile names, the MCP withdraw dialog's one-time codes: `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/doctor.ts`, `src/findings.ts`, `src/friction.ts`, `src/fsutil.ts`, `src/identity/common.ts`, `src/identity/oauth.ts`, `src/identity/store.ts`, `src/mcp/server.ts`, `src/memory.ts`, `src/quality/prove-queue.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/sandbox.ts`, `src/sessions/tmux.ts` | yes |
 | timingSafeEqual | other | Comparing an enrollment code's, a sign-in token's or an OAuth token's hash: `src/decisions/remote-keys.ts`, `src/identity/common.ts` | yes |
 | ML-DSA-44 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | yes |
 | EdDSA | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |

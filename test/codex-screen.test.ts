@@ -67,6 +67,19 @@ describe("Codex's input box", () => {
   });
 });
 
+describe("whether Codex's input box is found", () => {
+  it.each([
+    ["an empty box", codex.EMPTY, true],
+    ["typed text", codex.TYPED, true],
+    ["shell mode", codex.SHELL, true],
+    ["an empty screen", "", false],
+    ["a screen with no mark", "All done.\n", false],
+    ["a box above the last 25 rows", rows(EMPTY_BOX, ...Array.from({ length: 25 }, (_, i) => `  row ${i}`)), false],
+  ])("on %s", (_name, screen, found) => {
+    for (const s of both(screen)) expect(reader.boxFound(s)).toBe(found);
+  });
+});
+
 describe("Codex's menus", () => {
   it.each([
     ["a command", codex.APPROVE_COMMAND, [1, 2, 3]],

@@ -394,6 +394,19 @@ describe("scopes", () => {
     expect([unknown.status, unknown.body.result.isError]).toEqual([200, true]);
     expect(unknown.body.result.content[0].text).toContain("not found");
   });
+
+  it("never give decision_withdraw, also to a client that shows forms", async () => {
+    const get = vi.fn();
+    const w = await world({ inbox: get });
+    const { token } = await w.granted(BOTH);
+    const start = await w.post(token, w.rpc("initialize", { protocolVersion: "2025-11-25", capabilities: { elicitation: { form: {} } }, clientInfo: { name: "t", version: "0" } }));
+    expect(start.status).toBe(200);
+    expect(await w.tools(token)).toEqual([...READS, ...WRITES].sort());
+    const called = await w.call(token, "decision_withdraw", { id: "d1", reason: "x" });
+    expect([called.status, called.body.result.isError]).toEqual([200, true]);
+    expect(called.body.result.content[0].text).toContain("not found");
+    expect(get).not.toHaveBeenCalled();
+  });
 });
 
 describe("the transport", () => {

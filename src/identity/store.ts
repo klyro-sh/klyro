@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
-import { decodeCredentialPublicKey } from "@simplewebauthn/server/helpers";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import { coseAlgorithm } from "../crypto/passkey-algorithm.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, readStore, sameHash, TOKEN } from "./common.js";
@@ -28,7 +28,7 @@ export const SESSION_MAX_AGE_MS = 7 * 24 * 60 * 60_000;
 /** The most sessions kept; a new one past this drops the oldest. */
 export const MAX_SESSIONS = 20;
 /** `check` records `lastSeenAt` at most this often. */
-const TOUCH_EVERY_MS = 60_000;
+export const TOUCH_EVERY_MS = 60_000;
 
 export const DEVICE_SCOPES = ["read", "answer", "act", "admin"] as const;
 
@@ -61,6 +61,22 @@ const sessionSchema = z.strictObject({
 export type IdentitySessionRecord = z.infer<typeof sessionSchema>;
 /** A session `check` accepted, with when it now ends. */
 export type IdentitySession = IdentitySessionRecord & { readonly expiresAt: string };
+
+/** What a request shows to be let in: its token, its page's origin and, on a page that binds one, its address. Never log the token. */
+export interface SessionClaim {
+  readonly token: string;
+  readonly origin: string;
+  readonly peer?: string | undefined;
+}
+
+/** A device as the owner sees it: `lastSeenAt` counts its sessions too. */
+export interface DeviceUse {
+  readonly device: Device;
+  /** How many live sessions it has. */
+  readonly sessions: number;
+  /** Whether the caller's own live session is one of them. */
+  readonly current: boolean;
+}
 
 const devicesFile = z.strictObject({ version: z.literal(1), devices: z.array(deviceSchema) });
 const sessionsFile = z.strictObject({ version: z.literal(1), sessions: z.array(sessionSchema) });
@@ -99,7 +115,7 @@ export class IdentityStore {
   }
 
   async addDevice(input: NewDevice): Promise<Device> {
-    const alg = coseAlgorithm(input.publicKey);
+    const alg = keyAlgorithm(input.publicKey);
     const at = this.iso(this.clock.now());
     const device: Device = {
       id: randomUUID(),
@@ -131,16 +147,57 @@ export class IdentityStore {
   }
 
   private async removeDevices(credentialId: string): Promise<void> {
+    await this.dropDevices(() => credentialId);
+  }
+
+  /**
+   * Revokes a device by its whole id: every record of its passkey goes, with
+   * their sessions. The passkey stays registered and the OAuth clients it
+   * approved stay; it signs in again only with a code. False, and nothing
+   * changed, for an id no device has.
+   */
+  async revokeDevice(id: string): Promise<boolean> {
+    return this.dropDevices((devices) => devices.find((d) => d.id === id)?.credentialId);
+  }
+
+  /** Removes the devices of the passkey `credentialOf` names, and their sessions; false when there are none. */
+  private async dropDevices(credentialOf: (devices: readonly Device[]) => string | undefined): Promise<boolean> {
     // Nothing was ever enrolled: no file, and no folder made for one.
-    if ((await this.readDevices()) === undefined) return;
-    await this.lockBoth(async () => {
+    if ((await this.readDevices()) === undefined) return false;
+    return this.lockBoth(async () => {
       const devices = (await this.readDevices()) ?? [];
       const sessions = (await this.readSessions()) ?? [];
+      const credentialId = credentialOf(devices);
       const gone = new Set(devices.filter((d) => d.credentialId === credentialId).map((d) => d.id));
-      if (gone.size === 0) return;
+      if (gone.size === 0) return false;
       await this.writeDevices(devices.filter((d) => !gone.has(d.id)));
       if (sessions.some((s) => gone.has(s.device))) await this.writeSessions(sessions.filter((s) => !gone.has(s.device)));
+      return true;
     });
+  }
+
+  /** Ends every session of both pages. Devices, passkeys and OAuth clients stay, so a browser signs in again with its passkey and no code. */
+  async endAllSessions(): Promise<void> {
+    if ((await this.readSessions()) === undefined) return;
+    await this.lockBoth(async () => {
+      const sessions = (await this.readSessions()) ?? [];
+      if (sessions.length === 0) return;
+      await this.keepLastSeen(sessions);
+      await this.writeSessions([]);
+    });
+  }
+
+  /** The devices with when each was last seen and its live sessions; `caller` marks the device the question came from. */
+  async deviceUse(caller?: SessionClaim): Promise<DeviceUse[]> {
+    const sessions = (await this.readSessions()) ?? [];
+    const devices = (await this.readDevices()) ?? [];
+    const now = this.clock.now();
+    const own = caller === undefined ? undefined : liveSession(caller, sessions, devices, now)?.device;
+    return withLastSeen(devices, sessions).map((device) => ({
+      device,
+      sessions: sessions.filter((s) => s.device === device.id && now < expiresAt(s)).length,
+      current: device.id === own,
+    }));
   }
 
   /**
@@ -158,7 +215,7 @@ export class IdentityStore {
 
   private async moveDevices(oldId: string, newId: string, publicKey: string | undefined): Promise<void> {
     if ((await this.readDevices()) === undefined) return;
-    const alg = publicKey === undefined ? undefined : coseAlgorithm(publicKey);
+    const alg = publicKey === undefined ? undefined : keyAlgorithm(publicKey);
     await this.lockBoth(async () => {
       const devices = (await this.readDevices()) ?? [];
       // Read to refuse a store that does not parse, as removeForCredential does; it is not changed.
@@ -180,9 +237,12 @@ export class IdentityStore {
     const token = newToken();
     const now = this.clock.now();
     const record: IdentitySessionRecord = { hash: hashToken(token), device: deviceId, origin, ...(peer !== undefined ? { peer } : {}), createdAt: this.iso(now), lastSeenAt: this.iso(now) };
-    await this.lockSessions(async () => {
-      const sessions = (await this.readSessions()) ?? [];
-      await this.writeSessions([...sessions, record].slice(-MAX_SESSIONS));
+    await this.lockBoth(async () => {
+      // Revoked since the read above: a session of it would never be let in.
+      if (!((await this.readDevices()) ?? []).some((d) => d.id === deviceId)) throw new IdentityStoreError("no such device");
+      const sessions = [...((await this.readSessions()) ?? []), record];
+      await this.keepLastSeen(sessions.slice(0, -MAX_SESSIONS));
+      await this.writeSessions(sessions.slice(-MAX_SESSIONS));
     });
     return { token, expiresAt: this.iso(expiresAt(record)) };
   }
@@ -197,14 +257,11 @@ export class IdentityStore {
   async check(token: string, origin: string, peer?: string): Promise<IdentitySession | undefined> {
     try {
       if (!TOKEN.test(token)) return undefined;
-      const hash = hashToken(token);
       const sessions = (await this.readSessions()) ?? [];
       const devices = (await this.readDevices()) ?? [];
-      const found = sessions.find((s) => sameHash(s.hash, hash));
-      if (found === undefined || found.origin !== origin || found.peer !== peer) return undefined;
-      if (!devices.some((d) => d.id === found.device)) return undefined;
       const now = this.clock.now();
-      if (now >= expiresAt(found)) return undefined;
+      const found = liveSession({ token, origin, peer }, sessions, devices, now);
+      if (found === undefined) return undefined;
       if (now - Date.parse(found.lastSeenAt) < TOUCH_EVERY_MS) return { ...found, expiresAt: this.iso(expiresAt(found)) };
       await this.hooks.beforeTouch?.();
       return await this.lockSessions(async () => {
@@ -222,14 +279,53 @@ export class IdentityStore {
     }
   }
 
+  /**
+   * For each claim the session `check` would accept now, or undefined, without
+   * counting as use: nothing is written and no session lives longer. However
+   * many claims there are, it reads each file once. Like `check` it never
+   * throws: what cannot be read lets nobody in.
+   */
+  async live(claims: readonly SessionClaim[]): Promise<Array<IdentitySession | undefined>> {
+    try {
+      const sessions = (await this.readSessions()) ?? [];
+      const devices = (await this.readDevices()) ?? [];
+      const now = this.clock.now();
+      return claims.map((claim) => {
+        const found = liveSession(claim, sessions, devices, now);
+        return found === undefined ? undefined : { ...found, expiresAt: this.iso(expiresAt(found)) };
+      });
+    } catch {
+      return claims.map(() => undefined);
+    }
+  }
+
   /** Signs one session out. */
   async endSession(token: string): Promise<void> {
     if (!TOKEN.test(token) || (await this.readSessions()) === undefined) return;
     const hash = hashToken(token);
-    await this.lockSessions(async () => {
+    await this.lockBoth(async () => {
       const sessions = (await this.readSessions()) ?? [];
-      if (sessions.some((s) => sameHash(s.hash, hash))) await this.writeSessions(sessions.filter((s) => !sameHash(s.hash, hash)));
+      const ended = sessions.filter((s) => sameHash(s.hash, hash));
+      if (ended.length === 0) return;
+      await this.keepLastSeen(ended);
+      await this.writeSessions(sessions.filter((s) => !ended.includes(s)));
     });
+  }
+
+  /**
+   * Records on the devices when `ending` were last used, before those rows go.
+   * Under both locks. A devices file that fails must not keep a session alive,
+   * so the session then ends without it.
+   */
+  private async keepLastSeen(ending: readonly IdentitySessionRecord[]): Promise<void> {
+    if (ending.length === 0) return;
+    try {
+      const devices = (await this.readDevices()) ?? [];
+      const seen = withLastSeen(devices, ending);
+      if (seen.some((d, i) => d !== devices[i])) await this.writeDevices(seen);
+    } catch {
+      // Only the time last seen is lost.
+    }
   }
 
   /**
@@ -314,19 +410,34 @@ async function settled(run: () => Promise<void>): Promise<{ readonly error: unkn
   }
 }
 
+/** The session `claim` opens at `now`: the right token on the right origin and address, of a device that is still there, not expired. */
+function liveSession(claim: SessionClaim, sessions: readonly IdentitySessionRecord[], devices: readonly Device[], now: number): IdentitySessionRecord | undefined {
+  if (!TOKEN.test(claim.token)) return undefined;
+  const hash = hashToken(claim.token);
+  const found = sessions.find((s) => sameHash(s.hash, hash));
+  if (found === undefined || found.origin !== claim.origin || found.peer !== claim.peer) return undefined;
+  if (!devices.some((d) => d.id === found.device) || now >= expiresAt(found)) return undefined;
+  return found;
+}
+
+/** The devices, each last seen no earlier than its `sessions` were; one they do not change stays the same object. */
+function withLastSeen(devices: readonly Device[], sessions: readonly IdentitySessionRecord[]): Device[] {
+  return devices.map((d) => {
+    const at = Math.max(Date.parse(d.lastSeenAt), ...sessions.filter((s) => s.device === d.id).map((s) => Date.parse(s.lastSeenAt)));
+    return at > Date.parse(d.lastSeenAt) ? { ...d, lastSeenAt: new Date(at).toISOString() } : d;
+  });
+}
+
 /** When a session ends: 12 hours after it was last seen, and never later than 7 days after it started. */
 function expiresAt(session: Pick<IdentitySessionRecord, "createdAt" | "lastSeenAt">): number {
   return Math.min(Date.parse(session.createdAt) + SESSION_MAX_AGE_MS, Date.parse(session.lastSeenAt) + SESSION_IDLE_MS);
 }
 
-/** The COSE algorithm (`alg`, label 3) of a base64url COSE public key. */
-function coseAlgorithm(publicKey: string): number {
-  let alg: unknown;
+/** The COSE algorithm a device's record keeps; a key that names none is refused. */
+function keyAlgorithm(publicKey: string): number {
   try {
-    alg = decodeCredentialPublicKey(new Uint8Array(Buffer.from(publicKey, "base64url"))).get(3);
-  } catch {
-    throw new IdentityStoreError("the passkey's public key does not decode");
+    return coseAlgorithm(publicKey);
+  } catch (error) {
+    throw new IdentityStoreError((error as Error).message);
   }
-  if (typeof alg !== "number" || !Number.isInteger(alg)) throw new IdentityStoreError("the passkey's public key names no algorithm");
-  return alg;
 }

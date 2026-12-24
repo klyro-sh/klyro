@@ -68,11 +68,12 @@ The compiler reports a kind missing from these maps:
 
 - `RUNTIMES` and `INHERITED_ENV_BY_KIND` in `src/runtimes/index.ts`: the kind's constructor, and the variable-name prefixes a session must not inherit.
 - `RUNTIME_CATALOGS` and `RUNTIME_CAPABILITY_SETS` in `src/runtimes/catalog.ts`: its models and effort levels, and its capabilities.
+- `RUNTIME_PROGRAMS` in `web/src/views/settings/validate.ts`: the program it runs when its entry names none, which the Settings page says before it adds one.
 - `CREDENTIALS_BY_KIND` and `ENV_CREDENTIALS_BY_KIND` in `src/runtimes/credentials.ts`: its credential files under the home folder, and those in a folder that a variable names, such as `$CODEX_HOME/auth.json`.
 
 Change these by hand too:
 
-- `RUNTIME_KINDS` in `src/runtimes/types.ts`: the kind itself. Start here; the maps above then stop compiling until they have it.
+- `RUNTIME_KINDS` in `src/runtimes/choices.ts`: the kind itself, in a file the web app can import too. Start here; the maps above then stop compiling until they have it.
 - `KnownRuntime` in `src/runtimes/index.ts`: add the kind's runtime type to the union.
 - `runtimeEntry`, `RuntimeEntry` and `runtimeEntries` in `src/config.ts`: the kind's settings in the config file, their resolved type and their defaults.
 - `CREDENTIAL_SEGMENT` in `src/plugin/hooks.ts`: the guard's own credential pattern. Add the kind's credential files.
@@ -159,7 +160,7 @@ The suite does not check:
 - **The renderer refuses a sandbox without deny rules.** `render` throws when `policy.sandbox` is set and `policy.rules` is null.
 - **Errors never hold an environment value.** An error from `ask` or `runHelper` names the command, the exit code and the last line of stderr.
 - **The probe returns only parsed values.** The version, and whether the CLI is signed in: never the CLI's own text, which may hold an email or an organisation.
-- **The input box counts as in use when in doubt.** `typedText` returns a non-empty string when it cannot tell, so Klyro never types over the owner's text.
+- **The input box counts as in use when in doubt.** `typedText` returns a non-empty string when it cannot tell, so Klyro never types over the owner's text. `boxFound` says whether the box was found at all, and returns false when it cannot tell: a message from the page is typed only into a box that was found and holds nothing.
 - **Unknown spend is unknown.** A runtime without `transcripts` has its spend reported as unknown and never as zero.
 
 ## Keep the boundaries

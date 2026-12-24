@@ -1,6 +1,7 @@
 import { SWITCHES } from "../../../../src/web/shared.js";
 import type { ConfigField } from "../../../../src/web/shared-admin.js";
-import { SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help.js";
+import { DEFAULT_RUNTIME_ID } from "../../../../src/runtimes/choices.js";
+import { runtimeSetting, settingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help.js";
 
 /** A key whose row has no control on any page, and how its value is changed instead. */
 export interface ShownOnly {
@@ -18,10 +19,17 @@ export interface SettingGroup {
   readonly shown?: Readonly<Record<string, ShownOnly>>;
 }
 
+/** The group of Safety that holds every runtime (Runtimes.tsx): its keys here are those of the built-in one, and another's follow its id. */
+export const RUNTIMES_GROUP = "Runtimes";
+
 /** The Safety section's keys, in the groups it shows them in. */
 export const SAFETY_GROUPS = [
   { title: "Sandbox", keys: ["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"] },
-  { title: "Claude Code", keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
+  { title: RUNTIMES_GROUP, keys: ["runtimes.claude-code.plugin", "runtimes.claude-code.permissionMode", "runtimes.claude-code.command"] },
+  {
+    title: "What Klyro asks you first",
+    keys: ["gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust"],
+  },
   { title: "Before a merge", keys: ["qualityGate.requiredScanners", "qualityGate.semgrepConfig", "github.checksApp.id", "sensitivePaths", "gates.sensitiveExcept", "github.acceptedBypass"] },
 ] as const satisfies readonly SettingGroup[];
 
@@ -87,12 +95,14 @@ export const AREAS = [
     id: "roles",
     label: "Sessions & roles",
     keys: [
+      "defaultRuntime",
       ...(["manager", "worker", "triage"] as const).flatMap((role) => ["model", "effort", "autoCompactPercent", "remoteControl"].map((name) => `sessions.${role}.${name}`)),
       "sessions.worker.small.model",
       "sessions.worker.small.effort",
       "sessions.agents",
       ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
       "inbox.blindPickRuntime",
+      "inbox.blindPickModel",
       ...Object.keys(SETTINGS_HELP).filter((key) => key.startsWith("sessions.agentRuntimes.")),
     ],
   },
@@ -116,14 +126,23 @@ export function shownOnly(field: ConfigField): ShownOnly | undefined {
 
 export type AreaId = (typeof AREAS)[number]["id"];
 
-/** The area a catalogue key belongs to, or undefined when no area on this page shows it. */
+/** Whether the key is a setting of a runtime other than the built-in one, configured or not. */
+const ofOtherRuntime = (key: string): boolean => (runtimeSetting(key)?.id ?? DEFAULT_RUNTIME_ID) !== DEFAULT_RUNTIME_ID;
+
+/** Whether a key's value is a runtime's id: the default, a role's, the blind pick's or a helper agent's. */
+export function namesRuntime(key: string): boolean {
+  return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
+}
+
+/** The area a setting belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
+  if (ofOtherRuntime(key)) return "safety";
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
 }
 
 /** Whether a group built on the config view shows the key, so All settings does not. */
 export function inConfigSection(key: string): boolean {
-  return AREAS.some((area) => "groups" in area && keysOf(area.groups).includes(key));
+  return ofOtherRuntime(key) || AREAS.some((area) => "groups" in area && keysOf(area.groups).includes(key));
 }
 
 /** A setting's own address, or All settings for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
@@ -132,7 +151,16 @@ export function settingHref(key: string, scope?: string): string {
   return `/settings?setting=${encodeURIComponent(key)}${scope === undefined ? "" : `&in=${encodeURIComponent(scope)}`}`;
 }
 
-/** The catalogue keys, in its order, whose key, title or help holds every word of the query. */
+/** The catalogue with the settings of the other runtimes the config view lists, which it has no entry for. */
+export function withRuntimes(fields: readonly Pick<ConfigField, "key">[]): SettingsHelp {
+  const others = fields.flatMap(({ key }) => {
+    const help = ofOtherRuntime(key) ? settingHelp(key) : undefined;
+    return help === undefined ? [] : [[key, help] as const];
+  });
+  return { ...SETTINGS_HELP, ...Object.fromEntries(others) };
+}
+
+/** The keys of `help`, in its order, whose key, title or help holds every word of the query. */
 export function searchSettings(query: string, help: SettingsHelp = SETTINGS_HELP): string[] {
   const words = query.toLowerCase().split(/\s+/).filter((word) => word !== "");
   if (words.length === 0) return [];

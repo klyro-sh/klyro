@@ -41,6 +41,10 @@ export const CLOCK = "2026-12-14T10:00:00.000Z";
 /** An unbroken 60-character token, for refs and branch names that cannot wrap at a space. */
 const TOKEN = "an-unbroken-repository-name-that-never-gives-the-line-a-break";
 export const LONG_REPO = `klyro-sh/${TOKEN}`;
+/** The longest id, command and local model a runtime takes: each one long word that must wrap. */
+const LOCAL_RUNTIME = "l".repeat(32);
+const LONG_COMMAND = `/${"c".repeat(199)}`;
+const LONG_LOCAL = { server: "openai-compatible", model: "m".repeat(160), baseUrl: "http://127.0.0.1:8080/v1" };
 export const LONG_REF = `${LONG_REPO}#4242`;
 export const LONG_BRANCH = `klyro/${TOKEN}`;
 export const LONG_TITLE =
@@ -255,6 +259,34 @@ const boardNow = {
   ],
 } satisfies NowView;
 
+/** The empty Inbox's own answer (`/inbox-empty` in check.ts): nothing waits, and five tickets on two tracks move by themselves. */
+const emptyNow = {
+  ...now,
+  needsYou: [],
+  tracks: [
+    {
+      ref: TRACK,
+      title: LONG_TITLE,
+      url: "https://github.com/klyro-sh/klyro/issues/147",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, working: [short(203, "Add a short ticket")], review: [short(204, LONG_TITLE), short(207, "Check a merge twice")] },
+    },
+    {
+      ref: LONG_REF,
+      title: "A short track",
+      url: LONG_URL,
+      paused: false,
+      requireSignature: false,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, working: [short(303, "Keep the last good copy")], review: [card(`${LONG_REPO}#4244`, "Say when a copy is old", `https://github.com/${LONG_REPO}/issues/4244`)] },
+    },
+  ],
+} satisfies NowView;
+
 /** The number beside Inbox on every page but the Inbox, which counts its own. */
 const waiting = { at: AT, waiting: 1 } satisfies WaitingView;
 
@@ -305,9 +337,12 @@ export const decisions = {
 } satisfies DecisionsResponse;
 
 const longOpen = decision("track-147-pin-age", LONG_TITLE, "open");
+/** The other open one, with two settings behind it. */
+const settingsOpen = { ...longOpen, settings: [{ key: "track.autoMerge", track: TRACK }, { key: "gates.sensitiveExcept" }] } as const;
 /** The older of the two open ones, so it opens by itself on a wide window, and `inbox-open` opens it on a phone. */
 const trustOpen = {
   ...longOpen,
+  settings: [{ key: "gates.folderTrust" }],
   decision: {
     ...longOpen.decision,
     postedAt: DAY_BEFORE,
@@ -336,7 +371,7 @@ const trustOpen = {
 
 /** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. */
 const inboxDecisions = {
-  decisions: [longOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  decisions: [settingsOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
   passkey: true,
 } satisfies DecisionsResponse;
 
@@ -443,7 +478,7 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null } },
     triage: { ...role, model: null, effort: null },
-    runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
   },
   tracks: [
     { ref: LONG_REF, switches, looser: [] },
@@ -529,6 +564,12 @@ export const health = {
   checks: [
     { name: "git", status: "ok", detail: "git version 2.54.0" },
     { name: "tmux", status: "ok", detail: "tmux 3.8a" },
+    {
+      name: "identity",
+      status: "warn",
+      detail: "sign-in off: local programs get in without a sign-in",
+      fixes: [{ kind: "page", page: "/settings", setting: "identity.signIn", label: 'Open "Passkey sign-in" in Settings', command: "klyro config set identity.signIn true" }],
+    },
     { name: "jobs", status: "ok", detail: "runner, clerk, inbox, daily scheduled" },
     { name: "disk", status: "ok", detail: `28 worktrees left; kept: ${LONG_BRANCH}`, fixes: [{ kind: "action", action: "janitor-dry-run", label: "Preview a clean-up", command: "klyro janitor run --dry-run" }] },
     {
@@ -674,6 +715,13 @@ export const config = {
   fields: [
     { key: "maxWorkingSessions", group: "general", type: "integer", nullable: false, min: 1, max: 20, value: "3", default: "2", set: true, signed: false },
     { key: "sensitivePaths", group: "general", type: "list", nullable: false, value: '["deploy/**"]', default: "[]", set: true, signed: true },
+    { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true, looser: true },
+    { key: "gates.holdNewDependencies", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "gates.requireSignature", group: "gates", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.messagePeople", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"decide"', default: '"ask"', set: true, signed: true, looser: true },
+    { key: "gates.breakingChanges", group: "gates", type: "enum", nullable: false, choices: ["ask", "decide"], value: '"ask"', default: '"ask"', set: false, signed: true },
+    { key: "gates.folderTrust", group: "gates", type: "list", nullable: false, value: JSON.stringify([LONG_REPO.toLowerCase()]), default: "[]", set: true, signed: true, looser: true },
     { key: "sessions.sandbox.enabled", group: "sessions", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
     { key: "sessions.sandbox.whenUnavailable", group: "sessions", type: "enum", nullable: false, choices: ["refuse", "guard-only"], value: '"refuse"', default: '"refuse"', set: false, signed: true },
     { key: "sessions.sandbox.writable", group: "sessions", type: "list", nullable: false, value: JSON.stringify([`/Users/me/.cache/${TOKEN}`]), default: "[]", set: true, signed: true },
@@ -684,6 +732,16 @@ export const config = {
       nullable: false,
       value: JSON.stringify([`${TOKEN}.example.com`, "registry.npmjs.org"]),
       default: "[]",
+      set: true,
+      signed: true,
+    },
+    {
+      key: "runtimes",
+      group: "general",
+      type: "object",
+      nullable: false,
+      value: JSON.stringify({ second: { kind: "claude-code", command: LONG_COMMAND }, [LOCAL_RUNTIME]: { kind: "local-pi", local: LONG_LOCAL } }),
+      default: "{}",
       set: true,
       signed: true,
     },
@@ -700,6 +758,22 @@ export const config = {
       signed: true,
     },
     { key: "runtimes.claude-code.plugin", group: "runtimes", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "runtimes.second.command", group: "runtimes", type: "string", nullable: false, value: JSON.stringify(LONG_COMMAND), default: '"claude"', set: true, signed: true },
+    {
+      key: "runtimes.second.permissionMode",
+      group: "runtimes",
+      type: "enum",
+      nullable: true,
+      choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
+      value: '"plan"',
+      default: "null",
+      set: true,
+      signed: true,
+    },
+    { key: "runtimes.second.plugin", group: "runtimes", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: `runtimes.${LOCAL_RUNTIME}.local`, group: "runtimes", type: "object", nullable: false, value: JSON.stringify(LONG_LOCAL), set: true, signed: true },
+    { key: "inbox.blindPickRuntime", group: "inbox", type: "string", nullable: true, value: '"second"', default: "null", set: true, signed: true },
+    { key: "inbox.blindPickModel", group: "inbox", type: "string", nullable: true, value: "null", default: "null", set: false, signed: false },
     { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
     { key: "qualityGate.semgrepConfig", group: "qualityGate", type: "string", nullable: false, value: '"p/default"', default: '"p/default"', set: false, signed: true },
     { key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: JSON.stringify([LONG_REPO]), default: "[]", set: true, signed: true },
@@ -763,10 +837,10 @@ export const remote = {
   route: { ok: true, detail: "tailscale serve routes /klyro to the listener" },
   httpsPort: 443,
   keys: [
-    { id: "k1", label: LONG_TITLE, origin: `https://${TOKEN}.tail0000.ts.net`, registeredAt: EARLIER },
-    { id: "k2", label: "Phone", origin: "https://box.tail0000.ts.net", registeredAt: AT },
+    { id: "k1", label: LONG_TITLE, origin: `https://${TOKEN}.tail0000.ts.net`, registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
+    { id: "k2", label: "Phone", origin: "https://box.tail0000.ts.net", registeredAt: AT, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
   ],
-  passkey: { registered: true, registeredAt: EARLIER },
+  passkey: { registered: true, registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
   full: false,
 } satisfies RemoteView;
 
@@ -781,16 +855,6 @@ const configOnTailscale = {
   ...config,
   fields: [
     ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f.key === "remote.full" ? { ...f, value: "true", set: true } : f)),
-    {
-      key: "runtimes",
-      group: "general",
-      type: "object",
-      nullable: false,
-      value: JSON.stringify({ local: { kind: "claude-code", command: `/opt/${unbroken(300)}/claude` } }),
-      default: "{}",
-      set: true,
-      signed: true,
-    },
   ],
 } satisfies ConfigView;
 
@@ -828,6 +892,14 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
 
 /** The shared answers with the Inbox's own decisions. */
 export const INBOX_FIXTURES: Readonly<Record<string, unknown>> = { ...FIXTURES, "/api/decisions": inboxDecisions };
+
+/** The shared answers with nothing that waits for the owner. */
+export const INBOX_EMPTY_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/now": emptyNow,
+  "/api/now/waiting": { at: AT, waiting: 0 } satisfies WaitingView,
+  "/api/decisions": { decisions: [], passkey: true } satisfies DecisionsResponse,
+};
 
 /** The shared answers with the Board's own tracks, their names and what they merged. */
 export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {

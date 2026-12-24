@@ -1,12 +1,13 @@
 import { stat } from "node:fs/promises";
 import type { IncomingMessage, ServerResponse } from "node:http";
-import type { Clock } from "../clock.js";
+import { type After, type Clock, realAfter } from "../clock.js";
 import type { Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
 import { formatTicketRef } from "../refs.js";
 import type { TrackRegistry } from "../tracks/registry.js";
 import type { FeedEvent } from "./schemas.js";
+import { CUT_AFTER_MS, type OpenEntry } from "./open-sessions.js";
 import type { FeedChange } from "./shared.js";
 import { SECURITY_HEADERS } from "./server.js";
 
@@ -36,6 +37,8 @@ export interface LiveFeedDeps {
   readonly stamp?: (path: string) => Promise<string>;
   /** Starts the poll timer; tests pass their own and call poll() themselves. */
   readonly every?: (ms: number, fn: () => void) => () => void;
+  /** Runs `fn` after `ms` and returns a cancel; tests pass their own timers. */
+  readonly after?: After;
   readonly log?: (line: string) => void;
 }
 
@@ -69,8 +72,11 @@ export class LiveFeed {
     return this.listeners.size;
   }
 
-  /** Serves one stream; returns once the client goes away. */
-  async serve(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  /**
+   * Serves one stream; returns once the client goes away. `watch` is told how
+   * to end it from outside, as when its sign-in session ends.
+   */
+  async serve(req: IncomingMessage, res: ServerResponse, watch?: (end: () => void) => OpenEntry): Promise<void> {
     if (this.listeners.size >= MAX_LISTENERS) {
       res.writeHead(503, { ...SECURITY_HEADERS, "Content-Type": "application/json; charset=utf-8", "Retry-After": "30" });
       res.end(JSON.stringify({ error: "too many open event streams" }));
@@ -85,11 +91,23 @@ export class LiveFeed {
       ping: () => res.write(": ping\n\n"),
     };
     // Listen for the close before anything waits, so a client that leaves during the first look is not kept.
+    let gone: () => void = () => {};
     const closed = new Promise<void>((resolve) => {
-      req.once("close", () => resolve());
-      res.once("close", () => resolve());
+      gone = resolve;
     });
     this.listeners.add(listener);
+    const entry = watch?.(() => {
+      // The place is free and nothing more is sent, whatever the client does.
+      this.listeners.delete(listener);
+      endStream(res, this.deps.after ?? realAfter);
+      gone();
+    });
+    const left = () => {
+      entry?.release();
+      gone();
+    };
+    req.once("close", left);
+    res.once("close", left);
     if (this.listeners.size === 1) await this.start();
     await closed;
     this.listeners.delete(listener);
@@ -111,6 +129,8 @@ export class LiveFeed {
   private async start(): Promise<void> {
     // The first look only learns what is there, so a new client is not sent the past.
     await this.poll();
+    // The one who started it may have been ended and another have come during that look: one timer is enough.
+    if (this.stopTimer !== undefined) return;
     const every = this.deps.every ?? defaultEvery;
     this.stopTimer = every(FEED_POLL_MS, () => void this.poll());
   }
@@ -210,6 +230,15 @@ function trackEvent(e: KlyroEvent): FeedEvent | undefined {
     return { type: "session", change: e.type as "worker-question", ...where, ...(e.session !== undefined ? { session: e.session } : {}), detail: e.detail, at: e.at };
   }
   return undefined;
+}
+
+/** Ends a stream and closes its connection; one whose client does not take the end is cut. */
+function endStream(res: ServerResponse, after: After): void {
+  const socket = res.socket;
+  res.end(() => socket?.destroySoon());
+  if (socket === null || socket.destroyed) return;
+  const cancel = after(CUT_AFTER_MS, () => socket.destroy());
+  socket.once("close", cancel);
 }
 
 /** What changes when a file or folder is written, renamed over or removed. */

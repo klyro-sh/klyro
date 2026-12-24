@@ -6,6 +6,7 @@ export class FakeTerminal {
   cols = 80;
   rows = 24;
   textarea = undefined;
+  modes = { applicationCursorKeysMode: false };
   private readonly onSize = new Set<(size: Size) => void>();
   constructor(options: Record<string, unknown>) {
     this.options = { ...options };

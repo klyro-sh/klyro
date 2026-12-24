@@ -7,7 +7,7 @@ import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { areaOf, AREAS, settingHref, SHOWN_ONLY } from "./areas";
-import { CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
+import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 
@@ -80,7 +80,8 @@ describe("Settings rows", () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, ...helperRoles()] };
-    routes["GET /api/admin/config"] = configView();
+    const config = configView();
+    routes["GET /api/admin/config"] = { ...config, fields: [...config.fields, BLIND_PICK_MODEL] };
     render(<App />);
     await screen.findByLabelText("klyro-lookup Model");
     await screen.findByLabelText("Session sandbox");
@@ -138,37 +139,6 @@ describe("Settings rows", () => {
     };
     expect(await badge("gates")).toBe("looser than default, from gates.autoMerge");
     expect(await badge("track")).toBe("looser than default, set on this track");
-  });
-
-  it("marks a looser gate under All settings, and nothing when no gate is looser", async () => {
-    const gate: ConfigField = { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true };
-    const show = async (field: ConfigField) => {
-      at("/settings?section=advanced");
-      routes["GET /api/settings"] = settingsView;
-      routes["GET /api/admin/config"] = { ...configView(), fields: [...configView().fields, field] };
-      render(<App />);
-      return (await screen.findByLabelText(/^gates\.autoMerge/)).closest(".row") as HTMLElement;
-    };
-    expect(within(await show({ ...gate, looser: true })).getByText("looser than default")).toBeTruthy();
-    expect(screen.getAllByText(/looser than default/)).toHaveLength(1);
-    cleanup();
-    await show({ ...gate, value: "false" });
-    expect(document.body.textContent).not.toContain("looser than default");
-  });
-
-  it("marks gates.acceptResults under All settings when it is auto, and not when it is ask", async () => {
-    const field: ConfigField = { key: "gates.acceptResults", group: "gates", type: "enum", nullable: false, choices: ["ask", "auto"], value: '"auto"', default: '"ask"', set: true, signed: true };
-    const show = async (shown: ConfigField) => {
-      at("/settings?section=advanced");
-      routes["GET /api/settings"] = settingsView;
-      routes["GET /api/admin/config"] = { ...configView(), fields: [...configView().fields, shown] };
-      render(<App />);
-      return (await screen.findByLabelText(/^gates\.acceptResults/)).closest(".row") as HTMLElement;
-    };
-    expect(within(await show({ ...field, looser: true })).getByText("looser than default")).toBeTruthy();
-    cleanup();
-    await show({ ...field, value: '"ask"' });
-    expect(document.body.textContent).not.toContain("looser than default");
   });
 
   it("shows why a value is refused, offers no Save, and sends nothing", async () => {

@@ -8,6 +8,7 @@ import { Badge, type BadgeTone, Banner, Button, Card, ErrorState, LoadingState }
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { checkPlace, HEALTH_GROUPS } from "./health-groups";
+import { settingHref } from "./settings/areas";
 import { OnMac, useStaysOnMac } from "./settings/on-mac";
 import "./health.css";
 
@@ -310,8 +311,9 @@ function Maintenance({ action, busy, run }: Does & { action: HealthAction }) {
   );
 }
 
-/** Where a page fix leads: its `page` value is the API's, and /updates has moved since. */
+/** Where a page fix leads: the row of the setting it names, else its page. Its `page` value is the API's, and /updates has moved since. */
 function fixHref(fix: Extract<CheckFix, { kind: "page" }>): string {
+  if (fix.setting !== undefined) return settingHref(fix.setting);
   const search = fix.section === undefined ? "" : `?section=${fix.section}`;
   return movedPage(fix.page, search) ?? `${fix.page}${search}`;
 }
@@ -358,7 +360,9 @@ function Fix({ fix, busy, run, set }: Does & { fix: CheckFix }) {
   if (fix.kind === "page") {
     return (
       <span className="pending">
-        <a href={fixHref(fix)}>{fix.label}</a>
+        <a className={fix.setting === undefined ? undefined : "health-setting"} href={fixHref(fix)}>
+          {fix.label}
+        </a>
         <code>{fix.command}</code>
       </span>
     );

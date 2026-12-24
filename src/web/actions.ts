@@ -98,7 +98,7 @@ export function portalActions(deps: ContextDeps): PortalActions {
       );
     },
     sendSession: async (session, text) => {
-      const sent = await (await sessions()).send(session, text);
+      const sent = await (await sessions()).send(session, text, { emptyBox: true });
       return result({ kind: "session-send", session, text }, `Sent to ${sent.record.name}.`);
     },
     chooseSession: async (session, option) => {

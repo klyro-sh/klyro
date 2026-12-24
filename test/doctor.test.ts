@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
+import { settingHelp } from "../src/web/shared-settings-help.js";
 import { FakeGitHub } from "./fake-github.js";
 import { SearchCache } from "../src/github/search-cache.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -331,10 +332,20 @@ describe("runDoctor", () => {
       expect(kept.detail).toMatch(/first one needs a one-time code.*registered passkey is yours/);
     });
 
+    const signInOff = async () => {
+      const d = await deps();
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify({ identity: { signIn: false } }));
+      return d;
+    };
+
     it("warns while sign-in is off, and says who is let in", async () => {
       const off = (remote: object) => check({ config: JSON.stringify({ identity: { signIn: false }, remote }), devices: DEVICES });
       const local = await off({});
       expect(local).toMatchObject({ status: "warn", commands: [ON] });
+      const found = (await runDoctor(await signInOff())).find((r) => r.name === "identity");
+      expect(found?.fixes).toEqual([{ kind: "page", page: "/settings", setting: "identity.signIn", label: expect.stringContaining(" in Settings"), command: "klyro config set identity.signIn true" }]);
+      expect(formatReport(found === undefined ? [] : [found])).toMatch(/get in without a sign-in; run `klyro config set identity\.signIn true`$/);
       expect(local.detail).toContain("local programs");
       expect(local.detail).not.toContain("Tailscale");
       const remote = await off({ enabled: true });
@@ -476,6 +487,46 @@ describe("runDoctor", () => {
     // An older Claude Code would ignore the allowlist and write keys without a word: no worker starts.
     const old = await deps({ run: fakeRunner((program, args) => (program === "claude" ? { code: 0, stdout: "2.1.200 (Claude Code)" } : allToolsWork(program, args))).run });
     expect((await runDoctor(old)).find((r) => r.name === "sandbox")).toMatchObject({ status: "fail", detail: expect.stringContaining("older than 2.1.314") });
+  });
+
+  it("links a sandbox that is turned off to its setting, and one that is not available here to none", async () => {
+    const sandbox = async (d: Awaited<ReturnType<typeof deps>>) => (await runDoctor(d)).find((r) => r.name === "sandbox");
+    const off = await deps();
+    await mkdir(dirname(off.paths.configFile), { recursive: true });
+    await writeFile(off.paths.configFile, JSON.stringify({ sessions: { sandbox: { enabled: false } } }));
+    expect(await sandbox(off)).toEqual({
+      name: "sandbox",
+      status: "warn",
+      detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox",
+      fixes: [{ kind: "page", page: "/settings", setting: "sessions.sandbox.enabled", label: expect.stringContaining(" in Settings"), command: "klyro config set sessions.sandbox.enabled true" }],
+    });
+    const noBwrap = await deps({ platform: "linux", run: fakeRunner((program, args) => (program === "bwrap" ? undefined : allToolsWork(program, args))).run });
+    expect((await sandbox(noBwrap))?.fixes).toBeUndefined();
+    expect((await sandbox(await deps()))?.fixes).toBeUndefined();
+  });
+
+  it("links a snapshot folder Klyro cannot use to its setting, and a good one to none", async () => {
+    const snapshots = async (dir: (d: Awaited<ReturnType<typeof deps>>) => string) => {
+      const d = await deps();
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify({ snapshots: { dir: dir(d) } }));
+      return (await runDoctor(d)).find((r) => r.name === "snapshots");
+    };
+    const link = { kind: "page", page: "/settings", setting: "snapshots.dir", label: expect.stringContaining(" in Settings"), command: "klyro config explain snapshots.dir" };
+    const inside = await snapshots((d) => join(d.paths.stateDir, "snapshots"));
+    expect(inside).toMatchObject({ status: "fail", detail: expect.stringContaining("is inside"), fixes: [link] });
+    const good = await tempDir();
+    const fine = await snapshots(() => good);
+    expect(fine?.status).toBe("ok");
+    expect(fine?.fixes).toBeUndefined();
+    // A file in the folder's place.
+    const plain = join(good, "plain");
+    await writeFile(plain, "");
+    expect(await snapshots(() => plain)).toMatchObject({ status: "fail", detail: expect.stringContaining("ENOTDIR"), fixes: [link] });
+  });
+
+  it("names only settings the catalogue explains", () => {
+    for (const key of ["identity.signIn", "sessions.sandbox.enabled", "github.checksApp.id", "snapshots.dir", "runtimes.claude-code.command", "runtimes.cx.command"]) expect(settingHelp(key), key).toBeDefined();
   });
 
   it("keeps the sandbox probe and Claude Code's version for an hour", async () => {
@@ -655,13 +706,35 @@ describe("doctor: the AI runtime check", () => {
     });
   });
 
-  it("fails a missing CLI with the install hint and no fix", async () => {
+  it("fails a missing CLI with the install hint and a link to its command's setting", async () => {
     const { result } = await check(await deps({ run: runtimeRun({ code: 127 }, {}).run }));
     expect(result).toEqual({
       name: "runtime claude-code",
       status: "fail",
       detail: "claude not found or not working (Claude Code); install Claude Code: https://docs.claude.com/en/docs/claude-code/setup",
+      fixes: [{ kind: "page", page: "/settings", setting: "runtimes.claude-code.command", label: expect.stringContaining(" in Settings"), command: "klyro config explain runtimes.claude-code.command" }],
     });
+  });
+
+  it("links a missing program to its own runtime's command, also beside a role it cannot run, and one with no such setting to none", async () => {
+    const missing = async (id: string, config: unknown) => {
+      const { run } = fakeRunner((program, args) => (program === "gone-cli" || program === "pi" ? { code: 127 } : allToolsWork(program, args)));
+      const d = await deps({ run });
+      await withConfig(d, config);
+      return (await runDoctor(d)).find((r) => r.name === `runtime ${id}`);
+    };
+    const link = (id: string) => ({ kind: "page", page: "/settings", setting: `runtimes.${id}.command`, label: expect.stringContaining(" in Settings"), command: `klyro config explain runtimes.${id}.command` });
+    const cx = { cx: { kind: "codex", command: "gone-cli" } };
+    const blind = await missing("cx", { runtimes: cx, inbox: { blindPickRuntime: "cx" } });
+    expect(blind).toMatchObject({ status: "fail", detail: expect.stringContaining("not found or not working"), fixes: [link("cx")] });
+    const refused = await missing("cx", { runtimes: cx, sessions: { triage: { runtime: "cx" } } });
+    expect(refused).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx"), fixes: [link("cx")] });
+    const second = await missing("cc2", { runtimes: { cc2: { kind: "claude-code", command: "gone-cli" } }, sessions: { worker: { runtime: "cc2" } } });
+    expect(second).toMatchObject({ status: "fail", fixes: [link("cc2")] });
+    const local = { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:11434/v1" };
+    const pi = await missing("desk", { runtimes: { desk: { kind: "local-pi", local } }, inbox: { blindPickRuntime: "desk" } });
+    expect(pi).toMatchObject({ status: "fail", detail: expect.stringContaining("not found or not working") });
+    expect(pi?.fixes).toBeUndefined();
   });
 
   it("warns on a CLI that is too old or cannot say, and fails one both signed out and too old", async () => {
@@ -1179,6 +1252,7 @@ describe("doctor: checks app", () => {
     expect(await s.run()).toMatchObject({
       status: "warn",
       detail: `${s.keyPath} is there but github.checksApp.id is not set; set it to your App's id with klyro config set github.checksApp.id <id> or on the Settings page, or move the key out of the config folder`,
+      fixes: [{ kind: "page", page: "/settings", setting: "github.checksApp.id", label: expect.stringContaining(" in Settings"), command: "klyro config explain github.checksApp.id" }],
     });
     expect(appCalls(s.gh)).toEqual([]);
   });
@@ -1229,6 +1303,7 @@ describe("doctor: checks app", () => {
     expect(result?.status).toBe("fail");
     expect(result?.detail.startsWith("GitHub refused the App key (401): ")).toBe(true);
     expect(result?.detail).toContain("the App key was refused");
+    expect(result?.fixes).toEqual([{ kind: "page", page: "/settings", setting: "github.checksApp.id", label: expect.stringContaining(" in Settings"), command: "klyro config explain github.checksApp.id" }]);
     expect(refused.gh.requests.filter((r) => r.path.endsWith("/installation"))).toEqual([]);
     await refused.noLeak();
 

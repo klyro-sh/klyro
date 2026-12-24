@@ -30,11 +30,14 @@ import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { FakeGitHub } from "./fake-github.js";
 import { createTrackService, findingStore, klyroFiles, trackRegistry } from "../src/context.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { findingsFile, type LoggedFinding } from "../src/findings.js";
 import { promotedBody } from "../src/findings-promote.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
+import { pageActions } from "./page-actions.js";
+import { TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 const closing: Array<RunningInboxServer | RunningRemoteServer> = [];
 afterEach(async () => {
@@ -146,6 +149,7 @@ async function local(options: { actions?: boolean; real?: PortalActions; world?:
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     ...(options.actions !== false ? { actions, away } : {}),
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
   });
@@ -294,6 +298,7 @@ async function remote(options: { world?: PriorityWorld; full?: boolean } = {}) {
     identity: new IdentityStore(b.dir, b.clock),
     identityCodes: new EnrollmentStore(join(b.dir, "identity", "enroll.json"), b.clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(b.dir, b.clock), signInConfig: { signInOn: async () => false }, clock: b.clock }),
     away,
     ...(options.world !== undefined ? { priority: options.world.priority } : {}),
     ...(opened !== undefined ? { full: opened.fullRemote, listedConfig: opened.listedConfig } : {}),
@@ -464,6 +469,16 @@ describe("the real owner actions, on a fake GitHub", () => {
     await actions.addTrack("o/r#1");
     return { gh, actions, runner };
   }
+
+  it("answers 409 to a message for a session with a typed line in its input box, and types nothing", async () => {
+    const { actions, typed } = await pageActions(TYPED_SCREEN);
+    const s = await local({ real: actions });
+    expect(await s.api("/api/sessions/send", { session: "w", text: "go on" })).toEqual({
+      status: 409,
+      body: { error: "w has text typed in its input box that was not sent; nothing was typed. Send or clear that line in its terminal first." },
+    });
+    expect(typed()).toEqual([]);
+  });
 
   it("refuses to approve a merge on a track that requires signed approvals", async () => {
     const { actions, gh } = await real();

@@ -8,6 +8,7 @@ import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passke
 import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
+import { OpenSessions } from "../src/web/open-sessions.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { RemoteAccess, type RemoteSettings } from "../src/remote/access.js";
 import type { ServeRecord } from "../src/remote/serve.js";
@@ -88,6 +89,7 @@ async function remote(peer: Peer | (() => Promise<Peer>) = { login: "Owner@Examp
     identity: new IdentityStore(dir, clock),
     identityCodes: new EnrollmentStore(join(dir, "identity", "enroll.json"), clock),
     signInConfig: { signInOn: async () => false },
+    openSessions: new OpenSessions({ identity: new IdentityStore(dir, clock), signInConfig: { signInOn: async () => false }, clock }),
     clock,
     port: 0,
     host: HOST,
@@ -228,6 +230,15 @@ describe("remote server: what each route does", () => {
     expect((await r.call("/api/roles/prompt", { body: { role: "worker", text: "x" } })).status).toBe(403);
     expect((await r.call("/api/v1/nope")).status).toBe(404);
     expect((await r.call("/api/v1/now", { body: {} })).status).toBe(405);
+  });
+
+  it("serves no decision's settings, since this page has no Settings view", async () => {
+    const r = await remote();
+    await r.inbox.post(sampleTrustDecision(), { clerk: true });
+    await r.inbox.post(sampleDecision({ id: "message", askFirst: "message-people" }));
+    const { decisions } = (await r.call("/api/v1/decisions")).json() as { decisions: object[] };
+    expect(decisions).toHaveLength(2);
+    for (const d of decisions) expect(d).not.toHaveProperty("settings");
   });
 
   it("links each decision it serves to GitHub only, and never to a trust decision's folder", async () => {

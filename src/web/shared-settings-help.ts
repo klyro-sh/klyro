@@ -6,12 +6,16 @@
  * reads its switch confirmations from here, and `GET /api/v1/settings/help`
  * answers the whole catalogue.
  *
- * Data and types only, importing only a type from shared.ts, so the browser bundle can use it.
+ * A setting of another runtime, `runtimes.<id>.<setting>`, has no entry of its own here: `settingHelp` gives one for any id.
+ *
+ * It imports only files that import nothing from node, so the browser bundle can use it.
  * src/config.ts stays the one place that validates: test/settings-help.test.ts
  * checks this file against the schema, the switches and the signed lists in
  * shared-admin.ts, both ways.
  */
 
+import { RUNTIME_ID } from "../patterns.js";
+import { DEFAULT_RUNTIME_ID } from "../runtimes/choices.js";
 import { RUNNER_TICK_MINUTES, type SwitchKey } from "./shared.js";
 
 /** The numeric id of the GitHub Actions App, whose check runs any workflow in a PR can create. */
@@ -754,7 +758,7 @@ const CONFIG_HELP: SettingsHelp = {
     options: onOff("Both pages need a passkey sign-in.", "Any local program that can reach the port is trusted, and any device let in over Tailscale."),
     risk: "high",
     confirm: {
-      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open stay open until klyro inbox serve restarts. Change it?",
+      text: "Turning sign-in off lets any local program, and any device let in over Tailscale, act as you without a sign-in. Turning it on needs a passkey that is yours, and a code from klyro identity code for the first sign-in; streams and terminals already open without a sign-in end within seconds. Change it?",
     },
     takesEffect: "now",
     source: "src/context.ts",
@@ -1158,3 +1162,80 @@ export const SETTINGS_HELP: SettingsHelp = {
   ...CONFIG_HELP,
   ...Object.fromEntries(Object.entries(SWITCH_HELP).map(([name, help]) => [`track.${name}`, help])),
 };
+
+/** The settings a runtime can have, in the order the Settings page shows them; which of them one has depends on its kind. */
+export const RUNTIME_SETTINGS = ["plugin", "permissionMode", "command", "local"] as const;
+export type RuntimeSetting = (typeof RUNTIME_SETTINGS)[number];
+
+/** The parts of a key `runtimes.<id>.<setting>`, for any valid id; undefined for any other key. */
+export function runtimeSetting(key: string): { readonly id: string; readonly setting: RuntimeSetting } | undefined {
+  const [group, id = "", name, ...rest] = key.split(".");
+  const setting = RUNTIME_SETTINGS.find((known) => known === name);
+  if (group !== "runtimes" || rest.length > 0 || setting === undefined || !RUNTIME_ID.test(id)) return undefined;
+  return { id, setting };
+}
+
+/** The entry of one setting of the runtime `id`, true for every kind that has the setting: the id does not say the kind. */
+function runtimeSettingHelp(id: string, setting: RuntimeSetting): SettingHelp {
+  const common = { risk: "high", related: ["runtimes", "defaultRuntime"] } as const;
+  switch (setting) {
+    case "plugin":
+      return {
+        ...common,
+        title: `${id}: Klyro plugin`,
+        what: `Loads Klyro's Claude Code plugin into every session on the runtime ${id}: the rules, the playbooks, the helper agents and the guard that refuses merges, approvals and credential reads. Only a runtime of the kind claude-code has this setting.`,
+        when: "Leave it on. Turn it off only to debug a session without Klyro's plugin.",
+        default: "true: every session on it loads the plugin.",
+        options: onOff("Sessions on it load Klyro's rules, playbooks, helpers and guard.", "Sessions on it start without them: no guard, and no Klyro playbook."),
+        confirm: { value: false, text: `New sessions on the runtime ${id} will start without Klyro's rules and guard, so nothing refuses a merge, an approval or a credential read. Turn the plugin off?` },
+        takesEffect: "next-session",
+        source: "src/runtimes/claude-code/index.ts",
+      };
+    case "permissionMode":
+      return {
+        ...common,
+        title: `${id}: Permission mode`,
+        what: `Passed to Claude Code as --permission-mode for every session on the runtime ${id}: how much a session may do without asking. Only a runtime of the kind claude-code has this setting.`,
+        when: "Change it only when you know which prompts you want sessions to skip or keep.",
+        default: "null: Claude Code's own default mode.",
+        options: PERMISSION_OPTIONS,
+        confirm: { text: `This changes what every new session on the runtime ${id} may do without asking you. Change the permission mode?` },
+        takesEffect: "next-session",
+        source: "src/runtimes/claude-code/index.ts",
+      };
+    case "command":
+      return {
+        ...common,
+        title: `${id}: Command`,
+        what: `The program Klyro runs for the runtime ${id}: a name on PATH or an absolute path. A session that already runs keeps the program it started with. Only a runtime of the kind claude-code or codex has this setting.`,
+        when: "Set it when this runtime's program is installed under another name or outside PATH.",
+        default: "The kind's own program, found on PATH: claude for claude-code, codex for codex.",
+        confirm: { text: `Whatever runs on the runtime ${id} will run the program named here, as you and with your sign-in. Change it?` },
+        takesEffect: "now",
+        source: "src/runtimes/index.ts",
+      };
+    case "local":
+      return {
+        ...common,
+        title: `${id}: Local server`,
+        what: `The server on this machine that the runtime ${id} asks, and its model: rec with its model flint, or an openai-compatible one with a model and an address on this machine. klyro local-ask and the blind pick can use it; no session runs on it. Only a runtime of the kind local-pi has this setting.`,
+        when: "Change it when the server listens on another port or you want another of its models.",
+        default: "None: a local-pi runtime always names its server.",
+        confirm: { text: `klyro local-ask, and the blind pick if it uses the runtime ${id}, will send their prompts to this server and model. Change it?` },
+        takesEffect: "now",
+        source: "src/runtimes/local-pi/index.ts",
+      };
+  }
+}
+
+/**
+ * The entry of any setting: one of `help`, else the one of
+ * `runtimes.<id>.<setting>` for any valid id. The rows, their questions and
+ * checks, and `klyro config explain` look a key up only here.
+ */
+export function settingHelp(key: string, help: SettingsHelp = SETTINGS_HELP): SettingHelp | undefined {
+  if (Object.hasOwn(help, key)) return help[key];
+  const parts = runtimeSetting(key);
+  // claude-code has entries of its own, and its kind takes no `local`.
+  return parts === undefined || parts.id === DEFAULT_RUNTIME_ID ? undefined : runtimeSettingHelp(parts.id, parts.setting);
+}

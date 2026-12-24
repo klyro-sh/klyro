@@ -4,11 +4,13 @@ import { type RawData, type WebSocket, WebSocketServer } from "ws";
 import type { z } from "zod";
 import { type After, type Clock, realAfter } from "../clock.js";
 import type { Runner } from "../exec.js";
+import type { SessionClaim } from "../identity/store.js";
 import type { Env } from "../paths.js";
 import type { SessionRecord } from "../sessions/registry.js";
 import { ControlAttachment, type ControlSpawn, spawnControl } from "../sessions/tmux-control.js";
 import { sessionEnv, TMUX_SOCKET } from "../sessions/tmux.js";
 import { apiPath, matchRoute } from "./api.js";
+import { CUT_AFTER_MS, type OpenEntry, type OpenSessions } from "./open-sessions.js";
 import { terminalSizeMessage } from "./schemas-terminal.js";
 import { HttpError, refuseUpgrade, surviveReset } from "./server.js";
 import { type SessionScreen, TERMINAL_CLOSE } from "./shared.js";
@@ -29,6 +31,20 @@ type TerminalSize = z.infer<typeof terminalSizeMessage>;
 /** Whether a gated terminal's token is a live session of the page that opened it. Never log the token. */
 export type TerminalGate = (token: string) => Promise<boolean>;
 
+/** How the listener that took the upgrade knows its page's sessions. */
+export interface TerminalAccess {
+  /** Set, the first message must hold a token it accepts; undefined, the page needs no sign-in now. */
+  readonly gate: TerminalGate | undefined;
+  /** What a request of this page with that token would show; undefined where no token counts. Absent, none counts. */
+  readonly claim?: (token: string) => SessionClaim | undefined;
+}
+
+/** What a terminal holds until it ends. */
+interface Place {
+  /** Frees its place among MAX_TERMINALS; a second call does nothing. */
+  readonly free: () => void;
+  readonly claim: (token: string | undefined) => SessionClaim | undefined;
+}
 
 export interface SessionTerminalsDeps {
   /** Klyro's session registry: only a session in it is ever shown or attached. */
@@ -40,6 +56,8 @@ export interface SessionTerminalsDeps {
   readonly signInOn: () => Promise<boolean>;
   /** Whether `token` is a live sign-in session of the localhost page at `host` (the request's Host, port included). Never log the token. */
   readonly authorize: (token: string, host: string) => Promise<boolean>;
+  /** What is open on both pages; a terminal here lives only as long as its session. */
+  readonly openSessions: Pick<OpenSessions, "open">;
   /** Starts the tmux control client; tests pass a fake. */
   readonly spawn?: ControlSpawn;
   /** Runs `fn` after `ms` and returns a cancel; tests pass their own timers. */
@@ -91,7 +109,11 @@ export class SessionTerminals {
     if (host !== `localhost:${port}` && host !== `127.0.0.1:${port}`) return refuseUpgrade(socket, 421, "this server answers only as localhost");
     if (req.headers.origin !== `http://${host}`) return refuseUpgrade(socket, 403, "a terminal opens only from Klyro's own page");
     surviveReset(socket);
-    return this.attach(req, socket, head, `http://${host}`, { gate: (await this.signInNeeded()) ? (token) => this.deps.authorize(token, host) : undefined });
+    return this.attach(req, socket, head, `http://${host}`, {
+      gate: (await this.signInNeeded()) ? (token) => this.deps.authorize(token, host) : undefined,
+      // A session's origin is always localhost, so on 127.0.0.1 no token matches one.
+      claim: (token) => ({ token, origin: `http://${host}` }),
+    });
   }
 
   /** Fails closed: when nobody can say whether sign-in is on, the terminal needs it. */
@@ -110,9 +132,10 @@ export class SessionTerminals {
    * on): only a WebSocket to /api[/v1]/sessions/<name>/terminal, within
    * MAX_TERMINALS. `base` is the page's origin, to read the request's path.
    * With `gate`, its first message must hold a token `gate` accepts; undefined,
-   * the listener's page needs no sign-in.
+   * the listener's page needs no sign-in. Once let in, the terminal ends with
+   * the session `claim` names for its token.
    */
-  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate }: { readonly gate: TerminalGate | undefined }): Promise<void> {
+  async attach(req: IncomingMessage, socket: Duplex, head: Buffer, base: string, { gate, claim }: TerminalAccess): Promise<void> {
     surviveReset(socket);
     // Gone while its listener checked it: its "close" has passed, so a slot taken now would never be freed.
     if (socket.destroyed) return;
@@ -127,19 +150,21 @@ export class SessionTerminals {
     this.open++;
     let released = false;
     // The upgraded WebSocket uses this same connection, so its end frees the slot whatever happened.
-    socket.once("close", () => {
+    const free = () => {
       if (released) return;
       released = true;
       this.open--;
-    });
+    };
+    socket.once("close", free);
+    const place: Place = { free, claim: (token) => (token === undefined ? undefined : claim?.(token)) };
     const record = await this.deps.registry.get(name).catch(() => undefined);
     if (socket.destroyed) return;
     try {
       this.sockets.handleUpgrade(req, socket, head, (ws) => {
         ws.on("error", () => {});
-        if (gate !== undefined) return this.gate(ws, record, gate);
+        if (gate !== undefined) return this.gate(ws, record, gate, place);
         if (record === undefined) return refuse(ws, `no Klyro session named ${name}`, TERMINAL_CLOSE.gone);
-        this.serve(ws, record);
+        this.serve(ws, record, place);
       });
     } catch (error) {
       // The server destroys the socket; the log says why.
@@ -159,7 +184,7 @@ export class SessionTerminals {
    * `accepts` takes, all within HELLO_TIMEOUT_MS, and nothing may follow it
    * until then. Every refusal reads the same, whether the session is known or not.
    */
-  private gate(ws: WebSocket, record: SessionRecord | undefined, accepts: TerminalGate): void {
+  private gate(ws: WebSocket, record: SessionRecord | undefined, accepts: TerminalGate, place: Place): void {
     let state: "waiting" | "checking" | "settled" = "waiting";
     const settle = () => {
       state = "settled";
@@ -185,7 +210,7 @@ export class SessionTerminals {
         if (!signedIn || record === undefined) return refuseSignIn();
         settle();
         ws.off("message", onMessage);
-        this.serve(ws, record, size);
+        this.serve(ws, record, place, size);
       }, refuseSignIn);
     };
     ws.on("close", settle);
@@ -193,8 +218,9 @@ export class SessionTerminals {
   }
 
   /** Streams the session once its size is known: `first`, or the first message. */
-  private serve(ws: WebSocket, record: SessionRecord, first?: TerminalSize): void {
+  private serve(ws: WebSocket, record: SessionRecord, place: Place, first?: TerminalSize): void {
     let attachment: ControlAttachment | undefined;
+    let entry: OpenEntry | undefined;
     let closed = false;
     const cancelHello =
       first !== undefined
@@ -205,9 +231,20 @@ export class SessionTerminals {
     ws.on("close", () => {
       closed = true;
       cancelHello();
+      entry?.release();
       attachment?.close();
     });
+    // Its sign-in session ended: tmux is let go and the place is free before the page hears of it, and whatever it does then.
+    const signedOut = (): void => {
+      closed = true;
+      attachment?.close();
+      place.free();
+      refuse(ws, NOT_SIGNED_IN);
+      const cancelCut = (this.deps.after ?? realAfter)(CUT_AFTER_MS, () => ws.terminate());
+      ws.on("close", cancelCut);
+    };
     const start = (size: TerminalSize): void => {
+      entry = this.deps.openSessions.open(place.claim(size.token), signedOut);
       let opened: ControlAttachment;
       try {
         opened = new ControlAttachment({
@@ -231,6 +268,7 @@ export class SessionTerminals {
           if (closed) return;
           ws.send(snapshot, { binary: true });
           opened.onOutput((chunk) => {
+            if (closed) return;
             if (ws.bufferedAmount > (this.deps.maxBuffered ?? MAX_BUFFERED)) return refuse(ws, "the page does not keep up with the session's output; reload it", TERMINAL_CLOSE.failed);
             ws.send(chunk, { binary: true });
           });
@@ -242,9 +280,12 @@ export class SessionTerminals {
       );
     };
     ws.on("message", (data: RawData, isBinary: boolean) => {
+      if (closed) return;
       const bytes = toBuffer(data);
       if (isBinary) {
-        attachment?.input(bytes);
+        if (attachment === undefined || bytes.length === 0) return;
+        attachment.input(bytes);
+        entry?.used();
         return;
       }
       const size = parseSize(bytes.toString("utf8"));

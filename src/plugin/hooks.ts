@@ -259,7 +259,7 @@ function checkReading(command: string, stripped: string, role: string | undefine
       guardOne(part.trim(), role, ownerPart, plainPost) ??
       ghWatchReason(part, role) ??
       guardPaths(part, context) ??
-      (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context)) : undefined);
+      (role === "worker" ? (ghFileReason(part.trim(), context) ?? ghResultReason(command, stripped, part.trim(), afterPipe, context) ?? ghAttachReason(part.trim())) : undefined);
     if (reason !== undefined) return reason;
   }
   return helperEnvironmentReason(stripped);
@@ -953,6 +953,19 @@ function ghFileReason(part: string, context: GuardContext): string | undefined {
     if (inside.startsWith("..") || isAbsolute(inside)) return GH_FILE_REASON;
   }
   return undefined;
+}
+
+export const GH_ATTACH_REASON =
+  "A worker's gh call takes no `--attach`: describe the picture in the text, or name the file if it is in the repository.";
+
+/**
+ * Why a worker's gh call with `--attach` is refused: no playbook uses the
+ * option. The part has its quotes taken off and a quoted text with spaces is
+ * one word, so a title that mentions the option passes.
+ */
+function ghAttachReason(part: string): string | undefined {
+  if (!new RegExp(`${START}gh\\s`).test(part)) return undefined;
+  return part.split(/\s+/).some((word) => word === "--attach" || word.startsWith("--attach=")) ? GH_ATTACH_REASON : undefined;
 }
 
 /**

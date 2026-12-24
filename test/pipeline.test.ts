@@ -3746,6 +3746,19 @@ describe("clerk", () => {
       expect((await w.inbox.store.get(w.id)).acted).toMatchObject({ chosen: "merge" });
     });
 
+    it("acts on a merge question that was already stored, and asks no second one", async () => {
+      const w = await heldWithQuestion();
+      const { posted } = await w.inbox.store.get(w.id);
+      await rm(join(w.dir, "decisions", `${w.id}.json`));
+      await w.inbox.store.post(posted);
+      await w.clerk().run();
+      expect((await w.inbox.store.list()).map((d) => [d.posted.id, d.status])).toEqual([[w.id, "open"]]);
+      await signedMerge(w);
+      await w.clerk().run();
+      expect(w.gh.merges).toEqual([{ pull: "o/r#10", merge_method: "squash", sha: HEAD }]);
+      expect((await w.inbox.store.get(w.id)).acted).toMatchObject({ chosen: "merge" });
+    });
+
     it("does not merge on a signed answer whose decision was edited afterwards", async () => {
       const w = await heldWithQuestion();
       await signedMerge(w);
@@ -3877,16 +3890,16 @@ describe("clerk", () => {
 
       it("is never a look-alike posted before it", async () => {
         const w = await aboutToAsk();
-        await w.inbox.post(lookAlike("merge-10-other"));
+        await w.inbox.post(lookAlike("merge-10-other"), { clerk: true });
         await w.clerk().run();
         expect(await holdOf(w)).toEqual({ at: w.clock.now(), question: BASE });
       });
 
       it("is left out on a new hold whose newest question has a suffix it did not create", async () => {
         const w = await aboutToAsk();
-        await w.inbox.post(lookAlike(BASE));
+        await w.inbox.post(lookAlike(BASE), { clerk: true });
         await w.inbox.store.withdraw(BASE, "gone");
-        await w.inbox.post(lookAlike(BASE));
+        await w.inbox.post(lookAlike(BASE), { clerk: true });
         await w.clerk().run();
         expect((await w.inbox.store.list()).map((d) => d.posted.id).sort()).toEqual([BASE, `${BASE}-2`]);
         expect(w.labels(KEY)).toEqual(["klyro:held"]);
@@ -3897,7 +3910,7 @@ describe("clerk", () => {
         const w = await heldWithQuestion();
         const first = await holdOf(w);
         await w.inbox.store.withdraw(BASE, "gone");
-        await w.inbox.post(lookAlike(BASE));
+        await w.inbox.post(lookAlike(BASE), { clerk: true });
         await w.clerk().run();
         expect((await w.inbox.store.list()).map((d) => d.posted.id).sort()).toEqual([BASE, `${BASE}-2`]);
         expect(first?.question).toBe(BASE);
@@ -4240,7 +4253,7 @@ describe("clerk", () => {
               // A question the hold does not record: only the answer's time ties it to the hold.
               const { posted } = await w.inbox.store.get(FIRST);
               await w.inbox.store.withdraw(FIRST, "gone");
-              await w.inbox.post(posted);
+              await w.inbox.post(posted, { clerk: true });
               id = FIRST + "-2";
             }
             w.gh.issue(T).labels = ["klyro:review"];

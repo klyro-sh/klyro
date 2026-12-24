@@ -53,6 +53,13 @@ const signed = (key: string, type: ConfigField["type"], value: string, more: Par
 /** The Safety section's keys at their defaults, as GET /api/admin/config sends them. */
 export const SAFETY_FIELDS: readonly ConfigField[] = [
   signed("sensitivePaths", "list", "[]", { group: "general" }),
+  signed("gates.autoMerge", "boolean", "false"),
+  signed("gates.holdNewDependencies", "boolean", "true"),
+  signed("gates.requireSignature", "boolean", "true"),
+  signed("gates.acceptResults", "enum", '"ask"', { choices: ["ask", "auto"] }),
+  signed("gates.messagePeople", "enum", '"ask"', { choices: ["ask", "decide"] }),
+  signed("gates.breakingChanges", "enum", '"ask"', { choices: ["ask", "decide"] }),
+  signed("gates.folderTrust", "list", "[]"),
   signed("gates.sensitiveExcept", "list", "[]"),
   signed("sessions.sandbox.enabled", "boolean", "true"),
   signed("sessions.sandbox.whenUnavailable", "enum", '"refuse"', { choices: ["refuse", "guard-only"] }),
@@ -130,6 +137,9 @@ export const GENERAL_FIELDS: readonly ConfigField[] = [
 
 /** A key that is in All settings too and needs no passkey to exist. */
 const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general", min: 1, max: 20 });
+
+/** The blind pick's model, a row of Sessions & roles built on the config view; it needs no passkey to exist. */
+export const BLIND_PICK_MODEL: ConfigField = unsigned("inbox.blindPickModel", "string", "null", { nullable: true });
 
 /** A config answer with the key of every row built on the config view and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {

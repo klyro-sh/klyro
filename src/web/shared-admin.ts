@@ -5,6 +5,7 @@
  * so the browser bundle can use it.
  */
 
+import type { WithKeyKind } from "../crypto/inventory.js";
 import type { MemoryDigestRepo } from "../memory-digest-types.js";
 import type { RelatedLink } from "./shared.js";
 
@@ -54,7 +55,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 export type CheckFix =
   | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to All settings when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {
@@ -447,12 +448,12 @@ export function switchChangeSigned(name: string, value: string): boolean {
 
 // ---- Passkey and remote access ----
 
-export interface PasskeyStatus {
+export interface PasskeyStatus extends WithKeyKind {
   readonly registered: boolean;
   readonly registeredAt?: string;
 }
 
-export interface RemoteKeyRow {
+export interface RemoteKeyRow extends WithKeyKind {
   readonly id: string;
   readonly label: string;
   readonly origin: string;
@@ -475,21 +476,53 @@ export interface RemoteView {
   readonly full: boolean;
 }
 
-/** An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`, `remote-key-remove` and `uninstall`. */
+/** One device signed in to either page: the record of one passkey, which browsers that share a synced passkey share. */
+export interface DeviceRow extends WithKeyKind {
+  readonly id: string;
+  /** The page it is for: the localhost page's or the Tailscale page's. */
+  readonly kind: "local-browser" | "remote-browser";
+  readonly label: string;
+  readonly enrolledAt: string;
+  /** At most a minute before the last use of any session it had. */
+  readonly lastSeenAt: string;
+  /** How many live sessions it has. */
+  readonly sessions: number;
+  /** Whether the request that asked came from it. */
+  readonly current: boolean;
+}
+
+/** What `GET` and `POST /admin/devices` answer. */
+export interface DevicesView {
+  readonly devices: readonly DeviceRow[];
+}
+
+/** What `POST /admin/devices` does. */
+export type DeviceAction = { readonly id: "device-revoke"; readonly device: string } | { readonly id: "sign-out-everywhere" };
+
+/**
+ * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
+ * `remote-key-remove`, `uninstall` and the two of the signed-in devices.
+ */
 export type AdminAction =
   | { readonly id: "passkey-replace" }
   | { readonly id: "remote-setup"; readonly httpsPort?: number | undefined }
   | { readonly id: "remote-off" }
   | { readonly id: "remote-enroll" }
   | { readonly id: "remote-key-remove"; readonly key: string }
+  | DeviceAction
   | { readonly id: "uninstall" };
+
+/** What an action on the signed-in devices is in a refusal and in settings.log. It names a device by its short id, never by its label. */
+export function deviceActionText(action: DeviceAction): string {
+  return action.id === "sign-out-everywhere" ? "signing out everywhere" : `revoking device ${action.device.slice(0, 8)}`;
+}
 
 /**
  * The klyro command an admin action runs, as the owner would type it. No
  * command replaces the passkey: the terminal only removes it (`klyro passkey
- * remove`).
+ * remove`). None revokes a device either: a terminal has `klyro identity reset`.
  */
-export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" }>): string {
+export function adminCommand(action: Exclude<AdminAction, { readonly id: "passkey-replace" } | DeviceAction>): string {
   switch (action.id) {
     case "remote-setup":
       return action.httpsPort !== undefined ? `klyro remote setup --https-port ${action.httpsPort}` : "klyro remote setup";

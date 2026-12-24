@@ -346,6 +346,10 @@ export const decisionViewSchema = z
       .array(related)
       .optional()
       .meta({ description: "What this decision links to. GET /decisions always sets it; the answer routes leave it out." }),
+    settings: z
+      .array(z.strictObject({ key: z.string(), track: z.string().optional() }))
+      .optional()
+      .meta({ description: "The settings that can change when Klyro asks this, each with its track for a track's switch. Only GET /decisions sets it, for a decision that has any; over Tailscale only while remote.full is on." }),
   })
   .meta({ id: "DecisionView" });
 export const answeredSchema = decisionViewSchema
@@ -418,10 +422,12 @@ export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
 /** A role's prompt additions to sign ("" clears them). */
 const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };
-/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third. */
+/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last two. */
 export const remoteOffAction = z.strictObject({ id: z.literal("remote-off") });
 export const remoteKeyRemoveAction = z.strictObject({ id: z.literal("remote-key-remove"), key: z.string().min(6).max(200) });
 export const uninstallAction = z.strictObject({ id: z.literal("uninstall") });
+export const deviceRevokeAction = z.strictObject({ id: z.literal("device-revoke"), device: z.string().min(1).max(100) });
+export const signOutEverywhereAction = z.strictObject({ id: z.literal("sign-out-everywhere") });
 /** A settings change to sign: any one config key, as `POST /admin/config` takes it, or a track switch. */
 const signableChange = z
   .discriminatedUnion("kind", [z.strictObject({ kind: z.literal("config"), key: z.string().min(1).max(100), value: z.string().max(4000) }), switchChange])
@@ -438,7 +444,7 @@ export const signChallengeBody = z
       z.strictObject({ kind: z.literal("update") }),
       awayAction,
       ticketPriorityAction,
-      z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction]) }),
+      z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction, deviceRevokeAction, signOutEverywhereAction]) }),
       z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
     ]),
   })
