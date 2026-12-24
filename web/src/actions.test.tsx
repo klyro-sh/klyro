@@ -4,7 +4,7 @@ import { act, cleanup, configure, fireEvent, render, screen, within } from "@tes
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView, SessionRow } from "../../src/web/shared";
 import { App } from "./App";
-import { options } from "./test-fetch";
+import { options } from "./test-board";
 
 interface Call {
   readonly method: string;

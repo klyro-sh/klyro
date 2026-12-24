@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { NowView } from "../../src/web/shared";
 import type { FindingRow, ImproveView } from "../../src/web/shared-admin";
 import { App } from "./App";
-import { options } from "./test-fetch";
+import { options } from "./test-board";
 
 configure({ asyncUtilTimeout: 3_000 });
 

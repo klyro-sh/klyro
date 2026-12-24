@@ -90,10 +90,13 @@ export function trusted(view: NowView): NowView {
     card.related === undefined ? card : { ...card, related: card.related.filter((link) => link.kind !== "worker-session" || link.href !== undefined) };
   return {
     ...view,
-    tracks: view.tracks.map((track) => ({
-      ...track,
-      columns: Object.fromEntries(TICKET_STATUSES.map((status) => [status, track.columns[status].map(clean)])) as unknown as TrackBoard["columns"],
-    })),
+    tracks: view.tracks.map((track) => {
+      const { new: created, ready, working, review, held, done } = track.columns;
+      return {
+        ...track,
+        columns: { new: created.map(clean), ready: ready.map(clean), working: working.map(clean), review: review.map(clean), held: held.map(clean), done: done.map(clean) },
+      };
+    }),
   };
 }
 
