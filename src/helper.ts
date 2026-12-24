@@ -80,9 +80,10 @@ export interface CallingSession {
  * Klyro's state and config folders, when the caller's environment names the
  * default ones under the real `home`; otherwise a refusal that names the
  * variable. A caller could else point the command at a forged registry.
+ * `caller` is the command that asks, for the refusals.
  */
-export function helperPaths(env: Env, home: string): { readonly stateDir: string; readonly configDir: string } {
-  const refuse = (name: string, expected: string) => new Refusal(`${name} must be ${expected} for klyro helper, which trusts only Klyro's default folders`);
+export function helperPaths(env: Env, home: string, caller = "this command"): { readonly stateDir: string; readonly configDir: string } {
+  const refuse = (name: string, expected: string) => new Refusal(`${name} must be ${expected} for ${caller}, which trusts only Klyro's default folders`);
   if (env.HOME === undefined || resolve(env.HOME) !== resolve(home)) throw refuse("HOME", resolve(home));
   const stateDir = join(resolve(home), ".local", "state", "klyro");
   const configDir = join(resolve(home), ".config", "klyro");
@@ -93,11 +94,18 @@ export function helperPaths(env: Env, home: string): { readonly stateDir: string
   return { stateDir, configDir };
 }
 
-/** The session that calls, checked in Klyro's registry; `name` is the helper, for the refusals. */
-export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" | "stateDir" | "cwd">, name: string): Promise<CallingSession> {
+/** Refuses unless the folders the caller works with are the ones `helperPaths` trusts. */
+export function requireDefaultFolders(deps: Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir">, caller: string): void {
+  const trusted = helperPaths(deps.env, deps.home, caller);
+  if (resolve(deps.stateDir) !== trusted.stateDir) throw new Refusal(`Klyro's state folder is ${deps.stateDir}, not ${trusted.stateDir}`);
+  if (resolve(deps.configDir) !== trusted.configDir) throw new Refusal(`Klyro's config folder is ${deps.configDir}, not ${trusted.configDir}`);
+}
+
+/** The session that calls, checked in Klyro's registry; `name` is what it runs and `use` what only a session can do with it, for the refusals. */
+export async function callingSession(deps: Pick<HelperDeps, "env" | "sessions" | "stateDir" | "cwd">, name: string, use = "run a helper"): Promise<CallingSession> {
   const refuse = (reason: string) => new Refusal(`${name} did not run: ${reason}`);
   const session = deps.env.KLYRO_SESSION;
-  if (session === undefined || session === "") throw refuse("KLYRO_SESSION is not set; only a Klyro session can run a helper");
+  if (session === undefined || session === "") throw refuse(`KLYRO_SESSION is not set; only a Klyro session can ${use}`);
   if (!SAFE_NAME.test(session)) throw refuse(`KLYRO_SESSION is not a session name: ${session}`);
   const record = await deps.sessions.get(session);
   if (record === undefined) throw refuse(`KLYRO_SESSION names ${session}, which is not a session Klyro started`);
@@ -179,8 +187,11 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   }
 }
 
-/** The runtime's program and the `PATH` it gets, neither of them in a folder a session can write. */
-async function commandToStart(deps: HelperDeps, record: SessionRecord, runtime: KnownRuntime, refuse: (reason: string) => Refusal): Promise<{ readonly file: string; readonly path: string }> {
+/** The folders the session can write, and the caller's `PATH` without them: where a program it asks for may be looked up. */
+export async function programFolders(
+  deps: Pick<HelperDeps, "config" | "env" | "home" | "stateDir" | "tempRoots">,
+  record: SessionRecord,
+): Promise<{ readonly roots: readonly string[]; readonly path: string }> {
   const roots = await sessionWritableRoots({
     cwd: record.cwd,
     stateDir: deps.stateDir,
@@ -188,7 +199,12 @@ async function commandToStart(deps: HelperDeps, record: SessionRecord, runtime: 
     tempRoots: deps.tempRoots ?? DEFAULT_TEMP_ROOTS,
     writable: deps.config.sessions.sandbox.writable,
   });
-  const path = await safePath(deps.env.PATH, roots);
+  return { roots, path: await safePath(deps.env.PATH, roots) };
+}
+
+/** The runtime's program and the `PATH` it gets, neither of them in a folder a session can write. */
+async function commandToStart(deps: HelperDeps, record: SessionRecord, runtime: KnownRuntime, refuse: (reason: string) => Refusal): Promise<{ readonly file: string; readonly path: string }> {
+  const { roots, path } = await programFolders(deps, record);
   // An empty PATH means the current folder to some programs, and that is the session's own. Named with the
   // command's own problem, so the owner fixes both at once.
   const noPath = path === "" ? ["PATH names no folder outside the ones a session can write; add one"] : [];
@@ -233,8 +249,17 @@ const DROPPED: ReadonlySet<string> = new Set([
 ]);
 const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_", "GIT_", "BUN_"];
 
-/** The caller's environment without what could steer the helper, the filtered `path`, and the session's own variables from its record. */
+/** A helper's environment. As noRepoEnv does: git finds no repository, so it never reads the worktree's config, which can name a program. */
 function helperEnv(deps: HelperDeps, record: SessionRecord, path: string): Record<string, string> {
+  return { ...sessionProgramEnv(deps, record, path), GIT_DIR: "/dev/null" };
+}
+
+/**
+ * The environment of a program Klyro starts for a session outside its sandbox:
+ * the caller's without what could steer the program, the filtered `path`, and
+ * the session's own variables from its record.
+ */
+export function sessionProgramEnv(deps: Pick<HelperDeps, "env" | "home" | "node" | "stateDir" | "configDir">, record: SessionRecord, path: string): Record<string, string> {
   const kept: Record<string, string> = {};
   for (const [key, value] of Object.entries(deps.env)) {
     if (value !== undefined && !DROPPED.has(key) && !DROPPED_PREFIXES.some((prefix) => key.startsWith(prefix))) kept[key] = value;
@@ -242,8 +267,6 @@ function helperEnv(deps: HelperDeps, record: SessionRecord, path: string): Recor
   return {
     ...kept,
     PATH: path,
-    // As noRepoEnv does: git finds no repository, so it never reads the worktree's config, which can name a program.
-    GIT_DIR: "/dev/null",
     HOME: deps.home,
     KLYRO_SESSION: record.name,
     KLYRO_ROLE: record.role,

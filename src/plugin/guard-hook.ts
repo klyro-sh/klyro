@@ -22,7 +22,7 @@ export interface BudgetGuardModule {
 export type BudgetLoader = () => Promise<BudgetGuardModule>;
 
 /** The budget step's code, imported lazily so a hook call with no gh read loads none of it. */
-const loadBudgetGuard: BudgetLoader = async () => {
+export const loadBudgetGuard: BudgetLoader = async () => {
   const [{ readBudget }, guard] = await Promise.all([import("../github/budget.js"), import("../github/budget-guard.js")]);
   return { readBudget, budgetLow: guard.budgetLow, guardPercent: guard.guardPercent, noteOnce: guard.noteOnce, guardLogLine: guard.guardLogLine, resetTime: guard.resetTime };
 };
@@ -104,9 +104,7 @@ async function callReason(
     reason =
       event.outsideSandbox
         ? "Klyro sessions never run a command outside the sandbox; run it inside, or ask your manager if it cannot work there."
-        : guardBash(command, env.KLYRO_ROLE, context);
-    if (reason === undefined) reason = proveLockReason(env, context, () => changesWorktree(command));
-    if (reason === undefined) reason = await budgetReason(command, env, stateDir, configDir, now, loadBudget);
+        : await shellCallReason(command, env, context, { stateDir, configDir, now, loadBudget });
     if (reason === undefined) recordGhCalls(command, env, stateDir, now);
   } else if (event.tool === "read" || event.tool === "write") {
     const paths = [event.path, ...(event.morePaths ?? [])].filter((path): path is string => path !== undefined && path !== "");
@@ -117,6 +115,29 @@ async function callReason(
     if (event.tool === "write") reason = proveLockReason(env, context, (root) => paths.some((path) => insideRoot(root, resolve(context.cwd ?? root, path))));
   }
   return reason;
+}
+
+/** Where a shell call's check reads Klyro's state and settings, its clock, and the budget step's code. */
+export interface ShellCallDeps {
+  readonly stateDir: string;
+  readonly configDir: string;
+  readonly now: () => number;
+  readonly loadBudget: BudgetLoader;
+}
+
+/**
+ * Why a session's shell call is refused, or undefined when it may run: the
+ * guard's rules, the `klyro prove` lock and the GitHub budget step. The hook
+ * and `klyro outside-commands` (src/outside-commands.ts) both ask here. `env`
+ * names the session: `KLYRO_ROLE`, as Klyro set it. An error of the rules is
+ * thrown; the other two steps allow the call on their own errors.
+ */
+export async function shellCallReason(command: string, env: Env, context: GuardContext, { stateDir, configDir, now, loadBudget }: ShellCallDeps): Promise<string | undefined> {
+  return (
+    guardBash(command, env.KLYRO_ROLE, context) ??
+    proveLockReason(env, context, () => changesWorktree(command)) ??
+    (await budgetReason(command, env, stateDir, configDir, now, loadBudget))
+  );
 }
 
 /**
@@ -162,7 +183,7 @@ async function budgetReason(command: string, env: Env, stateDir: string, configD
 }
 
 /** Counts the command's gh calls in the GitHub budget record, one line per subcommand. Never throws. */
-function recordGhCalls(command: string, env: Env, stateDir: string, now: () => number): void {
+export function recordGhCalls(command: string, env: Env, stateDir: string, now: () => number): void {
   try {
     const counts = ghCallCounts(command);
     const entries = Object.entries(counts) as [keyof typeof counts, number][];
@@ -232,7 +253,7 @@ async function recordedFiles(stateDir: string): Promise<readonly string[]> {
 }
 
 /** Paths the guard resolves against: the session's folder (KLYRO_ROOT), its current folder, home, state and config. */
-function guardContext(env: Env, cwd: string | undefined, stateDir: string, configDir: string, files: readonly string[]): GuardContext {
+export function guardContext(env: Env, cwd: string | undefined, stateDir: string, configDir: string, files: readonly string[]): GuardContext {
   const root = env.KLYRO_ROOT;
   return {
     ...(env.HOME !== undefined ? { home: env.HOME } : {}),

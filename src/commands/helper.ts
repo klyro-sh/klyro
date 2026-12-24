@@ -5,7 +5,7 @@ import type { Command } from "commander";
 import { type Clock, systemClock } from "../clock.js";
 import { type KlyroConfig, loadConfig, RUNTIME_ID } from "../config.js";
 import { type ContextDeps, sessionRegistry } from "../context.js";
-import { callingSession, type CallingSession, type HelperDeps, helperPaths, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, runHelperAgent } from "../helper.js";
+import { callingSession, type CallingSession, type HelperDeps, MAX_HELPER_PROMPT_BYTES, readOnlyHelper, requireDefaultFolders, runHelperAgent } from "../helper.js";
 import { type HelperRun, helperRunsFile, recordHelperRun } from "../helper-runs.js";
 import type { InstallDeps } from "../install.js";
 import { isInside } from "../paths-inside.js";
@@ -115,9 +115,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
 }
 
 async function runCommand(deps: HelperCommandDeps, name: string, options: { runtime?: string; file?: string }, signal: AbortSignal): ReturnType<typeof runHelperAgent> {
-  const trusted = helperPaths(deps.env, deps.home);
-  if (resolve(deps.stateDir) !== trusted.stateDir) throw new Refusal(`Klyro's state folder is ${deps.stateDir}, not ${trusted.stateDir}`);
-  if (resolve(deps.configDir) !== trusted.configDir) throw new Refusal(`Klyro's config folder is ${deps.configDir}, not ${trusted.configDir}`);
+  requireDefaultFolders(deps, "klyro helper");
   // Both are checked before the prompt is read, and once: the run uses the same record.
   const helper = await readOnlyHelper(deps, name);
   const session = await callingSession(deps, name);
