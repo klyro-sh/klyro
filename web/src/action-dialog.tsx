@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { type ActionRequest, type ActionResult, actionCommand } from "../../src/web/shared-actions";
 import { changed } from "./live";
-import { type NOT_APPROVED, nothingDone, runAction } from "./run-action";
+import { type Failed, nothingDone, runAction } from "./run-action";
 import { macPasskey } from "./signed-config";
 import { released } from "./usePoll";
 
@@ -23,7 +23,7 @@ export interface ActionSpec {
   readonly build: (values: Values) => ActionRequest | undefined;
   readonly runLabel: string;
   /** For an action signed once the Mac has a passkey: what the dialog then says, and what it says when that cannot be read. It reads that first, and nothing runs before. */
-  readonly signed?: { readonly note: string; readonly failed: typeof NOT_APPROVED };
+  readonly signed?: { readonly note: string; readonly failed: Failed };
   /** Run at once when the dialog opens, such as a peek before a choice, or a dry run before the real one. */
   readonly preview?: ActionRequest;
   /** Shown after it ran, with the session a start made. */
