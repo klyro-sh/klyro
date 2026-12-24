@@ -37,8 +37,11 @@ export function LinearMappingRow({ field: { key }, saved, result, save }: RowPro
   const send = async (next: string) => {
     if (saving || !confirmed(key, next)) return;
     setSaving(true);
-    await save(next);
-    setSaving(false);
+    try {
+      await save(next);
+    } finally {
+      setSaving(false);
+    }
   };
   return (
     <SettingRow

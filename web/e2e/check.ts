@@ -229,6 +229,9 @@ const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-sc
 /** The sections of Settings checked as the Tailscale page. */
 const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
+/** What a section shows only as the Tailscale page: Config file has nothing to change, so it says where the file is. */
+const TAILSCALE_TEXT: Readonly<Record<string, string>> = { "/tailscale/advanced": "What the config file holds, on Klyro's Mac." };
+
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {
   return Object.hasOwn(VIEW_ADDRESSES, view) ? (VIEW_ADDRESSES[view] ?? view) : view;
@@ -661,7 +664,8 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
 
 /**
  * `tailscale`: each of TAILSCALE_VIEWS at 360px must not scroll sideways with every <details> of its section
- * open. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * open. Config file must break no axe rule either: no other view opens it. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
  */
 async function tailscaleProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -679,7 +683,12 @@ async function tailscaleProblems(browser: Browser): Promise<string[]> {
       await settle(page);
       const problems = await page.evaluate(pageScroll);
       // The section must be the Tailscale page's, or this proves nothing.
-      if (!shown.includes("Change this on Klyro's Mac.")) problems.push({ selector: ".settings-body", detail: "shows nothing that stays on the Mac" });
+      const text = TAILSCALE_TEXT[view] ?? "Change this on Klyro's Mac.";
+      if (!shown.includes(text)) problems.push({ selector: ".settings-body", detail: `does not show "${text}"` });
+      if (view === "/tailscale/advanced") {
+        await page.evaluate(axeCore.source);
+        problems.push(...(await page.evaluate(axeCheck)));
+      }
       for (const p of problems) lines.push(`${label} tailscale ${p.selector} ${p.detail}`);
       console.log(`tailscale ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
     } finally {
