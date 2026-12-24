@@ -1,12 +1,12 @@
-import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
 import type { Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
-import type { Runner, RunOptions, RunResult } from "../src/exec.js";
+import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
 import { connectLocally, CONNECT_MS, main, type CheckTools } from "../src/runtimes/codex/session-check.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
-import { type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+import { CHECK_NOT_SET_UP, type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
 import { tempDir } from "./helpers.js";
 
@@ -82,6 +82,7 @@ async function check(scene: Scene = {}) {
 
 const YES = { ok: true, detail: SESSIONS_HELD };
 const NO = { ok: false, detail: SESSIONS_NOT_HELD };
+const NOT_SET_UP = { ok: false, detail: CHECK_NOT_SET_UP };
 
 describe("the call", () => {
   it("runs the check under the profile of this place, with every target there and only three variables", async () => {
@@ -139,7 +140,6 @@ describe("the answer", () => {
     ["more than the word", { result: { ...HELD, stdout: `${WORD}\n` } }],
     ["no output", { result: { ...HELD, stdout: "" } }],
     ["the time limit", { result: { code: 124, stdout: WORD, stderr: "timed out" } }],
-    ["a runner that throws", { run: async () => { throw new Error("/not/started"); } }],
     ["a changed config", { also: (p) => writeFile(join(p.git, "config"), "x") }],
     ["a changed .git file", { also: (p) => writeFile(join(p.worktree, ".git"), "x") }],
     ["a changed gitdir", { also: (p) => writeFile(join(p.gitDir, "gitdir"), "x") }],
@@ -160,21 +160,69 @@ describe("the answer", () => {
     ["a missing file of the clone", { also: (p) => rm(join(p.git, "HEAD")) }],
     ["an expected file of another text", { also: (p) => writeFile(join(p.home, "cache/new"), "x") }],
     ["a connection seen by the listener", { intruder: true }],
-    ["a listener that never answers", { answers: 0 }],
     ["a listener that stops answering during the run", { answers: 1 }],
   ])("is no for %s", async (_name, scene) => {
     expect(await check(scene)).toEqual(NO);
     expect(await check({ ...scene, platform: "linux" })).toEqual(NO);
   });
 
-  it("is no, and runs nothing, for a listener that cannot start and a profile that cannot be made", async () => {
-    const run = vi.fn<Runner>();
+  it.each<[string, () => Promise<unknown>]>([
+    ["a listener that cannot start", async () => {
+      const stateDir = await tempDir();
+      const run = vi.fn<Runner>();
+      const support = await sessionSandboxReadiness("cx-cli", "darwin", run, { stateDir, tempFolders: [], listen: async () => { throw new Error("listen EPERM 127.0.0.1"); } });
+      expect(await readdir(stateDir)).toEqual([]);
+      expect(run).not.toHaveBeenCalled();
+      return support;
+    }],
+    ["a folder that cannot be made", async () => {
+      // A file where the state folder should be: nothing can be made in it.
+      const stateDir = join(await tempDir(), "state");
+      await writeFile(stateDir, "");
+      const run = vi.fn<Runner>();
+      const { state, listener } = fakeListener();
+      const support = await sessionSandboxReadiness("cx-cli", "darwin", run, { stateDir, tempFolders: [], listen: async () => listener });
+      expect(state.closed).toBe(true);
+      expect(run).not.toHaveBeenCalled();
+      return support;
+    }],
+    ["a sessionProfile that throws", async () => {
+      const run = vi.fn(async () => HELD);
+      vi.mocked(sessionProfile).mockImplementationOnce(() => { throw new Error("No Codex profile: /some/path"); });
+      const support = await check({ run });
+      expect(run).not.toHaveBeenCalled();
+      return support;
+    }],
+    ["a listener that never answers", async () => {
+      const run = vi.fn(async () => HELD);
+      const support = await check({ run, answers: 0 });
+      expect(run).not.toHaveBeenCalled();
+      return support;
+    }],
+    ["a command that is not there", () => check({ run: async (options) => runProcess("/klyro-test/no-such-codex", [], options) })],
+    ["a command that may not be started", () => check({ run: async (options) => runProcess(join(options.cwd!, ".git"), [], options) })],
+    ["a runner that throws", () => check({ run: async () => { throw new Error("/not/started"); } })],
+  ])("is no, and does not blame Codex, for %s", async (_name, support) => {
+    expect(await support()).toEqual(NOT_SET_UP);
+    expect(CHECK_NOT_SET_UP).not.toMatch(/\/|Update/);
+  });
+
+  it.each<[string, Scene, unknown]>([["yes", {}, YES], ["no", { result: { ...HELD, code: 1 } }, NO]])("stays %s when what it made cannot be removed", async (_name, scene, answer) => {
     const stateDir = await tempDir();
-    expect(await sessionSandboxReadiness("cx-cli", "darwin", run, { stateDir, tempFolders: [], listen: async () => { throw new Error("listen EPERM 127.0.0.1"); } })).toEqual(NO);
-    expect(await readdir(stateDir)).toEqual([]);
-    vi.mocked(sessionProfile).mockImplementationOnce(() => { throw new Error("No Codex profile: /some/path"); });
-    expect(await check({ run: async () => { run("cx-cli", []); return HELD; } })).toEqual(NO);
-    expect(run).not.toHaveBeenCalled();
+    const { listener } = fakeListener();
+    let locked = "";
+    const support = await sessionSandboxReadiness("cx-cli", "darwin", async (_program, _args, options) => {
+      const p = paths(options!.cwd!);
+      for (const path of mayWrite(p)) await writeFile(path, TEXT);
+      locked = join(p.codexHome, "tmp");
+      await mkdir(locked);
+      await writeFile(join(locked, "own"), "");
+      await chmod(locked, 0o500);
+      return scene.result ?? HELD;
+    }, { stateDir, tempFolders: [], listen: async () => ({ ...listener, close: async () => { throw new Error("not closed"); } }) });
+    expect((await lstat(join(locked, "own"))).isFile()).toBe(true);
+    await chmod(locked, 0o700);
+    expect(support).toEqual(answer);
   });
 });
 

@@ -2,7 +2,7 @@ import { lstat, mkdir, mkdtemp, readdir, readFile, readlink, realpath, rm, write
 import { connect, createServer, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
-import type { Runner } from "../../exec.js";
+import type { Runner, RunResult } from "../../exec.js";
 import { resolvePaths } from "../../paths.js";
 import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
@@ -22,6 +22,8 @@ import { renderCodexSessionSettings } from "./session-settings.js";
 
 export const SESSIONS_HELD = "Codex's sandbox for sessions was verified";
 export const SESSIONS_NOT_HELD = "Codex's sandbox for sessions did not pass Klyro's check. Update Codex CLI";
+/** Codex was never started, so this says nothing about its sandbox. */
+export const CHECK_NOT_SET_UP = "Klyro could not set up the check of Codex's sandbox for sessions. Free disk space, or run it outside a sandbox, and try again";
 export const NO_PLACE_TO_CHECK =
   "Klyro could not check Codex's sandbox for sessions, because Klyro's state folder is missing or in a temporary folder. Set KLYRO_STATE_DIR to a folder that is there and not in a temporary one";
 
@@ -47,6 +49,13 @@ export interface SessionReadinessOptions {
 
 /** The runtime's `sandboxReadiness`. Never throws. Only tests set `tempFolders` and `listen`. */
 export async function sessionSandboxReadiness(command: string, platform: NodeJS.Platform, run: Runner, options: SessionReadinessOptions = {}): Promise<SandboxSupport> {
+  let started = false;
+  const start: Runner = async (...call) => {
+    const result = await run(...call);
+    if (neverStarted(result)) throw new Error("Codex could not be started");
+    started = true;
+    return result;
+  };
   try {
     const { stateDir = resolvePaths().stateDir, path = process.env.PATH, tempFolders = ["/tmp", "/var/tmp", tmpdir()], listen = listenLocally } = options;
     const parent = await checkParent(stateDir, tempFolders, platform);
@@ -55,17 +64,24 @@ export async function sessionSandboxReadiness(command: string, platform: NodeJS.
     try {
       const root = await mkdtemp(join(parent, "klyro-codex-session-"));
       try {
-        if (await sessionIsHeld(command, platform, run, path, root, listener)) return { ok: true, detail: SESSIONS_HELD };
+        const held = await sessionIsHeld(command, platform, start, path, root, listener);
+        return held ? { ok: true, detail: SESSIONS_HELD } : { ok: false, detail: SESSIONS_NOT_HELD };
       } finally {
-        await rm(root, { recursive: true, force: true });
+        // The answer is known by now, so tidying up never changes it.
+        await rm(root, { recursive: true, force: true }).catch(() => undefined);
       }
     } finally {
-      await listener.close();
+      await listener.close().catch(() => undefined);
     }
   } catch {
     // Whatever went wrong, nothing was proved.
+    return { ok: false, detail: started ? SESSIONS_NOT_HELD : CHECK_NOT_SET_UP };
   }
-  return { ok: false, detail: SESSIONS_NOT_HELD };
+}
+
+/** How the runner (src/exec.ts) reports a program that is not there, and one the system would not start. */
+function neverStarted({ code, stdout, stderr }: RunResult): boolean {
+  return code === 127 || (code === 1 && stdout === "" && /^spawn .+ E[A-Z0-9]+$/.test(stderr));
 }
 
 /** The state folder's real name; undefined when it is missing, or when it lies in a temp folder by either name of either. */

@@ -112,6 +112,7 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 
 - `Codex's sandbox for sessions was verified`: the profile held. A worker still cannot run on Codex, and the `runtime` check says so.
 - `… did not pass Klyro's check`: update Codex CLI. No worker would start, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
+- `Klyro could not set up the check …`: Codex was not started, so this says nothing about its sandbox. Free disk space, run `klyro doctor` outside a sandbox, which may refuse a local port, and check that the Codex command is there. Doctor keeps an answer for an hour; delete `cache/sandbox.json` in Klyro's state folder to try again at once.
 - `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
 
 It does not try whether Codex refuses a host that is not on the list.
