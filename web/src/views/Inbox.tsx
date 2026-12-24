@@ -2,17 +2,18 @@ import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import type { DecisionsResponse, DecisionViewJson, NowView } from "../../../src/web/shared";
 import { ago, api, read } from "../api";
 import { Button, ErrorState, ListDetail, ListRow, LoadingState, TextField, useChosen } from "../components";
+import { useInboxCount } from "../counts";
 import { groupOf, kindOf } from "../decision-groups";
 import { useIdentity } from "../identity";
 import { useNarrow } from "../narrow";
 import { registerPasskey, signWithPasskey } from "../passkey";
 import { useTrackNames } from "../track-names";
 import { type Polled, usePoll } from "../usePoll";
-import { useInboxCount } from "../counts";
 import { DecisionDetail, type Status } from "./inbox/DecisionDetail";
 import { byTime, covers, headingOf, isItemId, type Item, itemsOf, needCount } from "./inbox/items";
-import { ASKED, GONE, NeedDetail } from "./inbox/NeedDetail";
+import { GONE, NeedDetail } from "./inbox/NeedDetail";
 import { type Auto, autoAfter, shownView } from "./inbox/open-decision";
+import { useOpenItem } from "./inbox/open-item";
 import { PasskeyNotice } from "./PasskeyNotice";
 import "./inbox.css";
 
@@ -125,22 +126,10 @@ function useInbox(past: boolean) {
   if (auto !== storedAuto) setAuto(auto);
   const openId = chosen.id ?? auto ?? undefined;
 
-  const itemId = openId !== undefined && isItemId(openId) ? openId : undefined;
-  const listedItem = items.find((i) => i.id === itemId);
-  const [lastItem, setLastItem] = useState<Item>();
-  // Kept for when it leaves the answer. The items are made once per answer, so setting it while rendering settles in one pass.
-  if (listedItem !== undefined && listedItem !== lastItem) setLastItem(listedItem);
-  const item = listedItem ?? (lastItem?.id === itemId ? lastItem : undefined);
-
-  // Which decision took the open item over. Kept, since a signed answer about a folder trust takes the entry that names it out of GET /now.
-  const cover = item === undefined || listedItem !== undefined ? undefined : data?.decisions.find((v) => covers(v, entries?.find((entry) => entry.id === itemId) ?? item));
-  const [lastCover, setLastCover] = useState<{ readonly item: string; readonly decision: string }>();
-  if (item !== undefined && cover !== undefined && (lastCover?.item !== item.id || lastCover.decision !== idOf(cover))) setLastCover({ item: item.id, decision: idOf(cover) });
-  const kept = lastCover !== undefined && lastCover.item === itemId ? find(data, lastCover.decision) : undefined;
-  const asked = cover !== undefined || (kept !== undefined && groupOf(kept) !== "past");
+  const openItem = useOpenItem({ openId, items, entries, decisions: data?.decisions });
 
   // No decision's id is an item's, so it is never looked for among them.
-  const id = itemId === undefined ? openId : undefined;
+  const id = openId === undefined || isItemId(openId) ? undefined : openId;
 
   const listed = find(data, id);
   const missing = data !== undefined && listed === undefined ? id : undefined;
@@ -163,11 +152,7 @@ function useInbox(past: boolean) {
     waiting,
     items,
     count: needCount(waiting.length, { answered: data !== undefined && entries !== undefined, whole }),
-    item,
-    /** What the open item says once it left the items. */
-    itemGone: item === undefined || listedItem !== undefined ? undefined : asked ? ASKED : GONE,
-    /** GET /now has answered and has nothing by the item's id in the address. */
-    itemUnknown: itemId !== undefined && item === undefined && entries !== undefined && !entries.some((entry) => entry.id === itemId),
+    ...openItem,
     /** What GET /now lists that the open decision stands for. */
     entry: view === undefined ? undefined : entries?.find((entry) => covers(view, entry)),
     /** Shows an accepted answer, and reads the decisions again. A read asked for before this one can no longer land. */
@@ -471,9 +456,9 @@ export function Inbox() {
                   next === undefined
                     ? undefined
                     : () => {
-                      show(next);
-                      arriving.current = next;
-                    }
+                        show(next);
+                        arriving.current = next;
+                      }
                 }
                 arriving={arriving}
               />
