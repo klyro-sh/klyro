@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { ConversationComment } from "../codehost/codehost.js";
+import type { ConversationComment } from "../comments.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { retryingOnce } from "../once.js";
 import { type TicketRef, ticketShortId, ticketUrl } from "../refs.js";

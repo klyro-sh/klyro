@@ -1,3 +1,4 @@
+import type { ConversationComment, ThreadComment } from "../comments.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { type ChangeRef, formatChangeRef, type ProviderId, type TicketRef } from "../refs.js";
 
@@ -197,21 +198,6 @@ export interface FindingThreadsRead {
 /** How many comments of one thread `reviewThreads` gives: its first ones. */
 export const THREAD_COMMENTS = 100;
 
-/** One comment of a review thread, as `reviewThreads` reads it, and what `changeComments` gives of a comment or a review. The text and the login are other people's: data only. */
-export interface ThreadComment {
-  /** The host's id for it: on a code host its number, a string of digits, as it can be past what a number holds exactly, while a tracker's id may be another string; "" when there is no usable one. */
-  readonly id: string;
-  /** The author's login; "" when the host gives none. */
-  readonly author: string;
-  /** The author is an app (a bot). */
-  readonly bot: boolean;
-  /** When it was posted, as the host gives it (ISO 8601). */
-  readonly at: string;
-  /** An https link to it; "" when the host gives none. */
-  readonly url: string;
-  readonly body: string;
-}
-
 /** A review thread with its first THREAD_COMMENTS comments, oldest first. */
 export interface ChangeThread {
   /** Passes `SAFE_ID`. */
@@ -230,12 +216,6 @@ export interface ChangeThread {
 export interface ChangeThreadsRead {
   readonly state: LinkedPull["state"];
   readonly threads: readonly ChangeThread[];
-}
-
-/** One comment of a change's conversation, as `changeComments` reads it. */
-export interface ConversationComment extends ThreadComment {
-  /** The host hides it from a reader of the change, as an outdated or off-topic one. */
-  readonly hidden: boolean;
 }
 
 /** A submitted review with its text, as `changeComments` reads it; `at` is when it was submitted. */

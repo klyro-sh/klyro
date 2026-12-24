@@ -1,4 +1,4 @@
-import type { ThreadComment } from "../codehost/codehost.js";
+import type { ThreadComment } from "../comments.js";
 import { markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 

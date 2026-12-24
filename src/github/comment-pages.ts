@@ -1,5 +1,5 @@
 import { z } from "zod";
-import type { ConversationComment, ThreadComment } from "../codehost/codehost.js";
+import type { ConversationComment, ThreadComment } from "../comments.js";
 
 /**
  * GitHub's comments as GraphQL gives them, and the loop that reads a list page

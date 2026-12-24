@@ -1,4 +1,4 @@
-import type { ConversationComment } from "../codehost/codehost.js";
+import type { ConversationComment } from "../comments.js";
 import { formatTicketRef, type TrackerId, type TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { ReadStatus, TicketStatus } from "../tickets/status.js";
