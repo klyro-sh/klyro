@@ -5,7 +5,7 @@ import { repoTrustDecisionId, repoTrustQuestion } from "../src/pipeline/repo-tru
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems, isMergeQuestion } from "../src/decisions/model.js";
+import { BATCH_MAX, type Decision, decisionSchema, digestOf, isMergeQuestion, needsSignature, postProblems } from "../src/decisions/model.js";
 import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";

@@ -23,7 +23,7 @@ export interface ActionSpec {
   readonly build: (values: Values) => ActionRequest | undefined;
   readonly runLabel: string;
   /** For an action signed once the Mac has a passkey: what the dialog then says. It reads that first, and nothing runs before. */
-  readonly signed?: string;
+  readonly signedNote?: string;
   /** Run at once when the dialog opens, such as a peek before a choice, or a dry run before the real one. */
   readonly preview?: ActionRequest;
   /** Shown after it ran, with the session a start made. */
@@ -89,7 +89,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   const [busy, setBusy] = useState(false);
   // Whether the Mac has a passkey, read only for an action it signs; undefined until then.
   const [passkey, setPasskey] = useState<boolean>();
-  const checking = spec.signed !== undefined && passkey === undefined;
+  const checking = spec.signedNote !== undefined && passkey === undefined;
   const request = spec.build(values);
 
   const run = async (what: ActionRequest, done: (o: Outcome) => void) => {
@@ -119,7 +119,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   useEffect(() => {
     if (spec.preview !== undefined) void run(spec.preview, setPreview);
     else if (spec.auto === true && request !== undefined) void run(request, setOutcome);
-    if (spec.signed !== undefined) macPasskey().then(setPasskey, (e: unknown) => setOutcome({ error: nothingApproved(e) }));
+    if (spec.signedNote !== undefined) macPasskey().then(setPasskey, (e: unknown) => setOutcome({ error: nothingApproved(e) }));
     // Once, as the dialog opens.
   }, []);
 
@@ -150,7 +150,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       <h2 id={`${id}-title`}>{spec.title}</h2>
       {spec.text !== undefined && <p>{spec.text}</p>}
       {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
-      {outcome === undefined && passkey === true && <p>{spec.signed}</p>}
+      {outcome === undefined && passkey === true && <p>{spec.signedNote}</p>}
       {preview !== undefined && <Shown outcome={preview} label="Preview" />}
       {outcome === undefined && (spec.auto !== true || request === undefined) && (
         <>

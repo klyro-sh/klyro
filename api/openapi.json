@@ -1963,7 +1963,7 @@
       "post": {
         "operationId": "postDecisionWithdraw",
         "summary": "Take back an open decision (`klyro decision withdraw`)",
-        "description": "Served over Tailscale for a decision whose answer needs no signature; one that needs a signed answer is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it.",
+        "description": "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it.",
         "x-klyro-remote": "allowed",
         "parameters": [
           {

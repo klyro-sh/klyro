@@ -5,7 +5,7 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, isMergeQuestion } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
 import { batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
@@ -183,13 +183,13 @@ export class Inbox {
     return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && isMergeQuestion(decision)), signature, settled };
   }
 
-  /** Refuses a page's answer to a merge question that carries no signature, or comes from a Tailscale page with no passkey of its own. */
-  private async refuseUnsignedMerge(id: string, request: AnswerRequest, signer: Signer | undefined): Promise<void> {
-    const remote = request.by === "remote";
-    if (remote && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
-    if (request.assertion !== undefined && signer !== undefined) return;
-    const needs = remote ? "this page needs the signature of a passkey registered for it" : "the page needs your passkey's signature";
-    throw new DecisionError(`${id} is a merge question; an answer from ${needs}`);
+  /** What an answer that must be signed and is not is told: why it must be, and where to sign it. */
+  private unsigned(decision: Decision, by: AnswerRequest["by"], mergeOnPage: boolean): DecisionError {
+    const { id, askFirst } = decision.posted;
+    const why = mergeOnPage ? `${id} is a merge question` : `${id} asks before "${askFirst}"`;
+    return new DecisionError(
+      by === "remote" ? `${why}; sign the answer with a passkey registered for this page` : `${why}; answer it on the inbox page, where your passkey signs it: ${this.deps.url}`,
+    );
   }
 
   /**
@@ -206,16 +206,10 @@ export class Inbox {
     const gate = signatureGate(decision, await this.deps.registry.list());
     const required = needsSignature(decision, gate.on);
     const mergeOnPage = request.by !== "cli" && isMergeQuestion(decision) && (await this.macPasskeyFor([decision]));
-    if (mergeOnPage) await this.refuseUnsignedMerge(id, request, signer);
     let signature;
     if (required || mergeOnPage) {
-      if (request.assertion === undefined || signer === undefined) {
-        throw new DecisionError(
-          request.by === "remote"
-            ? `${id} asks before "${decision.posted.askFirst}"; sign the answer with a passkey registered for this page`
-            : `${id} asks before "${decision.posted.askFirst}"; answer it on the inbox page, where your passkey signs it: ${this.deps.url}`,
-        );
-      }
+      if (mergeOnPage && request.by === "remote" && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
+      if (request.assertion === undefined || signer === undefined) throw this.unsigned(decision, request.by, mergeOnPage);
       signature = await signer.verifyAnswer(decision, request.chosen, note, request.assertion);
     }
     const gateSkipped = signature === undefined && !required && needsSignature(decision, true);

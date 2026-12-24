@@ -98,7 +98,7 @@ export const specs = {
   approveMerge: (issue: string): ActionSpec => ({
     title: `Approve the merge of ${issue}?`,
     text: "The clerk merges its open PR at the current head on its next run, once it is green.",
-    signed: "Your passkey signs this approval.",
+    signedNote: "Your passkey signs this approval.",
     build: () => ({ kind: "approve-merge", issue }),
     runLabel: "Approve merge",
   }),

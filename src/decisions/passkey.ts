@@ -16,7 +16,7 @@ import type { Clock } from "../clock.js";
 import { WEBAUTHN_ALGORITHM_IDS } from "../crypto/inventory.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import type { AdminAction } from "../web/shared-admin.js";
-import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isTrustDecision, isMergeQuestion } from "./model.js";
+import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isMergeQuestion, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, readRemoteOwnerKeys, type RemoteKeyStore, type RemoteOwnerKey } from "./remote-keys.js";
 import { ownerKeyFile, passkeyFile, REMOTE_KEYS_NAME, remoteKeysFile, remoteOwnerKeysFile } from "../paths.js";
 
