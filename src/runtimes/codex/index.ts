@@ -12,10 +12,15 @@ import { CODEX_HOOKS } from "./hooks.js";
 import { CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
+import { renderCodexSessionSettings } from "./session-settings.js";
+import { tomlString } from "./toml.js";
 
 export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevels: [] };
-/** What a read-only helper needs, and the session files' reader: without `pre-tool-hook` no session role runs on Codex. */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["tool-limits", "helper-confinement", "transcripts-with-usage"]);
+/**
+ * What a read-only helper needs, the session files' reader, and the file rules, which a session's permission
+ * profile holds (src/runtimes/codex/session-profile.ts). Without `pre-tool-hook` no session role runs on Codex.
+ */
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -43,8 +48,9 @@ function unsupported(): never {
  * the probe. Its screen reader reads Codex's own screens, and its transcript
  * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
  * reads and answers Codex's hook calls, but no session registers them yet
- * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. Every other
- * session member refuses.
+ * (klyro-sh/klyro#630), so `pre-tool-hook` stays undeclared. It renders the
+ * security policy, though no session gets it yet. Every other session member
+ * refuses.
  */
 export function codexRuntime(id: string, { command }: CodexSettings): CodexRuntime {
   return {
@@ -64,7 +70,7 @@ export function codexRuntime(id: string, { command }: CodexSettings): CodexRunti
     transcripts: (env, home) => codexTranscripts(env, home),
     security: {
       credentialPaths: CODEX_CREDENTIAL_PATHS,
-      render: unsupported,
+      render: renderCodexSessionSettings,
       sandboxReadiness: async () => ({ ok: false, detail: NO_SESSIONS }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
@@ -214,9 +220,6 @@ function finalReply(stdout: string): string | undefined {
 /** What a helper's own text does not say: its file names Claude Code's tools. */
 const HELPER_TOOLS_NOTE =
   "You read files with shell commands such as `cat`, `sed -n`, `grep`, `find` and `ls`. There is no Read, Grep or Glob tool, whatever the text above says. Nothing can be written.";
-
-/** A string as TOML writes it: JSON's escapes are TOML's too, but TOML also refuses a bare DEL. */
-const tomlString = (text: string) => JSON.stringify(text).replaceAll("\x7f", "\\u007f");
 
 /**
  * One read-only helper run. `input.settingsFile`, `input.pluginDir` and

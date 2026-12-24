@@ -328,14 +328,14 @@ describe("SessionService", () => {
     const { svc, workspaces } = await service({
       runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } },
     });
-    await expect(svc.startWorker(ticket)).rejects.toThrow("worker cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook, os-sandbox");
+    await expect(svc.startWorker(ticket)).rejects.toThrow("worker cannot run on runtime cx: it lacks pre-tool-hook, os-sandbox");
     expect(workspaces.ensured).toEqual([]);
   });
 
   it("refuses a manager and the triage on Codex, which runs only read-only helpers", async () => {
     const { svc } = await service({ runtimes: { cx: { kind: "codex" } }, sessions: { manager: { runtime: "cx" }, triage: { runtime: "cx" } } });
-    await expect(svc.startManager(ticket)).rejects.toThrow("manager cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook");
-    await expect(svc.startTriage("go")).rejects.toThrow("triage cannot run on runtime cx: it lacks file-deny-rules, pre-tool-hook");
+    await expect(svc.startManager(ticket)).rejects.toThrow("manager cannot run on runtime cx: it lacks pre-tool-hook");
+    await expect(svc.startTriage("go")).rejects.toThrow("triage cannot run on runtime cx: it lacks pre-tool-hook");
   });
 
   it("reads a session's screen for the stall watchdog without listing sessions, and is undefined when tmux fails", async () => {

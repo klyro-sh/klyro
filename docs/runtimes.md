@@ -58,7 +58,7 @@ SPEC.md's hard requirements are that a runtime can probe, launch a session, run 
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
 
-A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits`, `helper-confinement` and, since it can read Codex's session files, `transcripts-with-usage`, and the members that start a session throw. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
+A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits`, `helper-confinement`, since it can read Codex's session files `transcripts-with-usage`, and since it renders every file rule `file-deny-rules`, and the members that start a session throw. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
 
 `src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
@@ -106,6 +106,8 @@ A hook command names the runtime kind that sends the call: `klyro hook <name> --
 
 On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
 
+A runtime whose settings need more than the policy, such as the session's worktree, makes them in a second step. Codex's `render` gives the whole policy as one plain object (`src/runtimes/codex/session-settings.ts`), whose hash the launch record can hold, and `sessionProfile` (`src/runtimes/codex/session-profile.ts`) makes the permission profile from it and the place. No session runs on it yet.
+
 Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#630), so it does not declare `pre-tool-hook` and runs no session. It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
 
 **The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
@@ -120,7 +122,7 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
-- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `screen` and `ask` cases.
+- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and the `screen`, `ask`, `transcripts` and `security policy` cases.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
 Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. Codex's, in `test/fixtures/codex/`, are built from the snapshots in its source, not recorded, and say so. A fixture holds no real account name, email, token or home folder: replace them before you commit.

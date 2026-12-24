@@ -82,12 +82,12 @@ export function credentialFiles(stateDir: string, env: Env = {}): string[] {
   return [...new Set(paths)];
 }
 
-/** A path as given and with its symlinks resolved, also when it, or a folder above it, does not exist yet. */
-export function bothNames(path: string): string[] {
+/** A path as given and with its symlinks resolved, also when it, or a folder above it, does not exist yet. Only tests set `resolve`. */
+export function bothNames(path: string, resolve: (path: string) => string = realpathSync): string[] {
   let parent = path;
   for (;;) {
     try {
-      return [...new Set([path, join(realpathSync(parent), relative(parent, path))])];
+      return [...new Set([path, join(resolve(parent), relative(parent, path))])];
     } catch (error) {
       if (!isNotFound(error) || parent === "/") throw error;
       parent = dirname(parent);

@@ -14,16 +14,19 @@ it("keeps Claude as the default and rejects unknown runtime values", () => {
 });
 const codex = () => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx");
 
-it("refuses every session member with one clear sentence", () => {
+it("refuses every session member but the policy with one clear sentence", async () => {
   const runtime = codex();
   const refusal = "Codex runs no sessions, only one-shot prompts and read-only helpers";
   const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: "" };
-  expect([...runtime.capabilities]).toEqual(["tool-limits", "helper-confinement", "transcripts-with-usage"]);
+  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
   expect(() => runtime.launchArgs(launch)).toThrow(refusal);
   expect(() => runtime.promptArgs("hi")).toThrow(refusal);
   // Its hooks are read, but none is registered, so no session runs on them.
   expect(runtime.hooks).toBe(CODEX_HOOKS);
-  expect(() => runtime.security.render({ role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] })).toThrow(refusal);
+  // The policy is rendered, though no session gets it yet.
+  const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] } as const;
+  expect(runtime.security.render(policy)).toEqual(policy);
+  expect(await runtime.security.sandboxReadiness("darwin", async () => ({ code: 0, stdout: "", stderr: "" }))).toEqual({ ok: false, detail: refusal });
   expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
   expect(runtime.resumeArgs).toBeUndefined();
   // Its session files are read, though Klyro starts none.
