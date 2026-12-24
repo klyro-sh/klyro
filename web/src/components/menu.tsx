@@ -1,4 +1,4 @@
-import { type KeyboardEvent, type ReactNode, useEffect, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
 import { Button, IconButton } from "./button";
 import { classes } from "./classes";
 
@@ -78,6 +78,9 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
   // Whether the menu was open when the trigger was pressed: a light dismiss from that same press must not reopen it.
   const openAtPress = useRef<boolean | undefined>(undefined);
 
+  // The item that last had the focus: a new label makes a new button, which would leave the focus nowhere.
+  const lastItem = useRef<Element | null>(null);
+
   const trigger = () => rootRef.current?.querySelector<HTMLButtonElement>(":scope > button") ?? null;
   const close = () => {
     setOpen(false);
@@ -112,6 +115,13 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
     panel.addEventListener("toggle", onToggle);
     return () => panel.removeEventListener("toggle", onToggle);
   }, [open]);
+
+  useLayoutEffect(() => {
+    const panel = panelRef.current;
+    if (!open || panel === null || lastItem.current?.isConnected !== false) return;
+    lastItem.current = null;
+    if (document.activeElement === null || document.activeElement === document.body) (enabledItems(panel)[0] ?? allItems(panel)[0])?.focus();
+  });
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     const panel = event.currentTarget;
@@ -174,7 +184,7 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
         </Button>
       )}
       {open && (
-        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={accessibleName ?? label} onKeyDown={onKeyDown}>
+        <div ref={panelRef} id={menuId} className="k-menu" popover="auto" role="menu" aria-label={accessibleName ?? label} onFocus={(event) => (lastItem.current = event.target)} onKeyDown={onKeyDown}>
           {items.map((item, index) => (
             <button
               key={`${index}-${item.label}`}

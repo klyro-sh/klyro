@@ -787,6 +787,18 @@ describe("a track's options", () => {
     expect(stage("Building", "portal (o/r#5)")).toBeTruthy();
   });
 
+  it("keeps the focus in the open menu when an answer changes the item that has it", async () => {
+    await show(view([track(1, {})]));
+    await named();
+    await press(button("Options for Portal"));
+    expect(focused()).toBe(screen.getByRole("menuitem", { name: "Start manager" }));
+    await answer({ ...view([track(1, {})]), sessions: [manager] });
+    const stop = await screen.findByRole("menuitem", { name: "Stop manager" });
+    expect(focused()).toBe(stop);
+    fireEvent.keyDown(stop, { key: "Escape" });
+    expect(focused()).toBe(button("Options for Portal"));
+  });
+
   it("gives the heading the focus once the dialog closes whose track is gone", async () => {
     routes["POST /api/tracks/remove"] = { command: "c", text: "Removed." };
     await show(view([track(1, {}), track(5, {})]));
@@ -808,7 +820,7 @@ describe("what Klyro could not read", () => {
 
   it("says so of each track, shows no stage of one it knows nothing of, and heads the first row with stages", async () => {
     await show(
-      view([track(1, {}, { error: XSS, fresh: false }), track(5, { ready: [card(2)] }, { error: "gone", fetchedAt: old }), track(6, {}, { fresh: false, fetchedAt: old }), track(7, {})]),
+      view([track(1, {}, { title: XSS, error: XSS, fresh: false }), track(5, { ready: [card(2)] }, { error: "gone", fetchedAt: old }), track(6, {}, { fresh: false, fetchedAt: old }), track(7, {})]),
     );
     await named();
     expect([0, 1, 2, 3].map(lines)).toEqual([
@@ -821,6 +833,7 @@ describe("what Klyro could not read", () => {
     expect(rows.map((r) => r.querySelectorAll(".now-stage").length)).toEqual([0, 4, 4, 4]);
     expect(rows.map((r) => r.classList.contains("now-board-headed"))).toEqual([false, true, false, false]);
     expect(within(rows[0] as HTMLElement).queryByText("Nothing")).toBeNull();
+    expect(within(rows[0] as HTMLElement).getByRole("link", { name: "Portal" }).title).toContain(XSS);
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 
