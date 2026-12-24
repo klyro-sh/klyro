@@ -503,7 +503,7 @@ describe("a session that ends", () => {
   async function gone(): Promise<void> {
     expect(await screen.findByRole("heading", HEADING)).toBeTruthy();
     await flush();
-    expect(screen.queryByText("klyro-worker-x")).toBeNull();
+    expect(screen.queryByRole("button", { name: "o/r#2 Running" })).toBeNull();
     expect(nav()).toBeNull();
     expect(signals.get("/api/events")?.aborted).toBe(true);
     expect(document.activeElement).toBe(screen.getByRole("heading", HEADING));
@@ -514,7 +514,7 @@ describe("a session that ends", () => {
     server.signIn = false;
     at("/sessions");
     render(<App remote />);
-    expect(await screen.findByText("klyro-worker-x")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "o/r#2 Running" })).toBeTruthy();
     expect(signals.get("/api/events")?.aborted).toBe(false);
     server.signIn = true;
     await refusedRead();
@@ -524,7 +524,7 @@ describe("a session that ends", () => {
   it("removes the view of a session that no longer counts, and forgets its token", async () => {
     at("/sessions");
     await signedIn();
-    expect(await screen.findByText("klyro-worker-x")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "o/r#2 Running" })).toBeTruthy();
     expect(sent("/api/events")[0]?.headers.Authorization).toBe(`Bearer ${TOKEN}`);
     server.live = false;
     await refusedRead();

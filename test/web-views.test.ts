@@ -11,6 +11,7 @@ import { findingStuckText } from "../src/pipeline/held-findings.js";
 import type { ClerkState, MergeHolds, StallEntry } from "../src/pipeline/state.js";
 import { liveWaits, type RunnerWait } from "../src/pipeline/waits.js";
 import type { SessionView } from "../src/sessions/service.js";
+import { liveWorkers, workerSlots } from "../src/sessions/slots.js";
 import { SettingsService } from "../src/settings.js";
 import type { Ticket, Track } from "../src/tickets/model.js";
 import { formatChangeRef, parseChangeRef, parseTicketRef, type ChangeRef } from "../src/refs.js";
@@ -18,6 +19,8 @@ import type { ReviewDetail, ReviewFinding } from "../src/github/review-panel.js"
 import type { TicketStatus } from "../src/tickets/status.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { trackKey, type TrackView } from "../src/tracks/service.js";
+import { trackToJson } from "../src/github/ref-json.js";
+import type { ReadCache } from "../src/tracker/tracker.js";
 import { buildOpenApi } from "../src/web/api.js";
 import { nowSchema, sessionsSchema, shippedSchema, waitingSchema } from "../src/web/schemas.js";
 import { COUNT_RETRY_MS, COUNT_TTL_MS, HEALTH_TTL_MS, type RaisedItem, ReviewCache, TRACK_TTL_MS, WebViews, decisionLink, decisionRelated, findingLink, findingRelated, safeHref, withDecisionRelated } from "../src/web/views.js";
@@ -68,7 +71,15 @@ function session(name: string, role: "manager" | "worker" | "triage", ref: strin
   };
 }
 
-async function world(options: { titles?: Readonly<Record<string, string>>; reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>; config?: Record<string, unknown> } = {}) {
+async function world(
+  options: {
+    titles?: Readonly<Record<string, string>>;
+    reviewDetail?: (pr: ChangeRef) => Promise<ReviewDetail>;
+    config?: Record<string, unknown>;
+    /** In place of the cache `titles` makes. */
+    cache?: Pick<ReadCache, "peek">;
+  } = {},
+) {
   const dir = await tempDir();
   const clock = new FakeClock(Date.parse("2026-12-10T12:00:00Z"));
   const registry = new TrackRegistry(join(dir, "tracks.json"), clock, gatesReader(join(dir, "config.json")));
@@ -93,6 +104,8 @@ async function world(options: { titles?: Readonly<Record<string, string>>; revie
   let pulls: () => ReadonlyMap<string, string> = () => new Map();
   let runs: () => ReadonlyMap<string, string> = () => new Map();
   let eventsFail = false;
+  let configFails = false;
+  let sessionsFail = false;
   let settled: (d: Decision) => boolean = () => false;
   let doctorFails = false;
   let next: () => TrackView | Promise<TrackView> = () =>
@@ -106,10 +119,16 @@ async function world(options: { titles?: Readonly<Record<string, string>>; revie
         return next();
       },
     }),
-    sessions: async () => ({ list: async () => sessions }),
+    sessions: async () => ({
+      list: async () => {
+        if (sessionsFail) throw new Error("tmux could not be read");
+        return sessions;
+      },
+    }),
     store,
     settled: async (d) => settled(d),
     ...(options.titles !== undefined ? { cache: { peek: async <T>(key: string) => titleOf(key) as T | undefined } } : {}),
+    ...(options.cache !== undefined ? { cache: options.cache } : {}),
     events: {
       read: async (track, after) => {
         if (eventsFail) throw new Error("events could not be read");
@@ -127,7 +146,10 @@ async function world(options: { titles?: Readonly<Record<string, string>>; revie
         ...extraChecks,
       ];
     },
-    config: async () => parseConfig({ timeZone: "Europe/Sofia", ...options.config }),
+    config: async () => {
+      if (configFails) throw new Error("config.json could not be read");
+      return parseConfig({ timeZone: "Europe/Sofia", ...options.config });
+    },
     settings,
     clock,
     escalations: async () => escalated,
@@ -166,6 +188,8 @@ async function world(options: { titles?: Readonly<Record<string, string>>; revie
         throw new Error("ci-runs.json could not be read");
       }),
     failEvents: () => (eventsFail = true),
+    failConfig: () => (configFails = true),
+    failSessions: () => (sessionsFail = true),
     views,
     clock,
     events,
@@ -1969,6 +1993,111 @@ describe("Now view: CI run links", () => {
       const text = JSON.stringify(now);
       for (const bad of ["/Users/", "javascript:", "evil.example"]) expect(text, value).not.toContain(bad);
     }
+  });
+});
+
+describe("the Sessions page's titles and worker count", () => {
+  /** A read cache that holds `value` for the track o/r#1, and what it was asked for. */
+  function cacheOf(value: unknown) {
+    const asked: string[] = [];
+    const cache = {
+      peek: async (key: string) => {
+        asked.push(key);
+        if (value instanceof Error) throw value;
+        return key === trackKey(parseTicketRef("o/r#1")) ? value : undefined;
+      },
+    } as Pick<ReadCache, "peek">;
+    return { cache, asked };
+  }
+  const kept = (...tickets: Ticket[]) => trackToJson(trackView(tickets).track);
+  const five = (track?: string) => session("w5", "worker", "O/R#5", "running", track);
+  const titles = (rows: readonly { name: string; title?: string }[]) => Object.fromEntries(rows.map((r) => [r.name, r.title]));
+
+  it("gives a worker its ticket's title from the kept board, with no read of its own", async () => {
+    const w = await world();
+    await w.views.now();
+    expect(w.reads()).toBe(1);
+    w.setSessions([five("O/R#1")]);
+    const { rows } = await w.views.sessionRows();
+    expect(titles(rows)).toEqual({ w5: "Ticket 5" });
+    expect(w.reads()).toBe(1);
+    sessionsSchema.parse({ sessions: rows });
+  });
+
+  it("takes it from the read cache after a start, and where the board lacks the ticket, reading a track once", async () => {
+    const { cache, asked } = cacheOf(kept(ticket(5, "working", { title: "From the cache" }), ticket(8, "working")));
+    const w = await world({ cache });
+    w.setSessions([five("o/r#1"), session("w8", "worker", "o/r#8", "running", "o/r#1")]);
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w5: "From the cache", w8: "Ticket 8" });
+    expect(asked).toHaveLength(1);
+    expect(w.reads()).toBe(0);
+    await w.views.now();
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w5: "Ticket 5", w8: "Ticket 8" });
+    expect(w.reads()).toBe(1);
+  });
+
+  const untitled = (title: unknown) => ({ ...kept(), tickets: [{ ...kept(ticket(5, "working")).tickets[0], title }] });
+  it.each([
+    ["nothing is kept", undefined],
+    ["the track does not hold the ticket", kept(ticket(9, "working"))],
+    ["the title is no text", untitled(5)],
+    ["the title is empty", untitled("")],
+    ["the title is blank", untitled("  ")],
+    ["the kept track is no track", { tickets: [null] }],
+    ["its tickets are no list", { tickets: 5 }],
+    ["the cache cannot be read", new Error("EACCES")],
+  ])("leaves the title out when %s", async (_, value) => {
+    const w = await world({ cache: cacheOf(value).cache });
+    w.setSessions([five("o/r#1")]);
+    const answer = await w.views.sessionRows();
+    expect(answer.rows).toHaveLength(1);
+    expect(answer.rows[0]).not.toHaveProperty("title");
+    expect(answer).not.toHaveProperty("error");
+    expect(w.reads()).toBe(0);
+  });
+
+  it("still answers for a worker on a Linear track, whose tickets the GitHub cache does not hold", async () => {
+    const w = await world({ cache: cacheOf(kept(ticket(5, "working"))).cache });
+    w.setSessions([session("w12", "worker", "linear:acme:o/r:APP-12", "running", "linear:acme:o/r:APP-1"), five("o/r#1")]);
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w12: undefined, w5: "Ticket 5" });
+  });
+
+  it("loses only the title of a kept ticket that does not parse", async () => {
+    const good = kept(ticket(5, "working"));
+    const w = await world({ cache: cacheOf({ ...good, tickets: [null, { ref: { owner: "o" }, title: "No ref" }, { ref: 5, title: "x" }, ...good.tickets] }).cache });
+    w.setSessions([five("o/r#1")]);
+    expect(titles((await w.views.sessionRows()).rows)).toEqual({ w5: "Ticket 5" });
+  });
+
+  it("gives no title to a worker with no track, a manager or the triage, and none on Now", async () => {
+    const { cache } = cacheOf(kept(ticket(1, "working"), ticket(5, "working")));
+    const w = await world({ cache });
+    w.setSessions([five(), session("m", "manager", "o/r#1", "running"), session("t", "triage", "friction", "running")]);
+    for (const row of (await w.views.sessionRows()).rows) expect(row).not.toHaveProperty("title");
+    w.setSessions([five("o/r#1")]);
+    const now = await w.views.now();
+    expect(now.sessions).toHaveLength(1);
+    expect(now.sessions[0]).not.toHaveProperty("title");
+    expect(now).not.toHaveProperty("workers");
+  });
+
+  it("counts the workers as the runner does, and leaves the count out when the list or the config fails", async () => {
+    const w = await world({ config: { maxWorkingSessions: 4 } });
+    const asleep: SessionView = { ...session("w6", "worker", "o/r#6", "running"), activity: { state: "idle", since: w.clock.now() - 10 * 60_000 } };
+    const all = [five(), asleep, session("w7", "worker", "o/r#7", "exited"), session("m", "manager", "o/r#1", "running")];
+    w.setSessions(all);
+    const { workers } = await w.views.sessionRows();
+    expect(workers).toEqual({ ...workerSlots(liveWorkers(all), 4, w.clock.now()), limit: 4 });
+    expect(workers).toEqual({ taken: 1, limit: 4, asleep: 1 });
+
+    w.failConfig();
+    const noConfig = await w.views.sessionRows();
+    expect(noConfig.rows).toHaveLength(4);
+    expect(noConfig).not.toHaveProperty("workers");
+
+    const broken = await world();
+    broken.failSessions();
+    expect(await broken.views.sessionRows()).toEqual({ rows: [], error: "tmux could not be read" });
   });
 });
 

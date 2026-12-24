@@ -286,6 +286,17 @@ export function controlHeightToken(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
 }
 
+/** `session-open`: the box `selector` finds is not there, or does not scroll sideways inside itself. */
+export function stuckSideways(selector: string): Problem[] {
+  const box = document.querySelector(selector);
+  if (box === null) return [{ selector, detail: "missing" }];
+  const before = box.scrollLeft;
+  box.scrollLeft = before + 40;
+  const moved = box.scrollLeft > before;
+  box.scrollLeft = before;
+  return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
+}
+
 /** `font`: the page's text is not set in Archivo, or no Archivo face has loaded. */
 export function fontMissing(): Problem[] {
   const out: Problem[] = [];

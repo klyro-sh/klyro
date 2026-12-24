@@ -480,12 +480,13 @@ describe("sessions", () => {
     at("/sessions");
     routes["GET /api/sessions"] = { sessions: [worker] };
     const { unmount } = render(<App />);
-    expect(await screen.findByRole("button", { name: "Stop klyro-worker-o-r-3" })).toBeTruthy();
+    fireEvent.click(await screen.findByRole("button", { name: "o/r#3 Running" }));
+    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
     expect(screen.getByRole("link", { name: /^Sessions/ }).getAttribute("aria-current")).toBe("page");
     unmount();
     render(<App remote />);
-    expect(await screen.findByText("klyro-worker-o-r-3")).toBeTruthy();
-    expect(screen.queryByRole("button", { name: "Stop klyro-worker-o-r-3" })).toBeNull();
+    expect(await screen.findByRole("heading", { name: "o/r#3", level: 2 })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
   });
 });
 

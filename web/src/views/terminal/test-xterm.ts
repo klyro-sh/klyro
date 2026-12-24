@@ -33,6 +33,7 @@ export class FakeTerminal {
   write() {}
   reset() {}
   blur() {}
+  focus() {}
   dispose() {}
 }
 
@@ -41,6 +42,8 @@ export const made: FakeTerminal[] = [];
 
 // What each vi.mock factory answers: vi.mock itself is hoisted, so every suite calls it.
 export const xterm = { Terminal: FakeTerminal };
-export const addonFit = { FitAddon: class { fit() {} } };
+export const addonFit = { FitAddon: class { proposeDimensions() { return fits.size; } } };
+/** What the box has room for, as the fit addon measures it; undefined while nothing is laid out. */
+export const fits: { size: Size | undefined } = { size: undefined };
 export const addonSearch = { SearchAddon: class { findNext() {} findPrevious() {} } };
 export const addonWebLinks = { WebLinksAddon: class {} };

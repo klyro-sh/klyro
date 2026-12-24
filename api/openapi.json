@@ -6222,6 +6222,10 @@
             "items": {
               "$ref": "#/components/schemas/RelatedLink"
             }
+          },
+          "title": {
+            "description": "A worker's ticket title, as Klyro last read it; only GET /sessions sets it",
+            "type": "string"
           }
         },
         "required": [
@@ -6336,6 +6340,9 @@
             "items": {
               "$ref": "#/components/schemas/SessionRow"
             }
+          },
+          "workers": {
+            "$ref": "#/components/schemas/WorkerCount"
           },
           "error": {
             "type": "string"
@@ -8103,6 +8110,33 @@
           "reason"
         ],
         "additionalProperties": false
+      },
+      "WorkerCount": {
+        "type": "object",
+        "properties": {
+          "taken": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          },
+          "asleep": {
+            "type": "integer",
+            "minimum": -9007199254740991,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "taken",
+          "limit",
+          "asleep"
+        ],
+        "additionalProperties": false,
+        "description": "Working slots taken, the most there are, and the workers that sleep without taking one"
       },
       "WorkerValues": {
         "type": "object",

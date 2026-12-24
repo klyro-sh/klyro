@@ -64,6 +64,7 @@ const sessionRow = z
     activity: activity.optional(),
     track: z.string().optional(),
     related: z.array(related).optional(),
+    title: z.string().optional().describe("A worker's ticket title, as Klyro last read it; only GET /sessions sets it"),
   })
   .meta({ id: "SessionRow" });
 const health = z
@@ -364,7 +365,11 @@ export const decisionsSchema = z
     full: z.boolean().optional(),
   })
   .meta({ id: "DecisionsResponse" });
-export const sessionsSchema = z.strictObject({ sessions: z.array(sessionRow), error: z.string().optional() }).meta({ id: "SessionsResponse" });
+const workerCount = z
+  .strictObject({ taken: z.number().int(), limit: z.number().int(), asleep: z.number().int() })
+  .describe("Working slots taken, the most there are, and the workers that sleep without taking one")
+  .meta({ id: "WorkerCount" });
+export const sessionsSchema = z.strictObject({ sessions: z.array(sessionRow), workers: workerCount.optional(), error: z.string().optional() }).meta({ id: "SessionsResponse" });
 
 /** WebAuthn options as @simplewebauthn builds them, passed straight to the platform's passkey API. */
 export const webauthnOptionsSchema = z.record(z.string(), z.unknown()).meta({ id: "WebAuthnOptions", description: "PublicKeyCredentialCreationOptionsJSON or PublicKeyCredentialRequestOptionsJSON" });

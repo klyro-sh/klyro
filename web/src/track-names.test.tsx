@@ -138,7 +138,7 @@ interface Place {
 
 const places: readonly Place[] = [
   { place: "Now's track heading", view: "/board", at: () => lane().querySelector("header a"), title: `${REF} ${TITLE}` },
-  { place: "Sessions' group heading", view: "/sessions", at: () => screen.getByRole("heading", { level: 3 }) },
+  { place: "Sessions' group heading", view: "/sessions", at: () => screen.getByRole("heading", { level: 2 }) },
   { place: "Shipped's track", view: "/shipped", at: () => document.querySelector(".shipped-track") },
   { place: "a decision's line", view: "/inbox", at: () => document.querySelector(".decision-meta > span") },
   { place: "Settings' track card", view: "/settings?section=tracks", at: () => screen.getByRole("region", { name: `Track ${REF}` }).querySelector("summary strong") },
@@ -188,15 +188,6 @@ describe("a track's short name", () => {
       });
     });
   }
-
-  it("is in a Sessions table's caption with the ref, and the ref alone while unknown", async () => {
-    await show("/sessions");
-    expect(document.querySelector("caption")?.textContent).toBe(`Sessions of ${NAME} (${REF})`);
-    cleanup();
-    routes[`GET ${NAMES}`] = fail(500, "names broke");
-    await show("/sessions");
-    expect(document.querySelector("caption")?.textContent).toBe(`Sessions of ${REF}`);
-  });
 
   it("has no ref beside it in Settings when the name is the ref in another case", async () => {
     routes[`GET ${NAMES}`] = named("acme/web#1");

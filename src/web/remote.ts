@@ -344,8 +344,8 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       return { decisions: withDecisionRelated(views.reverse()), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
     },
     getSessions: async () => {
-      const rows = await deps.views.sessionRows();
-      return { sessions: rows.rows, ...(rows.error !== undefined ? { error: rows.error } : {}) };
+      const { rows, ...rest } = await deps.views.sessionRows();
+      return { sessions: rows, ...rest };
     },
     getEvents: async ({ req, res }) => {
       if (deps.feed === undefined) throw new HttpError(404, "not found");
