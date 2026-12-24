@@ -1055,6 +1055,21 @@ describe("with the network off", () => {
     expect(listed(read("test/codehost-contract.ts"))).toEqual(uncalled);
   });
 
+  it("docs/providers.md and the suite's top comment name the in-memory code host and the same rules of the contract's own", () => {
+    const read = (path: string) => readFileSync(join(ROOT, path), "utf8");
+    const comment = (/^\/\*\*\n(.*?)^ \*\//ms.exec(read("test/codehost-contract.ts"))?.[1] ?? "").replace(/^ \* ?/gm, "");
+    /** The names in each point of the list after the sentence on the contract's own rules. */
+    const rules = (text: string) => {
+      const list = /sets rules that the interface's comments do not say:\n+((?:- .*\n(?: {2}.*\n)*)+)/.exec(text)?.[1] ?? "";
+      return list.split(/^- /m).slice(1).map((point) => [...point.matchAll(/`([\w…]+)`/g)].map((m) => m[1]));
+    };
+    const own = [[], ["…"], ["findingThreads"], ["pending"], ["classicUnreadable"], [], ["changeUrl", "changeRunUrl"]];
+    for (const text of [read("docs/providers.md"), comment]) {
+      expect(text).toContain("test/fake-codehost.ts");
+      expect(rules(text)).toEqual(own);
+    }
+  });
+
   it("docs/providers.md names only files that exist", () => {
     const doc = readFileSync(join(ROOT, "docs/providers.md"), "utf8");
     const paths = [...doc.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "").filter((t) => /^(src|test)\/[A-Za-z0-9_./-]+\.ts$/.test(t));
