@@ -36,7 +36,17 @@ const readSettings = (settings: Record<string, unknown>): CodexSessionSettings |
 const sameRule = (a: DenyRule, b: DenyRule) =>
   a.kind === "command" ? b.kind === "command" && a.pattern === b.pattern : b.kind === a.kind && a.path === b.path;
 
-/** `codex` runs no sessions, so its world has no hooks to read back. */
+/** Codex's options that take a value of their own, of those a session gets. */
+const VALUED: ReadonlySet<string> = new Set(["--ask-for-approval", "--profile", "--model", "-c"]);
+
+/** What Codex would take as the prompt: the one argument after the `--` that ends the options. */
+function promptOf(argv: readonly string[]): string | undefined {
+  let at = 1;
+  while (argv[at]?.startsWith("-") === true && argv[at] !== "--") at += VALUED.has(argv[at] ?? "") ? 2 : 1;
+  return argv[at] === "--" && argv.length === at + 2 ? argv[at + 1] : undefined;
+}
+
+/** No session registers Codex's hooks, so its world has none to read back. */
 function world(): RuntimeWorld {
   const answer = (reply: string) => ({
     code: 0,
@@ -48,7 +58,7 @@ function world(): RuntimeWorld {
   return {
     runtime: codexRuntime("cx", { command: "codex" }),
     id: "cx",
-    promptOf: () => undefined,
+    promptOf,
     hooks: { samples: [], guardHooks: [], denied: () => undefined },
     screens: {
       typed: TYPED,
@@ -94,7 +104,9 @@ function world(): RuntimeWorld {
   };
 }
 
-runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["screen", "ask", "transcripts", "security policy"])]);
+runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed([
+  "screen", "ask", "transcripts", "security policy", "launch argv round trip", "foreign argv", "prompt stays a prompt", "resume argv", "delivery", "session environment",
+])]);
 
 it("a list that names a case the contract does not have throws", () => {
   expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);

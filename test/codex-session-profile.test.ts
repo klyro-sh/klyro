@@ -7,6 +7,7 @@ import { renderCodexSessionSettings } from "../src/runtimes/codex/session-settin
 import type { DenyRule, SecurityPolicy } from "../src/runtimes/types.js";
 import { buildSecurityPolicy, CLONE_PROTECTED, DEFAULT_ALLOWED_DOMAINS, DEFAULT_WRITABLE, ownMcpAddresses, type SessionSettingsInput } from "../src/sessions/sandbox.js";
 import { tempDir } from "./helpers.js";
+import { readToml, type TomlValue } from "./toml.js";
 
 const { sessionProfile } = profileModule;
 
@@ -67,42 +68,12 @@ interface Change {
 const profile = (change: Change = {}) =>
   sessionProfile(renderCodexSessionSettings(change.policy ?? policy()), { ...PLACE, ...change.place }, { ...OPTIONS, ...change.options });
 
-/** One quoted string of the text, and nothing else: TOML's basic string without its rarer escapes. */
-function readString(source: string): string {
-  if (!/^"(?:[^"\\\x00-\x1f\x7f]|\\["\\bfnrt]|\\u[0-9a-f]{4})*"$/.test(source)) throw new Error(`not one string: ${source}`);
-  return JSON.parse(source) as string;
-}
-
-type Tables = Map<string, Map<string, string | boolean>>;
-
-/** Reads only the form Klyro writes: `[table]` lines, and `key = value` lines with a string or a boolean. Throws on any other line. */
-function readToml(text: string): Tables {
-  const tables: Tables = new Map([["", new Map()]]);
-  let current = "";
-  for (const line of text.split("\n")) {
-    if (line === "" || line.startsWith("#")) continue;
-    const header = /^\[([A-Za-z0-9_.-]+)\]$/.exec(line)?.[1];
-    if (header !== undefined) {
-      if (tables.has(header)) throw new Error(`table ${header} twice`);
-      tables.set(header, new Map());
-      current = header;
-      continue;
-    }
-    const [, key = "", value = ""] = /^([a-z0-9_]+|"(?:[^"\\]|\\.)*") = (true|false|"(?:[^"\\]|\\.)*")$/.exec(line) ?? expect.fail(`unread line: ${line}`);
-    const name = key.startsWith('"') ? readString(key) : key;
-    const table = tables.get(current)!;
-    if (table.has(name)) throw new Error(`key ${name} twice`);
-    table.set(name, value.startsWith('"') ? readString(value) : value === "true");
-  }
-  return tables;
-}
-
 const table = (text: string, name: string) => readToml(text).get(name) ?? expect.fail(`no table ${name}`);
 const filesOf = (text: string, name = NAME) => table(text, `permissions.${name}.filesystem`);
 const entry = (text: string, path: string) => filesOf(text).get(path);
 
 /** What Codex would decide for `path`: the mode of the deepest entry that holds it. */
-function decided(files: ReadonlyMap<string, string | boolean>, path: string) {
+function decided(files: ReadonlyMap<string, TomlValue>, path: string) {
   const holding = [...files.keys()].filter((known) => path === known || path.startsWith(`${known}/`));
   return files.get(holding.sort((a, b) => b.length - a.length)[0] ?? "");
 }

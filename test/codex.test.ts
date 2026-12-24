@@ -16,20 +16,17 @@ it("keeps Claude as the default and rejects unknown runtime values", () => {
 });
 const codex = (deps: RuntimeDeps = {}) => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx", deps);
 
-it("refuses every session member but the policy with one clear sentence", async () => {
+it("has what a session needs but pre-tool-hook, without which no session role runs on it", async () => {
   const runtime = codex();
-  const refusal = "Codex runs no sessions, only one-shot prompts and read-only helpers";
-  const launch = { name: "klyro-worker-test", settingsFile: "/data/settings", pluginDir: null, model: null, effort: null, appendSystemPrompt: "" };
-  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "os-sandbox", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
-  expect(() => runtime.launchArgs(launch)).toThrow(refusal);
-  expect(() => runtime.promptArgs("hi")).toThrow(refusal);
+  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
   // Its hooks are read, but none is registered, so no session runs on them.
   expect(runtime.hooks).toBe(CODEX_HOOKS);
-  // The policy is rendered, though no session gets it yet.
   const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] } as const;
   expect(runtime.security.render(policy)).toEqual(policy);
-  expect(runtime.parseLaunchArgs(["codex"])).toBeUndefined();
-  expect(runtime.resumeArgs).toBeUndefined();
+  // It loads no plugin, and does not even ask what one would hold.
+  const unasked = () => expect.fail("the delivery read its input");
+  expect(await runtime.delivery.plan(unasked)).toEqual({ pluginDir: null, generated: false });
+  expect(await runtime.delivery.prepare(unasked, { inUse: [], now: 0 })).toEqual({ pluginDir: null });
   // Its session files are read, though Klyro starts none.
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });
@@ -57,7 +54,8 @@ it("does not declare pre-tool-hook before a launch passes the profile that holds
   expect(startsUnheld(runtime)).toBe(false);
   // What the check is for: `file-deny-rules` is declared, so `pre-tool-hook` alone would open the gate.
   const opened = { capabilities: new Set([...runtime.capabilities, "pre-tool-hook" as const]), launchArgs: runtime.launchArgs };
-  expect(startsUnheld(opened)).toBe(true);
+  expect(startsUnheld(opened)).toBe(false);
+  expect(startsUnheld({ ...opened, launchArgs: () => expect.fail("no launch") })).toBe(true);
   expect(startsUnheld({ ...opened, launchArgs: () => ["codex"] })).toBe(true);
   expect(startsUnheld({ ...opened, launchArgs: () => ["codex", "--profile", "klyro-0"] })).toBe(false);
 });

@@ -68,7 +68,7 @@ const SCREEN_STRINGS = [
 
 /**
  * The only exemptions: src/pipeline/trust.ts's action and decision texts name
- * Claude Code's trust option until klyro-sh/klyro#630, so its lines may
+ * Claude Code's trust option until klyro-sh/klyro#265, so its lines may
  * contain "I trust this folder" and no other entry; and Codex words three of
  * its own texts as Claude Code does, so its screen reader may hold those.
  */

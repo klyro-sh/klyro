@@ -5,15 +5,15 @@ import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import { safeText } from "../../text.js";
 import { profileName } from "./sandbox.js";
-import { type CodexSessionSettings, codexSessionSettingsSchema } from "./session-settings.js";
+import { type CodexSessionSettings, codexSessionSettingsSchema, NEEDS_SANDBOX } from "./session-settings.js";
 import { tomlString } from "./toml.js";
 
 /**
  * The permission profile of a worker's session on Codex, written from Codex's
  * source at tag `rust-v0.180.0`: the text of one config file, which Codex
- * reads as `<CODEX_HOME>/<name>.config.toml` with `--profile <name>`. No
- * session runs on Codex yet (klyro-sh/klyro#630), and nothing has tried the
- * text with a real one (klyro-sh/klyro#637).
+ * reads as `<CODEX_HOME>/<name>.config.toml` with `--profile <name>`.
+ * src/runtimes/codex/session-file.ts writes it there. No session runs on Codex
+ * yet (klyro-sh/klyro#265), and nothing has tried the text with a real one.
  *
  * In Codex the deepest entry that holds a path decides, whatever the order.
  */
@@ -53,8 +53,6 @@ type Mode = "deny" | "read" | "write";
 type Entries = ReadonlyMap<string, Mode>;
 
 const STRENGTH: Readonly<Record<Mode, number>> = { write: 0, read: 1, deny: 2 };
-
-const NEEDS_SANDBOX = "A session on Codex needs `sessions.sandbox.enabled` and a worker's sandbox, so no manager or triage can run there";
 
 /** Whether `path` is `folder` or inside it, letter by letter, as Codex compares them. */
 const inside = (path: string, folder: string) => path === folder || path.startsWith(`${folder}/`);
