@@ -68,6 +68,15 @@ interface FocusRequest {
   readonly afterSave: boolean;
 }
 
+/**
+ * What the bar holds. It is one state, since a save's end changes most of it in one step. These rules hold after every act:
+ * - `shown` names one of `changes`, and is undefined only when there is none.
+ * - While `saving` is set it is the one `shown`, still in `changes`, and `said` is undefined.
+ * - `left` is true only while `saving` is set.
+ * - A refusal in `said` is about the one `shown`: when another comes to show, it goes. An accepted result stays above the next.
+ * - `said` and `toast` are never both set: a result shows in one place.
+ * - When `shown` changes by neither an edit nor a choice, `swapped` gets a new number, and the bar ignores presses for a moment.
+ */
 export interface State {
   /** In the order in which they were first changed. */
   readonly changes: readonly Change[];

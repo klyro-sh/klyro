@@ -537,6 +537,40 @@ describe("reduce", () => {
     expect(seen(run(put("a"), put("b"), ...acts))).toEqual({ ...BASE, ...want });
   });
 
+  it("keeps the rules written at State through every five acts the page can send", () => {
+    /** What the page can send in a state: the list, Save and Undo are off while a save runs, and only a running save ends. */
+    const next = ({ changes, shown, saving }: State): Act[] => [
+      ...["a", "b"].flatMap((id) => [put(id), { ...put(id), edited: false } as Act, drop(id), { ...drop(id), edited: true } as Act]),
+      ...(saving !== undefined
+        ? [end(saving, RAN), end(saving, RAN, true), end(saving, REFUSED), end(saving, undefined)]
+        : [...changes.map(({ id }): Act => ({ kind: "choose", id })), ...(shown === undefined ? [] : [start(shown), { kind: "undo", row: null } as Act])]),
+    ];
+    const broken = new Set<string>();
+    const check = (rule: string, holds: boolean) => void (holds || broken.add(rule));
+    let steps = 0;
+    const walk = (was: State, depth: number): void => {
+      if (depth === 0) return;
+      for (const act of next(was)) {
+        const now = reduce(was, act);
+        const ids = now.changes.map(({ id }) => id);
+        steps++;
+        check("shown is one of the changes", now.shown === undefined ? ids.length === 0 : ids.includes(now.shown));
+        check("saving is the one shown, with nothing said", now.saving === undefined || (now.saving === now.shown && now.said === undefined));
+        check("left only while saving", !now.left || now.saving !== undefined);
+        check("said and toast are never both set", now.said === undefined || now.toast === undefined);
+        if (now.shown !== was.shown) {
+          check("a refusal goes with its change", now.said?.error !== true);
+          const byOwner = act.kind === "choose" || (act.kind === "put" && act.edited);
+          if (!byOwner && was.shown !== undefined) check("a swap gets a new number", now.swapped !== undefined && now.swapped !== was.swapped);
+        }
+        walk(now, depth - 1);
+      }
+    };
+    walk(EMPTY, 5);
+    expect([...broken]).toEqual([]);
+    expect(steps).toBeGreaterThan(10_000);
+  });
+
   it("leaves the last accepted change to its row, or says it in a toast when that does not show", () => {
     const last = (rowShows: boolean) => seen(run(put("a"), start("a"), end("a", RAN, rowShows)));
     expect(last(true)).toMatchObject({ ids: "", shown: undefined, spoken: "Ran: x", toast: undefined, to: "row" });
