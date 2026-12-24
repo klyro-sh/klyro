@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Button, Dialog } from "./index";
+import { Button, Dialog, NumberField } from "./index";
 
 afterEach(cleanup);
 
@@ -33,6 +33,15 @@ describe("Dialog", () => {
     expect(dialog.querySelector("div.k-dialog-body")?.textContent).toBe("It stops starting workers.");
     expect(dialog.querySelector("div.k-dialog-actions")).not.toBeNull();
     expect(document.activeElement).toBe(screen.getByRole("button", { name: "Close" }));
+  });
+
+  it("focuses its first field, not a button that stands before it", () => {
+    render(
+      <Dialog open title="Choose" onClose={() => {}} actions={<Button>Close</Button>}>
+        <NumberField label="Option" value="1" onChange={() => {}} />
+      </Dialog>,
+    );
+    expect(document.activeElement).toBe(screen.getByLabelText("Option"));
   });
 
   it("has no actions area without actions, and puts a caller's className last", () => {

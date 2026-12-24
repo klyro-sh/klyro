@@ -582,6 +582,22 @@ describe("what a thumb hits and what iOS does not zoom into, up to 720px", () =>
   });
 });
 
+describe("a button without the page's own rules", () => {
+  it("has no rule for a bare button in styles.css, so a ticket's card and a tab set what they need", async () => {
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    expect(rules(styles).flatMap((r) => r.selectors).filter((s) => /^button\b/.test(s))).toEqual([]);
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    expect(declsFor(now, ".now-ticket")).toMatchObject({ font: "inherit", cursor: "pointer", "min-height": "var(--control-height)" });
+    expect(declsFor(now, ".now-ticket:focus-visible")).toEqual({ outline: "2px solid var(--accent)", "outline-offset": "2px" });
+    expect(declsFor(await readFile(join(WEB_SRC, "components", "components.css"), "utf8"), ".k-tab")["border-radius"]).toBe("var(--radius-sm)");
+  });
+
+  it("wraps a dialog's long words, its title's too", async () => {
+    const css = await readFile(join(WEB_SRC, "components", "components.css"), "utf8");
+    expect(declsFor(css, ".k-dialog")["overflow-wrap"]).toBe("anywhere");
+  });
+});
+
 describe("the navigation", async () => {
   const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
   const wide = styles.slice(0, styles.indexOf("@media"));

@@ -1,7 +1,7 @@
 /*
  * Klyro's components (web/src/components/, docs/design.md "Components").
  * Only tokens, and every state set here, so nothing relies on styles.css.
- * Every class starts with k-, so none collides with the legacy rules views still use.
+ * Every class starts with k-, so none collides with a rule of styles.css or of a view.
  * Each :hover and :focus-visible (or :focus) rule also names its .k-demo-hover or
  * .k-demo-focus twin, which /design uses to show the state without a pointer or focus.
  */
@@ -55,7 +55,7 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-number > .k-input { flex: 1 1 0; min-width: 0; padding-left: var(--space-2); padding-right: var(--space-2); text-align: center; appearance: textfield; }
 .k-number > .k-input::-webkit-inner-spin-button, .k-number > .k-input::-webkit-outer-spin-button { appearance: none; margin: 0; }
 
-/* Toggle: a checkbox drawn as a switch, like .switch in styles.css. */
+/* Toggle: a checkbox drawn as a switch. */
 .k-toggle { appearance: none; flex: none; width: 2.4rem; height: 1.35rem; min-height: 0; margin: 0; padding: 0; border: 1px solid var(--control-edge); border-radius: var(--radius-full); background: var(--control-edge); position: relative; cursor: pointer; }
 .k-toggle::after { content: ""; position: absolute; top: 1px; left: 1px; width: calc(1.35rem - 4px); height: calc(1.35rem - 4px); border-radius: var(--radius-full); background: var(--knob); transition: transform 0.12s; }
 .k-toggle:checked { background: var(--accent); border-color: var(--accent); }
@@ -96,11 +96,11 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 .k-error-state { background: var(--bad-soft); color: var(--bad); border: 1px solid var(--bad); border-radius: var(--radius); padding: var(--space-5); }
 .k-error-state > p { margin: 0 0 var(--space-2); }
 
-/* Dialog: a modal native <dialog>, in the top layer while open. */
-.k-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-2); padding: var(--space-6) var(--space-7); z-index: var(--z-dialog); width: 100%; max-width: 40rem; }
+/* Dialog: a modal native <dialog>, in the top layer while open. Long words wrap anywhere, so it never scrolls sideways. */
+.k-dialog { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow-2); padding: var(--space-6) var(--space-7); z-index: var(--z-dialog); width: 100%; max-width: 40rem; overflow-wrap: anywhere; }
 .k-dialog::backdrop { background: var(--backdrop); }
 .k-dialog-title { font-size: var(--text-lg); font-weight: var(--weight-section); margin: 0 0 var(--space-5); }
-.k-dialog-body { display: grid; gap: var(--space-5); }
+.k-dialog-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
 .k-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: var(--space-4); margin: var(--space-6) 0 0; }
 
 /* Menu: a popover placed by placePopover's top and left; margin and inset undo the popover's centring. */
@@ -114,7 +114,7 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
 
 /* Tabs: the selected tab is marked by the accent. */
 .k-tablist { display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--line); margin: 0 0 var(--space-5); }
-.k-tab { font: inherit; min-height: 0; font-size: var(--text-sm); color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; padding: var(--space-3) var(--space-5); margin: 0; cursor: pointer; }
+.k-tab { font: inherit; min-height: 0; font-size: var(--text-sm); color: var(--muted); background: transparent; border: none; border-bottom: 2px solid transparent; border-radius: var(--radius-sm); padding: var(--space-3) var(--space-5); margin: 0; cursor: pointer; }
 .k-tab:hover, .k-demo-hover .k-tab { color: var(--text); }
 .k-tab[aria-selected="true"] { color: var(--accent); border-bottom-color: var(--accent); }
 .k-tab:focus-visible, .k-demo-focus .k-tab { outline: 2px solid var(--accent); outline-offset: 2px; }

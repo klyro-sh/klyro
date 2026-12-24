@@ -267,7 +267,7 @@ export function controlHeights(): ControlHeight[] {
     if (el.matches(".k-icon-button")) return "icon-button";
     // A text button keeps the full height when small.
     if (el.matches(".k-button-text, .k-button-text-danger")) return "button";
-    if (el.matches(".k-button-sm, .small-button")) return "small-button";
+    if (el.matches(".k-button-sm")) return "small-button";
     if (el.matches("button")) return "button";
     if (el.matches("select")) return "field";
     // The one-line text types; another input, such as a range or a file, is no text field and is not measured.
@@ -353,6 +353,20 @@ export function stuckSideways(selector: string): Problem[] {
   const moved = box.scrollLeft > before;
   box.scrollLeft = before;
   return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
+}
+
+/** `action-dialog`: no dialog is open, or the open one goes past the window or scrolls sideways. */
+export function dialogProblems(): Problem[] {
+  const selector = "dialog[open]";
+  const dialog = document.querySelector(selector);
+  if (dialog === null) return [{ selector, detail: "missing" }];
+  const out: Problem[] = [];
+  const r = dialog.getBoundingClientRect();
+  if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) {
+    out.push({ selector, detail: `from ${r.left},${r.top} to ${r.right},${r.bottom}, outside the window of ${innerWidth}x${innerHeight}` });
+  }
+  if (dialog.scrollWidth > dialog.clientWidth) out.push({ selector, detail: `scrolls sideways: scrollWidth ${dialog.scrollWidth} > clientWidth ${dialog.clientWidth}` });
+  return out;
 }
 
 /** `control-beside`: the control of the setting `key` does not stand at the right of its name, level with its text. */

@@ -26,8 +26,9 @@
   .now-board:not(.now-board-headed) .now-stage > h3 { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 
-.now-ticket { display: block; width: 100%; margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; }
+.now-ticket { display: block; width: 100%; min-height: var(--control-height); margin: 0 0 var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--panel); color: var(--text); font: inherit; font-size: var(--text-sm); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
 .now-ticket:hover { border-color: var(--accent); }
+.now-ticket:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .now-ticket[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); }
 .now-ticket.now-ticket-needs { border-color: var(--warn-edge); }
 .now-ticket-title, .now-ticket-state { display: block; }

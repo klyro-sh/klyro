@@ -75,22 +75,13 @@ h1 + .k-tabs { margin-top: var(--space-5); }
 .toggle { display: inline-flex; gap: var(--space-3); align-items: center; color: var(--muted); }
 .inline { display: inline-flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
 
-button { font: inherit; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-text); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-6); cursor: pointer; }
-button.secondary { background: transparent; color: var(--accent); }
-button:disabled { opacity: 0.5; cursor: default; }
-button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 input, select, textarea { font: inherit; color: var(--text); background: var(--panel); border: 1px solid var(--control-edge); border-radius: var(--radius-sm); padding: var(--space-3) var(--space-4); }
-input.narrow { width: 5rem; }
-button, input, select { min-height: var(--control-height); }
+input, select { min-height: var(--control-height); }
 input[type="checkbox"], input[type="radio"] { min-height: 0; }
 textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2); }
 
 .command { color: var(--muted); }
-
-.table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
-.table th, .table td { text-align: left; padding: var(--space-4) var(--space-5); border-bottom: 1px solid var(--line); font-size: var(--text-sm); }
-.table thead th { color: var(--muted); font-weight: var(--weight-strong); font-size: var(--text-sm); }
-.table tr:last-child > * { border-bottom: none; }
 
 .pending { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); flex-wrap: wrap; }
 .pending code { background: var(--bg); padding: var(--space-2) var(--space-4); border-radius: var(--radius-sm); }
@@ -101,14 +92,10 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 
 .log { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* Owner actions: buttons beside what needs the owner, the action dialog, card menus. */
-button.small-button { min-height: 0; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }
-dialog.dialog::backdrop { background: var(--backdrop); }
-.dialog { color: var(--text); width: min(46rem, calc(100% - 2rem)); max-height: 90vh; overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
-.dialog h2 { margin-top: 0; overflow-wrap: anywhere; }
-.dialog-buttons { display: flex; gap: var(--space-4); justify-content: flex-end; margin-top: var(--space-5); }
+/* The action dialog: its body and what an action answered space their own parts. */
+.action-dialog :is(p, pre, .notice) { margin: 0; }
+.action-dialog :is(.action-result, .notice) { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-4); }
 .screen { max-height: 24rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-xs); white-space: pre-wrap; overflow-wrap: anywhere; }
-.attach { margin: var(--space-2) 0 0; }
 
 .view .k-card, .view .k-table-wrap, .view .k-error-state { margin-bottom: var(--space-6); }
 .view .k-card > details > summary { cursor: pointer; }
