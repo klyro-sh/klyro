@@ -632,7 +632,7 @@ describe("the components", async () => {
         off.push(row);
       }
     }
-    expect(off.sort()).toEqual([".now-board-head"]);
+    expect(off).toEqual([]);
   });
 
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {

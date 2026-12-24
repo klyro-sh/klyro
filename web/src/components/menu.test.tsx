@@ -88,6 +88,17 @@ describe("Menu", () => {
     expect(document.activeElement).toBe(item("Resume"));
   });
 
+  it("takes another accessible name for the trigger and the menu, and still shows the label", () => {
+    const { unmount } = render(<Menu label="Options" accessibleName="Options for Portal" items={items()} />);
+    const trigger = screen.getByRole("button", { name: "Options for Portal" });
+    expect(trigger.textContent).toBe("Options");
+    fireEvent.click(trigger);
+    expect(screen.getByRole("menu", { name: "Options for Portal" })).toBeDefined();
+    unmount();
+    render(<Menu label="Options" accessibleName="Options for Portal" icon="⋯" items={items()} />);
+    expect(screen.getByRole("button", { name: "Options for Portal" })).toBeDefined();
+  });
+
   it("shows the label on a secondary small Button without an icon, and an IconButton with one", () => {
     const { unmount } = render(<Menu label="Actions" items={items()} />);
     expect(trigger().className).toBe("k-button k-button-secondary k-button-sm");

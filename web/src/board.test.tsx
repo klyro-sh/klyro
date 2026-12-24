@@ -569,3 +569,319 @@ describe("the focus", () => {
     expect(focused()).toBe(close());
   });
 });
+
+const stage = (name: string, trackName = "Portal") => screen.getByRole("region", { name: `${name}, ${trackName}` });
+const titles = (within_: HTMLElement) => [...within_.querySelectorAll<HTMLElement>(".now-ticket")].map((b) => Number(b.title.split("#")[1]));
+const button = (name: string | RegExp, inside: HTMLElement = document.body) => within(inside).getByRole("button", { name });
+const maybe = (name: string | RegExp, inside: HTMLElement = document.body) => within(inside).queryByRole("button", { name });
+const many = (count: number, extra: Partial<TicketCard> = {}, from = 100) => Array.from({ length: count }, (_, i) => card(from + i, extra));
+const boardHeading = () => screen.getByRole("heading", { level: 1, name: "Board" });
+const named = async () => void (await screen.findByRole("heading", { level: 2, name: "Portal" }));
+
+describe("showing more of a stage", () => {
+  it("shows 5, 25 and 45 cards, then goes back, with the focus on a button of the stage throughout", async () => {
+    await show(view([track(1, { review: many(45) })]));
+    await named();
+    const review = stage("In review");
+    expect([titles(review).length, maybe("Show fewer", review)]).toEqual([5, null]);
+    const more = button("40 more", review);
+    await press(more);
+    expect([titles(review).length, more.textContent]).toEqual([25, "20 more"]);
+    expect(focused()).toBe(more);
+    const fewer = button("Show fewer", review);
+    // It stays open as a new answer comes.
+    await answer(view([track(1, { review: many(46) })]));
+    await waitFor(() => expect(more.textContent).toBe("21 more"));
+    await press(more);
+    expect(titles(review).length).toBe(45);
+    await press(more);
+    expect([titles(review).length, more.isConnected]).toEqual([46, false]);
+    expect(focused()).toBe(fewer);
+    await press(fewer);
+    expect(titles(review).length).toBe(5);
+    expect(focused()).toBe(button("41 more", review));
+    expect(maybe("Show fewer", review)).toBeNull();
+    expect(within(review).queryByRole("link")).toBeNull();
+  });
+
+  it("shows all that need the owner at once", async () => {
+    await show(view([track(1, { review: many(10) })], [101, 103, 105, 107, 108, 109].map((n) => need({ id: `${n}`, ticket: `o/r#${n}` }))));
+    await named();
+    expect(titles(stage("In review"))).toEqual([101, 103, 105, 107, 108, 109]);
+    expect(button("4 more")).toBeTruthy();
+  });
+
+  it("opens a count 20 at a time and closes it with a second press", async () => {
+    await show(view([track(1, { done: many(45) })]));
+    await named();
+    const shipped = stage("Shipped");
+    const count = button("45 done", shipped);
+    expect([count.getAttribute("aria-expanded"), titles(shipped).length]).toEqual(["false", 0]);
+    await press(count);
+    expect([count.getAttribute("aria-expanded"), titles(shipped).length, titles(shipped)[0]]).toEqual(["true", 20, 144]);
+    expect(focused()).toBe(count);
+    const more = button("25 more", shipped);
+    await press(more);
+    expect([titles(shipped).length, more.textContent]).toEqual([40, "5 more"]);
+    expect(focused()).toBe(more);
+    await press(more);
+    expect(titles(shipped).length).toBe(45);
+    expect(focused()).toBe(count);
+    await press(count);
+    expect([count.getAttribute("aria-expanded"), titles(shipped).length]).toEqual(["false", 0]);
+    expect(focused()).toBe(count);
+    await press(count);
+    expect(titles(shipped).length).toBe(20);
+  });
+
+  it("opens the blocked before those on hold, and keeps them open after a new answer", async () => {
+    const waits = { ready: many(15, { blocked: true }), held: many(10, {}, 200) };
+    await show(view([track(1, waits)]));
+    await named();
+    const next = stage("Up next");
+    await press(button("15 blocked, 10 on hold", next));
+    expect(titles(next)).toEqual([...many(15), ...many(5, {}, 200)].map((c) => Number(c.ref.split("#")[1])));
+    expect(within(next).queryByText("Nothing")).toBeNull();
+    await answer(view([track(1, { ...waits, held: many(9, {}, 200) })]));
+    await waitFor(() => expect(button("15 blocked, 9 on hold", next).getAttribute("aria-expanded")).toBe("true"));
+    await press(button("4 more", next));
+    expect(titles(next).length).toBe(24);
+  });
+
+  it("shows a done card that needs the owner once, above the count", async () => {
+    await show(view([track(1, { done: [card(2), card(3)] })], [need()]));
+    await named();
+    const shipped = stage("Shipped");
+    expect(cardOf(2).compareDocumentPosition(button("2 done", shipped)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    await press(button("2 done", shipped));
+    expect(titles(shipped)).toEqual([2, 3]);
+    await answer(view([track(1, { done: [card(2)] })], [need()]));
+    await waitFor(() => expect(within(shipped).getByText("1 done").tagName).toBe("P"));
+    expect(maybe("1 done")).toBeNull();
+    // The count was a button with the focus, and the stage has no other.
+    expect(focused()).toBe(boardHeading());
+  });
+
+  it("moves the focus when an answer takes its button away", async () => {
+    const waits = { ready: [...many(8), ...many(25, { blocked: true }, 200)] };
+    await show(view([track(1, waits)]));
+    await named();
+    const next = stage("Up next");
+    const count = () => button(/blocked$/, next);
+    // "N more" under the count goes to the count, and "N more" of the stage goes to the count when it has no "Show fewer".
+    await press(count());
+    button("5 more", next).focus();
+    await answer(view([track(1, { ready: [...many(8), ...many(20, { blocked: true }, 200)] })]));
+    await waitFor(() => expect(focused()).toBe(count()));
+    button("3 more", next).focus();
+    await answer(view([track(1, { ready: [...many(5), ...many(20, { blocked: true }, 200)] })]));
+    await waitFor(() => expect(focused()).toBe(count()));
+    // The count goes to "N more", and that to the heading once the whole track is gone.
+    await answer(view([track(1, { ready: many(8) })]));
+    await waitFor(() => expect(focused()).toBe(button("3 more", next)));
+    await answer(view([]));
+    await waitFor(() => expect(focused()).toBe(boardHeading()));
+  });
+
+  it("says Nothing only for a stage with no card and no count", async () => {
+    await show(view([track(1, { ready: [card(2, { blocked: true })] })]));
+    await named();
+    expect(["Up next", "Building", "In review", "Shipped"].map((s) => within(stage(s)).queryByText("Nothing") !== null)).toEqual([false, true, true, true]);
+  });
+
+  it("goes back to a card that was shown only after the ticket opened", async () => {
+    hide(".k-list-detail-back");
+    await show(view([track(1, { ready: many(8) })]), "/board?ticket=o%2Fr%23107");
+    await named();
+    expect(cards(107)).toEqual([]);
+    await press(button("3 more"));
+    await press(inPanel().getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(focused()).toBe(cardOf(107));
+  });
+});
+
+describe("the last merge", () => {
+  const day = (...items: object[]) => ({ days: [{ date: "d", items: items.map((i) => ({ track: "o/r#1", detail: "merged", ...i })) }], timeZone: "UTC", total: items.length });
+  const hours = (n: number) => new Date(Date.now() - n * 3_600_000).toISOString();
+  const line = () => screen.queryByText(/^Last merged/)?.textContent;
+  const done = view([track(1, { done: [card(2)] })]);
+
+  it("comes from the newest item that merged, and goes when a later read fails", async () => {
+    routes["GET /api/shipped"] = day({ at: hours(1), closed: true }, { at: hours(3) }, { at: hours(9) });
+    await show(done);
+    await waitFor(() => expect(line()).toBe("Last merged 3 hours ago"));
+    delete routes["GET /api/shipped"];
+    await answer(done);
+    await waitFor(() => expect(line()).toBeUndefined());
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it.each([
+    ["the read fails", undefined],
+    ["it has no item of the track", day({ at: hours(1), track: "o/r#5" })],
+    ["the track's events could not be read", { ...day({ at: hours(1) }), unread: ["o/r#1"] }],
+  ])("does not show when %s", async (_name, shipped) => {
+    if (shipped !== undefined) routes["GET /api/shipped"] = shipped;
+    await show(done);
+    await waitFor(() => expect(calls.some((c) => c.path === "/api/shipped")).toBe(true));
+    await act(async () => {});
+    expect(line()).toBeUndefined();
+    expect(screen.queryByText("Could not load")).toBeNull();
+  });
+});
+
+describe("a track's options", () => {
+  const manager = { name: "m-1", role: "manager", ref: "O/R#1", state: "running", startedAt: AT, attach: "a" };
+  const items = () => within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent);
+  const lane = () => screen.getByRole("article", { name: "Portal" });
+
+  it.each([
+    ["Start manager", false, {}, "Start manager", "klyro session start manager o/r#1", "/api/sessions/start", { role: "manager", issue: "o/r#1" }],
+    ["Stop manager", true, {}, "Stop", "klyro session stop m-1", "/api/sessions/stop", { session: "m-1", force: false, keepWorktree: false }],
+    ["Pause", false, {}, "Pause", "klyro track set o/r#1 paused true", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "true" }],
+    ["Resume", true, { paused: true }, "Resume", "klyro track set o/r#1 paused false", "/api/settings", { kind: "switch", track: "o/r#1", name: "paused", value: "false" }],
+    ["Remove track", false, {}, "Remove track", "klyro track remove o/r#1", "/api/tracks/remove", { issue: "o/r#1" }],
+  ] as const)("%s opens its dialog, for its own track, and sends its request", async (label, runs, extra, run, command, path, body) => {
+    routes[`POST ${path}`] = { command, text: "Done." };
+    await show({ ...view([track(5, {}), track(1, {}, extra)]), sessions: runs ? [manager] : [] });
+    await named();
+    expect(within(lane()).queryByText("Paused") !== null).toBe("paused" in extra);
+    expect(within(lane()).getByText(runs ? "manager running" : "no manager running")).toBeTruthy();
+    const trigger = button("Options for Portal");
+    expect(trigger.textContent).toBe("Options");
+    await press(trigger);
+    expect(items()).toEqual([runs ? "Stop manager" : "Start manager", "paused" in extra ? "Resume" : "Pause", "Rename", "Remove track"]);
+    await press(screen.getByRole("menuitem", { name: label }));
+    const dialog = within(screen.getByRole("dialog"));
+    expect(dialog.getByText(command)).toBeTruthy();
+    await press(dialog.getByRole("button", { name: run }));
+    const sent = calls.filter((c) => c.body !== undefined);
+    expect(sent.map((c) => c.path)).toEqual([path]);
+    expect(sent[0]?.body).toMatchObject(body);
+  });
+
+  it("leaves only the terminal's link where the page cannot act, which loads the page", async () => {
+    routes["GET /api/now"] = { ...view([track(1, {})]), sessions: [manager] };
+    render(<ActionHost remote><Now /></ActionHost>);
+    const link = await screen.findByRole("link", { name: "Open terminal" });
+    expect(link.getAttribute("href")).toBe("/sessions?session=m-1");
+    expect(screen.queryAllByRole("button")).toEqual([]);
+    let prevented: boolean | undefined;
+    const stop = (e: Event) => {
+      prevented = e.defaultPrevented;
+      e.preventDefault();
+    };
+    addEventListener("click", stop);
+    fireEvent.click(link);
+    removeEventListener("click", stop);
+    expect(prevented).toBe(false);
+  });
+
+  it("names two tracks that share a short name with their refs", async () => {
+    routes["GET /api/tracks/names"] = { names: [1, 5].map((n) => ({ ref: `o/r#${n}`, name: n === 1 ? "Portal" : "portal", set: true })) };
+    await show(view([track(1, {}), track(5, {})]));
+    await screen.findByRole("article", { name: "Portal (o/r#1)" });
+    expect(screen.getAllByRole("heading", { level: 2 }).map((h) => h.textContent)).toEqual(["Portal (o/r#1)", "portal (o/r#5)"]);
+    expect(screen.getAllByRole("button", { name: /^Options for/ }).map((b) => b.getAttribute("aria-label"))).toEqual(["Options for Portal (o/r#1)", "Options for portal (o/r#5)"]);
+    expect(stage("Building", "portal (o/r#5)")).toBeTruthy();
+  });
+
+  it("gives the heading the focus once the dialog closes whose track is gone", async () => {
+    routes["POST /api/tracks/remove"] = { command: "c", text: "Removed." };
+    await show(view([track(1, {}), track(5, {})]));
+    await named();
+    await press(button("Options for Portal"));
+    await press(screen.getByRole("menuitem", { name: "Remove track" }));
+    const dialog = within(screen.getByRole("dialog", { name: "Remove Portal (o/r#1)?" }));
+    routes["GET /api/now"] = view([track(5, {})]);
+    await press(dialog.getByRole("button", { name: "Remove track" }));
+    await waitFor(() => expect(screen.queryByRole("article", { name: "Portal" })).toBeNull());
+    await press(dialog.getByRole("button", { name: "Close" }));
+    expect(focused()).toBe(boardHeading());
+  });
+});
+
+describe("what Klyro could not read", () => {
+  const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
+  const lines = (n: number) => [...(document.querySelectorAll(".now-board")[n]?.querySelectorAll(".now-unread p") ?? [])].map((p) => p.textContent);
+
+  it("says so of each track, shows no stage of one it knows nothing of, and heads the first row with stages", async () => {
+    await show(
+      view([track(1, {}, { error: XSS, fresh: false }), track(5, { ready: [card(2)] }, { error: "gone", fetchedAt: old }), track(6, {}, { fresh: false, fetchedAt: old }), track(7, {})]),
+    );
+    await named();
+    expect([0, 1, 2, 3].map(lines)).toEqual([
+      [`Could not read this track: ${XSS}`],
+      ["Could not read this track: gone", "This is from 2 hours ago."],
+      ["GitHub's limit is reached.", "This is from 2 hours ago."],
+      [],
+    ]);
+    const rows = [...document.querySelectorAll(".now-board")];
+    expect(rows.map((r) => r.querySelectorAll(".now-stage").length)).toEqual([0, 4, 4, 4]);
+    expect(rows.map((r) => r.classList.contains("now-board-headed"))).toEqual([false, true, false, false]);
+    expect(within(rows[0] as HTMLElement).queryByText("Nothing")).toBeNull();
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+  });
+
+  it("does not take a worker for missing, or a manager for stopped, when the sessions could not be listed", async () => {
+    const lost = card(2, { activity: { state: "no-worker" }, related: [{ kind: "worker-session", label: "Worker session", missing: "no worker running" }] });
+    await show({ ...view([track(1, { working: [lost] })]), sessionsError: "tmux broke" }, "/board?ticket=o%2Fr%232");
+    await named();
+    expect(screen.getByText("Could not list sessions")).toBeTruthy();
+    expect(screen.getByText(/tmux broke/)).toBeTruthy();
+    expect(screen.getByText("Klyro cannot tell whether its manager runs")).toBeTruthy();
+    expect(state(2)).toBe("Building");
+    expect(actions()).toEqual(["_Prioritize"]);
+    expect(panel()?.textContent).not.toMatch(/Session|no worker/);
+    await press(button("Options for Portal"));
+    expect(within(screen.getByRole("menu")).getAllByRole("menuitem").map((i) => i.textContent)).toEqual(["Pause", "Rename", "Remove track"]);
+    // The page has rendered again with no new answer.
+    await press(screen.getByRole("menuitem", { name: "Pause" }));
+    await press(within(screen.getByRole("dialog")).getByRole("button", { name: "Cancel" }));
+    expect(standing()).toBe("Building.");
+    expect(calls.filter((c) => c.path === "/api/now")).toHaveLength(1);
+  });
+});
+
+describe("the head", () => {
+  it("adds a track from its dialog, with the typed text trimmed", async () => {
+    routes["POST /api/tracks/add"] = { command: "klyro track add o/r#9", text: "Added." };
+    await show(view([]));
+    expect(screen.getByText("No tracks yet. Add a parent issue to run it as a track.")).toBeTruthy();
+    expect(["Run runner", "Run clerk", "Add a track"].map((name) => button(name).classList.contains("k-button-secondary"))).toEqual([true, true, true]);
+    await press(button("Add a track"));
+    const dialog = within(screen.getByRole("dialog", { name: "Add a track" }));
+    const run = dialog.getByRole<HTMLButtonElement>("button", { name: "Add track" });
+    const field = dialog.getByLabelText<HTMLInputElement>("Issue");
+    expect([run.disabled, field.placeholder]).toEqual([true, "owner/repo#123 or the issue's URL"]);
+    fireEvent.change(field, { target: { value: "  " } });
+    expect(run.disabled).toBe(true);
+    fireEvent.change(field, { target: { value: " o/r#9 " } });
+    expect(dialog.getByText("klyro track add o/r#9")).toBeTruthy();
+    await press(run);
+    expect(calls.find((c) => c.path === "/api/tracks/add")?.body).toEqual({ issue: "o/r#9" });
+  });
+
+  it("shows a dry run of the clerk before it runs it", async () => {
+    routes["POST /api/jobs/clerk"] = (body: { dryRun: boolean }) => ({ command: body.dryRun ? "klyro clerk --dry-run" : "klyro clerk", text: "Ran.", lines: [] });
+    await show(view([]));
+    await press(button("Run clerk"));
+    await press(within(screen.getByRole("dialog", { name: "Run the clerk now" })).getByRole("button", { name: "Run clerk now" }));
+    expect(calls.filter((c) => c.path === "/api/jobs/clerk").map((c) => c.body)).toEqual([{ dryRun: true }, { dryRun: false }]);
+  });
+
+  it("takes the focus as a ticket closes when the list has no button", async () => {
+    hide(".k-list-detail-back");
+    routes["GET /api/now"] = view([track(1, { held: [card(2)] })]);
+    at("/board?ticket=o%2Fr%232");
+    render(<ActionHost remote><Now /></ActionHost>);
+    await screen.findByRole("complementary");
+    routes["GET /api/now"] = view([track(1, {})]);
+    await answer(view([track(1, {})]));
+    expect(document.querySelectorAll(".k-list-detail-list button")).toHaveLength(0);
+    await press(inPanel().getByRole("button", { name: "Close" }));
+    await waitFor(() => expect(panel()).toBeNull());
+    expect(focused()).toBe(boardHeading());
+  });
+});
