@@ -592,6 +592,49 @@ describe("a button without the page's own rules", () => {
     expect(declsFor(await readFile(join(WEB_SRC, "components", "components.css"), "utf8"), ".k-tab")["border-radius"]).toBe("var(--radius-sm)");
   });
 
+  /** Each raw button in a source whose classes have no focus outline of their own in `css`, as its first line. */
+  const bareButtons = (source: string, css: string): string[] =>
+    source
+      .split(/(?=<button\b)/)
+      .filter((part) => part.startsWith("<button"))
+      .filter((tag) => {
+        const names = /className=(?:"([^"]*)"|\{([^}]*)\})/.exec(tag.slice(0, tag.indexOf("</button>") + 1 || undefined));
+        const classes = (names?.[1] ?? names?.[2] ?? "").match(/[a-z][\w-]*/g) ?? [];
+        return !classes.some((c) => declsFor(css, `.${c}:focus-visible`).outline !== undefined);
+      })
+      .map((tag) => tag.split("\n")[0] ?? "");
+  /** The classes styles.css had for the old dialog, buttons and tables, where a source still gives one to an element. */
+  const removedClasses = (source: string): string[] =>
+    [...source.matchAll(/className=(?:"([^"]*)"|\{([^}]*)\})/g)].flatMap((m) =>
+      ((m[1] ?? m[2] ?? "").match(/[a-z][\w-]*/g) ?? []).filter((c) => ["dialog", "dialog-buttons", "secondary", "small-button", "narrow", "attach", "table"].includes(c)),
+    );
+
+  it("finds no raw button in a view without its own focus outline, and no class that is gone", async () => {
+    const css = (await Promise.all((await filesUnder(WEB_SRC, ".css")).map((f) => readFile(f, "utf8")))).join("\n");
+    const sources = (await filesUnder(WEB_SRC, ".tsx")).filter((f) => !f.endsWith(".test.tsx"));
+    let raw = 0;
+    for (const file of sources) {
+      const source = await readFile(file, "utf8");
+      expect(removedClasses(source), file).toEqual([]);
+      // The components' own buttons take their classes from code; rule 7 of docs/design.md covers those.
+      if (file.includes(join("web", "src", "components"))) continue;
+      raw += source.split("<button").length - 1;
+      expect(bareButtons(source, css), file).toEqual([]);
+    }
+    // The Board's cards: with none found, the check above proves nothing.
+    expect(raw).toBeGreaterThan(0);
+  });
+
+  it("names a raw button with no class or one without an outline, and a class that is gone", () => {
+    const css = ".a:focus-visible { outline: 2px solid var(--accent); }\n.b { color: var(--text); }";
+    expect(bareButtons('<button className="a">1</button>\n<button type="button">2</button>\n<button className={x ? "b" : "b c"}>3</button>', css)).toEqual([
+      '<button type="button">2</button>',
+      '<button className={x ? "b" : "b c"}>3</button>',
+    ]);
+    expect(bareButtons('<button type="button">1</button><p className="a">2</p>', css)).toHaveLength(1);
+    expect(removedClasses('<p className="small attach"><i className={y ? "narrow" : "wide"} /><b className="action-dialog k-table" /></p>')).toEqual(["attach", "narrow"]);
+  });
+
   it("wraps a dialog's long words, its title's too", async () => {
     const css = await readFile(join(WEB_SRC, "components", "components.css"), "utf8");
     expect(declsFor(css, ".k-dialog")["overflow-wrap"]).toBe("anywhere");
