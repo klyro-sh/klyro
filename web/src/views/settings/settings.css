@@ -17,7 +17,8 @@
 .setting-control { min-width: 0; }
 /* The control beside the text; one of several parts stands under it. */
 .setting-row:not(.setting-row-parts) > .setting-text { grid-column: 1; }
-.setting-row:not(.setting-row-parts) > .setting-control { grid-column: 2; display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--space-2) var(--space-4); }
+.setting-row:not(.setting-row-parts) > .setting-control { grid-column: 2; display: flex; gap: var(--space-4); }
+.setting-control > :first-child { flex: 1; min-width: 0; }
 .setting-unit { display: inline-flex; align-items: center; min-height: var(--control-height); color: var(--muted); font-size: var(--text-sm); }
 .setting-row-switch .k-field { justify-items: end; }
 .setting-row-switch .k-label { justify-content: flex-end; min-width: 44px; }

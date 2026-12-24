@@ -40,6 +40,8 @@ describe("the first sentence of the help", () => {
     expect(first.endsWith(".")).toBe(true);
     expect(first).not.toContain(". ");
     expect(rest === "" ? first : `${first} ${rest}`).toBe(what);
+    // A cut at an abbreviation, such as "e.g. ", is not the end of a sentence.
+    expect(first).not.toMatch(/(?:^|[\s(])(?:e\.g|i\.e|etc|vs|cf|approx|incl|no|v?\d+)\.$/i);
   });
 
   it("is the whole when no full stop has a space after it", () => {
