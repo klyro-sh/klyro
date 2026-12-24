@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { afterEach, expect, it, vi } from "vitest";
-import { holdUnsaved, mayLeave } from "./unsaved";
+import { createUnsaved } from "./unsaved";
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -13,8 +13,9 @@ function browserAsks(): boolean {
 it("adds up what each caller holds under its place, and a caller takes back only its own", () => {
   const confirm = vi.fn(() => false);
   vi.stubGlobal("confirm", confirm);
-  const first = holdUnsaved("Settings", 2);
-  const second = holdUnsaved("Notes", 1);
+  const { hold, mayLeave } = createUnsaved();
+  const first = hold("Settings", 2);
+  const second = hold("Notes", 1);
   expect(mayLeave()).toBe(false);
   expect(confirm).toHaveBeenLastCalledWith("Leave Settings and Notes? 3 unsaved changes will be lost.");
   first();

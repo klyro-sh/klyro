@@ -13,7 +13,7 @@ import { Navigation } from "./Navigation";
 import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
-import { mayLeave } from "./unsaved";
+import { createUnsaved, UnsavedContext } from "./unsaved";
 import { Authorize } from "./views/Authorize";
 import { Design } from "./views/Design";
 import { Inbox } from "./views/Inbox";
@@ -189,6 +189,7 @@ function Page({ remote }: { remote: boolean }) {
   // The address is state and the view is derived from it on each render, so a back or forward press that lands
   // before React re-subscribes after `full` changes still opens the right view (a listener never holds a stale `full`).
   // `moved`: the owner went somewhere inside the app since the page loaded.
+  const [unsaved] = useState(createUnsaved);
   const [{ address, moved }, setAt] = useState(() => ({ address: here(), moved: false }));
   const authorize = splitQuery(address)[0] === AUTHORIZE_PATH;
   const { full: answer, retry } = useFull(remote, session, authorize);
@@ -234,7 +235,7 @@ function Page({ remote }: { remote: boolean }) {
     if (all && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
     if (to !== path || authorize) {
-      if (mayLeave()) openPlace(to);
+      if (unsaved.mayLeave()) openPlace(to);
       return;
     }
     // The place that is open: back to its own address, which a view that follows the address hears as a popstate, or to its top.
@@ -279,7 +280,11 @@ function Page({ remote }: { remote: boolean }) {
                   {known && path === "/board" && <Now />}
                   {known && path === "/inbox" && <Inbox />}
                   {known && path === "/shipped" && <Shipped />}
-                  {known && path === "/settings" && <Settings moved={moved} />}
+                  {known && path === "/settings" && (
+                    <UnsavedContext.Provider value={unsaved}>
+                      <Settings moved={moved} />
+                    </UnsavedContext.Provider>
+                  )}
                   {known && path === "/sessions" && <SessionsWorkspace remote={remote && !full} />}
                   {known && tab !== undefined && <System tab={tab} onTab={(next) => openPlace(`/system?tab=${next}`)} />}
                   {known && path === "/memory" && <Memory />}

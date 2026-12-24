@@ -1,7 +1,7 @@
 import { createContext, type ReactNode, type RefObject, useContext, useEffect, useId, useLayoutEffect, useMemo, useReducer, useRef, useState } from "react";
 import { Button, SaveBar, useToast } from "../../components";
 import { useNarrow } from "../../narrow";
-import { holdUnsaved } from "../../unsaved";
+import { UnsavedContext } from "../../unsaved";
 import { type Act, type Change, EMPTY, type Handle, lineOf, reduce, type SettingResult, shownOf, type State } from "./bar-state";
 
 const NO_RESULT: SettingResult = { text: "", error: false };
@@ -46,7 +46,8 @@ export function Drafts({ children }: { children: ReactNode }) {
   const [state, act] = useReducer(reduce, EMPTY);
   const count = state.changes.length;
   // Before the paint, so that no press on a link comes before the page knows of the change it would lose.
-  useLayoutEffect(() => holdUnsaved("Settings", count), [count]);
+  const unsaved = useContext(UnsavedContext);
+  useLayoutEffect(() => unsaved?.hold("Settings", count), [unsaved, count]);
   const rows = useMemo<Rows>(
     () => ({
       put: (change, edited) => act({ kind: "put", change, edited }),
