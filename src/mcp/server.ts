@@ -1,12 +1,13 @@
+import { randomInt } from "node:crypto";
 import type { Readable, Writable } from "node:stream";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import type { Transport, TransportSendOptions } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { JSONRPCMessage, MessageExtraInfo } from "@modelcontextprotocol/sdk/types.js";
+import { ErrorCode, type JSONRPCMessage, McpError, type MessageExtraInfo } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
-import type { Inbox } from "../decisions/inbox.js";
-import { DECISION_ID, OPTION_ID, type PublicDecision } from "../decisions/model.js";
-import { DecisionNotFoundError } from "../decisions/store.js";
+import type { DecisionView, Inbox } from "../decisions/inbox.js";
+import { type Decision, DECISION_ID, OPTION_ID, type PublicDecision } from "../decisions/model.js";
+import { DecisionError, DecisionNotFoundError } from "../decisions/store.js";
 import { RateLimitedError, TicketNotFoundError } from "../tracker/tracker.js";
 import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 // Types only: erased at compile time, so the server loads none of the commands' file, GitHub or environment code.
@@ -47,6 +48,16 @@ export interface McpWriteServices {
 }
 
 export type McpServices = McpReadServices & McpWriteServices;
+
+/** What only a server on this machine gets, from `klyro mcp`: never the HTTP endpoint, which cannot show a dialog. */
+export interface McpLocalOptions {
+  readonly withdraw?: {
+    /** Withdraws an open decision; refuses, under the store's lock, one answered meanwhile. */
+    write(id: string, reason: string): Promise<Decision>;
+    /** Where each call's code comes from; tests give their own. */
+    readonly code?: () => string;
+  };
+}
 
 /** The tools each scope of an HTTP client gives; stdio has them all. */
 const SCOPE_TOOLS: Readonly<Record<OAuthScope, readonly string[]>> = {
@@ -191,6 +202,8 @@ const decisionShowOutput = z.object({
 const findingAddOutput = z.object({ id: z.string(), repeat: z.boolean(), state: z.enum(["open", "dismissed", "promoted"]) });
 const frictionAddOutput = z.object({ id: z.string(), hint: z.string().nullable() });
 
+const decisionWithdrawOutput = z.object({ id: z.string(), status: z.literal("withdrawn"), reason: z.string(), at: z.string() });
+
 function ticketSummary(ticket: Ticket): z.infer<typeof ticketSummarySchema> {
   const why = whyNotStartable(ticket);
   return {
@@ -244,6 +257,17 @@ class FieldError extends InvalidRequest {
   }
 }
 
+/** A withdrawal refused: `field` is `id` when the decision is why, and null when the dialog is. */
+class WithdrawRefusal extends Error {
+  constructor(
+    readonly field: "id" | null,
+    message: string,
+    readonly retryable = false,
+  ) {
+    super(message);
+  }
+}
+
 /** Runs a check on one input, and names that input when it refuses it. The message stays the check's own. */
 function checkField<T>(field: string, check: () => T): T {
   try {
@@ -264,6 +288,7 @@ function toolError(error: unknown, field: string | null, internal: string): Tool
   if (error instanceof RateLimitedError) return { code: "rate_limited", field: null, retryable: true, message: firstLine(error) };
   if (error instanceof NotSignedInError) return { code: "not_signed_in", field: null, retryable: false, message: firstLine(error) };
   if (error instanceof SignInTimeoutError) return { code: "not_signed_in", field: null, retryable: true, message: firstLine(error) };
+  if (error instanceof WithdrawRefusal) return { code: "refused", field: error.field, retryable: error.retryable, message: firstLine(error) };
   if (error instanceof Refusal) return { code: "refused", field, retryable: false, message: firstLine(error) };
   // Any other error's text may hold a local path or a file's content.
   return { code: "internal", field: null, retryable: false, message: internal };
@@ -290,11 +315,12 @@ async function answer<T extends Record<string, unknown>>(schema: z.ZodType<T>, f
   }
 }
 
-/** The server with the tools of `scopes`; stdio passes none and gets every tool. */
-export function createMcpServer(services: McpServices, scopes: readonly OAuthScope[] = ALL_SCOPES): McpServer {
+/** The server with the tools of `scopes`; stdio passes undefined and gets them all, and `decision_withdraw` through `local`. */
+export function createMcpServer(services: McpServices, scopes: readonly OAuthScope[] = ALL_SCOPES, local: McpLocalOptions = {}): McpServer {
   const server = new McpServer({ name: "klyro", version: "1" });
   if (scopes.includes("read")) registerReadTools(server, services);
   if (scopes.includes("records")) registerRecordTools(server, services);
+  if (local.withdraw !== undefined) registerWithdrawTool(server, services, local.withdraw);
   return server;
 }
 
@@ -497,6 +523,131 @@ function registerRecordTools(server: McpServer, services: McpWriteServices): voi
         return { id, hint: hint ?? null };
       }),
   );
+}
+
+/** Without the characters that look alike: I, L, O, 0 and 1. */
+const CODE_CHARS = "ABCDEFGHJKMNPQRSTUVWXYZ23456789";
+const CODE_LENGTH = 6;
+/** How long the dialog waits for the owner. */
+const DIALOG_MS = 5 * 60_000;
+
+const newCode = (): string => Array.from({ length: CODE_LENGTH }, () => CODE_CHARS[randomInt(CODE_CHARS.length)]).join("");
+
+/** Untrusted text on one line of the dialog: escaped first, then each run of whitespace left made one space. */
+const dialogText = (text: string): string => line(text).replace(/\s+/g, " ");
+
+/** Refuses a decision only the Decisions page or the clerk may take back. */
+function checkWithdrawable(view: DecisionView): void {
+  const { posted, status } = view.decision;
+  const refuse = (why: string) => new WithdrawRefusal("id", `${posted.id} ${why}`);
+  if (status !== "open") throw refuse(`is already ${status}; see it on the Decisions page`);
+  // Before the signature: the clerk's questions stay its own whatever the track's switches say.
+  if (posted.session === "clerk") throw refuse("is a question of Klyro's clerk; answer it on the Decisions page");
+  if (view.needsSignature) throw refuse("needs an answer signed with your passkey; answer or withdraw it on the Decisions page");
+}
+
+/** Whether the client said it can show a form. The SDK reads an empty `elicitation` as form. */
+const showsForms = (server: McpServer): boolean => server.server.getClientCapabilities()?.elicitation?.form !== undefined;
+
+/**
+ * Has the client show the owner a dialog with `code`, and returns only once
+ * they typed it. The code goes nowhere else: whatever ends the dialog otherwise
+ * is refused with a fixed text, since the SDK's error may hold what the client sent.
+ */
+async function confirmWithCode(server: McpServer, code: string, message: string, signal: AbortSignal): Promise<void> {
+  let result: Awaited<ReturnType<typeof server.server.elicitInput>>;
+  try {
+    result = await server.server.elicitInput(
+      {
+        mode: "form",
+        message,
+        requestedSchema: {
+          type: "object",
+          properties: { code: { type: "string", title: "Code", description: "The code shown in the message" } },
+          required: ["code"],
+        },
+      },
+      { signal, timeout: DIALOG_MS },
+    );
+  } catch (error) {
+    const timedOut = error instanceof McpError && error.code === ErrorCode.RequestTimeout;
+    throw new WithdrawRefusal(null, timedOut ? "the dialog ended without an answer; nothing was withdrawn" : "the dialog failed or its answer could not be read; nothing was withdrawn");
+  }
+  if (result.action === "decline") throw new WithdrawRefusal(null, "the owner declined; nothing was withdrawn");
+  if (result.action === "cancel") throw new WithdrawRefusal(null, "the owner closed the dialog; nothing was withdrawn");
+  const typed = result.content?.code;
+  if (typeof typed !== "string") throw new WithdrawRefusal(null, "the dialog failed or its answer could not be read; nothing was withdrawn");
+  if (typed.trim().toUpperCase() !== code.toUpperCase()) throw new WithdrawRefusal(null, "the code typed was not the one shown; nothing was withdrawn");
+}
+
+/**
+ * `decision_withdraw` (SPEC "MCP server"): takes back an open decision once the
+ * owner typed a one-time code from the client's own dialog. The model never gets
+ * the code: no result, error or log line holds it.
+ */
+function registerWithdrawTool(server: McpServer, services: McpReadServices, withdraw: NonNullable<McpLocalOptions["withdraw"]>): void {
+  /** One dialog at a time for this server. */
+  let busy = false;
+  const tool = server.registerTool(
+    "decision_withdraw",
+    {
+      description: describe(
+        "Take back an open decision, so that a late answer is refused. Your client asks the owner to type a code first; without it nothing is withdrawn. Decisions that need a signed answer and the clerk's own questions are refused.",
+      ),
+      inputSchema: z.object({ id: z.string().max(MAX_INPUT), reason: TEXT }),
+      outputSchema: decisionWithdrawOutput,
+      annotations: { readOnlyHint: false, destructiveHint: true },
+    },
+    ({ id, reason: sent }, { signal }) =>
+      answer(decisionWithdrawOutput, "id", WRITE_INTERNAL, async () => {
+        // Checked before the store is called: the id names a file.
+        if (!DECISION_ID.test(id)) throw new InputError(`"${id}" is not a decision id`);
+        if (!showsForms(server)) throw new WithdrawRefusal(null, "your MCP client shows no form dialogs; withdraw it on the Decisions page");
+        // Taken before the first await, so that two calls sent together open one dialog.
+        if (busy) throw new WithdrawRefusal(null, "another withdrawal is waiting for the owner's answer", true);
+        busy = true;
+        try {
+          const reason = sent.trim();
+          const inbox = await services.inbox();
+          const view = await inbox.view(id);
+          checkWithdrawable(view);
+          const code = (withdraw.code ?? newCode)();
+          const message = [
+            `Withdraw decision ${id}?`,
+            "The question and the reason below were written by a session or your MCP client, not by Klyro.",
+            `Question: "${dialogText(view.decision.posted.question)}"`,
+            `Reason: "${dialogText(reason)}"`,
+            `Type ${code} to withdraw it, or decline.`,
+          ].join("\n");
+          await confirmWithCode(server, code, message, signal);
+          // Minutes may have passed: everything is checked again.
+          checkWithdrawable(await inbox.view(id));
+          if (signal.aborted) throw new WithdrawRefusal(null, "the call was cancelled; nothing was withdrawn");
+          const { withdrawn } = await writeWithdrawal(withdraw, id, reason);
+          if (withdrawn === undefined) throw new Error(`${id} was not withdrawn`);
+          return { id, status: "withdrawn" as const, reason: line(withdrawn.reason), at: withdrawn.at };
+        } finally {
+          busy = false;
+        }
+      }),
+  );
+  // Offered only to a client that can show the dialog, which is known once it is connected.
+  tool.disable();
+  server.server.oninitialized = () => {
+    if (showsForms(server)) tool.enable();
+  };
+}
+
+/** The store's write; its refusal of a decision that changed meanwhile gets a fixed text. */
+async function writeWithdrawal(withdraw: NonNullable<McpLocalOptions["withdraw"]>, id: string, reason: string): Promise<Decision> {
+  try {
+    return await withdraw.write(id, reason);
+  } catch (error) {
+    if (error instanceof DecisionError && !(error instanceof DecisionNotFoundError)) {
+      throw new WithdrawRefusal("id", `${id} changed while you were asked; nothing was withdrawn`);
+    }
+    throw error;
+  }
 }
 
 /** Whether a message is a request, which gets one response. */

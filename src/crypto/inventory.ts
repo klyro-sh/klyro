@@ -90,6 +90,7 @@ export const CRYPTO_INVENTORY = [
       "src/identity/common.ts",
       "src/identity/oauth.ts",
       "src/identity/store.ts",
+      "src/mcp/server.ts",
       "src/memory.ts",
       "src/quality/prove-queue.ts",
       "src/runtimes/claude-code/plugin.ts",
