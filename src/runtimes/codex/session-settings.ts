@@ -5,9 +5,9 @@ import type { DenyRule, SecurityPolicy } from "../types.js";
  * Codex's rendering of Klyro's session security policy: the policy itself, as
  * one plain object in a fixed order. Codex has no single file that says all
  * of it. src/runtimes/codex/session-profile.ts makes the permission profile
- * from this object; the command rules, the commands that run outside the
- * sandbox and the settings of the role are here by name for the hooks and the
- * server that will hold them (klyro-sh/klyro#639).
+ * from this object. The command rules and the commands that run outside the
+ * sandbox are here by name; what holds them is the server
+ * `klyro outside-commands` and the guard (src/runtimes/codex/session-hooks.ts).
  */
 
 const rule = z.discriminatedUnion("kind", [

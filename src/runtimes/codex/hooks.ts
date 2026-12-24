@@ -5,7 +5,8 @@ import type { HookAdapter, HookEvent, HookReply, ToolCall } from "../types.js";
  * Codex CLI's hooks, read and written in one place, as its source at tag
  * `rust-v0.180.0` has them (`codex-rs/hooks/src/schema.rs`,
  * `codex-rs/apply-patch/src/parser.rs` and `streaming_parser.rs`). A hook
- * registered with Codex runs `klyro hook <name> --runtime codex`.
+ * registered with Codex runs `klyro hook <name> --runtime codex`;
+ * src/runtimes/codex/session-hooks.ts registers them.
  *
  * The guard loads this file before a tool call, so like Claude Code's adapter
  * it imports only the runtime's types. It parses what the model wrote and
@@ -22,8 +23,10 @@ const text = (value: unknown): string | undefined => (typeof value === "string" 
 const asObject = (value: unknown): Readonly<Record<string, unknown>> | undefined =>
   typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 
+type Input = Readonly<Record<string, unknown>>;
+
 /** The hook's stdin as an object; undefined when it is not a JSON object. */
-function parseInput(stdin: string): Readonly<Record<string, unknown>> | undefined {
+function parseInput(stdin: string): Input | undefined {
   try {
     return asObject(JSON.parse(stdin));
   } catch {
@@ -90,12 +93,11 @@ const GUARDED_TOOL: Readonly<Record<GuardHook, string>> = { "guard-bash": "Bash"
  * with the approval policy `never` (src/runtimes/codex/argv.ts), under which
  * none can.
  */
-function guardedCall(hook: GuardHook, stdin: string): ToolCall {
+function guardedCall(hook: GuardHook, input: Input | undefined): ToolCall {
   const unreadable = (why: string): ToolCall =>
     hook === "guard-bash"
       ? { kind: "tool-call", tool: "shell", command: "", outsideSandbox: false, unreadable: why }
       : { kind: "tool-call", tool: "write", unreadable: why };
-  const input = parseInput(stdin);
   if (input === undefined) return unreadable("its input is not a JSON object");
   if (input.hook_event_name !== "PreToolUse") return unreadable("it is not a PreToolUse call");
   if (input.tool_name !== GUARDED_TOOL[hook]) return unreadable("this hook does not check that tool");
@@ -116,14 +118,34 @@ function guardedCall(hook: GuardHook, stdin: string): ToolCall {
   return { ...common, tool: "write", path, ...(morePaths.length > 0 ? { morePaths } : {}) };
 }
 
-/** The first question's text of a question call. */
-function firstQuestion(input: Readonly<Record<string, unknown>>): string {
+/** A question tool's call; any input reads as one, so an unreadable call is refused as a question too. */
+function questionCall(input: Input): ToolCall {
   const questions = asObject(input.tool_input)?.questions;
-  return text(asObject(Array.isArray(questions) ? questions[0] : undefined)?.question) ?? "";
+  const question = text(asObject(Array.isArray(questions) ? questions[0] : undefined)?.question) ?? "";
+  const cwd = text(input.cwd);
+  const transcript = text(input.transcript_path);
+  return { kind: "tool-call", tool: "ask-user", question, ...(cwd !== undefined ? { cwd } : {}), ...(transcript !== undefined ? { transcriptPath: transcript } : {}) };
+}
+
+/** Tools that need no check here. `klyro outside-commands` checks each call of its `run` itself; the other two change only Codex's own plan and read the time. */
+const ALLOWED_TOOLS: ReadonlySet<unknown> = new Set(["mcp__klyro__run", "update_plan", "clockcurr_time"]);
+
+/**
+ * A PreToolUse call of any tool, for `guard-tool`. Codex adds tools no setting
+ * removes, such as the thread and worktree tools of its server `codex_tui`,
+ * and a later one brings more, so each name not listed here is `unknown`.
+ */
+function anyCall(input: Input | undefined): ToolCall {
+  const name = input?.tool_name;
+  if (input === undefined || input.hook_event_name !== "PreToolUse" || name === GUARDED_TOOL["guard-bash"]) return guardedCall("guard-bash", input);
+  if (name === GUARDED_TOOL["guard-file"]) return guardedCall("guard-file", input);
+  if (name === "request_user_input" || name === "request_user_input_async") return questionCall(input);
+  return { kind: "tool-call", tool: ALLOWED_TOOLS.has(name) ? "allowed" : "unknown" };
 }
 
 function event(hook: string, stdin: string): HookEvent | undefined {
-  if (hook === "guard-bash" || hook === "guard-file") return guardedCall(hook, stdin);
+  if (hook === "guard-bash" || hook === "guard-file") return guardedCall(hook, parseInput(stdin));
+  if (hook === "guard-tool") return anyCall(parseInput(stdin));
   // No helper on Codex uses this hook: its OS sandbox holds them.
   if (hook === "guard-helper") return { kind: "tool-call", tool: "read", unreadable: "Codex has no such hook" };
   const input = parseInput(stdin) ?? {};
@@ -131,10 +153,8 @@ function event(hook: string, stdin: string): HookEvent | undefined {
   const transcript = text(input.transcript_path);
   const path = transcript !== undefined ? { transcriptPath: transcript } : {};
   switch (hook) {
-    case "ask": {
-      const cwd = text(input.cwd);
-      return { kind: "tool-call", tool: "ask-user", question: firstQuestion(input), ...(cwd !== undefined ? { cwd } : {}), ...path };
-    }
+    case "ask":
+      return questionCall(input);
     case "session-start": {
       const source = START_SOURCES.find((known) => known === input.source);
       return { kind: "start", ...(source !== undefined ? { source } : {}), ...path };

@@ -30,3 +30,21 @@ export const CHAT_QUESTION_REASON =
 export const INBOX_ASK_REASON =
   "A question for the owner goes to the decision inbox, never into chat. When the evidence decides it, decide, and report the choice in one line with its evidence. " +
   "Otherwise post it (load `klyro:decision-brief`, then `klyro decision post`) and keep working on what does not depend on it.";
+
+/** Why a worker's question tool call is refused: the manager answers workers. */
+export const WORKER_ASK_REASON =
+  "A worker never asks in chat: nobody watches it. Ask your manager with `klyro worker ask '<question, what you checked, your recommendation>'`, " +
+  "then keep working on what does not depend on the answer, or end your turn. The answer arrives as a message in this session.";
+
+/** Why a question to the owner is refused while away; the session decides or posts a decision instead. */
+export const AWAY_ASK_REASON =
+  "The owner is away. Do not ask in chat. When the evidence decides it, decide, and report the choice in one line with its evidence. " +
+  "Otherwise post the question to the decision inbox (load `klyro:decision-brief`, then `klyro decision post`) and keep working on what does not depend on it.";
+
+/** Why a session's question tool call is refused. An away state that cannot be read counts as not away. */
+export async function questionReason(role: string | undefined, away: () => Promise<{ readonly away: boolean }>): Promise<string> {
+  // The owner never answers a worker in its own chat: the manager does.
+  if (role === "worker") return WORKER_ASK_REASON;
+  const state = await away().catch(() => ({ away: false }));
+  return state.away ? AWAY_ASK_REASON : INBOX_ASK_REASON;
+}

@@ -250,7 +250,9 @@ export type HookEvent =
 /**
  * A tool the session is about to run, one shape per tool so each carries its
  * own input: a shell command (and whether it asks to leave the sandbox), a
- * file path (missing when the call names none) and a search's pattern, or a question.
+ * file path (missing when the call names none) and a search's pattern, or a
+ * question. `allowed` is a tool that needs no check here, and `unknown` one
+ * that is no part of a Klyro session; only `guard-tool` gets these two.
  */
 export type ToolCall = {
   kind: "tool-call";
@@ -269,6 +271,8 @@ export type ToolCall = {
       pattern?: string;
     }
   | { tool: "ask-user"; question: string }
+  | { tool: "allowed" }
+  | { tool: "unknown" }
 );
 
 /** What a hook answers: nothing, a refusal of the tool call, context for the model, or, at a turn's end, why the turn goes on. */

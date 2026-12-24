@@ -22,8 +22,9 @@ export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevel
 /**
  * What a read-only helper needs, the session files' reader, and the file rules and the OS sandbox, which a session's
  * permission profile holds (src/runtimes/codex/session-profile.ts) and `sandboxReadiness` tries
- * (src/runtimes/codex/session-readiness.ts). A launch passes that profile, but no hook is registered with Codex, so
- * `pre-tool-hook` is missing, which keeps every session role off Codex (klyro-sh/klyro#265). test/codex.test.ts
+ * (src/runtimes/codex/session-readiness.ts). A launch passes that profile, and the session's settings file registers
+ * Klyro's hooks (src/runtimes/codex/session-hooks.ts), but no real Codex has run them, so `pre-tool-hook` is missing,
+ * which keeps every session role off Codex (klyro-sh/klyro#265). test/codex.test.ts
  * fails when it is declared here while a launch throws or passes no `--profile`.
  */
 export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
@@ -53,9 +54,9 @@ export interface CodexDeps {
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
  * the probe. Its screen reader reads Codex's own screens, and its transcript
  * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
- * reads and answers Codex's hook calls, but no session registers them yet
- * (klyro-sh/klyro#639), so `pre-tool-hook` stays undeclared and no session role
- * runs on it. It renders the security policy, tries it with `codex sandbox`,
+ * reads and answers the hook calls a session's settings file registers, but
+ * no real Codex has run them, so `pre-tool-hook` stays undeclared and no session
+ * role runs on it (klyro-sh/klyro#265). It renders the security policy, tries it with `codex sandbox`,
  * and gives a session its command line, its variable and its settings file.
  */
 export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {

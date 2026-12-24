@@ -104,13 +104,15 @@ Two more files are Claude-only without such an import, or inside `src/runtimes/`
 
 A hook command names the runtime kind that sends the call: `klyro hook <name> --runtime <kind>`. Without `--runtime` it is Claude Code's. `src/runtimes/hook-adapters.ts` maps the kind to its adapter, and `claude-code` and `codex` have one. It may import only the adapters' own files, since the guard loads it on every tool call and a config that fails to load must not crash the guard. `src/plugin/hook-arguments.ts` lists the same kinds (`HOOK_KINDS`), for the check `src/bin.ts` makes before it loads anything else.
 
-On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
+On Claude Code, `guard-bash` and `guard-file` allow a call they cannot read. On every other kind they, `guard-tool` and `ask` refuse it, and refuse also when the check itself fails or the kind has no adapter. A hook whose process never starts, or is stopped, cannot refuse: what happens then is the runtime's own setting.
 
 A runtime whose settings need more than the policy, such as the session's worktree, makes them in a second step. Codex's `render` gives the whole policy as one plain object (`src/runtimes/codex/session-settings.ts`), whose hash the launch record can hold, and `sessionProfile` (`src/runtimes/codex/session-profile.ts`) makes the permission profile from it and the place. `prepareSession` (`src/runtimes/codex/session-file.ts`) writes it into the session's own settings file. No session runs on Codex yet.
 
 `sandboxReadiness` says whether the sandbox works on this machine, and must not rest on the CLI's word. Codex's (`src/runtimes/codex/session-readiness.ts`) runs a small program under a session's profile on disposable files, then looks at the files and at who connected to its listener. Set `sandboxRequired` on a runtime whose deny rules are part of its sandbox, as Codex's are: no worker then starts without it, whatever `sessions.sandbox.whenUnavailable` says, and `klyro doctor` says so.
 
-Codex has an adapter, `src/runtimes/codex/hooks.ts`, but nothing registers its hooks with Codex yet (klyro-sh/klyro#639), so it does not declare `pre-tool-hook` and runs no session. It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
+A runtime that sends every tool call to one hook uses `guard-tool`: the adapter names the tool, the guard makes that tool's checks, and a tool it does not know is refused. It exists only for a kind that fails closed.
+
+Codex has an adapter, `src/runtimes/codex/hooks.ts`, and `src/runtimes/codex/session-hooks.ts` registers its hooks in each session's settings file, with the hash by which Codex trusts each one. No real Codex has run them yet, so it does not declare `pre-tool-hook` and runs no session (klyro-sh/klyro#265). It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
 
 **The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
 

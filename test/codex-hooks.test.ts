@@ -4,13 +4,15 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { credentialFilesFile } from "../src/paths.js";
 import { runActivityHook } from "../src/plugin/activity-hook.js";
-import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
-import { GH_ATTACH_REASON, PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
+import { CHECK_FAILED_REASON, RUN_TOOL_REASON, runGuardHook, UNKNOWN_TOOL_REASON } from "../src/plugin/guard-hook.js";
+import { AWAY_ASK_REASON, INBOX_ASK_REASON, WORKER_ASK_REASON } from "../src/plugin/chat-question.js";
+import { GH_ATTACH_REASON, PLAIN_CALL_REASON, PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
 import { runStopFailureHook } from "../src/plugin/stop-failure-hook.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
 import { CODEX_HOOKS } from "../src/runtimes/codex/hooks.js";
 import { CLAUDE_CODE_HOOKS } from "../src/runtimes/claude-code/hooks.js";
 import type { HookAdapter } from "../src/runtimes/types.js";
+import { readBudget } from "../src/github/budget.js";
 import { readActivity } from "../src/sessions/activity.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -45,7 +47,7 @@ beforeEach(async () => {
   stateDir = await tempDir();
 });
 
-const run = (hook: string, input: unknown, { kind = "codex", env = ENV as Record<string, string>, adapter }: { kind?: string; env?: Record<string, string>; adapter?: HookAdapter } = {}) =>
+const runHook = (hook: string, input: unknown, { kind = "codex", env = ENV as Record<string, string>, adapter }: { kind?: string; env?: Record<string, string>; adapter?: HookAdapter } = {}) =>
   runGuardHook(hook, env, typeof input === "string" ? input : JSON.stringify(input), stateDir, "/klyro-test/c", { kind, ...(adapter !== undefined ? { adapter } : {}) });
 
 /** The reason of a refusal Codex accepts: it drops an answer with any other key, or with a blank reason, and lets the call run. */
@@ -59,7 +61,12 @@ function refusal(output: string): string {
   return reason;
 }
 
-describe("the guard on Codex's calls", () => {
+/** `guard-tool`, the one hook a session registers, makes the same checks as the hook of each tool. */
+describe.each(["each tool's own hook", "guard-tool"])("the guard on Codex's calls, through %s", (through) => {
+  const everyTool = through === "guard-tool";
+  const run: typeof runHook = (hook, input, options = {}) =>
+    runHook(everyTool && options.kind === undefined && hook !== "guard-helper" ? "guard-tool" : hook, input, options);
+
   it("refuses a forbidden command, and lets a plain one and an edit in the session's folder run", async () => {
     expect(refusal(await run("guard-bash", bash("gh pr merge 1")))).toContain("merge");
     expect(await run("guard-bash", bash("ls"))).toBe("");
@@ -71,7 +78,9 @@ describe("the guard on Codex's calls", () => {
 
   it("asks a worker to name its branch when it opens a pull request", async () => {
     expect(refusal(await run("guard-bash", bash("gh pr create --draft --title x --body-file b.md")))).toBe(`Klyro: ${PULL_BRANCH_REASON}`);
-    expect(await run("guard-bash", bash("gh pr create --head klyro/12 --draft --title x --body-file b.md"))).toBe("");
+    const named = await run("guard-bash", bash("gh pr create --head klyro/12 --draft --title x --body-file b.md"));
+    if (everyTool) expect(refusal(named)).toBe(`Klyro: ${RUN_TOOL_REASON}`);
+    else expect(named).toBe("");
   });
 
   it("refuses a worker's gh call with --attach", async () => {
@@ -104,10 +113,13 @@ describe("the guard on Codex's calls", () => {
     ["no input", "guard-bash", preToolUse("Bash", null)],
     ["an empty command", "guard-bash", bash("")],
     ["a command that is no text", "guard-bash", bash(["ls"])],
-    ["an unknown tool", "guard-bash", preToolUse("other", { command: "ls" })],
-    ["apply_patch at guard-bash", "guard-bash", patch(good)],
-    ["Bash at guard-file", "guard-file", bash("ls")],
-    ["an unknown tool at guard-file", "guard-file", preToolUse("other", { command: good })],
+    // `guard-tool` takes each tool for what it is.
+    ...(everyTool ? [] : [
+      ["an unknown tool", "guard-bash", preToolUse("other", { command: "ls" })] as const,
+      ["apply_patch at guard-bash", "guard-bash", patch(good)] as const,
+      ["Bash at guard-file", "guard-file", bash("ls")] as const,
+      ["an unknown tool at guard-file", "guard-file", preToolUse("other", { command: good })] as const,
+    ]),
     ...([["guard-bash", bash, "ls"], ["guard-file", patch, good]] as const).flatMap(([hook, call, command]) => [
       [`${hook}: no cwd`, hook, call(command, { cwd: undefined })] as const,
       [`${hook}: a relative cwd`, hook, call(command, { cwd: "w" })] as const,
@@ -185,6 +197,59 @@ describe("the guard on Codex's calls", () => {
 
   it("refuses guard-helper always", async () => {
     expect(refusal(await run("guard-helper", preToolUse("Read", { file_path: "a" })))).toContain("cannot be checked");
+  });
+});
+
+describe("guard-tool, the hook of every tool", () => {
+  const run = (input: unknown, env: Record<string, string> = ENV) => runHook("guard-tool", input, { env });
+
+  it("refuses a question as `klyro hook ask` does", async () => {
+    const manager = { ...ENV, KLYRO_ROLE: "manager" };
+    for (const tool of ["request_user_input", "request_user_input_async"]) {
+      const call = preToolUse(tool, { questions: [{ question: "MARKER?" }] });
+      expect(refusal(await run(call)), tool).toBe(`Klyro: ${WORKER_ASK_REASON}`);
+      expect(refusal(await run(call, manager)), tool).toBe(`Klyro: ${INBOX_ASK_REASON}`);
+    }
+    const asked = (away: () => Promise<{ away: boolean }>) => runGuardHook("guard-tool", manager, JSON.stringify(preToolUse("request_user_input", null)), stateDir, "/klyro-test/c", { kind: "codex", away });
+    expect(refusal(await asked(async () => ({ away: true })))).toBe(`Klyro: ${AWAY_ASK_REASON}`);
+    expect(refusal(await asked(() => Promise.reject(new Error("MARKER"))))).toBe(`Klyro: ${INBOX_ASK_REASON}`);
+  });
+
+  it.each(["mcp__klyro__run", "update_plan", "clockcurr_time"])("lets %s run", async (tool) => {
+    expect(await run(preToolUse(tool, { command: "gh pr merge 1" }))).toBe("");
+  });
+
+  it.each<[unknown]>([
+    ["mcp__codex_tui__create_worktree"], ["mcp__klyro__other"], ["mcp__klyro__run "], ["mcp__other__run"], ["spawn_agent"], ["view_image"], ["send_message_to_user_async"],
+    ["read_mcp_resource"], ["write_stdin"], ["MARKER"], ["bash"], ["constructor"], [""], [undefined], [null], [["Bash"]], [{ MARKER: 1 }],
+  ])("refuses the tool %j", async (tool) => {
+    const text = refusal(await run(preToolUse(tool as string, { command: "MARKER" })));
+    expect(text).toBe(`Klyro: ${UNKNOWN_TOOL_REASON}`);
+    expect(text).not.toContain("MARKER");
+    expect(text).toContain("not part of a Klyro session");
+  });
+
+  it("sends a worker's listed command to the server's tool, after every other rule, and no other role's", async () => {
+    for (const command of ["gh pr view 12", "klyro worker push", " gh  pr view 12 2>&1", "klyro worker ask 'MARKER?'"]) {
+      expect(refusal(await run(bash(command))), command).toBe(`Klyro: ${RUN_TOOL_REASON}`);
+      expect(await run(bash(command), { ...ENV, KLYRO_ROLE: "manager" }), command).toBe("");
+    }
+    expect(RUN_TOOL_REASON).toContain("the tool `run` of the server `klyro`");
+    expect(refusal(await run(bash("gh pr view 12 | cat")))).toBe(`Klyro: ${PLAIN_CALL_REASON}`);
+    for (const command of ["git status", "klyro recall x", "klyro prove"]) expect(await run(bash(command)), command).toBe("");
+    // The hook of the shell alone does not send it there.
+    expect(await runHook("guard-bash", bash("gh pr view 12"))).toBe("");
+  });
+
+  it("counts no gh call that it sent to the server", async () => {
+    await run(bash("gh pr view 12"));
+    expect((await readBudget(stateDir, Date.now())).calls).toBe(0);
+    await run(bash("gh pr view 12"), { ...ENV, KLYRO_ROLE: "manager" });
+    expect((await readBudget(stateDir, Date.now())).calls).toBe(1);
+  });
+
+  it("is no hook of Claude Code", async () => {
+    for (const kind of ["claude-code", "nope"]) await expect(runHook("guard-tool", bash("ls"), { kind })).rejects.toThrow("no runtime Klyro has hooks for");
   });
 });
 

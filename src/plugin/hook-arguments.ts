@@ -9,9 +9,11 @@
  * `bin.ts` runs them without loading the whole CLI; `klyro hook guard-*`
  * runs the same code.
  */
-export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-helper"]);
+export const GUARD_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-tool", "guard-helper"]);
 /** The hooks that can refuse a tool call of a session. Exit code 2 refuses the call, on Claude Code and on Codex. */
-export const TOOL_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "ask"]);
+export const TOOL_HOOKS: ReadonlySet<string> = new Set(["guard-bash", "guard-file", "guard-tool", "ask"]);
+/** The one guard for every tool, only for a kind that fails closed: Claude Code has a hook per tool. */
+export const EVERY_TOOL_HOOK = "guard-tool";
 /** Every other hook but `guard-helper`. Never exit code 2: after a stop Codex reads it as "go on", and on a prompt as a refusal. */
 export const OTHER_HOOKS: ReadonlySet<string> = new Set(["session-start", "prompt", "notification", "stop", "stop-failure", "session-end"]);
 
@@ -31,7 +33,8 @@ export function hookCall(args: readonly string[]): HookCall | undefined {
   const [command, hook, ...rest] = args;
   if (command !== "hook" || hook === undefined) return undefined;
   if (!TOOL_HOOKS.has(hook) && !OTHER_HOOKS.has(hook) && hook !== "guard-helper") return undefined;
-  const kind = runtimeKind(rest);
+  const named = runtimeKind(rest);
+  const kind = hook === EVERY_TOOL_HOOK && named === "claude-code" ? undefined : named;
   const closed = hook === "guard-helper" || (TOOL_HOOKS.has(hook) && kind !== "claude-code");
   return { hook, kind, failure: closed ? 2 : 1 };
 }

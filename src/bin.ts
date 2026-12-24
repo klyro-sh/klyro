@@ -33,7 +33,7 @@ async function runHook(hook: string, kind: string): Promise<boolean> {
   }
   const [{ runGuardHook }, { resolvePaths }] = loaded.module;
   const paths = resolvePaths();
-  const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir, { kind });
+  const output = await runGuardHook(hook, process.env, await readStdin(), paths.stateDir, paths.configDir, { kind, away: async () => (await import("./context.js")).awayMode({ paths }).state() });
   if (output !== "") process.stdout.write(`${output}\n`);
   return true;
 }

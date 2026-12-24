@@ -3,7 +3,7 @@ import { closeSync, openSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { GUARD_HOOKS, HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, OTHER_HOOKS, refusedArguments, rerunExit, TOOL_HOOKS } from "../src/plugin/hook-arguments.js";
+import { EVERY_TOOL_HOOK, GUARD_HOOKS, HOOK_FAILED, HOOK_KINDS, hookCall, NO_HOOK_KIND, OTHER_HOOKS, refusedArguments, rerunExit, TOOL_HOOKS } from "../src/plugin/hook-arguments.js";
 import { buildProgram } from "../src/cli.js";
 import { failsClosed, hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { RUNTIME_KINDS } from "../src/runtimes/types.js";
@@ -27,9 +27,13 @@ const ARGUMENTS: ReadonlyArray<readonly [readonly string[], string | undefined, 
   [["--runtime", "claude-code", "extra"], undefined, 2],
 ];
 
+const PER_TOOL = [...TOOL_HOOKS].filter((hook) => hook !== EVERY_TOOL_HOOK);
+
 describe("a hook command's arguments", () => {
   it.each(ARGUMENTS)("%j name the kind %s; the tool hooks then fail with %i", (args, kind, failure) => {
-    for (const hook of TOOL_HOOKS) expect(hookCall(["hook", hook, ...args]), hook).toEqual({ hook, kind, failure });
+    for (const hook of PER_TOOL) expect(hookCall(["hook", hook, ...args]), hook).toEqual({ hook, kind, failure });
+    // Claude Code has no such hook, so there it is a kind without hooks.
+    expect(hookCall(["hook", EVERY_TOOL_HOOK, ...args])).toEqual({ hook: EVERY_TOOL_HOOK, kind: kind === "claude-code" ? undefined : kind, failure: 2 });
     expect(hookCall(["hook", "guard-helper", ...args])).toEqual({ hook: "guard-helper", kind, failure: 2 });
     for (const hook of OTHER_HOOKS) expect(hookCall(["hook", hook, ...args]), hook).toEqual({ hook, kind, failure: 1 });
   });
@@ -39,6 +43,8 @@ describe("a hook command's arguments", () => {
       expect(refusedArguments(hookCall(["hook", "guard-bash", ...args])), args.join(" ")).toEqual(kind === undefined ? { message: NO_HOOK_KIND, exitCode: failure } : undefined);
       expect(refusedArguments(hookCall(["hook", "prompt", ...args])), args.join(" ")).toEqual(kind === undefined ? { message: NO_HOOK_KIND, exitCode: 1 } : undefined);
     }
+    for (const args of [[], ["--runtime", "claude-code"]]) expect(refusedArguments(hookCall(["hook", EVERY_TOOL_HOOK, ...args]))).toEqual({ message: NO_HOOK_KIND, exitCode: 2 });
+    expect(refusedArguments(hookCall(["hook", EVERY_TOOL_HOOK, "--runtime", "codex"]))).toBeUndefined();
     expect(NO_HOOK_KIND).toMatch(/\S/);
     expect(refusedArguments(undefined)).toBeUndefined();
   });
@@ -48,7 +54,8 @@ describe("a hook command's arguments", () => {
   });
 
   it("turn any failure of a rerun into a refusal only where the hook must refuse", () => {
-    for (const hook of TOOL_HOOKS) {
+    expect([0, 1, 2, 143].map((code) => rerunExit(hookCall(["hook", EVERY_TOOL_HOOK, "--runtime", "codex"]), code))).toEqual([0, 2, 2, 2]);
+    for (const hook of PER_TOOL) {
       const exits = (...args: string[]) => [0, 1, 2, 143].map((code) => rerunExit(hookCall(["hook", hook, ...args]), code));
       expect(exits("--runtime", "codex"), hook).toEqual([0, 2, 2, 2]);
       expect(exits(), hook).toEqual([0, 1, 2, 143]);
@@ -67,9 +74,9 @@ describe("a hook command's arguments", () => {
   it("know every command registered under `klyro hook`, so a new one cannot fail open unseen", () => {
     const registered = buildProgram().commands.find((command) => command.name() === "hook")?.commands.map((command) => command.name()) ?? [];
     expect([...TOOL_HOOKS, ...OTHER_HOOKS, "guard-helper"].sort()).toEqual(registered.sort());
-    expect([...TOOL_HOOKS]).toEqual(["guard-bash", "guard-file", "ask"]);
+    expect([...TOOL_HOOKS]).toEqual(["guard-bash", "guard-file", "guard-tool", "ask"]);
     // A tool hook that needs no CLI is a guard; a guard is a tool hook or guard-helper.
-    expect([...GUARD_HOOKS]).toEqual(["guard-bash", "guard-file", "guard-helper"]);
+    expect([...GUARD_HOOKS]).toEqual(["guard-bash", "guard-file", "guard-tool", "guard-helper"]);
   });
 
   it("are refused by src/bin.ts before it runs a hook or loads commander, which would exit 1 and let the call run", async () => {
@@ -97,7 +104,7 @@ describe("the hook process", () => {
     // Standard input opened only for writing: reading it fails outside runGuardHook.
     const stdin = openSync(join(dir, "write-only"), "w");
     try {
-      const child = spawn(process.execPath, ["--import", join(root, "test", "ts-loader.mjs"), join(root, "src", "bin.ts"), "hook", "guard-bash", "--runtime", "codex"], {
+      const child = spawn(process.execPath, ["--import", join(root, "test", "ts-loader.mjs"), join(root, "src", "bin.ts"), "hook", "guard-tool", "--runtime", "codex"], {
         stdio: [stdin, "pipe", "pipe"],
         env: { PATH: process.env.PATH, HOME: dir, KLYRO_STATE_DIR: join(dir, "s"), KLYRO_CONFIG_DIR: join(dir, "c") },
       });

@@ -79,5 +79,10 @@ export function cleanText(text: string, name: string): string {
 /** Quotes one shell word only when it needs it, so commands stay readable. */
 export function shellQuote(word: string): string {
   if (/^[A-Za-z0-9_./:#@%+=,-]+$/.test(word)) return word;
+  return singleQuoted(word);
+}
+
+/** One shell word in single quotes, whatever it holds. */
+export function singleQuoted(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
