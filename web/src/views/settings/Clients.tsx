@@ -3,10 +3,9 @@ import { ago } from "../../api";
 import { shownName } from "../../client-name";
 import { Badge, Button, ErrorState } from "../../components";
 import { ActionRow } from "./ActionRow";
+import { PAGE_WORDS } from "./page-words";
 import "./devices.css";
 
-/** The two pages in the words of the devices and the clients. */
-export const PAGE_WORDS = { localhost: "The page on Klyro's Mac", tailscale: "The page over Tailscale" } as const;
 const KIND = { app: "Mobile app", mcp: "MCP client" } as const;
 
 /** The start of a client's id, as `klyro identity clients revoke` takes it. */

@@ -8,7 +8,8 @@ import { isSignedIn, useIdentity } from "../../identity";
 import { signChange } from "../../signed-config";
 import { usePoll } from "../../usePoll";
 import { ActionRow } from "./ActionRow";
-import { clientName, Clients, PAGE_WORDS, shortId } from "./Clients";
+import { clientName, Clients, shortId } from "./Clients";
+import { PAGE_WORDS } from "./page-words";
 import "./devices.css";
 
 const PATH = "/api/admin/devices";
