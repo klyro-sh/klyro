@@ -17,7 +17,7 @@ import {
 } from "../src/outside-commands.js";
 import { credentialFilesFile } from "../src/paths.js";
 import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
-import { guardBash, LENGTH_REASON, PLAIN_CALL_REASON } from "../src/plugin/hooks.js";
+import { guardBash, LENGTH_REASON, PLAIN_CALL_REASON, PULL_BRANCH_REASON } from "../src/plugin/hooks.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import { configEnv, SAFE_GIT_CONFIG } from "../src/sessions/safe-git.js";
@@ -41,7 +41,7 @@ case "$3" in
   leave) sleep 300 & child=$!; ready; echo done; exit 4 ;;
   input) cat; echo end ;;
   config) git status --porcelain; git update-ref refs/klyro-test HEAD; echo end ;;
-  reads) git status --porcelain; { git symbolic-ref --short HEAD && git rev-parse --abbrev-ref HEAD && git config --get core.bare && git remote && git log -1 --format='log %s'; } 2>/dev/null ;;
+  reads) git status --porcelain; echo "status $?"; { git symbolic-ref --short HEAD && git rev-parse --abbrev-ref HEAD && git config --get core.bare && git remote && git log -1 --format='log %s'; } 2>/dev/null ;;
   swap) echo "gitdir: $4" > .git; { git config --get klyro.test || echo unset; git rev-parse --git-dir; } 2>/dev/null ;;
   big) yes a | head -c 104857600; exit 5 ;;
   *) echo "$PWD" ;;
@@ -186,7 +186,7 @@ describe("the run tool", () => {
   it.each<[string, readonly string[]]>([
     ["gh pr view 12 --json title", ["pr", "view", "12", "--json", "title"]],
     ["gh pr list", ["pr", "list"]],
-    ["gh pr create --head klyro/1 --title 'It'\\''s done' --body-file body.md", ["pr", "create", "--head", "klyro/1", "--title", "It's done", "--body-file", "body.md"]],
+    ["gh pr create --head klyro/12 --title 'It'\\''s done' --body-file body.md", ["pr", "create", "--head", "klyro/12", "--title", "It's done", "--body-file", "body.md"]],
     ["gh issue view klyro-sh/klyro#12", ["issue", "view", "klyro-sh/klyro#12"]],
     ["gh pr checks 12 2>&1", ["pr", "checks", "12"]],
     ["klyro track list 2>&1", ["track", "list"]],
@@ -239,7 +239,7 @@ describe("a call that is refused", () => {
     "gh pr view $HOME", "gh pr view ~", "gh pr view *", 'gh pr view "12"', "gh pr view 12\nls", "gh pr view 12\n",
     "gh pr view `id`", "gh pr view '`id`'", "gh pr view 1\0", "gh pr view '1\0'", "gh pr view '12",
     "gh api graphql --hostname evil.example", "gh pr view 1 '--hostname=evil.example'",
-    "GH_HOST=x gh pr view 12", "env gh pr view 12", "/usr/bin/gh pr view 12", "gh pr comment 1 --body-file ../x",
+    "GH_HOST=x gh pr view 12", "env gh pr view 12", "/usr/bin/gh pr view 12", "gh pr comment 1 --body-file ../x", "gh pr create --title x --body-file body.md",
   ])("starts nothing for %j, and does not repeat it", async (command) => {
     const { call, started, git } = await serve();
     const { text, isError } = await call(command);
@@ -256,6 +256,7 @@ describe("a call that is refused", () => {
     for (const command of ["ls", "", "/usr/bin/gh pr view 12", "gh pr viewer"]) expect((await call(command)).text, command).toBe(`Klyro: ${NOT_LISTED_REASON}`);
     expect(NOT_LISTED_REASON).toContain("in the shell");
     expect((await call("gh pr view $HOME")).text).toBe(`Klyro: ${PLAIN_CALL_REASON}`);
+    expect((await call("gh pr create --title x --body-file body.md")).text).toBe(`Klyro: ${PULL_BRANCH_REASON}`);
     const long = (length: number) => "gh pr view ".padEnd(length, "1");
     expect((await call(long(8_001))).text).toBe(`Klyro: ${LENGTH_REASON}`);
     expect((await call(long(20_001))).text).toBe(`Klyro: ${TOO_LONG_REASON}`);
@@ -447,12 +448,12 @@ describe("the checks before a program starts", () => {
       await writeFile(join(cwd, ".gitmodules"), '[submodule "inner"]\n\tpath = inner\n\turl = x\n\tignore = none\n');
       await git("-C", cwd, "update-index", "--add", "--cacheinfo", `160000,${await git("-C", inner, "rev-parse", "HEAD")},inner`);
       const branch = "klyro/1";
-      for (const [start, runs] of [[real, false], [indexed, true]] as const) {
+      for (const [start, runs, status] of [[real, false, 128], [indexed, true, 0]] as const) {
         // Same size, another time: git has to read the file to compare it.
         await writeFile(join(inner, "a"), runs ? "b\n" : "c\n");
         const { call } = await serve({ start });
         const { text } = await call("gh pr view reads");
-        expect(text).toContain(`${branch}\n${branch}\nfalse\nlog a\nexit code 0`);
+        expect(text).toContain(`status ${status}\n${branch}\n${branch}\nfalse\nlog a\nexit code 0`);
         expect(await readFile(join(planted, "ran"), "utf8").then(() => true, () => false)).toBe(runs);
       }
     } finally {
