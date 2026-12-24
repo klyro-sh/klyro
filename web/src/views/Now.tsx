@@ -1,10 +1,8 @@
-import { useEffect, useState } from "react";
-import type { HealthItem, NeedItem, NeedParts, NowView, SessionRow, TicketCard, TrackBoard } from "../../../src/web/shared";
+import type { HealthItem, NowView, SessionRow, TicketCard, TrackBoard } from "../../../src/web/shared";
 import { activityText, TICKET_STATUSES } from "../../../src/web/shared";
 import { ActionButton } from "../action-button";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, EmptyState, ErrorState, LoadingState } from "../components";
-import { tabTitle } from "../places";
 import { RelatedBar } from "../related";
 import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
@@ -48,11 +46,6 @@ export function Now() {
   // the server reads a track from GitHub at most once a minute and runs the checks at most every five.
   const polled = usePoll(() => api<NowView>("/api/now"), 30_000, { always: true });
   const data = polled.data;
-  const waiting = data?.needsYou.length ?? 0;
-  // The tab's title counts what needs the owner, so it shows from another tab.
-  useEffect(() => {
-    document.title = tabTitle("/board", waiting);
-  }, [waiting]);
   return (
     <section className="view">
       <div className="view-head">
@@ -62,15 +55,13 @@ export function Now() {
           <Jobs />
         </div>
       </div>
+      <p className="muted">
+        <a href="/inbox">What needs you is in the Inbox.</a>
+      </p>
       {polled.error !== undefined && <ErrorState title="Could not load" message={polled.error} onRetry={polled.reload} />}
       {data === undefined && polled.error === undefined && <LoadingState />}
       {data !== undefined && (
         <>
-          <section aria-labelledby="needs">
-            <h2 id="needs">Needs you</h2>
-            {data.needsYou.length === 0 ? <EmptyState title="Nothing needs you." /> : <ul className="now-needs">{data.needsYou.map((n, i) => <Need key={i} item={n} />)}</ul>}
-          </section>
-
           <section aria-labelledby="tracks">
             <h2 id="tracks">Tracks</h2>
             {data.tracks.length === 0 && <EmptyState title="No tracks yet. Add a parent issue below to run it as a track." />}
@@ -96,7 +87,7 @@ export function Now() {
   );
 }
 
-/** A compact summary: the failed checks, one line each. A manager's warning is its own "Needs you" item; a setup check's warning and its fixes are on the Health page. */
+/** A compact summary: the failed checks, one line each. A manager's warning is an item in the Inbox; a setup check's warning and its fixes are on the Health page. */
 function HealthSummary({ items }: { items: readonly HealthItem[] }) {
   const problems = items.filter((h) => h.status === "fail");
   const warnings = items.filter((h) => h.status === "warn").length;
@@ -115,76 +106,6 @@ function HealthSummary({ items }: { items: readonly HealthItem[] }) {
         <a href="/system?tab=health">Every check, and the buttons that fix them, on the Health page</a>
       </p>
     </>
-  );
-}
-
-/** Where the short PR ref may point: an https URL (a new tab) or a Klyro route (this tab). Re-checks the server's link; undefined means plain text. */
-export function needHref(link: string | undefined): { readonly href: string; readonly tab: boolean } | undefined {
-  if (link === undefined || !/^[\x21-\x7e]+$/.test(link)) return undefined;
-  if (link.startsWith("/")) {
-    const second = link[1];
-    return second !== "/" && second !== "\\" && !link.startsWith("/api/") ? { href: link, tab: false } : undefined;
-  }
-  try {
-    return new URL(link).protocol === "https:" ? { href: link, tab: true } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-/** A laid-out clerk item: its header with only the short PR ref as a link, then its reason one sentence per line. */
-function NeedBody({ parts: p, link }: { parts: NeedParts; link: string | undefined }) {
-  const t = needHref(link);
-  const ref =
-    t === undefined ? (
-      <span>{p.ref}</span>
-    ) : t.tab ? (
-      <a href={t.href} target="_blank" rel="noopener noreferrer">
-        {p.ref}
-      </a>
-    ) : (
-      <a href={t.href}>{p.ref}</a>
-    );
-  return (
-    <div className="now-need-body">
-      <p className="now-need-head">
-        {p.before}
-        {ref}
-        {p.after}
-      </p>
-      <ul className="now-need-reason">
-        {p.reason.map((r, i) => (
-          <li key={i}>{r}</li>
-        ))}
-      </ul>
-    </div>
-  );
-}
-
-function Need({ item }: { item: NeedItem }) {
-  const external = item.link !== undefined && !item.link.startsWith("/");
-  return (
-    <li className={`now-need now-need-${item.kind}`}>
-      {item.parts !== undefined ? (
-        <NeedBody parts={item.parts} link={item.link} />
-      ) : item.link !== undefined ? (
-        <a href={item.link} {...(external ? { target: "_blank", rel: "noreferrer" } : {})}>
-          {item.text}
-        </a>
-      ) : (
-        <span>{item.text}</span>
-      )}
-      {item.actions !== undefined && item.actions.length > 0 && (
-        <span className="now-need-actions">
-          {item.actions.map((a, i) => (
-            <ActionButton key={i} action={a} />
-          ))}
-        </span>
-      )}
-      {/* The terminal's way to it, to copy, beside the buttons (a trust prompt is never a dead end). */}
-      {item.command !== undefined && <code className="command">{item.command}</code>}
-      <RelatedBar links={item.related} label="Related" className="now-need-related" />
-    </li>
   );
 }
 

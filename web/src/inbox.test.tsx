@@ -2,16 +2,18 @@
 // @vitest-environment-options {"url": "http://localhost:6767/"}
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { DecisionJson, DecisionViewJson, RelatedLink } from "../../src/web/shared";
+import type { DecisionJson, DecisionViewJson, NeedItem, NowView, RelatedLink } from "../../src/web/shared";
+import { ActionHost } from "./action-dialog";
 import { App } from "./App";
 import { type Call, fail, stubFetch } from "./test-fetch";
 import { flush, removePasskey, stubPasskey } from "./test-passkey";
+import { NeedDetail, needHref } from "./views/inbox/NeedDetail";
 
 const NOW = "2026-12-15T12:00:00Z";
 const XSS = '<img src=x onerror="alert(1)">';
 const LOCAL_ONLY = "This answer needs your passkey. Register one for this page (above), or give it on the localhost page of the machine Klyro runs on.";
 const UNKNOWN = "That decision is not among the last 100.";
-const EMPTY = "Choose a question to see it here.";
+const EMPTY = "Choose one to see it here.";
 
 interface Extra {
   readonly posted?: Partial<DecisionJson["posted"]>;
@@ -85,6 +87,9 @@ let routes: Record<string, unknown> = {};
 let store: DecisionViewJson[];
 let answers: { passkey: boolean; remote?: boolean; full?: boolean };
 let get: ReturnType<typeof stubPasskey>["get"];
+/** What GET /api/now answers. */
+let needs: NeedItem[];
+let sessionsError: string | undefined;
 let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 /** The tab's history, as in use-chosen.test.tsx: happy-dom's own back() reloads the page. */
 let entries: Array<{ address: string; state: unknown }>;
@@ -98,6 +103,7 @@ const change = (id: string, to: (v: DecisionViewJson) => DecisionViewJson) => vo
 const isPast = (v: DecisionViewJson) => v.decision.status === "withdrawn" || v.decision.acted !== undefined;
 const listed = () => ({ decisions: store.filter((v) => !isPast(v)).reverse(), ...answers });
 const newest = () => ({ decisions: store.slice(-100).reverse(), ...answers });
+const nowView = (): NowView => ({ at: NOW, needsYou: needs, tracks: [], sessions: [], health: [], ...(sessionsError !== undefined ? { sessionsError } : {}) });
 /** The route that takes an answer to `id`, as the server does. */
 const takes = (id: string, told = true) => {
   routes[`POST /api/decisions/${id}/answer`] = (body: { chosen: string; note: string }) => {
@@ -109,10 +115,13 @@ const takes = (id: string, told = true) => {
 beforeEach(() => {
   calls = [];
   store = [];
+  needs = [];
+  sessionsError = undefined;
   answers = { passkey: true };
   stream = undefined;
   routes = {
     "GET /api/tracks/names": { names: [{ ref: "o/r#1", name: "sturdy", set: true }] },
+    "GET /api/now": nowView,
     "GET /api/decisions": listed,
     "GET /api/decisions?all=1": newest,
     "POST /api/decision-batch/challenge": { challenge: "abc" },
@@ -247,18 +256,18 @@ function hold(route: string): () => Promise<void> {
 }
 
 describe("the list", () => {
-  it("is headed by the number of open decisions, and Inbox before the answer", async () => {
+  it("is headed by how many need the owner, and Inbox before the answer", async () => {
     const release = hold("GET /api/decisions");
     await show();
     expect(h1()).toBe("Inbox");
     await release();
-    expect(h1()).toBe("No decision waits for you");
+    expect(h1()).toBe("Nothing needs you");
     store = [decision("a"), answeredWith(decision("b"), "disk")];
     await event();
-    expect(h1()).toBe("One decision waits for you");
+    expect(h1()).toBe("One needs you");
     store = [decision("a"), decision("c"), decision("d")];
     await event();
-    expect(h1()).toBe("3 decisions wait for you");
+    expect(h1()).toBe("3 need you");
   });
 
   it("shows the open ones oldest first, then the answered ones newest first, and one with an unsigned answer as open", async () => {
@@ -269,7 +278,7 @@ describe("the list", () => {
       [undefined, ["Question a?", "Question unsigned?", "Question d?"]],
       ["Answered, not acted on yet", ["Question c?", "Question b?"]],
     ]);
-    expect(h1()).toBe("3 decisions wait for you");
+    expect(h1()).toBe("3 need you");
   });
 
   it("shows the past ones, newest first, while Past answers is pressed", async () => {
@@ -302,7 +311,7 @@ describe("the list", () => {
     await ready("/inbox?id=old");
     await click(screen.getByRole("checkbox"));
     const kept = () => {
-      expect([h1(), openId(), pressed(), part(row("old") as Element, "status")]).toEqual(["One decision waits for you", "old", ["Question old?"], "Selected, 5 minutes ago"]);
+      expect([h1(), openId(), pressed(), part(row("old") as Element, "status")]).toEqual(["One needs you", "old", ["Question old?"], "Selected, 5 minutes ago"]);
       expect(option("trust").disabled).toBe(false);
       expect(screen.getByText("1 selected")).toBeTruthy();
     };
@@ -507,7 +516,7 @@ describe("the open decision", () => {
     const answered = () => {
       expect(block()?.textContent).toContain("You answered: Cache on disk");
       expect(block()?.textContent).toContain("Note: mine");
-      expect([options().length, h1(), document.activeElement]).toEqual([0, "One decision waits for you", block()]);
+      expect([options().length, h1(), document.activeElement]).toEqual([0, "One needs you", block()]);
     };
     answered();
     await release?.();
@@ -1012,5 +1021,428 @@ describe("what a decision links to", () => {
     expect(missing.map((m) => m.getAttribute("title"))).toEqual([...Array(4).fill("link is not safe"), "<b>no</b> PR"]);
     expect(missing[4]?.textContent).toBe("PR (<b>no</b> PR)");
     expect([document.querySelector('img[src="x"]'), list().querySelector("b")]).toEqual([null, null]);
+  });
+});
+
+const NONE_LEFT = "This no longer needs you.";
+const LOOKING = "Looking for what else needs you…";
+/** An entry of GET /now, `minutes` old, as the server names it. */
+const need = (id: string, minutes: number | undefined, extra: Partial<NeedItem> = {}): NeedItem => ({
+  id,
+  kind: "session",
+  label: "Stalled manager",
+  title: `Title ${id}?`,
+  text: `Text ${id}.`,
+  ...(minutes !== undefined ? { since: minutesAgo(minutes) } : {}),
+  ...extra,
+});
+/** The entry GET /now has for an open decision itself. */
+const entryOf = (id: string): NeedItem => need(id, 5, { kind: "decision", label: "Decision" });
+const APPROVE = { id: "approve-merge", label: "Approve merge", issue: "o/r#4" } as const;
+const terminal = (session: string) => ({ id: "open-terminal", label: "Open terminal", session }) as const;
+const peek = (session: string) => ({ id: "peek", label: "Peek", session }) as const;
+const held = (extra: Partial<NeedItem> = {}) => need("held:o/r#4", 3, { kind: "held", label: "Merge", ticket: "o/r#4", track: "o/r#1", actions: [APPROVE], ...extra });
+const mergeAsked = (id: string) => decision(id, { posted: { session: "clerk", ticket: "O/R#4" } });
+
+const detail = () => document.querySelector<HTMLElement>("article[data-item]");
+const inDetail = () => within(detail() as HTMLElement);
+const itemId = () => detail()?.dataset.item;
+const detailTitle = () => inDetail().getByRole("heading", { level: 2 });
+const itemSaid = () => detail()?.querySelector("[role=status]")?.textContent;
+const titled = (title: string) => rows().find((r) => part(r, "title") === title);
+const itemRow = (id: string) => titled(`Title ${id}?`);
+const loads = (path: string) => calls.filter((c) => c.path === path).length;
+
+describe("the items beside the decisions", () => {
+  it("lists each thing once, oldest first, one without a start last, with its label, track and age", async () => {
+    store = [decision("a", { decision: { postedAt: minutesAgo(10) } }), decision("b", { decision: { postedAt: minutesAgo(2) } })];
+    needs = [entryOf("a"), entryOf("b"), need("check:gh", undefined, { kind: "health", label: "Setup check" }), need("session:m", 6, { track: "o/r#1" }), need("trust:w", 6, { decision: "a" })];
+    await show();
+    expect(rows().map((r) => [part(r, "title"), part(r, "meta"), part(r, "status")])).toEqual([
+      ["Question a?", "Decision, sturdy", "10 minutes ago"],
+      ["Title session:m?", "Stalled manager, sturdy", "6 minutes ago"],
+      ["Question b?", "Decision, sturdy", "2 minutes ago"],
+      ["Title check:gh?", "Setup check", undefined],
+    ]);
+    expect([h1(), document.title]).toEqual(["4 need you", "(4) Inbox · Klyro"]);
+    expect([screen.getByRole("region", { name: "What needs you" }), screen.getByRole("region", { name: "Chosen item" })]).toHaveLength(2);
+  });
+
+  it.each<[string, () => DecisionViewJson, NeedItem, boolean]>([
+    ["a held ticket beside its open merge question", () => mergeAsked("merge-1"), held(), false],
+    ["a held ticket beside its answered merge question", () => answeredWith(mergeAsked("merge-1"), "disk"), held(), false],
+    ["a held ticket whose merge question was acted on", () => actedOn(mergeAsked("merge-1")), held(), true],
+    ["a held ticket beside another question about it", () => decision("cache", { posted: { ticket: "o/r#4" } }), held(), true],
+    ["an entry that names an answered decision", () => answeredWith(decision("t"), "disk"), need("trust:w", 4, { decision: "t" }), false],
+  ])("shows %s or leaves it out", async (_, view, entry, shown) => {
+    store = [view()];
+    needs = [entry];
+    await show();
+    expect(itemRow(entry.id as string) !== undefined).toBe(shown);
+  });
+
+  it("says Nothing needs you, One needs you, 3 need you", async () => {
+    await show();
+    expect(h1()).toBe("Nothing needs you");
+    needs = [need("session:a", 1)];
+    await event();
+    expect(h1()).toBe("One needs you");
+    store = [decision("a"), decision("b")];
+    await event();
+    expect(h1()).toBe("3 need you");
+  });
+
+  it.each(["GET /api/now", "GET /api/decisions"])("is headed Inbox until %s has answered too, and shows what the other has", async (route) => {
+    const release = hold(route);
+    store = [decision("a")];
+    needs = [entryOf("a"), need("session:m", 1)];
+    await show();
+    expect([h1(), card(), detail()]).toEqual(["Inbox", null, null]);
+    expect(rows()).toHaveLength(1);
+    expect(screen.queryByText(LOOKING) !== null).toBe(route === "GET /api/now");
+    await release();
+    expect([h1(), openId(), screen.queryByText(LOOKING)]).toEqual(["2 need you", "a", null]);
+  });
+
+  it.each<[string, () => void]>([
+    ["the first read of the decisions failed", () => void (routes["GET /api/decisions"] = fail(500, "down"))],
+    ["the first read of the items failed", () => void (routes["GET /api/now"] = fail(500, "down"))],
+    ["the items' answer is not Klyro's", () => void (routes["GET /api/now"] = {})],
+    ["the sessions could not be listed", () => void (sessionsError = "tmux is gone")],
+    ["a decision is missing from the decisions", () => void (needs = [entryOf("gone")])],
+  ])("never says Nothing needs you when %s", async (_, prepare) => {
+    prepare();
+    await show();
+    expect(h1()).toBe("Inbox");
+  });
+
+  it.each(["GET /api/now", "GET /api/decisions"])("stops saying Nothing needs you when a later %s fails", async (route) => {
+    await show();
+    expect(h1()).toBe("Nothing needs you");
+    routes[route] = fail(500, "down");
+    await event();
+    expect(h1()).toBe("Inbox");
+  });
+
+  it("shows why the sessions could not be listed", async () => {
+    sessionsError = "tmux is gone";
+    await show();
+    expect(screen.getByRole("alert").textContent).toContain("Could not list sessionstmux is gone");
+  });
+
+  it("shows every item, and opens one, while the decisions fail, and reads them again on Try again", async () => {
+    routes["GET /api/decisions"] = fail(500, "down");
+    needs = [need("session:x", 2), need("trust:w", 9, { decision: "t" })];
+    await show("/inbox?id=session:x");
+    expect([rows().length, itemId()]).toEqual([2, "session:x"]);
+    const [before, others] = [loads("/api/decisions"), loads("/api/now")];
+    await click(within(screen.getByRole("alert")).getByRole("button", { name: "Try again" }));
+    expect([loads("/api/decisions"), loads("/api/now")]).toEqual([before + 1, others]);
+  });
+
+  it("shows the decisions while the items fail, opens the oldest, and keeps the items a later read loses", async () => {
+    routes["GET /api/now"] = fail(500, "down");
+    store = [decision("a")];
+    await show();
+    expect([openId(), rows().length, screen.queryByText(LOOKING)]).toEqual(["a", 1, null]);
+    const alert = () => screen.getByRole("alert");
+    expect(alert().textContent).toContain("Could not read what else needs youdown");
+    routes["GET /api/now"] = nowView;
+    needs = [need("session:m", 1)];
+    const before = loads("/api/decisions");
+    await click(within(alert()).getByRole("button", { name: "Try again" }));
+    expect([rows().length, loads("/api/decisions"), screen.queryByRole("alert")]).toEqual([2, before, null]);
+    routes["GET /api/now"] = fail(500, "again");
+    await event();
+    expect([rows().length, alert().textContent?.includes("again")]).toEqual([2, true]);
+  });
+});
+
+describe("an open item", () => {
+  it("opens from its row and from its address, asks no decision for it, and opens by itself when it is the oldest", async () => {
+    needs = [need("session:x", 2), need("check:gh", 1)];
+    await show();
+    expect([itemId(), here()]).toEqual(["session:x", "/inbox"]);
+    await click(itemRow("check:gh"));
+    expect([itemId(), here(), pressed()]).toEqual(["check:gh", "/inbox?id=check%3Agh", ["Title check:gh?"]]);
+    cleanup();
+    await show("/inbox?id=session:x", "narrow");
+    expect([itemId(), olderReads()]).toEqual(["session:x", 0]);
+  });
+
+  it("says that an unknown one no longer needs the owner, once the items were read, and opens nothing", async () => {
+    store = [decision("a")];
+    const release = hold("GET /api/now");
+    await show("/inbox?id=session:nope");
+    expect(screen.queryByText(NONE_LEFT)).toBeNull();
+    await release();
+    expect(screen.getByText(NONE_LEFT)).toBeTruthy();
+    expect([card(), detail(), olderReads()]).toEqual([null, null, 0]);
+  });
+
+  const RELATED: RelatedLink[] = [{ kind: "ticket", label: "o/r#4", href: "https://github.com/o/r/issues/4" }];
+  const PARTS = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 1 min ago.", reason: ["6 review rounds."] };
+  it.each<[string, NeedItem, { main?: string; dialog?: [string, string]; link?: string }]>([
+    ["a held ticket", held(), { main: "Approve merge", dialog: ["Approve merge", "klyro ticket approve-merge o/r#4"] }],
+    ["a stalled manager", need("session:m", 1, { actions: [peek("m"), terminal("m")] }), {}],
+    ["a manager that waits", need("manager:o/r#1", 1, { label: "Manager", actions: [terminal("m"), peek("m"), { id: "send", label: "Send", session: "m" }] }), { main: "Send" }],
+    ["a manager to start", need("manager:o/r#1", 1, { label: "Manager", actions: [{ id: "start-manager", label: "Start manager", issue: "o/r#1" }] }), { main: "Start manager", dialog: ["Start manager", "klyro session start manager o/r#1"] }],
+    ["a sign-in", need("sign-in:sessions", 1, { label: "Sign-in", actions: [terminal("w")] }), {}],
+    ["the triage session", need("session:klyro-triage", 1, { label: "Stalled triage", actions: [terminal("t"), peek("t"), { id: "send", label: "Send", session: "t" }] }), { main: "Send" }],
+    ["a folder trust", need("trust:w", 1, { label: "Folder trust", command: "klyro session attach w", actions: [terminal("w")] }), {}],
+    ["a broken ticket", need("ticket:o/r#5", undefined, { kind: "ticket", link: "https://github.com/o/r/issues/5", actions: [{ id: "set-status", label: "Set status", issue: "o/r#5", status: "review" }] }), { main: "Set status", dialog: ["Set status", "klyro ticket status o/r#5 review"], link: "Open its page" }],
+    ["a failed check", need("check:gh", undefined, { kind: "health", link: "/system?tab=health" }), { link: "Open Health" }],
+    ["an unreadable track", need("track:o/r#1", undefined, { kind: "health", link: "https://github.com/o/r/issues/1" }), { link: "Open its page" }],
+    ["the clerk's record", need("clerk:record", undefined, { kind: "health", label: "Klyro" }), {}],
+    ["a stuck review", need("review:o/r#10", 1, { kind: "ticket", link: "https://github.com/o/r/pull/10", parts: PARTS, actions: [terminal("w"), peek("w")] }), {}],
+    ["a finding", need("finding:o/r#10", 1, { kind: "ticket", label: "Finding", link: "https://github.com/o/r/pull/10" }), { link: "Open its page" }],
+    ["a failed merge question", need("merge-question:o/r#10", undefined, { kind: "ticket", label: "Merge", link: "https://github.com/o/r/pull/10", parts: PARTS }), {}],
+  ])("shows %s with its texts, links, buttons and command", async (_, entry, { main: mainButton, dialog, link }) => {
+    needs = [{ ...entry, related: RELATED }];
+    await show();
+    expect(detail()?.querySelector(".inbox-about > p")?.textContent).toBe(entry.label);
+    expect(within(inDetail().getByRole("list", { name: "Related" })).getByRole("link", { name: "o/r#4" })).toBeTruthy();
+    expect(detailTitle().textContent).toBe(entry.title);
+    if (entry.parts === undefined) expect(inDetail().getByText(entry.text)).toBeTruthy();
+    else expect([detail()?.querySelector(".inbox-need-head")?.textContent, inDetail().queryByText(entry.text)]).toEqual(["Parser (r#2): PR r#10, raised 1 min ago.", null]);
+    const controls = [...(detail()?.querySelectorAll(".inbox-actions > *") ?? [])];
+    expect(controls.map((c) => c.textContent)).toEqual((entry.actions ?? []).map((a) => a.label));
+    expect(controls.filter((c) => c.classList.contains("k-button-primary")).map((c) => c.textContent)).toEqual(mainButton === undefined ? [] : [mainButton]);
+    const link_ = detail()?.querySelector(".k-link-row");
+    expect([link_?.querySelector(".k-link-row-label")?.textContent, link_?.getAttribute("href")]).toEqual(link === undefined ? [undefined, undefined] : [link, entry.link]);
+    expect(detail()?.querySelector("code.command")?.textContent).toBe(entry.command);
+    expect([itemSaid(), inDetail().queryByRole("button", { name: "Next question" })]).toEqual(["", null]);
+    if (dialog === undefined) return;
+    await click(inDetail().getByRole("button", { name: dialog[0] }));
+    expect(screen.getByRole("dialog").querySelector("code")?.textContent).toBe(dialog[1]);
+    expect(posts()).toEqual([]);
+  });
+
+  it("shows markup in every text as text, and links no unsafe address", async () => {
+    const hostile = (id: string, extra: Partial<NeedItem>) => need(id, 1, { title: XSS, label: XSS, text: XSS, command: XSS, link: "javascript:alert(1)", ...extra });
+    needs = [hostile("ticket:a", {}), hostile("review:b", { parts: { before: XSS, ref: XSS, after: XSS, reason: [XSS] } })];
+    await show("/inbox?id=ticket:a");
+    expect(text4()).toBe(4);
+    await click(rows()[1]);
+    expect([itemId(), text4()]).toEqual(["review:b", 3 + 4]);
+    expect([document.querySelector('img[src="x"]'), detail()?.querySelector("a")]).toEqual([null, null]);
+  });
+  const text4 = () => (detail()?.textContent ?? "").split(XSS).length - 1;
+
+  it("keeps the terminal and the command of the entry a trust decision stands for, until the answer is signed", async () => {
+    store = [trust("t"), decision("b")];
+    takes("t");
+    routes["POST /api/decisions/t/challenge"] = { challenge: "abc" };
+    needs = [entryOf("t"), entryOf("b"), need("trust:w", 5, { decision: "t", command: "klyro session attach w", actions: [terminal("w"), APPROVE] })];
+    await ready();
+    expect([openId(), rows().length]).toEqual(["t", 2]);
+    expect(inCard().getByRole("link", { name: "Open terminal" }).getAttribute("href")).toBe("/sessions?session=w");
+    expect(inCard().getByText("klyro session attach w")).toBeTruthy();
+    expect(inCard().queryByRole("button", { name: "Approve merge" })).toBeNull();
+    needs = [entryOf("b")];
+    await click(option("trust"));
+    await event();
+    expect([openId(), inCard().queryByRole("link", { name: "Open terminal" }), inCard().queryByText("klyro session attach w")]).toEqual(["t", null, null]);
+  });
+
+  it.each([false, true])("offers over Tailscale what this page can do, remote.full %s", async (full) => {
+    answers = { passkey: true, remote: true, full };
+    needs = [
+      held({ actions: [terminal("w"), APPROVE] }),
+      need("trust:w", 2, { command: "klyro session attach w", actions: [terminal("w")] }),
+      need("check:gh", 1, { kind: "health", link: "/system?tab=health" }),
+    ];
+    const away = () => inDetail().queryByText("Do this on Klyro's Mac.") !== null;
+    await show("/inbox", "wide", true);
+    expect([itemId(), detail()?.querySelector(".inbox-actions")?.textContent, away()]).toEqual(["held:o/r#4", full ? "Open terminalApprove merge" : "Open terminal", !full]);
+    await click(itemRow("trust:w"));
+    expect([inDetail().queryByRole("link", { name: "Open terminal" }) !== null, away()]).toEqual([true, !full]);
+    await click(itemRow("check:gh"));
+    expect([inDetail().queryByRole("link", { name: "Open Health" }) !== null, inDetail().queryByText("Health is on Klyro's Mac.") !== null, away()]).toEqual([full, !full, false]);
+  });
+});
+
+describe("an item that is resolved", () => {
+  const two = () => [held({ link: "https://github.com/o/r/issues/4", command: "klyro x" }), need("session:m", 1)];
+  const goneNow = () => {
+    expect([itemId(), itemSaid(), titled("Title held:o/r#4?")]).toEqual(["held:o/r#4", NONE_LEFT, undefined]);
+    expect(inDetail().getByText("Text held:o/r#4.")).toBeTruthy();
+    expect([inDetail().queryByRole("button"), detail()?.querySelector(".k-link-row"), detail()?.querySelector("code")]).toEqual([null, null, null]);
+  };
+  const start = async (width: Width = "wide") => {
+    needs = two();
+    await show("/inbox?id=held:o/r%234", width);
+    expect([itemId(), itemSaid()]).toEqual(["held:o/r#4", ""]);
+  };
+  const resolve = async () => {
+    needs = two().slice(1);
+    await event();
+  };
+
+  it.each<[string, () => HTMLElement | undefined]>([
+    ["its button", () => inDetail().getByRole("button", { name: "Approve merge" })],
+    ["its link", () => inDetail().getByRole("link", { name: /^Open its page/ })],
+    ["its own row", () => titled("Title held:o/r#4?")],
+  ])("stays, says so, has nothing to press, and takes the focus that %s had to its title", async (_, had) => {
+    await start();
+    had()?.focus();
+    await resolve();
+    goneNow();
+    expect(document.activeElement).toBe(detailTitle());
+  });
+
+  it("moves the focus to its title once the dialog its button opened closes", async () => {
+    await start();
+    const press = inDetail().getByRole("button", { name: "Approve merge" });
+    press.focus();
+    await click(press);
+    routes["POST /api/tickets/approve-merge"] = () => {
+      needs = two().slice(1);
+      return { command: "c", text: "Approved." };
+    };
+    const dialog = screen.getByRole("dialog");
+    await click(within(dialog).getByRole("button", { name: "Approve merge" }));
+    await wait(300);
+    goneNow();
+    expect(dialog.contains(document.activeElement) || document.activeElement === document.body).toBe(true);
+    await click(within(dialog).getByRole("button", { name: "Close" }));
+    expect(document.activeElement).toBe(detailTitle());
+  });
+
+  it("leaves the focus on another item's row, and on nothing", async () => {
+    await start();
+    itemRow("session:m")?.focus();
+    await resolve();
+    goneNow();
+    expect(document.activeElement).toBe(itemRow("session:m"));
+    cleanup();
+    await start("narrow");
+    await resolve();
+    goneNow();
+    expect(document.activeElement).toBe(document.body);
+  });
+
+  it("leaves the list only, while another one is open", async () => {
+    needs = two();
+    await show("/inbox?id=session:m");
+    await resolve();
+    expect([itemId(), itemSaid(), rows().length, h1()]).toEqual(["session:m", "", 1, "One needs you"]);
+  });
+
+  it("is what Next question opens after the last open decision, with the focus on its title", async () => {
+    store = [decision("a")];
+    takes("a");
+    needs = [need("session:m", 1), need("session:n", 3)];
+    await ready("/inbox?id=a");
+    await click(option("disk"));
+    await click(button("Next question"));
+    expect([itemId(), here(), maybe("Next question")]).toEqual(["session:n", "/inbox?id=session%3An", null]);
+    expect(document.activeElement).toBe(detailTitle());
+  });
+});
+
+describe("one item's detail", () => {
+  /** Renders the first item's detail alone (no header logo, so a stray `img` is the item's), and returns the article that shows `shown`. */
+  async function needDetail(items: readonly NeedItem[], shown: string): Promise<HTMLElement> {
+    const item = { id: "x:1", title: "Title", ...(items[0] as NeedItem) };
+    render(
+      <ActionHost remote={false}>
+        <NeedDetail item={item} gone={false} arriving={{ current: undefined }} />
+      </ActionHost>,
+    );
+    const found = screen.getByText(shown, { exact: false });
+    const article = found.closest("article");
+    if (!(article instanceof HTMLElement)) throw new Error("no item");
+    return article;
+  }
+
+  it("shows a stall watchdog item with Peek and Open terminal, and no Send", async () => {
+    const text = "klyro-manager-o-r-1 has had a line typed in its prompt and not sent for 15 min; open its terminal and send or clear it";
+    const session = "klyro-manager-o-r-1";
+    await needDetail([{ kind: "session", text, actions: [{ id: "peek", label: "Peek", session, role: "manager" }, { id: "open-terminal", label: "Open terminal", session, role: "manager" }] }], text);
+    expect(screen.getByRole("button", { name: /Peek/ })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /^Send/ })).toBeNull();
+  });
+
+  it("lays out a stuck review", async () => {
+    const reason = ["AI review (klyro-worker-bee) requests changes since aaaaaaa (older head).", "6 review rounds."];
+    const text = 'Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago. AI review (klyro-worker-bee) requests changes since aaaaaaa (older head). 6 review rounds.';
+    const li = await needDetail(
+      [
+        {
+          kind: "ticket",
+          text,
+          link: "https://github.com/o/r/pull/10",
+          parts: { before: "Parser (r#2): PR ", ref: "r#10", after: ' "Fix the cache", raised 25 min ago.', reason },
+          actions: [
+            { id: "open-terminal", label: "Open terminal", session: "w-2" },
+            { id: "peek", label: "Peek", session: "w-2" },
+          ],
+        },
+      ],
+      "6 review rounds.",
+    );
+    const body = li.querySelector(".inbox-need-body");
+    if (!(body instanceof HTMLElement)) throw new Error("no body");
+    const links = body.querySelectorAll("a");
+    expect(links).toHaveLength(1);
+    const a = links[0]!;
+    expect(a.textContent).toBe("r#10");
+    expect(a.getAttribute("href")).toBe("https://github.com/o/r/pull/10");
+    expect(a.getAttribute("target")).toBe("_blank");
+    expect(a.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(body.querySelector(".inbox-need-head")?.textContent).toBe('Parser (r#2): PR r#10 "Fix the cache", raised 25 min ago.');
+    expect([...body.querySelectorAll(".inbox-need-reason > li")].map((r) => r.textContent)).toEqual(reason);
+    const actions = li.querySelector(".inbox-actions");
+    if (!(actions instanceof HTMLElement)) throw new Error("no actions");
+    expect(within(actions).getByRole("link", { name: "Open terminal" })).toBeTruthy();
+    expect(within(actions).getByRole("button", { name: /Peek/ })).toBeTruthy();
+    expect(body.compareDocumentPosition(actions) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0);
+    expect([...li.querySelectorAll("a")].some((x) => x.textContent === text)).toBe(false);
+  });
+
+  it("keeps other Needs-you items as they were", async () => {
+    const li = await needDetail([{ kind: "ticket", text: "o/r#2: checks failed", link: "https://github.com/o/r/issues/2" }], "o/r#2: checks failed");
+    const link = within(li).getByRole("link", { name: /^Open its page/ });
+    expect(link.getAttribute("target")).toBe("_blank");
+    expect(link.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(li.querySelector(".inbox-need-body")).toBeNull();
+  });
+
+  it("renders a stuck review's texts as text", async () => {
+    const before = "<script>alert(1)</script> (r#2): PR ";
+    const img = '<img src=x onerror="alert(1)">';
+    const li = await needDetail(
+      [{ kind: "ticket", text: `${before}r#10, raised 1 min ago. ${img}`, link: "javascript:alert(1)", parts: { before, ref: "r#10", after: ", raised 1 min ago.", reason: [img] } }],
+      "raised 1 min ago.",
+    );
+    const body = li.querySelector(".inbox-need-body");
+    if (!(body instanceof HTMLElement)) throw new Error("no body");
+    expect(body.querySelector("a")).toBeNull();
+    expect(within(body).getByText("r#10").tagName).toBe("SPAN");
+    expect(body.querySelector(".inbox-need-head")?.textContent).toBe("<script>alert(1)</script> (r#2): PR r#10, raised 1 min ago.");
+    expect(body.querySelector(".inbox-need-reason > li")?.textContent).toBe(img);
+    expect(document.querySelector("img")).toBeNull();
+    expect(document.querySelector("article script")).toBeNull();
+  });
+
+  it("links the short PR ref only to an https URL or a Klyro route", () => {
+    const refused = ["javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<b>x</b>", "//evil.example/x", "/\\evil.example", "http://github.com/o/r/pull/1", "github.com/o/r/pull/1", "/\t/evil.example", " https://github.com/o/r", "https://github.com/o/r\n", "", "/api/now"];
+    for (const link of refused) expect(needHref(link)).toBeUndefined();
+    expect(needHref(undefined)).toBeUndefined();
+    expect(needHref("https://github.com/o/r/pull/10")).toEqual({ href: "https://github.com/o/r/pull/10", tab: true });
+    expect(needHref("/inbox")).toEqual({ href: "/inbox", tab: false });
+  });
+
+  it("links a Klyro route in this tab, and shows no link without one", async () => {
+    const parts = { before: "Parser (r#2): PR ", ref: "r#10", after: ", raised 2 min ago.", reason: ["6 review rounds."] };
+    const li = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 2 min ago. 6 review rounds.", link: "/inbox", parts }], "raised 2 min ago.");
+    const a = li.querySelector(".inbox-need-body a");
+    expect(a?.getAttribute("href")).toBe("/inbox");
+    expect(a?.hasAttribute("target")).toBe(false);
+    expect(a?.hasAttribute("rel")).toBe(false);
+    cleanup();
+    const bare = await needDetail([{ kind: "ticket", text: "Parser (r#2): PR r#10, raised 3 min ago. 6 review rounds.", parts: { ...parts, after: ", raised 3 min ago." } }], "raised 3 min ago.");
+    expect(bare.querySelector(".inbox-need-body a")).toBeNull();
   });
 });

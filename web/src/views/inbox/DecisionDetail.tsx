@@ -1,10 +1,11 @@
 import { type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState } from "react";
-import type { DecisionViewJson } from "../../../../src/web/shared";
+import type { DecisionViewJson, NeedItem } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { Button, FactList, type FactListProps, TextField } from "../../components";
 import { groupOf, kindOf } from "../../decision-groups";
 import { RelatedBar } from "../../related";
 import { useTrackNames } from "../../track-names";
+import { EntryExtras } from "./NeedDetail";
 
 /** What became of an answer, for a status line. */
 export interface Status {
@@ -20,6 +21,8 @@ type Move = { readonly to: "answer" | "first" } | { readonly to: "option"; reado
 
 export interface DecisionDetailProps {
   readonly view: DecisionViewJson;
+  /** What GET /now lists that this decision stands for, whose terminal and command it shows. */
+  readonly entry: NeedItem | undefined;
   /** The view is the server's newest. False while a decision that left the list is read again: it can then not be answered. */
   readonly current: boolean;
   /** An answer is on its way, to this decision or another. */
@@ -36,14 +39,14 @@ export interface DecisionDetailProps {
   readonly select: { readonly selected: boolean; readonly onSelect: (checked: boolean) => void } | undefined;
   /** True once the answer is accepted, false when it is refused, undefined when none was sent. */
   readonly onAnswer: (chosen: string, note: string) => Promise<boolean | undefined>;
-  /** Opens the next question; undefined when there is none. */
+  /** Opens the next question, or the first item when no question is left; undefined when there is neither. */
   readonly onNext: (() => void) | undefined;
   /** The decision whose question takes the focus as it shows. */
   readonly arriving: RefObject<string | undefined>;
 }
 
 /** The open decision. Mount it with the decision's id as its key. Every text of it is text, some of it from GitHub. */
-export function DecisionDetail({ view, current, busy, remote, passkey, status, draft, onDraft, select, onAnswer, onNext, arriving }: DecisionDetailProps) {
+export function DecisionDetail({ view, entry, current, busy, remote, passkey, status, draft, onDraft, select, onAnswer, onNext, arriving }: DecisionDetailProps) {
   const d = view.decision;
   const p = d.posted;
   const group = groupOf(view);
@@ -169,6 +172,7 @@ export function DecisionDetail({ view, current, busy, remote, passkey, status, d
         </div>
       )}
       <Checked view={view} />
+      {entry !== undefined && <EntryExtras entry={entry} />}
       <FactList facts={factsOf(view)} />
       {d.status === "open" &&
         // Over Tailscale the server refuses to withdraw a decision whose answer needs a passkey.
