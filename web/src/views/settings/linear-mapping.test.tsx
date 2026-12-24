@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { fail } from "../../test-fetch";
-import { click, rowOf, useConfigServer } from "./test-defaults";
+import { click, rowOf, useConfigServer } from "./test-config-server";
 
 const server = useConfigServer();
 

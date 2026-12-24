@@ -1,11 +1,5 @@
-import { act, cleanup, configure, fireEvent, render, screen, waitFor } from "@testing-library/react";
-import { createElement } from "react";
-import { afterEach, beforeEach, expect, type Mock, vi } from "vitest";
 import type { RoleChoices, RoleView, SettingsView } from "../../../../src/web/shared";
-import { type ConfigField, type ConfigView, configCommand, type RemoteView } from "../../../../src/web/shared-admin";
-import { App } from "../../App";
-import { at, type Call, stubFetch } from "../../test-fetch";
-import { removePasskey, stubPasskey } from "../../test-passkey";
+import type { ConfigField, ConfigView } from "../../../../src/web/shared-admin";
 
 /** The defaults GET /api/settings sends with the default config, for the web tests (web/e2e/fixtures.ts keeps its own copy: it has its own tsconfig). */
 export const SETTINGS_DEFAULTS: SettingsView["defaults"] = {
@@ -149,7 +143,7 @@ const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general
 export const BLIND_PICK_MODEL: ConfigField = unsigned("inbox.blindPickModel", "string", "null", { nullable: true });
 
 /** A value given as JSON; one that is not JSON as text. */
-function valueOf(json: string): unknown {
+export function valueOf(json: string): unknown {
   try {
     return JSON.parse(json) as unknown;
   } catch {
@@ -176,84 +170,4 @@ export function configView(values: Readonly<Record<string, string>> = {}, passke
     return value === undefined ? f : { ...f, value, set: true };
   });
   return { configFile: "/c", stateDir: "/s", passkey, fields, file: fileOf(values) };
-}
-
-const remoteView = (registered: boolean): RemoteView => ({
-  enabled: false,
-  login: null,
-  localUrl: "http://localhost:6767/inbox",
-  httpsPort: 8443,
-  keys: [],
-  passkey: { registered },
-  full: false,
-});
-
-/** A value of POST /admin/config as the config view then holds it. */
-const stored = (text: string): string => JSON.stringify(valueOf(text));
-
-/** The row of a setting. */
-export function rowOf(key: string): HTMLElement {
-  const row = document.querySelector<HTMLElement>(`[data-setting="${key}"]`);
-  if (row === null) throw new Error(`no row for ${key}`);
-  return row;
-}
-export const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
-
-interface ConfigServer {
-  /** Every request the page made. */
-  calls: Call[];
-  routes: Record<string, unknown>;
-  /** What the owner answers to a question. */
-  agree: boolean;
-  confirm: Mock<() => boolean>;
-  /** Opens the page on a server that stores each value it is sent and answers the whole config. */
-  open: (path: string, setup?: { readonly values?: Readonly<Record<string, string>>; readonly passkey?: boolean; readonly view?: ConfigView }) => Promise<void>;
-}
-
-/** Sets up a fake config server, passkey and `confirm` for each test of the file that calls it. */
-export function useConfigServer(): ConfigServer {
-  configure({ asyncUtilTimeout: 3_000 });
-  const server: ConfigServer = {
-    calls: [],
-    routes: {},
-    agree: true,
-    confirm: vi.fn(() => true),
-    open: async (path, { values = {}, passkey = true, view } = {}) => {
-      const saved: Record<string, string> = { ...values };
-      server.routes = {
-        "GET /api/identity": { signIn: false, passkey: true, signedIn: false, recovery: "" },
-        "GET /api/settings": SETTINGS_VIEW,
-        "GET /api/admin/remote": remoteView(passkey),
-        "GET /api/admin/config": view ?? configView(values, passkey),
-        "POST /api/admin/sign": { challenge: "abc" },
-        "POST /api/admin/config": ({ key, value }: { key: string; value: string }) => {
-          saved[key] = stored(value);
-          return { command: configCommand(key, value), config: configView(saved, passkey) };
-        },
-      };
-      at(path);
-      render(createElement(App));
-      await waitFor(() => rowOf("runner.intervalMinutes"));
-      expect(await screen.findByText("http://localhost:6767/inbox")).toBeTruthy();
-    },
-  };
-  beforeEach(() => {
-    server.calls = [];
-    server.agree = true;
-    server.confirm = vi.fn(() => server.agree);
-    stubFetch(
-      () => server.routes,
-      () => server.calls,
-    );
-    vi.stubGlobal("confirm", server.confirm);
-    stubPasskey();
-    Object.defineProperty(Element.prototype, "scrollIntoView", { value: vi.fn(), configurable: true, writable: true });
-  });
-  afterEach(() => {
-    cleanup();
-    vi.unstubAllGlobals();
-    removePasskey();
-    Reflect.deleteProperty(Element.prototype, "scrollIntoView");
-  });
-  return server;
 }

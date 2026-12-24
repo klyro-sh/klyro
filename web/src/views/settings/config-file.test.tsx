@@ -6,7 +6,8 @@ import { configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { fail } from "../../test-fetch";
-import { click, configView, useConfigServer } from "./test-defaults";
+import { click, useConfigServer } from "./test-config-server";
+import { configView } from "./test-defaults";
 
 const server = useConfigServer();
 const PATH = "/settings?section=advanced";
