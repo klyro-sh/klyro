@@ -289,7 +289,7 @@ function Page({ remote }: { remote: boolean }) {
   );
 }
 
-/** The logo: the light mark on a dark theme, by the Appearance setting or, on System, by the OS. */
+/** The logo: the light mark on a dark theme, by the Theme setting or, on System, by the OS. */
 function Logo() {
   const theme = useSyncExternalStore(onThemeChange, appliedTheme);
   return <img src={theme === "dark" ? logoDark : logo} alt="Klyro" width={94} height={30} />;

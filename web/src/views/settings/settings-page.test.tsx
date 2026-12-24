@@ -373,7 +373,7 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("opens the closed card a setting is in", async () => {
+  it("opens the closed role a setting is in", async () => {
     await open("/settings?setting=sessions.worker.model");
     const input = screen.getByLabelText("Worker model");
     expect(section()).toBe("Roles");

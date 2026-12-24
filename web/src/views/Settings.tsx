@@ -3,7 +3,7 @@ import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView,
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Badge, Button, Card, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
+import { Badge, Button, EmptyState, ErrorState, LoadingState, type SelectOption, Tabs, TextField, Toggle } from "../components";
 import { ago, api } from "../api";
 import { signChange } from "../signed-config";
 import { useTrackNames } from "../track-names";
@@ -176,7 +176,7 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
       {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
-        <TrackCard key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
+        <TrackDetails key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}
     </section>
   );
@@ -189,12 +189,12 @@ function History({ log }: { log: SettingsView["log"] }) {
       {log.length === 0 ? (
         <EmptyState title="No changes yet." />
       ) : (
-        <ul className="log">
+        <ul className="setting-history">
           {log.map((entry, i) => (
             <li key={i}>
               <code>{entry.command}</code>
-              {entry.note !== undefined && <span className="small">{entry.note}</span>}
-              <span className="muted small">
+              {entry.note !== undefined && <span>{entry.note}</span>}
+              <span className="muted">
                 {entry.by === "page" ? "from this page" : entry.by === "remote" ? "over Tailscale" : "from the terminal"}, {ago(entry.at)}
               </span>
             </li>
@@ -225,8 +225,8 @@ function General({ settings, defaults, apply, config }: { settings: WebSettings;
   return (
     <section aria-labelledby="general">
       <SectionHeading id="general">General</SectionHeading>
-      <Appearance />
       <div className="setting-list">
+        <Appearance />
         <ConfigRow setting="maxWorkingSessions" saved={String(settings.maxWorkingSessions)} defaults={defaults} field={{ kind: "number" }} apply={apply} />
         <ConfigRow setting="timeZone" saved={settings.timeZone} defaults={defaults} field={{ kind: "text" }} apply={apply} />
         <AwayHours current={settings.awayHours} fallback={defaults.config.awayHours} apply={apply} />
@@ -412,39 +412,37 @@ function SwitchRow({ track, name, on, fallback, looser, apply }: { track: string
   );
 }
 
-function TrackCard({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
+function TrackDetails({ track, switches, looser, defaults, open, apply }: { track: string; switches: SwitchValues; looser: readonly LooserGate[]; defaults: SwitchValues; open: boolean; apply: Apply }) {
   const floor = (value: string): SettingsChange => ({ kind: "switch", track, name: "readyFloor", value });
   const names = useTrackNames();
   return (
     <section aria-label={`Track ${track}`}>
-      <Card className="setting-track">
-        <details open={open}>
-          <summary>
-            <strong title={track}>{names.nameOf(track)}</strong>
-            {names.withRef(track) !== track && <span className="muted">{track}</span>}
-            {switches.paused && <Badge tone="warn">paused</Badge>}
-          </summary>
-          {TOGGLES.map((group) => (
-            <div key={group.title} className="setting-list">
-              <h3>{group.title}</h3>
-              {group.items.map((name) => (
-                <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
-              ))}
-              {group.readyFloor && (
-                <DraftRow
-                  setting="track.readyFloor"
-                  scope={track}
-                  saved={String(switches.readyFloor)}
-                  fallback={String(defaults.readyFloor)}
-                  field={{ kind: "number" }}
-                  command={(value) => changeCommand(floor(value))}
-                  save={(value) => apply(floor(value))}
-                />
-              )}
-            </div>
-          ))}
-        </details>
-      </Card>
+      <details className="setting-track" open={open}>
+        <summary>
+          <strong title={track}>{names.nameOf(track)}</strong>
+          {names.withRef(track) !== track && <span className="muted">{track}</span>}
+          {switches.paused && <Badge tone="warn">paused</Badge>}
+        </summary>
+        {TOGGLES.map((group) => (
+          <div key={group.title} className="setting-list">
+            <h3>{group.title}</h3>
+            {group.items.map((name) => (
+              <SwitchRow key={name} track={track} name={name} on={switches[name]} fallback={defaults[name]} looser={looser.find((gate) => gate.name === name)} apply={apply} />
+            ))}
+            {group.readyFloor && (
+              <DraftRow
+                setting="track.readyFloor"
+                scope={track}
+                saved={String(switches.readyFloor)}
+                fallback={String(defaults.readyFloor)}
+                field={{ kind: "number" }}
+                command={(value) => changeCommand(floor(value))}
+                save={(value) => apply(floor(value))}
+              />
+            )}
+          </div>
+        ))}
+      </details>
     </section>
   );
 }

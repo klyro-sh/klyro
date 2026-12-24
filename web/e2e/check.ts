@@ -583,7 +583,7 @@ interface LookCheck {
 const STUCK_REVIEW_VIEW = `/inbox?id=${encodeURIComponent(`review:${LONG_REPO}#4243`)}`;
 
 /** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
-const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "link-row"];
+const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "link-row"];
 
 /**
  * The look docs/design.md sets, where only a browser can tell: the navigation is a sidebar or a phone's bar, the font loads under each page
@@ -657,7 +657,7 @@ async function helperRuntimeAt(browser: Browser, view: string, width: number): P
 }
 
 /**
- * `helper-runtime`: HELPER_RUNTIME_VIEW opens the helper's card with its runtime
+ * `helper-runtime`: HELPER_RUNTIME_VIEW opens the helper's `details` with its runtime
  * select in view, and that page passes every check of checkPage. No screenshot,
  * and known-issues.json cannot allowlist it.
  */

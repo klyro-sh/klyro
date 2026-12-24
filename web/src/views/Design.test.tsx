@@ -146,7 +146,7 @@ describe("the Design page", () => {
   it("shows the components after the tokens, and says how to see both themes", () => {
     render(<Design />);
     const components = within(screen.getByRole("region", { name: "Components" }));
-    expect(components.getByText(/Switch the theme in Settings, under Appearance, to see each component in light and dark\./)).toBeDefined();
+    expect(components.getByText(/Switch the theme in Settings, under General, to see each component in light and dark\./)).toBeDefined();
     expect(components.getAllByRole("heading", { level: 3 }).map((h) => h.textContent)).toContain("Button");
   });
 });

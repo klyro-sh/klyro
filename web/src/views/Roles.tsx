@@ -5,7 +5,7 @@ import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../sr
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
-import { Badge, Button, Card, ErrorState, TextField } from "../components";
+import { Badge, Button, ErrorState, TextField } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
@@ -16,7 +16,7 @@ import { SectionHeading } from "./settings/SectionHeading";
 import { DraftRow, MacSettingRow, type SettingResult as Result, useDraft } from "./settings/SettingRow";
 
 /**
- * The Roles section: one card per role with its parameters, its effective
+ * The Roles section: one line per role that opens to its parameters, its effective
  * prompt (read-only) and the owner's additions. The shipped prompts live in
  * the repo and never change here; only the additions do. `changed` reads again
  * what a role's runtime decides elsewhere on the page.
@@ -96,79 +96,73 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
       {(["manager", "worker", "triage"] as const).map((name) => {
         const role = byName.get(name);
         return (
-          <Card className="setting-role" key={name}>
-            <details>
-              <RoleSummary
-                name={name}
-                says={[sessionValues[name].choices.runtime, sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]}
-                edited={role !== undefined && role.additions !== ""}
-              />
-              <div className="setting-list">
-                {view !== undefined && (
-                  <RuntimeRow
-                    setting={`sessions.${name}.runtime`}
-                    configured={sessionValues[name].runtime}
-                    fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
-                    ids={runtimes.sessionIds}
-                    save={(key, value) => saveRuntime(key, value, view.passkey)}
-                  />
-                )}
-                <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
-              </div>
-              {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
-            </details>
-          </Card>
+          <details className="setting-role" key={name}>
+            <RoleSummary
+              name={name}
+              says={[sessionValues[name].choices.runtime, sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]}
+              edited={role !== undefined && role.additions !== ""}
+            />
+            <div className="setting-list">
+              {view !== undefined && (
+                <RuntimeRow
+                  setting={`sessions.${name}.runtime`}
+                  configured={sessionValues[name].runtime}
+                  fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
+                  ids={runtimes.sessionIds}
+                  save={(key, value) => saveRuntime(key, value, view.passkey)}
+                />
+              )}
+              <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
+            </div>
+            {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
+          </details>
         );
       })}
       {view !== undefined && (
-        <Card className="setting-role">
-          <details>
-            <RoleSummary name="Blind pick" says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
-            <div className="setting-list">
-              <RuntimeRow
-                setting="inbox.blindPickRuntime"
-                configured={runtimes.blindPick}
-                fallbackText={`Default (${runtimes.default})`}
-                ids={runtimes.ids}
-                save={(key, value) => saveRuntime(key, value, view.passkey)}
-              />
-              {blindPickModel !== undefined && <ConfigFieldRow field={blindPickModel} fields={config.view?.fields ?? []} save={config.save} />}
-            </div>
-          </details>
-        </Card>
+        <details className="setting-role">
+          <RoleSummary name="Blind pick" says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
+          <div className="setting-list">
+            <RuntimeRow
+              setting="inbox.blindPickRuntime"
+              configured={runtimes.blindPick}
+              fallbackText={`Default (${runtimes.default})`}
+              ids={runtimes.ids}
+              save={(key, value) => saveRuntime(key, value, view.passkey)}
+            />
+            {blindPickModel !== undefined && <ConfigFieldRow field={blindPickModel} fields={config.view?.fields ?? []} save={config.save} />}
+          </div>
+        </details>
       )}
       {view?.roles.some((r) => r.kind === "agent") && <h3>Helper agents</h3>}
       {(view?.roles ?? [])
         .filter((r) => r.kind === "agent")
         .map((role) => (
-          <Card className="setting-role" key={role.name}>
-            <details>
-              <RoleSummary name={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
-              <div className="setting-list">
-                {role.runtime !== undefined && (
-                  <RuntimeRow
-                    setting={`sessions.agentRuntimes.${role.name}`}
-                    name="Runtime"
-                    configured={role.runtime}
-                    fallbackText="In the session that calls it"
-                    ids={runtimes.helperIds}
-                    save={(key, value) => saveRuntime(key, value, view?.passkey === true)}
-                  />
-                )}
-                <AgentModel role={role} save={setModel} />
-                <p className="setting-tools">
-                  <span>Tools</span> <code>{role.tools ?? "all"}</code>
-                </p>
-              </div>
-              <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
-            </details>
-          </Card>
+          <details className="setting-role" key={role.name}>
+            <RoleSummary name={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
+            <div className="setting-list">
+              {role.runtime !== undefined && (
+                <RuntimeRow
+                  setting={`sessions.agentRuntimes.${role.name}`}
+                  name="Runtime"
+                  configured={role.runtime}
+                  fallbackText="In the session that calls it"
+                  ids={runtimes.helperIds}
+                  save={(key, value) => saveRuntime(key, value, view?.passkey === true)}
+                />
+              )}
+              <AgentModel role={role} save={setModel} />
+              <p className="setting-tools">
+                <span>Tools</span> <code>{role.tools ?? "all"}</code>
+              </p>
+            </div>
+            <Prompt role={role} max={view?.maxAdditions ?? 0} save={savePrompt} />
+          </details>
         ))}
     </section>
   );
 }
 
-/** A role's card while closed: its name, what it runs on, and whether its prompt has the owner's additions. */
+/** A role's line, which stays while it is open: its name, what it runs on, and whether its prompt has the owner's additions. */
 function RoleSummary({ name, says, edited }: { name: string; says: readonly string[]; edited: boolean }) {
   return (
     <summary>

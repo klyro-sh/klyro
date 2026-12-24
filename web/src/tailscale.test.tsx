@@ -151,7 +151,7 @@ const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise
     change: async () => {
       const additions = screen.getByLabelText("manager additions");
       fireEvent.change(additions, { target: { value: "Be brief." } });
-      await click(button(additions.closest(".k-card") as HTMLElement, "Save additions"));
+      await click(button(additions.closest(".setting-role") as HTMLElement, "Save additions"));
     },
     action: { kind: "prompt", role: "manager", text: "Be brief." },
     route: "/api/roles/prompt",
