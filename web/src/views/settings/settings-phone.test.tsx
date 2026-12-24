@@ -301,6 +301,27 @@ describe("Settings on a phone", () => {
     expectList();
   });
 
+  it("puts the list in place of a marked section when the browser has nothing to go back to", async () => {
+    await load("/settings");
+    await tap(row("Tracks"));
+    vi.mocked(history.back).mockImplementationOnce(() => undefined);
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(backButton());
+      act(() => void vi.advanceTimersByTime(999));
+      expect(screen.getByRole("heading", { level: 1 }).textContent).toBe("Tracks");
+      act(() => void vi.advanceTimersByTime(1));
+    } finally {
+      vi.useRealTimers();
+    }
+    expectList();
+    expect(focused()).toBe(row("Tracks"));
+    expect(history.state).toBeNull();
+    // The rows work again.
+    await tap(row("Roles"));
+    expect(focused()).toBe(backButton());
+  });
+
   it("opens a section again with Forward, with the focus on Back", async () => {
     await load("/settings");
     await tap(row("Tracks"));

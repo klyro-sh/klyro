@@ -12,6 +12,9 @@ const LIST = "/settings";
 /** The id of a section that is gone, and the one that holds its rows now: an old link still opens them. */
 const FORMER_SECTIONS: ReadonlyMap<string, SectionId> = new Map([["feedback", "housekeeping"]]);
 
+/** How long Back waits for the browser to go back, in milliseconds. It sends no event when there is no entry to go to. */
+const BACK_WAIT = 1000;
+
 /** How the page came to a place: "load" is a page load, "pop" the browser's Back or Forward, "move" anything the owner pressed here. */
 type Arrival = "load" | "pop" | "move";
 
@@ -58,8 +61,12 @@ export function usePlace(moved: boolean) {
   /** On a phone, a section shows and no search. */
   const alone = narrow && !listed;
   const searching = !alone && query.trim() !== "";
-  /** From history.back() until its popstate. */
-  const leaving = useRef(false);
+  /** The timer that runs from history.back() until its popstate. */
+  const leaving = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const left = () => {
+    clearTimeout(leaving.current);
+    leaving.current = undefined;
+  };
 
   const arrive = (arrival: Arrival, followed = false) => {
     setPlace((was) => readPlace({ arrival, from: was.section, followed }));
@@ -67,15 +74,18 @@ export function usePlace(moved: boolean) {
   };
   useEffect(() => {
     const onPop = () => {
-      leaving.current = false;
+      left();
       arrive("pop");
     };
     addEventListener("popstate", onPop);
-    return () => removeEventListener("popstate", onPop);
+    return () => {
+      removeEventListener("popstate", onPop);
+      left();
+    };
   }, []);
 
   const open = (href: string) => {
-    if (leaving.current) return;
+    if (leaving.current !== undefined) return;
     if (alone) history.replaceState(history.state, "", href);
     else if (location.pathname + location.search !== href) history.pushState(narrow ? { [MARK]: true } : null, "", href);
     arrive("move", searching);
@@ -85,16 +95,21 @@ export function usePlace(moved: boolean) {
     event.preventDefault();
     open(href);
   };
+  const putList = () => {
+    left();
+    history.replaceState(null, "", LIST);
+    arrive("move");
+  };
   const back = () => {
-    if (leaving.current) return;
-    // A tab that was duplicated may hold a marked entry and nothing before it.
+    if (leaving.current !== undefined) return;
+    // A tab that was duplicated may hold a marked entry and nothing before it. The length also counts the entries after
+    // this one, so the timer covers a marked entry that is the first of several.
     if (isMarked() && history.length > 1) {
-      leaving.current = true;
+      leaving.current = setTimeout(putList, BACK_WAIT);
       history.back();
       return;
     }
-    history.replaceState(null, "", LIST);
-    arrive("move");
+    putList();
   };
   return { place, narrow, listed, alone, query, setQuery, searching, open, go, back };
 }
