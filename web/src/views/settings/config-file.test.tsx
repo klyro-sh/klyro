@@ -6,8 +6,9 @@ import { configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { fail } from "../../test-fetch";
-import { click, useConfigServer } from "./test-config-server";
+import { useConfigServer } from "./test-config-server";
 import { splitHelp } from "./SettingRow";
+import { flipKey } from "./test-bar";
 import { configView } from "./test-defaults";
 import { APPLIES, moreOf, outside } from "./test-row";
 
@@ -62,7 +63,7 @@ describe("the Config file section", () => {
     await server.open(PATH);
     const reads = () => server.calls.filter((c) => c.path === "/api/admin/config" && c.body === undefined).length;
     const before = reads();
-    await click(screen.getByLabelText(SETTINGS_HELP["janitor.docker"]!.title));
+    await flipKey("janitor.docker");
     expect(text()).toBe('{\n  "janitor": {\n    "docker": false\n  }\n}');
     expect(reads()).toBe(before);
   });

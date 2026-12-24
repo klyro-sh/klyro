@@ -10,7 +10,7 @@ import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
-import { barCommand, saveKey, saveOf } from "./test-bar";
+import { barCommand, flipKey, saveKey, saveOf } from "./test-bar";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -170,7 +170,6 @@ describe("the Safety section", () => {
     await open(undefined, configView({ [FOLDERS]: JSON.stringify(["/<img src=x>"]), [COMMAND]: '"/<img src=x>"' }));
     expect(items(FOLDERS)).toEqual(["/<img src=x>"]);
     expect(field(COMMAND).value).toBe("/<img src=x>");
-    expect(within(rowOf(GUARD)).getByText(`klyro config set ${GUARD} false`)).toBeTruthy();
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });
@@ -239,7 +238,7 @@ describe("reading the config", () => {
   it("shares a save with the other sections", async () => {
     await open();
     routes["POST /api/admin/config"] = { command: "klyro config set janitor.docker false", config: configView({ "janitor.docker": "false", [HOSTS]: '["a.example"]' }) };
-    await click(field("janitor.docker"));
+    await flipKey("janitor.docker");
     expect(items(HOSTS)).toEqual(["a.example"]);
   });
 });
@@ -350,20 +349,25 @@ describe("saving", () => {
     expect(button(HOSTS, "Add").disabled).toBe(false);
   });
 
-  it("keeps the sandbox switch as saved until the server answers, and sends one change", async () => {
+  it("shows the sandbox switch as being saved until the server answers, and sends one change", async () => {
     await open();
     const answer = hold("POST /api/admin/config");
-    expect(within(rowOf(SANDBOX)).getByText(`klyro config set ${SANDBOX} false`)).toBeTruthy();
     await click(field(SANDBOX));
-    expect(field(SANDBOX).checked).toBe(true);
+    expect(barCommand()).toBe(`klyro config set ${SANDBOX} false`);
+    await press(SANDBOX);
+    expect(field(SANDBOX).disabled).toBe(true);
+    expect(saveOf(SANDBOX)?.getAttribute("aria-busy")).toBe("true");
+    expect(within(rowOf(SANDBOX)).queryByText(CHANGED)).toBeNull();
     expect(resultOf(SANDBOX)?.textContent).toBe("");
     const sent = sentBodies().length;
-    await click(field(SANDBOX));
+    await press(SANDBOX);
     await click(resetOf(SANDBOX));
     expect(sentBodies()).toHaveLength(sent);
     expect(confirm).toHaveBeenCalledOnce();
     await answer({ command: "x", config: configView({ [SANDBOX]: "false" }) });
     expect(field(SANDBOX).checked).toBe(false);
+    expect(within(rowOf(SANDBOX)).getByText(CHANGED)).toBeTruthy();
+    expect(saveOf(SANDBOX)).toBeNull();
     expect(resultOf(SANDBOX)?.textContent).toBe("Ran: x");
   });
 
@@ -381,7 +385,7 @@ describe("saving", () => {
 
 describe("the Claude Code rows", () => {
   it.each([
-    ["the guard", GUARD, {}, "false", () => click(field(GUARD))],
+    ["the guard", GUARD, {}, "false", () => flipKey(GUARD)],
     ["the permission mode", MODE, {}, "plan", () => (type(MODE, "plan"), press(MODE))],
     ["an unset permission mode", MODE, { [MODE]: '"plan"' }, "null", () => (type(MODE, ""), press(MODE))],
     ["the command", COMMAND, {}, "/opt/claude", () => (type(COMMAND, "/opt/claude"), press(COMMAND))],
@@ -405,24 +409,25 @@ describe("the Claude Code rows", () => {
     expect(saveOf(MODE)).toBeNull();
   });
 
-  it("shows the guard as saved while the answer is held back, and after a refusal", async () => {
+  it("marks the guard as changed only once the server has accepted it, and keeps a refused draft in the bar", async () => {
     await open();
     const answer = hold("POST /api/admin/config");
-    await click(field(GUARD));
+    await flipKey(GUARD);
     expect(sentTo("/api/admin/config")).toHaveLength(1);
-    expect(field(GUARD).checked).toBe(true);
+    expect(within(rowOf(GUARD)).queryByText(CHANGED)).toBeNull();
     await answer({ command: "x", config: configView({ [GUARD]: "false" }) });
-    expect(field(GUARD).checked).toBe(false);
+    expect(within(rowOf(GUARD)).getByText(CHANGED)).toBeTruthy();
     routes["POST /api/admin/config"] = fail(409, "the server says no");
-    await click(field(GUARD));
-    expect(field(GUARD).checked).toBe(false);
+    await flipKey(GUARD);
+    expect(within(rowOf(GUARD)).getByText(CHANGED)).toBeTruthy();
+    expect(saveOf(GUARD)).not.toBeNull();
     expect(resultOf(GUARD)?.textContent).toBe("Not changed: the server says no");
   });
 
   it("needs a passkey for each, and sends nothing without one", async () => {
     routes["GET /api/admin/remote"] = remoteView(false);
     await open(undefined, configView({}, false));
-    await click(field(GUARD));
+    await flipKey(GUARD);
     type(MODE, "plan");
     await press(MODE);
     type(COMMAND, "/opt/claude");
@@ -484,8 +489,8 @@ describe("the focus after a save", () => {
 
 describe("the question before a change", () => {
   const cases: ReadonlyArray<[string, string, Record<string, string>, () => Promise<unknown>]> = [
-    ["turning the sandbox off", SANDBOX, {}, () => click(field(SANDBOX))],
-    ["turning the guard off", GUARD, {}, () => click(field(GUARD))],
+    ["turning the sandbox off", SANDBOX, {}, () => flipKey(SANDBOX)],
+    ["turning the guard off", GUARD, {}, () => flipKey(GUARD)],
     ["saving a permission mode", MODE, {}, () => (type(MODE, "plan"), press(MODE))],
     ["saving Not set", MODE, { [MODE]: '"plan"' }, () => (type(MODE, ""), press(MODE))],
     ["saving the command", COMMAND, {}, () => (type(COMMAND, "/opt/claude"), press(COMMAND))],
@@ -526,8 +531,8 @@ describe("the question before a change", () => {
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(sentBodies()).toEqual([]);
     expect(resultOf(key)?.textContent).toBe("");
-    // A switch still shows the saved value.
-    if (key === SANDBOX || key === GUARD) expect(field(key).checked).toBe(true);
+    // The draft stays, and the bar still says that it is not saved.
+    expect(saveOf(key)).not.toBeNull();
   });
 
   it.each([
@@ -538,6 +543,8 @@ describe("the question before a change", () => {
   ])("asks nothing when %s turns %s on, and still signs it", async (_, key, control) => {
     await open(undefined, configView({ [key]: "false" }));
     await click(control());
+    expect(sentBodies()).toEqual([]);
+    await press(key);
     expect(confirm).not.toHaveBeenCalled();
     expect(sentTo("/api/admin/sign")).toEqual([{ action: { kind: "config", key, value: "true" } }]);
     expect(sentTo("/api/admin/config")).toEqual([{ key, value: "true", assertion: { id: "cred" } }]);
@@ -559,7 +566,7 @@ describe("the gates", () => {
     await press(TRUST);
   };
   /** Each gate with a value that is not its default, as saved and as sent, and how the owner changes it there and back. */
-  const switched = (key: string, value: "true" | "false") => [key, value, value, () => click(field(key)), value === "true" ? "false" : "true", () => click(field(key))] as const;
+  const switched = (key: string, value: "true" | "false") => [key, value, value, () => flipKey(key), value === "true" ? "false" : "true", () => flipKey(key)] as const;
   const chosen = (key: string, value: string) => [key, `"${value}"`, value, choose(key, value), "ask", choose(key, "ask")] as const;
   const GATES: ReadonlyArray<readonly [key: string, saved: string, sent: string, loosen: () => Promise<unknown>, back: string, tighten: () => Promise<unknown>]> = [
     switched("gates.autoMerge", "true"),
@@ -629,7 +636,7 @@ describe("a change that is refused", () => {
     routes["GET /api/admin/remote"] = remoteView(false);
     await open(undefined, configView({}, false));
     expect(safety().querySelector("p.notice")?.textContent).toContain("needs your passkey");
-    await click(field(SANDBOX));
+    await flipKey(SANDBOX);
     expect(resultOf(SANDBOX)?.textContent).toMatch(/^Not changed: sessions\.sandbox\.enabled needs your passkey/);
     expect(resultOf(SANDBOX)?.className).toBe("status error");
     expect(sentBodies()).toEqual([]);
@@ -654,8 +661,9 @@ describe("a change that is refused", () => {
   ])("posts no change when %s", async (_, breakIt, message) => {
     await open();
     breakIt();
-    await click(field(SANDBOX));
-    expect(field(SANDBOX).checked).toBe(true);
+    await flipKey(SANDBOX);
+    expect(within(rowOf(SANDBOX)).queryByText(CHANGED)).toBeNull();
+    expect(saveOf(SANDBOX)?.disabled).toBe(false);
     expect(resultOf(SANDBOX)?.textContent).toBe(`Not changed: ${message}`);
     add(HOSTS, "a.example");
     await press(HOSTS);
@@ -665,12 +673,13 @@ describe("a change that is refused", () => {
     expect(sentTo("/api/admin/config")).toEqual([]);
   });
 
-  it.each([409, 400])("shows the server's message on a %i and keeps the saved value", async (status) => {
+  it.each([409, 400])("shows the server's message on a %i and keeps the draft", async (status) => {
     await open();
     routes["POST /api/admin/config"] = fail(status, "the server says no");
-    await click(field(SANDBOX));
+    await flipKey(SANDBOX);
     expect(resultOf(SANDBOX)?.textContent).toBe("Not changed: the server says no");
-    expect(field(SANDBOX).checked).toBe(true);
+    expect(within(rowOf(SANDBOX)).queryByText(CHANGED)).toBeNull();
+    expect(saveOf(SANDBOX)).not.toBeNull();
     type(NO_SANDBOX, "guard-only");
     await press(NO_SANDBOX);
     expect(resultOf(NO_SANDBOX)?.textContent).toBe("Not changed: the server says no");

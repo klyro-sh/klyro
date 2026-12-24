@@ -14,7 +14,7 @@ import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 import { CHANGED, expectRow, outside } from "./views/settings/test-row";
-import { saveKey, saveLabel } from "./views/settings/test-bar";
+import { flipKey, saveKey, saveLabel } from "./views/settings/test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -139,7 +139,7 @@ const turnOff = () => click(button(card("Remote access"), "Turn off"));
 /** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */
 const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
   { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7"), ...config("github.checksApp.id", "7") },
-  { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => click(screen.getByLabelText(settingLabel("janitor.docker"))), ...config("janitor.docker", "false") },
+  { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => flipKey("janitor.docker"), ...config("janitor.docker", "false") },
   { name: "the Linear mapping in General", path: "/settings?setting=providers.linear", change: () => saveMapping(), ...config("providers.linear", JSON.stringify(MAPPING)) },
   { name: "the web app's port in Access", path: "/settings?section=access", change: () => save(settingLabel("inbox.port"), "6800"), ...config("inbox.port", "6800") },
   { name: "the runner's interval in General", path: "/settings", change: () => save(settingLabel("runner.intervalMinutes"), "10"), ...config("runner.intervalMinutes", "10") },
@@ -364,7 +364,7 @@ describe("what stays on the Mac", () => {
     await open("/settings?section=safety");
     const key = "gates.autoMerge";
     await waitFor(() => expect(rowsOf(key)).toHaveLength(1));
-    await act(async () => void fireEvent.click(screen.getByLabelText(settingLabel(key))));
+    await flipKey(key);
     expect(confirm).toHaveBeenCalledOnce();
     expect(sent()).toEqual([
       { path: "/api/sign/challenge", body: { action: { kind: "settings", change: { kind: "config", key, value: "true" } } } },

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { type Act, type Change, EMPTY, reduce, type State } from "./bar-state";
 
 describe("reduce", () => {
-  const change = (id: string, to = "2"): Change => ({ id, label: id, from: "1", to, command: `set ${id} ${to}`, busy: false, handle: { save: async () => undefined, undo: () => {}, row: { current: null } } });
+  const change = (id: string, to = "2"): Change => ({ id, label: id, from: "1", to, command: `set ${id} ${to}`, handle: { save: async () => undefined, undo: () => {}, row: { current: null } } });
   const put = (id: string, to?: string): Act => ({ kind: "put", change: change(id, to), edited: true });
   const drop = (id: string): Act => ({ kind: "drop", id, edited: false });
   const start = (id: string): Act => ({ kind: "start", id });

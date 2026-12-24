@@ -10,7 +10,7 @@ import { App, isRemote, viewFor } from "./App";
 import { Now } from "./views/Now";
 import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
-import { barButton, barCommand, barLine, saveKey, saveLabel } from "./views/settings/test-bar";
+import { barButton, barCommand, barLine, flipKey, flipLabel, saveKey, saveLabel } from "./views/settings/test-bar";
 
 // xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
@@ -368,9 +368,9 @@ describe("over Tailscale with remote.full", () => {
         file: "{}",
       } satisfies ConfigView;
       render(<App remote />);
-      const input = await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
-      await act(async () => fireEvent.click(input));
-      expect(await screen.findByText(`Not changed: ${REFUSED}`)).toBeTruthy();
+      await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
+      await flipKey("janitor.docker");
+      expect(await screen.findByText(`Not changed: ${REFUSED}`, { selector: "p.status" })).toBeTruthy();
       expect(calls.some((c) => c.path === "/api/admin/config" && c.body !== undefined)).toBe(false);
     });
 
@@ -417,9 +417,9 @@ describe("over Tailscale with remote.full", () => {
     } satisfies ConfigView;
     routes["POST /api/admin/config"] = fail(403, refused);
     render(<App remote />);
-    const docker = await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
-    await act(async () => fireEvent.click(docker));
-    expect(await screen.findByText(`Not changed: ${refused}`)).toBeTruthy();
+    await screen.findByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
+    await flipKey("janitor.docker");
+    expect(await screen.findByText(`Not changed: ${refused}`, { selector: "p.status" })).toBeTruthy();
   });
 
   it("signs a General change with a remote passkey, and never sends it unsigned", async () => {
@@ -444,10 +444,10 @@ describe("over Tailscale with remote.full", () => {
     routes["POST /api/sign/challenge"] = { challenge: "abc" };
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App remote />);
-    const box = await screen.findByLabelText("o/r#1 Auto merge");
+    await screen.findByLabelText("o/r#1 Auto merge");
     // Wait for the remote view, so the local passkey would have been asked for were this the localhost page.
     await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
-    await act(async () => fireEvent.click(box));
+    await flipLabel("o/r#1 Auto merge");
     expect(calls.find((c) => c.path === "/api/sign/challenge")?.body).toEqual({ action: { kind: "settings", change: { kind: "switch", track: "o/r#1", name: "autoMerge", value: "true" } } });
     expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
   });
@@ -797,6 +797,8 @@ describe("Settings", () => {
     // Found before act(): act holds back renders until it ends, so a find inside it never sees the page.
     const box = await screen.findByLabelText("o/r#1 Auto merge");
     await act(async () => fireEvent.click(box));
+    expect(confirm).not.toHaveBeenCalled();
+    await saveLabel("o/r#1 Auto merge");
     expect(confirm).toHaveBeenCalledOnce();
     // The question is the catalogue's, word for word.
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
@@ -810,8 +812,8 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 Passkey for ask-first answers");
-    fireEvent.click(box);
+    await screen.findByLabelText("o/r#1 Passkey for ask-first answers");
+    await flipLabel("o/r#1 Passkey for ask-first answers");
     expect(confirm).toHaveBeenCalledOnce();
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.requireSignature"]?.confirm?.text}`);
     expect(confirm).toHaveBeenCalledWith("o/r#1: Answers to ask-first decisions on this track, merges included, will no longer need your passkey. Turn it off?");
@@ -824,8 +826,8 @@ describe("Settings", () => {
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 Auto merge");
-    fireEvent.click(box);
+    await screen.findByLabelText("o/r#1 Auto merge");
+    await flipLabel("o/r#1 Auto merge");
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
     expect(calls.filter((c) => c.body !== undefined)).toEqual([]);
   });
@@ -1596,11 +1598,11 @@ describe("Settings admin", () => {
     expect(await screen.findByText("https://mac.tail1234.ts.net:8443/inbox")).toBeTruthy();
     expect(screen.getByText("http://localhost:6767/inbox")).toBeTruthy();
     expect(await screen.findByText("/h/.config/klyro/config.json")).toBeTruthy();
-    const docker = screen.getByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "");
-    expect(screen.getByText("klyro config set janitor.docker false")).toBeTruthy();
-    await act(async () => fireEvent.click(docker));
+    await act(async () => fireEvent.click(screen.getByLabelText(SETTINGS_HELP["janitor.docker"]?.title ?? "")));
+    expect(barCommand()).toBe("klyro config set janitor.docker false");
+    await saveKey("janitor.docker");
     expect(calls.find((c) => c.path === "/api/admin/config" && c.body !== undefined)?.body).toEqual({ key: "janitor.docker", value: "false" });
-    expect(await screen.findByText("Ran: klyro config set janitor.docker false")).toBeTruthy();
+    expect(await screen.findByText("Ran: klyro config set janitor.docker false", { selector: "p.status" })).toBeTruthy();
   });
 
   it("needs the passkey to remove a device key once one is registered, and sends nothing without it", async () => {

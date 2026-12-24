@@ -11,7 +11,7 @@ import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_DEFAULTS }
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
-import { barCommand, saveLabel, saveOfLabel } from "./test-bar";
+import { barCommand, barLine, flipLabel, saveLabel, saveOfLabel } from "./test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -197,13 +197,16 @@ describe("Settings rows", () => {
 });
 
 describe("Settings switches", () => {
-  it("shows the command a switch runs before it is clicked", async () => {
+  it("shows in the bar the command a switch runs once it is pressed", async () => {
     at("/settings?section=tracks");
     routes["GET /api/settings"] = withSettings({}, { autoMerge: true });
     render(<App />);
     await screen.findByLabelText("o/r#1 Auto merge");
-    expect(within(rowOf("o/r#1 Auto merge")).getByText("klyro track set o/r#1 autoMerge false")).toBeTruthy();
-    expect(within(rowOf("o/r#1 Quality gate")).getByText("klyro track set o/r#1 qualityGate false")).toBeTruthy();
+    for (const [label, name] of [["o/r#1 Auto merge", "autoMerge"], ["o/r#1 Quality gate", "qualityGate"]] as const) {
+      fireEvent.click(screen.getByLabelText(label));
+      expect([barLine(), barCommand()]).toEqual([`${label}: On to Off`, `klyro track set o/r#1 ${name} false`]);
+    }
+    expect(sentBodies()).toEqual([]);
   });
 });
 
@@ -217,20 +220,20 @@ describe("Settings risk confirmation", () => {
     expect(confirm).toHaveBeenCalledOnce();
   });
 
-  it("sends nothing and leaves the switch off when the owner declines auto merge", async () => {
+  it("sends nothing and leaves the change in the bar when the owner declines auto merge", async () => {
     at("/settings?section=tracks");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/admin/remote"] = remoteView(true);
     const confirm = vi.fn(() => false);
     vi.stubGlobal("confirm", confirm);
     render(<App />);
-    const box = (await screen.findByLabelText("o/r#1 Auto merge")) as HTMLInputElement;
+    await screen.findByLabelText("o/r#1 Auto merge");
     await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
-    await act(async () => fireEvent.click(box));
+    await flipLabel("o/r#1 Auto merge");
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.autoMerge"]?.confirm?.text}`);
     expect(sentBodies()).toEqual([]);
     expect(calls.some((c) => c.path === "/api/admin/sign")).toBe(false);
-    expect(box.checked).toBe(false);
+    expect(saveOfLabel("o/r#1 Auto merge")).not.toBeNull();
   });
 
   it("signs turning the quality gate off with the local passkey, and sends nothing when that is refused", async () => {
@@ -240,12 +243,12 @@ describe("Settings risk confirmation", () => {
     routes["POST /api/admin/sign"] = fail(403, "refused");
     vi.stubGlobal("confirm", vi.fn(() => true));
     render(<App />);
-    const box = await screen.findByLabelText("o/r#1 Quality gate");
+    await screen.findByLabelText("o/r#1 Quality gate");
     await waitFor(() => expect(calls.some((c) => c.path === "/api/admin/remote")).toBe(true));
     await act(async () => {});
-    await act(async () => fireEvent.click(box));
+    await flipLabel("o/r#1 Quality gate");
     expect(posted("/api/admin/sign")).toEqual([{ action: { kind: "switch", track: "o/r#1", name: "qualityGate", value: "false" } }]);
-    expect(await screen.findByText(/^Not changed:/)).toBeTruthy();
+    expect(await within(rowOf("o/r#1 Quality gate")).findByText(/^Not changed:/, { selector: "p.status" })).toBeTruthy();
     expect(posted("/api/settings")).toEqual([]);
   });
 
@@ -265,11 +268,13 @@ describe("Settings risk confirmation", () => {
     await act(async () => {});
     const reset = within(rowOf("o/r#1 Scenario before merge")).getByRole("button", { name: "Reset o/r#1 Scenario before merge to default" });
     await act(async () => fireEvent.click(reset));
+    expect(confirm).not.toHaveBeenCalled();
+    await saveLabel("o/r#1 Scenario before merge");
     expect(confirm).toHaveBeenCalledWith(`o/r#1: ${SETTINGS_HELP["track.scenarioBeforeMerge"]?.confirm?.text}`);
     expect(sentBodies()).toEqual([]);
 
     answer = true;
-    await act(async () => fireEvent.click(reset));
+    await saveLabel("o/r#1 Scenario before merge");
     await waitFor(() => expect(posted("/api/settings")).toHaveLength(1));
     expect(posted("/api/admin/sign")).toEqual([{ action: { kind: "switch", track: "o/r#1", name: "scenarioBeforeMerge", value: "false" } }]);
     const order = calls.filter((c) => c.body !== undefined).map((c) => c.path);
@@ -481,16 +486,15 @@ describe("Settings links and search", () => {
     changedNothing();
   });
 
-  it("leaves a switch as saved, and still asks before the owner's own click changes it", async () => {
+  it("leaves a switch as saved, and still asks before the owner's own change is sent", async () => {
     await open(AUTO_MERGE);
     const box = screen.getByLabelText("o/r#1 Auto merge") as HTMLInputElement;
     expect(focused()).toBe(box);
     expect(box.checked).toBe(false);
     changedNothing();
-    await act(async () => fireEvent.click(box));
+    await flipLabel("o/r#1 Auto merge");
     expect(confirm).toHaveBeenCalledOnce();
     expect(sentBodies()).toEqual([]);
-    expect(box.checked).toBe(false);
   });
 
   it("follows a row's Link in place, once per address, and leaves a modified click to the browser", async () => {
@@ -744,7 +748,7 @@ describe("Settings tabs", () => {
     expect(others.filter((name) => names.has(name))).toEqual([]);
   });
 
-  it("has the search in the heading's line, then the status line, then the tabs", async () => {
+  it("has the search in the heading's line, then what it says of its results, then the tabs", async () => {
     await open("/settings");
     const find = screen.getByLabelText("Find a setting") as HTMLInputElement;
     expect(find.placeholder).toBe("Find a setting");
@@ -756,12 +760,12 @@ describe("Settings tabs", () => {
     expect(status.compareDocumentPosition(list()) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
-  it("waits for the first answer with the search and the tabs, not with the heading and the status line", async () => {
+  it("waits for the first answer with the search and the tabs, not with the heading", async () => {
     routes["GET /api/settings"] = fail(500, "config.json is broken");
     at("/settings");
     render(<App />);
     expect(await screen.findByText("config.json is broken")).toBeTruthy();
-    expect(screen.getByRole("heading", { level: 1, name: "Settings" }).parentElement!.nextElementSibling?.getAttribute("role")).toBe("status");
+    expect(screen.getByRole("heading", { level: 1, name: "Settings" })).toBeTruthy();
     expect(screen.queryByLabelText("Find a setting")).toBeNull();
     expect(screen.queryByRole("tablist")).toBeNull();
   });

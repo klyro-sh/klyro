@@ -24,8 +24,6 @@ export interface ChangeText {
   /** The command it runs; none with an error. */
   readonly command?: string | undefined;
   readonly error?: string | undefined;
-  /** The row sends something of its own, such as Reset of a saved mapping. */
-  readonly busy: boolean;
 }
 
 export interface Change extends ChangeText {

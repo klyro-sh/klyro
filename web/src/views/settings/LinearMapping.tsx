@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { configCommand } from "../../../../src/web/shared-admin";
 import { TextField } from "../../components";
 import type { RowProps } from "./ConfigSection";
@@ -23,6 +22,12 @@ function mappingDraft(json: string): MappingDraft {
   return { workspace: text("workspace"), prefix: text("prefix"), team: text("team"), repo: text("repo") };
 }
 
+/** The `providers.linear` value the fields stand for; none while all four are empty. */
+function mappingText(draft: MappingDraft): string {
+  const value = mappingValue(draft);
+  return MAPPING_FIELDS.every((name) => value[name] === "") ? NONE : JSON.stringify(value);
+}
+
 /** The Linear team mapping: four fields, saved and reset as one value of `providers.linear`. */
 export function LinearMappingRow({ field: { key }, saved, save }: RowProps) {
   const [result, sent] = useResult(save);
@@ -33,42 +38,28 @@ export function LinearMappingRow({ field: { key }, saved, save }: RowProps) {
     team: useDraft(before.team),
     repo: useDraft(before.repo),
   };
-  const [resetting, setResetting] = useState(false);
   const draft: MappingDraft = { workspace: drafts.workspace[0], prefix: drafts.prefix[0], team: drafts.team[0], repo: drafts.repo[0] };
-  const errors = invalidMapping(draft);
+  const value = mappingText(draft);
+  // Four empty fields are no mapping, which is a value of its own.
+  const errors = value === NONE ? {} : invalidMapping(draft);
   const label = settingLabel(key);
-  const mapped = saved !== NONE;
-  const value = JSON.stringify(mappingValue(draft));
-  const empty = MAPPING_FIELDS.every((name) => draft[name] === "");
   /** Puts a value in the fields, as `providers.linear` holds it. */
   const put = (json: string) => {
     const next = mappingDraft(json);
     for (const name of MAPPING_FIELDS) drafts[name][1](next[name]);
   };
   const error = Object.keys(errors).length === 0 ? undefined : "The mapping is not valid.";
-  /** Reset of a saved mapping is sent at once. */
-  const remove = async () => {
-    if (resetting || !confirmed(key, NONE)) return;
-    setResetting(true);
-    try {
-      await sent(NONE);
-    } finally {
-      setResetting(false);
-    }
-  };
   return (
     <SettingRow
       setting={key}
       shape="parts"
       // As a draft is written, so that the two compare.
-      saved={mapped ? JSON.stringify(mappingValue(before)) : NONE}
+      saved={mappingText(before)}
       fallback={NONE}
-      draft={empty ? NONE : value}
+      draft={value}
       error={error}
-      // Accepted, the saved value changes and the fields follow it; until then they keep what they hold.
-      onReset={() => (mapped ? void remove() : put(NONE))}
+      onReset={() => put(NONE)}
       edit={{ command: configCommand(key, value), onSave: async () => (error !== undefined || !confirmed(key, value) ? undefined : sent(value)), onUndo: put }}
-      busy={resetting}
       result={result}
     >
       {(describedBy, busy) => (

@@ -62,6 +62,6 @@ export function expectRow(row: HTMLElement, key: string, { name, shown = SHOWN_O
   within(more).getByRole("link", { name: `Link to ${label}`, hidden: true });
   const reset = within(more).queryByRole("button", { name: `Reset ${label} to default`, hidden: true });
   expect(reset !== null, key).toBe(!shown);
-  // The command a press runs, for a switch only.
-  expect(text.includes("A press runs klyro "), key).toBe(control.querySelector(".setting-control > .k-field [role=switch]") !== null);
+  // No control here changes a setting by itself.
+  expect(text, key).not.toContain("A press runs");
 }

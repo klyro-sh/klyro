@@ -5,7 +5,7 @@ import { describe, expect, it } from "vitest";
 import { configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { fail } from "../../test-fetch";
-import { barCommand, saveKey, saveOf } from "./test-bar";
+import { barButton, barCommand, saveKey, saveOf } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 
 const server = useConfigServer();
@@ -73,28 +73,60 @@ describe("the Linear mapping", () => {
     expect(sent()).toEqual(signedAndPosted(KEY, JSON.stringify({ ...SAVED, [name]: text })));
   });
 
-  it("asks before Reset of a saved mapping, posts null once and empties the fields", async () => {
+  it.each([
+    ["Reset", () => click(resetButton())],
+    ["the four fields emptied by hand", async () => type(EMPTY)],
+    ["four fields of spaces", async () => type({ workspace: " ", prefix: " ", team: " ", repo: " " })],
+  ])("takes %s of a saved mapping as null: it sends nothing until Save, which asks and posts it once", async (_, empty) => {
     await server.open(PATH, { values });
-    await click(resetButton());
+    await empty();
+    expect(row().querySelector(".k-error")).toBeNull();
+    expect(barCommand()).toBe(configCommand(KEY, "null"));
+    expect(server.confirm).not.toHaveBeenCalled();
+    expect(sent()).toEqual([]);
+    await save();
     expect(server.confirm).toHaveBeenCalledExactlyOnceWith(question(KEY));
     expect(sent()).toEqual(signedAndPosted(KEY, "null"));
     expect(shown()).toEqual(EMPTY);
     expect(resetButton().disabled).toBe(true);
   });
 
-  it("keeps a draft when Reset is declined or refused, and shows the refusal", async () => {
+  it("brings the four fields back with Undo after Reset", async () => {
     await server.open(PATH, { values });
     type({ prefix: "ENG" });
+    await click(resetButton());
+    expect(shown()).toEqual(EMPTY);
+    await click(barButton("Undo"));
+    expect(shown()).toEqual(SAVED);
+    expect(saveButton()).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it.each(NAMES)("has an error, and no Save, while only the %s is empty or only it is filled", async (name) => {
+    await server.open(PATH, { values });
+    type({ [name]: "" });
+    expect(row().querySelectorAll(".k-error")).toHaveLength(1);
+    expect(saveButton()).toBeNull();
+    type({ ...EMPTY, [name]: SAVED[name] });
+    expect(row().querySelectorAll(".k-error")).toHaveLength(3);
+    expect(saveButton()).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it("keeps the emptied fields when the question of a Reset is declined or its change refused, and shows the refusal", async () => {
+    await server.open(PATH, { values });
     server.agree = false;
     await click(resetButton());
+    await save();
     expect(sent()).toEqual([]);
-    expect(shown()).toEqual({ ...SAVED, prefix: "ENG" });
+    expect(shown()).toEqual(EMPTY);
     server.agree = true;
     server.routes["POST /api/admin/config"] = fail(400, 'tracker "linear" needs providers.linear');
-    await click(resetButton());
+    await save();
     expect(sent()).toEqual(signedAndPosted(KEY, "null"));
     expect(resultOf(KEY)).toBe('Not changed: tracker "linear" needs providers.linear');
-    expect(shown()).toEqual({ ...SAVED, prefix: "ENG" });
+    expect(shown()).toEqual(EMPTY);
+    expect(saveButton()).not.toBeNull();
   });
 
   it("only clears the draft on Reset while no mapping is saved", async () => {
@@ -129,7 +161,9 @@ describe("the Linear mapping", () => {
     await server.open(PATH, { values, passkey: false });
     type({ prefix: "ENG" });
     await save();
+    expect(resultOf(KEY)).toMatch(/^Not changed: providers\.linear needs your passkey/);
     await click(resetButton());
+    await save();
     expect(resultOf(KEY)).toMatch(/^Not changed: providers\.linear needs your passkey/);
     expect(sent()).toEqual([]);
   });

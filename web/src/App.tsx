@@ -13,6 +13,7 @@ import { Navigation } from "./Navigation";
 import { AUTHORIZE_PATH, AUTHORIZE_TITLE, PLACES, type PlacePath, REMOTE_PLACES, tabTitle, TITLES, type ViewPath } from "./places";
 import { appliedTheme, onThemeChange } from "./theme";
 import { TrackNamesProvider } from "./track-names";
+import { mayLeave } from "./unsaved";
 import { Authorize } from "./views/Authorize";
 import { Design } from "./views/Design";
 import { Inbox } from "./views/Inbox";
@@ -232,7 +233,10 @@ function Page({ remote }: { remote: boolean }) {
     // Over Tailscale that holds with remote.full on; with it off, /sessions shows no terminal.
     if (all && (to === "/sessions" || path === "/sessions")) return;
     event.preventDefault();
-    if (to !== path || authorize) return openPlace(to);
+    if (to !== path || authorize) {
+      if (mayLeave()) openPlace(to);
+      return;
+    }
     // The place that is open: back to its own address, which a view that follows the address hears as a popstate, or to its top.
     if (fullAddress() !== to) {
       history.pushState(null, "", to);

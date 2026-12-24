@@ -11,7 +11,7 @@ import { removePasskey, stubPasskey } from "../../test-passkey";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { CHANGED, expectRow } from "./test-row";
-import { saveKey, saveOf } from "./test-bar";
+import { flipKey, saveKey, saveOf } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -317,16 +317,16 @@ describe("the full portal", () => {
     await open({ remote: { enabled: true, login: "o@example.com" } });
     expect(part("Remote access").textContent).not.toContain("Full portal");
     agree = false;
-    await click(field(FULL));
+    await flipKey(FULL);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(FULL));
     expect(sent()).toEqual([]);
-    expect(field(FULL).checked).toBe(false);
+    expect(saveOf(FULL)).not.toBeNull();
   });
 
   it("signs exactly the change it posts, also while remote access is off, and reads Remote access again", async () => {
     await open();
     const before = reads("/api/admin/remote");
-    await click(field(FULL));
+    await flipKey(FULL);
     expect(sent()).toEqual(signedAndPosted(FULL, "true"));
     expect(resultOf(FULL)).toBe(`Ran: ${configCommand(FULL, "true")}`);
     expect(field(FULL).checked).toBe(true);
@@ -335,18 +335,19 @@ describe("the full portal", () => {
 
   it("is posted without an assertion while no passkey is registered", async () => {
     await open({ passkey: false });
-    await click(field(FULL));
+    await flipKey(FULL);
     expect(sent()).toEqual([["/api/admin/config", { key: FULL, value: "true" }]]);
   });
 
   it("is turned off with no question, and shows a refusal on the row", async () => {
     await open({ values: { [FULL]: "true" } });
     routes["POST /api/admin/config"] = fail(403, "the server says no");
-    await click(field(FULL));
+    await flipKey(FULL);
     expect(confirm).not.toHaveBeenCalled();
     expect(sent()).toEqual(signedAndPosted(FULL, "false"));
     expect(resultOf(FULL)).toBe("Not changed: the server says no");
-    expect(field(FULL).checked).toBe(true);
+    expect(field(FULL).checked).toBe(false);
+    expect(saveOf(FULL)).not.toBeNull();
   });
 
   it("is named in the question before Set up only while it is on", async () => {
@@ -406,18 +407,18 @@ describe("passkey sign-in", () => {
   ])("asks once before it is turned %s, sends nothing when declined, and signs what it posts", async (_, saved, to) => {
     await open({ values: { [SIGN_IN]: saved } });
     agree = false;
-    await click(field(SIGN_IN));
+    await flipKey(SIGN_IN);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(SIGN_IN));
     expect(sent()).toEqual([]);
     agree = true;
-    await click(field(SIGN_IN));
+    await saveKey(SIGN_IN);
     expect(confirm).toHaveBeenCalledTimes(2);
     expect(sent()).toEqual(signedAndPosted(SIGN_IN, to));
   });
 
   it("brings the sign-in screen with the way back once a request is refused after it was turned on", async () => {
     await open({ values: { [SIGN_IN]: "false" } });
-    await click(field(SIGN_IN));
+    await flipKey(SIGN_IN);
     const recovery = "Run `klyro identity code`, or `klyro config set identity.signIn false`.";
     routes["GET /api/identity"] = { signIn: true, passkey: true, signedIn: false, recovery };
     for (const path of ["remote", "config"]) routes[`GET /api/admin/${path}`] = fail(401, "sign in first");
@@ -430,7 +431,7 @@ describe("passkey sign-in", () => {
 
   it("needs a passkey to exist", async () => {
     await open({ passkey: false });
-    await click(field(SIGN_IN));
+    await flipKey(SIGN_IN);
     expect(resultOf(SIGN_IN)).toMatch(/^Not changed: identity\.signIn needs your passkey/);
     expect(sent()).toEqual([]);
   });
@@ -442,6 +443,8 @@ describe("passkey sign-in", () => {
     await open({ values: { [SIGN_IN]: "false" } });
     expect(within(rowOf(SIGN_IN)).getByText(CHANGED)).toBeTruthy();
     await click(button(rowOf(SIGN_IN), `Reset ${settingLabel(SIGN_IN)} to default`));
+    expect(confirm).not.toHaveBeenCalled();
+    await saveKey(SIGN_IN);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(SIGN_IN));
     expect(sent()).toEqual(signedAndPosted(SIGN_IN, "true"));
   });

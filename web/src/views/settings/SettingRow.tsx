@@ -1,6 +1,6 @@
 import { createContext, type MouseEvent, type ReactNode, useContext, useId, useRef, useState } from "react";
 import { type SettingHelp, settingHelp, type SettingTakesEffect } from "../../../../src/web/shared-settings-help";
-import { Button, NumberField, Select, type SelectOption, TextField } from "../../components";
+import { Button, NumberField, Select, type SelectOption, TextField, Toggle } from "../../components";
 import { settingHref } from "./areas";
 import type { SettingResult } from "./bar-state";
 import { type Edit, useJoined, useResult } from "./drafts";
@@ -170,14 +170,10 @@ export interface SettingRowProps {
   draft: string;
   error?: string | undefined;
   onReset: () => void;
-  /** What a row whose draft waits for the page's Save gives the bar; none for a control that applies on click, such as a switch. */
-  edit?: Edit | undefined;
-  /** True while the row itself sends something, such as a Reset that is sent at once: it cannot be saved or undone then. */
-  busy?: boolean | undefined;
+  /** What the row gives the bar, where its draft waits for the page's Save. */
+  edit: Edit;
   /** The track ref or the helper agent's name, for a row that belongs to one. */
   scope?: string | undefined;
-  /** For a control that applies on click, such as a switch: the command a click runs, which More shows before it runs. */
-  command?: string | undefined;
   /** For a gate looser than its default: the text that says so and what loosens it. */
   looser?: string | undefined;
   /** The text of the option a select shows. */
@@ -188,7 +184,7 @@ export interface SettingRowProps {
   unit?: string | undefined;
   /** What the last change did. A row that passes one, even with no text, always holds its status line, so a new text is announced. */
   result?: SettingResult | undefined;
-  /** The control, labelled settingLabel(setting, scope) and described by the ids it is given: the row's sentence, its lines and the unit. It is off while the row is `busy`. */
+  /** The control, labelled settingLabel(setting, scope) and described by the ids it is given: the row's sentence, its lines and the unit. It is off while the row is `busy`: its change is being saved. */
   children: (describedBy: string, busy: boolean) => ReactNode;
 }
 
@@ -197,19 +193,16 @@ export interface SettingRowProps {
  * with the change's warning once it is changed: the page's bar has the Save (drafts.tsx). The rest of its help, its default, Reset and Link are under More, which
  * comes last: the focus goes to the first control in the row.
  */
-export function SettingRow({ setting, name, shape, saved, fallback, draft, error, onReset, edit, busy: sending = false, scope, command, looser, chosen, note, unit, result, children }: SettingRowProps) {
+export function SettingRow({ setting, name, shape, saved, fallback, draft, error, onReset, edit, scope, looser, chosen, note, unit, result, children }: SettingRowProps) {
   const id = useId();
   const help = helpOf(setting);
   const label = settingLabel(setting, scope);
   const row = useRef<HTMLDivElement>(null);
-  const { base, pending, saving, wrote, undo } = useJoined(row, { label, saved, draft, error, busy: sending, edit });
-  const silent = saving || result === wrote;
+  const { base, pending, saving: busy, wrote, undo } = useJoined(row, { label, saved, draft, error, edit });
+  const silent = busy || result === wrote;
   const resultClass = result?.error ? "status error" : "status";
-  const busy = sending || saving;
   const applies = help.takesEffect === "now" ? undefined : TAKES_EFFECT[help.takesEffect];
   const lines = linesOf({ chosen, changed: fallback !== undefined && base !== fallback, looser, note });
-  // A switch has no Save to say it beside.
-  if (command !== undefined && applies !== undefined) lines.push({ key: "applies", text: applies });
   const { text, describedBy } = rowText(id, name ?? help.title, splitHelp(help.what)[0], lines);
   return (
     <div ref={row} className={`setting-row setting-row-${shape}`} data-setting={setting} data-scope={scope}>
@@ -239,7 +232,6 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
         </p>
       )}
       <More help={help} about={label}>
-        {command !== undefined && <PressRuns command={command} />}
         <div className="setting-actions">
           {fallback !== undefined && (
             <Button variant="text" size="sm" aria-label={`Reset ${label} to default`} disabled={busy || (base === fallback && draft === fallback)} onClick={onReset}>
@@ -363,6 +355,7 @@ export function useDraft(current: string): [string, (value: string) => void] {
 export type DraftField =
   | { readonly kind: "number"; readonly placeholder?: string | undefined; /** "any" takes a fraction; the default is whole steps. */ readonly step?: "any" | undefined }
   | { readonly kind: "text"; readonly placeholder?: string | undefined }
+  | { readonly kind: "switch" }
   | { readonly kind: "select"; readonly options: readonly SelectOption[] };
 
 export interface DraftRowProps {
@@ -388,7 +381,13 @@ export interface DraftRowProps {
   keepsLine?: boolean | undefined;
 }
 
-/** A row whose value is edited as a draft and sent with the page's Save: a number, a text or a choice. It shows what its last change did. */
+/** The shape of a row by its field. A number that may be empty shows what applies then, which needs a phone's whole width. */
+function shapeOf({ kind }: DraftField, nullable: boolean): RowShape {
+  if (kind === "switch") return "switch";
+  return kind === "number" && !nullable ? "number" : "field";
+}
+
+/** A row whose value is edited as a draft and sent with the page's Save: a switch, a number, a text or a choice. It shows what its last change did. */
 export function DraftRow({ setting, name, scope, saved, fallback, nullable = false, field, command, save, looser, note, keepsLine = false }: DraftRowProps) {
   const shown = (value: string) => (nullable && value === "null" ? "" : value);
   const [draft, setDraft] = useDraft(shown(saved));
@@ -398,15 +397,17 @@ export function DraftRow({ setting, name, scope, saved, fallback, nullable = fal
   const label = settingLabel(setting, scope);
   const [result, send] = useResult(save);
   const shared = { label, labelHidden: true, error };
-  const placeholder = field.kind === "select" ? undefined : field.placeholder;
+  const placeholder = field.kind === "number" || field.kind === "text" ? field.placeholder : undefined;
   /** A value as the control shows it: the text of its option, or what an empty field shows. */
   const say = (of: string): string => {
     const text = shown(of);
+    if (field.kind === "switch") return choiceName(text);
     if (field.kind === "select") return field.options.find((option) => option.value === text)?.label ?? text;
     return text === "" ? (placeholder ?? "Not set") : text;
   };
   const control = (describedBy: string, disabled: boolean): ReactNode => {
     const own = { ...shared, describedBy, disabled };
+    if (field.kind === "switch") return <Toggle {...own} checked={draft === "true"} onChange={(on) => setDraft(String(on))} />;
     if (field.kind === "select") return <Select {...own} options={field.options} value={draft} onChange={setDraft} />;
     const range = { min: help.range?.min, max: help.range?.max };
     if (field.kind === "number" && field.step === undefined) return <NumberField {...own} {...range} placeholder={placeholder} value={draft} onChange={setDraft} />;
@@ -419,8 +420,7 @@ export function DraftRow({ setting, name, scope, saved, fallback, nullable = fal
     <SettingRow
       setting={setting}
       name={name}
-      // A number that may be empty shows what applies then, which needs a phone's whole width.
-      shape={field.kind === "number" && !nullable ? "number" : "field"}
+      shape={shapeOf(field, nullable)}
       scope={scope}
       saved={saved}
       fallback={fallback}
