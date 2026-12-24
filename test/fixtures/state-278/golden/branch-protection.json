@@ -6,6 +6,7 @@
         "repo": "o/lib",
         "branch": "trunk",
         "requiresPullRequest": true,
+        "signatures": "not-known",
         "approvals": 0,
         "statusChecks": 0,
         "bypass": [
@@ -19,6 +20,7 @@
         "repo": "o/r",
         "branch": "main",
         "requiresPullRequest": true,
+        "signatures": "not-required",
         "approvals": 1,
         "statusChecks": 1
       }

@@ -12,6 +12,7 @@ Run `klyro <command> --help` for each command's options.
 | --- | --- |
 | See every track and its tickets | `klyro track show` |
 | See one ticket, its blockers and its track | `klyro ticket show <owner/repo#n>` |
+| See whether the branch a ticket's PRs go to requires signed commits (never a worker) | `klyro ticket signatures <ticket> [--json]` |
 | Read or check a brief | `klyro brief show <ticket>`, `klyro brief check <ticket>` |
 | Print the brief template | `klyro brief template` |
 | Hash a brief for its review record | `klyro brief hash <ticket> --file <file>` |

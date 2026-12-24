@@ -29,6 +29,11 @@ export interface BranchProtection {
   readonly classicUnreadable?: string;
   /** Who can skip the rules: classic protection that does not bind admins, or a ruleset's bypass list. */
   readonly bypass?: readonly string[];
+  /**
+   * Whether the branch takes only signed commits. `not-known` when the host did
+   * not say, such as when a part of the rules cannot be read: never a no.
+   */
+  readonly signatures: "required" | "not-required" | "not-known";
 }
 
 /** No credentials could be found: `not_signed_in`, not retryable. */

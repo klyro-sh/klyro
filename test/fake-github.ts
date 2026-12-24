@@ -122,16 +122,17 @@ export interface FakeReview {
   at: string;
 }
 
-/** What guards a repo's branch: rulesets, and classic protection, which is missing (404), or answered with a 403. */
+/** What guards a repo's branch: rulesets, and classic protection, which is missing (404), answered with a 403, or hidden behind GitHub's other 404. */
 export interface FakeProtection {
   branch: string;
   rulesets: Array<{
     id: number;
     name: string;
-    rules: Array<{ type: string; parameters: Record<string, unknown> }>;
+    rules: Array<{ type: string; parameters?: Record<string, unknown> }>;
     bypass_actors: Array<{ actor_id: number | null; actor_type: string; bypass_mode: string }>;
   }>;
-  classic?: Record<string, unknown> | "forbidden";
+  /** GitHub always says whether it requires signed commits; it does not here unless this says so. */
+  classic?: Record<string, unknown> | "forbidden" | "hidden";
 }
 
 /** A review thread. `by` and `type` say who started it when it has no `comments`. */
@@ -948,8 +949,10 @@ export class FakeGitHub {
         return json(200, rulesets.flatMap((r) => r.rules.map((rule) => ({ ...rule, ruleset_source_type: "Repository", ruleset_source: `${m?.[1]}/${m?.[2]}`, ruleset_id: r.id }))));
       }
       if (m[5] !== undefined) {
-        if (m[5] !== guard.branch || guard.classic === undefined) return json(404, { message: "Branch not protected" });
-        return guard.classic === "forbidden" ? json(403, { message: "Resource not accessible by personal access token" }) : json(200, guard.classic);
+        const documentation_url = "https://docs.github.com/rest/branches/branch-protection#get-branch-protection";
+        if (m[5] !== guard.branch || guard.classic === undefined) return json(404, { message: "Branch not protected", documentation_url, status: "404" });
+        if (guard.classic === "hidden") return json(404, { message: "Not Found", documentation_url, status: "404" });
+        return guard.classic === "forbidden" ? json(403, { message: "Resource not accessible by personal access token" }) : json(200, { required_signatures: { enabled: false }, ...guard.classic });
       }
       const ruleset = guard.rulesets.find((r) => r.id === Number(m?.[6]));
       return ruleset === undefined ? json(404, { message: "Not Found" }) : json(200, { ...ruleset, target: "branch", enforcement: "active" });

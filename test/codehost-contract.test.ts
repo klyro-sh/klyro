@@ -121,6 +121,7 @@ function protection(branch: string, { rules, partUnreadable }: SeedProtection): 
         rules: [
           ...(rule.needsChange ? [{ type: "pull_request", parameters: { required_approving_review_count: rule.approvals ?? 0 } }] : []),
           ...(checksOf(rule).length > 0 ? [{ type: "required_status_checks", parameters: { required_status_checks: checksOf(rule) } }] : []),
+          ...(rule.signatures === true ? [{ type: "required_signatures" }] : []),
         ],
         bypass_actors: rule.skippable === true ? [{ actor_id: 5, actor_type: "RepositoryRole", bypass_mode: "always" }] : [],
       })),
@@ -131,6 +132,7 @@ function protection(branch: string, { rules, partUnreadable }: SeedProtection): 
             ...(classic.needsChange ? { required_pull_request_reviews: { required_approving_review_count: classic.approvals ?? 0 } } : {}),
             ...(checksOf(classic).length > 0 ? { required_status_checks: { strict: false, contexts: checksOf(classic).map((c) => c.context), checks: checksOf(classic) } } : {}),
             enforce_admins: { enabled: classic.skippable !== true },
+            required_signatures: { enabled: classic.signatures === true },
           },
         }
       : {}),
@@ -586,6 +588,11 @@ const LIST_MUTATIONS: readonly Mutation[] = [
       return read;
     }),
     fails: "branchProtection: a part that cannot be read",
+  },
+  {
+    broken: "branchProtection takes signed commits it does not know about for not required",
+    make: protectionRead((read) => ({ ...read, signatures: read.signatures === "not-known" ? "not-required" : read.signatures })),
+    fails: "branchProtection: not known whether signed commits are required",
   },
   { broken: "changesClosingEach gives the results in another order", make: closingEach((results) => [...results].reverse()), fails: "changesClosingEach" },
   {

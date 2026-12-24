@@ -108,7 +108,7 @@ Guarantees Klyro relies on:
 | Read checks and reviews for a commit | Returns the checks and reviews that apply to a given commit, read for the change's head commit. Each review names its reviewer, and the host says whether that reviewer has write access to the repo. |
 | Set a commit status | Sets a named status on a commit: Klyro sets `klyro/security`, `klyro/review`, `klyro/proof` and `klyro/scenario`. Reading a status back names the account that set it. |
 | Merge with an expected head | Merges a change only if its head is still the commit named; a push after the check is not merged. |
-| Read branch protection | Returns the rules that guard the default branch (branch protection or the host's equivalent), so `klyro doctor` can check them. |
+| Read branch protection | Returns the rules that guard the default branch (branch protection or the host's equivalent), so `klyro doctor` can check them. It also tells whether signed commits are required, or that this is not known, which is never a no; `klyro ticket signatures <ticket>` prints that for a manager. |
 | Search changes | Finds changes by text, such as the ones whose body closes a ticket. |
 | Read CI jobs (optional) | Returns the newest run of the repo's CI workflow on a commit, with its status, attempt, link and its jobs' latest attempts (name, status, conclusion, runner, step count, link). On GitHub, `ci.yml`'s runs and jobs (`src/github/actions.ts`). |
 | Read the default branch's CI (optional) | Returns the newest CI run a push to the default branch started, with its branch, commit and the same fields; a pull request's run never counts. |
@@ -1181,7 +1181,7 @@ Input from GitHub reaches sessions as text (issues, review comments, dependencie
 Each phase ends with something that works end to end on a real repo.
 
 1. **Skeleton.** Repo setup, config and paths, the GitHub client with rate-limit handling, the platform layer with launchd, `klyro doctor`.
-2. **Tracks and tickets.** Read a track and its sub-issues, labels as status, dependencies, the local cache. `klyro track` and `klyro ticket` commands (`show`, `add`, `status`, `close`, and the owner's `approve-merge` and `priority`).
+2. **Tracks and tickets.** Read a track and its sub-issues, labels as status, dependencies, the local cache. `klyro track` and `klyro ticket` commands (`show`, `signatures`, `add`, `status`, `close`, and the owner's `approve-merge` and `priority`).
 3. **Sessions.** Start, message, list and stop `claude` sessions under tmux. Worktree per worker.
 4. **Runner and clerk.** Gate, claim, start a worker; follow PRs and CI, merge, events, ready floor.
 5. **Manager and worker playbooks.** The plugin, rules, skills and hooks; briefs in issue bodies.

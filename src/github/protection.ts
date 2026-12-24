@@ -25,9 +25,28 @@ interface Rule {
 }
 
 interface ClassicProtection {
+  readonly required_signatures?: { readonly enabled?: unknown } | null;
   readonly required_pull_request_reviews?: { readonly required_approving_review_count?: number } | null;
   readonly required_status_checks?: { readonly contexts?: readonly string[]; readonly checks?: readonly unknown[] } | null;
   readonly enforce_admins?: { readonly enabled?: boolean } | null;
+}
+
+/** How many of a branch's rules one request reads, the most GitHub gives. */
+const RULES_PAGE = 100;
+
+/** GitHub's answer for a branch without classic protection. It also answers 404, with another message, to hide what a token may not see. */
+const NOT_PROTECTED = "Branch not protected";
+
+/** The message in the body of GitHub's answer; the error's own message has the documentation link added. */
+function answeredMessage(error: unknown): unknown {
+  return (error as { response?: { data?: { message?: unknown } } }).response?.data?.message;
+}
+
+/** `classicEnabled` is what classic protection says of signed commits, undefined when it did not say. */
+function signaturesOf(rules: readonly Rule[], classicEnabled: boolean | undefined): BranchProtection["signatures"] {
+  if (classicEnabled === true || rules.some((rule) => rule.type === "required_signatures")) return "required";
+  // After a full page, a rule that was not read may require them.
+  return classicEnabled === false && rules.length < RULES_PAGE ? "not-required" : "not-known";
 }
 
 /**
@@ -38,17 +57,21 @@ interface ClassicProtection {
 export async function readBranchProtection(client: GitHubClient, owner: string, repo: string): Promise<BranchProtection> {
   const { data: info } = await client.rest.repos.get({ owner, repo });
   const branch = info.default_branch;
-  const { data: rules } = (await client.request("GET /repos/{owner}/{repo}/rules/branches/{branch}", { owner, repo, branch, per_page: 100 })) as {
+  const { data: rules } = (await client.request("GET /repos/{owner}/{repo}/rules/branches/{branch}", { owner, repo, branch, per_page: RULES_PAGE })) as {
     data: Rule[];
   };
   let classic: ClassicProtection | undefined;
   let classicUnreadable: string | undefined;
+  let classicSignatures: boolean | undefined;
   try {
     classic = (await client.request("GET /repos/{owner}/{repo}/branches/{branch}/protection", { owner, repo, branch })).data as ClassicProtection;
+    const enabled = classic?.required_signatures?.enabled;
+    if (typeof enabled === "boolean") classicSignatures = enabled;
   } catch (error) {
     const status = (error as { status?: number }).status;
     // 404: the branch has no classic protection.
     if (status !== 404) classicUnreadable = status === 403 ? "classic protection needs admin access to read" : (error as Error).message;
+    if (status === 404 && answeredMessage(error) === NOT_PROTECTED) classicSignatures = false;
   }
   let requiresPullRequest = classic?.required_pull_request_reviews != null;
   let approvals = classic?.required_pull_request_reviews?.required_approving_review_count ?? 0;
@@ -75,6 +98,7 @@ export async function readBranchProtection(client: GitHubClient, owner: string, 
     repo: `${owner}/${repo}`,
     branch,
     requiresPullRequest,
+    signatures: signaturesOf(rules, classicSignatures),
     approvals,
     statusChecks,
     ...(classicUnreadable !== undefined ? { classicUnreadable } : {}),
