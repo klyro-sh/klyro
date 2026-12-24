@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
+import type { DeviceAction, DeviceRow, DevicesView, RemoteView } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
 import { Badge, Button, Card, Dialog, ErrorState, LoadingState } from "../../components";
@@ -67,7 +67,9 @@ function DevicesCard({ passkey }: { passkey: boolean | undefined }) {
     let sent = false;
     try {
       // The server asks for a signature once the Mac has a passkey, as for removing a device's passkey.
-      const assertion = passkey === false ? undefined : await signChange({ kind: "admin", action }, remote);
+      // Not known while the page still reads it or could not: asked now, so nothing is signed that need not be.
+      const registered = passkey ?? (await api<RemoteView>("/api/admin/remote")).passkey.registered;
+      const assertion = !registered ? undefined : await signChange({ kind: "admin", action }, remote);
       sent = true;
       const answer = await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) });
       answers.current++;

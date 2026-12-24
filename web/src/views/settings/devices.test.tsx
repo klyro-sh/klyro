@@ -153,6 +153,23 @@ describe("the signed-in devices", () => {
     expect(screen.queryByText(`Revoked ${MARKUP}.`)).toBeNull();
   });
 
+  it.each([true, false])("asks whether there is a passkey when the page could not read it (one is registered: %s)", async (registered) => {
+    routes["GET /api/admin/remote"] = fail(500, "no answer");
+    await open();
+    await press(`Revoke ${MARKUP}`);
+    await press("Revoke", question());
+    await flush();
+    // Still not known: nothing is signed or sent.
+    expect(screen.getByText("Nothing changed")).toBeTruthy();
+    expect(sent()).toEqual([]);
+    routes["GET /api/admin/remote"] = { ...REMOTE, passkey: { registered } };
+    await press(`Revoke ${MARKUP}`);
+    await press("Revoke", question());
+    await flush();
+    expect(order).toEqual(registered ? ["challenge", "prompt", "action"] : ["action"]);
+    expect(rows()).toHaveLength(1);
+  });
+
   it("keeps the list after a revoke when a read that began before it answers later", async () => {
     await open();
     let answer: (view: unknown) => void = () => {};
