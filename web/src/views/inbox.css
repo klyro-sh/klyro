@@ -56,7 +56,7 @@
 
 @media (max-width: 720px) {
   .inbox-options .k-button, .inbox-actions > .k-button, .inbox-actions > .session-terminal-link { width: 100%; }
-  .inbox-need .related-bar a, .inbox-need-head > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
+  .inbox-need-head > a { display: inline-flex; align-items: center; max-width: 100%; min-height: var(--control-height); }
   /* The open decision or item is a screen of its own; the notices and the status line stay. */
   .inbox-open > .view-head, .inbox-open > .inbox-batch { display: none; }
 }

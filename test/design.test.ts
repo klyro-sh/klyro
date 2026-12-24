@@ -536,6 +536,52 @@ function mediaBody(css: string, query: string): string {
   return css.slice(open, end - 1);
 }
 
+/** Every block of `query`, each with where it stands in the file. */
+function mediaBlocks(css: string, query: string): Array<{ at: number; body: string }> {
+  const blocks: Array<{ at: number; body: string }> = [];
+  for (let at = css.indexOf(`@media (${query}) {`); at >= 0; at = css.indexOf(`@media (${query}) {`, at + 1)) blocks.push({ at, body: mediaBody(css.slice(at), query) });
+  return blocks;
+}
+
+describe("what a thumb hits and what iOS does not zoom into, up to 720px", () => {
+  const HIGH = { "min-height": "var(--control-height)" };
+  const LEAD = { "font-size": "var(--text-lead)" };
+  /** File, selector, what it must get, and the start of the rule it changes, which must stand before the block. */
+  const FIXES: Array<[file: string, selector: string, wanted: Record<string, string>, after: string]> = [
+    ["components/components.css", ".k-tab", HIGH, ".k-tab {"],
+    ["components/components.css", ".k-label:has(> .k-checkbox)", HIGH, ".k-label {"],
+    ["components/components.css", ".k-label:has(> .k-toggle)", HIGH, ".k-label {"],
+    ["components/components.css", ".k-input", LEAD, ".k-input {"],
+    ["styles.css", ".toggle", HIGH, ".toggle {"],
+    ["styles.css", "input", LEAD, "input, select, textarea {"],
+    ["styles.css", "select", LEAD, "input, select, textarea {"],
+    ["styles.css", "textarea", LEAD, "input, select, textarea {"],
+    ["styles.css", ".view .k-card > details > summary", HIGH, ".view .k-card > details > summary {"],
+    ["related.css", ".related-bar a", HIGH, ".related-bar {"],
+    ["views/memory.css", ".memory-details > summary", HIGH, ".memory-details"],
+    ["views/health.css", ".health-list .pending > a", HIGH, ".health-list"],
+    ["views/updates.css", ".updates-entry > .small > a", HIGH, ".updates-entry"],
+    ["views/terminal/terminal.css", ".terminal-find input", LEAD, ".terminal-find input {"],
+    ["views/terminal/terminal.css", ".terminal-find .k-button", HIGH, ".terminal-find {"],
+  ];
+
+  it.each(FIXES)("%s: %s", async (file, selector, wanted, after) => {
+    const css = await readFile(join(WEB_SRC, file), "utf8");
+    const block = mediaBlocks(css, "max-width: 720px").find(({ body }) => Object.entries(wanted).every(([property, value]) => declsFor(body, selector)[property] === value));
+    expect(block, `${selector} in a 720px block`).toBeDefined();
+    const rule = css.indexOf(after);
+    expect(rule).toBeGreaterThanOrEqual(0);
+    expect(block?.at).toBeGreaterThan(rule);
+  });
+
+  it("gives the label above a text field no height", async () => {
+    for (const file of ["components/components.css", "styles.css"]) {
+      const css = await readFile(join(WEB_SRC, file), "utf8");
+      for (const selector of [".k-label", "label"]) expect(declsFor(css, selector)["min-height"], `${file} ${selector}`).toBeUndefined();
+    }
+  });
+});
+
 describe("the navigation", async () => {
   const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
   const wide = styles.slice(0, styles.indexOf("@media"));

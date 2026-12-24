@@ -199,4 +199,9 @@ textarea.k-input { margin: 0; min-height: 4rem; resize: vertical; }
   .k-list-detail:not(.k-list-detail-open) > .k-list-detail-item { display: none; }
   .k-list-detail-back { display: inline-block; }
   .k-list-detail .k-side-panel-close { display: none; }
+  /* A thumb's height. A label over a text field has the same class and keeps its own. */
+  .k-tab { min-height: var(--control-height); }
+  .k-label:has(> .k-checkbox), .k-label:has(> .k-toggle) { min-height: var(--control-height); }
+  /* 16px, so that iOS does not zoom into a field. */
+  .k-input { font-size: var(--text-lead); }
 }

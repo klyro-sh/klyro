@@ -54,6 +54,7 @@
   /* Low enough that the terminal's last lines, the keys and the field show together. ScreenView has neither, and keeps its height. */
   .terminal-screen:not(.terminal-plain) { height: 45svh; min-height: 0; }
   /* 16px, so that iOS does not zoom into the field. */
-  .session-field .k-input { font-size: var(--text-lead); }
+  .terminal-find input { font-size: var(--text-lead); }
+  .terminal-find .k-button { min-height: var(--control-height); }
   .session-tools .k-menu-item { min-height: var(--control-height); }
 }

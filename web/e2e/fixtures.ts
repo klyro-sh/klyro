@@ -956,3 +956,28 @@ export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
   "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };
+
+/** What the shared answers do not show, for the phone's run: a health check whose fix opens a page, a finished job, a finished update and a finding with related links. */
+const phoneHealth = {
+  ...health,
+  checks: [...health.checks, { name: "updates", status: "warn", detail: "2 changes wait on origin/main", fixes: [{ kind: "page", page: "/updates", label: "Open Updates", command: "klyro update" }] }],
+} satisfies HealthView;
+const phoneJobs = { run: { command: "klyro install", startedAt: EARLIER, lines: [`installed ${LONG_BRANCH}`, "done"] } } satisfies { run?: JobsRun };
+const phoneUpdates = {
+  ...updates,
+  update: { state: "succeeded", startedAt: EARLIER, finishedAt: AT, by: "page", pid: 4242, message: `updated to ${LONG_BRANCH}` },
+} satisfies UpdatesView;
+const phoneImprove = {
+  ...improve,
+  findings: improve.findings.map((f, i) => (i === 0 ? { ...f, related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }] } : f)),
+} satisfies ImproveView;
+
+/** The Tailscale page's answers with the Inbox's own decisions, for the run through the portal on a phone (`/phone` in check.ts). */
+export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...TAILSCALE_FIXTURES,
+  "/api/decisions": { ...inboxDecisions, remote: true, full: true } satisfies DecisionsResponse,
+  "/api/health": phoneHealth,
+  "/api/health/jobs": phoneJobs,
+  "/api/updates": phoneUpdates,
+  "/api/improve": phoneImprove,
+};

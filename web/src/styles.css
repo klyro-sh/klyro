@@ -141,3 +141,10 @@ dialog.dialog::backdrop { background: var(--backdrop); }
 
 .view .k-card, .view .k-table-wrap, .view .k-error-state { margin-bottom: var(--space-6); }
 .view .k-card > details > summary { cursor: pointer; }
+
+/* On a phone, after the rules it changes: a field's text at 16px, so that iOS does not zoom into it, and what a thumb must hit. */
+@media (max-width: 720px) {
+  input, select, textarea { font-size: var(--text-lead); }
+  .toggle { min-height: var(--control-height); }
+  .view .k-card > details > summary { min-height: var(--control-height); align-content: center; }
+}

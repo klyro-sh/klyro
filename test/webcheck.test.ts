@@ -113,17 +113,18 @@ describe("webcheck's paths", () => {
     expect(check.viewOrigin("/authorize")).toBe("http://localhost");
   });
 
-  it("opens /board for /signin, /inbox for /signin-tailscale and /inbox-empty, and every other view at its own name", () => {
+  it("opens /board for /signin, /inbox for /signin-tailscale, /inbox-empty and /phone, and every other view at its own name", () => {
     expect(check.viewAddress("/signin")).toBe("/board");
     expect(check.viewAddress("/signin-tailscale")).toBe("/inbox");
     expect(check.viewAddress("/inbox-empty")).toBe("/inbox");
+    expect(check.viewAddress("/phone")).toBe("/inbox");
     for (const view of ["/board", "/inbox", "/sessions", "/settings", "/design", "/__webcheck/broken", "/constructor"]) expect(check.viewAddress(view)).toBe(view);
   });
 });
 
 describe("webcheck's origins", () => {
   it("opens the Tailscale page's views on the ts.net origin, and every other view on localhost", () => {
-    for (const view of ["/signin-tailscale", "/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"]) expect(check.viewOrigin(view), view).toBe("https://klyro.tail0000.ts.net");
+    for (const view of ["/signin-tailscale", "/phone", "/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"]) expect(check.viewOrigin(view), view).toBe("https://klyro.tail0000.ts.net");
     for (const view of ["/board", "/inbox", "/inbox-empty", "/design", "/signin", "/__webcheck/broken"]) expect(check.viewOrigin(view), view).toBe("http://localhost");
   });
 });
@@ -215,6 +216,30 @@ describe("webcheck's API answers", () => {
       expect(check.apiAnswer(view, "GET", "/api/nope")).toMatchObject({ status: 404, error: expect.stringContaining("no fixture for GET /api/nope") });
       expect(check.apiAnswer(view, "POST", "/api/identity")).toMatchObject({ status: 405, error: "unexpected POST /api/identity" });
     }
+  });
+});
+
+describe("webcheck's run on a phone", () => {
+  const body = (path: string) => check.apiAnswer("/phone", "GET", path).body;
+
+  it("answers as the Tailscale page with every view on, with the decisions of /inbox", () => {
+    const decisions = body("/api/decisions") as DecisionsResponse;
+    expect([decisions.remote, decisions.full]).toEqual([true, true]);
+    expect(decisions.decisions).toEqual((check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse).decisions);
+  });
+
+  it("has what the shared answers do not show: a finished update, a fix that opens a page, a finished job and a finding with links", () => {
+    expect(body("/api/updates")).toMatchObject({ update: { state: "succeeded" } });
+    const { checks } = body("/api/health") as { checks: Array<{ fixes?: Array<{ kind: string }> }> };
+    expect(checks.some((c) => c.fixes?.some((f) => f.kind === "page"))).toBe(true);
+    expect(body("/api/health/jobs")).toHaveProperty("run");
+    const { findings } = body("/api/improve") as { findings: Array<{ related?: unknown[] }> };
+    expect(findings[0]?.related?.length).toBeGreaterThan(0);
+  });
+
+  it("answers nothing that is sent, and is no view of its own", () => {
+    expect(check.apiAnswer("/phone", "POST", "/api/actions").error).toBeDefined();
+    expect(check.checkedPaths([])).not.toContain("/phone");
   });
 });
 

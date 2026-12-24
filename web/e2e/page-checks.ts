@@ -286,6 +286,62 @@ export function controlHeightToken(): string {
   return getComputedStyle(document.documentElement).getPropertyValue("--control-height").trim();
 }
 
+/**
+ * `thumb`: something to tap that is under `least` px high by its own box: a button, a summary, a field, a link, or an
+ * element with the role button, tab or menuitem. For a checkbox, a switch or a radio the box of its label counts. A
+ * disabled control counts too, since it can turn on. A link in the running text of a paragraph does not, nor does what
+ * xterm draws. A page whose `main` shows nothing to tap is a problem as well.
+ */
+export function lowTargets(least: number): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const words = (el: Element) => (el.textContent ?? "").replace(/\s+/g, " ").trim();
+  const inText = (el: Element): boolean => {
+    if (!el.matches("a") || getComputedStyle(el).display !== "inline") return false;
+    let block = el.parentElement;
+    while (block !== null && ["inline", "contents"].includes(getComputedStyle(block).display)) block = block.parentElement;
+    return block !== null && block.matches("p") && words(block) !== words(el);
+  };
+  const out: Problem[] = [];
+  let inMain = 0;
+  for (const el of document.querySelectorAll('button, summary, select, textarea, input, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
+    const own = el.getBoundingClientRect();
+    if (own.width <= 1 || own.height <= 1 || getComputedStyle(el).visibility === "hidden" || !el.checkVisibility()) continue;
+    if (el.closest("[hidden], [inert], .terminal-screen") !== null) continue;
+    if (el.closest("main") !== null) inMain++;
+    if (inText(el)) continue;
+    const label = el instanceof HTMLInputElement && ["checkbox", "radio"].includes(el.type) ? el.labels?.[0] : undefined;
+    const height = Math.round((label ?? el).getBoundingClientRect().height * 100) / 100;
+    if (height < least) out.push({ selector: name(el), detail: `${height}px high${label === undefined ? "" : " with its label"}, under ${least}px` });
+  }
+  if (inMain === 0) out.push({ selector: "main", detail: "shows nothing to tap" });
+  return out;
+}
+
+/** `field-text`: a select, a textarea or an input that takes text, whose text is under `least` px: iOS zooms into it. */
+export function smallFieldText(least: number): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    return `${el.tagName.toLowerCase()}${classes}`;
+  };
+  const out: Problem[] = [];
+  for (const el of document.querySelectorAll("select, textarea, input")) {
+    if (el instanceof HTMLInputElement && ["checkbox", "radio", "range", "file", "color", "button", "submit", "reset", "image", "hidden"].includes(el.type)) continue;
+    const box = el.getBoundingClientRect();
+    const style = getComputedStyle(el);
+    if (box.width <= 1 || box.height <= 1 || style.visibility === "hidden" || !el.checkVisibility()) continue;
+    if (el.closest("[hidden], [inert], .terminal-screen") !== null) continue;
+    const size = Number.parseFloat(style.fontSize);
+    if (size < least) out.push({ selector: name(el), detail: `text of ${size}px, under ${least}px` });
+  }
+  return out;
+}
+
 /** `session-open`: the box `selector` finds is not there, or does not scroll sideways inside itself. */
 export function stuckSideways(selector: string): Problem[] {
   const box = document.querySelector(selector);

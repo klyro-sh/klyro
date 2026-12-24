@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, navigationProblems, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, lowTargets, navigationProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
+const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
 afterEach(() => {
@@ -10,6 +11,9 @@ afterEach(() => {
   // withFaces puts its own document.fonts in place.
   if (ownFonts) Object.defineProperty(document, "fonts", ownFonts);
   else Reflect.deleteProperty(document, "fonts");
+  // allVisible puts its own in place.
+  if (ownVisibility) Object.defineProperty(Element.prototype, "checkVisibility", ownVisibility);
+  else Reflect.deleteProperty(Element.prototype, "checkVisibility");
   document.body.innerHTML = "";
   document.body.removeAttribute("style");
 });
@@ -22,6 +26,60 @@ function layOut(html: string): void {
     return new DOMRect(x, y, w, h);
   });
 }
+
+/** happy-dom lays nothing out: here all shows but what a closed `details` holds. */
+function allVisible(): void {
+  Element.prototype.checkVisibility = function (this: Element) {
+    return this.closest("details:not([open]) > :not(summary)") === null;
+  };
+}
+
+describe("lowTargets", () => {
+  const LOW = 'data-box="0,0,50,20"';
+  const HIGH = 'data-box="0,0,50,48"';
+  const ids = () => lowTargets(44).map((p) => p.selector);
+
+  it("names what is too low, a disabled control and a link beside a date among them", () => {
+    allVisible();
+    layOut(
+      `<main><button id="a" disabled ${LOW}>a</button><ul><li><a id="b" href="/x" ${LOW}>b</a></li></ul><div><a id="c" href="/x" ${LOW}>c</a> · 3 Dec</div><span id="d" role="tab" ${LOW}>d</span><button id="e" ${HIGH}>e</button></main>`,
+    );
+    expect(ids()).toEqual(["#a", "#b", "#c", "#d"]);
+  });
+
+  it("measures a checkbox by its label", () => {
+    allVisible();
+    layOut(`<main><label ${LOW}><input id="a" type="checkbox" ${LOW}>a</label><label ${HIGH}><input id="b" type="checkbox" ${LOW}>b</label><input id="c" type="radio" ${LOW}></main>`);
+    expect(ids()).toEqual(["#a", "#c"]);
+  });
+
+  it("leaves out a link in a sentence, but not one that is all of its paragraph", () => {
+    allVisible();
+    // happy-dom gives a link no display of its own.
+    const link = (id: string) => `<a id="${id}" href="/x" style="display: inline" ${LOW}>${id}</a>`;
+    layOut(`<main><p>See ${link("a")}.</p><p>See <strong style="display: inline">${link("b")}</strong>.</p><p>${link("c")}</p><ul><li>See ${link("d")}.</li></ul></main>`);
+    expect(ids()).toEqual(["#c", "#d"]);
+  });
+
+  it("leaves out what does not show and what xterm draws, and names a page with nothing to tap", () => {
+    allVisible();
+    layOut(`<main><details><summary ${HIGH}>s</summary><button ${LOW}>a</button></details><div class="terminal-screen"><textarea ${LOW}></textarea></div><div inert><button ${LOW}>b</button></div></main>`);
+    expect(ids()).toEqual([]);
+    layOut(`<nav><button ${HIGH}>a</button></nav><main><p>Empty</p></main>`);
+    expect(lowTargets(44)).toEqual([{ selector: "main", detail: "shows nothing to tap" }]);
+  });
+});
+
+describe("smallFieldText", () => {
+  it("names a field with small text, and no checkbox", () => {
+    allVisible();
+    const box = 'data-box="0,0,50,48"';
+    layOut(
+      `<input id="a" style="font-size: 14px" ${box}><select id="b" style="font-size: 14px" ${box}></select><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
+    );
+    expect(smallFieldText(16).map((p) => p.selector)).toEqual(["#a", "#b"]);
+  });
+});
 
 describe("controlHeights", () => {
   it("names each kind of control, and leaves out what has no height of its own", () => {
