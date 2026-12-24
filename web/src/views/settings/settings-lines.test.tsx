@@ -64,7 +64,7 @@ async function open(section: string): Promise<HTMLElement> {
 const summary = (details: Element) => [...details.querySelector(":scope > summary")!.children].map((part) => part.textContent);
 
 describe("the sections of Settings without boxes", () => {
-  it.each(["general", "roles", "tracks", "advanced", "history"])("%s has no card", async (id) => {
+  it.each(["general", "roles", "tracks", "safety", "housekeeping", "advanced", "history"])("%s has no card", async (id) => {
     const section = await open(id);
     expect(section.textContent).not.toBe("");
     expect(section.querySelector(".card, .k-card")).toBeNull();

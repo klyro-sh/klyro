@@ -85,9 +85,6 @@ button, input, select { min-height: var(--control-height); }
 input[type="checkbox"], input[type="radio"] { min-height: 0; }
 textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2); }
 
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-6) var(--space-7); margin-bottom: var(--space-6); }
-.card h2 { margin: 0 0 var(--space-2); }
-
 .command { color: var(--muted); }
 
 .table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
@@ -95,25 +92,14 @@ textarea { width: 100%; min-height: 4rem; margin: var(--space-5) 0 var(--space-2
 .table thead th { color: var(--muted); font-weight: var(--weight-strong); font-size: var(--text-sm); }
 .table tr:last-child > * { border-bottom: none; }
 
-.row { display: grid; grid-template-columns: 14rem 1fr; gap: var(--space-6); padding: var(--space-4) 0; border-bottom: 1px solid var(--line); align-items: start; }
-.row:last-child { border-bottom: none; }
-.row label { padding-top: var(--space-3); font-weight: var(--weight-strong); }
 .pending { display: flex; align-items: center; gap: var(--space-4); margin-top: var(--space-3); flex-wrap: wrap; }
 .pending code { background: var(--bg); padding: var(--space-2) var(--space-4); border-radius: var(--radius-sm); }
 .log { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--space-3); }
 
 .settings-body > div > section:first-child > h2 { margin-top: var(--space-2); }
-.settings-body details.card { padding: var(--space-5) var(--space-7); margin-bottom: var(--space-4); }
-.settings-body details.card > summary strong + span { margin-left: var(--space-4); }
 .prompt { max-height: 24rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
 
-/* The view beside the sidebar has little room, so these stack well before a phone's width. */
-@media (max-width: 960px) {
-  .row { grid-template-columns: 1fr; gap: var(--space-2); }
-}
-
 .log { max-height: 22rem; overflow: auto; background: var(--bg); border-radius: var(--radius-sm); padding: var(--space-4) var(--space-5); font-family: var(--font-mono); font-size: var(--text-sm); white-space: pre-wrap; overflow-wrap: anywhere; }
-details.card summary { cursor: pointer; }
 
 /* Owner actions: buttons beside what needs the owner, the action dialog, card menus. */
 button.small-button { min-height: 0; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); }

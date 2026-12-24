@@ -25,7 +25,7 @@ import type {
   UpdatesView,
   WaitingView,
 } from "../../src/web/shared.ts";
-import type { ConfigView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
+import type { ConfigView, DevicesView, HealthView, IdentityView, ImproveView, JobsRun, MemoryDigestView, MemoryView, RemoteView } from "../../src/web/shared-admin.ts";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-admin.ts";
 
 const AT = "2026-12-14T09:30:00.000Z";
@@ -978,9 +978,27 @@ const phoneImprove = {
   findings: improve.findings.map((f, i) => (i === 0 ? { ...f, related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }] } : f)),
 } satisfies ImproveView;
 
-/** The Tailscale page's answers with the Inbox's own decisions, for the run through the portal on a phone (`/phone` in check.ts). */
+/** The devices signed in to either page: one whose label is long, and this phone. */
+const phoneDevices = {
+  devices: [
+    { id: "d1", kind: "local-browser", label: LONG_TITLE, enrolledAt: EARLIER, lastSeenAt: EARLIER, sessions: 0, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
+    { id: "d2", kind: "remote-browser", label: "Phone", enrolledAt: EARLIER, lastSeenAt: AT, sessions: 1, current: true, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } },
+  ],
+} satisfies DevicesView;
+
+/** The localhost page's answers while the Mac has no passkey, and remote access is on with a route that is not in place (`/settings/access-no-passkey` in check.ts). */
+export const NO_PASSKEY_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/identity": { ...identity, passkey: false } satisfies IdentityView,
+  "/api/admin/config": { ...config, passkey: false } satisfies ConfigView,
+  "/api/admin/remote": { ...remote, route: { ok: false, detail: `tailscale serve has no route to the listener at https://${TOKEN}.tail0000.ts.net` }, passkey: { registered: false } } satisfies RemoteView,
+};
+
+/** The Tailscale page's answers to a signed-in browser with the Inbox's own decisions, for the run through the portal on a phone (`/phone` in check.ts). */
 export const PHONE_FIXTURES: Readonly<Record<string, unknown>> = {
   ...TAILSCALE_FIXTURES,
+  "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: REMOTE_SIGN_IN_RECOVERY } satisfies IdentityView,
+  "/api/admin/devices": phoneDevices,
   "/api/decisions": { ...inboxDecisions, remote: true, full: true } satisfies DecisionsResponse,
   "/api/health": phoneHealth,
   "/api/health/jobs": phoneJobs,

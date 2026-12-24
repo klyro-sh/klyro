@@ -1,21 +1,22 @@
 import { useEffect, useRef, useState } from "react";
-import type { AdminAction, ConfigField, ConfigView, RemoteView } from "../../../src/web/shared-admin";
+import type { AdminAction, ConfigField, ConfigView, PasskeyStatus, RemoteView } from "../../../src/web/shared-admin";
 import { adminCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
-import { Table } from "../components";
+import { Button, FactList, TextField } from "../components";
 import { ago, api, apiOrNoAnswer, NoAnswerError } from "../api";
 import { useIdentity } from "../identity";
 import { createPasskey, registerPasskey } from "../passkey";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
+import { ActionRow } from "./settings/ActionRow";
 import { ACCESS_GROUPS, type SectionId } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices, keyKindText } from "./settings/Devices";
 import { OnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
-import type { SettingResult as Result } from "./settings/SettingRow";
+import { type Line, PressRuns, type SettingResult as Result } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
 export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void, () => Promise<void>] {
@@ -92,7 +93,7 @@ export function AdminSections({
     setPasskeyChanges((n) => n + 1);
     await Promise.all([reload(), config.reload()]);
   };
-  // The Remote access card shows what a remote.* row changes, and reads it again without waiting for the event stream.
+  // Remote access shows what a remote.* row changes, and reads it again without waiting for the event stream.
   const accessConfig: ConfigSource = {
     ...config,
     save: async (field, value) => {
@@ -117,9 +118,24 @@ export function AdminSections({
   );
 }
 
-/** Shown where a card has a classical key, once: nothing is wrong, and how to replace it one day. */
+/** Shown under More where a part has a classical key, once: nothing is wrong, and how to replace it one day. */
 const CLASSICAL = "A classical key works as before. Most devices cannot make another kind yet, and nothing needs to be done now.";
-const MAY_BE_CLASSICAL = "Klyro asks for a quantum-safe key first, but the browser and the authenticator choose, so the new key may be classical again. This card then shows what it is.";
+const MAY_BE_CLASSICAL = "Klyro asks for a quantum-safe key first, but the browser and the authenticator choose, so the new key may be classical again. This page then shows what it is.";
+
+const PASSKEY_ROW = { name: "Passkey of Klyro's Mac", about: "Passkey of Klyro's Mac" } as const;
+
+/** The line of a row that the Tailscale page shows with no control. */
+const ON_MAC_LINE: Line = { key: "how", text: <OnMac /> };
+/** The line of a row whose button is off until the Mac has a passkey. */
+const PASSKEY_FIRST: Line = { key: "passkey", text: "Register your passkey under Passkey first." };
+
+/** Whether the Mac has a passkey and since when, and on the Mac what it signs. */
+function passkeyText({ registered, registeredAt }: PasskeyStatus, onTailscale: boolean): string {
+  const since = registeredAt === undefined ? "" : `, since ${new Date(registeredAt).toLocaleString()}`;
+  if (onTailscale) return registered ? `Klyro's Mac has a passkey${since}.` : "Klyro's Mac has no passkey.";
+  if (!registered) return "No passkey yet. Answers to risky decisions, and changes that weaken a safety check, need one.";
+  return `A passkey is registered${since}. It signs risky answers and the changes on this page that weaken a safety check.`;
+}
 
 function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; reload: () => Promise<void> }) {
   const [result, setResult] = useState<Result>();
@@ -127,7 +143,7 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
   const signIn = useIdentity().view?.signIn === true;
   const onTailscale = useActions().remote;
   const explanation = status?.keyKind?.quantumSafe === false && (
-    <p className="muted small">
+    <p>
       {CLASSICAL} To replace it later with a device that can make a quantum-safe key, {onTailscale ? "do it on Klyro's Mac, under Access" : "use Replace"}. {MAY_BE_CLASSICAL} Answers the old key signed then stop counting as signed, and owner rulings it signed become ordinary facts. The MCP clients it approved keep their access.
     </p>
   );
@@ -161,44 +177,38 @@ function PasskeySection({ remote, reload }: { remote: RemoteView | undefined; re
       <p className={result?.error ? "status error" : "status"} role="status" aria-live="polite">
         {result?.text ?? ""}
       </p>
-      <div className="card">
-        {status === undefined ? (
-          <p className="muted">Loading…</p>
-        ) : onTailscale ? (
-          <>
-            <p>
-              {status.registered ? `Klyro's Mac has a passkey${status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}.` : "Klyro's Mac has no passkey."} <OnMac />
-            </p>
-            {status.registered && <p>Its key: {keyKindText(status)}.</p>}
-            {explanation}
-          </>
-        ) : status.registered ? (
-          <>
-            <p>A passkey is registered{status.registeredAt !== undefined ? `, since ${new Date(status.registeredAt).toLocaleString()}` : ""}. It signs risky answers and the changes on this page that weaken a safety check.</p>
-            <p>Its key: {keyKindText(status)}.</p>
-            {explanation}
-            <p className="inline">
-              <button type="button" onClick={() => void replace()}>
-                Replace
-              </button>
-            </p>
-            <p className="muted">
-              Lost the passkey? Remove it in a terminal with <code>klyro passkey remove</code>, then register a new one here.
-            </p>
-          </>
-        ) : signIn ? (
-          <PasskeyNotice />
-        ) : (
-          <>
-            <p>No passkey yet. Answers to risky decisions, and changes that weaken a safety check, need one.</p>
-            <p>
-              <button type="button" onClick={() => void register()}>
-                Register a passkey
-              </button>
-            </p>
-          </>
-        )}
-      </div>
+      {status === undefined ? (
+        <p className="muted">Loading…</p>
+      ) : !onTailscale && !status.registered && signIn ? (
+        <ActionRow {...PASSKEY_ROW} under={() => <PasskeyNotice />} />
+      ) : (
+        <ActionRow
+          {...PASSKEY_ROW}
+          sentence={passkeyText(status, onTailscale)}
+          lines={[...(status.registered ? [{ key: "key", text: `Its key: ${keyKindText(status)}.` }] : []), ...(onTailscale ? [ON_MAC_LINE] : [])]}
+          action={
+            onTailscale
+              ? undefined
+              : (describedBy) => (
+                  <Button aria-describedby={describedBy} onClick={() => void (status.registered ? replace() : register())}>
+                    {status.registered ? "Replace" : "Register a passkey"}
+                  </Button>
+                )
+          }
+          more={
+            onTailscale || !status.registered ? (
+              explanation || undefined
+            ) : (
+              <>
+                {explanation}
+                <p>
+                  Lost the passkey? Remove it in a terminal with <code>klyro passkey remove</code>, then register a new one here.
+                </p>
+              </>
+            )
+          }
+        />
+      )}
     </section>
   );
 }
@@ -212,17 +222,17 @@ function setUpQuestion(full: boolean): string {
 }
 
 /**
- * Explains classical keys under Device passkeys: that they work as before, how to replace one later, and what that costs.
+ * Explains classical keys in the More of "Add a device": that they work as before, how to replace one later, and what that costs.
  * The order it gives matters: while a device's passkey is still registered, the browser is told not to make another, so
  * the owner removes it before they register the device again.
  */
 function ClassicalDevices({ onTailscale }: { onTailscale: boolean }) {
   return (
     <>
-      <p className="muted small">
+      <p>
         {CLASSICAL} To replace one later, for a device that can make a quantum-safe key, have Klyro's Mac at hand. First remove the passkey under Device passkeys, then register the device again with a new code from {onTailscale ? "Access on Klyro's Mac" : "here"}. {MAY_BE_CLASSICAL}
       </p>
-      <p className="muted small">
+      <p>
         Removing has a cost: answers the passkey signed stop counting as signed, owner rulings it signed become ordinary facts, and the MCP clients it approved lose their access. The device is signed out at once and gets back in only with a new code. Revoking a device under Signed-in devices does not replace its passkey.
       </p>
     </>
@@ -279,6 +289,9 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
 
   const setupPort = port.trim() === "" ? undefined : Number(port);
   const setup: AdminAction = { id: "remote-setup", ...(setupPort !== undefined ? { httpsPort: setupPort } : {}) };
+  // What the Tailscale page has no control for, and what the Mac's own page has off until it has a passkey.
+  const macOnly = onTailscale ? [ON_MAC_LINE] : passkey ? [] : [PASSKEY_FIRST];
+  const classical = remote?.keys.some((k) => k.keyKind?.quantumSafe === false) === true;
   return (
     <section aria-labelledby="remote">
       <h2 id="remote">Remote access</h2>
@@ -289,123 +302,123 @@ function RemoteSection({ remote, setRemote, reload, config }: { remote: RemoteVi
       {remote === undefined ? (
         <p className="muted">Loading…</p>
       ) : (
-        <>
-          <div className="card">
-            <div className="row">
-              <span>This page</span>
-              <a href={remote.localUrl}>{remote.localUrl}</a>
-            </div>
-            {remote.remoteUrl !== undefined && (
-              <div className="row">
-                <span>Over Tailscale</span>
-                <a href={remote.remoteUrl}>{remote.remoteUrl}</a>
-              </div>
-            )}
-            <div className="row">
-              <span>Status</span>
-              <span>
-                {remote.enabled ? `On for ${remote.login ?? ""}` : "Off"}
-                {remote.route !== undefined && <span className={remote.route.ok ? "muted small" : "status error"}> · {remote.route.detail}</span>}
-              </span>
-            </div>
-          </div>
-          <div className="card">
-            {remote.enabled ? (
-              <p className="inline">
-                <button type="button" className="secondary" onClick={() => void act({ id: "remote-off" }, onTailscale ? `${REMOTE_OFF_QUESTION} This device stops reaching Klyro too, and only Klyro's Mac can turn remote access on again.` : REMOTE_OFF_QUESTION)}>
-                  Turn off
-                </button>
-                <code className="command">{adminCommand({ id: "remote-off" })}</code>
-              </p>
-            ) : (
-              <p className="muted small">Your phone and other devices on your tailnet reach Klyro over HTTPS through tailscale serve. Klyro adds one route and leaves the rest of your serve config alone.</p>
-            )}
-            {onTailscale ? (
-              <p>
-                Set up, and its HTTPS port: <OnMac />
-              </p>
-            ) : (
-              <p className="inline">
-                <label htmlFor="remote-port">HTTPS port</label>
-                <input id="remote-port" type="number" className="narrow" min={1} max={65535} placeholder={`443 or ${remote.httpsPort}`} value={port} onChange={(e) => setPort(e.target.value)} />
-                <button
-                  type="button"
-                  disabled={!passkey}
-                  title={passkey ? undefined : "Register your passkey under Passkey in Settings first"}
-                  onClick={() => void act(setup, remote.enabled ? undefined : setUpQuestion(full))}
-                >
-                  {remote.enabled ? "Set up again" : "Set up"}
-                </button>
-                <code className="command">{adminCommand(setup)}</code>
-              </p>
-            )}
-          </div>
+        <div className="setting-list">
+          <ActionRow
+            name="Status"
+            about="Status"
+            sentence={remote.enabled ? `On for ${remote.login ?? ""}` : "Off"}
+            lines={[
+              ...(remote.route !== undefined ? [{ key: "route", text: remote.route.detail, error: !remote.route.ok }] : []),
+              ...(remote.enabled ? [] : [{ key: "does", text: "Your phone and other devices on your tailnet reach Klyro over HTTPS through tailscale serve. Klyro adds one route and leaves the rest of your serve config alone." }]),
+            ]}
+            action={
+              remote.enabled
+                ? (describedBy) => (
+                    <Button
+                      variant="secondary"
+                      aria-describedby={describedBy}
+                      onClick={() => void act({ id: "remote-off" }, onTailscale ? `${REMOTE_OFF_QUESTION} This device stops reaching Klyro too, and only Klyro's Mac can turn remote access on again.` : REMOTE_OFF_QUESTION)}
+                    >
+                      Turn off
+                    </Button>
+                  )
+                : undefined
+            }
+            more={remote.enabled ? <PressRuns command={adminCommand({ id: "remote-off" })} /> : undefined}
+          />
+          <FactList
+            className="setting-facts"
+            facts={[
+              { label: "This page", value: <a href={remote.localUrl}>{remote.localUrl}</a> },
+              ...(remote.remoteUrl !== undefined ? [{ label: "Over Tailscale", value: <a href={remote.remoteUrl}>{remote.remoteUrl}</a> }] : []),
+            ]}
+          />
+          <ActionRow
+            name="Set up"
+            about="Set up"
+            lines={macOnly}
+            under={
+              onTailscale
+                ? undefined
+                : (describedBy) => (
+                    <>
+                      <TextField label="HTTPS port" type="number" min={1} max={65535} placeholder={`443 or ${remote.httpsPort}`} value={port} onChange={(e) => setPort(e.target.value)} />
+                      <Button disabled={!passkey} aria-describedby={describedBy} onClick={() => void act(setup, remote.enabled ? undefined : setUpQuestion(full))}>
+                        {remote.enabled ? "Set up again" : "Set up"}
+                      </Button>
+                    </>
+                  )
+            }
+            more={onTailscale ? undefined : <PressRuns command={adminCommand(setup)} />}
+          />
           {remote.enabled && (
-            <div className="card">
+            <>
               <h3>Device passkeys</h3>
-              <p className="muted small">
-                A device registers its own passkey on the Tailscale page with a one-time code from {onTailscale ? "Access on Klyro's Mac" : "here"}. The code works once, for ten minutes, and needs {onTailscale ? "the Mac's" : "your"} passkey.
-              </p>
-              {onTailscale ? (
-                <p>
-                  Generate a code: <OnMac />
-                </p>
-              ) : (
-                <p className="inline">
-                  <button type="button" disabled={!passkey} onClick={() => void enroll()}>
-                    Generate a code
-                  </button>
-                  <code className="command">{adminCommand({ id: "remote-enroll" })}</code>
-                  {!passkey && <span className="muted small">Register this page's passkey first.</span>}
-                </p>
-              )}
+              <ActionRow
+                name="Add a device"
+                about="Add a device"
+                sentence={`A device registers its own passkey on the Tailscale page with a one-time code from ${onTailscale ? "Access on Klyro's Mac" : "here"}. The code works once, for ten minutes, and needs ${onTailscale ? "the Mac's" : "your"} passkey.`}
+                lines={macOnly}
+                action={
+                  onTailscale
+                    ? undefined
+                    : (describedBy) => (
+                        <Button disabled={!passkey} aria-describedby={describedBy} onClick={() => void enroll()}>
+                          Generate a code
+                        </Button>
+                      )
+                }
+                more={
+                  onTailscale && !classical ? undefined : (
+                    <>
+                      {!onTailscale && <PressRuns command={adminCommand({ id: "remote-enroll" })} />}
+                      {classical && <ClassicalDevices onTailscale={onTailscale} />}
+                    </>
+                  )
+                }
+              />
               {code !== undefined && (
                 <p className="notice">
                   Code <strong>{code.code}</strong>: open <a href={code.url}>{code.url}</a> on your device before {new Date(code.expires).toLocaleTimeString()} and enter it there. It is shown only now.
                 </p>
               )}
-              {remote.keys.some((k) => k.keyKind?.quantumSafe === false) && <ClassicalDevices onTailscale={onTailscale} />}
               {remote.keys.length === 0 ? (
                 <p className="empty">No remote passkeys.</p>
               ) : (
-                <Table
-                  caption="Registered devices"
-                  captionHidden
-                  rows={remote.keys}
-                  rowKey={(k) => k.id}
-                  columns={[
-                    {
-                      key: "device",
-                      header: "Device",
-                      render: (k) => (
-                        <>
-                          {k.label} <code className="command">{k.id.slice(0, 12)}</code>
-                        </>
-                      ),
-                    },
-                    { key: "key", header: "Key", render: (k) => keyKindText(k) },
-                    { key: "page", header: "Page", render: (k) => k.origin },
-                    { key: "registered", header: "Registered", render: (k) => ago(k.registeredAt) },
-                    {
-                      key: "remove",
-                      header: "Remove",
-                      render: (k) => (
-                        <button
-                          type="button"
-                          className="secondary"
-                          title={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })}
-                          onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.`)}
-                        >
-                          Remove
-                        </button>
-                      ),
-                    },
-                  ]}
-                />
+                <ul className="devices-list" aria-label="Registered devices">
+                  {remote.keys.map((k) => (
+                    <li key={k.id}>
+                      <ActionRow
+                        name={
+                          <>
+                            {k.label} <code className="command">{k.id.slice(0, 12)}</code>
+                          </>
+                        }
+                        about={k.label}
+                        sentence={`Its key: ${keyKindText(k)}`}
+                        lines={[
+                          { key: "page", text: k.origin },
+                          { key: "registered", text: `registered ${ago(k.registeredAt)}` },
+                        ]}
+                        action={(describedBy) => (
+                          <Button
+                            variant="secondary"
+                            aria-label={`Remove ${k.label}`}
+                            aria-describedby={describedBy}
+                            onClick={() => void act({ id: "remote-key-remove", key: k.id }, `Remove ${k.label}? Answers it signed stop counting as signed, and owner rulings it signed become ordinary facts. The device is signed out, and the MCP clients its passkey approved lose their access.`)}
+                          >
+                            Remove
+                          </Button>
+                        )}
+                        more={<PressRuns command={adminCommand({ id: "remote-key-remove", key: k.id.slice(0, 12) })} />}
+                      />
+                    </li>
+                  ))}
+                </ul>
               )}
-            </div>
+            </>
           )}
-        </>
+        </div>
       )}
     </section>
   );

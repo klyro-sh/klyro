@@ -128,7 +128,7 @@ async function open({ path = "/settings?section=access", values = {}, passkey = 
 }
 
 describe("the rows", () => {
-  it("are below the cards of Access and the other rows of General, each with its help, default and Link", async () => {
+  it("are below the other parts of Access and the other rows of General, each with its help, default and Link", async () => {
     await open();
     expect(section()).toBe("Access");
     const rows = (name: string) => [...part(name).querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting);
@@ -272,11 +272,11 @@ describe("the kind of each passkey", () => {
   const COST = ["stop counting as signed", "become ordinary facts"];
   const EXPLAINED = "A classical key works as before";
 
-  it("is said in words on both cards, and a classical one is explained once on each, as no alert", async () => {
+  it("is said in words in both parts, and a classical one is explained once in each, as no alert", async () => {
     await show(ES256, ES256, ES256, {});
     expect(text("Passkey")).toContain("classical, ES256");
-    expect(within(part("Remote access")).getAllByRole("cell", { name: "classical, ES256", hidden: true })).toHaveLength(2);
-    expect(within(part("Remote access")).getAllByRole("cell", { name: "algorithm not known", hidden: true })).toHaveLength(1);
+    expect(within(part("Remote access")).getAllByText("Its key: classical, ES256")).toHaveLength(2);
+    expect(within(part("Remote access")).getAllByText("Its key: algorithm not known")).toHaveLength(1);
     for (const name of ["Passkey", "Remote access"]) {
       expect(times(name, EXPLAINED), name).toBe(1);
       for (const words of ["Most devices cannot make another kind yet", "nothing needs to be done now", "the new key may be classical again", ...COST]) expect(text(name), name).toContain(words);
@@ -301,8 +301,8 @@ describe("the kind of each passkey", () => {
 
   it.each([
     ["Passkey", "Replace", ["may be classical again", ...COST]],
-    ["Remote access", "Remove", ["The device is signed out", "MCP clients its passkey approved lose their access", ...COST]],
-  ] as const)("is part of what the %s card asks before %s, and a no sends nothing", async (name, action, words) => {
+    ["Remote access", "Remove device0", ["The device is signed out", "MCP clients its passkey approved lose their access", ...COST]],
+  ] as const)("is part of what the part %s asks before %s, and a no sends nothing", async (name, action, words) => {
     await show(ES256, ES256);
     agree = false;
     await click(button(part(name), action));
@@ -323,7 +323,7 @@ describe("the full portal", () => {
     expect(field(FULL).checked).toBe(false);
   });
 
-  it("signs exactly the change it posts, also while remote access is off, and reads the card again", async () => {
+  it("signs exactly the change it posts, also while remote access is off, and reads Remote access again", async () => {
     await open();
     const before = reads("/api/admin/remote");
     await click(field(FULL));
@@ -363,7 +363,7 @@ describe("the full portal", () => {
 });
 
 describe("the ports", () => {
-  it.each([PORT, HTTPS])("sign and post a confirmed change of %s once, and read the card again", async (key) => {
+  it.each([PORT, HTTPS])("sign and post a confirmed change of %s once, and read Remote access again", async (key) => {
     await open();
     const before = reads("/api/admin/remote");
     await change(key, "7443");
@@ -388,7 +388,7 @@ describe("the ports", () => {
     expect(sent()).toEqual([]);
   });
 
-  it("change the web app's with no question, and leave the Remote access card alone", async () => {
+  it("change the web app's with no question, and leave Remote access alone", async () => {
     await open({ passkey: false });
     const before = reads("/api/admin/remote");
     await change("inbox.port", "6800");

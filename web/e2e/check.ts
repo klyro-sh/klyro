@@ -14,7 +14,7 @@
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above, a section of Settings on a phone (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
+ * page fails a check above, General on a phone and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
@@ -47,6 +47,7 @@ import {
   INBOX_EMPTY_FIXTURES,
   INBOX_FIXTURES,
   LONG_REPO,
+  NO_PASSKEY_FIXTURES,
   OPEN_SESSION,
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
@@ -216,12 +217,16 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
   }
 }
 
+/** Access on the localhost page of a Mac with no passkey. */
+const NO_PASSKEY_VIEW = "/settings/access-no-passkey";
+
 /** The address a view opens, where the view's name is not an address of the app. */
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
   "/settings/safety": "/settings?section=safety",
+  [NO_PASSKEY_VIEW]: "/settings?section=access",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
@@ -263,6 +268,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/authorize": AUTHORIZE_FIXTURES,
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
+  [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -674,22 +680,52 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
 /** A section of Settings with rows of every kind. At 360px `/settings` is the list of the sections, so its own check sees no row there. */
 const SECTION_VIEW = "/settings?section=general";
 
+/** A section `settings-section` checks: its view, the widths, and for Access what must show in it, with every `details` open. */
+interface SectionCheck {
+  readonly view: string;
+  readonly widths: readonly number[];
+  readonly open?: { readonly shows: readonly string[] };
+}
+
+/** Access is checked with a passkey on the Mac, and with none and a route that is not in place: each has rows of its own. */
+const SECTION_CHECKS: readonly SectionCheck[] = [
+  { view: SECTION_VIEW, widths: [360] },
+  { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
+  { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
+];
+
 /**
- * `settings-section`: SECTION_VIEW at 360px passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). No screenshot, and known-issues.json cannot allowlist it.
+ * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
+ * (`sizeProblems`). Access is checked with every `details` open, and at 360px everything to tap in it is THUMB high. No
+ * screenshot, and known-issues.json cannot allowlist it.
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const theme of THEMES) {
-    const own: Problem[] = [];
-    const failures = await checkPage(browser, SECTION_VIEW, theme, 360, async (page) => {
-      own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
-      // On the list the checks would prove nothing.
-      if (!(await page.locator(".setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
-    });
-    const found = [...own.map((p) => `${SECTION_VIEW} ${theme} 360 settings-section ${p.selector} ${p.detail}`), ...failures.map(line)];
-    lines.push(...found);
-    console.log(`settings-section ${SECTION_VIEW} ${theme} 360: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
+  for (const { view, widths, open: opened } of SECTION_CHECKS) {
+    for (const theme of THEMES) {
+      for (const width of widths) {
+        const own: Problem[] = [];
+        const failures = await checkPage(browser, view, theme, width, async (page) => {
+          if (opened !== undefined) {
+            const count = await page.evaluate(() => {
+              const all = [...document.querySelectorAll<HTMLDetailsElement>(".settings-body > div:not([hidden]) details")];
+              for (const details of all) details.open = true;
+              return all.length;
+            });
+            await settle(page);
+            if (count === 0) own.push({ selector: "details", detail: "the section has none" });
+            for (const selector of opened.shows) if (!(await page.locator(`.settings-body > div:not([hidden]) ${selector}`).first().isVisible())) own.push({ selector, detail: "does not show" });
+            if (width <= 720) own.push(...(await page.evaluate(lowTargets, THUMB)));
+          }
+          own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
+          // On the list the checks would prove nothing. Every section is on the page, so only one that shows counts.
+          if (!(await page.locator(".settings-body > div:not([hidden]) .setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
+        });
+        const found = [...own.map((p) => `${view} ${theme} ${width} settings-section ${p.selector} ${p.detail}`), ...failures.map(line)];
+        lines.push(...found);
+        console.log(`settings-section ${view} ${theme} ${width}: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
+      }
+    }
   }
   return lines;
 }

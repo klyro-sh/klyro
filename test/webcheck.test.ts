@@ -237,9 +237,28 @@ describe("webcheck's run on a phone", () => {
     expect(findings[0]?.related?.length).toBeGreaterThan(0);
   });
 
+  it("is signed in, with two devices, one of them with a long label", () => {
+    expect(body("/api/identity")).toMatchObject({ signIn: true, signedIn: true });
+    const { devices } = body("/api/admin/devices") as { devices: Array<{ label: string }> };
+    expect(devices.map((d) => d.label)).toEqual([LONG_TITLE, "Phone"]);
+  });
+
   it("answers nothing that is sent, and is no view of its own", () => {
     expect(check.apiAnswer("/phone", "POST", "/api/actions").error).toBeDefined();
     expect(check.checkedPaths([])).not.toContain("/phone");
+  });
+});
+
+describe("webcheck's Access with no passkey", () => {
+  const view = "/settings/access-no-passkey";
+
+  it("opens Access on localhost, where every answer says there is no passkey and the route is not in place", () => {
+    expect([check.viewOrigin(view), check.viewAddress(view)]).toEqual(["http://localhost", "/settings?section=access"]);
+    const body = (path: string) => check.apiAnswer(view, "GET", path).body;
+    expect(body("/api/admin/config")).toMatchObject({ passkey: false });
+    expect(body("/api/admin/remote")).toMatchObject({ enabled: true, passkey: { registered: false }, route: { ok: false } });
+    expect(body("/api/identity")).toMatchObject({ passkey: false });
+    expect(check.checkedPaths([])).not.toContain(view);
   });
 });
 

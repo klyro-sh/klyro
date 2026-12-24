@@ -22,9 +22,6 @@ const FIELD_TEXT = 16;
 /** How long one step of the run may take. */
 const STEP_MS = 5_000;
 
-/** The sections of Settings where `thumb` measures only Back, and `field-text` does not run: klyro-sh/klyro#686 makes the rest of it high enough and turns them on. */
-const NOT_MEASURED: ReadonlySet<string> = new Set(["access"]);
-
 /** Something the run opens in a place's list with a tap, and closes with Back. */
 export interface PhoneItem {
   /** What a problem calls it. */
@@ -40,8 +37,6 @@ export interface PhoneItem {
   readonly back?: string;
   /** Every `details` this finds in the open item is opened with a tap, and the item is then measured again; none is a problem. */
   readonly details?: string;
-  /** For a section of Settings: its id. */
-  readonly section?: string;
 }
 
 /** What a place or a tab must show before it is checked, and what is opened there. */
@@ -75,7 +70,6 @@ const section = (id: string, name: string, details?: string): PhoneItem => ({
   row: sectionRow(id),
   shows: [`main h1:text-is("${name}")`, SECTION_BACK],
   back: SECTION_BACK,
-  section: id,
   ...(details === undefined ? {} : { details }),
 });
 /** What a section holds one press away: its tracks or roles, and More of each row. */
@@ -130,6 +124,7 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
       section("tracks", "Tracks", SECTION_DETAILS),
       section("safety", "Safety", SECTION_DETAILS),
       section("housekeeping", "Housekeeping", SECTION_DETAILS),
+      section("access", "Access", SECTION_DETAILS),
       section("advanced", "Config file", SECTION_DETAILS),
       section("history", "History"),
     ],
@@ -313,25 +308,15 @@ async function closeItem(page: Page, item: PhoneItem): Promise<void> {
   });
 }
 
-/** `thumb` for one Back. */
-async function lowBack(page: Page, back: string): Promise<Problem[]> {
-  const height = (await page.locator(back).boundingBox())?.height ?? 0;
-  return height < THUMB ? [{ selector: back, detail: `${height}px high, under ${THUMB}px` }] : [];
-}
-
 /** Every check on the page as it stands, then the bar with the page scrolled to its end. */
-async function measure({ page, tools }: Run, open?: PhoneItem): Promise<PhoneProblem[]> {
+async function measure({ page, tools }: Run): Promise<PhoneProblem[]> {
   await tools.settle(page);
   const found: Array<[PhoneProblem["check"], Problem[]]> = [
     ["page-scroll", await page.evaluate(pageScroll)],
     ["escapes", await page.evaluate(escapes)],
+    ["thumb", await page.evaluate(lowTargets, THUMB)],
+    ["field-text", await page.evaluate(smallFieldText, FIELD_TEXT)],
   ];
-  if (open?.section !== undefined && NOT_MEASURED.has(open.section)) {
-    found.push(["thumb", open.back === undefined ? [] : await lowBack(page, open.back)]);
-  } else {
-    found.push(["thumb", await page.evaluate(lowTargets, THUMB)]);
-    found.push(["field-text", await page.evaluate(smallFieldText, FIELD_TEXT)]);
-  }
   await tools.toEnd(page);
   found.push(["navigation", await page.evaluate(navigationProblems)]);
   return found.flatMap(([check, problems]) => problems.map((p) => ({ check, ...p })));
@@ -345,8 +330,8 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
   const seen = new Set<string>();
   let measured = 0;
   // What shows in more than one state is one problem, named with the first.
-  const check = async (when?: string, open?: PhoneItem) => {
-    for (const p of await measure(run, open)) {
+  const check = async (when?: string) => {
+    for (const p of await measure(run)) {
       const key = `${p.check} ${p.selector} ${p.detail}`;
       if (!seen.has(key)) problems.push(when === undefined ? p : { ...p, detail: `${p.detail} (${when})` });
       seen.add(key);
@@ -388,10 +373,10 @@ async function visit(run: Run, place: PhonePlace): Promise<PlaceReport> {
     }
     for (const item of place.items ?? []) {
       await openItem(run, item);
-      await check(`with ${item.name} open`, item);
+      await check(`with ${item.name} open`);
       if (item.details !== undefined) {
         await openDetails(page, item.details, item.name);
-        await check(`with ${item.name} and everything in it open`, item);
+        await check(`with ${item.name} and everything in it open`);
       }
       if (item.back === undefined) {
         await closeItem(page, item);
