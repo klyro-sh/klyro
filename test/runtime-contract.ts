@@ -637,9 +637,9 @@ export const ONE_SHOT_CASES: readonly RuntimeCase[] = casesNamed(["identity", "c
 
 /** The cases with these names; a renamed case must not leave a list unseen, so a name without one throws. */
 export function casesNamed(names: readonly string[]): readonly RuntimeCase[] {
-  const cases = RUNTIME_CASES.filter((c) => names.includes(c.name));
-  if (cases.length !== names.length) throw new Error(`ONE_SHOT_CASES names ${names.length} cases, but only ${cases.length} exist`);
-  return cases;
+  const missing = names.filter((name) => !RUNTIME_CASES.some((c) => c.name === name));
+  if (missing.length > 0) throw new Error(`the list names ${names.length} cases, but the contract has none called ${missing.join(", ")}`);
+  return RUNTIME_CASES.filter((c) => names.includes(c.name));
 }
 
 /** One describe per runtime, one test per case, each on a fresh world and isolated. */

@@ -27,8 +27,12 @@ const CONFIRM_KEY = /\b(?:enter|a number)\b/i;
 const CONFIRM_WORD = /\b(?:confirm|select|continue|submit|choose)\b/i;
 const LEAVE_KEY = /\besc\b/i;
 const LEAVE_WORD = /\b(?:cancel|back|quit|dismiss)\b/i;
-/** The key line of the usage banner, the one menu shown above an input box. */
-const BANNER_KEYS = /^\s*press a number to choose|type to continue/i;
+/**
+ * The key line of the usage banner, the one menu shown above an input box: a
+ * row that starts with the first text, or holds the second anywhere, since a
+ * narrow terminal wraps it onto a row of its own.
+ */
+const BANNER_KEYS = /(?:^\s*press a number to choose)|(?:\btype to continue\b)/i;
 
 const TRUST_HEADING = "Folder access";
 const TRUST_OPTION = "Trust and continue";

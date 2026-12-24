@@ -66,7 +66,7 @@ runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed(["
 
 it("a list that names a case the contract does not have throws", () => {
   expect(casesNamed(["screen", "ask"]).map((c) => c.name).sort()).toEqual(["ask", "screen"]);
-  expect(() => casesNamed(["screen", "a renamed case"])).toThrow("ONE_SHOT_CASES names 2 cases, but only 1 exist");
+  expect(() => casesNamed(["screen", "a renamed case"])).toThrow("the list names 2 cases, but the contract has none called a renamed case");
 });
 
 describe("a runtime that declares helper-confinement", () => {
