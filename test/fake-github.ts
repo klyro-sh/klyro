@@ -37,6 +37,13 @@ export interface FakeComment {
   body: string;
   /** Who last edited the body, when someone did. */
   editedBy?: string;
+  /** `User` when missing. */
+  type?: "User" | "Bot";
+  /** When it was posted; the fake's `now` when missing. */
+  at?: string;
+  /** Its last editor's type and the time of the edit, for the findings read (`KlyroFindingThreads`). */
+  editedByType?: "User" | "Bot";
+  editedAt?: string;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -96,6 +103,35 @@ export interface FakePull {
   moreReviewers?: boolean;
   /** The oid of the PR's last commit; the head (`headRefOid`) when missing. */
   lastCommitOid?: string;
+  /** When the last commit was made; null in the answer when missing. */
+  lastCommittedAt?: string;
+  /**
+   * Every review the PR got, oldest first. `KlyroWaitReview` and
+   * `KlyroFindingThreads` are answered only for a pull request that has it,
+   * with the comments of the issue of the same number as its conversation.
+   */
+  reviewHistory?: FakeReview[];
+}
+
+/** One review of a pull request's history. */
+export interface FakeReview {
+  state: string;
+  oid: string;
+  by: string;
+  type?: "User" | "Bot";
+  at: string;
+}
+
+/** What guards a repo's branch: rulesets, and classic protection, which is missing (404), or answered with a 403. */
+export interface FakeProtection {
+  branch: string;
+  rulesets: Array<{
+    id: number;
+    name: string;
+    rules: Array<{ type: string; parameters: Record<string, unknown> }>;
+    bypass_actors: Array<{ actor_id: number | null; actor_type: string; bypass_mode: string }>;
+  }>;
+  classic?: Record<string, unknown> | "forbidden";
 }
 
 /** A review thread. `by` and `type` say who started it when it has no `comments`. */
@@ -169,8 +205,8 @@ export interface FakeCiRun {
   /** What started the run; `pull_request` when missing. */
   event?: string;
   conclusion?: string | null;
-  /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run. */
-  headRepo?: string;
+  /** The repo the run's head came from; `repo` when missing, a fork's name for a fork PR's run, null when GitHub no longer has it. */
+  headRepo?: string | null;
   /** The branch the run's head is on, as a read of the one run gives it. */
   headBranch?: string;
   /** The branch whose push started the run; missing for a pull request's run. */
@@ -210,6 +246,10 @@ export class FakeGitHub {
   readonly pulls: FakePull[] = [];
   /** Branches a branch read finds, keyed `owner/repo` in lower case. */
   readonly branches = new Map<string, Set<string>>();
+  /** Default branches, keyed `owner/repo` in lower case; `main` for a repo that is not here. */
+  readonly defaultBranches = new Map<string, string>();
+  /** What guards a repo's branch, keyed `owner/repo` in lower case; the protection routes answer only for a repo that is here. */
+  readonly protections = new Map<string, FakeProtection>();
   /** Bodies of merge requests, so tests can check the method and head sha. */
   readonly merges: Array<Record<string, unknown>> = [];
   /** The login of the token the client reads with. */
@@ -502,6 +542,16 @@ export class FakeGitHub {
       });
       return json(200, { data: { repository: { pullRequest: this.verdictFields(pull) } } });
     }
+    if (operation === "KlyroWaitReview" || operation === "KlyroFindingThreads") {
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull?.reviewHistory !== undefined) {
+        const names = operation === "KlyroWaitReview" ? WAIT_REVIEW_NAMES : FINDING_THREADS_NAMES;
+        const unknown = graphqlNames(body.query).filter((name) => !names.has(name));
+        if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
+        const pullRequest = operation === "KlyroWaitReview" ? this.waitFields(pull, body.query) : this.findingFields(pull, body.query);
+        return json(200, { data: { repository: { pullRequest } } });
+      }
+    }
     if (operation === "KlyroReviewThreads") {
       const unknown = graphqlNames(body.query).filter((name) => !REVIEW_THREADS_NAMES.has(name));
       if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
@@ -531,6 +581,66 @@ export class FakeGitHub {
       return json(200, { data: { markPullRequestReadyForReview: { pullRequest: { isDraft: false } } } });
     }
     return json(200, { errors: [{ message: `fake: unknown operation ${operation}` }] });
+  }
+
+  /** The PR's reviews of these states, or of any, as the query's `last` cuts them, oldest first. */
+  private historyFields(p: FakePull, query: string, state?: string): Array<Record<string, unknown>> {
+    return (p.reviewHistory ?? [])
+      .map((r, i) => ({ id: `PRR_${p.number}_${i}`, state: r.state, submittedAt: r.at, author: { __typename: r.type ?? "User", login: r.by }, commit: { oid: r.oid } }))
+      .filter((r) => state === undefined || r.state === state)
+      .slice(-lastOf(query, "reviews"));
+  }
+
+  private conversation(p: FakePull, query: string): FakeComment[] {
+    return (this.issues.get(`${p.owner}/${p.repo}#${p.number}`.toLowerCase())?.comments ?? []).slice(-lastOf(query, "comments"));
+  }
+
+  /** The answer to the review wait's read. */
+  private waitFields(p: FakePull, query: string): Record<string, unknown> {
+    const commit = { oid: p.lastCommitOid ?? p.headRefOid, statusCheckRollup: p.checks === null ? null : { state: p.checks } };
+    return {
+      state: p.state,
+      headRefOid: p.headRefOid,
+      reviewDecision: p.reviewDecision,
+      author: { login: p.author },
+      commits: { nodes: [{ commit }] },
+      reviews: { nodes: this.historyFields(p, query) },
+      comments: { nodes: this.conversation(p, query).map((c) => ({ createdAt: c.at ?? this.now, author: { login: c.author } })) },
+    };
+  }
+
+  /** The answer to the held-finding read: each thread with its first 100 comments and GitHub's count of them. */
+  private findingFields(p: FakePull, query: string): Record<string, unknown> {
+    const by = (login: string | null, type: "User" | "Bot" = "User") => (login === null ? null : { __typename: type, login });
+    return {
+      author: { login: p.author },
+      headRefOid: p.headRefOid,
+      commits: { nodes: [{ commit: { oid: p.lastCommitOid ?? p.headRefOid, committedDate: p.lastCommittedAt ?? null } }] },
+      reviews: { nodes: this.historyFields(p, query, query.includes("states: [CHANGES_REQUESTED]") ? "CHANGES_REQUESTED" : undefined) },
+      reviewThreads: {
+        nodes: (p.threads ?? []).slice(0, 100).map((t) => {
+          const comments = threadComments(t);
+          return {
+            id: t.id,
+            path: t.path ?? "src/a.ts",
+            line: t.line ?? null,
+            comments: {
+              totalCount: comments.length,
+              nodes: comments.slice(0, 100).map((c) => ({ author: by(c.author, c.type), body: c.body, createdAt: c.at ?? "2026-12-10T10:00:00Z" })),
+            },
+          };
+        }),
+      },
+      comments: {
+        nodes: this.conversation(p, query).map((c) => ({
+          author: by(c.author, c.type),
+          editor: by(c.editedBy ?? null, c.editedByType),
+          body: c.body,
+          createdAt: c.at ?? this.now,
+          lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
+        })),
+      },
+    };
   }
 
   /** The answer to the verdicts read: the writers' reviews and everybody's, a review in both under one id. */
@@ -827,15 +937,37 @@ export class FakeGitHub {
       run.output.annotations.push(...(output.annotations ?? []));
       return json(200, { id: run.id, name: run.name, status: run.status });
     }
-    if (/^\/repos\/[^/]+\/[^/]+$/.test(path) && method === "GET") return json(200, { default_branch: "main" });
+    m = /^\/repos\/([^/]+)\/([^/]+)$/.exec(path);
+    if (m && method === "GET") return json(200, { default_branch: this.defaultBranches.get(`${m[1]}/${m[2]}`.toLowerCase()) ?? "main" });
+    // Before the route for a branch, which fits the address of classic protection too.
+    m = /^\/repos\/([^/]+)\/([^/]+)\/(rules\/branches\/(.+)|branches\/(.+)\/protection|rulesets\/(\d+))$/.exec(path);
+    const guard = m === null ? undefined : this.protections.get(`${m[1]}/${m[2]}`.toLowerCase());
+    if (m && guard !== undefined && method === "GET") {
+      if (m[4] !== undefined) {
+        const rulesets = m[4] === guard.branch ? guard.rulesets : [];
+        return json(200, rulesets.flatMap((r) => r.rules.map((rule) => ({ ...rule, ruleset_source_type: "Repository", ruleset_source: `${m?.[1]}/${m?.[2]}`, ruleset_id: r.id }))));
+      }
+      if (m[5] !== undefined) {
+        if (m[5] !== guard.branch || guard.classic === undefined) return json(404, { message: "Branch not protected" });
+        return guard.classic === "forbidden" ? json(403, { message: "Resource not accessible by personal access token" }) : json(200, guard.classic);
+      }
+      const ruleset = guard.rulesets.find((r) => r.id === Number(m?.[6]));
+      return ruleset === undefined ? json(404, { message: "Not Found" }) : json(200, { ...ruleset, target: "branch", enforcement: "active" });
+    }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/workflows\/ci\.yml\/runs$/.exec(path);
     if (m && method === "GET") {
       const repo = `${m[1]}/${m[2]}`.toLowerCase();
       const query = new URLSearchParams(search);
       const sha = query.get("head_sha");
       const branch = query.get("branch");
+      const event = query.get("event");
       const runs = this.ciRuns.filter(
-        (r) => r.workflow === undefined && r.repo.toLowerCase() === repo && (sha === null || r.headSha === sha) && (branch === null || (r.pushedTo === branch && query.get("event") === "push")),
+        (r) =>
+          r.workflow === undefined &&
+          r.repo.toLowerCase() === repo &&
+          (sha === null || r.headSha === sha) &&
+          (branch === null || (r.pushedTo ?? r.headBranch) === branch) &&
+          (event === null || (r.event ?? (r.pushedTo !== undefined ? "push" : "pull_request")) === event),
       );
       return json(200, {
         total_count: runs.length,
@@ -846,7 +978,7 @@ export class FakeGitHub {
           head_sha: r.headSha,
           run_attempt: r.attempt,
           html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
-          head_repository: { full_name: r.headRepo ?? r.repo },
+          head_repository: r.headRepo === null ? null : { full_name: r.headRepo ?? r.repo },
         })),
       });
     }
@@ -876,7 +1008,7 @@ export class FakeGitHub {
             head_branch: r.headBranch ?? null,
             ...(r.attempt !== null ? { run_attempt: r.attempt } : {}),
             html_url: `https://github.com/${r.repo}/actions/runs/${r.id}`,
-            head_repository: { full_name: r.headRepo ?? r.repo },
+            head_repository: r.headRepo === null ? null : { full_name: r.headRepo ?? r.repo },
           })),
         },
         page * size < all.length ? { link: next } : {},
@@ -890,14 +1022,14 @@ export class FakeGitHub {
       const repo = `${m[1]}/${m[2]}`;
       const run = this.ciRuns.find((r) => r.id === Number(m?.[3]) && r.repo.toLowerCase() === repo.toLowerCase());
       if (run === undefined) return json(404, { message: "Not Found" });
-      const from = run.headRepo ?? run.repo;
+      const from = run.headRepo === undefined ? run.repo : run.headRepo;
       return json(200, {
         id: run.id,
         status: run.status,
         head_branch: run.headBranch ?? null,
         head_sha: run.headSha,
         repository: { id: FakeGitHub.repoIdOf(repo), full_name: repo },
-        head_repository: { id: FakeGitHub.repoIdOf(from), full_name: from },
+        head_repository: from === null ? null : { id: FakeGitHub.repoIdOf(from), full_name: from },
       });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/artifacts$/.exec(path);
@@ -1211,6 +1343,26 @@ const CHANGE_VERDICTS_NAMES = new Set([
   "repository", "pullRequest", "state", "headRefOid", "reviewDecision", "author", "__typename", "login",
   "writers", "everybody", "latestOpinionatedReviews", "first", "writersOnly", "true", "pageInfo", "hasNextPage", "nodes", "id", "commit", "oid",
 ]);
+
+/** The names a KlyroWaitReview query may use, as GitHub's PullRequest, PullRequestReview and IssueComment types have them. */
+const WAIT_REVIEW_NAMES = new Set([
+  "query", "KlyroWaitReview", "owner", "repo", "number", "String", "Int", "name",
+  "repository", "pullRequest", "state", "headRefOid", "reviewDecision", "author", "login", "commits", "last", "nodes", "commit", "oid",
+  "statusCheckRollup", "reviews", "id", "submittedAt", "comments", "createdAt",
+]);
+
+/** The names a KlyroFindingThreads query may use, as GitHub's PullRequest, PullRequestReviewThread and IssueComment types have them. */
+const FINDING_THREADS_NAMES = new Set([
+  "query", "KlyroFindingThreads", "owner", "repo", "number", "String", "Int", "name",
+  "repository", "pullRequest", "author", "__typename", "login", "headRefOid", "commits", "last", "nodes", "commit", "oid", "committedDate",
+  "reviews", "states", "CHANGES_REQUESTED", "submittedAt", "reviewThreads", "first", "id", "path", "line", "comments", "totalCount",
+  "body", "createdAt", "editor", "lastEditedAt",
+]);
+
+/** How many items a query's `last` asks of a connection. */
+function lastOf(query: string, connection: string): number {
+  return Number(new RegExp(`\\b${connection}\\(last: (\\d+)`).exec(query)?.[1] ?? 0);
+}
 
 /** A review's author as GraphQL gives it; null for a deleted account. */
 function reviewAuthor(review: FakePull["reviews"][number]): { __typename: string; login: string } | null {
