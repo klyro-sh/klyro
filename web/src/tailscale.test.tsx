@@ -12,7 +12,7 @@ import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { AREAS, inConfigSection } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
-import { CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
+import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -260,6 +260,7 @@ describe("what stays on the Mac", () => {
     // A row that is not there would otherwise be passed over below.
     expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
     expect(rows.filter(({ key }) => configStaysOnMac(key)).map(({ key }) => key)).toEqual([
+      "defaultRuntime",
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",
@@ -318,6 +319,38 @@ describe("what stays on the Mac", () => {
     }
     for (const key of ["defaultRuntime", "runtimes", "inbox.blindPickRuntime", "sessions.worker.runtime", "sessions.agentRuntimes.klyro-code-reviewer"]) expect(kept).toContain(key);
     expect(kept.filter((key) => /^(remote|identity)\./.test(key))).toEqual([]);
+  });
+
+  it.each([true, false])("shows every runtime's rows with no control, form or Remove (a passkey on the Mac: %s)", async (registered) => {
+    const local = { server: "openai-compatible", model: "tiny", baseUrl: "http://127.0.0.1:8080/v1" };
+    const view = configView({ runtimes: JSON.stringify({ second: { kind: "claude-code", plugin: false }, desk: { kind: "local-pi", local } }) }, registered);
+    const field = (key: string, type: ConfigField["type"], value: unknown): ConfigField => ({ key, group: "runtimes", type, nullable: false, value: JSON.stringify(value), set: true, signed: true });
+    const own = [field("runtimes.second.command", "string", "/opt/claude"), field("runtimes.second.permissionMode", "string", "plan"), field("runtimes.second.plugin", "boolean", false), field("runtimes.desk.local", "object", local)];
+    serve(registered, { ...view, fields: [...view.fields, ...own] });
+    await open("/settings?section=safety");
+    const shown = { "runtimes.second.command": "/opt/claude", "runtimes.second.permissionMode": "plan", "runtimes.second.plugin": "Off", "runtimes.desk.local": "tiny", defaultRuntime: "claude-code" };
+    for (const [key, text] of Object.entries(shown)) {
+      expect(controls(rowOf(key)), key).toBe(0);
+      expect(rowOf(key).textContent, key).toContain(SENTENCE);
+      expect(rowOf(key).querySelector(".setting-value")?.textContent, key).toContain(text);
+    }
+    expect(document.querySelectorAll(".setting-runtime")).toHaveLength(3);
+    expect(document.querySelector("form.setting-form")).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Remove the runtime/, hidden: true })).toBeNull();
+    expect(sent()).toEqual([]);
+  });
+
+  it("changes the blind pick's model with the device's own passkey", async () => {
+    const view = configView({}, true);
+    serve(true, { ...view, fields: [...view.fields, BLIND_PICK_MODEL] });
+    await open("/settings?section=roles");
+    await waitFor(() => expect(rowsOf(BLIND_PICK_MODEL.key)).toHaveLength(1));
+    await save(settingLabel(BLIND_PICK_MODEL.key), "opus", ".setting-row");
+    const change = { key: BLIND_PICK_MODEL.key, value: "opus" };
+    expect(sent()).toEqual([
+      { path: "/api/sign/challenge", body: { action: { kind: "settings", change: { kind: "config", ...change } } } },
+      { path: "/api/admin/config", body: { ...change, assertion: ASSERTION } },
+    ]);
   });
 
   it("keeps every control on the localhost page", async () => {

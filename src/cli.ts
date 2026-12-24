@@ -167,7 +167,7 @@ export function buildProgram(deps: ProgramDeps = defaultDeps()): Command {
       if (key === "gates" || key.startsWith("gates.")) refuseInSession(deps.env, GATE_OWNER_ONLY);
       if (key === "identity" || key.startsWith("identity.")) refuseInSession(deps.env, SIGN_IN_OWNER_ONLY);
       const result = await settingsService(deps).setConfig(key, value, "cli");
-      deps.out(`${key} = ${JSON.stringify(result.value)}\n`);
+      deps.out(result.removed ? `${key} is removed\n` : `${key} = ${JSON.stringify(result.value)}\n`);
       if (key !== "identity.signIn") return;
       deps.out("Takes effect within 5 seconds.\n");
       if (result.value !== true) return;

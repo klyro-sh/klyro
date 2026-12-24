@@ -11,14 +11,10 @@ import type { Runner } from "../exec.js";
 import type { Env, KlyroPaths } from "../paths.js";
 import type { Role } from "../sessions/registry.js";
 import type { SandboxSupport } from "../sessions/os-sandbox.js";
+import type { RuntimeKind } from "./choices.js";
 import type { RemoteControl } from "../web/shared.js";
 
-/** The runtime kinds Klyro has, as a `runtimes.<id>.kind` names them. */
-export const RUNTIME_KINDS = ["claude-code", "codex", "local-pi"] as const;
-export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
-
-/** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
-export const DEFAULT_RUNTIME_ID = "claude-code";
+export { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "./choices.js";
 
 /**
  * What a runtime can do, as SPEC "AI runtime" lists it; a missing one changes

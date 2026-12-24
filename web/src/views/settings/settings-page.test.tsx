@@ -7,7 +7,7 @@ import type { ConfigField, RemoteView } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { areaOf, AREAS, settingHref, SHOWN_ONLY } from "./areas";
-import { CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
+import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_DEFAULTS } from "./test-defaults";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { confirmed, settingLabel } from "./SettingRow";
 
@@ -80,7 +80,8 @@ describe("Settings rows", () => {
     at("/settings");
     routes["GET /api/settings"] = settingsView;
     routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles, ...helperRoles()] };
-    routes["GET /api/admin/config"] = configView();
+    const config = configView();
+    routes["GET /api/admin/config"] = { ...config, fields: [...config.fields, BLIND_PICK_MODEL] };
     render(<App />);
     await screen.findByLabelText("klyro-lookup Model");
     await screen.findByLabelText("Session sandbox");

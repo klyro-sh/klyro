@@ -6,7 +6,7 @@ import { REMOTE_KEYS_NAME } from "../paths.js";
 import type { Clock } from "../clock.js";
 import { configSchema, GATE_NAMES, gateLooser, getConfigValue, GLOBAL_GATE_NAMES, type KlyroConfig, LEGACY_RUNTIME_KEYS, loadConfig, parseConfig, type RawConfig, runtimeEntries } from "../config.js";
 import { configRuntimeOf, inboxBlindPickRuntime, type RuntimeOf, sessionRoleRuntime } from "../runtimes/catalog.js";
-import { DEFAULT_RUNTIME_ID } from "../runtimes/types.js";
+import type { RuntimeKind } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { IdentityStore } from "../identity/store.js";
@@ -607,7 +607,7 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
       }
       const entry = field(key, keyPath, child, { value: getConfigValue(config, key), default: child.default, set: isSet(raw, keyPath) }, catalog[key]);
       fields.push(looser.has(key) ? { ...entry, looser: true } : entry);
-      if (key === "runtimes") fields.push(...defaultRuntimeFields(child, config, raw));
+      if (key === "runtimes") fields.push(...runtimeFields(child, config, raw));
     }
   };
   walk(root, []);
@@ -615,24 +615,32 @@ export function configFields(config: KlyroConfig, raw: RawConfig, runtimeOf: Run
 }
 
 /**
- * The built-in runtime's settings, every one its entry's schema has but the
- * `kind` and other kinds' own: they lie under the `runtimes` record, so the schema walk does not
+ * Every configured runtime's settings, `claude-code` first, then the others in
+ * the config's order: each one its entry's schema has but the `kind` and other
+ * kinds' own. They lie under the `runtimes` record, so the schema walk does not
  * reach them. Each shows the value in use, whichever key sets it: its own,
- * else the old key it replaced, else the default.
+ * else, for `claude-code`, the old key it replaced, else its kind's default.
  */
-function defaultRuntimeFields(runtimes: JsonSchema, config: KlyroConfig, raw: RawConfig): ConfigField[] {
+function runtimeFields(runtimes: JsonSchema, config: KlyroConfig, raw: RawConfig): ConfigField[] {
   const entry = typeof runtimes.additionalProperties === "object" ? (runtimes.additionalProperties.properties ?? {}) : {};
-  const used = runtimeEntries(config);
-  const defaults = runtimeEntries(parseConfig({}));
-  return Object.entries(entry)
-    .filter(([setting]) => setting !== "kind" && Object.hasOwn(defaults[DEFAULT_RUNTIME_ID] ?? {}, setting))
-    .map(([setting, schema]) => {
-      const path = ["runtimes", DEFAULT_RUNTIME_ID, setting];
-      const key = path.join(".");
-      const old = Object.entries(LEGACY_RUNTIME_KEYS).find(([, replacement]) => replacement === key)?.[0];
-      const valueIn = (entries: typeof used): unknown => entries[DEFAULT_RUNTIME_ID]?.[setting as keyof (typeof entries)[string]];
-      return field(key, path, schema, { value: valueIn(used), default: valueIn(defaults), set: isSet(raw, path) || (old !== undefined && isSet(raw, old.split("."))) });
-    });
+  return Object.entries(runtimeEntries(config)).flatMap(([id, used]) => {
+    const defaults = kindDefaults(used.kind);
+    return Object.entries(entry)
+      .filter(([setting]) => setting !== "kind" && Object.hasOwn(used, setting))
+      .map(([setting, schema]) => {
+        const path = ["runtimes", id, setting];
+        const key = path.join(".");
+        const old = Object.entries(LEGACY_RUNTIME_KEYS).find(([, replacement]) => replacement === key)?.[0];
+        const valueIn = (settings: object): unknown => (settings as Readonly<Record<string, unknown>>)[setting];
+        return field(key, path, schema, { value: valueIn(used), default: valueIn(defaults), set: isSet(raw, path) || (old !== undefined && isSet(raw, old.split("."))) });
+      });
+  });
+}
+
+/** The settings of a runtime whose entry names only its kind; none for `local-pi`, which always names its server. */
+function kindDefaults(kind: RuntimeKind): object {
+  if (kind === "local-pi") return {};
+  return runtimeEntries(parseConfig({ runtimes: { plain: { kind } } })).plain ?? {};
 }
 
 /**

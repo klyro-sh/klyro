@@ -6,8 +6,10 @@ import { configFields } from "../src/web/admin.js";
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { settingsChange } from "../src/web/schemas.js";
 import { WEB_CONFIG_KEYS } from "../src/web/shared.js";
-import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS } from "../web/src/views/settings/areas.js";
-import { invalid, invalidItem, invalidList } from "../web/src/views/settings/validate.js";
+import { resolveRuntime } from "../src/runtimes/index.js";
+import { LOCAL_PI_SETTINGS } from "../src/runtimes/local-pi/settings.js";
+import { ACCESS_GROUPS, areaOf, FEEDBACK_GROUPS, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, namesRuntime } from "../web/src/views/settings/areas.js";
+import { invalid, invalidItem, invalidList, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, localValue, RUNTIME_PROGRAMS } from "../web/src/views/settings/validate.js";
 
 const FIELDS = new Map(configFields(parseConfig({ timeZone: "UTC" }), {}).map((field) => [field.key, field]));
 
@@ -201,14 +203,79 @@ describe("the checks of the sections built on the config view", () => {
   });
 });
 
+describe("the checks of the runtimes", () => {
+  const adds = (id: string, entry: object) => stores(`runtimes.${id}`, JSON.stringify(entry));
+
+  it("refuse exactly the ids the server refuses", () => {
+    const good = ["second", "a", "cc-2", "true", "x".repeat(32)];
+    for (const id of [...good, "", "Second", "2nd", "-a", "a_b", "a.b", "a b", "x".repeat(33), "123", "constructor", "prototype", "__proto__"]) {
+      expect(invalidRuntimeId(id) === undefined, id).toBe(good.includes(id));
+      expect(adds(id, { kind: "codex" }), id).toBe(good.includes(id));
+    }
+    expect(invalidRuntimeId("second", ["claude-code", "second"])).toContain("already");
+  });
+
+  it("refuse exactly the local servers the server refuses", () => {
+    const address = "http://127.0.0.1:8080/v1";
+    const models = { good: ["m", "org/model:7b", "x".repeat(160), "123", "true"], bad: ["", "x".repeat(161), "-m", "a b", '""', "<img src=x>"] };
+    const addresses = { good: [address, "http://[::1]:1/v1"], bad: ["", "123", "true", '""', "http://localhost:80/v1", "http://127.0.0.1/v1", "http://127.0.0.1:70000/v1", "https://127.0.0.1:8080/v1", `${address}/`, "http://10.0.0.1:80/v1"] };
+    const drafts = [
+      ...[...models.good, ...models.bad].map((model) => ({ draft: { server: "openai-compatible", model, baseUrl: address } as const, ok: models.good.includes(model) })),
+      ...[...addresses.good, ...addresses.bad].map((baseUrl) => ({ draft: { server: "openai-compatible", model: "m", baseUrl } as const, ok: addresses.good.includes(baseUrl) })),
+      { draft: { server: "rec", model: "typed before", baseUrl: "x" } as const, ok: true },
+    ];
+    for (const { draft, ok } of drafts) {
+      expect(Object.keys(invalidLocal(draft)).length === 0, JSON.stringify(draft)).toBe(ok);
+      expect(adds("desk", { kind: "local-pi", local: localValue(draft) }), JSON.stringify(draft)).toBe(ok);
+    }
+  });
+
+  it("take a command of any runtime as they take claude-code's", () => {
+    for (const value of ["codex", "/opt/codex"]) {
+      expect(invalid("runtimes.cx.command", value), value).toBeUndefined();
+      expect(getConfigValue(parseConfig(setConfigValue({ runtimes: { cx: { kind: "codex" } } }, "runtimes.cx.command", value)), "runtimes.cx.command")).toBe(value);
+    }
+    for (const value of ["", "123", "true", '""', "a b", "bin/x"]) expect(invalid("runtimes.cx.command", value), value).toMatch(/^Must be a name on PATH/);
+  });
+
+  it("refuse exactly the blind pick models the server refuses", () => {
+    const key = "inbox.blindPickModel";
+    const good = ["opus", "claude-opus-5-5", '"opus"', "null"];
+    for (const value of [...good, "123", "true", '""', "[1]", "{}"]) {
+      expect(check(key, value) === undefined, value).toBe(good.includes(value));
+      expect(stores(key, value), value).toBe(good.includes(value));
+    }
+  });
+
+  it("find what names a runtime under exactly the keys the server checks", () => {
+    const raw = { runtimes: { second: { kind: "claude-code" } } };
+    const refused = [...FIELDS.keys()].filter((key) => {
+      try {
+        setConfigValue(raw, key, "no-such-runtime");
+        return false;
+      } catch (error) {
+        return (error as Error).message.includes("unknown runtime");
+      }
+    });
+    expect(refused).toHaveLength(9);
+    expect([...FIELDS.keys()].filter(namesRuntime)).toEqual(refused);
+  });
+
+  it("name the program Klyro really runs", () => {
+    const local = { rec: { server: "rec", model: "flint" }, "openai-compatible": { server: "openai-compatible", model: "m", baseUrl: "http://127.0.0.1:1/v1" } };
+    const config = parseConfig({ runtimes: { cc: { kind: "claude-code" }, cx: { kind: "codex" }, rec: { kind: "local-pi", local: local.rec }, pi: { kind: "local-pi", local: local["openai-compatible"] } } });
+    const command = (id: string) => resolveRuntime(config, id).command;
+    expect([...LOCAL_SERVERS].sort()).toEqual(LOCAL_PI_SETTINGS.options.map((o) => o.shape.server.value).sort());
+    expect(RUNTIME_PROGRAMS).toEqual({ "claude-code": command("cc"), codex: command("cx"), rec: command("rec"), "openai-compatible": command("pi") });
+  });
+});
+
 describe("the Settings page's areas", () => {
   // Here and not in areas.test.tsx: the server's field list needs node, which the web app's tests are typed without.
   it("hold every key the server lists but these, so a new setting needs a place", () => {
     expect([...FIELDS.keys()].filter((key) => areaOf(key) === undefined).sort()).toEqual(
       [
         "runtimes",
-        "defaultRuntime",
-        "inbox.blindPickModel",
         "providers.linear",
         "gates.autoMerge",
         "gates.holdNewDependencies",

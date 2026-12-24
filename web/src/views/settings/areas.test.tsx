@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { SWITCHES, WEB_CONFIG_KEYS } from "../../../../src/web/shared";
 import { configChangeSigned } from "../../../../src/web/shared-admin";
 import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../../../../src/web/shared-settings-help";
-import { ACCESS_GROUPS, areaOf, AREAS, GENERAL_GROUPS, inConfigSection, searchSettings, type SettingGroup, settingHref, SHOWN_ONLY } from "./areas";
+import { ACCESS_GROUPS, areaOf, AREAS, GENERAL_GROUPS, inConfigSection, searchSettings, type SettingGroup, settingHref, SHOWN_ONLY, withRuntimes } from "./areas";
 
 describe("settings areas", () => {
   const keys = AREAS.flatMap((area) => [...area.keys] as string[]);
@@ -103,7 +103,14 @@ describe("settings areas", () => {
     expect(areaOf("janitor.enabled")).toBe("housekeeping");
     expect(areaOf("selfImprovement.track")).toBe("feedback");
     expect(areaOf("inbox.port")).toBe("access");
-    expect(areaOf("runtimes")).toBeUndefined();
+    for (const key of ["runtimes", "runtimes.second", "runtimes.second.kind", "runtimes.Bad.plugin", "runtimes.second.plugin.x"]) expect(areaOf(key), key).toBeUndefined();
+    for (const setting of ["plugin", "permissionMode", "command", "local"]) {
+      expect(areaOf(`runtimes.second.${setting}`), setting).toBe("safety");
+      expect(inConfigSection(`runtimes.second.${setting}`), setting).toBe(true);
+      expect(settingHref(`runtimes.second.${setting}`)).toBe(`/settings?setting=runtimes.second.${setting}`);
+    }
+    expect(areaOf("defaultRuntime")).toBe("roles");
+    expect(areaOf("inbox.blindPickModel")).toBe("roles");
   });
 });
 
@@ -147,6 +154,14 @@ describe("searchSettings", () => {
 
   it("answers in the catalogue's order", () => {
     expect(searchSettings("bread", help)).toEqual(["kitchen.oven", "attic.fan"]);
+  });
+
+  it("finds the settings of the runtimes that are configured, and no other's", () => {
+    const fields = ["runtimes", "runtimes.claude-code.command", "runtimes.second.command", "runtimes.cx.command"].map((key) => ({ key }));
+    const found = searchSettings("command", withRuntimes(fields)).filter((key) => /^runtimes\..*command$/.test(key));
+    expect(found).toEqual(["runtimes.claude-code.command", "runtimes.second.command", "runtimes.cx.command"]);
+    expect(searchSettings("second command", withRuntimes(fields))).toContain("runtimes.second.command");
+    expect(withRuntimes([])).toEqual(SETTINGS_HELP);
   });
 
   it("searches the settings catalogue when given none", () => {
