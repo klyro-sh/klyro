@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, lowTargets, navigationProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -292,5 +292,25 @@ describe("session-open's own checks", () => {
     most = 300;
     expect(stuckSideways("#box")).toEqual([]);
     expect(left).toBe(0);
+  });
+});
+
+describe("saveBarProblems", () => {
+  const page = (bar: string, control: string) => {
+    vi.stubGlobal("innerWidth", 360);
+    layOut(`<header class="side" data-box="0,840,360,60"></header><div class="settings-body"><button data-box="${control}"></button></div><div class="setting-bar" data-box="${bar}"></div>`);
+    document.querySelector("button")?.focus();
+    return saveBarProblems().map((p) => p.detail);
+  };
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("passes a bar above the navigation with the focused control above it", () => {
+    expect(page("0,740,360,100", "0,690,100,44")).toEqual([]);
+  });
+
+  it("finds a bar over the navigation, a control under the bar, and no bar", () => {
+    expect(page("0,800,360,100", "0,690,100,44")).toEqual(["ends at 900px, under what starts at 840px"]);
+    expect(page("0,740,360,100", "0,720,100,44")).toEqual(["covers the focused control, at 720px to 764px, from 740px"]);
+    expect(page("0,0,0,0", "0,690,100,44")).toEqual(["does not show"]);
   });
 });

@@ -24,7 +24,7 @@ const STATES: Record<string, string[]> = {
   ErrorState: ["error", "no retry"],
   FactList: ["default"],
   Banner: ["default", "no action"],
-  SaveBar: ["default", "loading"],
+  SaveBar: ["default", "loading", "several", "not valid"],
   LinkRow: ["app", "new tab", "hover", "focus", "unsafe"],
   ListDetail: ["nothing chosen", "chosen", "panel closed", "panel open"],
   ListRow: ["default", "status", "dots", "chosen", "hover", "focus", "disabled"],
@@ -116,7 +116,7 @@ describe("the gallery", () => {
   it("gives the facts, banner, list with detail and save bar demos the gallery's whole row, and no other", () => {
     render(<ComponentGallery />);
     const wide = [...document.querySelectorAll("figure.design-demo-wide")].map((f) => `${f.closest("section")?.querySelector("h3")?.textContent} ${f.querySelector("figcaption")?.textContent}`);
-    expect(wide).toEqual(["Banner default", "Banner no action", "FactList default", "ListDetail nothing chosen", "ListDetail chosen", "ListDetail panel closed", "ListDetail panel open", "SaveBar default", "SaveBar loading"]);
+    expect(wide).toEqual(["Banner default", "Banner no action", "FactList default", "ListDetail nothing chosen", "ListDetail chosen", "ListDetail panel closed", "ListDetail panel open", "SaveBar default", "SaveBar loading", "SaveBar several", "SaveBar not valid"]);
   });
 
   it("puts an unbroken 60-character ref in every text of each new part's first state", () => {

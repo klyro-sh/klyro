@@ -471,7 +471,10 @@ export interface DecisionSetting {
 
 export interface DecisionViewJson {
   readonly decision: DecisionJson;
+  /** Whether an answer counts only with the owner's passkey signature. */
   readonly needsSignature: boolean;
+  /** Whether an answer from a page must be signed now; the page signs by it. */
+  readonly signOnPage: boolean;
   readonly signature: { readonly state: "signed" | "unsigned" | "invalid"; readonly why?: string };
   readonly settled: boolean;
   /** What this decision links to; GET /decisions always sets it. */

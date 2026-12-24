@@ -14,6 +14,7 @@ import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
 import { CHANGED, expectRow, outside } from "./views/settings/test-row";
+import { saveKey, saveLabel } from "./views/settings/test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -119,16 +120,15 @@ async function open(path: string, remote = true) {
   }
 }
 
-const save = async (label: string, value: string, scope: string) => {
-  const input = screen.getByLabelText(label);
-  fireEvent.change(input, { target: { value } });
-  await click(button(input.closest(scope) as HTMLElement, "Save"));
+const save = async (label: string, value: string) => {
+  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  await saveLabel(label);
 };
 const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };
 async function saveMapping() {
   const row = rowOf("providers.linear");
   for (const [name, value] of Object.entries(MAPPING)) fireEvent.change(within(row).getByLabelText(new RegExp(`^Linear team mapping ${name}`)), { target: { value } });
-  await click(button(row, "Save"));
+  await saveKey("providers.linear");
 }
 const config = (key: string, value: string) => ({ action: { kind: "settings", change: { kind: "config", key, value } }, route: "/api/admin/config", body: { key, value } });
 const admin = (action: { id: string; key?: string }) => ({ action: { kind: "admin", action }, route: "/api/admin/action", body: { action } });
@@ -138,12 +138,12 @@ const turnOff = () => click(button(card("Remote access"), "Turn off"));
 
 /** Each change: the page, what the owner does, the action signed, and the change's route and body without the assertion. */
 const CHANGES: ReadonlyArray<{ name: string; path: string; change: () => Promise<void>; action: unknown; route: string; body: object }> = [
-  { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7", "[data-setting]"), ...config("github.checksApp.id", "7") },
+  { name: "a row of Before a merge", path: "/settings?section=safety", change: () => save(settingLabel("github.checksApp.id"), "7"), ...config("github.checksApp.id", "7") },
   { name: "a row of Housekeeping", path: "/settings?section=housekeeping", change: () => click(screen.getByLabelText(settingLabel("janitor.docker"))), ...config("janitor.docker", "false") },
   { name: "the Linear mapping in General", path: "/settings?setting=providers.linear", change: () => saveMapping(), ...config("providers.linear", JSON.stringify(MAPPING)) },
-  { name: "the web app's port in Access", path: "/settings?section=access", change: () => save(settingLabel("inbox.port"), "6800", "[data-setting]"), ...config("inbox.port", "6800") },
-  { name: "the runner's interval in General", path: "/settings", change: () => save(settingLabel("runner.intervalMinutes"), "10", "[data-setting]"), ...config("runner.intervalMinutes", "10") },
-  { name: "the tracker in General", path: "/settings", change: () => save(settingLabel("providers.tracker"), "linear", "[data-setting]"), ...config("providers.tracker", "linear") },
+  { name: "the web app's port in Access", path: "/settings?section=access", change: () => save(settingLabel("inbox.port"), "6800"), ...config("inbox.port", "6800") },
+  { name: "the runner's interval in General", path: "/settings", change: () => save(settingLabel("runner.intervalMinutes"), "10"), ...config("runner.intervalMinutes", "10") },
+  { name: "the tracker in General", path: "/settings", change: () => save(settingLabel("providers.tracker"), "linear"), ...config("providers.tracker", "linear") },
   { name: "a setting fix in Health", path: "/system?tab=health", change: () => click(screen.getByRole("button", { name: "Keep the bypass" })), ...config("github.acceptedBypass", '["o/r"]') },
   {
     name: "a role's prompt",
@@ -199,8 +199,8 @@ describe("a change signed with this device's passkey", () => {
   it("names Klyro's Mac, and no step of the localhost page, for a signed key while the Mac has no passkey", async () => {
     serve(false);
     await open("/settings?section=safety");
-    await save(settingLabel("github.checksApp.id"), "7", "[data-setting]");
-    const said = rowOf("github.checksApp.id").querySelector('p.status[role="status"]')?.textContent ?? "";
+    await save(settingLabel("github.checksApp.id"), "7");
+    const said = rowOf("github.checksApp.id").querySelector('p.status')?.textContent ?? "";
     expect(said).toContain("register one on Klyro's Mac");
     expect(said).not.toContain("terminal");
     expect(sent()).toEqual([]);
@@ -351,7 +351,7 @@ describe("what stays on the Mac", () => {
     serve(true, { ...view, fields: [...view.fields, BLIND_PICK_MODEL] });
     await open("/settings?section=roles");
     await waitFor(() => expect(rowsOf(BLIND_PICK_MODEL.key)).toHaveLength(1));
-    await save(settingLabel(BLIND_PICK_MODEL.key), "opus", ".setting-row");
+    await save(settingLabel(BLIND_PICK_MODEL.key), "opus");
     const change = { key: BLIND_PICK_MODEL.key, value: "opus" };
     expect(sent()).toEqual([
       { path: "/api/sign/challenge", body: { action: { kind: "settings", change: { kind: "config", ...change } } } },

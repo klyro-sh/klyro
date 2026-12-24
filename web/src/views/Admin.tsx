@@ -14,9 +14,10 @@ import { ACCESS_GROUPS, type SectionId } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices, keyKindText } from "./settings/Devices";
+import type { SettingResult as Result } from "./settings/bar-state";
 import { OnMac } from "./settings/on-mac";
 import { SignOut } from "./settings/SignOut";
-import { type Line, PressRuns, type SettingResult as Result } from "./settings/SettingRow";
+import { type Line, PressRuns } from "./settings/SettingRow";
 
 /** Loads the remote access view, which also says whether a passkey is registered; again when the passkeys or remote access change. */
 export function useRemote(): [RemoteView | undefined, (view: RemoteView) => void, () => Promise<void>] {

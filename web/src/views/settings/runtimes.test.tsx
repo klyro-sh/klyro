@@ -8,6 +8,7 @@ import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { settingLabel } from "./SettingRow";
+import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -120,11 +121,10 @@ const rowOf = (key: string) => {
   return row;
 };
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
-const saveOf = (key: string) => within(rowOf(key)).queryByRole("button", { name: "Save", hidden: true });
-const press = (key: string) => click(saveOf(key) as HTMLElement);
+const press = saveKey;
 const input = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
 const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
-const resultOf = (key: string) => rowOf(key).querySelector('p.status[role="status"]')?.textContent;
+const resultOf = (key: string) => rowOf(key).querySelector('p.status')?.textContent;
 const bodies = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 /** The two requests of one signed change. */
 const once = (key: string, value: string) => [
@@ -192,7 +192,7 @@ describe("the runtimes in Safety", () => {
     await press(key);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(bodies()).toEqual([]);
-    expect(within(rowOf(key)).getByText(configCommand(key, value))).toBeTruthy();
+    expect(barCommand()).toBe(configCommand(key, value));
     agree = true;
     await press(key);
     expect(bodies()).toEqual(once(key, value));
@@ -210,6 +210,26 @@ describe("the runtimes in Safety", () => {
     await press(key);
     expect(confirm).toHaveBeenCalledExactlyOnceWith(question(key));
     expect(bodies()).toEqual(once(key, value));
+  });
+
+  it("says only that a local server changed, and Undo or the saved model takes the bar away", async () => {
+    const key = "runtimes.desk.local";
+    const field = () => screen.getByLabelText("desk: Local server model") as HTMLInputElement;
+    const gone = () => expect([barLine(), rowOf(key).querySelector(".pending"), bodies()]).toEqual([undefined, null, []]);
+    const change = () => {
+      type(field(), "big");
+      expect([barLine(), barCommand()]).toEqual([`${settingLabel(key)}: changed`, configCommand(key, local({ server: "openai-compatible", model: "big", baseUrl: ADDRESS }))]);
+      expect(rowOf(key).querySelector(".pending")?.textContent).toContain(settingHelp(key)?.when);
+      expect(within(rowOf(key)).queryByRole("button", { name: "Save" })).toBeNull();
+    };
+    await open();
+    change();
+    await click(within(rowOf(key)).getByRole("button", { name: `Undo ${settingLabel(key)}` }));
+    gone();
+    expect(field().value).toBe("tiny");
+    change();
+    type(field(), "tiny");
+    gone();
   });
 
   it("offers no Save for a local server the server would refuse", async () => {

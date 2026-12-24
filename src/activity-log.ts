@@ -8,9 +8,10 @@ import { safeText } from "./text.js";
 
 /**
  * `activity-log.jsonl`: who made each of the owner's changes (SPEC "Actor on
- * every record"). One line per action with its client, the device's id and
- * whether a passkey signed it; never a value, a message or a token. It is a
- * recent history: past 1 MiB only the newest lines stay.
+ * every record"). One line per action in the web app or command in a terminal,
+ * with its client, the device's id and whether a passkey signed it; never a
+ * value, a message or a token. It is a recent history: past 1 MiB only the
+ * newest lines stay.
  */
 export const ACTIVITY_CLIENTS = ["local-browser", "remote-browser", "mobile", "mcp", "cli"] as const;
 /** Past this size the file is cut to its newest `KEPT_LINES` lines. */

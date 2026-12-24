@@ -14,7 +14,7 @@
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above, General on a phone and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
+ * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
  * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways, and goes through the whole portal by touch as the
@@ -74,6 +74,7 @@ import {
   navigationProblems,
   overlap,
   pageScroll,
+  saveBarProblems,
   type Problem,
   smallFieldText,
   stuckSideways,
@@ -685,23 +686,42 @@ interface SectionCheck {
   readonly view: string;
   readonly widths: readonly number[];
   readonly open?: { readonly shows: readonly string[] };
+  /** Two settings are changed first, so that the bar with the one Save shows, with its list open (`changeTwo`). */
+  readonly changed?: true;
 }
 
 /** Access is checked with a passkey on the Mac, and with none and a route that is not in place: each has rows of its own. */
 const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: SECTION_VIEW, widths: [360] },
+  { view: SECTION_VIEW, widths: [360, 1280], changed: true },
   { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
 ];
 
+/** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */
+async function changeTwo(page: Page, width: number): Promise<Problem[]> {
+  await page.getByRole("button", { name: "Increase Most workers at once", exact: true }).click();
+  await page.getByLabel("Time zone", { exact: true }).fill("Europe/London");
+  await page.locator('.setting-bar-list > summary:text-is("All 2 changes")').click();
+  await page.evaluate(() => scrollTo(0, 0));
+  await settle(page);
+  await page.locator(".settings-body > div:not([hidden]) :is(button, input, select, summary):visible").last().focus();
+  await settle(page);
+  const found = await page.evaluate(saveBarProblems);
+  if (width <= 720) found.push(...(await page.evaluate(lowTargets, THUMB)));
+  await page.evaluate(() => scrollTo(0, document.documentElement.scrollHeight));
+  await settle(page);
+  return found;
+}
+
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). Access is checked with every `details` open, and at 360px everything to tap in it is THUMB high. No
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access is checked with every `details` open, and at 360px everything to tap in it is THUMB high. No
  * screenshot, and known-issues.json cannot allowlist it.
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
-  for (const { view, widths, open: opened } of SECTION_CHECKS) {
+  for (const { view, widths, open: opened, changed } of SECTION_CHECKS) {
     for (const theme of THEMES) {
       for (const width of widths) {
         const own: Problem[] = [];
@@ -717,13 +737,14 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
             for (const selector of opened.shows) if (!(await page.locator(`.settings-body > div:not([hidden]) ${selector}`).first().isVisible())) own.push({ selector, detail: "does not show" });
             if (width <= 720) own.push(...(await page.evaluate(lowTargets, THUMB)));
           }
+          if (changed) own.push(...(await changeTwo(page, width)));
           own.push(...sizeProblems(await page.evaluate(controlHeights), await page.evaluate(controlHeightToken)));
           // On the list the checks would prove nothing. Every section is on the page, so only one that shows counts.
           if (!(await page.locator(".settings-body > div:not([hidden]) .setting-row").first().isVisible())) own.push({ selector: ".setting-row", detail: "the section shows no row" });
         });
-        const found = [...own.map((p) => `${view} ${theme} ${width} settings-section ${p.selector} ${p.detail}`), ...failures.map(line)];
+        const found = [...own.map((p) => `${view} ${theme} ${width} settings-section${changed ? " changed" : ""} ${p.selector} ${p.detail}`), ...failures.map(line)];
         lines.push(...found);
-        console.log(`settings-section ${view} ${theme} ${width}: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
+        console.log(`settings-section${changed ? " changed" : ""} ${view} ${theme} ${width}: ${found.length === 0 ? "ok" : `${found.length} failed`}`);
       }
     }
   }

@@ -62,6 +62,13 @@ export const ticketPriorityBody = z
   .strictObject({ issue, on: z.boolean(), assertion: z.record(z.string(), z.unknown()).describe("A WebAuthn assertion, as JSON").optional() })
   .meta({ id: "TicketPriorityRequest" });
 
+/** What a passkey signs to approve the merge of a ticket's PR. */
+export const approveMergeAction = z.strictObject({ kind: z.literal("approve-merge"), issue });
+/** Once the Mac has a passkey it carries an assertion signing `{ "kind": "approve-merge", "issue": … }`, the issue as `owner/repo#n`. */
+export const ticketApproveMergeBody = z
+  .strictObject({ issue, assertion: z.record(z.string(), z.unknown()).describe("A WebAuthn assertion, as JSON").optional() })
+  .meta({ id: "TicketApproveMergeRequest" });
+
 export const awaySchema = z
   .strictObject({
     away: z.boolean(),

@@ -43,6 +43,7 @@
     }
   },
   "needsSignature": false,
+  "signOnPage": false,
   "signature": {
     "state": "unsigned"
   },
