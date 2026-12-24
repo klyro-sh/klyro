@@ -37,7 +37,7 @@ describe("guard-helper", () => {
 
   type Real = (path: string) => Promise<string>;
   const raw = (stdin: string, env: Record<string, string> = { KLYRO_ROOT: root, HOME: home }, real?: Real) =>
-    runGuardHook("guard-helper", env, stdin, join(base, "state"), join(base, "config"), Date.now, undefined, real);
+    runGuardHook("guard-helper", env, stdin, join(base, "state"), join(base, "config"), real !== undefined ? { realpath: real } : {});
   const call = (tool_name: string, tool_input: unknown, env?: Record<string, string>, real?: Real) => raw(JSON.stringify({ tool_name, tool_input }), env, real);
   /** The refusal's reason; throws when the call was allowed. */
   const reason = (output: string): string => {

@@ -1,0 +1,36 @@
+/* The Inbox view: the questions, the open decision beside them and the enrollment notice. Classes start inbox-. */
+.inbox > .view-head { margin-bottom: var(--space-5); }
+.inbox-enroll { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-4); }
+.inbox-enroll > p { flex-basis: 100%; margin: 0; }
+.inbox-enroll > .k-field { width: auto; flex: 1 1 12rem; }
+.inbox-batch { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
+
+.inbox-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-1); }
+
+.inbox-about { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2) var(--space-5); color: var(--muted); font-size: var(--text-sm); }
+.inbox-about > p { margin: 0; min-width: 0; }
+.inbox-decision > .inbox-question { margin: var(--space-4) 0 var(--space-5); font-size: var(--text-decision); font-weight: var(--weight-heading); font-stretch: var(--width-decision); line-height: 1.2; }
+.inbox-why { margin: 0 0 var(--space-7); font-size: var(--text-lead); line-height: var(--leading-lead); }
+
+.inbox-options { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-6); }
+.inbox-options p { margin: var(--space-2) 0 0; }
+.inbox-options > li > .inbox-given { margin: 0 0 var(--space-2); font-weight: var(--weight-strong); color: var(--good); }
+.inbox-options > li > .inbox-recommended { margin: 0 0 var(--space-2); color: var(--muted); }
+.inbox-options > li > .inbox-label { margin: 0; font-weight: var(--weight-strong); }
+.inbox-decision > .inbox-note { margin: var(--space-6) 0; }
+
+.inbox-answer { background: var(--panel); border-radius: var(--radius); padding: var(--space-6) var(--space-7); }
+.inbox-answer > p { margin: 0 0 var(--space-3); }
+.inbox-buttons { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); }
+.inbox-answer > .inbox-buttons { margin-top: var(--space-5); }
+.inbox-select { min-height: var(--control-height); }
+
+.inbox-checked { list-style: none; margin: 0 0 var(--space-6); padding: 0; }
+.inbox-checked > li { border-top: 1px solid var(--line); padding: var(--space-4) 0; }
+.inbox-decision > .k-facts { margin: var(--space-6) 0; }
+
+@media (max-width: 720px) {
+  .inbox-options .k-button { width: 100%; }
+  /* The open decision is a screen of its own; the notices and the status line stay. */
+  .inbox-open > .view-head, .inbox-open > .inbox-batch { display: none; }
+}

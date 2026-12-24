@@ -1,4 +1,3 @@
-/* Session rows on Now and Sessions, and the "Open terminal" links. Classes start session-. */
+/* Session rows on Now, and the "Open terminal" links. Classes start session-. */
 .session-terminal-link { display: inline-block; font-size: var(--text-sm); padding: var(--space-1) var(--space-4); border: 1px solid var(--accent); border-radius: var(--radius-sm); text-decoration: none; }
 .session-actions { display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
-.session-pick[aria-pressed="true"] { background: var(--accent-soft); }

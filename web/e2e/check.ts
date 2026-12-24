@@ -10,9 +10,11 @@
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), Shipped with an
- * item open on a phone (`shippedOpenProblems`), and a helper agent's runtime at
- * its own address (`helperRuntimeProblems`), where it fails when the select
- * does not show or the page fails a check above. Last, it opens three sections
+ * item open on a phone (`shippedOpenProblems`), the Inbox with a decision open on one (`inboxOpenProblems`), a session opened over Tailscale
+ * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
+ * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
+ * (`helperRuntimeProblems`), where it fails when the select does not show or the
+ * page fails a check above. Last, it opens three sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways.
  *
@@ -33,7 +35,20 @@ import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
 import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
 import { z } from "zod";
-import { AUTHORIZE_FIXTURES, AUTHORIZE_QUERY, CLOCK, FIXTURES, SIGN_IN_FIXTURES, TAILSCALE_FIXTURES, TAILSCALE_SIGN_IN_FIXTURES } from "./fixtures.ts";
+import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
+import {
+  AUTHORIZE_FIXTURES,
+  AUTHORIZE_QUERY,
+  CLOCK,
+  FIXTURES,
+  INBOX_FIXTURES,
+  OPEN_SESSION,
+  SIGN_IN_FIXTURES,
+  sessionScreen,
+  TAILSCALE_FIXTURES,
+  TAILSCALE_READ_FIXTURES,
+  TAILSCALE_SIGN_IN_FIXTURES,
+} from "./fixtures.ts";
 import {
   axeCheck,
   clipped,
@@ -50,6 +65,7 @@ import {
   overlap,
   pageScroll,
   type Problem,
+  stuckSideways,
 } from "./page-checks.ts";
 import {
   appendSummary,
@@ -197,9 +213,14 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
+  "/tailscale/session": `/sessions?session=${OPEN_SESSION}`,
+  "/tailscale/session-screen": `/sessions?session=${OPEN_SESSION}`,
+  "/tailscale/access": "/settings?section=access",
 };
+/** The session `session-open` opens over Tailscale, by whether `remote.full` is on: its live terminal, or its read-only screen. */
+const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-screen" } as const;
 /** The sections of Settings checked as the Tailscale page. */
-const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced"] as const;
+const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
 export function viewAddress(view: string): string {
@@ -218,10 +239,13 @@ const VIEW_READY: Readonly<Record<string, string>> = {
 
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
+  "/inbox": INBOX_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
+  [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
+  [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
 };
 
 /** How the check answers one API request: `body` is absent on a 204, and `error` is a problem of the run. */
@@ -262,8 +286,8 @@ async function answer(route: Route, view: string, page: string): Promise<void> {
     return fulfilFile(route, `${E2E_DIR}${selfTest}`, TYPES[extname(selfTest) || ".html"] ?? "text/html; charset=utf-8", server.SECURITY_HEADERS);
   }
   if (request.method() === "GET" && server.APP_ROUTES.has(path)) {
-    // Only the Sessions page runs the terminal, so only it gets the looser style policy (server.ts).
-    const headers = path === "/sessions" ? { ...server.SECURITY_HEADERS, "Content-Security-Policy": server.LOCAL_PAGE_CSP } : server.SECURITY_HEADERS;
+    // Only the Sessions page runs the terminal, so only it gets the looser style policy (server.ts), and not where it shows the read-only screen (remote.ts).
+    const headers = path === "/sessions" && view !== SESSION_VIEWS.read ? { ...server.SECURITY_HEADERS, "Content-Security-Policy": server.LOCAL_PAGE_CSP } : server.SECURITY_HEADERS;
     return fulfilFile(route, `${UI_DIR}index.html`, "text/html; charset=utf-8", headers);
   }
   // serveApp's file pattern: a name in dist/ui or dist/ui/assets, never a path outside it.
@@ -736,6 +760,176 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/**
+ * `inbox-open`: /inbox at 360px with the trust decision open must not scroll sideways, let nothing past its edge, and
+ * break no axe rule; the decision is a screen of its own, with its options as wide as the page, and everything to tap
+ * is THUMB high. On a phone no decision opens by itself, so the view's own check there sees only the list. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function inboxOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/inbox", theme, 360, async (page) => {
+      const found = [...(await lowControls(page, ".inbox .k-row")), ...(await lowControls(page, ".inbox button"))];
+      const item = page.locator(".inbox-decision");
+      try {
+        await page.locator(".inbox .k-row", { hasText: "Trust the folder" }).click({ timeout: STEP_MS });
+        await item.waitFor({ timeout: STEP_MS });
+      } catch {
+        found.push({ selector: ".inbox-decision", detail: "the trust decision does not open" });
+      }
+      await settle(page);
+      for (const name of ["Sign: Trust the folder", "Sign: Do not trust it", "Withdraw"]) {
+        if (!(await item.getByRole("button", { name, exact: true }).isVisible())) found.push({ selector: ".inbox-decision", detail: `the button ${name} does not show` });
+      }
+      if (!(await item.getByRole("heading", { name: "What Klyro checked" }).isVisible())) found.push({ selector: ".inbox-decision", detail: "What Klyro checked does not show" });
+      for (const selector of [".inbox > .view-head h1", ".inbox > .view-head button"]) if (await page.locator(selector).isVisible()) found.push({ selector, detail: "still shows over the open decision" });
+      for (const selector of [".k-list-detail-back", ".inbox-decision button", ".inbox-select"]) found.push(...(await lowControls(page, selector)));
+      const narrow = await page.evaluate(() =>
+        [...document.querySelectorAll<HTMLElement>("button[data-option]")].flatMap((b) => {
+          const [own, room] = [b.getBoundingClientRect().width, b.parentElement?.getBoundingClientRect().width ?? 0];
+          return own < room - 1 ? [`width: ${own}px, under its container's ${room}px`] : [];
+        }),
+      );
+      found.push(...narrow.map((detail) => ({ selector: "button[data-option]", detail })));
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`/inbox ${theme} 360 inbox-open ${p.selector} ${p.detail}`);
+    console.log(`inbox-open /inbox ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
+/**
+ * `session-open`: a session opened over Tailscale at 360 and 768px, with `remote.full` on and off. The page must not
+ * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
+ * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
+ * is under 80 columns. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
+ * cannot allowlist it.
+ */
+async function sessionOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
+    for (const theme of THEMES) {
+      for (const width of [360, 768]) {
+        const label = `${view} ${theme} ${width}`;
+        const problems: Problem[] = [];
+        const { context, page, errors } = await open(browser, theme, width);
+        try {
+          const cols: unknown[] = [];
+          await page.routeWebSocket(/\/terminal$/, (ws) => {
+            ws.onMessage((message) => {
+              if (typeof message !== "string") return;
+              cols.push((JSON.parse(message) as { cols?: unknown }).cols);
+              if (cols.length === 1) ws.send(Buffer.from(sessionScreen.screen.replaceAll("\n", "\r\n")));
+            });
+          });
+          await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
+          // The read-only screen is read every second, so the network is never idle for sure.
+          await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "load" });
+          const shown = view === SESSION_VIEWS.full ? page.getByText(/^Click the terminal to type into /) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
+          try {
+            await shown.waitFor({ timeout: STEP_MS });
+          } catch {
+            lines.push(`${label} session-open .terminal no session opened`);
+            console.log(`session-open ${label}: failed`);
+            continue;
+          }
+          await page.evaluate(axeCore.source);
+          const layout = async (when: string) => {
+            await settle(page);
+            for (const [check, found] of [
+              ["page-scroll", await page.evaluate(pageScroll)],
+              ["escapes", await page.evaluate(escapes)],
+              ["axe", await page.evaluate(axeCheck)],
+            ] as const) {
+              problems.push(...found.map((p) => ({ selector: p.selector, detail: `${check} with More ${when}: ${p.detail}` })));
+            }
+          };
+          const short = async (selector: string) => {
+            if (width <= 720) problems.push(...(await lowControls(page, selector)));
+          };
+          await layout("closed");
+          if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
+          await short(".k-list-detail-back");
+          await short(".session-tools a, .session-tools button");
+          await page.getByRole("button", { name: "More", exact: true }).click();
+          await page.getByRole("menu").waitFor({ timeout: STEP_MS });
+          await layout("open");
+          await short(".k-menu-item");
+          if (width <= 720) {
+            await page.keyboard.press("Escape");
+            await page.getByRole("button", { name: "Back", exact: true }).click();
+            await settle(page);
+            await short(".k-row");
+          }
+          if (view === SESSION_VIEWS.full && cols.length === 0) problems.push({ selector: ".terminal", detail: "sent no size" });
+          for (const n of cols) if (typeof n !== "number" || n < MIN_COLS) problems.push({ selector: ".terminal", detail: `asked for ${String(n)} columns, under ${MIN_COLS}` });
+          problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+          for (const p of problems) lines.push(`${label} session-open ${p.selector} ${p.detail}`);
+          console.log(`session-open ${label}: ${problems.length === 0 ? `ok${cols.length > 0 ? `, ${cols.join(" and ")} columns` : ""}` : `${problems.length} failed`}`);
+        } finally {
+          await context.close();
+        }
+      }
+    }
+  }
+  return lines;
+}
+
+/** The kinds of `details` on the Improve tab. */
+const IMPROVE_DETAILS = [".improve-more", ".improve-handled", ".improve-runs", ".improve-scorecard", ".improve-digest"] as const;
+
+/**
+ * `improve-open`: /system?tab=improve at 360px with every `details` open must not scroll sideways, let nothing past its
+ * edge, and break no axe rule; each kind of `details` is there, its buttons and summaries are THUMB high, and Start
+ * triage is as wide as the tab. The view's own check sees them closed. Not in CHECKS, so known-issues.json cannot
+ * allowlist it.
+ */
+async function improveOpenProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  const view = "/system?tab=improve";
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, view, theme, 360, async (page) => {
+      const found: Problem[] = [];
+      try {
+        // The digest comes from a request of its own.
+        await page.locator(".improve-digest").waitFor({ timeout: STEP_MS });
+      } catch {
+        // Reported below, as any other kind that is missing.
+      }
+      await page.evaluate(() => {
+        for (const details of document.querySelectorAll<HTMLDetailsElement>("[role=tabpanel] details")) details.open = true;
+      });
+      await settle(page);
+      for (const selector of IMPROVE_DETAILS) if ((await page.locator(`${selector}[open]`).count()) === 0) found.push({ selector, detail: "details: the page has none" });
+      found.push(...(await lowControls(page, "[role=tabpanel] button")), ...(await lowControls(page, "[role=tabpanel] summary")));
+      const start = await page.getByRole("button", { name: "Start triage" }).boundingBox();
+      const tab = await page.locator("[role=tabpanel] > .view").boundingBox();
+      if (start === null || tab === null) found.push({ selector: ".improve-start", detail: "width: Start triage does not show" });
+      else if (start.width < tab.width - 1) found.push({ selector: ".improve-start", detail: `width: Start triage is ${start.width}px wide, under the tab's ${tab.width}px` });
+      await toEnd(page, 360);
+      const checks: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      await page.evaluate(axeCore.source);
+      checks.push(["axe", await page.evaluate(axeCheck)]);
+      return [...found, ...checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })))];
+    });
+    for (const p of problems) lines.push(`${view} ${theme} 360 improve-open ${p.selector} ${p.detail}`);
+    console.log(`improve-open ${view} ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 function line(f: Failure): string {
   return `${f.path} ${f.theme} ${f.width} ${f.check} ${f.selector} ${f.detail}`;
 }
@@ -947,6 +1141,21 @@ async function main(): Promise<number> {
     }
 
     for (const l of await shippedOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await inboxOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await sessionOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await improveOpenProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

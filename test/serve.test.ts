@@ -68,6 +68,16 @@ describe("planning Klyro's tailscale serve route", () => {
     expect(planServe(config, { host: HOST, backend: BACKEND, ports: PORTS })).toEqual({ action: "keep", port: 8443, adopted: true });
   });
 
+  it("counts its own route as taken for a new backend, so the HTTPS port moves unless the route was removed first", () => {
+    const moved = { host: HOST, backend: "http://127.0.0.1:6790", ports: PORTS };
+    expect(planServe(klyroOn(443), { ...moved, record: record(443) })).toEqual({ action: "add", port: 8443 });
+    expect(planServe({}, moved)).toEqual({ action: "add", port: 443 });
+  });
+
+  it("keeps the port of a route in place when remote.httpsPort changes", () => {
+    expect(planServe(klyroOn(8443), { host: HOST, backend: BACKEND, ports: [443, 9443], record: record(8443) })).toEqual({ action: "keep", port: 8443, adopted: false });
+  });
+
   it("leaves a foreign route on Klyro's recorded port alone and picks a free port", () => {
     const replaced = { TCP: { "443": { HTTPS: true } }, Web: { [`${HOST}:443`]: { Handlers: { "/": { Proxy: "http://127.0.0.1:9999" } } } } };
     expect(isKlyroRoute(replaced, 443, HOST, BACKEND)).toBe(false);

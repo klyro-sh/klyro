@@ -19,7 +19,8 @@ import type { ShippedGitHub } from "../github/shipped-details.js";
 import { configRuntimeOf, missingHelperCapabilities, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
 import { cut, safeText } from "../text.js";
 import { activityJson } from "../sessions/activity.js";
-import type { SessionService } from "../sessions/service.js";
+import type { SessionService, SessionView } from "../sessions/service.js";
+import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
@@ -27,7 +28,7 @@ import { whyNotStartable, type Ticket } from "../tickets/model.js";
 import { changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameChange, sameTicket, ticketHostRunUrl, ticketUrl, type ChangeRef, type TicketRef } from "../refs.js";
 import { DEFAULT_SWITCHES, looserGates, type TrackEntry, type TrackRegistry } from "../tracks/registry.js";
 import { namedTracks } from "../tracks/names.js";
-import type { TrackService, TrackView } from "../tracks/service.js";
+import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
   activityText,
   duration,
@@ -49,6 +50,7 @@ import {
   type WaitingView,
   WEB_CONFIG_KEYS,
   type WebConfigKey,
+  type WorkerCount,
 } from "./shared.js";
 import type { OwnerAction } from "./shared-actions.js";
 import type { HealthCheck } from "./shared-admin.js";
@@ -508,22 +510,63 @@ export class WebViews {
     if (kept !== undefined) this.boards.set(key, { ...kept, at: Number.NEGATIVE_INFINITY });
   }
 
-  async sessionRows(): Promise<{ rows: SessionRow[]; error?: string }> {
-    const [listed, pulls] = await Promise.all([
+  /** What `GET /sessions` answers. The titles come from the last reads of the tracks, so it calls no GitHub. */
+  async sessionRows(): Promise<{ rows: SessionRow[]; workers?: WorkerCount; error?: string }> {
+    const [listed, limit, pulls] = await Promise.all([
       this.listSessions(),
+      this.deps.config().then(
+        (config) => config.maxWorkingSessions,
+        () => undefined,
+      ),
       this.deps.registry
         .list()
         .then((entries) => this.relatedPulls(entries))
         .catch(() => new Map<string, string>()),
     ]);
-    return { rows: withSessionRelated(listed.rows, pulls), ...(listed.error !== undefined ? { error: listed.error } : {}) };
+    const rows = await this.withTitles(withSessionRelated(listed.rows, pulls));
+    if (listed.error !== undefined) return { rows, error: listed.error };
+    if (limit === undefined) return { rows };
+    const { taken, asleep } = workerSlots(liveWorkers(listed.views), limit, this.deps.clock.now());
+    return { rows, workers: { taken, limit, asleep } };
+  }
+
+  /** The rows, each worker's with its ticket's title where a kept read of its track has one. */
+  private async withTitles(rows: readonly SessionRow[]): Promise<SessionRow[]> {
+    // One read of a track for all its workers.
+    const cached = new Map<string, Promise<ReadonlyMap<string, string>>>();
+    return Promise.all(
+      rows.map(async (row) => {
+        if (row.role !== "worker" || row.track === undefined) return row;
+        const track = refKey(row.track);
+        const ticket = refKey(row.ref);
+        if (track === undefined || ticket === undefined) return row;
+        let title = titleText(this.boardTitle(track, ticket));
+        if (title === undefined && this.deps.cache !== undefined) {
+          const titles = cached.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(row.track));
+          cached.set(track, titles);
+          title = titleText((await titles).get(ticket));
+        }
+        return title === undefined ? row : { ...row, title };
+      }),
+    );
+  }
+
+  private boardTitle(track: string, ticket: string): string | undefined {
+    const board = this.boards.get(track)?.value;
+    if (board === undefined) return undefined;
+    for (const status of TICKET_STATUSES) {
+      const card = board.columns[status].find((c) => c.ref.toLowerCase() === ticket);
+      if (card !== undefined) return card.title;
+    }
+    return undefined;
   }
 
   /** The sessions, and the records of the running ones whose turn ended on a login problem and that nothing resumed yet. */
-  private async listSessions(): Promise<{ rows: SessionRow[]; signedOut: readonly SessionRecord[]; error?: string }> {
+  private async listSessions(): Promise<{ rows: SessionRow[]; views: readonly SessionView[]; signedOut: readonly SessionRecord[]; error?: string }> {
     try {
       const views = await (await this.deps.sessions()).list();
       return {
+        views,
         signedOut: views.filter(stoppedOnLogin).map((v) => v.record),
         rows: views.map((v) => ({
           name: v.record.name,
@@ -537,7 +580,7 @@ export class WebViews {
         })),
       };
     } catch (error) {
-      return { rows: [], signedOut: [], error: (error as Error).message };
+      return { rows: [], views: [], signedOut: [], error: (error as Error).message };
     }
   }
 
@@ -1082,10 +1125,15 @@ export function findingRelated(id: string, promotion: { readonly track: string; 
   ];
 }
 
-/** The track ref in canonical lowercase form, or undefined when it does not parse. */
-function trackKey(track: string): string | undefined {
+/** A title that came from a read, or undefined when it is no text or blank. */
+function titleText(title: unknown): string | undefined {
+  return typeof title === "string" && title.trim() !== "" ? title : undefined;
+}
+
+/** A track's or ticket's ref in canonical lowercase form, or undefined when it does not parse. */
+function refKey(ref: string): string | undefined {
   try {
-    return formatTicketRef(parseTicketRef(track)).toLowerCase();
+    return formatTicketRef(parseTicketRef(ref)).toLowerCase();
   } catch {
     return undefined;
   }
@@ -1098,7 +1146,7 @@ function sessionRelated(row: SessionRow, rows: readonly SessionRow[], pulls: Rea
   return [
     row.track === undefined ? { kind: "track", label: "Track", missing: "no track recorded" } : refLink("track", row.track, "Track"),
     refLink("ticket", row.ref, "Ticket"),
-    managerLink(row.track === undefined ? undefined : trackKey(row.track), rows),
+    managerLink(row.track === undefined ? undefined : refKey(row.track), rows),
     pullLink(row.ref, pulls, "no PR known to Klyro"),
   ];
 }
@@ -1110,7 +1158,7 @@ function liveWorker(ref: string, rows: readonly SessionRow[]): SessionRow | unde
 
 /** The manager-session entry of a track (its lowercase key): its live manager's session, or why there is none. */
 function managerLink(key: string | undefined, rows: readonly SessionRow[]): RelatedLink {
-  const row = key === undefined ? undefined : rows.find((r) => r.role === "manager" && isLive(r) && trackKey(r.ref) === key);
+  const row = key === undefined ? undefined : rows.find((r) => r.role === "manager" && isLive(r) && refKey(r.ref) === key);
   return row !== undefined
     ? sessionLink("manager-session", row)
     : { kind: "manager-session", label: "Manager session", missing: "no manager running" };

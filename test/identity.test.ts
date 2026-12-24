@@ -380,7 +380,8 @@ describe("klyro identity", () => {
       "identity.signIn = true",
       "Takes effect within 5 seconds.",
       "Sign-in is now turned on. Check that the registered passkey is yours: klyro passkey status says since when one is registered.",
-      "If it is not yours, or there is none, turn sign-in off again: klyro config set identity.signIn false. Then remove a passkey that is not yours: klyro passkey remove.",
+      "If none is registered, register the first one on the page with a code from klyro identity code.",
+      "Only if the registered one is not yours, turn sign-in off again: klyro config set identity.signIn false. Then remove that passkey: klyro passkey remove.",
       expect.stringContaining("klyro inbox serve"),
       "",
     ]);
@@ -407,6 +408,7 @@ describe("klyro identity", () => {
 
   it("prints a code and the local page, and says when it works", async () => {
     const k = await cli();
+    await k.run("config", "set", "identity.signIn", "false");
     const out = await k.run("identity", "code");
     expect(out).toMatch(/^Code: [A-Z2-9]{5}-[A-Z2-9]{5}$/m);
     expect(out).toContain("http://localhost:6767/inbox");

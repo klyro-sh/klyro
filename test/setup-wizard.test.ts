@@ -44,6 +44,7 @@ function harness(script: Script = {}) {
   const state: WizardState = {
     settings: async () => ({ timeZone: "Europe/Sofia", maxWorkingSessions: 3, inboxPort: 6767, remoteEnabled: false }),
     passkeyRegistered: async () => true,
+    signInOn: async () => true,
     jobsInstalled: async () => true,
     tracks: async () => [],
     klyroOnPath: async () => BIN,
@@ -359,11 +360,62 @@ describe("setup wizard", () => {
   });
 
   it("waits for the passkey and lets the owner skip it", async () => {
-    const h = harness({ asks: ["", "", "", "", "skip", ""], confirms: [undefined, true], state: { passkeyRegistered: async () => false } });
+    const h = harness({ asks: ["", "", "", "", "skip", ""], confirms: [undefined, true], state: { passkeyRegistered: async () => false, signInOn: async () => false } });
     const results = await h.go();
     expect(h.ran).toContain("open http://localhost:6767/inbox");
     expect(h.said).toContain("No passkey is registered yet.");
     expect(h.outcome(results, "Passkey")).toBe("skipped");
+    expect(h.said.join("\n")).not.toMatch(/one-time code|klyro identity/);
+  });
+
+  describe("while the page asks for a sign-in", () => {
+    /** The passkey step with no passkey: the jobs, the code and the page are confirmed or not, then the passkey is skipped. */
+    const step = async (runCode: boolean, exits: Record<string, number> = {}) => {
+      const h = harness({ asks: ["", "", "", "skip", ""], confirms: [undefined, runCode, true], exits, state: { passkeyRegistered: async () => false } });
+      const order: string[] = [];
+      const { klyroInteractive, run } = h.deps;
+      const deps: WizardDeps = {
+        ...h.deps,
+        klyroInteractive: (args) => {
+          order.push(`klyro ${args.join(" ")}`);
+          return klyroInteractive(args);
+        },
+        run: (program, args, options) => {
+          if (program === "open") order.push("open");
+          return run(program, args, options);
+        },
+      };
+      const results = await runWizard(deps);
+      expect(h.said.join("\n")).toContain("asks for a one-time code");
+      expect(h.outcome(results, "Passkey")).toBe("skipped");
+      return { said: h.said.join("\n"), order: order.filter((o) => o !== "klyro doctor") };
+    };
+    const later = "Run `klyro identity code` in another terminal";
+
+    it("runs the code command on the owner's terminal before it opens the page", async () => {
+      const { said, order } = await step(true);
+      expect(order).toEqual(["klyro identity code", "open"]);
+      expect(said).not.toContain(later);
+    });
+
+    it("names the command and goes on after a no, and after a command that failed", async () => {
+      const no = await step(false);
+      expect(no.order).toEqual(["open"]);
+      expect(no.said).toContain(later);
+      const failed = await step(true, { "klyro identity": 1 });
+      expect(failed.order).toEqual(["klyro identity code", "open"]);
+      expect(failed.said).toContain(later);
+    });
+
+    it("with a passkey, names the command and runs nothing; with sign-in off it says nothing", async () => {
+      const on = harness({ asks: KEEP_ALL, confirms: [undefined] });
+      expect(on.outcome(await on.go(), "Passkey")).toBe("done");
+      expect(on.said.join("\n")).toContain("may need a one-time code: run `klyro identity code`");
+      expect(on.interactive).toEqual(["klyro doctor"]);
+      const off = harness({ asks: KEEP_ALL, confirms: [undefined], state: { signInOn: async () => false } });
+      expect(off.outcome(await off.go(), "Passkey")).toBe("done");
+      expect(off.said.join("\n")).not.toMatch(/one-time code|klyro identity/);
+    });
   });
 
   it("refuses a track that is not an issue, then adds one and starts its manager", async () => {

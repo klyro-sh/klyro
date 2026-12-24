@@ -161,12 +161,12 @@ describe("the Safety section", () => {
 
   it("leaves its keys out of All settings, which keeps every other key", async () => {
     const view = configView();
-    const extra = { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true } as const;
+    const extra = { key: "gates.autoMerge", group: "gates", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: true } as const;
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, extra] });
     const all = screen.getByRole("heading", { name: "All settings" }).closest("section") as HTMLElement;
-    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-inbox.port", "config-identity.signIn"]);
+    expect([...all.querySelectorAll("[id^='config-']")].map((e) => e.id)).toEqual(["config-runtimes", "config-maxWorkingSessions", "config-gates.autoMerge"]);
     expect(within(all).getByText(/those under Safety/)).toBeTruthy();
-    expect(findRow("identity.signIn")).toBeNull();
+    expect(findRow("gates.autoMerge")).toBeNull();
   });
 
   it("says which runtime its Claude Code settings are for, and where another's are set", async () => {
@@ -257,10 +257,10 @@ describe("reading the config", () => {
 
   it("shares a save with All settings", async () => {
     await open();
-    const port = screen.getByLabelText(/inbox\.port/) as HTMLInputElement;
-    routes["POST /api/admin/config"] = { command: "klyro config set inbox.port 6800", config: configView({ "inbox.port": "6800", [HOSTS]: '["a.example"]' }) };
-    fireEvent.change(port, { target: { value: "6800" } });
-    await click(within(port.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
+    const workers = screen.getByLabelText(/maxWorkingSessions/) as HTMLInputElement;
+    routes["POST /api/admin/config"] = { command: "klyro config set maxWorkingSessions 7", config: configView({ maxWorkingSessions: "7", [HOSTS]: '["a.example"]' }) };
+    fireEvent.change(workers, { target: { value: "7" } });
+    await click(within(workers.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
     expect(items(HOSTS)).toEqual(["a.example"]);
   });
 });
@@ -461,9 +461,9 @@ describe("All settings", () => {
   const status = () => screen.getByRole("heading", { name: "All settings", hidden: true }).closest("section")?.querySelector('p[role="status"]')?.textContent;
   const RUNTIMES_VALUE = '{"second":{"kind":"claude-code"}}';
   const more = (key: string, type: "string" | "boolean", value: string) => ({ key, group: "general", type, nullable: false, value, default: value, set: false, signed: true }) as const;
-  const openAll = (remote = "false") => {
+  const openAll = (merge = "false") => {
     const view = configView();
-    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("remote.enabled", "boolean", remote)] });
+    return open("/settings?section=advanced", { ...view, fields: [...view.fields, more("defaultRuntime", "string", '"claude-code"'), more("gates.autoMerge", "boolean", merge)] });
   };
 
   it.each([
@@ -486,20 +486,20 @@ describe("All settings", () => {
   });
 
   it.each([
-    ["true", "false", 1],
-    ["false", "true", 0],
-  ])("asks about remote access set to %s as the catalogue says", async (value, saved, asked) => {
+    ["true", "false"],
+    ["false", "true"],
+  ])("asks before gates.autoMerge is set to %s, since its question names no value", async (value, saved) => {
     await openAll(saved);
-    fireEvent.click(all("remote.enabled"));
-    await saveAll("remote.enabled");
-    expect(confirm).toHaveBeenCalledTimes(asked);
-    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "remote.enabled", value }]);
+    fireEvent.click(all("gates.autoMerge"));
+    await saveAll("gates.autoMerge");
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question("gates.autoMerge"));
+    expect(sentTo("/api/admin/config")).toMatchObject([{ key: "gates.autoMerge", value }]);
   });
 
   it("asks nothing for a key without a question", async () => {
     await openAll();
-    fireEvent.change(all("inbox.port"), { target: { value: "6800" } });
-    await saveAll("inbox.port");
+    fireEvent.change(all("maxWorkingSessions"), { target: { value: "7" } });
+    await saveAll("maxWorkingSessions");
     expect(confirm).not.toHaveBeenCalled();
     expect(sentTo("/api/admin/config")).toHaveLength(1);
   });

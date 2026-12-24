@@ -165,7 +165,7 @@ The wizard builds Klyro, then goes through each step and asks before it changes 
 2. **`klyro` on your `PATH`,** with `npm link`.
 3. **Settings:** your time zone, how many workers may run at once, and a free port for the inbox page.
 4. **Scheduled jobs** with `klyro install`, then a `klyro doctor` check.
-5. **Your passkey,** registered on the inbox page with Touch ID.
+5. **Your passkey,** registered on the inbox page with Touch ID. The page asks for a one-time code first; the wizard offers to print it with `klyro identity code`.
 6. **A first track** (with GitHub, an issue whose sub-issues are its tickets) and its manager session.
 7. **Your phone,** over Tailscale (optional).
 
@@ -200,9 +200,10 @@ Run `klyro install` from the same shell setup you normally use. The jobs keep th
 
 The wizard can do the first three steps for you; these are the same steps by hand, with GitHub as the tracker and code host.
 
-1. Open the inbox and register your passkey. On a Mac this is Touch ID.
+1. Print a one-time code, then open the inbox and register your passkey with it. On a Mac this is Touch ID. The code works once, within 10 minutes.
 
    ```bash
+   klyro identity code
    klyro inbox url
    ```
 
@@ -232,12 +233,12 @@ Then watch the Now page. Questions wait under Decisions, and each change merges 
 
 ## The web app
 
-`klyro inbox serve` runs as a kept-alive job and serves a React app on `http://localhost:6767` (`inbox.port`). It answers only on the loopback address.
+`klyro inbox serve` runs as a kept-alive job and serves a React app on `http://localhost:6767` (`inbox.port`). It answers only on the loopback address, and asks you to sign in with your passkey. The first sign-in of a passkey it does not know yet needs a code from `klyro identity code`, run in a terminal outside Klyro sessions. `klyro config set identity.signIn false` turns sign-in off, which lets any local program act as you.
 
 | View | What it shows |
 | --- | --- |
 | **Now** | What needs you, each track's tickets by status with what each worker is doing, sessions and their activity, and health checks. |
-| **Decisions** | The inbox. Answer, and sign with your passkey when the decision needs it. |
+| **Inbox** | The questions that wait for you, beside the open one. Answer, and sign with your passkey when the decision needs it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
 | **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
 | **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |
@@ -257,7 +258,7 @@ klyro remote setup
 klyro remote status
 ```
 
-`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
+`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey, which signs it in too. A phone whose passkey was registered before Klyro kept a record of sign-in devices signs in once with a code from `klyro identity code` instead. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
 
 `klyro remote off` turns it off and removes only the route Klyro added.
 

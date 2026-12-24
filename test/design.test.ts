@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join, relative } from "node:path";
 import { runInNewContext } from "node:vm";
 import { describe, expect, it } from "vitest";
+import { MIN_COLS } from "../web/src/views/terminal/min-cols.js";
 import { themeScriptOrderProblem } from "../web/theme-order.js";
 import { contrast, CSS_NAMED_COLOURS, cssViolations, remoteHtmlUrls, remoteUrls, tsxStyleViolations } from "./design-rules.js";
 
@@ -300,6 +301,9 @@ describe("the literal rule", () => {
     const rule = /^\.terminal-screen \{([^}]*)\}/m.exec(css)?.[1] ?? "";
     expect(rule).toContain("font-family: var(--font-mono);");
     expect(rule).toContain("font-size: var(--text-sm);");
+    expect(css).toContain(`min-width: calc(${MIN_COLS + 1}ch + `);
+    const phone = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
+    expect(phone).toContain(".terminal-screen, .terminal-plain { font-size: var(--text-xs); }");
   });
 
   it("leaves no use of the old --mono name", async () => {
@@ -628,7 +632,7 @@ describe("the components", async () => {
         off.push(row);
       }
     }
-    expect(off.sort()).toEqual([".decision-badges", ".now-board-head", ".now-ticket-flags"]);
+    expect(off.sort()).toEqual([".now-board-head", ".now-ticket-flags"]);
   });
 
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {

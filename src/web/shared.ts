@@ -177,6 +177,8 @@ export interface SessionRow {
   readonly track?: string;
   /** What this session links to; the Now and Sessions views always set it. */
   readonly related?: readonly RelatedLink[];
+  /** A worker's ticket title, as Klyro last read it; only `GET /sessions` sets it. */
+  readonly title?: string;
 }
 
 export interface NowView {
@@ -479,7 +481,16 @@ export interface DecisionsResponse {
 
 export interface SessionsResponse {
   readonly sessions: readonly SessionRow[];
+  /** The working slots, as the runner counts them; absent when the sessions or the config cannot be read. */
+  readonly workers?: WorkerCount;
   readonly error?: string;
+}
+
+/** How many of the `limit` working slots the running workers take, and how many workers sleep without taking one. */
+export interface WorkerCount {
+  readonly taken: number;
+  readonly limit: number;
+  readonly asleep: number;
 }
 
 /** What the live stream's `changed` event names: data a view shows that has no event of its own (SPEC "Live updates"). */

@@ -256,6 +256,43 @@ describe("settings help catalogue", () => {
     expect(await badSources(withEntry("timeZone", { ...entry("timeZone"), source: "test/helpers.ts" }))).toEqual(["timeZone: source test/helpers.ts is not a file under src/"]);
   });
 
+  it("gives identity.signIn as on by default, and asks before a change either way", () => {
+    const help = entry("identity.signIn");
+    expect(help.default).toMatch(/^true\b/);
+    expect(help.confirm).toBeDefined();
+    expect(help.confirm).not.toHaveProperty("value");
+    for (const part of ["any local program", "over Tailscale", "without a sign-in", "klyro identity code"]) expect(help.confirm?.text).toContain(part);
+  });
+
+  it("asks about the full portal with what opens, to whom, and what sign-in adds", () => {
+    const text = entry("remote.full").confirm?.text ?? "";
+    for (const part of [/owner action/, /web terminal/, /Tailscale login/, /While identity\.signIn is on, the device also needs a passkey sign-in; while it is off, it needs none/]) expect(text).toMatch(part);
+    expect(text).not.toMatch(/only (the )?Tailscale|no passkey is asked/i);
+  });
+
+  it.each(["remote.port", "remote.httpsPort"])("says of %s that a save moves nothing, and how the port comes into use", (key) => {
+    const help = entry(key);
+    expect(help).toMatchObject({ takesEffect: "remote-setup", source: "src/remote/admin.ts" });
+    const text = `${help.what} ${help.when}`;
+    for (const part of [/turn remote access off/, /then set it up/, /each device registers its passkey again with a new code/, /moves nothing by itself/]) expect(text).toMatch(part);
+    // What to do when Turn off leaves the route.
+    for (const part of [/reports a route it left/, /once Tailscale runs/, /remove it in tailscale serve yourself/, /klyro remote setup --https-port <port>/]) expect(text).toMatch(part);
+    expect(`${text} ${help.confirm?.text}`).not.toMatch(/turn(ing)? off (always )?removes|route is gone/i);
+    expect(help.confirm?.text).toMatch(/next set up/);
+    expect(help.confirm?.text).toMatch(/changes no route/);
+    expect(help.confirm?.text).not.toMatch(/will (listen|be served)/);
+  });
+
+  it("says of the web app's port what a change needs, and the way back when the port is taken", () => {
+    const { what, when, confirm } = entry("inbox.port");
+    for (const part of [/klyro inbox serve restarts/, /new address/, /signs in there again/, /klyro config set inbox\.port/, /terminal/]) expect(`${what} ${when}`).toMatch(part);
+    expect(confirm).toBeUndefined();
+  });
+
+  it("says where the mapping that Linear needs is set", () => {
+    expect(entry("providers.tracker").when).toMatch(/providers\.linear in All settings/);
+  });
+
   it("says what gates.acceptResults gives up before it is changed", () => {
     expect(SETTINGS_HELP["gates.acceptResults"]).toMatchObject({ risk: "high", takesEffect: "now", related: ["gates.autoMerge", "gates.requireSignature"] });
     expect(SETTINGS_HELP["gates.acceptResults"]?.confirm).toEqual({

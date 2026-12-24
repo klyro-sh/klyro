@@ -15,6 +15,7 @@ import type {
   NowView,
   OAuthRequestView,
   RolesView,
+  SessionScreen,
   SessionsResponse,
   SettingsView,
   ShippedDetails,
@@ -28,6 +29,11 @@ import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../../src/web/shared-
 
 const AT = "2026-12-14T09:30:00.000Z";
 const EARLIER = "2026-12-14T08:05:00.000Z";
+/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
+const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
+/** AT and EARLIER as the friction log writes a time: UTC, with no zone. */
+const LOG_AT = "2026-12-14 09:30:00";
+const LOG_EARLIER = "2026-12-14 08:05:00";
 /** The time every webcheck page reads as now (check.ts sets it), half an hour after AT, so relative times never change between runs. */
 export const CLOCK = "2026-12-14T10:00:00.000Z";
 
@@ -228,10 +234,44 @@ export const decisions = {
   passkey: true,
 } satisfies DecisionsResponse;
 
+const longOpen = decision("track-147-pin-age", LONG_TITLE, "open");
+/** The older of the two open ones, so it opens by itself on a wide window, and `inbox-open` opens it on a phone. */
+const trustOpen = {
+  ...longOpen,
+  decision: {
+    ...longOpen.decision,
+    postedAt: DAY_BEFORE,
+    blindPick: { state: "done", picked: "trust", reason: "The folder holds only the ticket's own branch." },
+    posted: {
+      ...longOpen.decision.posted,
+      id: "trust-folder-4242",
+      session: "clerk",
+      question: "Trust the folder of the worker on the release check?",
+      why: "The worker waits at the folder-trust prompt, and its branch changes a file that runs when a session starts.",
+      evidence: [
+        { fact: "The branch is the one Klyro made for this ticket", source: LONG_BRANCH },
+        { fact: "It changes one file that runs when a session starts", source: ".claude/settings.json" },
+      ],
+      options: [
+        { id: "trust", label: "Trust the folder", effect: "The worker starts within about 10 minutes.", example: LONG_BRANCH },
+        { id: "dont-trust", label: "Do not trust it", effect: "The worker stops, and its manager hears why.", example: "The ticket goes back to its manager." },
+      ],
+      recommended: "trust",
+      recommendedBecause: "Only this ticket's worker wrote to the branch.",
+      meanwhile: "The ticket waits.",
+      askFirst: "trust-folder",
+    },
+  },
+} as const;
+
+/** The Inbox's own decisions (`/inbox` in check.ts): two open and one answered. The shared list's count shows beside Inbox on every page. */
+const inboxDecisions = {
+  decisions: [longOpen, decision("track-147-short", "Pin the older release?", "answered"), trustOpen],
+  passkey: true,
+} satisfies DecisionsResponse;
+
 const shippedTrack = { kind: "track", label: TRACK, href: "https://github.com/klyro-sh/klyro/issues/147" } as const;
 const shippedTicket = { kind: "ticket", label: REF, href: "https://github.com/klyro-sh/klyro/issues/167" } as const;
-/** The day before CLOCK in the list's time zone, so that its group is "Yesterday". */
-const DAY_BEFORE = "2026-12-13T09:00:00.000Z";
 
 export const shipped = {
   days: [
@@ -374,7 +414,28 @@ export const roles = {
   passkey: true,
 } satisfies RolesView;
 
-export const sessionsList = { sessions } satisfies SessionsResponse;
+/** The session the `session-open` check opens. */
+export const OPEN_SESSION = `klyro-worker-${TOKEN}`;
+
+/** Only the first worker runs: the navigation counts the running ones on every view. */
+export const sessionsList = {
+  sessions: [
+    { ...sessions[0], title: LONG_TITLE, activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` } },
+    sessions[1],
+    { name: "klyro-worker-klyro-sh-klyro-168", role: "worker", ref: "klyro-sh/klyro#168", state: "exited", startedAt: EARLIER, attach: "klyro session attach klyro-worker-klyro-sh-klyro-168", track: TRACK, title: "Add a short ticket" },
+    { name: `klyro-worker-${TOKEN}-2`, role: "worker", ref: LONG_REF, state: "exited", startedAt: EARLIER, attach: `klyro session attach klyro-worker-${TOKEN}-2`, track: LONG_REF },
+    { name: "klyro-triage", role: "triage", ref: "friction", state: "running", startedAt: EARLIER, attach: "klyro session attach klyro-triage", activity: { state: "stalled", since: EARLIER } },
+  ],
+  workers: { taken: 5, limit: 8, asleep: 2 },
+} satisfies SessionsResponse;
+
+/** A session's screen, with one line wider than a phone. */
+export const sessionScreen = {
+  name: OPEN_SESSION,
+  screen: `$ ./zuke test\n${"0123456789".repeat(12)}\nDo you want to proceed?\n  1. Yes\n  2. No\n`,
+  ansi: false,
+  at: AT,
+} satisfies SessionScreen;
 
 const change = (n: number, text: string) =>
   ({ type: "change", text, file: `changes/${n === 1 ? TOKEN : "short"}.md`, commit: `${n}`.repeat(40), date: AT, pr: 200 + n, prUrl: `https://github.com/klyro-sh/klyro/pull/${200 + n}` }) as const;
@@ -396,7 +457,18 @@ export const updates = {
 export const health = {
   at: AT,
   checks: [
-    { name: "Scheduled jobs", status: "ok", detail: "installed" },
+    { name: "git", status: "ok", detail: "git version 2.54.0" },
+    { name: "tmux", status: "ok", detail: "tmux 3.8a" },
+    { name: "jobs", status: "ok", detail: "runner, clerk, inbox, daily scheduled" },
+    { name: "disk", status: "ok", detail: `28 worktrees left; kept: ${LONG_BRANCH}`, fixes: [{ kind: "action", action: "janitor-dry-run", label: "Preview a clean-up", command: "klyro janitor run --dry-run" }] },
+    {
+      name: "branch protection",
+      status: "warn",
+      detail: `${LONG_REPO}: admins can bypass it`,
+      fixes: [
+        { kind: "setting", key: "github.acceptedBypass", value: JSON.stringify([LONG_REPO]), add: true, label: "Keep the bypass", command: `klyro config set github.acceptedBypass '["${LONG_REPO}"]'`, why: "Nothing changes on GitHub." },
+      ],
+    },
     {
       name: LONG_TITLE,
       status: "fail",
@@ -429,27 +501,28 @@ export const improve = {
   friction: [
     {
       id: "f1",
-      at: AT,
+      at: LOG_AT,
       session: `klyro-worker-${TOKEN}`,
       what: LONG_TITLE,
       workaround: "Pinned the older release",
       cause: "The brief named a new release",
       status: "open",
-      detail: "",
+      detail: `Seen in ${LONG_BRANCH}`,
     },
     {
       id: "f2",
-      at: EARLIER,
+      at: LOG_EARLIER,
       session: "klyro-manager-klyro-sh-klyro-147",
       what: "slow: the search took a minute",
       workaround: "Waited",
-      cause: "",
-      status: "handled",
-      detail: "",
-      handled: { outcome: "fixed", detail: "Cached the search", at: AT, by: "triage" },
+      cause: "-",
+      status: "worked-around",
+      detail: "-",
+      handled: { outcome: "fixed", detail: "Cached the search", at: LOG_AT, by: "triage" },
     },
+    { id: "f3", at: LOG_EARLIER, session: `klyro-worker-${TOKEN}`, what: "The sandbox refused a local port", workaround: "-", cause: "-", status: "expected", detail: "listen EPERM" },
   ],
-  pending: 1,
+  pending: 3,
   runs: [
     { startedAt: AT, pending: 2, handled: { fixed: 1 }, acted: 1, usage: { requests: 4, inputTokens: 12000, outputTokens: 800 } },
     { startedAt: EARLIER, pending: 0, handled: {}, acted: 0 },
@@ -585,6 +658,18 @@ export const config = {
     { key: "selfImprovement.fixes", group: "selfImprovement", type: "enum", nullable: false, choices: ["issues", "prs"], value: '"issues"', default: '"issues"', set: false, signed: true },
     { key: "selfImprovement.repo", group: "selfImprovement", type: "string", nullable: false, value: '"klyro-sh/klyro"', default: '"klyro-sh/klyro"', set: false, signed: true },
     { key: "selfImprovement.track", group: "selfImprovement", type: "string", nullable: true, value: "null", default: "null", set: false, signed: true },
+    // The rows of Access and of General's Runner and Providers groups.
+    { key: "remote.enabled", group: "remote", type: "boolean", nullable: false, value: "true", default: "false", set: true, signed: true },
+    { key: "remote.login", group: "remote", type: "string", nullable: true, value: JSON.stringify(`${TOKEN}@example.com`), default: "null", set: true, signed: true },
+    { key: "remote.port", group: "remote", type: "integer", nullable: false, min: 1024, max: 65535, value: "6780", default: "6780", set: false, signed: true },
+    { key: "remote.httpsPort", group: "remote", type: "integer", nullable: false, min: 1, max: 65535, value: "10443", default: "8443", set: true, signed: true },
+    { key: "remote.full", group: "remote", type: "boolean", nullable: false, value: "false", default: "false", set: false, signed: false },
+    { key: "inbox.port", group: "inbox", type: "integer", nullable: false, min: 1024, max: 65535, value: "6767", default: "6767", set: false, signed: false },
+    { key: "identity.signIn", group: "identity", type: "boolean", nullable: false, value: "false", default: "true", set: true, signed: true },
+    { key: "runner.intervalMinutes", group: "runner", type: "integer", nullable: false, min: 5, max: 60, value: "15", default: "15", set: false, signed: false },
+    { key: "providers.tracker", group: "providers", type: "enum", nullable: false, choices: ["github", "linear"], value: '"github"', default: '"github"', set: false, signed: true },
+    { key: "providers.codeHost", group: "providers", type: "enum", nullable: false, choices: ["github"], value: '"github"', default: '"github"', set: false, signed: true },
+    { key: "providers.repoCodeHosts", group: "providers", type: "object", nullable: false, value: JSON.stringify({ [LONG_REPO]: "github", "klyro-sh/klyro": "github" }), default: "{}", set: true, signed: true },
     {
       key: "sessions.manager.model",
       group: "sessions",
@@ -625,7 +710,7 @@ const unbroken = (length: number) => TOKEN.repeat(Math.ceil(length / TOKEN.lengt
 const configOnTailscale = {
   ...config,
   fields: [
-    ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f)),
+    ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f.key === "remote.full" ? { ...f, value: "true", set: true } : f)),
     {
       key: "runtimes",
       group: "general",
@@ -659,6 +744,7 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/settings": settings,
   "/api/roles": roles,
   "/api/sessions": sessionsList,
+  [`/api/v1/sessions/${OPEN_SESSION}/screen`]: sessionScreen,
   "/api/updates": updates,
   "/api/health": health,
   "/api/health/jobs": healthJobs,
@@ -668,6 +754,9 @@ export const FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/admin/config": config,
   "/api/admin/remote": remote,
 };
+
+/** The shared answers with the Inbox's own decisions. */
+export const INBOX_FIXTURES: Readonly<Record<string, unknown>> = { ...FIXTURES, "/api/decisions": inboxDecisions };
 
 /** Sign-in on, signed out and no passkey yet: the page shows the sign-in screen. */
 const signedOut = { signIn: true, passkey: false, signedIn: false, recovery: SIGN_IN_RECOVERY } satisfies IdentityView;
@@ -708,4 +797,10 @@ export const TAILSCALE_FIXTURES: Readonly<Record<string, unknown>> = {
   "/api/decisions": { ...decisions, remote: true, full: true } satisfies DecisionsResponse,
   "/api/admin/remote": { ...remote, full: true } satisfies RemoteView,
   "/api/admin/config": configOnTailscale,
+};
+
+/** The same answers as FIXTURES to the page over Tailscale with `remote.full` off: Sessions shows the read-only screen. */
+export const TAILSCALE_READ_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/decisions": { ...decisions, remote: true, full: false } satisfies DecisionsResponse,
 };

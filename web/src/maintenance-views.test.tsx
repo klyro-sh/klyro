@@ -3,7 +3,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UpdatesView } from "../../src/web/shared";
-import type { FindingRow, FrictionRow, HealthView, ImproveView } from "../../src/web/shared-admin";
+import type { HealthView } from "../../src/web/shared-admin";
 import { App } from "./App";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -56,28 +56,25 @@ describe("Health on the shared components", () => {
     ],
   };
 
-  it("puts the checks in a table with a text badge per status", async () => {
+  it("puts a failure in a banner and a warning in a row, each with its status as a text badge", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
-    const region = await screen.findByRole("region", { name: "Every check" });
-    expect(region.querySelector("table")).not.toBeNull();
-    const fail = within(region).getByText("fail");
-    expect(classesOf(fail)).toContain("k-badge-bad");
-    expect(classesOf(within(region).getByText("warn"))).toContain("k-badge-warn");
-    expect(classesOf(within(region).getByText("ok"))).toContain("k-badge-good");
-    expect(within(region).getByText("no token")).toBeTruthy();
+    const banner = await screen.findByRole("region", { name: "GitHub sign-in" });
+    expect(classesOf(banner)).toContain("k-banner");
+    expect(within(banner).getByText("no token")).toBeTruthy();
+    expect(classesOf(screen.getByText("fail"))).toContain("k-badge-bad");
+    expect(classesOf(screen.getByText("warn"))).toContain("k-badge-warn");
   });
 
   it("draws the page's buttons in their variants", async () => {
     at("/system?tab=health");
     routes["GET /api/health"] = ok(health);
     render(<App />);
-    await screen.findByRole("region", { name: "Every check" });
-    expect(classesOf(screen.getByRole("button", { name: "Re-run checks" }))).toContain("k-button-secondary");
-    expect(classesOf(screen.getByRole("button", { name: "Uninstall the scheduled jobs" }))).toContain("k-button-secondary");
-    expect(classesOf(screen.getByRole("button", { name: "Start the triage now" }))).toContain("k-button-primary");
-    expect(screen.getByRole("region", { name: "Maintenance commands" })).toBeTruthy();
+    await screen.findByRole("heading", { name: "One check fails, one passes" });
+    expect(classesOf(screen.getByRole("button", { name: "Check again" }))).toContain("k-button-secondary");
+    expect(classesOf(screen.getByRole("button", { name: "Uninstall the scheduled jobs" }))).toContain("k-button-text-danger");
+    expect(classesOf(screen.getByRole("button", { name: "Run: Start the triage now" }))).toContain("k-button-text");
   });
 
   it("announces the checks as they run", async () => {
@@ -87,7 +84,7 @@ describe("Health on the shared components", () => {
     render(<App />);
     expect((await screen.findByText("Running the checks…")).getAttribute("role")).toBe("status");
     await act(async () => answer(new Response(JSON.stringify(health), { status: 200 })));
-    expect(await screen.findByRole("region", { name: "Every check" })).toBeTruthy();
+    expect(await screen.findByRole("heading", { name: "One check fails, one passes" })).toBeTruthy();
   });
 
   it("shows a failed read as an alert", async () => {
@@ -338,67 +335,5 @@ describe("Updates on the shared components", () => {
     await open({ available: [{ type: "fix", text, file: "changes/x.md", commit: "c3", date: "2026-12-10T10:00:00Z" }] });
     expect(screen.getByText(text)).toBeTruthy();
     expect(document.querySelector("[onclick]")).toBeNull();
-  });
-});
-
-describe("Improve on the shared components", () => {
-  const friction = (id: string, extra: Partial<FrictionRow> = {}): FrictionRow => ({
-    id,
-    at: "2026-12-10 10:00",
-    session: "klyro-worker-o-r-2",
-    what: `what failed (${id})`,
-    workaround: "retried",
-    cause: "-",
-    status: "open",
-    detail: "",
-    ...extra,
-  });
-  const finding: FindingRow = {
-    id: "F1",
-    repo: "o/r",
-    priority: "low",
-    where: "src/a.ts:12",
-    what: "a stale comment",
-    seen: 1,
-    firstSeen: "2026-12-10T12:00:00.000Z",
-    lastSeen: "2026-12-10T12:00:00.000Z",
-    tracks: ["o/r#1"],
-  };
-  const improve: ImproveView = {
-    enabled: true,
-    pending: 1,
-    triage: { paused: false, idleRuns: 0, stopAfter: 3 },
-    runs: [{ startedAt: "2026-12-14T09:30:00Z", pending: 2, handled: { fixed: 1 }, acted: 1 }],
-    friction: [friction("FR-1"), friction("FR-2", { handled: { outcome: "fixed", detail: "PR 9", at: "2026-12-11", by: "triage" } })],
-    findings: [finding],
-  };
-
-  it("puts each list in its own table region", async () => {
-    at("/system?tab=improve");
-    routes["GET /api/improve"] = ok(improve);
-    render(<App />);
-    expect(await screen.findByRole("region", { name: "Triage runs" })).toBeTruthy();
-    expect(screen.getByRole("region", { name: "Friction log entries" })).toBeTruthy();
-    const findings = screen.getByRole("region", { name: "Open findings" });
-    expect(within(findings).getAllByRole("columnheader")[3]?.textContent).toBe("Actions");
-  });
-
-  it("shows handled entries once the box is checked", async () => {
-    at("/system?tab=improve");
-    routes["GET /api/improve"] = ok(improve);
-    render(<App />);
-    const box = await screen.findByLabelText("Show handled entries");
-    expect(classesOf(box)).toContain("k-checkbox");
-    expect(screen.queryByText("what failed (FR-2)")).toBeNull();
-    await act(async () => fireEvent.click(box));
-    expect(screen.getByText("what failed (FR-2)")).toBeTruthy();
-  });
-
-  it("shows a failed read as an alert", async () => {
-    at("/system?tab=improve");
-    routes["GET /api/improve"] = failed;
-    render(<App />);
-    const alert = await screen.findByRole("alert");
-    expect(alert.textContent).toContain("Could not load:");
   });
 });

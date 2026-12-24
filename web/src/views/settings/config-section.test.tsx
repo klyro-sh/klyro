@@ -163,8 +163,8 @@ describe("the sections", () => {
 
   it("leave All settings every key that no section built on the config view shows", async () => {
     const stays = [
-      "defaultRuntime", "runtimes", "inbox.port", "inbox.blindPickModel", "providers.tracker", "providers.codeHost", "providers.repoCodeHosts",
-      "remote.enabled", "remote.login", "remote.port", "remote.httpsPort", "remote.full", "maxWorkingSessions", "sessions.worker.model", "identity.signIn",
+      "defaultRuntime", "runtimes", "inbox.blindPickModel", "providers.linear", "maxWorkingSessions", "sessions.worker.model",
+      "gates.autoMerge", "gates.holdNewDependencies", "gates.requireSignature", "gates.acceptResults", "gates.messagePeople", "gates.breakingChanges", "gates.folderTrust",
     ];
     const view = configView();
     const have = new Set(view.fields.map((f) => f.key));
@@ -172,7 +172,7 @@ describe("the sections", () => {
     await open("/settings?section=advanced", { ...view, fields: [...view.fields, ...extra] });
     expect([...part("All settings").querySelectorAll("[id^='config-']")].map((e) => e.id.slice("config-".length)).sort()).toEqual([...stays].sort());
     const intro = part("All settings").querySelector("h2 + p")?.textContent;
-    for (const name of ["Safety", "Housekeeping", "Feedback"]) expect(intro).toContain(name);
+    for (const name of ["Safety", "Housekeeping", "Feedback", "Access", "Runner", "Providers", "General"]) expect(intro).toContain(name);
   });
 
   it("show a saved value as text, never as markup", async () => {
@@ -404,9 +404,9 @@ describe("over Tailscale with the full portal on", () => {
     const refusal = "this page has no passkey of yours; enroll one first";
     routes["POST /api/sign/challenge"] = fail(403, refusal);
     await openRemote(true);
-    const port = document.getElementById("config-inbox.port") as HTMLInputElement;
-    fireEvent.change(port, { target: { value: "6800" } });
-    await click(within(port.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
+    const workers = document.getElementById("config-maxWorkingSessions") as HTMLInputElement;
+    fireEvent.change(workers, { target: { value: "7" } });
+    await click(within(workers.closest(".row") as HTMLElement).getByRole("button", { name: "Save", hidden: true }));
     const paths = sentBodies().map((c) => c.path);
     expect(paths).toEqual(["/api/sign/challenge"]);
     calls.length = 0;

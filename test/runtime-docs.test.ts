@@ -246,7 +246,7 @@ describe('"Not behind the interface yet"', () => {
   const importers = claudeImporters(sources());
 
   it("names the rule's hooks and every Claude-only file", () => {
-    expect(importers).toContain("src/plugin/guard-hook.ts");
+    expect(importers).toContain("src/plugin/hooks.ts");
     expect(seamProblems(guide, importers)).toEqual([]);
   });
 
