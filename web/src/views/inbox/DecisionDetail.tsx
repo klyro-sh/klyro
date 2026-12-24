@@ -59,7 +59,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
   const block = useRef<HTMLDivElement>(null);
   const questionId = useId();
   // Over Tailscale with no passkey registered for this page, signed answers are given on the localhost page.
-  const localhostOnly = remote && !passkey && view.needsSignature;
+  const localhostOnly = remote && !passkey && view.signOnPage;
   const answered = group === "answered" && (!changing || localhostOnly);
   const buttons = group !== "past" && !answered && !localhostOnly;
   const note = draft ?? d.answer?.note ?? "";
@@ -178,7 +178,7 @@ export function DecisionDetail({ view, entry, current, busy, remote, passkey, st
       {entry !== undefined && <EntryExtras entry={entry} />}
       <FactList facts={factsOf(view)} />
       {d.status === "open" &&
-        // Over Tailscale the server refuses to withdraw a decision whose answer needs a passkey.
+        // Over Tailscale the server refuses to withdraw a decision whose answer counts only signed; signOnPage does not matter here.
         (remote && view.needsSignature ? (
           <p className="muted">A decision that needs your passkey is withdrawn only on the localhost page of the machine Klyro runs on.</p>
         ) : (
@@ -239,7 +239,7 @@ function Options({ view, buttons, disabled, onPress }: OptionsProps) {
           {o.id === p.recommended && <p className="inbox-recommended">Recommended: {p.recommendedBecause}</p>}
           {buttons ? (
             <Button variant={o.id === p.recommended ? "primary" : "secondary"} disabled={disabled} aria-describedby={`${id}-${i}`} data-option={o.id} onClick={() => onPress(o.id)}>
-              {view.needsSignature ? "Sign: " : ""}
+              {view.signOnPage ? "Sign: " : ""}
               {o.label}
             </Button>
           ) : (
@@ -301,14 +301,14 @@ function Checked({ view }: { view: DecisionViewJson }) {
   );
 }
 
-function factsOf({ decision: d, needsSignature }: DecisionViewJson): FactListProps["facts"] {
+function factsOf({ decision: d, signOnPage }: DecisionViewJson): FactListProps["facts"] {
   const p = d.posted;
   const facts: Array<{ label: string; value: ReactNode }> = [
     { label: "Asked by", value: p.session },
     { label: "Asked", value: new Date(d.postedAt).toLocaleString() },
     { label: "Meanwhile", value: p.meanwhile },
   ];
-  if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: needsSignature ? `${p.askFirst}, needs your passkey` : p.askFirst });
+  if (p.askFirst !== undefined) facts.push({ label: "Asks first", value: signOnPage ? `${p.askFirst}, needs your passkey` : p.askFirst });
   if (p.important) facts.push({ label: "Important", value: "Yes, so a second agent is asked too" });
   return facts;
 }

@@ -12,7 +12,7 @@ import type { RunOptions } from "../src/exec.js";
 import { guardBash } from "../src/plugin/hooks.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
-import { DEFAULT_SWITCHES } from "../src/tracks/registry.js";
+import { DEFAULT_SWITCHES, TrackRegistry } from "../src/tracks/registry.js";
 import { parseConfig, type RawConfig } from "../src/config.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
 import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedDetailsSchema, shippedSchema } from "../src/web/schemas.js";
@@ -186,6 +186,23 @@ describe("inbox server", () => {
     const answered = await api("/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: decision.digest });
     expect(answered).toMatchObject({ status: 200, body: { settled: true, told: true, gateSkipped: true, signature: { state: "unsigned" } } });
     expect((await events.read(parseTicketRef("o/r#1"))).map((e) => e.type)).toEqual(["decision-answered", "gate-skipped"]);
+  });
+
+  it("says that a page's answer to a merge question is signed once a passkey is registered, on a track without signatures", async () => {
+    const { api, origin, inbox, dir } = await serve();
+    await new TrackRegistry(join(dir, "tracks.json")).setSwitch(parseTicketRef("o/r#1"), "requireSignature", "false");
+    const { decision } = await inbox.post(sampleDecision({ id: "merge-1-x", askFirst: "production" }));
+    const views = async () => (await api("/api/v1/decisions")).body.decisions;
+    expect(await views()).toMatchObject([{ needsSignature: false, signOnPage: false, settled: false }]);
+    const key = new SoftAuthenticator(origin);
+    const options = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    expect(await views()).toMatchObject([{ needsSignature: false, signOnPage: true, settled: false }]);
+    const body = { chosen: "disk", note: "", digest: decision.digest };
+    expect((await api("/api/v1/decisions/merge-1-x/answer", body)).status).toBe(409);
+    const challenge = await api("/api/v1/decisions/merge-1-x/challenge", { chosen: "disk", note: "" });
+    const signed = await api("/api/v1/decisions/merge-1-x/answer", { ...body, assertion: key.sign(challenge.body as { challenge: string }) });
+    expect(signed).toMatchObject({ status: 200, body: { needsSignature: false, signOnPage: true, settled: true, gateSkipped: false, signature: { state: "signed" } } });
   });
 
   it("registers a passkey, signs an ask-first answer, and tells the track's manager", async () => {

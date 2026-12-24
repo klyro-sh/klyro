@@ -906,7 +906,7 @@
     "/sign/challenge": {
       "post": {
         "operationId": "postSignChallenge",
-        "summary": "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign",
+        "summary": "Passkey options to sign one change over Tailscale: a settings change, away mode, a ticket's priority or an update; with `remote.full` on, also any config key, prompt or admin action a phone may sign, or approving a ticket's merge",
         "description": "Served only over Tailscale.",
         "x-klyro-remote": "remote-only",
         "requestBody": {
@@ -1802,15 +1802,15 @@
     "/tickets/approve-merge": {
       "post": {
         "operationId": "postTicketApproveMerge",
-        "summary": "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`)",
-        "description": "Refused over Tailscale unless `remote.full` is on.",
+        "summary": "Let the clerk merge a ticket's PR on a track without signatures (`klyro ticket approve-merge`); signed once the Mac has a passkey",
+        "description": "Refused over Tailscale unless `remote.full` is on. Then, once a passkey is registered on the Mac, a change it guards there needs an `assertion` from a passkey of the Tailscale page over exactly it (see postSignChallenge), and one that stays on the Mac is refused.",
         "x-klyro-remote": "local-only",
         "requestBody": {
           "required": true,
           "content": {
             "application/json": {
               "schema": {
-                "$ref": "#/components/schemas/TicketIssueRequest"
+                "$ref": "#/components/schemas/TicketApproveMergeRequest"
               }
             }
           }
@@ -2650,7 +2650,7 @@
     "/admin/sign": {
       "post": {
         "operationId": "postAdminChallenge",
-        "summary": "Passkey options to sign one admin action, config key or track switch on this page",
+        "summary": "Passkey options to sign one admin action, config key, track switch or approval of a ticket's merge on this page",
         "description": "Refused over Tailscale, even with `remote.full` on.",
         "x-klyro-remote": "local-always",
         "requestBody": {
@@ -3179,6 +3179,25 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "approve-merge"
+                  },
+                  "issue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "kind",
+                  "issue"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "switch"
                   },
                   "track": {
@@ -3286,7 +3305,12 @@
             "$ref": "#/components/schemas/Decision"
           },
           "needsSignature": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether an answer counts only with the owner's passkey signature."
+          },
+          "signOnPage": {
+            "type": "boolean",
+            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey."
           },
           "signature": {
             "type": "object",
@@ -3348,6 +3372,7 @@
         "required": [
           "decision",
           "needsSignature",
+          "signOnPage",
           "signature",
           "settled",
           "told",
@@ -4211,7 +4236,12 @@
             "$ref": "#/components/schemas/Decision"
           },
           "needsSignature": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "Whether an answer counts only with the owner's passkey signature."
+          },
+          "signOnPage": {
+            "type": "boolean",
+            "description": "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey."
           },
           "signature": {
             "type": "object",
@@ -4266,6 +4296,7 @@
         "required": [
           "decision",
           "needsSignature",
+          "signOnPage",
           "signature",
           "settled"
         ],
@@ -7613,6 +7644,25 @@
                 "properties": {
                   "kind": {
                     "type": "string",
+                    "const": "approve-merge"
+                  },
+                  "issue": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 300
+                  }
+                },
+                "required": [
+                  "kind",
+                  "issue"
+                ],
+                "additionalProperties": false
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
                     "const": "admin"
                   },
                   "action": {
@@ -8006,6 +8056,28 @@
         ],
         "additionalProperties": false,
         "description": "Text message on the terminal WebSocket: the browser terminal's size in cells"
+      },
+      "TicketApproveMergeRequest": {
+        "type": "object",
+        "properties": {
+          "issue": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 300
+          },
+          "assertion": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string"
+            },
+            "additionalProperties": {},
+            "description": "A WebAuthn assertion, as JSON"
+          }
+        },
+        "required": [
+          "issue"
+        ],
+        "additionalProperties": false
       },
       "TicketCard": {
         "type": "object",

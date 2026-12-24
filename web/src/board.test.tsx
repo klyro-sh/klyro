@@ -389,6 +389,7 @@ describe("the open ticket's buttons", () => {
     ["new", {}, "Change", "Set status", "klyro ticket status o/r#2 new", "/api/tickets/status", { issue: "o/r#2", status: "new" }],
   ] as const)("on a %s ticket (%j), %s opens its dialog and sends its request", async (status, extra, label, run, command, path, body) => {
     routes[`POST ${path}`] = { command, text: "Done." };
+    routes["GET /api/admin/config"] = { passkey: false };
     await show(view([track(1, { [status]: [card(2, extra)] })]), "/board?ticket=o%2Fr%232");
     await press(inPanel().getByRole("button", { name: label }));
     const dialog = within(screen.getByRole("dialog"));
@@ -745,6 +746,7 @@ describe("a track's options", () => {
     ["Remove track", false, {}, "Remove track", "klyro track remove o/r#1", "/api/tracks/remove", { issue: "o/r#1" }],
   ] as const)("%s opens its dialog, for its own track, and sends its request", async (label, runs, extra, run, command, path, body) => {
     routes[`POST ${path}`] = { command, text: "Done." };
+    routes["GET /api/admin/config"] = { passkey: false };
     await show({ ...view([track(5, {}), track(1, {}, extra)]), sessions: runs ? [manager] : [] });
     await named();
     expect(within(lane()).queryByText("Paused") !== null).toBe("paused" in extra);

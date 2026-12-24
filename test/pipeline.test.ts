@@ -5828,6 +5828,16 @@ describe("clerk: the record of a merge that skipped a gate", () => {
     await expectNoRecord(on);
   });
 
+  it("records nothing for a merge on a signed answer with requireSignature off", async () => {
+    const w = await settled({ requireSignature: "false" });
+    await w.clerk().run();
+    expect(w.gh.merges).toEqual([]);
+    expect(await answerSigned(w)).toMatchObject({ gateSkipped: false, view: { needsSignature: false, signature: { state: "signed" } } });
+    await w.clerk().run();
+    expect(w.gh.merges).toHaveLength(1);
+    await expectNoRecord(w);
+  });
+
   it("records nothing for an approve-merge go-ahead on a clerk without an inbox", async () => {
     const w = await settled({ requireSignature: "false" }, {}, false);
     await w.clerk().approveMerge(parseTicketRef("o/r#2"));

@@ -258,6 +258,16 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
 }
 
 /**
+ * Whether a page's answer to this decision is signed whatever the track's switch says, once the Mac has a passkey:
+ * every decision whose id starts with `merge-`, in any case and whoever posted it. The clerk reads the newest
+ * decision of its question's id chain, and a session can post the next one (SPEC "Step-up"). It says nothing about
+ * what counts as answered: `needsSignature` does.
+ */
+export function signedOnPage(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.id.toLowerCase().startsWith("merge-");
+}
+
+/**
  * Whether the clerk asked this decision: accept a held AI review finding, or
  * have the worker fix it (SPEC "Held review findings")? `Inbox.post` refuses
  * the `finding-` prefix from anyone but the clerk; the session and kind are

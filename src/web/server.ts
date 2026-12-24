@@ -49,6 +49,7 @@ import type {
   sessionSendBody,
   sessionStartBody,
   sessionStopBody,
+  ticketApproveMergeBody,
   ticketIssueBody,
   ticketStatusBody,
   trackIssueBody,
@@ -617,7 +618,7 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
             return updates.view();
           }
         : none,
-    ...actionHandlers(deps.actions, none),
+    ...actionHandlers(deps.actions, none, signed),
     postDecisionWithdraw: async ({ params, body }) => withdraw(deps.inbox, params.id ?? "", (body as z.infer<typeof withdrawBody>).reason),
     getAway: async () => {
       if (deps.away === undefined) throw new HttpError(404, "not found");
@@ -669,8 +670,8 @@ function localHandlers(deps: Handling, mode: HandlerMode): Handlers {
   return handlers;
 }
 
-/** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. */
-export function actionHandlers(actions: PortalActions | undefined, none: RouteHandler): Handlers {
+/** The handlers of the localhost-only action routes, each calling the same service its `klyro` command does. Only approving a merge is `signed`. */
+export function actionHandlers(actions: PortalActions | undefined, none: RouteHandler, signed: SignedCheck): Handlers {
   const ids = ["postTrackAdd", "postTrackRemove", "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postRunner", "postClerk", "postFindingPromote", "postFindingDismiss"];
   if (actions === undefined) return Object.fromEntries(ids.map((id) => [id, none]));
   return {
@@ -701,7 +702,13 @@ export function actionHandlers(actions: PortalActions | undefined, none: RouteHa
       return actions.setTicketStatus(input.issue, input.status);
     },
     postTicketClaim: async ({ body }) => actions.claimTicket((body as z.infer<typeof ticketIssueBody>).issue),
-    postTicketApproveMerge: async ({ body }) => actions.approveMerge((body as z.infer<typeof ticketIssueBody>).issue),
+    postTicketApproveMerge: async ({ body }) => {
+      const { issue, assertion } = body as z.infer<typeof ticketApproveMergeBody>;
+      const ref = formatTicketRef(parseTicketRef(issue));
+      // Before the tracker is read or the clerk's lock is taken.
+      await signed({ kind: "approve-merge", issue: ref }, assertion, "approving a merge");
+      return actions.approveMerge(ref);
+    },
     postRunner: async ({ body }) => actions.runRunner((body as z.infer<typeof runnerBody>).peek),
     postClerk: async ({ body }) => actions.runClerk((body as z.infer<typeof clerkBody>).dryRun),
     postFindingPromote: async ({ body }) => {
@@ -892,6 +899,8 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     postAdminChallenge: async ({ body }) => {
       const { action } = body as z.infer<typeof adminChallengeBody>;
       if (action.kind === "admin") return deps.signer.actionOptions({ kind: "admin", action: action.action });
+      // The ref /tickets/approve-merge checks the signature against, also when the issue came as a URL.
+      if (action.kind === "approve-merge") return deps.signer.actionOptions({ kind: "approve-merge", issue: formatTicketRef(parseTicketRef(action.issue)) });
       // Signed as it came: it must equal the change the config or settings route checks the assertion against.
       return deps.signer.actionOptions({ kind: "settings", change: action });
     },

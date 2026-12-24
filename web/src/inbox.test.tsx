@@ -50,6 +50,7 @@ function decision(id: string, { posted = {}, decision: own = {}, view = {} }: Ex
       ...own,
     },
     needsSignature: false,
+    signOnPage: view.needsSignature ?? false,
     signature: { state: "unsigned" },
     settled: false,
     ...view,
@@ -72,7 +73,7 @@ const trust = (id: string, extra: Extra = {}) =>
 const answeredWith = (v: DecisionViewJson, chosen: string, note = ""): DecisionViewJson => ({
   ...v,
   decision: { ...v.decision, status: "answered", answer: { chosen, note, at: NOW, by: "page" } },
-  signature: { state: v.needsSignature ? "signed" : "unsigned" },
+  signature: { state: v.signOnPage ? "signed" : "unsigned" },
   settled: true,
 });
 const actedOn = (v: DecisionViewJson, chosen = "disk"): DecisionViewJson => {
@@ -958,6 +959,42 @@ describe("passkeys", () => {
   });
 });
 
+describe("a merge question on a track without signatures", () => {
+  const merge = (signOnPage: boolean) => decision("merge-1", { posted: { session: "clerk", askFirst: "production" }, view: { needsSignature: false, signOnPage } });
+
+  it("is signed when the page must sign, its button says so, and it shows as signed at once", async () => {
+    store = [merge(true)];
+    routes["POST /api/decisions/merge-1/challenge"] = { challenge: "abc" };
+    // The server's own list does not change, so only the page's record of the answer can show it.
+    routes["POST /api/decisions/merge-1/answer"] = { told: true };
+    await ready();
+    routes["GET /api/decisions"] = () => new Promise(() => {});
+    expect(facts()["Asks first"]).toBe("production, needs your passkey");
+    await click(button("Sign: Cache on disk"));
+    expect(bodies("merge-1")).toEqual([{ chosen: "disk", note: "", digest: "digest-merge-1", assertion: { id: "fake-assertion" } }]);
+    expect(block()?.textContent).toContain("Signed with your passkey.");
+  });
+
+  it("is sent unsigned when it need not be signed", async () => {
+    store = [merge(false)];
+    takes("merge-1");
+    await ready();
+    await click(button("Cache on disk"));
+    expect(bodies("merge-1")).toEqual([{ chosen: "disk", note: "", digest: "digest-merge-1" }]);
+    expect(get).not.toHaveBeenCalled();
+  });
+
+  it("over Tailscale with no passkey of the page shows how to register one and no answers, and can be withdrawn", async () => {
+    answers = { passkey: false, remote: true };
+    store = [merge(true)];
+    await ready("/inbox?id=merge-1", "narrow", true);
+    expect(screen.getByText(LOCAL_ONLY)).toBeTruthy();
+    expect(screen.getByLabelText("Enrollment code")).toBeTruthy();
+    expect([maybe("Sign: Cache on disk"), maybe("Cache on disk")]).toEqual([null, null]);
+    expect(button("Withdraw")).toBeTruthy();
+  });
+});
+
 describe("what a decision links to", () => {
   const linked = (related: readonly RelatedLink[], extra: Extra = {}) => decision("cache", { ...extra, view: { related } });
   const TRACK: RelatedLink = { kind: "track", label: "o/r#1", href: "https://github.com/o/r/issues/1" };
@@ -1216,6 +1253,7 @@ describe("an open item", () => {
     expect(detail()?.querySelector("code.command")?.textContent).toBe(entry.command);
     expect([itemSaid(), inDetail().queryByRole("button", { name: "Next question" })]).toEqual(["", null]);
     if (dialog === undefined) return;
+    routes["GET /api/admin/config"] = { passkey: false };
     await click(inDetail().getByRole("button", { name: dialog[0] }));
     expect(screen.getByRole("dialog").querySelector("code")?.textContent).toBe(dialog[1]);
     expect(posts()).toEqual([]);
@@ -1312,6 +1350,7 @@ describe("an item that is resolved", () => {
 
   it("moves the focus to its title once the dialog its button opened closes", async () => {
     await start();
+    routes["GET /api/admin/config"] = { passkey: false };
     const press = inDetail().getByRole("button", { name: "Approve merge" });
     press.focus();
     await click(press);

@@ -25,7 +25,7 @@ import {
   type WaitingView,
   WEB_CONFIG_KEYS,
 } from "./shared.js";
-import { awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
+import { approveMergeAction, awayAction, ownerActionSchema, ticketPriorityAction } from "./schemas-actions.js";
 import type { Assert, Matches, Mutable } from "./schema-checks.js";
 import type { IdentityView } from "./shared-admin.js";
 import type { SettingHelp } from "./shared-settings-help.js";
@@ -339,7 +339,8 @@ const decision = z
 export const decisionViewSchema = z
   .strictObject({
     decision,
-    needsSignature: z.boolean(),
+    needsSignature: z.boolean().meta({ description: "Whether an answer counts only with the owner's passkey signature." }),
+    signOnPage: z.boolean().meta({ description: "Whether an answer from a page must be signed now: wherever needsSignature is true, and for a merge question once the Mac has a passkey." }),
     signature: z.strictObject({ state: z.enum(["signed", "unsigned", "invalid"]), why: z.string().optional() }),
     settled: z.boolean(),
     related: z
@@ -444,6 +445,7 @@ export const signChallengeBody = z
       z.strictObject({ kind: z.literal("update") }),
       awayAction,
       ticketPriorityAction,
+      approveMergeAction,
       z.strictObject({ kind: z.literal("admin"), action: z.discriminatedUnion("id", [remoteOffAction, remoteKeyRemoveAction, uninstallAction, deviceRevokeAction, signOutEverywhereAction]) }),
       z.strictObject({ kind: z.literal("prompt"), ...promptFields }),
     ]),

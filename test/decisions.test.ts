@@ -5,7 +5,7 @@ import { repoTrustDecisionId, repoTrustQuestion } from "../src/pipeline/repo-tru
 import { dirname, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems } from "../src/decisions/model.js";
+import { BATCH_MAX, type Decision, decisionSchema, digestOf, needsSignature, postProblems, signedOnPage } from "../src/decisions/model.js";
 import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
 import { DecisionStore } from "../src/decisions/store.js";
@@ -617,6 +617,134 @@ describe("an unsigned answer to an ask-first decision", () => {
     await writeFile(join(w.paths.stateDir, "events"), "not a folder");
     expect(await w.inbox.answer("deploy", { chosen: "disk", by: "cli" })).toMatchObject({ told: false, gateSkipped: true });
     expect((await w.store.get("deploy")).status).toBe("answered");
+  });
+});
+
+describe("an answer to a merge question", () => {
+  const REMOTE = "https://mac.tail1.ts.net";
+  const OPTIONS = [
+    { id: "merge", label: "Merge it", effect: "The clerk merges.", example: "On its next run." },
+    { id: "hold", label: "Hold it", effect: "It waits.", example: "Until you say so." },
+  ];
+  const question = (id: string, extra: Record<string, unknown> = {}) => sampleDecision({ id, options: OPTIONS, recommended: "merge", ...extra });
+
+  /** Track o/r#1 with requireSignature off, the clerk's merge question, and a passkey on the Mac and on a phone unless left out. */
+  async function mergeWorld({ mac = true, phone = true } = {}) {
+    const w = await world();
+    const registry = new TrackRegistry(join(w.dir, "tracks.json"));
+    const track = parseTicketRef("o/r#1");
+    await registry.add(track, new Date(0));
+    await registry.setSwitch(track, "requireSignature", "false");
+    const remoteKeys = new RemoteKeyStore(join(w.dir, "remote-keys.json"), w.clock);
+    const events = new EventBus({ dir: join(w.dir, "events"), clock: w.clock });
+    const inbox = new Inbox({
+      store: w.store,
+      passkeys: w.passkeys,
+      remoteKeys,
+      registry,
+      events,
+      blindPick: async () => ({ state: "failed", error: "off" }),
+      url: "http://localhost/inbox",
+      now: () => w.clock.now(),
+    });
+    const remote = new Signer({ remoteKeys, passkeys: w.passkeys, clock: w.clock, origin: REMOTE });
+    const macKey = new SoftAuthenticator();
+    const phoneKey = new SoftAuthenticator(REMOTE, "mac.tail1.ts.net");
+    if (mac) await w.signer.register(macKey.register(await w.signer.registrationOptions()) as never);
+    if (phone) await remote.register(phoneKey.register(await remote.registrationOptions()) as never);
+    await inbox.post(question("merge-1-x", { session: "clerk", kind: "approval", askFirst: "production" }), { clerk: true });
+    const pages = { page: { signer: w.signer, key: macKey }, remote: { signer: remote, key: phoneKey } };
+    const sign = async (by: "page" | "remote", chosen = "merge", note = "", id = "merge-1-x") =>
+      pages[by].key.sign(await pages[by].signer.answerOptions(await w.store.get(id), chosen, note)) as never;
+    const answer = (by: "page" | "remote", chosen: string, assertion?: unknown, id = "merge-1-x") =>
+      inbox.answer(id, { chosen, by, ...(assertion !== undefined ? { assertion: assertion as never } : {}) }, pages[by].signer);
+    const isOpen = async (id = "merge-1-x") => expect((await w.store.get(id)).status).toBe("open");
+    return { ...w, inbox, macKey, phoneKey, remote, sign, answer, isOpen, log: async () => (await events.read(track)).map((e) => e.type) };
+  }
+
+  describe.each(["page", "remote"] as const)("by: %s", (by) => {
+    it("is refused unsigned for each option, and taken signed as a signed answer with no skipped gate", async () => {
+      for (const chosen of ["merge", "hold"]) {
+        const w = await mergeWorld();
+        await expect(w.answer(by, chosen)).rejects.toThrow(/is a merge question/);
+        await w.isOpen();
+        const done = await w.answer(by, chosen, await w.sign(by, chosen));
+        expect(done).toMatchObject({ gateSkipped: false, view: { needsSignature: false, signOnPage: true, settled: true, signature: { state: "signed" } } });
+        expect((await w.store.get("merge-1-x")).answer).toMatchObject({ chosen, by, signature: { credentialId: expect.any(String) } });
+        expect(await w.log()).toEqual(["decision-answered"]);
+      }
+    });
+
+    it("is refused with a signature over something else, used twice or too old", async () => {
+      const w = await mergeWorld();
+      await w.inbox.post(question("merge-2-x"));
+      const refused = async (assertion: unknown) => {
+        await expect(w.answer(by, "merge", assertion)).rejects.toThrow(SignatureError);
+        await w.isOpen();
+      };
+      await refused(await w.sign(by, "hold"));
+      await refused(await w.sign(by, "merge", "a note"));
+      await refused(await w.sign(by, "merge", "", "merge-2-x"));
+      const old = await w.sign(by);
+      w.clock.advance(120_001);
+      await refused(old);
+      const used = await w.sign(by, "merge", "", "merge-2-x");
+      await w.answer(by, "merge", used, "merge-2-x");
+      await expect(w.answer(by, "merge", used, "merge-2-x")).rejects.toThrow(/already used/);
+      await refused(used);
+    });
+
+    it("needs no signature while the Mac has no passkey", async () => {
+      const w = await mergeWorld({ mac: false });
+      expect((await w.inbox.view("merge-1-x")).signOnPage).toBe(false);
+      expect(await w.answer(by, "merge")).toMatchObject({ gateSkipped: true, view: { settled: true, signature: { state: "unsigned" } } });
+    });
+
+    it("counts a passkey.json that cannot be read as a passkey", async () => {
+      const w = await mergeWorld();
+      await w.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+      await writeFile(join(w.dir, "passkey.json"), "{");
+      await expect(w.answer(by, "merge")).rejects.toThrow(/is a merge question/);
+      await w.isOpen();
+      const views = await w.inbox.viewsOf(await w.store.list());
+      expect(Object.fromEntries(views.map((v) => [v.decision.posted.id, v.signOnPage]))).toEqual({ "merge-1-x": true, deploy: false });
+      expect((await w.inbox.view("merge-1-x")).signOnPage).toBe(true);
+      expect(await w.inbox.answer("merge-1-x", { chosen: "merge", by: "cli" })).toMatchObject({ view: { settled: true } });
+    });
+
+    it("is signed for a question a session posted under the prefix, and not for another ask-first one", async () => {
+      const w = await mergeWorld();
+      const id = "merge-1-x-2";
+      await w.inbox.post(question(id));
+      await expect(w.answer(by, "merge", undefined, id)).rejects.toThrow(/is a merge question/);
+      await w.isOpen(id);
+      expect((await w.answer(by, "merge", await w.sign(by, "merge", "", id), id)).view.signature.state).toBe("signed");
+      await w.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+      expect(await w.answer(by, "disk", undefined, "deploy")).toMatchObject({ gateSkipped: true, view: { settled: true, signOnPage: false } });
+    });
+  });
+
+  it("goes by the id's prefix alone, in any letter case", () => {
+    const named = (id: string) => ({ posted: { id } }) as unknown as Decision;
+    expect(["merge-1-x", "Merge-1-x", "MERGE-x", "merges-1", "x-merge-1", "finding-1"].map((id) => signedOnPage(named(id)))).toEqual([true, true, true, false, false, false]);
+  });
+
+  it("is taken unsigned from a terminal, with its gate-skipped event", async () => {
+    const w = await mergeWorld();
+    expect(await w.inbox.answer("merge-1-x", { chosen: "merge", by: "cli" })).toMatchObject({ gateSkipped: true, view: { settled: true, signature: { state: "unsigned" } } });
+    expect(await w.log()).toEqual(["decision-answered", "gate-skipped"]);
+  });
+
+  it("over Tailscale takes no signature of the Mac's passkey, and says how to enroll where the page has none", async () => {
+    const w = await mergeWorld();
+    const options = await w.remote.answerOptions(await w.store.get("merge-1-x"), "merge", "");
+    await expect(w.answer("remote", "merge", w.macKey.sign(options, { origin: REMOTE }))).rejects.toThrow(SignatureError);
+    await w.isOpen();
+
+    const none = await mergeWorld({ phone: false });
+    for (const assertion of [undefined, { id: "x" }]) await expect(none.answer("remote", "merge", assertion)).rejects.toThrow(/klyro remote enroll/);
+    await expect(none.remote.answerOptions(await none.store.get("merge-1-x"), "merge", "")).rejects.toThrow(/klyro remote enroll/);
+    await none.isOpen();
   });
 });
 

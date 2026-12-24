@@ -97,7 +97,7 @@ async function mcpWorld() {
     },
   } as unknown as DecisionStore;
   const inbox: Pick<Inbox, "view" | "store"> = {
-    view: async (): Promise<DecisionView> => ({ decision: D1, needsSignature: false, signature: { state: "unsigned" }, settled: false }),
+    view: async (): Promise<DecisionView> => ({ decision: D1, needsSignature: false, signOnPage: false, signature: { state: "unsigned" }, settled: false }),
     store,
   };
   const services: McpServices = {

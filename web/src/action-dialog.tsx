@@ -1,7 +1,8 @@
 import { createContext, type ReactNode, useContext, useEffect, useId, useRef, useState } from "react";
 import { type ActionRequest, type ActionResult, actionCommand } from "../../src/web/shared-actions";
 import { changed } from "./live";
-import { runAction } from "./run-action";
+import { nothingApproved, runAction } from "./run-action";
+import { macPasskey } from "./signed-config";
 import { released } from "./usePoll";
 
 /** One input of an action's dialog. */
@@ -21,6 +22,8 @@ export interface ActionSpec {
   /** The request for the values typed; undefined while they are not complete. */
   readonly build: (values: Values) => ActionRequest | undefined;
   readonly runLabel: string;
+  /** For an action signed once the Mac has a passkey: what the dialog then says. It reads that first, and nothing runs before. */
+  readonly signed?: string;
   /** Run at once when the dialog opens, such as a peek before a choice, or a dry run before the real one. */
   readonly preview?: ActionRequest;
   /** Shown after it ran, with the session a start made. */
@@ -30,7 +33,7 @@ export interface ActionSpec {
 }
 
 interface Host {
-  /** The page is the Tailscale origin: `runAction` signs `track-pause`, `ticket-priority` and `away` with a remote passkey. */
+  /** The page is the Tailscale origin: `runAction` signs `track-pause`, `ticket-priority`, `away` and, once the Mac has a passkey, `approve-merge` with a remote passkey. */
   readonly remote: boolean;
   /** Served over Tailscale with `remote.full` on: the owner's actions show there too. */
   readonly full: boolean;
@@ -84,12 +87,15 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   const [preview, setPreview] = useState<Outcome>();
   const [outcome, setOutcome] = useState<Outcome>();
   const [busy, setBusy] = useState(false);
+  // Whether the Mac has a passkey, read only for an action it signs; undefined until then.
+  const [passkey, setPasskey] = useState<boolean>();
+  const checking = spec.signed !== undefined && passkey === undefined;
   const request = spec.build(values);
 
   const run = async (what: ActionRequest, done: (o: Outcome) => void) => {
     setBusy(true);
     try {
-      done({ result: await runAction(what, remote) });
+      done({ result: await runAction(what, remote, passkey) });
     } catch (e) {
       done({ error: (e as Error).message, command: actionCommand(what) });
     } finally {
@@ -113,11 +119,12 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
   useEffect(() => {
     if (spec.preview !== undefined) void run(spec.preview, setPreview);
     else if (spec.auto === true && request !== undefined) void run(request, setOutcome);
+    if (spec.signed !== undefined) macPasskey().then(setPasskey, (e: unknown) => setOutcome({ error: nothingApproved(e) }));
     // Once, as the dialog opens.
   }, []);
 
   const go = async () => {
-    if (request === undefined) return;
+    if (request === undefined || checking) return;
     await run(request, (o) => {
       setOutcome(o);
       if (o.result !== undefined && request.kind !== "session-peek") changed();
@@ -142,6 +149,8 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     >
       <h2 id={`${id}-title`}>{spec.title}</h2>
       {spec.text !== undefined && <p>{spec.text}</p>}
+      {outcome === undefined && checking && <p className="muted">Checking whether this needs your passkey…</p>}
+      {outcome === undefined && passkey === true && <p>{spec.signed}</p>}
       {preview !== undefined && <Shown outcome={preview} label="Preview" />}
       {outcome === undefined && (spec.auto !== true || request === undefined) && (
         <>
@@ -157,7 +166,7 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
       {outcome?.result !== undefined && spec.after?.(outcome.result)}
       <div className="dialog-buttons">
         {(outcome === undefined || request?.kind === "session-peek") && (
-          <button type="button" disabled={busy || request === undefined} onClick={() => void go()}>
+          <button type="button" disabled={busy || request === undefined || checking} onClick={() => void go()}>
             {busy ? "Running…" : outcome === undefined ? spec.runLabel : "Again"}
           </button>
         )}

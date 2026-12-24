@@ -5,8 +5,8 @@ import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
-import { batchKindProblem, batchShapeProblem, checkSignedAnswer, type PasskeyStore, type SignatureCheck, type Signer } from "./passkey.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, signedOnPage } from "./model.js";
+import { batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
 
@@ -36,8 +36,10 @@ export interface InboxDeps {
 export interface DecisionView {
   /** Without `rawPosted`: the view is what the CLI and the API print. */
   readonly decision: PublicDecision;
-  /** Whether an answer must be signed with the owner's passkey. */
+  /** Whether an answer must be signed with the owner's passkey to count. */
   readonly needsSignature: boolean;
+  /** Whether an answer from a page must be signed now: wherever `needsSignature` is true, and for a merge question once the Mac has a passkey. */
+  readonly signOnPage: boolean;
   readonly signature: SignatureCheck;
   /** Answered, and signed when it must be: the asker may act on it. */
   readonly settled: boolean;
@@ -145,17 +147,31 @@ export class Inbox {
   }
 
   async viewOf(stored: Decision): Promise<DecisionView> {
-    return this.viewWith(stored, await this.deps.registry.list());
+    return this.viewWith(stored, await this.deps.registry.list(), await this.macPasskeyFor([stored]));
   }
 
   /** The views of several decisions, from one read of the tracks and the config's gates. */
   async viewsOf(stored: readonly Decision[]): Promise<DecisionView[]> {
     if (stored.length === 0) return [];
     const tracks = await this.deps.registry.list();
-    return Promise.all(stored.map((d) => this.viewWith(d, tracks)));
+    const macPasskey = await this.macPasskeyFor(stored);
+    return Promise.all(stored.map((d) => this.viewWith(d, tracks, macPasskey)));
   }
 
-  private async viewWith(stored: Decision, tracks: readonly TrackEntry[]): Promise<DecisionView> {
+  /**
+   * Whether the Mac has a passkey, read only when one of these is a merge question. A `passkey.json` that is there
+   * and cannot be read counts as one, so a broken file never lets a page's answer through unsigned.
+   */
+  private async macPasskeyFor(decisions: readonly Decision[]): Promise<boolean> {
+    if (!decisions.some(signedOnPage)) return false;
+    try {
+      return (await this.deps.passkeys.read()) !== undefined;
+    } catch {
+      return true;
+    }
+  }
+
+  private async viewWith(stored: Decision, tracks: readonly TrackEntry[], macPasskey: boolean): Promise<DecisionView> {
     // A pick still pending long after posting was cut off (its poster stopped); show it as failed.
     const decision: Decision =
       stored.blindPick?.state === "pending" && Date.parse(stored.postedAt) + BLIND_TIMEOUT_MS + 60_000 < this.deps.now()
@@ -164,13 +180,14 @@ export class Inbox {
     const required = needsSignature(decision, signatureGate(decision, tracks).on);
     const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys);
     const settled = decision.status === "answered" && (!required || signature.state === "signed");
-    return { decision: publicDecision(decision), needsSignature: required, signature, settled };
+    return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && signedOnPage(decision)), signature, settled };
   }
 
   /**
    * Records the owner's answer. One that must be signed is refused without
    * a valid passkey signature, so from the terminal only unsigned answers
-   * go through. The track's manager hears of it. `gateSkipped`: the answer
+   * go through. From a page, an answer to a merge question is signed once the
+   * Mac has a passkey, whatever the switches say. The track's manager hears of it. `gateSkipped`: the answer
    * counts without a signature only because `requireSignature` is off, on
    * the track or in the config's `gates`, which leaves a `gate-skipped` event beside the answer's.
    */
@@ -179,10 +196,12 @@ export class Inbox {
     const note = request.note?.trim() ?? "";
     const gate = signatureGate(decision, await this.deps.registry.list());
     const required = needsSignature(decision, gate.on);
-    const gateSkipped = !required && needsSignature(decision, true);
+    const mergeOnPage = request.by !== "cli" && signedOnPage(decision) && (await this.macPasskeyFor([decision]));
     let signature;
-    if (required) {
+    if (required || mergeOnPage) {
+      if (mergeOnPage && request.by === "remote" && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
       if (request.assertion === undefined || signer === undefined) {
+        if (!required) throw new DecisionError(`${id} is a merge question; an answer from ${request.by === "remote" ? "this page needs the signature of a passkey registered for it" : "the page needs your passkey's signature"}`);
         throw new DecisionError(
           request.by === "remote"
             ? `${id} asks before "${decision.posted.askFirst}"; sign the answer with a passkey registered for this page`
@@ -191,6 +210,7 @@ export class Inbox {
       }
       signature = await signer.verifyAnswer(decision, request.chosen, note, request.assertion);
     }
+    const gateSkipped = signature === undefined && !required && needsSignature(decision, true);
     const answered = await this.deps.store.answer(id, {
       chosen: request.chosen,
       note,
