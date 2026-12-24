@@ -457,7 +457,10 @@ describe("Settings on a phone", () => {
       await setWidth(true);
       expectSection("Tracks");
       expect(screen.queryByRole("region", { name: "Search results" })).toBeNull();
+      act(() => backButton().focus());
       await setWidth(false);
+      // The results hide the tabs.
+      expect(focused()).toBe(screen.getByRole("heading", { level: 1 }));
       expect(search().value).toBe("merge");
       expect(screen.getByRole("region", { name: "Search results" })).toBeTruthy();
     });

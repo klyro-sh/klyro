@@ -169,7 +169,7 @@ export function useArrival(page: RefObject<HTMLElement | null>, heading: RefObje
   }, [page, heading, place]);
 }
 
-/** Keeps the focus on the page when a change of width takes away or hides what had it: on the chosen tab, or on a phone on the heading. */
+/** Keeps the focus on the page when a change of width takes away or hides what had it: on the chosen tab, or on the heading on a phone and where no tab shows. */
 export function useWidthFocus(page: RefObject<HTMLElement | null>, heading: RefObject<HTMLElement | null>, narrow: boolean): void {
   // Read during the render, before React changes the page.
   const [seen, setSeen] = useState<{ narrow: boolean; focused: Element | null }>({ narrow, focused: null });
@@ -177,7 +177,8 @@ export function useWidthFocus(page: RefObject<HTMLElement | null>, heading: RefO
   useLayoutEffect(() => {
     const { focused } = seen;
     if (focused === null || (focused.isConnected && focused.closest("[hidden]") === null)) return;
-    const root = page.current;
-    (seen.narrow || root === null ? heading.current : chosenTab(root))?.focus();
+    const tab = seen.narrow || page.current === null ? null : chosenTab(page.current);
+    // No tab shows before the first answer, nor beside the results of a search that is applied again.
+    (tab === null || tab.closest("[hidden]") !== null ? heading.current : tab)?.focus();
   }, [page, heading, seen]);
 }
