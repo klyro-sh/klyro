@@ -41,7 +41,9 @@ import {
   AUTHORIZE_QUERY,
   CLOCK,
   FIXTURES,
+  BOARD_FIXTURES,
   INBOX_FIXTURES,
+  LONG_REPO,
   OPEN_SESSION,
   SIGN_IN_FIXTURES,
   sessionScreen,
@@ -56,8 +58,9 @@ import {
   controlHeights,
   controlHeightToken,
   escapes,
+  boardColumns,
   fontMissing,
-  healthLinkUnderline,
+  textLinkUnderline,
   type ListDetailState,
   listDetailState,
   navigationProblems,
@@ -239,6 +242,7 @@ const VIEW_READY: Readonly<Record<string, string>> = {
 /** The views with fixtures of their own, which replace the shared ones: any other API request there fails the run. A key is a GET's path, or "POST " and a path. */
 const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>> = {
   "/inbox": INBOX_FIXTURES,
+  "/board": BOARD_FIXTURES,
   "/signin": SIGN_IN_FIXTURES,
   "/signin-tailscale": TAILSCALE_SIGN_IN_FIXTURES,
   "/authorize": AUTHORIZE_FIXTURES,
@@ -558,6 +562,9 @@ interface LookCheck {
   readonly problems: () => Promise<Problem[]>;
 }
 
+/** The Inbox with the item open whose text holds a link. */
+const STUCK_REVIEW_VIEW = `/inbox?id=${encodeURIComponent(`review:${LONG_REPO}#4243`)}`;
+
 /** The kinds of control the size check must have seen on some page, so that it never passes on an empty one. */
 const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "small-button", "icon-button", "icon-button-sm", "toggle", "checkbox", "radio", "link-row"];
 
@@ -592,7 +599,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
       });
     }
   }
-  for (const theme of THEMES) add("link-underline", "/board", theme, 1280, (page) => page.evaluate(healthLinkUnderline));
+  for (const theme of THEMES) add("link-underline", STUCK_REVIEW_VIEW, theme, 1280, (page) => page.evaluate(textLinkUnderline));
   for (const width of [360, 1280]) add("list-detail", "/design", "light", width, (page) => listDetailProblems(page, "/design", width));
   for (const width of WIDTHS) {
     add(
@@ -726,8 +733,9 @@ const BOARD_TICKET = "klyro-sh/klyro#205";
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. At 360px the ticket is a screen of its own, with its link to the Inbox, Change and its own link, and
- * everything to tap is THUMB high. No ticket opens by itself, so the view's own check sees only the board. Not in
+ * at each width. Before it opens, a row's five columns stand side by side at 1280px, and at 360px everything to tap on
+ * the board is THUMB high, the options' menu included. At 360px the ticket is a screen of its own, with its link to the
+ * Inbox, Change and its own link, all THUMB high, and no row shows. No ticket opens by itself, so the view's own check sees only the board. Not in
  * CHECKS, so known-issues.json cannot allowlist it.
  */
 async function boardOpenProblems(browser: Browser): Promise<string[]> {
@@ -736,7 +744,13 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
     for (const width of WIDTHS) {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
-        const found: Problem[] = phone ? await lowControls(page, ".now-ticket") : [];
+        const found: Problem[] = width >= 1280 ? await page.evaluate(boardColumns) : [];
+        if (phone) {
+          for (const selector of [".now-ticket", ".now-track-tools > .session-terminal-link", ".now-track-tools .k-menu-root > .k-button", ".now-more .k-button", "button.now-count", ".now-tools .k-button"]) found.push(...(await lowControls(page, selector)));
+          await page.getByRole("button", { name: /^Options for / }).first().click({ timeout: STEP_MS });
+          found.push(...(await lowControls(page, ".now-track-tools .k-menu-item")));
+          await page.keyboard.press("Escape");
+        }
         const panel = page.locator(".k-side-panel");
         try {
           await page.locator(`.now-ticket[title="${BOARD_TICKET}"]`).first().click({ timeout: STEP_MS });
@@ -748,8 +762,8 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         if (phone) {
           const wanted = { "Answer in the Inbox": panel.getByRole("link", { name: "Answer in the Inbox", exact: true }), Change: panel.getByRole("button", { name: "Change", exact: true }), "the ticket's link": panel.getByRole("link", { name: /^Ticket and brief/ }) };
           for (const [name, control] of Object.entries(wanted)) if (!(await control.isVisible())) found.push({ selector: ".k-side-panel", detail: `${name} does not show` });
-          for (const selector of [".now > .view-head h1", ".now-add-track", 'section[aria-labelledby="sessions"]', 'section[aria-labelledby="health-summary"]']) {
-            const covered = page.locator(selector);
+          for (const selector of [".now > .view-head h1", ".now-board-headed"]) {
+            const covered = page.locator(selector).first();
             if ((await covered.count()) === 0) found.push({ selector, detail: "is not on the page" });
             else if (await covered.isVisible()) found.push({ selector, detail: "still shows over the open ticket" });
           }
@@ -1056,10 +1070,10 @@ async function selfTest(browser: Browser): Promise<string[]> {
     });
     for (const rule of rules) if (!broken.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: navigation ${rule} did not fire at ${width}`);
   }
-  // The self-test page has no Archivo and no Health link, so each of these must report it.
+  // The self-test page has no Archivo and no link in a text, so each of these must report it.
   const look = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
     font: await page.evaluate(fontMissing),
-    "link-underline": await page.evaluate(healthLinkUnderline),
+    "link-underline": await page.evaluate(textLinkUnderline),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
   // Nor has it the code reviewer's runtime select.

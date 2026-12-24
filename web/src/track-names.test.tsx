@@ -123,8 +123,13 @@ async function changed(what: string): Promise<void> {
 }
 
 const loads = (path: string) => calls.filter((c) => c.path === path).length;
-const lane = () => screen.getByRole("article", { name: `Track ${REF}` });
-const button = (name: string) => within(lane()).getByRole<HTMLButtonElement>("button", { name });
+const lane = () => screen.getByRole("article");
+/** An item of the track's options, which it opens first. */
+const option = (name: string): HTMLElement => {
+  if (screen.queryByRole("menu") === null) fireEvent.click(within(lane()).getByRole("button", { name: /^Options for / }));
+  return screen.getByRole("menuitem", { name });
+};
+const isOff = (item: HTMLElement) => item.getAttribute("aria-disabled") === "true";
 const related = () => screen.getByRole("list", { name: "Related" });
 
 interface Place {
@@ -137,7 +142,7 @@ interface Place {
 }
 
 const places: readonly Place[] = [
-  { place: "Now's track heading", view: "/board", at: () => lane().querySelector("header a"), title: `${REF} ${TITLE}` },
+  { place: "the Board's track heading", view: "/board", at: () => lane().querySelector("header a"), title: `${REF} ${TITLE}` },
   { place: "Sessions' group heading", view: "/sessions", at: () => screen.getByRole("heading", { level: 2 }) },
   { place: "Shipped's track", view: "/shipped", at: () => document.querySelector(".shipped-track") },
   { place: "a decision's line", view: "/inbox", at: () => document.querySelector(".inbox-track") },
@@ -237,11 +242,11 @@ describe("a track's short name", () => {
     await changed("switches");
     expect(loads(NAMES)).toBe(2);
     expect(lane().querySelector("header a")?.textContent).toBe(NAME);
-    expect(button("Rename").disabled).toBe(false);
+    expect(isOff(option("Rename"))).toBe(false);
   });
 });
 
-describe("renaming a track on Now", () => {
+describe("renaming a track on the Board", () => {
   const field = () => within(screen.getByRole("dialog")).getByLabelText<HTMLInputElement>("Short name");
   const run = async () => {
     await act(async () => fireEvent.click(within(screen.getByRole("dialog")).getByRole("button", { name: "Rename" })));
@@ -254,7 +259,7 @@ describe("renaming a track on Now", () => {
       return { command: `klyro track name ${REF} Portal`, text: "Named." };
     };
     await show("/board");
-    fireEvent.click(button("Rename"));
+    fireEvent.click(option("Rename"));
     // The name is derived, not set: the field starts empty.
     expect(field().value).toBe("");
     fireEvent.change(field(), { target: { value: "Portal" } });
@@ -270,7 +275,7 @@ describe("renaming a track on Now", () => {
     routes[`GET ${NAMES}`] = named("Mine", true);
     routes["POST /api/tracks/name"] = { command: `klyro track name ${REF} ''`, text: "Cleared." };
     await show("/board");
-    fireEvent.click(button("Rename"));
+    fireEvent.click(option("Rename"));
     expect(field().value).toBe("Mine");
     expect(within(screen.getByRole("dialog")).getByText(/An empty name goes back to the one from the issue title/)).toBeTruthy();
     fireEvent.change(field(), { target: { value: "" } });
@@ -282,7 +287,7 @@ describe("renaming a track on Now", () => {
   it("shows why the server refused a name", async () => {
     routes["POST /api/tracks/name"] = fail(400, "a track name has at most 40 characters, not 41");
     await show("/board");
-    fireEvent.click(button("Rename"));
+    fireEvent.click(option("Rename"));
     fireEvent.change(field(), { target: { value: "x".repeat(41) } });
     await run();
     expect(within(screen.getByRole("dialog")).getByText(/a track name has at most 40 characters, not 41/)).toBeTruthy();
@@ -295,18 +300,19 @@ describe("renaming a track on Now", () => {
   ])("is disabled %s", async (_, answer) => {
     routes[`GET ${NAMES}`] = answer;
     await show("/board");
-    expect(button("Rename").disabled).toBe(true);
-    expect(button("Pause").disabled).toBe(false);
+    expect(isOff(option("Rename"))).toBe(true);
+    expect(isOff(option("Pause"))).toBe(false);
   });
 
-  it("has no button where the page cannot act", async () => {
-    const { Manager } = await import("./views/now/Manager");
+  it("is not offered where the page cannot act", async () => {
+    const { TrackOptions } = await import("./views/now/TrackOptions");
     const { ActionHost } = await import("./action-dialog");
     const board = now().tracks[0]!;
-    const { rerender } = render(<ActionHost remote><Manager board={board} sessions={[]} now={0} /></ActionHost>);
-    expect(screen.queryByRole("button", { name: "Rename" })).toBeNull();
-    rerender(<ActionHost remote full><Manager board={board} sessions={[]} now={0} /></ActionHost>);
-    expect(screen.getByRole("button", { name: "Rename" })).toBeTruthy();
+    const { rerender } = render(<ActionHost remote><TrackOptions board={board} name={NAME} sessions={[]} now={0} /></ActionHost>);
+    expect(screen.queryByRole("button")).toBeNull();
+    rerender(<ActionHost remote full><TrackOptions board={board} name={NAME} sessions={[]} now={0} /></ActionHost>);
+    fireEvent.click(screen.getByRole("button", { name: `Options for ${NAME}` }));
+    expect(screen.getByRole("menuitem", { name: "Rename" })).toBeTruthy();
   });
 });
 
@@ -325,7 +331,7 @@ describe("the dialogs that pause, resume or remove a track", () => {
       routes[`GET ${NAMES}`] = answer;
       routes["GET /api/now"] = now(c.paused);
       await show("/board");
-      fireEvent.click(button(c.open));
+      fireEvent.click(option(c.open));
       expect(screen.getByRole("dialog", { name: c.title(shown) })).toBeTruthy();
     });
   }
