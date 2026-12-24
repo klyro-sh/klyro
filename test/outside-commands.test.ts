@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
@@ -19,6 +20,7 @@ import { CHECK_FAILED_REASON, runGuardHook } from "../src/plugin/guard-hook.js";
 import { guardBash, LENGTH_REASON, PLAIN_CALL_REASON } from "../src/plugin/hooks.js";
 import { JOURNAL_NAME } from "../src/quality/journal.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
+import { configEnv, SAFE_GIT_CONFIG } from "../src/sessions/safe-git.js";
 import { EXCLUDED_COMMANDS, settingsFile, WORKER_DENY } from "../src/sessions/sandbox.js";
 import { fakeRunner, tempPaths } from "./helpers.js";
 
@@ -38,6 +40,7 @@ case "$3" in
   stubborn) trap '' TERM; sleep 300 & child=$!; ready; while :; do wait; done ;;
   leave) sleep 300 & child=$!; ready; echo done; exit 4 ;;
   input) cat; echo end ;;
+  config) git status --porcelain; git update-ref refs/klyro-test HEAD; echo end ;;
   swap) echo "gitdir: $4" > .git; { git config --get klyro.test || echo unset; git rev-parse --git-dir; } 2>/dev/null ;;
   big) yes a | head -c 104857600; exit 5 ;;
   *) echo "$PWD" ;;
@@ -202,7 +205,7 @@ describe("the run tool", () => {
         env: {
           PATH: env.PATH, HOME: home, GH_PROMPT_DISABLED: "1", KLYRO_SESSION: "w1", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#1", KLYRO_ROOT: records.w1.cwd, KLYRO_TRACK: "o/r#9",
           KLYRO_NODE: "/node", KLYRO_STATE_DIR: stateDir, KLYRO_CONFIG_DIR: configDir,
-          ...(klyro ? {} : { GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd }),
+          ...(klyro ? {} : { ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd }),
         },
       },
     ]);
@@ -394,6 +397,33 @@ describe("the checks before a program starts", () => {
     }
   });
 
+  it("runs no fsmonitor and no hook that the clone's config names after the check", async () => {
+    const config = join(clone, ".git", "config");
+    const before = await readFile(config, "utf8");
+    const planted = join(root, "planted");
+    const fsmonitor = await plant(planted, "monitor", `#!/bin/sh\necho monitor >> '${planted}/ran'\n`);
+    await plant(planted, "reference-transaction", `#!/bin/sh\necho hook >> '${planted}/ran'\n`);
+    const ran = async () => [...new Set((await readFile(join(planted, "ran"), "utf8").catch(() => "")).split("\n").filter(Boolean))].sort();
+    const real = programStarter();
+    // The start comes after every check, so this is the config that gh's git reads.
+    const written = (keep: (name: string) => boolean): StartProgram => (file, args, options) => {
+      writeFileSync(config, `${before}[core]\n\tfsmonitor = ${fsmonitor}\n\thooksPath = ${planted}\n`);
+      return real(file, args, { ...options, env: Object.fromEntries(Object.entries(options.env).filter(([name]) => keep(name))) });
+    };
+    try {
+      for (const [start, expected] of [[written(() => true), []], [written((name) => !name.startsWith("GIT_CONFIG_")), ["hook", "monitor"]]] as const) {
+        const { call } = await serve({ start });
+        expect((await call("gh pr view config")).text).toContain("end\nexit code 0");
+        await writeFile(config, before);
+        expect(await ran()).toEqual(expected);
+        expect((await runProcess("git", ["-C", clone, "update-ref", "-d", "refs/klyro-test"], { env: GIT_ENV })).code).toBe(0);
+      }
+    } finally {
+      await writeFile(config, before);
+      await rm(planted, { recursive: true, force: true });
+    }
+  });
+
   it("refuses when a guard check throws or the record of credential files cannot be read, without the error's text", async () => {
     const throwing = await serve({ guard: async () => { throw new Error("MARKER"); } });
     expect(await throwing.call("gh pr view 1")).toEqual({ text: `Klyro: ${CHECK_FAILED_REASON}`, isError: true });
@@ -419,7 +449,8 @@ describe("the checks before a program starts", () => {
     for (const name of Object.keys(dropped)) expect(started[0]?.env, name).not.toHaveProperty(name);
     expect(started[0]?.env).toMatchObject({ GIT_DIR: join(clone, ".git", "worktrees", "1"), GIT_WORK_TREE: records.w1.cwd });
     expect((await call("klyro track list")).isError).toBe(false);
-    for (const name of [...Object.keys(dropped), "GIT_DIR", "GIT_WORK_TREE"]) expect(started[1]?.env, name).not.toHaveProperty(name);
+    for (const name of Object.keys(dropped)) expect(started[1]?.env, name).not.toHaveProperty(name);
+    expect(Object.keys(started[1]?.env ?? {}).filter((name) => name.startsWith("GIT_"))).toEqual([]);
     const only = await serve({ env: { ...env, PATH: planted } });
     const { text } = await only.call("gh pr view 1");
     expect(text).toContain("gh was not found on PATH outside the folders a session can write");

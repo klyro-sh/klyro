@@ -15,7 +15,7 @@ import { Refusal } from "./refusal.js";
 import { safeCommand } from "./runtime-command.js";
 import { credentialFiles } from "./sessions/credential-files.js";
 import type { SessionRecord } from "./sessions/registry.js";
-import { guardRepo, safeGitEnv, trustWorktree } from "./sessions/safe-git.js";
+import { configEnv, guardRepo, SAFE_GIT_CONFIG, safeGitEnv, trustWorktree } from "./sessions/safe-git.js";
 import { EXCLUDED_COMMANDS, WORKER_DENY } from "./sessions/sandbox.js";
 import { safeText } from "./text.js";
 
@@ -390,7 +390,8 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   const admin = git === undefined ? undefined : await requireOwnWorktree(deps, record, git, env);
   if (file === undefined || admin === undefined) throw new Refusal(`${file === undefined ? program : "git"} was not found on PATH outside the folders a session can write, so ${program} was not started.`);
   // The worktree's `.git` file, which the worker can rewrite, was only compared: git gets the folder that was checked and never follows it.
-  return { file, args, cwd, env: { ...env, GIT_DIR: admin, GIT_WORK_TREE: cwd } };
+  // The config wins over the clone's, so an fsmonitor or a hooks folder written there after the check does not run.
+  return { file, args, cwd, env: { ...env, ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: admin, GIT_WORK_TREE: cwd } };
 }
 
 /** What the guard says of the call, asked as the hook asks it, for the session of the record. Any error refuses the call. */
