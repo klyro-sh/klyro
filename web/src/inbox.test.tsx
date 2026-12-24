@@ -1536,6 +1536,7 @@ describe("what moves without the owner", () => {
     await show();
     const heading = main().getByRole("heading", { level: 2, name: "Moving without you" });
     expect(heading.nextElementSibling).toBe(movingList());
+    expect(main().getByRole("list", { name: "Moving without you" })).toBe(movingList());
     expect(movingList()?.parentElement?.lastElementChild).toBe(movingList());
     expect(moving()).toEqual([
       ["Ticket 1", "In review, sturdy"],
