@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { controlHeights, controlHeightToken, fontMissing, healthLinkUnderline, listDetailState, navigationProblems, stuckSideways } from "../e2e/page-checks";
+import { boardColumns, controlHeights, controlHeightToken, fontMissing, listDetailState, navigationProblems, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
 
@@ -86,16 +86,34 @@ describe("fontMissing", () => {
   });
 });
 
-describe("healthLinkUnderline", () => {
-  const page = (style: string) => `<section aria-labelledby="health-summary"><p><a href="/system?tab=health" style="${style}">Every check</a></p></section>`;
+describe("textLinkUnderline", () => {
+  const page = (style: string) => `<p class="inbox-need-head">PR <a href="https://github.com/o/r/pull/1" style="${style}">r#1</a> waits</p>`;
 
   it("passes an underlined link and names one without, or a missing one", () => {
     layOut(page("text-decoration-line: underline"));
-    expect(healthLinkUnderline()).toEqual([]);
+    expect(textLinkUnderline()).toEqual([]);
     layOut(page("text-decoration-line: none"));
-    expect(healthLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
+    expect(textLinkUnderline().map((p) => p.detail)).toEqual(["text-decoration-line is none"]);
     layOut("");
-    expect(healthLinkUnderline()).toHaveLength(1);
+    expect(textLinkUnderline()).toHaveLength(1);
+  });
+});
+
+describe("boardColumns", () => {
+  const row = (boxes: readonly string[]) => {
+    const [track = "", ...stages] = boxes;
+    layOut(`<article class="now-board now-board-headed"><header class="now-track" data-box="${track}"></header>${stages.map((b) => `<section class="now-stage" data-box="${b}"></section>`).join("")}</article>`);
+    return boardColumns().map((p) => p.detail);
+  };
+  const beside = ["0,0,100,90", "110,0,100,50", "220,0,100,50", "330,0,100,50", "440,0,100,50"];
+
+  it("passes five columns side by side, and names a stage under another, one that overlaps and a missing one", () => {
+    expect(row(beside)).toEqual([]);
+    expect(row([...beside.slice(0, 4), "110,60,100,50"])).toEqual(["columns: not side by side"]);
+    expect(row([...beside.slice(0, 4), "400,0,100,50"])).toEqual(["columns: not side by side"]);
+    expect(row(beside.slice(0, 4))).toEqual(["columns: 4, not 5"]);
+    layOut("");
+    expect(boardColumns()).toHaveLength(1);
   });
 });
 

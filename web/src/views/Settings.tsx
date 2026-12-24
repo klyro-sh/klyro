@@ -227,7 +227,7 @@ function Tracks({ tracks, defaults, apply }: { tracks: SettingsView["tracks"]; d
     <section aria-labelledby="track-switches">
       <h2 id="track-switches">Tracks</h2>
       <p className="muted small">A switch takes effect as soon as you click it. One that loosens a safety check asks once more.</p>
-      {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on Now." />}
+      {tracks.length === 0 && <EmptyState title="No tracks yet. Add one on the Board." />}
       {tracks.map((t, i) => (
         <TrackCard key={t.ref} track={t.ref} switches={t.switches} looser={t.looser} defaults={defaults.switches} open={i === 0} apply={apply} />
       ))}

@@ -228,7 +228,7 @@ function question(track: Track, id: string, gates: readonly string[]): Record<st
         id: "close",
         label: "Close the track",
         effect: `Klyro checks once more that every ticket is closed, ${track.closed ? "" : `closes ${name} as completed, `}stops its manager and removes the track from Klyro.`,
-        example: `${name} is gone from the Now page within about ten minutes. To run it again, reopen the issue and add it with klyro track add ${name}.`,
+        example: `${name} is gone from the Board within about ten minutes. To run it again, reopen the issue and add it with klyro track add ${name}.`,
       },
       {
         id: "keep",
