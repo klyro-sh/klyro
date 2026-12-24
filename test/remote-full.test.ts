@@ -790,6 +790,7 @@ const PHONE_CHANGES: Readonly<Record<string, (tablet: string) => PhoneChange>> =
   "a check": () => configChange("qualityGate.requiredScanners", "[]", '["gitleaks"]'),
   "a gate": () => configChange("gates.requireSignature", "false", "true"),
   "a plain key": () => configChange("inbox.port", "6790", "6791"),
+  "the blind pick's model": () => configChange("inbox.blindPickModel", "opus", "sonnet"),
   "a prompt": () => ({
     action: { kind: "prompt", role: "worker", text: "Be brief." },
     path: "/api/v1/roles/prompt",
@@ -848,6 +849,7 @@ describe("a change signed from a phone", () => {
     if (name === "a check") expect(config.qualityGate.requiredScanners).toEqual([]);
     if (name === "a gate") expect(config.gates.requireSignature).toBe(false);
     if (name === "a plain key") expect(config.inbox.port).toBe(6790);
+    if (name === "the blind pick's model") expect(config.inbox.blindPickModel).toBe("opus");
     if (name === "a prompt") expect(await readFile(join(r.dir, "prompts", "worker.md"), "utf8")).toBe("Be brief.\n");
     if (name === "remote-off") expect(config.remote.enabled).toBe(false);
     expect(r.adminCalls).toEqual(name === "uninstall" ? ["run uninstall"] : name === "remote-off" ? ["remoteOff"] : []);
@@ -965,6 +967,9 @@ describe("what stays on the Mac", () => {
     ["sessions.sandbox.writable", "[]"],
     ["sessions.network.allow", '["example.com"]'],
     ["runtimes", "{}"],
+    ["runtimes.claude-code", '{"kind":"claude-code"}'],
+    ["runtimes.new", '{"kind":"codex"}'],
+    ["runtimes.new", "null"],
     ["runtimes.claude-code.plugin", "false"],
     ["runtimes.claude-code.permissionMode", "plan"],
     ["runtimes.claude-code.command", "/opt/claude"],
@@ -975,6 +980,22 @@ describe("what stays on the Mac", () => {
     ["sessions.agentRuntimes.klyro-code-reviewer", "claude-code"],
     ["inbox.blindPickRuntime", "claude-code"],
   ] as const;
+
+  it("refuses to add, change and remove a configured second runtime, assertion or not", async () => {
+    const r = await signingRig();
+    const raw = JSON.parse(await readFile(r.configFile, "utf8")) as Record<string, unknown>;
+    await writeFile(r.configFile, JSON.stringify({ ...raw, runtimes: { second: { kind: "claude-code" } } }));
+    const before = await r.state();
+    for (const [key, value] of [["runtimes.third", '{"kind":"claude-code"}'], ["runtimes.second", "null"], ["runtimes.second.plugin", "false"], ["runtimes.second.command", "/opt/claude"]] as const) {
+      const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value } });
+      expect([asked.status, asked.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      for (const assertion of [undefined, r.phone.sign({ challenge: "abc" })]) {
+        const refused = await r.call("/api/v1/admin/config", { body: { key, value, ...(assertion !== undefined ? { assertion } : {}) } });
+        expect([refused.status, refused.json().error], key).toEqual([403, expect.stringContaining(ON_THE_MAC)]);
+      }
+    }
+    expect(await r.state()).toEqual(before);
+  });
 
   it("is refused once the Mac has a passkey, assertion or not, and gets no challenge", async () => {
     const r = await signingRig();
@@ -998,7 +1019,7 @@ describe("what stays on the Mac", () => {
   it("answers 400 for a parent key on both routes, and writes nothing", async () => {
     const r = await signingRig();
     const before = await r.state();
-    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code", "runtimes.second.plugin"]) {
+    for (const key of ["remote", "identity", "gates", "sessions", "sessions.sandbox", "sessions.network", "sessions.agents", "sessions.agentRuntimes", "runtimes.claude-code.kind", "runtimes.second.plugin"]) {
       const asked = await r.challenge({ kind: "settings", change: { kind: "config", key, value: "{}" } });
       expect(asked.status, `${key}: ${asked.body}`).toBe(400);
       const refused = await r.call("/api/v1/admin/config", { body: { key, value: "{}", assertion: r.phone.sign({ challenge: "abc" }) } });

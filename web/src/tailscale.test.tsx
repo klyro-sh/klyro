@@ -260,6 +260,7 @@ describe("what stays on the Mac", () => {
     // A row that is not there would otherwise be passed over below.
     expect(areas.flatMap((area) => [...area.keys].filter((key) => rowsOf(key).length === 0))).toEqual([]);
     expect(rows.filter(({ key }) => configStaysOnMac(key)).map(({ key }) => key)).toEqual([
+      "defaultRuntime",
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",

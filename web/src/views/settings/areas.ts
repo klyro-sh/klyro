@@ -125,6 +125,11 @@ export type AreaId = (typeof AREAS)[number]["id"];
 /** Whether the key is a setting of a runtime other than the built-in one, configured or not. */
 const ofOtherRuntime = (key: string): boolean => (runtimeSetting(key)?.id ?? DEFAULT_RUNTIME_ID) !== DEFAULT_RUNTIME_ID;
 
+/** Whether a key's value is a runtime's id: the default, a role's, the blind pick's or a helper agent's. */
+export function namesRuntime(key: string): boolean {
+  return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
+}
+
 /** The area a setting belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
   if (ofOtherRuntime(key)) return "safety";

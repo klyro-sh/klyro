@@ -148,7 +148,7 @@ describe("the Safety section", () => {
     const names = [...document.querySelectorAll("nav.settings-nav a")].map((a) => a.textContent);
     expect(names.slice(names.indexOf("Tracks"), names.indexOf("Access") + 1)).toEqual(["Tracks", "Safety", "Housekeeping", "Feedback", "Access"]);
     expect([...safety().querySelectorAll<HTMLElement>("[data-setting]")].map((r) => r.dataset.setting)).toEqual(KEYS);
-    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Claude Code", "Before a merge"]);
+    expect([...safety().querySelectorAll("div.setting-list > h3")].map((h) => h.textContent)).toEqual(["Sandbox", "Runtimes", "Before a merge"]);
     for (const key of KEYS) {
       const help = SETTINGS_HELP[key]!;
       expect(rowOf(key).querySelector(".setting-help")?.textContent, key).toBe(`${help.what} ${help.when}`);
@@ -169,14 +169,13 @@ describe("the Safety section", () => {
     expect(findRow("gates.autoMerge")).toBeNull();
   });
 
-  it("says which runtime its Claude Code settings are for, and where another's are set", async () => {
+  it("says where a runtime is added, removed and picked for a role", async () => {
     await open();
     const note = safety().querySelector("h2 + p") as HTMLElement;
-    expect(note.textContent).toContain("All settings");
-    expect(note.textContent).not.toContain("not here yet");
-    expect([...note.querySelectorAll("code")].map((c) => c.textContent)).toEqual(["claude-code", "runtimes"]);
+    for (const text of ["Runtimes", "add and remove", "Sessions & roles"]) expect(note.textContent).toContain(text);
+    expect(note.textContent).not.toContain("All settings");
     const hint = (document.getElementById("config-runtimes")?.closest(".row") as HTMLElement).textContent;
-    for (const text of ["guard", "permission mode", "command", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
+    for (const text of ["own settings", "adds and removes", "claude-code", "Safety", "old key"]) expect(hint).toContain(text);
   });
 
   it("shows the guard off, and changed, when that is the value in use", async () => {

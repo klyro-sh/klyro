@@ -14,7 +14,8 @@
  * (`sessionOpenProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
- * page fails a check above. Last, it opens three sections
+ * page fails a check above, and Safety with the form that adds a runtime filled
+ * in on a phone (`runtimeFormProblems`). Last, it opens some sections
  * of Settings as a phone over Tailscale does (`tailscaleProblems`), and fails
  * when one scrolls sideways.
  *
@@ -209,6 +210,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/signin": "/board",
   "/signin-tailscale": "/inbox",
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
+  "/settings/safety": "/settings?section=safety",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
@@ -721,6 +723,39 @@ async function lowControls(page: Page, selector: string): Promise<Problem[]> {
   return heights.filter((h) => h < THUMB).map((h) => ({ selector, detail: `height: ${h}px high, under ${THUMB}px` }));
 }
 
+/**
+ * `runtime-form`: Safety on the localhost page at 360px, with the form that adds a runtime at its longest, must not
+ * scroll sideways, let nothing past its edge and break no axe rule, and a thumb must hit each control of the form, each
+ * Remove and each link to what names a runtime. Not in CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function runtimeFormProblems(browser: Browser): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
+      await page.getByLabel("New runtime id").fill("n".repeat(32));
+      await page.getByLabel("New runtime kind").selectOption("local-pi");
+      await page.getByLabel("New runtime server").selectOption("openai-compatible");
+      await page.getByLabel("New runtime model").fill("m".repeat(160));
+      await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
+      await settle(page);
+      await toEnd(page, 360);
+      const found: Array<[string, Problem[]]> = [
+        ["page-scroll", await page.evaluate(pageScroll)],
+        ["escapes", await page.evaluate(escapes)],
+      ];
+      for (const selector of ["form.setting-form input", "form.setting-form select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      await page.evaluate(axeCore.source);
+      found.push(["axe", await page.evaluate(axeCheck)]);
+      // A form the page does not take as filled in would hide its command, the longest text here.
+      if (await page.getByRole("button", { name: "Add runtime" }).isDisabled()) found.push(["form", [{ selector: "form.setting-form", detail: "is not ready to send" }]]);
+      return found.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
+    });
+    for (const p of problems) lines.push(`/settings/safety ${theme} 360 runtime-form ${p.selector} ${p.detail}`);
+    console.log(`runtime-form /settings/safety ${theme} 360: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+  }
+  return lines;
+}
+
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
 
@@ -1226,6 +1261,11 @@ async function main(): Promise<number> {
     }
 
     for (const l of await memoryOpenProblems(browser)) {
+      problems.push(l);
+      console.error(l);
+    }
+
+    for (const l of await runtimeFormProblems(browser)) {
       problems.push(l);
       console.error(l);
     }

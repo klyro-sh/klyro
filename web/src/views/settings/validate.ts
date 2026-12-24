@@ -1,5 +1,5 @@
 import { CLOCK_TIME, isLocalAddress, LOCAL_MODEL, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "../../../../src/patterns.js";
-import { type LocalServer, REC_MODEL } from "../../../../src/runtimes/choices.js";
+import type { RuntimeKind } from "../../../../src/runtimes/choices.js";
 import { GITHUB_ACTIONS_APP_ID, GITHUB_ACTIONS_APP_REFUSED, runtimeSetting, settingHelp } from "../../../../src/web/shared-settings-help.js";
 
 /** What a row knows of its setting's type; the catalogue does not say it. */
@@ -95,6 +95,24 @@ export function invalidItem(setting: string, item: string): string | undefined {
       return undefined;
   }
 }
+
+/*
+ * What the form that adds a runtime names of each kind. In src/ only a runtime's own folder may name its program
+ * (test/runtime-seam.test.ts), so the page has its own copy; test/settings-validate.test.ts holds it to the server's.
+ */
+
+/** The servers a `local-pi` runtime can ask, as its `local.server` names them. */
+export const LOCAL_SERVERS = ["rec", "openai-compatible"] as const;
+export type LocalServer = (typeof LOCAL_SERVERS)[number];
+/** The one model the `rec` server has. */
+export const REC_MODEL = "flint";
+/** The program each kind runs when its entry names none, and the one Klyro runs for each local server. */
+export const RUNTIME_PROGRAMS: Readonly<Record<Exclude<RuntimeKind, "local-pi"> | LocalServer, string>> = {
+  "claude-code": "claude",
+  codex: "codex",
+  rec: "rec",
+  "openai-compatible": "pi",
+};
 
 /** The message for the id of a runtime to add; `taken` holds the ids that are configured. */
 export function invalidRuntimeId(id: string, taken: readonly string[] = []): string | undefined {

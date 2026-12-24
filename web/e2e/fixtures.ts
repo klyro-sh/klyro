@@ -41,6 +41,10 @@ export const CLOCK = "2026-12-14T10:00:00.000Z";
 /** An unbroken 60-character token, for refs and branch names that cannot wrap at a space. */
 const TOKEN = "an-unbroken-repository-name-that-never-gives-the-line-a-break";
 export const LONG_REPO = `klyro-sh/${TOKEN}`;
+/** The longest id, command and local model a runtime takes: each one long word that must wrap. */
+const LOCAL_RUNTIME = "l".repeat(32);
+const LONG_COMMAND = `/${"c".repeat(199)}`;
+const LONG_LOCAL = { server: "openai-compatible", model: "m".repeat(160), baseUrl: "http://127.0.0.1:8080/v1" };
 export const LONG_REF = `${LONG_REPO}#4242`;
 export const LONG_BRANCH = `klyro/${TOKEN}`;
 export const LONG_TITLE =
@@ -398,7 +402,7 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null } },
     triage: { ...role, model: null, effort: null },
-    runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
   },
   tracks: [
     { ref: LONG_REF, switches, looser: [] },
@@ -642,6 +646,16 @@ export const config = {
       set: true,
       signed: true,
     },
+    {
+      key: "runtimes",
+      group: "general",
+      type: "object",
+      nullable: false,
+      value: JSON.stringify({ second: { kind: "claude-code", command: LONG_COMMAND }, [LOCAL_RUNTIME]: { kind: "local-pi", local: LONG_LOCAL } }),
+      default: "{}",
+      set: true,
+      signed: true,
+    },
     { key: "runtimes.claude-code.command", group: "runtimes", type: "string", nullable: false, value: JSON.stringify(`/opt/${TOKEN}/${TOKEN}/claude`), default: '"claude"', set: true, signed: true },
     {
       key: "runtimes.claude-code.permissionMode",
@@ -655,6 +669,22 @@ export const config = {
       signed: true,
     },
     { key: "runtimes.claude-code.plugin", group: "runtimes", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: "runtimes.second.command", group: "runtimes", type: "string", nullable: false, value: JSON.stringify(LONG_COMMAND), default: '"claude"', set: true, signed: true },
+    {
+      key: "runtimes.second.permissionMode",
+      group: "runtimes",
+      type: "enum",
+      nullable: true,
+      choices: ["acceptEdits", "auto", "bypassPermissions", "manual", "dontAsk", "plan"],
+      value: '"plan"',
+      default: "null",
+      set: true,
+      signed: true,
+    },
+    { key: "runtimes.second.plugin", group: "runtimes", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: true },
+    { key: `runtimes.${LOCAL_RUNTIME}.local`, group: "runtimes", type: "object", nullable: false, value: JSON.stringify(LONG_LOCAL), set: true, signed: true },
+    { key: "inbox.blindPickRuntime", group: "inbox", type: "string", nullable: true, value: '"second"', default: "null", set: true, signed: true },
+    { key: "inbox.blindPickModel", group: "inbox", type: "string", nullable: true, value: "null", default: "null", set: false, signed: false },
     { key: "qualityGate.requiredScanners", group: "qualityGate", type: "list", nullable: false, choices: ["gitleaks", "osv-scanner", "semgrep"], value: '["gitleaks"]', default: '["gitleaks"]', set: false, signed: true },
     { key: "qualityGate.semgrepConfig", group: "qualityGate", type: "string", nullable: false, value: '"p/default"', default: '"p/default"', set: false, signed: true },
     { key: "github.acceptedBypass", group: "github", type: "list", nullable: false, value: JSON.stringify([LONG_REPO]), default: "[]", set: true, signed: true },
@@ -736,16 +766,6 @@ const configOnTailscale = {
   ...config,
   fields: [
     ...config.fields.map((f) => (f.key === "sessions.sandbox.writable" ? { ...f, value: JSON.stringify([`/Users/me/${unbroken(100)}`, "/Users/me/.cache"]) } : f.key === "remote.full" ? { ...f, value: "true", set: true } : f)),
-    {
-      key: "runtimes",
-      group: "general",
-      type: "object",
-      nullable: false,
-      value: JSON.stringify({ local: { kind: "claude-code", command: `/opt/${unbroken(300)}/claude` } }),
-      default: "{}",
-      set: true,
-      signed: true,
-    },
   ],
 } satisfies ConfigView;
 

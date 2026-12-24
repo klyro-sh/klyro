@@ -131,6 +131,9 @@ export const GENERAL_FIELDS: readonly ConfigField[] = [
 /** A key that is in All settings too and needs no passkey to exist. */
 const WORKERS = unsigned("maxWorkingSessions", "integer", "3", { group: "general", min: 1, max: 20 });
 
+/** The blind pick's model, a row of Sessions & roles built on the config view; it needs no passkey to exist. */
+export const BLIND_PICK_MODEL: ConfigField = unsigned("inbox.blindPickModel", "string", "null", { nullable: true });
+
 /** A config answer with the key of every row built on the config view and two keys of All settings; `values` holds the saved values that are not the default, as JSON. */
 export function configView(values: Readonly<Record<string, string>> = {}, passkey = true): ConfigView {
   const fields = [RUNTIMES, ...SAFETY_FIELDS, ...HOUSEKEEPING_FIELDS, ...FEEDBACK_FIELDS, ...ACCESS_FIELDS, ...GENERAL_FIELDS, WORKERS].map((f) => {

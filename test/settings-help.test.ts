@@ -6,7 +6,7 @@ import { DEFAULT_SWITCHES, SWITCH_NAMES } from "../src/tracks/registry.js";
 import { configFields } from "../src/web/admin.js";
 import type { ConfigField } from "../src/web/shared-admin.js";
 import { configChangeSigned, SIGNED_SWITCHES } from "../src/web/shared-admin.js";
-import { type SettingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/shared-settings-help.js";
+import { type SettingHelp, settingHelp, SETTINGS_HELP, type SettingsHelp } from "../src/web/shared-settings-help.js";
 
 /**
  * The catalogue checked against the schema, the switches and the signed lists.
@@ -134,6 +134,32 @@ function withEntry(key: string, entry: SettingHelp | undefined): SettingsHelp {
   return copy;
 }
 const entry = (key: string): SettingHelp => SETTINGS_HELP[key] as SettingHelp;
+
+describe("settingHelp", () => {
+  const raw = { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } };
+
+  it("has a high-risk entry with a question for each setting of any runtime, which names it", async () => {
+    const listed = configFields(parseConfig(raw), raw).filter((f) => f.key.startsWith("runtimes.") && !f.key.startsWith("runtimes.claude-code."));
+    expect(listed).toHaveLength(5);
+    for (const { key, choices, type } of listed) {
+      const help = settingHelp(key);
+      const id = key.split(".")[1] ?? "";
+      expect(help, key).toMatchObject({ risk: "high" });
+      for (const text of [help?.title, help?.what, help?.confirm?.text]) expect(text, key).toContain(id);
+      expect(help?.options?.map((o) => o.value), key).toEqual(choices === undefined ? (type === "boolean" ? ["true", "false"] : undefined) : [...choices]);
+      expect(await badSources({ [key]: help as SettingHelp }), key).toEqual([]);
+      expect(help?.related.filter((related) => settingHelp(related) === undefined), key).toEqual([]);
+    }
+    expect(settingHelp("runtimes.any.plugin")?.confirm?.value).toBe(false);
+  });
+
+  it("gives the catalogue's own entry for its keys, and none for what is no setting", () => {
+    for (const key of ["runtimes.claude-code.plugin", "maxWorkingSessions", "track.paused"]) expect(settingHelp(key), key).toBe(SETTINGS_HELP[key]);
+    for (const key of ["runtimes.second.kind", "runtimes.Second.plugin", "runtimes..plugin", `runtimes.${"x".repeat(33)}.plugin`, "runtimes.second.x.y", "runtimes.second.plugin.x", "runtimes.second", "other.second.plugin", "toString", ""]) {
+      expect(settingHelp(key), key).toBeUndefined();
+    }
+  });
+});
 
 describe("settings help catalogue", () => {
   it("has an entry for every config field and sessions.agents, and none the schema lacks", () => {

@@ -1,14 +1,14 @@
 import { type MouseEvent, useContext, useRef, useState } from "react";
-import { DEFAULT_RUNTIME_ID, LOCAL_SERVERS, type LocalServer, REC_MODEL, RUNTIME_KINDS, RUNTIME_PROGRAMS, type RuntimeKind } from "../../../../src/runtimes/choices";
+import { DEFAULT_RUNTIME_ID, RUNTIME_KINDS, type RuntimeKind } from "../../../../src/runtimes/choices";
 import { type ConfigField, configChangeSigned, configCommand } from "../../../../src/web/shared-admin";
 import { RUNTIME_SETTINGS } from "../../../../src/web/shared-settings-help";
 import { Badge, Button, Select, TextField } from "../../components";
 import type { ConfigSource } from "../Admin";
-import { settingHref } from "./areas";
+import { namesRuntime, settingHref } from "./areas";
 import { ConfigFieldRow, type RowProps } from "./ConfigSection";
 import { useStaysOnMac } from "./on-mac";
 import { confirmed, SettingLinks, type SettingResult, SettingRow, settingLabel, useDraft } from "./SettingRow";
-import { invalid, invalidLocal, invalidRuntimeId, type LocalDraft, localValue } from "./validate";
+import { invalid, invalidLocal, invalidRuntimeId, LOCAL_SERVERS, type LocalDraft, type LocalServer, localValue, REC_MODEL, RUNTIME_PROGRAMS } from "./validate";
 
 interface Runtime {
   readonly id: string;
@@ -28,11 +28,6 @@ function runtimesOf(fields: readonly ConfigField[]): readonly Runtime[] {
     return kind === undefined || id === DEFAULT_RUNTIME_ID ? [] : [{ id, kind }];
   });
   return [{ id: DEFAULT_RUNTIME_ID, kind: "claude-code" }, ...others];
-}
-
-/** Whether a key's value is a runtime's id: the default, a role's, the blind pick's or a helper agent's. */
-export function namesRuntime(key: string): boolean {
-  return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
 }
 
 /** The Runtimes group of Safety: every configured runtime with its own settings, then the form that adds one. The Tailscale page only shows them. */

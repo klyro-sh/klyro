@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { isLocalAddress, LOCAL_MODEL } from "../../patterns.js";
-import { REC_MODEL } from "../choices.js";
 import type { RuntimeCapability, RuntimeCatalog } from "../types.js";
 
 /** An OpenAI-compatible base URL or Rec's own endpoint: this machine's loopback only, with its port. */
@@ -8,7 +7,7 @@ export const LOOPBACK_ENDPOINT = z.string().refine(isLocalAddress, "Expected an 
 
 /** A `local-pi` runtime's `local` settings in the config file. */
 export const LOCAL_PI_SETTINGS = z.discriminatedUnion("server", [
-  z.strictObject({ server: z.literal("rec"), model: z.literal(REC_MODEL) }),
+  z.strictObject({ server: z.literal("rec"), model: z.literal("flint") }),
   z.strictObject({ server: z.literal("openai-compatible"), model: z.string().regex(LOCAL_MODEL), baseUrl: LOOPBACK_ENDPOINT }),
 ]);
 export type LocalPiSettings = z.infer<typeof LOCAL_PI_SETTINGS>;
