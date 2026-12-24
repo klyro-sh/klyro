@@ -1518,7 +1518,7 @@ describe("guardBash", () => {
   it("lets a worker's gh upload only files inside its own folder", () => {
     expect(guardBash("gh pr create --head klyro/12 --body-file /w/app/2/body.md", "worker", context)).toBeUndefined();
     expect(guardBash("gh pr create --head klyro/12 --body-file notes/body.md", "worker", { ...context, cwd: "/w/app/2/src" })).toBeUndefined();
-    expect(guardBash("gh pr create --body-file /tmp/body.md", "worker", context)).toBeDefined();
+    expect(guardBash("gh pr create --body-file /tmp/body.md", "worker", context)).toMatch(/^gh runs outside the sandbox/);
     expect(guardBash("gh api graphql -F query=@/w/app/1/q.graphql", "worker", context)).toBeDefined();
     // A manager is not sandboxed and writes its own temp files.
     expect(guardBash("gh pr comment 1 --body-file /tmp/body.md", "manager", context)).toBeUndefined();
@@ -1797,7 +1797,10 @@ describe("a worker's commands that run outside its sandbox", () => {
     });
 
     it("keeps every reason that applied before", () => {
-      expect(guardBash("gh pr create --head klyro/12 --body-file /etc/hosts", "worker")).toMatch(/^gh runs outside the sandbox, so it uploads only files in your own worktree/);
+      const files = ["--body-file /etc/hosts", "--recover=../other/x.json", "--body-file=../other/notes.md", "-F /etc/a=b", "--recover x=@y/../../../etc/hosts", "-dF /etc/hosts"];
+      for (const command of files.flatMap((file) => [`gh pr create ${file}`, `gh pr create --head klyro/12 ${file}`])) {
+        expect(guardBash(command, "worker"), command).toMatch(/^gh runs outside the sandbox, so it uploads only files in your own worktree/);
+      }
       for (const command of ["gh pr create --head klyro/12 | cat", "cd x && gh pr create --head klyro/12", "x=$(gh pr create --title x)"]) {
         expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
       }
