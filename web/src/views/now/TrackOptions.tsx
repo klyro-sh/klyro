@@ -1,9 +1,10 @@
+import { useId } from "react";
 import type { SessionRow, TrackBoard } from "../../../../src/web/shared";
 import { activityText } from "../../../../src/web/shared";
 import { terminalLink } from "../../../../src/web/shared-actions";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
-import { Menu, type MenuItem } from "../../components";
+import { Button, Menu, type MenuItem } from "../../components";
 import { useTrackNames } from "../../track-names";
 import { sameRef } from "./ticket-state";
 import "../sessions.css";
@@ -16,6 +17,9 @@ function managerState(row: SessionRow | undefined, now: number): string {
   return `manager ${row.activity !== undefined ? activityText(row.activity, now) : row.state}`;
 }
 
+const managerOf = (board: TrackBoard, sessions: readonly SessionRow[] | undefined) =>
+  sessions?.find((s) => s.role === "manager" && sameRef(s.ref, board.ref) && LIVE_STATES.has(s.state));
+
 export interface TrackOptionsProps {
   readonly board: TrackBoard;
   /** The track's name as the page shows it. */
@@ -25,19 +29,31 @@ export interface TrackOptionsProps {
   readonly now: number;
 }
 
-/** A track's manager, its state and terminal, and the menu of what the owner can do with the track. */
-export function TrackOptions({ board, name, sessions, now }: TrackOptionsProps) {
-  const { ask, canAct } = useActions();
+/** What keeps a track from plain work, in a few words: that it is paused, and its manager unless that is plainly at work. */
+export function standstill({ board, sessions, now }: Omit<TrackOptionsProps, "name">): string | undefined {
+  const row = managerOf(board, sessions);
+  const plain = sessions === undefined || (row?.state === "running" && (row.activity === undefined || row.activity.state === "working" || row.activity.state === "idle"));
+  const parts = [...(board.paused ? ["paused"] : []), ...(plain ? [] : [managerState(row, now)])];
+  return parts.length > 0 ? parts.join(", ") : undefined;
+}
+
+/** One thing the owner can do with a track. Its id stays while its label changes, as from Pause to Resume. */
+type TrackOption = MenuItem & { readonly id: string };
+
+/** What the owner can do with a track, in the order it is shown. */
+function useOptions({ board, sessions }: Pick<TrackOptionsProps, "board" | "sessions">): readonly TrackOption[] {
+  const { ask } = useActions();
   const names = useTrackNames();
   const track = names.withRef(board.ref);
   const known = names.get(board.ref);
-  const row = sessions?.find((s) => s.role === "manager" && sameRef(s.ref, board.ref) && LIVE_STATES.has(s.state));
+  const row = managerOf(board, sessions);
 
-  const items: MenuItem[] = [];
-  if (row !== undefined) items.push({ label: "Stop manager", tone: "danger", onSelect: () => ask(specs.stop(row.name, false)) });
-  else if (sessions !== undefined) items.push({ label: "Start manager", onSelect: () => ask(specs.start("manager", board.ref)) });
+  const items: TrackOption[] = [];
+  if (row !== undefined) items.push({ id: "manager", label: "Stop manager", tone: "danger", onSelect: () => ask(specs.stop(row.name, false)) });
+  else if (sessions !== undefined) items.push({ id: "manager", label: "Start manager", onSelect: () => ask(specs.start("manager", board.ref)) });
   items.push(
     {
+      id: "pause",
       label: board.paused ? "Resume" : "Pause",
       onSelect: () =>
         ask({
@@ -48,6 +64,7 @@ export function TrackOptions({ board, name, sessions, now }: TrackOptionsProps) 
         }),
     },
     {
+      id: "rename",
       label: "Rename",
       // Without the names, an empty field would clear a set name the page does not know of.
       disabled: known === undefined,
@@ -61,6 +78,7 @@ export function TrackOptions({ board, name, sessions, now }: TrackOptionsProps) 
         }),
     },
     {
+      id: "remove",
       label: "Remove track",
       tone: "danger",
       onSelect: () =>
@@ -72,19 +90,57 @@ export function TrackOptions({ board, name, sessions, now }: TrackOptionsProps) 
         }),
     },
   );
+  return items;
+}
 
+function ManagerState({ board, sessions, now }: Omit<TrackOptionsProps, "name">) {
+  return <p className="muted now-manager">{sessions === undefined ? "Klyro cannot tell whether its manager runs" : managerState(managerOf(board, sessions), now)}</p>;
+}
+
+function TerminalLink({ board, sessions }: Pick<TrackOptionsProps, "board" | "sessions">) {
+  const row = managerOf(board, sessions);
+  if (row === undefined) return null;
+  // A page load: only then does the Sessions page get the policy its terminal needs.
+  return (
+    <a className="session-terminal-link" href={terminalLink(row.name)}>
+      Open terminal
+    </a>
+  );
+}
+
+/** A track's manager, its state and terminal, and the menu of what the owner can do with the track. */
+export function TrackOptions(props: TrackOptionsProps) {
+  const { canAct } = useActions();
+  const items = useOptions(props);
   return (
     <>
-      <p className="muted now-manager">{sessions === undefined ? "Klyro cannot tell whether its manager runs" : managerState(row, now)}</p>
+      <ManagerState {...props} />
       <div className="now-track-tools">
-        {row !== undefined && (
-          // A page load: only then does the Sessions page get the policy its terminal needs.
-          <a className="session-terminal-link" href={terminalLink(row.name)}>
-            Open terminal
-          </a>
-        )}
-        {canAct && <Menu label="Options" accessibleName={`Options for ${name}`} items={items} />}
+        <TerminalLink {...props} />
+        {canAct && <Menu label="Options" accessibleName={`Options for ${props.name}`} items={items} />}
       </div>
     </>
+  );
+}
+
+/** The same on a phone: each option is a button of its own. */
+export function TrackButtons(props: TrackOptionsProps) {
+  const { canAct } = useActions();
+  const items = useOptions(props);
+  const id = useId();
+  return (
+    <section className="now-aside" aria-labelledby={id}>
+      <h2 id={id}>Options for {props.name}</h2>
+      {props.board.paused && <p className="muted">Paused</p>}
+      <ManagerState {...props} />
+      <TerminalLink {...props} />
+      {canAct &&
+        items.map((item) => (
+          // One button per id, so that the focus stays on it as its label changes.
+          <Button key={item.id} variant={item.tone === "danger" ? "danger" : "secondary"} disabled={item.disabled} onClick={item.onSelect}>
+            {item.label}
+          </Button>
+        ))}
+    </section>
   );
 }

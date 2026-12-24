@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RelatedLink, ShippedDetails, ShippedItem, ShippedView } from "../../src/web/shared";
 import { App } from "./App";
 import { type Call, fail, stubFetch } from "./test-fetch";
+import { stubWidth } from "./test-media";
 
 /** Two o'clock on Tuesday 15 December in Sofia; the days below are Sofia's. */
 const NOW = "2026-12-15T12:00:00Z";
@@ -57,8 +58,7 @@ let stream: ReadableStreamDefaultController<Uint8Array> | undefined;
 /** The tab's history, as in use-chosen.test.tsx: happy-dom's own back() reloads the page. */
 let entries: Array<{ address: string; state: unknown }>;
 let current: number;
-let widthListeners: Set<() => void>;
-let narrow: boolean;
+let setNarrow: (next: boolean) => void;
 
 const here = () => location.pathname + location.search;
 
@@ -111,25 +111,13 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-function stubWidth(isNarrow: boolean): void {
-  narrow = isNarrow;
-  widthListeners = new Set();
-  vi.stubGlobal("matchMedia", (query: string) => ({
-    get matches() {
-      return query === "(max-width: 720px)" && narrow;
-    },
-    addEventListener: (_: string, l: () => void) => widthListeners.add(l),
-    removeEventListener: (_: string, l: () => void) => widthListeners.delete(l),
-  }));
-}
-
 async function flush(): Promise<void> {
   for (let i = 0; i < 10; i++) await act(async () => {});
 }
 
 async function show(address = "/shipped", width: "wide" | "narrow" | "unknown" = "narrow"): Promise<void> {
   if (width === "unknown") vi.stubGlobal("matchMedia", undefined);
-  else stubWidth(width === "narrow");
+  else setNarrow = stubWidth(width === "narrow");
   history.replaceState(null, "", address);
   render(<App />);
   await flush();
@@ -349,8 +337,7 @@ describe("the newest item", () => {
   it("closes for good when the window becomes narrow", async () => {
     await show("/shipped", "wide");
     for (const next of [true, false]) {
-      narrow = next;
-      await act(async () => widthListeners.forEach((l) => l()));
+      await act(async () => setNarrow(next));
       expect(panel()).toBeNull();
     }
   });
