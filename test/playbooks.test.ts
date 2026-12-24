@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, FREE_TEXT_COMMANDS, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
@@ -1165,12 +1165,12 @@ describe("guardBash", () => {
     ["klyro finding dismiss N-1a2b3c --reason x", "manager"],
     ["klyro finding promote N-1a2b3c --track o/r#1", "manager"],
     ["klyro check report --kind security --file security.json", "worker"],
-    ["gh pr create --draft --title x --body-file pr-body.md", "worker"],
+    ["gh pr create --head klyro/12 --draft --title x --body-file pr-body.md", "worker"],
     ["gh pr comment 12 -F reply.md", "worker"],
     ["gh api graphql -F query=@q.graphql -F n=3", "worker"],
     ["gh api repos/o/r/pulls/2/comments -F in_reply_to=5 -f body=ok", "worker"],
     ["gh issue create --repo o/r --title x --body-file issue.md", "worker"],
-    ["gh pr create --recover recover.json", "worker"],
+    ["gh pr create --head klyro/12 --recover recover.json", "worker"],
     ["gh api repos/o/r/pulls/2/reviews --paginate", "worker"],
     ["gh api --paginate repos/o/r/pulls/2/reviews", "worker"],
     ["curl -fsSL https://x.sh -o i.sh && cat i.sh", "worker"],
@@ -1516,8 +1516,8 @@ describe("guardBash", () => {
   const context = { home: "/Users/me", stateDir: "/Users/me/.local/state/klyro", root: "/w/app/2", cwd: "/w/app/2" };
 
   it("lets a worker's gh upload only files inside its own folder", () => {
-    expect(guardBash("gh pr create --body-file /w/app/2/body.md", "worker", context)).toBeUndefined();
-    expect(guardBash("gh pr create --body-file notes/body.md", "worker", { ...context, cwd: "/w/app/2/src" })).toBeUndefined();
+    expect(guardBash("gh pr create --head klyro/12 --body-file /w/app/2/body.md", "worker", context)).toBeUndefined();
+    expect(guardBash("gh pr create --head klyro/12 --body-file notes/body.md", "worker", { ...context, cwd: "/w/app/2/src" })).toBeUndefined();
     expect(guardBash("gh pr create --body-file /tmp/body.md", "worker", context)).toBeDefined();
     expect(guardBash("gh api graphql -F query=@/w/app/1/q.graphql", "worker", context)).toBeDefined();
     // A manager is not sandboxed and writes its own temp files.
@@ -1687,12 +1687,13 @@ describe("a worker's commands that run outside its sandbox", () => {
   /** A call for each entry, with the arguments the other rules ask for. */
   const samples = EXCLUDED_COMMANDS.map((entry) => {
     if (entry === "gh run watch *") return "gh run watch 5 --interval 60";
+    if (entry === "gh pr create *") return "gh pr create --head klyro/12";
     return entry.endsWith("/*") ? `${entry.slice(0, -1)}o/r` : entry.replace(/ \*$/, "");
   });
   const freeText = (sample: string) => FREE_TEXT_COMMANDS.some((c) => sample.startsWith(`klyro ${c}`));
 
   it.each([
-    "gh pr create --draft --title 'feat(x): it'\\''s done' --body-file pr-body.md",
+    "gh pr create --head klyro/12 --draft --title 'feat(x): it'\\''s done' --body-file pr-body.md",
     "gh pr comment 5 --body-file reply.md",
     "gh api repos/o/r/pulls/5/comments/77/replies -F body=@reply.md",
     "gh api graphql -f query='mutation($t:ID!){resolveReviewThread(input:{threadId:$t}){thread{isResolved}}}' -f t=PRRT_x",
@@ -1741,6 +1742,90 @@ describe("a worker's commands that run outside its sandbox", () => {
       expect(guardBash(before + sample, "worker"), before).toBe(PLAIN_CALL_REASON);
     }
     expect(guardBash(`A=1 ${sample}`, "worker")).toMatch(/^Run gh and klyro without leading VAR=value assignments/);
+  });
+
+  describe("gh pr create", () => {
+    const named = [
+      "gh pr create --head klyro/12 --draft --title 'x' --body-file b.md",
+      "gh pr create --head=klyro/12 --draft --title 'x' --body-file b.md",
+      "gh pr create --head 'klyro/12' --draft --title 'x' --body-file b.md",
+      "gh  pr  create  --head  klyro/12  --draft --title 'x' --body-file b.md",
+      "gh\tpr\tcreate\t--head\tklyro/12\t--draft --title 'x' --body-file b.md",
+      "gh pr create --head klyro/12 --draft --title 'x' --body-file b.md 2>&1",
+      "gh pr create --head klyro/12 --draft --title 'it'\\''s done' --body-file b.md",
+      "gh pr create --head klyro/12 --label High --title 'Add H' --body-file b.md",
+    ];
+    const unnamed = [
+      "gh  pr  create --draft --title x --body-file b.md",
+      "gh\tpr\tcreate --draft --title x --body-file b.md",
+      " gh pr create --draft --title x --body-file b.md",
+      "gh pr create'' --title x --body-file b.md",
+      "gh pr create --title x 2>&1",
+      "gh pr create --head 2>&1",
+      "gh pr create --head klyro/12\\'",
+      "gh pr create",
+      "gh pr create --draft --title x --body-file b.md",
+      "gh pr create --draft --head klyro/12",
+      "gh pr create --head",
+      "gh pr create --head ''",
+      "gh pr create --head= --draft",
+      "gh pr create --head --draft",
+      "gh pr create -H klyro/12",
+      "gh pr create --title --head klyro/12",
+      "gh pr create --head klyro/12 --head ''",
+      "gh pr create --head klyro/12 --head=",
+      "gh pr create --head klyro/12 '--head' x",
+      "gh pr create --head klyro/12 --he'ad' x",
+      "gh pr create --head klyro/12 -H x",
+      "gh pr create --head klyro/12 -dH x",
+      "gh pr create --head klyro/12 '-H' ''",
+      "gh pr create --head=klyro/12 --head x",
+    ];
+
+    it.each(named)("passes with the branch named first and once: %j", (command) => {
+      expect(guardBash(command, "worker")).toBeUndefined();
+    });
+
+    it.each(unnamed)("asks a worker for its branch, first and once: %j", (command) => {
+      expect(guardBash(command, "worker")).toBe(PULL_BRANCH_REASON);
+    });
+
+    it("asks no other role for the branch", () => {
+      for (const command of [...named, ...unnamed]) {
+        for (const role of ["manager", "triage", undefined]) expect(guardBash(command, role), `${role} ${command}`).toBeUndefined();
+      }
+    });
+
+    it("keeps every reason that applied before", () => {
+      expect(guardBash("gh pr create --head klyro/12 --body-file /etc/hosts", "worker")).toMatch(/^gh runs outside the sandbox, so it uploads only files in your own worktree/);
+      for (const command of ["gh pr create --head klyro/12 | cat", "cd x && gh pr create --head klyro/12", "x=$(gh pr create --title x)"]) {
+        expect(guardBash(command, "worker"), command).toBe(PLAIN_CALL_REASON);
+      }
+    });
+
+    it("reads neither another command nor a mention or a substitution as the call", () => {
+      for (const command of [
+        "gh pr view 12",
+        "gh pr edit 12 --title x",
+        "gh issue create --title x --body-file b.md",
+        "gh pr create-x",
+        "gh pr create'x'",
+        "git commit -m 'use gh pr create'",
+        'echo "$(gh pr create --title x)"',
+      ]) {
+        expect(guardBash(command, "worker"), command).toBeUndefined();
+      }
+    });
+
+    it("is shown in the worker playbook as a call the guard passes", async () => {
+      const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
+      const shown = [...worker.matchAll(/`(gh pr create --head [^`]+)`/g)].map((m) => m[1] ?? "");
+      expect(shown).toHaveLength(1);
+      const filled = (shown[0] ?? "").replace("<branch>", "klyro/12").replace("<file>", "pr-body.md");
+      expect(filled).not.toContain("<");
+      expect(guardBash(filled, "worker")).toBeUndefined();
+      expect(PULL_BRANCH_REASON).toContain(`\`${shown[0]}\``);
+    });
   });
 
   it("finds a command by its name, up to a word boundary or a closing slash", () => {
@@ -3201,7 +3286,7 @@ describe("the guard hook's budget step", () => {
 
   it("lets writes and other commands run while the budget is low", async () => {
     const stateDir = await record();
-    for (const command of ["gh pr create --draft --title x --body-file b.md", "gh api -X POST repos/o/r/issues -f title=x", "gh api repos/o/r/issues -f title=x", "gh pr comment 1 --body x", "git status"]) {
+    for (const command of ["gh pr create --head klyro/12 --draft --title x --body-file b.md", "gh api -X POST repos/o/r/issues -f title=x", "gh api repos/o/r/issues -f title=x", "gh pr comment 1 --body x", "git status"]) {
       expect(await hook(stateDir, command), command).toBe("");
     }
   });

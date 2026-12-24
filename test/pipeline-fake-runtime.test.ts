@@ -105,7 +105,7 @@ const ANSWER = "Name the flag --json.";
 const REVIEW = "A reviewer asked for changes on o/r#10: cover the empty input.";
 
 const ASK = "klyro worker ask 'Which flag name?'";
-const OPEN_PULL = "gh pr create --title 'Add the flag' --body 'Closes o/r#2'";
+const OPEN_PULL = "gh pr create --head klyro/2 --title 'Add the flag' --body 'Closes o/r#2'";
 const PUSH = "klyro worker push";
 const WAIT = "klyro events wait o/r#1";
 const ack = (id: number) => `klyro events ack o/r#1 ${id}`;
