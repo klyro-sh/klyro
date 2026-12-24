@@ -48,7 +48,7 @@ export interface ChangeText {
   readonly busy: boolean;
 }
 
-interface Change extends ChangeText {
+export interface Change extends ChangeText {
   readonly id: string;
   readonly handle: Handle;
 }
@@ -68,7 +68,7 @@ interface FocusRequest {
   readonly afterSave: boolean;
 }
 
-interface State {
+export interface State {
   /** In the order in which they were first changed. */
   readonly changes: readonly Change[];
   /** The one the bar shows. */
@@ -89,7 +89,7 @@ interface State {
   readonly n: number;
 }
 
-type Act =
+export type Act =
   | { readonly kind: "put"; readonly change: Change; readonly edited: boolean }
   | { readonly kind: "drop"; readonly id: string; readonly edited: boolean }
   | { readonly kind: "choose"; readonly id: string }
@@ -97,7 +97,7 @@ type Act =
   | { readonly kind: "start"; readonly id: string }
   | { readonly kind: "end"; readonly id: string; readonly done: SettingResult | undefined; readonly row: HTMLElement | null; readonly fromSave: boolean };
 
-const EMPTY: State = { changes: [], left: false, spoken: "", n: 0 };
+export const EMPTY: State = { changes: [], left: false, spoken: "", n: 0 };
 
 const shownOf = ({ changes, shown }: State): Change | undefined => changes.find(({ id }) => id === shown);
 
@@ -115,7 +115,8 @@ function without(state: State, id: string): State {
   return { ...state, changes, shown: changes[0]?.id, swapped: state.n + 1, n: state.n + 1 };
 }
 
-function reduce(state: State, act: Act): State {
+/** What the bar holds after `act`. */
+export function reduce(state: State, act: Act): State {
   switch (act.kind) {
     case "put": {
       const { change } = act;

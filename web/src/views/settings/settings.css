@@ -62,6 +62,8 @@
 .setting-history > li + li { border-top: 1px solid var(--line); }
 .setting-note { overflow-wrap: anywhere; }
 .setting-row .status { min-height: 0; margin: 0; overflow-wrap: anywhere; }
+/* The empty live region under a result that the bar has said takes no gap of its own. */
+.setting-row > .status + .status { position: absolute; }
 /* Both classes: .k-field sets the width, and components.css loads after this file. */
 .k-field.setting-search { flex: 0 1 18rem; }
 @media (max-width: 720px) {

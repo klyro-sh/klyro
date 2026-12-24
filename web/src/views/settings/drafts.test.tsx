@@ -10,6 +10,7 @@ import { changed } from "../../live";
 import { at, fail } from "../../test-fetch";
 import { stubWidth } from "../../test-media";
 import { dismissed, stubPasskey } from "../../test-passkey";
+import { type Act, type Change, EMPTY, reduce, type State } from "./drafts";
 import { settingLabel } from "./SettingRow";
 import { barButton, barCommand, barError, barLine, barList, barRan, barSpoken } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
@@ -224,6 +225,8 @@ describe("several changes", () => {
     expect(barLine()).toContain("Time zone: ");
     expect(resultOf(WORKERS)?.textContent).toBe("Ran: klyro config set maxWorkingSessions 4");
     expect(resultOf(WORKERS)?.hasAttribute("role")).toBe(false);
+    // The row's live region stays on the page, empty, for what the row itself says later.
+    expect([...rowOf(WORKERS).querySelectorAll('[role="status"]')].map((e) => e.textContent)).toEqual([""]);
     expect(undoOf(WORKERS)).toBeNull();
     expect(barSpoken()).toBe(`Ran: klyro config set maxWorkingSessions 4. Next: ${barLine()}`);
     expect(document.activeElement).toBe(line());
@@ -471,5 +474,50 @@ describe("the page around the bar", () => {
     type(WORKERS, "4");
     cleanup();
     expect(root.scrollPaddingBottom).toBe("");
+  });
+});
+
+describe("reduce", () => {
+  const change = (id: string, to = "2"): Change => ({ id, label: id, from: "1", to, command: `set ${id} ${to}`, busy: false, handle: { save: async () => undefined, undo: () => {}, row: { current: null } } });
+  const put = (id: string, to?: string): Act => ({ kind: "put", change: change(id, to), edited: true });
+  const drop = (id: string): Act => ({ kind: "drop", id, edited: false });
+  const start = (id: string): Act => ({ kind: "start", id });
+  const end = (id: string, done: { text: string; error: boolean } | undefined, row: HTMLElement | null = null): Act => ({ kind: "end", id, done, row, fromSave: true });
+  const RAN = { text: "Ran: x", error: false };
+  const REFUSED = { text: "Not changed: x", error: true };
+  const run = (...acts: Act[]): State => acts.reduce(reduce, EMPTY);
+  /** What the owner sees and hears, and where the focus goes. */
+  const seen = ({ changes, shown, saving, said, spoken, toast, swapped, focus }: State) => ({ ids: changes.map(({ id }) => id).join(), shown, saving, said: said?.text, spoken, toast: toast?.text, swapped: swapped !== undefined, to: focus?.to });
+  type Seen = ReturnType<typeof seen>;
+  const BASE: Seen = { ids: "a,b", shown: "b", saving: undefined, said: undefined, spoken: "b: 1 to 2", toast: undefined, swapped: false, to: undefined };
+  /** What shows once `b` has gone. */
+  const NEXT: Partial<Seen> = { ids: "a", shown: "a", spoken: "a: 1 to 2", swapped: true };
+
+  it.each<[string, Act[], Partial<Seen>]>([
+    ["shows the change edited last", [], {}],
+    ["says no line again for another value of the same change", [put("b", "3")], {}],
+    ["shows the chosen one", [{ kind: "choose", id: "a" }], { shown: "a", spoken: "a: 1 to 2" }],
+    ["shows the first of the others when the shown one goes", [drop("b")], NEXT],
+    ["ignores a change it does not have", [drop("c")], {}],
+    ["keeps the saved one while another is edited", [start("b"), put("a", "3")], { saving: "b", spoken: "" }],
+    ["shows the next after an accepted save", [start("b"), end("b", RAN)], { ...NEXT, said: "Ran: x", spoken: "Ran: x. Next: a: 1 to 2", to: "bar" }],
+    ["keeps the change and its refusal", [start("b"), end("b", REFUSED)], { said: "Not changed: x", spoken: "Not changed: x", to: "save" }],
+    ["says nothing after a declined question", [start("b"), end("b", undefined)], { spoken: "", to: "save" }],
+    ["forgets a refusal with its change", [start("b"), end("b", REFUSED), drop("b")], { ...NEXT, to: "save" }],
+    ["forgets a refusal at an edit", [start("b"), end("b", REFUSED), put("b", "3")], { spoken: "Not changed: x", to: "save" }],
+    ["says a refusal in a toast when its row left meanwhile", [start("b"), drop("b"), end("b", REFUSED)], { ...NEXT, toast: "Not changed: x", to: "bar" }],
+    ["gives the focus to the row on Undo", [{ kind: "undo", row: null }], { to: "row" }],
+  ])("%s", (_, acts, want) => {
+    expect(seen(run(put("a"), put("b"), ...acts))).toEqual({ ...BASE, ...want });
+  });
+
+  it("leaves the last accepted change to its row, or says it in a toast when that does not show", () => {
+    const row = document.body.appendChild(document.createElement("div"));
+    const last = (of: HTMLElement | null) => seen(run(put("a"), start("a"), end("a", RAN, of)));
+    expect(last(row)).toMatchObject({ ids: "", shown: undefined, spoken: "Ran: x", toast: undefined, to: "row" });
+    row.hidden = true;
+    expect(last(row)).toMatchObject({ spoken: "", toast: "Ran: x" });
+    expect(last(null)).toMatchObject({ spoken: "", toast: "Ran: x" });
+    row.remove();
   });
 });

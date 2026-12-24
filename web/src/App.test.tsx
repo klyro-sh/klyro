@@ -10,7 +10,7 @@ import { App, isRemote, viewFor } from "./App";
 import { Now } from "./views/Now";
 import { CHOICES, SETTINGS_DEFAULTS } from "./views/settings/test-defaults";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
-import { barButton, barCommand, barLine, saveLabel } from "./views/settings/test-bar";
+import { barButton, barCommand, barLine, saveKey, saveLabel } from "./views/settings/test-bar";
 
 // xterm.js needs a real browser's layout; which terminal the Sessions page picks is what is tested here.
 vi.mock("./views/terminal/LiveTerminal", async (original) => ({
@@ -732,7 +732,6 @@ describe("Settings", () => {
     expect(barCommand()).toBe("klyro config set sessions.manager.autoCompactPercent 60");
     // Empty is Claude Code's own threshold, not Klyro's default.
     fireEvent.change(compact, { target: { value: "" } });
-    const row = compact.closest("[data-setting]") as HTMLElement;
     await saveLabel("Manager auto-compact point");
     expect(calls.find((c) => c.path === "/api/settings" && c.body !== undefined)?.body).toEqual({ kind: "config", key: "sessions.manager.autoCompactPercent", value: "null" });
   });
@@ -876,7 +875,6 @@ describe("Settings roles", () => {
     const model = await screen.findByLabelText("klyro-lookup Model");
     fireEvent.change(model, { target: { value: "sonnet" } });
     expect(barCommand()).toBe("klyro role set klyro-lookup model sonnet");
-    const card = model.closest(".setting-role") as HTMLElement;
     await saveLabel("klyro-lookup Model");
     expect(calls.find((c) => c.path === "/api/roles" && c.body !== undefined)?.body).toEqual({ kind: "set", role: "klyro-lookup", key: "model", value: "sonnet" });
     expect(await screen.findByText("Ran: klyro role set klyro-lookup model sonnet", { selector: "p.status" })).toBeTruthy();
@@ -894,9 +892,6 @@ describe("Settings roles: runtimes", () => {
   const twoRuntimes: SettingsView = { ...settingsView, settings: { ...settingsView.settings, runtimes: { ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second"], default: "claude-code", blindPick: null } } };
   const texts = (select: HTMLElement) => [...(select as HTMLSelectElement).options].map((o) => o.textContent);
   const adminCalls = () => calls.filter((c) => c.path.startsWith("/api/admin/") && c.body !== undefined);
-  const saveRow = async (select: HTMLElement) => {
-    await saveLabel(select.closest("[data-setting]")?.querySelector("label")?.textContent ?? "");
-  };
   let get: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -947,7 +942,7 @@ describe("Settings roles: runtimes", () => {
     const manager = await screen.findByLabelText("Manager runtime");
     fireEvent.change(manager, { target: { value: "second" } });
     expect(barCommand()).toBe("klyro config set sessions.manager.runtime second");
-    await saveRow(manager);
+    await saveKey("sessions.manager.runtime");
     expect(await screen.findByText("Ran: klyro config set sessions.manager.runtime second", { selector: "p.status" })).toBeTruthy();
     expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["sessions.manager.runtime"]?.confirm?.text);
     expect(adminCalls().map((c) => [c.path, c.body])).toEqual([
@@ -978,7 +973,7 @@ describe("Settings roles: runtimes", () => {
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
     fireEvent.change(manager, { target: { value: "second" } });
-    await saveRow(manager);
+    await saveKey("sessions.manager.runtime");
     expect(confirm).toHaveBeenCalledWith(SETTINGS_HELP["sessions.manager.runtime"]?.confirm?.text);
     expect(adminCalls()).toEqual([]);
   });
@@ -991,7 +986,7 @@ describe("Settings roles: runtimes", () => {
     const worker = (await screen.findByLabelText("Worker runtime")) as HTMLSelectElement;
     expect(worker.value).toBe("second");
     fireEvent.change(worker, { target: { value: "" } });
-    await saveRow(worker);
+    await saveKey("sessions.worker.runtime");
     expect(await screen.findByText("Ran: klyro config set sessions.worker.runtime null", { selector: "p.status" })).toBeTruthy();
     const [sign, config] = adminCalls();
     expect((sign?.body as { action: { value: unknown } }).action.value).toBe("null");
@@ -1004,7 +999,7 @@ describe("Settings roles: runtimes", () => {
     render(<App />);
     const manager = (await screen.findByLabelText("Manager runtime")) as HTMLSelectElement;
     fireEvent.change(manager, { target: { value: "second" } });
-    await saveRow(manager);
+    await saveKey("sessions.manager.runtime");
     expect(await screen.findByText("Not changed: second refuses the manager's model", { selector: "p.status" })).toBeTruthy();
     expect(manager.value).toBe("second");
   });
@@ -1015,7 +1010,7 @@ describe("Settings roles: runtimes", () => {
     render(<App />);
     const manager = await screen.findByLabelText("Manager runtime");
     fireEvent.change(manager, { target: { value: "second" } });
-    await saveRow(manager);
+    await saveKey("sessions.manager.runtime");
     expect(await screen.findByText(/^Not changed: sessions\.manager\.runtime needs your passkey/, { selector: "p.status" })).toBeTruthy();
     expect(adminCalls()).toEqual([]);
   });
@@ -1026,7 +1021,7 @@ describe("Settings roles: runtimes", () => {
     render(<App />);
     const blind = await screen.findByLabelText("Blind pick runtime");
     fireEvent.change(blind, { target: { value: "second" } });
-    await saveRow(blind);
+    await saveKey("inbox.blindPickRuntime");
     expect(await screen.findByText("Ran: klyro config set inbox.blindPickRuntime second", { selector: "p.status" })).toBeTruthy();
     expect(adminCalls().at(-1)?.body).toMatchObject({ key: "inbox.blindPickRuntime", value: "second" });
   });
@@ -1072,7 +1067,7 @@ describe("Settings roles: runtimes", () => {
       render(<App />);
       const select = await runtimeSelect();
       fireEvent.change(select, { target: { value: "second" } });
-      await saveRow(select);
+      await saveKey(KEY);
       expect(await screen.findByText(`Ran: klyro config set ${KEY} second`, { selector: "p.status" })).toBeTruthy();
       expect(window.confirm).toHaveBeenCalledWith(SETTINGS_HELP[KEY]?.confirm?.text);
       expect(adminCalls().map((c) => [c.path, c.body])).toEqual([
@@ -1088,7 +1083,7 @@ describe("Settings roles: runtimes", () => {
       const select = await runtimeSelect();
       expect([select.value, says(select)]).toEqual(["second", "second, opus"]);
       fireEvent.change(select, { target: { value: "" } });
-      await saveRow(select);
+      await saveKey(KEY);
       expect(adminCalls().map((c) => c.body)).toEqual([{ action: { kind: "config", key: KEY, value: "null" } }, { key: KEY, value: "null", assertion: { id: "cred" } }]);
     });
 
@@ -1097,7 +1092,7 @@ describe("Settings roles: runtimes", () => {
       render(<App />);
       const select = await runtimeSelect();
       fireEvent.change(select, { target: { value: "second" } });
-      await saveRow(select);
+      await saveKey(KEY);
       expect(await screen.findByText(/^Not changed: sessions\.agentRuntimes\.klyro-code-reviewer needs your passkey/, { selector: "p.status" })).toBeTruthy();
       expect(adminCalls()).toEqual([]);
     });
@@ -1108,7 +1103,7 @@ describe("Settings roles: runtimes", () => {
       render(<App />);
       const select = await runtimeSelect();
       fireEvent.change(select, { target: { value: "second" } });
-      await saveRow(select);
+      await saveKey(KEY);
       expect(await screen.findByText("Not changed: second does not have this helper's model", { selector: "p.status" })).toBeTruthy();
       expect(select.value).toBe("second");
       expect(says(select)).toBe("claude-code, opus");
@@ -1140,7 +1135,7 @@ describe("Settings roles: runtimes", () => {
       await runtimeSelect();
       expect([model().tagName, model().value, (model() as HTMLInputElement).placeholder]).toEqual(["INPUT", "", "As shipped (opus)"]);
       fireEvent.change(model(), { target: { value: "vendor-model-5" } });
-      await saveRow(model());
+      await saveKey("sessions.agents", "klyro-code-reviewer");
       expect(await screen.findByText("Ran: klyro role set klyro-code-reviewer model vendor-model-5", { selector: "p.status" })).toBeTruthy();
       expect(says(model())).toBe("second, vendor-model-5");
 
@@ -1148,7 +1143,7 @@ describe("Settings roles: runtimes", () => {
       fireEvent.click(row.getByRole("button", { name: /^Reset / }));
       expect(model().value).toBe("");
       expect(barCommand()).toBe("klyro role set klyro-code-reviewer model default");
-      await saveRow(model());
+      await saveKey("sessions.agents", "klyro-code-reviewer");
       expect(calls.filter((c) => c.path === "/api/roles" && c.body !== undefined).map((c) => c.body)).toEqual(
         ["vendor-model-5", "default"].map((value) => ({ kind: "set", role: "klyro-code-reviewer", key: "model", value })),
       );

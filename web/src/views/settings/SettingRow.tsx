@@ -202,6 +202,8 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
   const label = settingLabel(setting, scope);
   const row = useRef<HTMLDivElement>(null);
   const { base, pending, saving, wrote, undo } = useJoined(row, { label, saved, draft, error, busy: sending, edit });
+  const silent = saving || result === wrote;
+  const resultClass = result?.error ? "status error" : "status";
   const busy = sending || saving;
   const applies = help.takesEffect === "now" ? undefined : TAKES_EFFECT[help.takesEffect];
   const lines = linesOf({ chosen, changed: fallback !== undefined && base !== fallback, looser, note });
@@ -228,10 +230,11 @@ export function SettingRow({ setting, name, shape, saved, fallback, draft, error
           </Button>
         </div>
       )}
+      {/* The bar says what its own save did, so the row only shows it. The live region stays, or a later result would not be read. */}
+      {result !== undefined && silent && <p className={resultClass}>{result.text}</p>}
       {result !== undefined && (
-        // The bar says what its own save did, so the row then only shows it.
-        <p className={result.error ? "status error" : "status"} role={saving || result === wrote ? undefined : "status"}>
-          {result.text}
+        <p className={silent ? "status" : resultClass} role="status">
+          {silent ? "" : result.text}
         </p>
       )}
       <More help={help} about={label}>
