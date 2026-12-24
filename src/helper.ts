@@ -82,7 +82,7 @@ export interface CallingSession {
  * variable. A caller could else point the command at a forged registry.
  * `caller` is the command that asks, for the refusals.
  */
-export function helperPaths(env: Env, home: string, caller = "klyro helper"): { readonly stateDir: string; readonly configDir: string } {
+export function helperPaths(env: Env, home: string, caller = "this command"): { readonly stateDir: string; readonly configDir: string } {
   const refuse = (name: string, expected: string) => new Refusal(`${name} must be ${expected} for ${caller}, which trusts only Klyro's default folders`);
   if (env.HOME === undefined || resolve(env.HOME) !== resolve(home)) throw refuse("HOME", resolve(home));
   const stateDir = join(resolve(home), ".local", "state", "klyro");
@@ -95,7 +95,7 @@ export function helperPaths(env: Env, home: string, caller = "klyro helper"): { 
 }
 
 /** Refuses unless the folders the caller works with are the ones `helperPaths` trusts. */
-export function requireDefaultFolders(deps: Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir">, caller?: string): void {
+export function requireDefaultFolders(deps: Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir">, caller: string): void {
   const trusted = helperPaths(deps.env, deps.home, caller);
   if (resolve(deps.stateDir) !== trusted.stateDir) throw new Refusal(`Klyro's state folder is ${deps.stateDir}, not ${trusted.stateDir}`);
   if (resolve(deps.configDir) !== trusted.configDir) throw new Refusal(`Klyro's config folder is ${deps.configDir}, not ${trusted.configDir}`);

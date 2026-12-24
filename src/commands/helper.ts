@@ -115,7 +115,7 @@ export function registerHelperCommand(program: Command, deps: HelperCommandDeps)
 }
 
 async function runCommand(deps: HelperCommandDeps, name: string, options: { runtime?: string; file?: string }, signal: AbortSignal): ReturnType<typeof runHelperAgent> {
-  requireDefaultFolders(deps);
+  requireDefaultFolders(deps, "klyro helper");
   // Both are checked before the prompt is read, and once: the run uses the same record.
   const helper = await readOnlyHelper(deps, name);
   const session = await callingSession(deps, name);
