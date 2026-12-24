@@ -47,11 +47,15 @@ const seen = (view: NowView, place: Place): OpenTicket => ({
   gone: undefined,
 });
 
-/** The open ticket after an answer or a change of the address. The same object when nothing changed. */
-function follow(kept: OpenTicket | undefined, ref: string | undefined, view: NowView | undefined): OpenTicket | undefined {
+/**
+ * The open ticket after an answer or a change of the address. The same object when nothing changed.
+ * `clicked` is the card pressed last: a ref on two tracks opens on its track, also when the address follows later.
+ */
+function follow(kept: OpenTicket | undefined, ref: string | undefined, view: NowView | undefined, clicked: Place | undefined): OpenTicket | undefined {
   if (ref === undefined || view === undefined) return undefined;
   if (kept === undefined || !sameRef(kept.ref, ref)) {
-    const place = firstPlace(view, ref);
+    const track = clicked && sameRef(clicked.card.ref, ref) ? view.tracks.find((t) => sameRef(t.ref, clicked.board.ref)) : undefined;
+    const place = (track && placeOn(track, ref)) ?? firstPlace(view, ref);
     return place && seen(view, place);
   }
   if (kept.view === view) return kept;
@@ -65,7 +69,8 @@ function follow(kept: OpenTicket | undefined, ref: string | undefined, view: Now
 export function useOpenTicket(view: NowView | undefined) {
   const chosen = useChosen("ticket");
   const [stored, setKept] = useState<OpenTicket>();
-  const opened = follow(stored, chosen.id, view);
+  const [clicked, setClicked] = useState<Place>();
+  const opened = follow(stored, chosen.id, view, clicked);
   // Set while rendering, so that no frame shows the old one. It settles in one pass: `follow` gives its own answer back.
   if (opened !== stored) setKept(opened);
 
@@ -77,6 +82,7 @@ export function useOpenTicket(view: NowView | undefined) {
     isOpen,
     open(place: Place) {
       if (view === undefined || isOpen(place)) return;
+      setClicked(place);
       setKept(seen(view, place));
       chosen.choose(place.card.ref);
     },

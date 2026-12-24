@@ -247,6 +247,17 @@ describe("the open ticket", () => {
     expect(pressed()).toEqual([cardOf(2, 0)]);
   });
 
+  it("opens the clicked track's card also while the browser still goes back from the last one", async () => {
+    await show(view([track(1, { ready: [card(2), card(3)] }), track(5, { ready: [card(2)] })]));
+    await press(cardOf(3));
+    // Not awaited: each click renders before the popstate comes.
+    fireEvent.click(inPanel().getByRole("button", { name: "Close" }));
+    fireEvent.click(cardOf(2, 1));
+    expect(inPanel().getByRole("heading", { name: "T3" })).toBeTruthy();
+    await waitFor(() => expect(inPanel().getByRole("heading", { name: "T2" })).toBeTruthy());
+    expect(pressed()).toEqual([cardOf(2, 1)]);
+  });
+
   it("takes the first track for a ref that the address names", async () => {
     await show(view([track(1, { ready: [card(2)] }), track(5, { ready: [card(2)] })]), "/board?ticket=o%2Fr%232");
     expect(pressed()).toEqual([cardOf(2, 0)]);

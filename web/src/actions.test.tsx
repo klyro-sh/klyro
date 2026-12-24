@@ -60,7 +60,7 @@ function nowView(extra: Partial<NowView> = {}): NowView {
 
 /** Opens ticket n, titled Tn, from its card, and gives its panel. */
 async function openTicket(n: number): Promise<HTMLElement> {
-  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^T${n} `) }));
+  fireEvent.click(await screen.findByRole("button", { name: (name) => name.startsWith(`T${n} `) }));
   return screen.getByRole("complementary", { name: `T${n}` });
 }
 
@@ -246,7 +246,7 @@ describe("a ticket's priority on the Now page", () => {
   type Card = NowView["tracks"][number]["columns"]["new"][number];
   const board = (columns: Partial<NowView["tracks"][number]["columns"]>) =>
     nowView({ tracks: [{ ref: "o/r#1", title: "Cache work", url: "https://github.com/o/r/issues/1", paused: false, requireSignature: false, fresh: true, columns: { ...empty, ...columns } }] });
-  const cardOf = (n: number) => screen.findByRole("button", { name: new RegExp(`^T${n} `) });
+  const cardOf = (n: number) => screen.findByRole("button", { name: (name) => name.startsWith(`T${n} `) });
   const item = (name: string) => screen.queryByRole("button", { name });
 
   it("says that a card is prioritized, offers each ticket its own action, and shows the new state after it", async () => {
