@@ -66,7 +66,7 @@ export class NoticeStore {
     const settled = await this.settled();
     const devices = await read(async () => (await this.sources.devices()).map(deviceNotice));
     const clients = await read(async () => (await this.sources.clients()).flatMap(clientNotice));
-    return [devices, clients].flatMap((kind) => ("rows" in kind ? kind.rows.filter((n) => !settled.has(n.id)).sort((a, b) => Date.parse(a.since) - Date.parse(b.since)) : []));
+    return [...unsettledOldestFirst(devices, settled), ...unsettledOldestFirst(clients, settled)];
   }
 
   /**
@@ -155,6 +155,13 @@ async function read<T>(rows: () => Promise<readonly T[]>): Promise<Read<T>> {
   } catch (error) {
     return { error: error as Error };
   }
+}
+
+/** The notices of one kind that are not settled; none when its list could not be read. */
+function unsettledOldestFirst(kind: Read<Notice>, settled: ReadonlySet<string>): Notice[] {
+  if ("error" in kind) return [];
+  const open = kind.rows.filter((notice) => !settled.has(notice.id));
+  return open.sort((a, b) => Date.parse(a.since) - Date.parse(b.since));
 }
 
 function deviceNotice(device: Device): Notice {

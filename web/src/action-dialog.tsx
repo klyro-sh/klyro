@@ -99,8 +99,9 @@ function ActionDialog({ spec, remote, onClose }: { spec: ActionSpec; remote: boo
     try {
       done({ result: await runAction(what, remote, passkey) });
     } catch (e) {
-      const command = actionCommand(what);
-      done({ error: (e as Error).message, ...(command !== undefined ? { command } : {}) });
+      // Of what just ran, which may be the preview.
+      const ranCommand = actionCommand(what);
+      done({ error: (e as Error).message, ...(ranCommand !== undefined ? { command: ranCommand } : {}) });
     } finally {
       setBusy(false);
     }

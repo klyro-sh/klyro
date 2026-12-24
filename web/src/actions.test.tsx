@@ -632,6 +632,17 @@ describe.each([
     expect(sent()).toEqual([]);
   });
 
+  it("shows no button for an item that names no device or client", async () => {
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: true, ...(remote ? { remote, full: true } : {}) },
+      "GET /api/now": nowView({ needsYou: [{ kind: "access", id: `device:${ID}`, label: "New device", title: TITLE, text: "It was added.", link: "/settings?section=access", actions: [{ id: "settle-notice", label: "It was me" }] }] }),
+    };
+    render(<App remote={remote} />);
+    const need = (await screen.findByText(TITLE, { selector: "article h2" })).closest("article") as HTMLElement;
+    expect(await within(need).findByRole("link", { name: "Open Access" })).toBeTruthy();
+    expect(within(need).queryByRole("button", { name: "It was me" })).toBeNull();
+  });
+
   it("says that nothing was confirmed after a refusal, a cancelled prompt and a passkey check that failed", async () => {
     routes = { "POST /api/admin/devices": () => error(409, "this device is new itself") };
     const refused = await ask();
