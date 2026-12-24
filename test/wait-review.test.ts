@@ -394,7 +394,9 @@ describe("waitOutcomeText", () => {
   it("names the reviews by login and state only, and says to settle the findings", () => {
     const text = waitOutcomeText(PR, { kind: "reviewed", snapshot: snap(), fresh: [review("r1", { author: "bee[bot]<b>", state: "COMMENTED" })] });
     expect(text).toContain("A review landed on o/r#7 at aaaaaaa: bee[bot]b COMMENTED");
-    expect(text).toContain("gh pr view 7 --comments");
+    expect(text).toContain("`klyro change comments o/r#7`");
+    expect(text).toContain("`klyro change threads o/r#7`");
+    expect(text).not.toContain("gh pr view");
     expect(text).toContain("settle each one now");
   });
 

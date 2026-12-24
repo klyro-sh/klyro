@@ -1344,15 +1344,15 @@ describe("guardBash", () => {
       }
     });
 
-    it("holds klyro change reviews to the same rule", () => {
-      expect(guardBash("klyro change reviews o/r#10", "worker")).toBeUndefined();
-      expect(guardBash("klyro change reviews o/r#10; id", "worker")).toBe(REASON);
-      expect(guardBash('klyro change reviews "$(id)"', "worker")).toBe(REASON);
+    it.each(["klyro change reviews", "klyro change comments"])("holds %s to the same rule", (command) => {
+      expect(guardBash(`${command} o/r#10`, "worker")).toBeUndefined();
+      expect(guardBash(`${command} o/r#10; id`, "worker")).toBe(REASON);
+      expect(guardBash(`${command} "$(id)"`, "worker")).toBe(REASON);
     });
 
-    it("names the twelve commands among what a worker may run", () => {
+    it("names the thirteen commands among what a worker may run", () => {
       const reason = guardBash("klyro config get x", "worker");
-      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve", "change reviews"]) expect(reason).toContain(`\`klyro ${command}\``);
+      for (const command of ["change view", "change checks", "change list", "change open", "change edit", "change ready", "change rerun", "change comment", "change threads", "change reply", "change resolve", "change reviews", "change comments"]) expect(reason).toContain(`\`klyro ${command}\``);
     });
   });
 

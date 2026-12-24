@@ -8,7 +8,6 @@ import type { CodeHost, HeadChecks, ReviewSnapshot, SeenReview } from "../codeho
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
 import { getLinked } from "../github/linked-cache.js";
-import { githubParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, sameTicket, ticketRepoKey } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { sessionDir } from "./activity.js";
@@ -289,7 +288,7 @@ export function waitOutcomeText(pr: ChangeRef, outcome: WaitOutcome): string {
       const next =
         snapshot.decision === "approved"
           ? `It is approved. ${approvedNext(snapshot)}`
-          : `Read every finding in the review's summary comment and its threads (\`gh pr view ${githubParts(pr).number} --comments\`) and settle each one now.`;
+          : `Read every finding in the review's summary comment and its threads (\`klyro change comments ${name}\` and \`klyro change threads ${name}\`) and settle each one now.`;
       return `A review landed on ${where}: ${reviews}. Review decision: ${snapshot.decision}; checks: ${snapshot.checks}. ${next}`;
     }
   }

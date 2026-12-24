@@ -7,7 +7,7 @@ import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, t
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, ConversationComment, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, ThreadComment, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -579,15 +579,15 @@ function linkIn(answer: unknown): string | undefined {
   return typeof url === "string" && url.startsWith("https://") ? url : undefined;
 }
 
-/** How many review threads one page of the read takes. */
-const THREADS_PER_PAGE = 100;
+/** How many review threads, conversation comments or reviews one page of a read takes. */
+const PER_PAGE = 100;
 
 const REVIEW_THREADS_QUERY = `
 query KlyroReviewThreads($owner: String!, $repo: String!, $number: Int!, $after: String) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
       state
-      reviewThreads(first: ${THREADS_PER_PAGE}, after: $after) {
+      reviewThreads(first: ${PER_PAGE}, after: $after) {
         pageInfo { hasNextPage endCursor }
         nodes {
           id isResolved isOutdated path line
@@ -618,22 +618,20 @@ const reviewThreadSchema = z.object({
   comments: z.object({ pageInfo: z.object({ hasNextPage: z.boolean() }), nodes: z.array(threadCommentSchema) }),
 });
 
-const reviewThreadsSchema = z.object({
-  repository: z
-    .object({
-      pullRequest: z
-        .object({
-          state: z.enum(["OPEN", "CLOSED", "MERGED"]),
-          reviewThreads: z.object({ pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(reviewThreadSchema) }),
-        })
-        .nullable(),
-    })
-    .nullable(),
-});
-
 const PULL_STATE = { OPEN: "open", CLOSED: "closed", MERGED: "merged" } as const;
 /** A comment's number as REST takes it. */
 const COMMENT_ID = /^[1-9][0-9]{0,18}$/;
+
+function toComment(node: z.infer<typeof threadCommentSchema>): ThreadComment {
+  return {
+    id: node.fullDatabaseId !== null && COMMENT_ID.test(node.fullDatabaseId) ? node.fullDatabaseId : "",
+    author: node.author?.login ?? "",
+    bot: node.author?.__typename === "Bot",
+    at: node.createdAt,
+    url: httpsUrl(node.url),
+    body: node.body,
+  };
+}
 
 function toThread(node: z.infer<typeof reviewThreadSchema>): ChangeThread {
   return {
@@ -642,41 +640,106 @@ function toThread(node: z.infer<typeof reviewThreadSchema>): ChangeThread {
     outdated: node.isOutdated,
     path: node.path,
     ...(node.line !== null ? { line: node.line } : {}),
-    comments: node.comments.nodes.map((c) => ({
-      id: c.fullDatabaseId !== null && COMMENT_ID.test(c.fullDatabaseId) ? c.fullDatabaseId : "",
-      author: c.author?.login ?? "",
-      bot: c.author?.__typename === "Bot",
-      at: c.createdAt,
-      url: httpsUrl(c.url),
-      body: c.body,
-    })),
+    comments: node.comments.nodes.map(toComment),
     moreComments: node.comments.pageInfo.hasNextPage,
   };
 }
 
+/** A list of a pull request that is read page by page. */
+interface PagedList<Node extends z.ZodType> {
+  /** Asks for the pull request's state and one page of the list, after the cursor `$after`. */
+  readonly query: string;
+  /** The field of the pull request that holds the list. */
+  readonly field: string;
+  readonly node: Node;
+  /** What an error calls the list. */
+  readonly what: string;
+}
+
+const pullAnswerSchema = z.object({
+  repository: z.object({ pullRequest: z.looseObject({ state: z.enum(["OPEN", "CLOSED", "MERGED"]) }).nullable() }).nullable(),
+});
+
 /**
- * A pull request's state, as the last page gives it, and all its review
- * threads, page by page. A page that fails or has another shape, a missing
- * thread or comment included, fails the read: a part must not look like the whole.
+ * A pull request's state, as the last page gives it, and every node of one of
+ * its lists, page by page. A page that fails or has another shape, a missing
+ * node included, fails the read: a part must not look like the whole.
  */
-export async function readReviewThreads(client: GitHubClient, pr: ChangeRef): Promise<ChangeThreadsRead> {
-  const threads: ChangeThread[] = [];
+async function readAllPages<Node extends z.ZodType>(client: GitHubClient, pr: ChangeRef, { query, field, node, what }: PagedList<Node>): Promise<{ state: LinkedPull["state"]; nodes: z.infer<Node>[] }> {
+  const pageSchema = z.object({ pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().nullable() }), nodes: z.array(node) });
+  const unexpected = () => new Error(`GitHub answered the ${what} read of ${formatChangeRef(pr)} in an unexpected shape; run the same command again`);
+  const nodes: z.infer<Node>[] = [];
   let after: string | null = null;
   for (;;) {
-    const parsed = reviewThreadsSchema.safeParse(await client.graphql<unknown>(REVIEW_THREADS_QUERY, { ...githubParts(pr), after }));
-    if (!parsed.success) throw unexpectedThreads(pr);
-    const pull = parsed.data.repository?.pullRequest;
+    const answer = pullAnswerSchema.safeParse(await client.graphql<unknown>(query, { ...githubParts(pr), after }));
+    if (!answer.success) throw unexpected();
+    const pull = answer.data.repository?.pullRequest;
     if (pull === null || pull === undefined) throw new Error(`GitHub has no pull request ${formatChangeRef(pr)}`);
-    threads.push(...pull.reviewThreads.nodes.map(toThread));
-    const { hasNextPage, endCursor } = pull.reviewThreads.pageInfo;
-    if (!hasNextPage) return { state: PULL_STATE[pull.state], threads };
+    const page = pageSchema.safeParse(pull[field]);
+    if (!page.success) throw unexpected();
+    nodes.push(...page.data.nodes);
+    const { hasNextPage, endCursor } = page.data.pageInfo;
+    if (!hasNextPage) return { state: PULL_STATE[pull.state], nodes };
     // Without a new cursor the next read would give the same page for ever.
-    if (endCursor === null || endCursor === after) throw unexpectedThreads(pr);
+    if (endCursor === null || endCursor === after) throw unexpected();
     after = endCursor;
   }
 }
 
-const unexpectedThreads = (pr: ChangeRef) => new Error(`GitHub answered the review threads read of ${formatChangeRef(pr)} in an unexpected shape; run the same command again`);
+/** A pull request's state and all its review threads. */
+export async function readReviewThreads(client: GitHubClient, pr: ChangeRef): Promise<ChangeThreadsRead> {
+  const { state, nodes } = await readAllPages(client, pr, { query: REVIEW_THREADS_QUERY, field: "reviewThreads", node: reviewThreadSchema, what: "review threads" });
+  return { state, threads: nodes.map(toThread) };
+}
+
+const CHANGE_COMMENTS_QUERY = `
+query KlyroChangeComments($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state
+      comments(first: ${PER_PAGE}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { fullDatabaseId author { __typename login } createdAt url body isMinimized }
+      }
+    }
+  }
+}`;
+
+const CHANGE_REVIEW_TEXTS_QUERY = `
+query KlyroChangeReviewTexts($owner: String!, $repo: String!, $number: Int!, $after: String) {
+  repository(owner: $owner, name: $repo) {
+    pullRequest(number: $number) {
+      state
+      reviews(first: ${PER_PAGE}, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { fullDatabaseId author { __typename login } state submittedAt url body isMinimized }
+      }
+    }
+  }
+}`;
+
+const conversationCommentSchema = threadCommentSchema.extend({ isMinimized: z.boolean() });
+
+/** Only a review that is not submitted yet has no `submittedAt`. */
+const reviewTextSchema = conversationCommentSchema
+  .omit({ createdAt: true })
+  .extend({ state: z.string(), submittedAt: z.string().nullable() })
+  .refine((review) => review.submittedAt !== null || review.state === "PENDING");
+
+const toConversationComment = (node: z.infer<typeof conversationCommentSchema>): ConversationComment => ({ ...toComment(node), hidden: node.isMinimized });
+
+/** The review with its text; none for one that is not submitted yet, or whose text is empty or only white space. */
+function toReviewText({ state, submittedAt, ...node }: z.infer<typeof reviewTextSchema>): ReviewText[] {
+  if (state === "PENDING" || submittedAt === null || node.body.trim() === "") return [];
+  return [{ ...toConversationComment({ ...node, createdAt: submittedAt }), state: state.toLowerCase() }];
+}
+
+/** A pull request's conversation comments, then its reviews' texts, and its state as the last answer gives it. */
+export async function readChangeComments(client: GitHubClient, pr: ChangeRef): Promise<ChangeCommentsRead> {
+  const comments = await readAllPages(client, pr, { query: CHANGE_COMMENTS_QUERY, field: "comments", node: conversationCommentSchema, what: "comments" });
+  const reviews = await readAllPages(client, pr, { query: CHANGE_REVIEW_TEXTS_QUERY, field: "reviews", node: reviewTextSchema, what: "reviews" });
+  return { state: reviews.state, comments: comments.nodes.map(toConversationComment), reviews: reviews.nodes.flatMap(toReviewText) };
+}
 
 /** Replies to a review thread's first comment without the client's retries. Any 2xx is done; gives the reply's link when the answer holds one. */
 export async function replyToThreadOnce(client: GitHubClient, pull: ChangeRef, commentId: string, body: string): Promise<string | undefined> {

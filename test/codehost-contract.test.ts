@@ -139,7 +139,7 @@ function protection(branch: string, { rules, partUnreadable }: SeedProtection): 
 
 const userType = (bot: boolean | undefined) => (bot === true ? "Bot" : "User");
 
-const pastReview = (r: SeedPastReview): FakeReview => ({ state: r.state, oid: r.commit, by: r.by, type: userType(r.bot), at: r.at });
+const pastReview = (r: SeedPastReview): FakeReview => ({ state: r.state, oid: r.commit, by: r.by, type: userType(r.bot), at: r.at, body: r.text ?? "", hidden: r.hidden === true });
 
 /** Builds a code host on the client; `plain` reads the addresses that GitHub redirects a download to. */
 type MakeHost = (client: GitHubClient, plain: typeof fetch) => CodeHost;
@@ -269,9 +269,9 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
     addReview(change, review): void {
       pullOf(change).reviewHistory?.push(pastReview(review));
     },
-    addComment(change, { by, bot, text, at, edited }): void {
+    addComment(change, { by, bot, text, at, edited, hidden }): void {
       const comment = gh.addComment(formatChangeRef(change), text, by);
-      Object.assign(comment, { type: userType(bot) }, at !== undefined ? { at } : {});
+      Object.assign(comment, { type: userType(bot), hidden: hidden === true }, at !== undefined ? { at } : {});
       if (edited !== undefined) Object.assign(comment, { editedBy: edited.by, editedByType: userType(edited.bot), editedAt: edited.at });
     },
     putBranch(at, branch): void {
@@ -453,7 +453,7 @@ function recording(called: Set<string>): MakeHost {
 type Read<M extends keyof CodeHost> = NonNullable<CodeHost[M]> extends (...args: never[]) => Promise<infer R> ? R : never;
 
 /** A GitHubCodeHost that changes what one of its reads of a change gives. */
-function misreading<M extends "readReview" | "findingThreads" | "changeVerdicts">(
+function misreading<M extends "readReview" | "findingThreads" | "changeVerdicts" | "changeComments">(
   method: M,
   change: (read: Read<M>, host: CodeHost, ref: ChangeRef) => Read<M> | Promise<Read<M>>,
 ): MakeHost {
@@ -800,6 +800,30 @@ const VERDICT_MUTATIONS: readonly Mutation[] = [
   },
 ];
 
+type Comments = Read<"changeComments">;
+
+const COMMENT_MUTATIONS: readonly Mutation[] = [
+  ...["conversation", "reviews with and without a text"].flatMap((which): Mutation[] => {
+    const fails = `changeComments: ${which}`;
+    const both = (change: <T extends Comments["comments"][number]>(entries: readonly T[]) => T[]) =>
+      misreading("changeComments", (read) => ({ ...read, comments: change(read.comments), reviews: change(read.reviews) }));
+    return [
+      { broken: "changeComments leaves out what the host hides", make: both((entries) => entries.filter((e) => !e.hidden)), fails },
+      { broken: "changeComments never says that the host hides one", make: both((entries) => entries.map((e) => ({ ...e, hidden: false }))), fails },
+      { broken: "changeComments lists the newest first", make: both((entries) => [...entries].reverse()), fails },
+      { broken: "changeComments calls every author a person", make: both((entries) => entries.map((e) => ({ ...e, bot: false }))), fails },
+    ];
+  }),
+  {
+    broken: "changeComments gives a review without a text",
+    make: misreading("changeComments", async (read, host, ref) => {
+      const { reviews } = await host.readReview(ref);
+      return { ...read, reviews: reviews.map((r) => ({ id: "1", author: r.author, bot: false, at: r.submittedAt ?? "", url: "", body: "", hidden: false, state: r.state.toLowerCase() })) };
+    }),
+    fails: "changeComments: reviews with and without a text",
+  },
+];
+
 /** The optional methods of `CodeHost`, and the hooks of a world that belong to them. */
 const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact"] as const;
 const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "reruns"] as const;
@@ -1027,6 +1051,7 @@ describe("with the network off", () => {
       ...LIST_MUTATIONS,
       ...CI_MUTATIONS,
       ...VERDICT_MUTATIONS,
+      ...COMMENT_MUTATIONS,
     ];
     for (const { broken, make, fails } of mutations) {
       it(`${broken}: "${fails}" fails`, async () => {

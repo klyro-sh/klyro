@@ -44,6 +44,10 @@ export interface FakeComment {
   /** Its last editor's type and the time of the edit, for the findings read (`KlyroFindingThreads`). */
   editedByType?: "User" | "Bot";
   editedAt?: string;
+  /** Its author's account is deleted, for the comments read (`KlyroChangeComments`). */
+  authorGone?: boolean;
+  /** GitHub hides it, for the same read. */
+  hidden?: boolean;
 }
 
 /** A pull request as the fake keeps it; `closes` lists the tickets it closes on merge. */
@@ -109,6 +113,7 @@ export interface FakePull {
    * Every review the PR got, oldest first. `KlyroWaitReview` and
    * `KlyroFindingThreads` are answered only for a pull request that has it,
    * with the comments of the issue of the same number as its conversation.
+   * `KlyroChangeReviewTexts` lists them too, none when it is missing.
    */
   reviewHistory?: FakeReview[];
 }
@@ -120,6 +125,12 @@ export interface FakeReview {
   by: string;
   type?: "User" | "Bot";
   at: string;
+  /** Its text; empty when missing. */
+  body?: string;
+  /** Its author's account is deleted, for the read of its text (`KlyroChangeReviewTexts`). */
+  authorGone?: boolean;
+  /** GitHub hides it, for the same read. */
+  hidden?: boolean;
 }
 
 /** What guards a repo's branch: rulesets, and classic protection, which is missing (404), or answered with a 403. */
@@ -562,6 +573,18 @@ export class FakeGitHub {
       });
       return json(200, { data: { repository: { pullRequest: { state: pull.state, reviewThreads: this.threadsPage(pull, v.after) } } } });
     }
+    if (operation === "KlyroChangeComments" || operation === "KlyroChangeReviewTexts") {
+      const names = operation === "KlyroChangeComments" ? CHANGE_COMMENTS_NAMES : CHANGE_REVIEW_TEXTS_NAMES;
+      const unknown = graphqlNames(body.query).filter((name) => !names.has(name));
+      if (unknown.length > 0) return json(200, { errors: unknown.map((name) => ({ message: `Field '${name}' doesn't exist on type 'PullRequest'` })) });
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${v.owner}/${v.repo}#${v.number}`.toLowerCase());
+      if (pull === undefined) return json(200, {
+        data: { repository: { pullRequest: null } },
+        errors: [{ type: "NOT_FOUND", path: ["repository", "pullRequest"], message: `Could not resolve to a PullRequest with the number of ${v.number}.` }],
+      });
+      const list = operation === "KlyroChangeComments" ? { comments: this.commentsPage(pull, v.after) } : { reviews: this.reviewTextsPage(pull, v.after) };
+      return json(200, { data: { repository: { pullRequest: { state: pull.state, ...list } } } });
+    }
     if (operation === "KlyroResolveThread") {
       const thread = this.pulls.flatMap((p) => p.threads ?? []).find((t) => t.id === v.id);
       if (thread === undefined) return json(200, {
@@ -659,32 +682,53 @@ export class FakeGitHub {
 
   /** One page of 100 threads after a cursor, each with its first 100 comments. */
   private threadsPage(pull: FakePull, after: unknown): Record<string, unknown> {
-    const all = pull.threads ?? [];
-    const start = after === null || after === undefined ? 0 : Number(String(after).replace("cursor-", ""));
-    const end = Math.min(start + 100, all.length);
-    return {
-      pageInfo: { hasNextPage: end < all.length, endCursor: end === start ? null : `cursor-${end}` },
-      nodes: all.slice(start, end).map((t) => {
-        const comments = threadComments(t);
-        return {
-          id: t.id,
-          isResolved: t.resolved,
-          isOutdated: t.outdated === true,
-          path: t.path ?? "src/a.ts",
-          line: t.line ?? null,
-          comments: {
-            pageInfo: { hasNextPage: comments.length > 100 },
-            nodes: comments.slice(0, 100).map((c) => ({
-              fullDatabaseId: c.id,
-              author: c.author === null ? null : { __typename: c.type ?? "User", login: c.author },
-              createdAt: c.at ?? "2026-12-10T10:00:00Z",
-              url: discussionUrl(pull, c.id),
-              body: c.body,
-            })),
-          },
-        };
-      }),
-    };
+    return pageAfter(pull.threads ?? [], after, (t) => {
+      const comments = threadComments(t);
+      return {
+        id: t.id,
+        isResolved: t.resolved,
+        isOutdated: t.outdated === true,
+        path: t.path ?? "src/a.ts",
+        line: t.line ?? null,
+        comments: {
+          pageInfo: { hasNextPage: comments.length > 100 },
+          nodes: comments.slice(0, 100).map((c) => ({
+            fullDatabaseId: c.id,
+            author: c.author === null ? null : { __typename: c.type ?? "User", login: c.author },
+            createdAt: c.at ?? "2026-12-10T10:00:00Z",
+            url: discussionUrl(pull, c.id),
+            body: c.body,
+          })),
+        },
+      };
+    });
+  }
+
+  /** One page of 100 conversation comments after a cursor. */
+  private commentsPage(pull: FakePull, after: unknown): Record<string, unknown> {
+    const all = this.issues.get(`${pull.owner}/${pull.repo}#${pull.number}`.toLowerCase())?.comments ?? [];
+    return pageAfter(all, after, (c) => ({
+      fullDatabaseId: String(c.id),
+      author: c.authorGone === true ? null : { __typename: c.type ?? "User", login: c.author },
+      createdAt: c.at ?? this.now,
+      url: c.url,
+      body: c.body,
+      isMinimized: c.hidden === true,
+    }));
+  }
+
+  /** One page of 100 reviews after a cursor, with their texts. A pending one has no time. */
+  private reviewTextsPage(pull: FakePull, after: unknown): Record<string, unknown> {
+    const all = (pull.reviewHistory ?? []).map((review, i) => ({ ...review, id: 7001 + i }));
+    return pageAfter(all, after, (r) => ({
+      fullDatabaseId: String(r.id),
+      author: r.authorGone === true ? null : { __typename: r.type ?? "User", login: r.by },
+      state: r.state,
+      submittedAt: r.state === "PENDING" ? null : r.at,
+      url: `https://github.com/${pull.owner}/${pull.repo}/pull/${pull.number}#pullrequestreview-${r.id}`,
+      body: r.body ?? "",
+      isMinimized: r.hidden === true,
+    }));
   }
 
   /**
@@ -1301,6 +1345,13 @@ function threadComments(thread: FakeThread): FakeThreadComment[] {
   return thread.by === undefined ? [] : [{ id: null, author: thread.by, ...(thread.type !== undefined ? { type: thread.type } : {}), body: "" }];
 }
 
+/** One page of 100 of a list after a cursor, as a GraphQL connection. */
+function pageAfter<T>(all: readonly T[], after: unknown, node: (item: T) => Record<string, unknown>): Record<string, unknown> {
+  const start = after === null || after === undefined ? 0 : Number(String(after).replace("cursor-", ""));
+  const end = Math.min(start + 100, all.length);
+  return { pageInfo: { hasNextPage: end < all.length, endCursor: end === start ? null : `cursor-${end}` }, nodes: all.slice(start, end).map(node) };
+}
+
 function json(status: number, body: unknown, headers: Record<string, string> = {}): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json", ...headers } });
 }
@@ -1328,6 +1379,20 @@ const REVIEW_THREADS_NAMES = new Set([
   "query", "KlyroReviewThreads", "owner", "repo", "number", "after", "String", "Int", "name",
   "repository", "pullRequest", "state", "reviewThreads", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
   "id", "isResolved", "isOutdated", "path", "line", "comments", "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body",
+]);
+
+/** The names a KlyroChangeComments query may use, as GitHub's PullRequest and IssueComment types have them. */
+const CHANGE_COMMENTS_NAMES = new Set([
+  "query", "KlyroChangeComments", "owner", "repo", "number", "after", "String", "Int", "name",
+  "repository", "pullRequest", "state", "comments", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
+  "fullDatabaseId", "author", "__typename", "login", "createdAt", "url", "body", "isMinimized",
+]);
+
+/** The names a KlyroChangeReviewTexts query may use, as GitHub's PullRequest and PullRequestReview types have them. */
+const CHANGE_REVIEW_TEXTS_NAMES = new Set([
+  "query", "KlyroChangeReviewTexts", "owner", "repo", "number", "after", "String", "Int", "name",
+  "repository", "pullRequest", "state", "reviews", "first", "pageInfo", "hasNextPage", "endCursor", "nodes",
+  "fullDatabaseId", "author", "__typename", "login", "submittedAt", "url", "body", "isMinimized",
 ]);
 
 /** The names a KlyroResultComment query may use, as GitHub's Issue, IssueCommentConnection and IssueComment types have them. */
