@@ -328,7 +328,7 @@ describe("SessionService", () => {
     const { svc, workspaces } = await service({
       runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } },
     });
-    await expect(svc.startWorker(ticket)).rejects.toThrow("worker cannot run on runtime cx: it lacks pre-tool-hook, os-sandbox");
+    await expect(svc.startWorker(ticket)).rejects.toThrow("worker cannot run on runtime cx: it lacks pre-tool-hook");
     expect(workspaces.ensured).toEqual([]);
   });
 

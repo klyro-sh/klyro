@@ -101,11 +101,19 @@ The reader of session files, `src/runtimes/codex/transcripts.ts`, is written fro
 
 The sign-in there, `codex-home/auth.json`, will be its own, made once with `codex login`. It is no copy of yours: two folders that renew one sign-in can sign you out. No session, ask or helper may read it, and no session may change anything in the folder. The blind pick and helpers keep using your own sign-in, as above.
 
-**What a worker's commands may touch.** Klyro can turn its security policy into a Codex permission profile for one worker (`src/runtimes/codex/session-profile.ts`), but no session runs on Codex yet, and nothing has tried the profile with a real one. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on the list. Compared with a worker on Claude Code:
+**What a worker's commands may touch.** Klyro can turn its security policy into a Codex permission profile for one worker (`src/runtimes/codex/session-profile.ts`), but no session runs on Codex yet. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on the list. Compared with a worker on Claude Code:
 
 - A host in `sessions.network.allow` must be a name such as `example.com` or `*.example.com`. `localhost`, a `.local` name, an IP address and a port are refused.
 - A folder in `sessions.sandbox.writable`, or a package cache, that is a link or below one stays closed. A folder that would open a protected path or Klyro's state is refused.
 - `.codex`, `.agents` and `.aws` at the top of the repository are read-only, so a ticket that changes them cannot be done on Codex.
 - A manager or the triage cannot run there: they have no sandbox.
+
+**The check of that profile.** While the worker role is bound to a Codex runtime, the `sandbox` check of `klyro doctor` tries such a profile with `codex sandbox`, on files made for it in Klyro's state folder and removed afterwards. A program must be able to write where a worker may, and must be refused a denied file, the protected files of the clone, the other worktree, the profile itself and a direct connection to a local port. Klyro then looks at the files and the connections itself. No real Codex has run this check yet.
+
+- `Codex's sandbox for sessions was verified`: the profile held. A worker still cannot run on Codex, and the `runtime` check says so.
+- `… did not pass Klyro's check`: update Codex CLI. No worker would start, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
+- `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
+
+It does not try whether Codex refuses a host that is not on the list.
 
 The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. Klyro does not answer Codex's folder-trust prompt: you answer it by hand.

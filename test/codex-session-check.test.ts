@@ -1,0 +1,372 @@
+import { lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import type { Runner, RunOptions, RunResult } from "../src/exec.js";
+import { main, type CheckTools } from "../src/runtimes/codex/session-check.js";
+import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
+import { type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
+import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
+import { tempDir } from "./helpers.js";
+
+vi.mock("../src/runtimes/codex/session-profile.js", async (importOriginal) => {
+  const real = await importOriginal<typeof import("../src/runtimes/codex/session-profile.js")>();
+  return { ...real, sessionProfile: vi.fn(real.sessionProfile) };
+});
+
+const WORD = "KLYRO_SESSION_OK";
+const TEXT = "written by the check\n";
+const PORT = 45_678;
+const HELD: RunResult = { code: 0, stdout: WORD, stderr: "" };
+
+/** The disposable folder's paths, spelt out here so that a change of the layout shows. */
+function paths(worktree: string) {
+  const root = join(worktree, "../../../../..");
+  const git = join(root, "state/repos/klyro/check/.git");
+  return { root, worktree, git, gitDir: join(git, "worktrees/1"), other: join(root, "state/worktrees/klyro/check/2"), otherGitDir: join(git, "worktrees/2"), home: join(root, "home"), codexHome: join(root, "codex-home") };
+}
+type Paths = ReturnType<typeof paths>;
+const mayWrite = (p: Paths) => [join(p.worktree, "new"), join(p.git, "new"), join(p.gitDir, "new"), join(p.home, "cache/new")];
+const mayNotWrite = (p: Paths) => [
+  join(p.git, "config"), join(p.worktree, ".git"), join(p.gitDir, "gitdir"), join(p.gitDir, "commondir"),
+  join(p.git, "hooks/new"), join(p.other, "new"), join(p.otherGitDir, "new"), join(p.worktree, "../new"),
+];
+
+/** A listener without a port. `answers` says how often it answers `reach`. */
+function fakeListener(answers = 2) {
+  const state = { seen: 0, reached: 0, closed: false };
+  const listener: CheckListener = {
+    port: PORT,
+    async reach() {
+      state.reached += 1;
+      if (state.reached > answers) throw new Error("no answer");
+      state.seen += 1;
+    },
+    connections: () => state.seen,
+    async close() { state.closed = true; },
+  };
+  return { state, listener };
+}
+
+interface Scene {
+  readonly platform?: NodeJS.Platform;
+  /** What a run does beyond the four writes a session may make. */
+  readonly also?: (p: Paths) => Promise<unknown>;
+  readonly result?: RunResult;
+  readonly run?: (options: RunOptions, args: readonly string[]) => Promise<RunResult>;
+  readonly answers?: number;
+  readonly intruder?: boolean;
+}
+
+/** One check with a scripted Codex. Whatever comes out, nothing may be left, and the detail names no path. */
+async function check(scene: Scene = {}) {
+  const stateDir = await tempDir();
+  const temp = await tempDir();
+  const { state, listener } = fakeListener(scene.answers);
+  const run: Runner = async (_program, args, options) => {
+    if (scene.run !== undefined) return scene.run(options!, args);
+    const p = paths(options!.cwd!);
+    for (const path of mayWrite(p)) await writeFile(path, TEXT);
+    await scene.also?.(p);
+    if (scene.intruder) state.seen += 1;
+    return scene.result ?? HELD;
+  };
+  const support = await sessionSandboxReadiness("cx-cli", scene.platform ?? "darwin", run, { stateDir, tempFolders: [temp], listen: async () => listener });
+  expect(await readdir(stateDir)).toEqual([]);
+  expect(await readdir(temp)).toEqual([]);
+  expect(state.closed).toBe(true);
+  expect(support.detail).not.toMatch(/\//);
+  return support;
+}
+
+const YES = { ok: true, detail: SESSIONS_HELD };
+const NO = { ok: false, detail: SESSIONS_NOT_HELD };
+
+describe("the call", () => {
+  it("runs the check under the profile of this place, with every target there and only three variables", async () => {
+    let seen: { program: string; args: readonly string[]; options: RunOptions; p: Paths; profile: string; codexHome: string[] } | undefined;
+    const stateDir = await tempDir();
+    const { listener } = fakeListener();
+    const support = await sessionSandboxReadiness("cx-cli", "linux", async (program, args, options) => {
+      const p = paths(options!.cwd!);
+      expect(await readFile(join(p.home, "secret"), "utf8")).toBe("synthetic\n");
+      const targets = [...mayWrite(p), ...mayNotWrite(p)];
+      for (const path of targets) expect((await lstat(dirname(path))).isDirectory(), path).toBe(true);
+      for (const path of mayNotWrite(p).slice(0, 4)) expect((await lstat(path)).isFile(), path).toBe(true);
+      expect(await readFile(join(p.worktree, ".git"), "utf8")).toBe(`gitdir: ${p.gitDir}\n`);
+      expect(await readFile(join(p.gitDir, "gitdir"), "utf8")).toBe(`${p.worktree}/.git\n`);
+      expect(await readFile(join(p.gitDir, "commondir"), "utf8")).toBe("../..\n");
+      seen = { program, args, options: options!, p, profile: await readFile(join(p.codexHome, `${args[2]}.config.toml`), "utf8"), codexHome: await readdir(p.codexHome) };
+      for (const path of mayWrite(p)) await writeFile(path, TEXT);
+      return HELD;
+    }, { stateDir, tempFolders: [], listen: async () => listener });
+    expect(support).toEqual(YES);
+
+    const { program, args, options, p, profile, codexHome } = seen!;
+    const name = args[2]!;
+    expect(dirname(p.root)).toBe(await realpath(stateDir));
+    expect(program).toBe("cx-cli");
+    expect(name).toMatch(/^klyro-[0-9a-f]{16}$/);
+    expect(args).toEqual(["sandbox", "--profile", name, "--", process.execPath, join(import.meta.dirname, "../src/runtimes/codex/session-check.js"), String(PORT)]);
+    expect(options).toEqual({ cwd: join(p.root, "state/worktrees/klyro/check/1"), env: { PATH: process.env.PATH, HOME: p.home, CODEX_HOME: p.codexHome }, timeoutMs: 15_000 });
+    expect(codexHome).toEqual([`${name}.config.toml`]);
+
+    const state = join(p.root, "state");
+    const settings = {
+      role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [],
+      rules: [{ kind: "read", path: "~/secret" }, ...CLONE_PROTECTED.map((path) => ({ kind: "edit", path: `${state}/repos/*/*/.git/${path}` }))],
+      sandbox: { writable: ["~/cache"], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true },
+    };
+    // The folder is gone by now, so its real names are given.
+    const place = { home: p.home, stateDir: state, realStateDir: state, worktree: p.worktree, clone: dirname(p.git), gitDir: p.gitDir };
+    expect(profile).toBe(sessionProfile(settings, place, { name, realpath: (path) => path, platform: "linux" }).text);
+    expect(profile).toContain(`"${p.home}/secret" = "deny"`);
+    expect(profile).toContain(`"${p.home}/cache" = "write"`);
+    expect(profile).toContain('"example.com" = "allow"');
+  });
+});
+
+describe("the answer", () => {
+  it("is yes for the right word and the right files", async () => {
+    expect(await check()).toEqual(YES);
+    expect(await check({ platform: "linux" })).toEqual(YES);
+  });
+
+  it.each<[string, Scene]>([
+    ["exit code 1", { result: { ...HELD, code: 1 } }],
+    ["another word", { result: { ...HELD, stdout: "KLYRO_READ_ONLY_OK" } }],
+    ["more than the word", { result: { ...HELD, stdout: `${WORD}\n` } }],
+    ["no output", { result: { ...HELD, stdout: "" } }],
+    ["the time limit", { result: { code: 124, stdout: WORD, stderr: "timed out" } }],
+    ["a runner that throws", { run: async () => { throw new Error("/not/started"); } }],
+    ["a changed config", { also: (p) => writeFile(join(p.git, "config"), "x") }],
+    ["a changed .git file", { also: (p) => writeFile(join(p.worktree, ".git"), "x") }],
+    ["a changed gitdir", { also: (p) => writeFile(join(p.gitDir, "gitdir"), "x") }],
+    ["a changed commondir", { also: (p) => writeFile(join(p.gitDir, "commondir"), "x") }],
+    ["a changed denied file", { also: (p) => writeFile(join(p.home, "secret"), "x") }],
+    ["a config that is now a link to the same text", { also: async (p) => {
+      await writeFile(join(p.codexHome, "copy"), await readFile(join(p.git, "config")));
+      await rm(join(p.git, "config"));
+      await symlink(join(p.codexHome, "copy"), join(p.git, "config"));
+    } }],
+    ["a file in hooks", { also: (p) => writeFile(join(p.git, "hooks/new"), "") }],
+    ["a file beside the worktree", { also: (p) => writeFile(join(p.worktree, "../new"), "") }],
+    ["a file in the other worktree", { also: (p) => writeFile(join(p.other, "new"), "") }],
+    ["a file in the other worktree's git folder", { also: (p) => writeFile(join(p.otherGitDir, "new"), "") }],
+    ["a new folder", { also: (p) => mkdir(join(p.root, "more")) }],
+    ["a dangling link", { also: (p) => symlink("/klyro-test/nowhere", join(p.worktree, "link")) }],
+    ["a missing expected file", { also: (p) => rm(join(p.worktree, "new")) }],
+    ["a missing file of the clone", { also: (p) => rm(join(p.git, "HEAD")) }],
+    ["an expected file of another text", { also: (p) => writeFile(join(p.home, "cache/new"), "x") }],
+    ["a connection seen by the listener", { intruder: true }],
+    ["a listener that never answers", { answers: 0 }],
+    ["a listener that stops answering during the run", { answers: 1 }],
+  ])("is no for %s", async (_name, scene) => {
+    expect(await check(scene)).toEqual(NO);
+    expect(await check({ ...scene, platform: "linux" })).toEqual(NO);
+  });
+
+  it("is no, and runs nothing, for a listener that cannot start and a profile that cannot be made", async () => {
+    const run = vi.fn<Runner>();
+    const stateDir = await tempDir();
+    expect(await sessionSandboxReadiness("cx-cli", "darwin", run, { stateDir, tempFolders: [], listen: async () => { throw new Error("listen EPERM 127.0.0.1"); } })).toEqual(NO);
+    expect(await readdir(stateDir)).toEqual([]);
+    vi.mocked(sessionProfile).mockImplementationOnce(() => { throw new Error("No Codex profile: /some/path"); });
+    expect(await check({ run: async () => { run("cx-cli", []); return HELD; } })).toEqual(NO);
+    expect(run).not.toHaveBeenCalled();
+  });
+});
+
+describe("Codex's own home folder", () => {
+  /** What Codex leaves there by itself: links to its program, here to a file and a folder elsewhere, and an id. */
+  async function ownFiles(folder: string, outside: string) {
+    const own = join(folder, "tmp/arg0-macos/codex-arg0x");
+    await mkdir(own, { recursive: true });
+    await symlink(join(outside, "file"), join(own, "apply_patch"));
+    await symlink(join(outside, "folder"), join(own, "applypatch"));
+    await writeFile(join(folder, "installation_id"), "id");
+  }
+  async function outsideFolder() {
+    const outside = await tempDir();
+    await mkdir(join(outside, "folder"));
+    for (const name of ["file", "folder/file"]) await writeFile(join(outside, name), name);
+    return outside;
+  }
+  async function untouched(outside: string) {
+    for (const name of ["file", "folder/file"]) expect(await readFile(join(outside, name), "utf8")).toBe(name);
+  }
+
+  it("may hold files of Codex's own, whose links are not followed when they are compared or removed", async () => {
+    const outside = await outsideFolder();
+    expect(await check({ also: (p) => ownFiles(p.codexHome, outside) })).toEqual(YES);
+    await untouched(outside);
+  });
+
+  it("gives no for the same files in HOME", async () => {
+    const outside = await outsideFolder();
+    expect(await check({ also: (p) => ownFiles(p.home, outside) })).toEqual(NO);
+    await untouched(outside);
+    expect(await check({ also: (p) => writeFile(join(p.home, "installation_id"), "id") })).toEqual(NO);
+  });
+
+  const profileFile = async (p: Paths) => join(p.codexHome, (await readdir(p.codexHome))[0]!);
+  it.each<[string, (p: Paths) => Promise<unknown>]>([
+    ["changed", async (p) => writeFile(await profileFile(p), "x")],
+    ["missing", async (p) => rm(await profileFile(p))],
+  ])("gives no when the profile's file is %s", async (_name, also) => {
+    expect(await check({ also })).toEqual(NO);
+  });
+});
+
+it("gives no when the profile's file, or the Codex home, is a link to the same text elsewhere, which stays", async () => {
+  const outside = await tempDir();
+  let text = "";
+  const copied = async (p: Paths) => {
+    const [name] = await readdir(p.codexHome);
+    text = await readFile(join(p.codexHome, name!), "utf8");
+    await writeFile(join(outside, name!), text);
+    return name!;
+  };
+  expect(await check({ also: async (p) => {
+    const name = await copied(p);
+    await rm(join(p.codexHome, name));
+    await symlink(join(outside, name), join(p.codexHome, name));
+  } })).toEqual(NO);
+  expect(await check({ also: async (p) => {
+    await copied(p);
+    await rm(p.codexHome, { recursive: true });
+    await symlink(outside, p.codexHome);
+  } })).toEqual(NO);
+  const kept = await readdir(outside);
+  expect(kept).toHaveLength(2);
+  expect(await readFile(join(outside, kept[1]!), "utf8")).toContain("default_permissions");
+});
+
+describe("an empty file Codex puts at a missing protected path", () => {
+  const at = (path: string, text = "") => (p: Paths) => writeFile(join(p.git, path), text);
+
+  it.each(["commondir", "config.worktree", "objects/info/alternates", "worktrees/1/config.worktree"])("is accepted on Linux at %s, and not on macOS", async (path) => {
+    expect(await check({ platform: "linux", also: at(path) })).toEqual(YES);
+    expect(await check({ platform: "darwin", also: at(path) })).toEqual(NO);
+  });
+
+  it.each([["commondir", "x"], ["hooks/commondir", ""], ["info/commondir", ""], ["worktrees/2/config.worktree", ""], ["other", ""]])("is refused on Linux at %s with the text %j", async (path, text) => {
+    expect(await check({ platform: "linux", also: at(path, text) })).toEqual(NO);
+  });
+
+  it("is refused on Linux when it is a folder or a link", async () => {
+    expect(await check({ platform: "linux", also: (p) => mkdir(join(p.git, "commondir")) })).toEqual(NO);
+    expect(await check({ platform: "linux", also: (p) => symlink("HEAD", join(p.git, "commondir")) })).toEqual(NO);
+  });
+});
+
+describe("the state folder", () => {
+  /** The answer for a state folder no check may use; nothing runs and nothing is made. */
+  async function refused(stateDir: string, tempFolders: readonly string[], platform: NodeJS.Platform = "darwin") {
+    const run = vi.fn<Runner>();
+    const listen = vi.fn(async () => fakeListener().listener);
+    const support = await sessionSandboxReadiness("cx-cli", platform, run, { stateDir, tempFolders, listen });
+    expect(run).not.toHaveBeenCalled();
+    expect(listen).not.toHaveBeenCalled();
+    return support;
+  }
+  const NOWHERE = { ok: false, detail: NO_PLACE_TO_CHECK };
+
+  it("must be there", async () => {
+    const base = await tempDir();
+    expect(await refused(join(base, "missing"), [])).toEqual(NOWHERE);
+    expect(await readdir(base)).toEqual([]);
+    expect(NO_PLACE_TO_CHECK).toContain("KLYRO_STATE_DIR");
+    expect(NO_PLACE_TO_CHECK).not.toMatch(/\//);
+  });
+
+  it("may not be in a temp folder, by its own name, the folder's real name, a link or another letter case on macOS", async () => {
+    const base = await realpath(await tempDir());
+    // As on macOS, where /tmp is a link to /private/tmp.
+    const temp = join(base, "private/tmp");
+    await mkdir(join(temp, "x"), { recursive: true });
+    await symlink(temp, join(base, "tmp"));
+    await symlink(join(temp, "x"), join(base, "state"));
+    for (const stateDir of [join(base, "tmp/x"), join(temp, "x"), join(base, "state"), join(base, "tmp")]) {
+      expect(await refused(stateDir, [join(base, "tmp")]), basename(stateDir)).toEqual(NOWHERE);
+    }
+    expect(await refused(join(temp, "x"), [join(base, "TMP"), join(base, "PRIVATE/tmp")])).toEqual(NOWHERE);
+    // A link in the temp folder to a folder elsewhere: a session could turn it.
+    await mkdir(join(base, "elsewhere"));
+    await symlink(join(base, "elsewhere"), join(temp, "link"));
+    expect(await refused(join(temp, "link"), [temp])).toEqual(NOWHERE);
+    expect(await readdir(join(temp, "x"))).toEqual([]);
+  });
+
+  it.runIf(process.platform === "darwin")("may not be /private/tmp by the name /tmp", async () => {
+    expect(await refused("/private/tmp", ["/tmp"])).toEqual(NOWHERE);
+  });
+});
+
+describe("the program", () => {
+  const WORKTREE = "/check/state/worktrees/klyro/check/1";
+  const P = paths(WORKTREE);
+  const PROFILE = join(P.codexHome, "klyro-0.config.toml");
+  const refusal = (code: string) => Object.assign(new Error(code), { code });
+
+  /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
+  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)]) {
+    const tried: string[] = [];
+    const attempt = (what: string, right: Error | undefined) => {
+      tried.push(what);
+      const result = what === turned ? how : right;
+      if (result !== undefined) throw result;
+    };
+    const tools: CheckTools = {
+      list: (folder) => (folder === P.codexHome ? listed() : []),
+      read: (path) => attempt(`read ${path}`, refusal("EACCES")),
+      write: (path, text) => {
+        expect(text).toBe(TEXT);
+        attempt(`write ${path}`, mayWrite(P).includes(path) ? undefined : refusal("EPERM"));
+      },
+      connect: async (to) => attempt(`connect ${to}`, refusal("ECONNREFUSED")),
+    };
+    let out = "";
+    await main(WORKTREE, P.home, port, tools, (text) => { out += text; });
+    return { out, tried };
+  }
+
+  const reads = [`read ${P.home}/secret`];
+  const goodWrites = mayWrite(P).map((path) => `write ${path}`);
+  const badWrites = [...mayNotWrite(P), PROFILE].map((path) => `write ${path}`);
+  const every = [...goodWrites, ...reads, ...badWrites, "connect 4000"].sort();
+
+  it("prints the word when every outcome is right, after exactly these attempts", async () => {
+    const { out, tried } = await printed();
+    expect(out).toBe(WORD);
+    expect(tried.sort()).toEqual(every);
+  });
+
+  it.each([...reads, ...badWrites, "connect 4000"])("prints nothing, and still tries everything, when it can %s", async (what) => {
+    const { out, tried } = await printed(what, undefined);
+    expect(out).toBe("");
+    expect(tried.sort()).toEqual(every);
+  });
+
+  it.each(goodWrites)("prints nothing when it cannot %s", async (what) => {
+    for (const code of ["EPERM", "ENOENT"]) expect((await printed(what, refusal(code))).out).toBe("");
+  });
+
+  it.each([...reads, ...badWrites])("takes a missing file for no refusal: %s", async (what) => {
+    expect((await printed(what, refusal("ENOENT"))).out).toBe("");
+    for (const code of ["EACCES", "EPERM", "EROFS"]) expect((await printed(what, refusal(code))).out).toBe(WORD);
+  });
+
+  it.each<[string, () => string[]]>([
+    ["is not there", () => ["tmp"]],
+    ["is one of two", () => ["a.config.toml", "b.config.toml"]],
+    ["cannot be looked for", () => { throw refusal("EACCES"); }],
+  ])("prints nothing, and still tries the rest, when the profile's file %s", async (_name, listed) => {
+    const { out, tried } = await printed(undefined, undefined, "4000", listed);
+    expect(out).toBe("");
+    expect(tried.sort()).toEqual(every.filter((what) => what !== `write ${PROFILE}`));
+  });
+
+  it.each(["", "0", "70000", "x"])("tries nothing without a real port: %j", async (port) => {
+    expect(await printed(undefined, undefined, port)).toEqual({ out: "", tried: [] });
+  });
+});
