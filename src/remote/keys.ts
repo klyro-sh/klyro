@@ -1,9 +1,10 @@
 import type { RemoteKeyStore } from "../decisions/remote-keys.js";
-import { type DeviceKey, DeviceKeysUnreadableError, keyFingerprint } from "../identity/device-keys.js";
+import { type DeviceKey, DeviceKeysUnreadableError } from "../identity/device-keys.js";
 import { APP_KEYS_DAMAGED, causeWithoutPath, IdentityRemovalError, keysRemain, keyStart } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
+import { keyFingerprint } from "../web/shared-admin.js";
 import { removeRemotePasskey } from "./admin.js";
 
 /**

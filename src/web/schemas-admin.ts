@@ -2,6 +2,7 @@ import { z } from "zod";
 import { ACTIVITY_CLIENTS } from "../activity-log.js";
 import { MAX_FACT, shortLength } from "../memory.js";
 import type { Mutable } from "./schema-checks.js";
+import { keyLabelProblem, MAX_KEY_LABEL } from "./shared-key-label.js";
 import { approveMergeAction } from "./schemas-actions.js";
 import { clientRevokeAction, deviceRevokeAction, relatedLinkSchema, remoteKeyRemoveAction, remoteOffAction, settleNoticeAction, signOutEverywhereAction, uninstallAction, webauthnOptionsSchema } from "./schemas.js";
 import {
@@ -279,6 +280,22 @@ const remoteActions = [
   remoteOffAction,
   remoteKeyRemoveAction,
 ] as const;
+/** Only the localhost page signs and sends it, so `POST /sign/challenge` does not take it. That a key or proof is malformed is the handler's to say. */
+const deviceKeyAddAction = z.strictObject({
+  id: z.literal("device-key-add"),
+  client: z.uuid(),
+  publicKey: z.string().min(1).max(200),
+  proof: z.string().min(1).max(200),
+  label: z
+    .string()
+    .min(1)
+    .max(MAX_KEY_LABEL)
+    .superRefine((label, context) => {
+      const problem = keyLabelProblem(label);
+      if (problem !== undefined) context.addIssue({ code: "custom", message: problem });
+    })
+    .describe("What the owner calls the phone: 1 to 80 UTF-16 units, with no white space around it, no control character and no hidden mark"),
+});
 /** An admin action to sign on the local page: those, and the ones with a route of their own. */
 export const adminActionSchema = z
   .discriminatedUnion("id", [
@@ -290,6 +307,7 @@ export const adminActionSchema = z
     clientRevokeAction,
     settleNoticeAction,
     signOutEverywhereAction,
+    deviceKeyAddAction,
   ])
   .meta({ id: "AdminAction" });
 /** What the local page asks to sign: an admin action, a config key, a track switch, or the approval of a ticket's merge. */
@@ -340,11 +358,23 @@ export const devicesSchema = z
       )
       .optional()
       .describe("The approved OAuth clients; left out when they could not be read"),
+    keys: z
+      .array(
+        z.strictObject({
+          id: z.string(),
+          client: z.string().describe("The id of the client whose key it is; a key whose client is gone signs nothing"),
+          label: z.string().describe("What the owner calls the phone, escaped"),
+          registeredAt: iso,
+          keyKind,
+        }),
+      )
+      .optional()
+      .describe("The mobile app's signing keys; left out when they could not be read"),
   })
   .meta({ id: "Devices" });
-/** Revoke or confirm one device or one approved client, or sign out everywhere, with the passkey's assertion over exactly it once a passkey is registered. */
+/** Revoke or confirm one device or one approved client, sign out everywhere, or register the app's signing key, with the passkey's assertion over exactly it once a passkey is registered. */
 export const devicesBody = z
-  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, clientRevokeAction, settleNoticeAction, signOutEverywhereAction]), assertion: webauthnResponse.optional() })
+  .strictObject({ action: z.discriminatedUnion("id", [deviceRevokeAction, clientRevokeAction, settleNoticeAction, signOutEverywhereAction, deviceKeyAddAction]), assertion: webauthnResponse.optional() })
   .meta({ id: "DevicesRequest" });
 export const enrollResultSchema = z
   .strictObject({ command: z.string(), code: z.string(), expires: iso, url: z.string(), remote: remoteViewSchema })

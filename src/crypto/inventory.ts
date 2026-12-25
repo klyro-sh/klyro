@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids and signatures, the trust in a Codex hook.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -88,6 +88,7 @@ export const CRYPTO_INVENTORY = [
       "src/sessions/service.ts",
       "src/tickets/brief.ts",
       "src/tracks/service.ts",
+      "web/src/views/settings/SigningKey.tsx",
     ],
   },
   {

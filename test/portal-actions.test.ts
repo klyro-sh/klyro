@@ -175,7 +175,7 @@ describe("owner actions on the localhost page", () => {
     const none = async () => {
       throw new Error("no handler");
     };
-    const handlers = actionHandlers(actions, none, async () => {});
+    const handlers = actionHandlers(actions, none, async () => true);
     const call = async (path: string, body: unknown) => {
       const match = matchRoute("POST", path.replace(/^\/api(\/v1)?/, ""));
       const route = match.route;

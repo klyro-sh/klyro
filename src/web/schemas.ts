@@ -423,7 +423,7 @@ export const emptyBody = z.strictObject({}).meta({ id: "Empty" });
 export const updateRunBody = z.strictObject({ assertion: webauthnResponse.optional() }).meta({ id: "UpdateRunRequest" });
 /** A role's prompt additions to sign ("" clears them). */
 const promptFields = { role: z.string().max(80), text: z.string().max(16_000) };
-/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last four. */
+/** The admin actions a phone may sign; `POST /admin/action` takes the first two, `POST /health/run` the third, `POST /admin/devices` the last four, and one more that only the localhost page signs. */
 export const remoteOffAction = z.strictObject({ id: z.literal("remote-off") });
 export const remoteKeyRemoveAction = z.strictObject({ id: z.literal("remote-key-remove"), key: z.string().min(6).max(200) });
 export const uninstallAction = z.strictObject({ id: z.literal("uninstall") });

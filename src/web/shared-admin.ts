@@ -551,11 +551,29 @@ export interface ClientRow {
   readonly lastSeenAt?: string;
 }
 
+/** One signing key of the mobile app. Its public key, proof and counter are never in it. */
+export interface SigningKeyRow extends WithKeyKind {
+  /** The whole id, as `klyro remote keys remove` takes it. */
+  readonly id: string;
+  /** The id of the client whose key it is; the client may be gone, and then the key signs nothing. */
+  readonly client: string;
+  /** What the owner calls the phone, escaped. */
+  readonly label: string;
+  readonly registeredAt: string;
+}
+
+/** A signing key's fingerprint, for the owner to compare: the first 32 characters of its id in groups of 4, with a space between them. */
+export function keyFingerprint(id: string): string {
+  return (id.slice(0, 32).match(/.{1,4}/g) ?? []).join(" ");
+}
+
 /** What `GET` and `POST /admin/devices` answer. */
 export interface DevicesView {
   readonly devices: readonly DeviceRow[];
   /** The approved clients. Absent when they could not be read, which is never the same as none. */
   readonly clients?: readonly ClientRow[];
+  /** The mobile app's signing keys. Absent when they could not be read, which is never the same as none. */
+  readonly keys?: readonly SigningKeyRow[];
 }
 
 /** What `POST /admin/devices` does. */
@@ -564,11 +582,13 @@ export type DeviceAction =
   | { readonly id: "client-revoke"; readonly client: string }
   /** The owner knows this new device or client, `device:<id>` or `client:<id>`: the Inbox stops showing it. */
   | { readonly id: "settle-notice"; readonly notice: string }
+  /** Registers the signing key of the approved app `client`, on the localhost page only. The three texts are as the owner pasted and typed them: what is signed is what is stored. */
+  | { readonly id: "device-key-add"; readonly client: string; readonly publicKey: string; readonly proof: string; readonly label: string }
   | { readonly id: "sign-out-everywhere" };
 
 /**
  * An admin action a passkey signs: all of them on the localhost page, and over Tailscale only `remote-off`,
- * `remote-key-remove`, `uninstall` and the four of `POST /admin/devices`.
+ * `remote-key-remove`, `uninstall` and those of `POST /admin/devices` but `device-key-add`.
  */
 export type AdminAction =
   | { readonly id: "passkey-replace" }
@@ -588,6 +608,8 @@ export function deviceActionText(action: DeviceAction): string {
       return `revoking device ${action.device.slice(0, 8)}`;
     case "client-revoke":
       return `revoking client ${action.client.slice(0, 8)}`;
+    case "device-key-add":
+      return `registering a signing key for client ${action.client.slice(0, 8)}`;
     case "settle-notice": {
       const [kind = "", id = ""] = action.notice.split(":");
       return `confirming ${kind} ${id.slice(0, 8)}`;
@@ -600,6 +622,7 @@ export function deviceActionText(action: DeviceAction): string {
  * command replaces the passkey: the terminal only removes it (`klyro passkey
  * remove`). None revokes a device either: a terminal has `klyro identity reset`.
  * None confirms a new device or client: the Inbox is where the owner sees it.
+ * None registers a signing key: the passkey that signs it is in the browser.
  * A client's revoke has one, `klyro identity clients revoke`, which its line in
  * settings.log names.
  */

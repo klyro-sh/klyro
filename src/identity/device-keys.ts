@@ -15,10 +15,17 @@ import { fileExists, IDENTITY_LOCK } from "./common.js";
  * another kind of key in it, an older Klyro could read none of them.
  *
  * `IdentityStore` holds this store as `appKeys` and removes a key with its
- * client; `klyro remote keys` lists the keys and removes one. Nothing adds a
- * key yet but tests: registering one is not built.
+ * client; `klyro remote keys` lists the keys and removes one. The Access page
+ * on the localhost page adds one (src/web/signing-keys.ts).
  */
 export const MAX_DEVICE_KEYS = 5;
+
+/** Why a new key is refused for the keys that are there: the registration says the same before it asks for a signature. */
+export const APP_KEY_REFUSALS = {
+  registered: "that app key is already registered",
+  clientHasOne: "that app already has a key, which ends when you revoke the app",
+  full: `at most ${MAX_DEVICE_KEYS} app keys; \`klyro remote keys\` in a terminal lists them, and \`klyro remote keys remove <id>\` removes one`,
+} as const;
 
 /** The exact page origin a key signs for, as `remote-keys.json` writes it. */
 const keyOrigin = z.string().regex(/^https:\/\/[a-z0-9.-]+(?::\d{1,5})?$/);
@@ -61,11 +68,6 @@ export class DeviceKeysUnreadableError extends Error {
   }
 }
 
-/** A key's fingerprint, for the owner to compare: the first 32 characters of its id in groups of 4, with a space between them. */
-export function keyFingerprint(id: string): string {
-  return (id.slice(0, 32).match(/.{1,4}/g) ?? []).join(" ");
-}
-
 export interface NewDeviceKey {
   readonly id: string;
   readonly client: string;
@@ -94,9 +96,9 @@ export class DeviceKeyStore {
   async add(input: NewDeviceKey, approved: () => Promise<boolean>): Promise<DeviceKey> {
     return this.locked(async () => {
       const keys = await this.list();
-      if (keys.some((k) => k.id === input.id)) throw new Refusal("that app key is already registered");
-      if (keys.some((k) => k.client === input.client)) throw new Refusal("that app already has a key; remove it first");
-      if (keys.length >= MAX_DEVICE_KEYS) throw new Refusal(`at most ${MAX_DEVICE_KEYS} app keys; remove one first`);
+      if (keys.some((k) => k.id === input.id)) throw new Refusal(APP_KEY_REFUSALS.registered);
+      if (keys.some((k) => k.client === input.client)) throw new Refusal(APP_KEY_REFUSALS.clientHasOne);
+      if (keys.length >= MAX_DEVICE_KEYS) throw new Refusal(APP_KEY_REFUSALS.full);
       const key: DeviceKey = {
         id: input.id,
         client: input.client,

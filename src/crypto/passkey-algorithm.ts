@@ -19,6 +19,12 @@ export function algorithmKind(coseId: number): WithKeyKind {
   return entry === undefined ? {} : { keyKind: { algorithm: entry.name, quantumSafe: entry.quantumSafe } };
 }
 
+/** The kind of a key whose algorithm is recorded by its name in the inventory, as the app's signing keys are; empty for one it does not name. */
+export function namedKind(name: string): WithKeyKind {
+  const entry = CRYPTO_INVENTORY.find((e: CryptoAlgorithm) => e.name === name);
+  return entry === undefined ? {} : { keyKind: { algorithm: entry.name, quantumSafe: entry.quantumSafe } };
+}
+
 /** The kind of a stored key, for a view: empty, never an error, for a key that does not decode. */
 export function publicKeyKind(publicKey: string): WithKeyKind {
   try {

@@ -1,6 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import type { WithKeyKind } from "../../../../src/crypto/inventory";
-import type { ClientRow, ConfigView, DeviceAction, DeviceRow, DevicesView } from "../../../../src/web/shared-admin";
+import type { ClientRow, ConfigView, DeviceAction, DeviceRow, DevicesView, SigningKeyRow } from "../../../../src/web/shared-admin";
 import { useActions } from "../../action-dialog";
 import { ago, ApiError, api } from "../../api";
 import { Badge, Button, Dialog, ErrorState, LoadingState } from "../../components";
@@ -8,20 +7,16 @@ import { isSignedIn, useIdentity } from "../../identity";
 import { signChange } from "../../signed-config";
 import { usePoll } from "../../usePoll";
 import { ActionRow } from "./ActionRow";
-import { clientName, Clients, shortId } from "./Clients";
+import { clientName, Clients, keyOf, shortId } from "./Clients";
+import { keyKindText } from "./key-kind";
 import { PAGE_WORDS } from "./page-words";
+import { type KeyAction, RegisterKey, registerFailure } from "./SigningKey";
 import "./devices.css";
 
 const PATH = "/api/admin/devices";
 const PAGE = { "local-browser": PAGE_WORDS.localhost, "remote-browser": PAGE_WORDS.tailscale } as const;
 /** Where the passkey of a lost device is removed, by the page it is for. */
 const PASSKEY_PART = { "local-browser": "Passkey", "remote-browser": "Remote access" } as const;
-
-/** The kind of a passkey's key in words: a neutral fact, so no page colours it. */
-export function keyKindText({ keyKind }: WithKeyKind): string {
-  if (keyKind === undefined) return "algorithm not known";
-  return `${keyKind.quantumSafe ? "quantum-safe" : "classical"}, ${keyKind.algorithm}`;
-}
 
 /** What was asked and not done, or may not have been. */
 interface Failed {
@@ -50,7 +45,10 @@ function failure(e: unknown, sent: boolean): Failed {
   return refused ? { title: "Nothing changed", text } : { title: "This may not have been done", text: `${text}. The list shows what Klyro has now.` };
 }
 
-/** The devices signed in to either page and the clients the owner approved, in Settings > Access: revokes one, or signs out everywhere. Shown and read only while the page is signed in; read again when `changes` grows. */
+/** Whether an answer says that Klyro did a part and could not do the rest: only its own 500 can. */
+const leftSomething = (e: unknown): boolean => e instanceof ApiError && e.fromKlyro && e.status === 500;
+
+/** The devices signed in to either page and the clients the owner approved, in Settings > Access: revokes one, registers the app's signing key, or signs out everywhere. Shown and read only while the page is signed in; read again when `changes` grows. */
 export function Devices({ shown, passkey, changes }: { shown: boolean; passkey: boolean | undefined; changes: number }) {
   const { view } = useIdentity();
   if (!shown || !isSignedIn(view)) return null;
@@ -75,6 +73,10 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState<Failed>();
   const [done, setDone] = useState("");
+  // The client whose key is being registered, and whether the Mac was asked and has no passkey.
+  const [registering, setRegistering] = useState<ClientRow>();
+  const [macHasNone, setMacHasNone] = useState(false);
+  useEffect(() => setMacHasNone(false), [passkey, changes]);
   useEffect(() => {
     if (polled.data !== undefined && polled.data.after === answers.current) setView(polled.data.view);
   }, [polled.data]);
@@ -85,6 +87,58 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
     setAsking(asked);
   };
 
+  /** Whether the Mac has a passkey. Not known while the page still reads it or could not: the config view says it too, and needs no file about the devices' passkeys. Without an answer it is taken to have one, and the server says what is wrong. */
+  const macPasskey = async (): Promise<boolean> =>
+    passkey ??
+    (await api<ConfigView>("/api/admin/config").then(
+      (config) => config.passkey,
+      () => true,
+    ));
+
+  const accept = (answer: DevicesView) => {
+    answers.current++;
+    setView(answer);
+  };
+
+  const openRegister = async (client: ClientRow) => {
+    setFailed(undefined);
+    setDone("");
+    setBusy(true);
+    const registered = await macPasskey();
+    setBusy(false);
+    if (registered) setRegistering(client);
+    else setMacHasNone(true);
+  };
+
+  /** Signs and sends exactly `action`; answers what went wrong, for the dialog to show. */
+  const register = async (client: ClientRow, action: KeyAction) => {
+    let sent = false;
+    try {
+      const assertion = await signChange({ kind: "admin", action }, false);
+      sent = true;
+      accept(await api<DevicesView>(PATH, { action, assertion }));
+    } catch (e) {
+      const failure = registerFailure(e, sent);
+      if (sent) void polled.reload();
+      return failure;
+    }
+    setRegistering(undefined);
+    setDone(`Registered the signing key of ${clientName(client)}.`);
+    return undefined;
+  };
+
+  /** After a revoke answered 500: whether the client is gone all the same, as only a read that lists the clients can say. */
+  const clientGone = async (client: string): Promise<boolean> => {
+    try {
+      const now = await api<DevicesView>(PATH);
+      accept(now);
+      return now.clients !== undefined && !now.clients.some((c) => c.id === client);
+    } catch {
+      void polled.reload();
+      return false;
+    }
+  };
+
   const run = async (asked: Asked) => {
     const { action } = asked;
     setAsking(undefined);
@@ -92,26 +146,20 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
     let sent = false;
     try {
       // The server asks for a signature once the Mac has a passkey, as for removing a device's passkey.
-      // Not known while the page still reads it or could not. The config view says it too, and needs no file about the
-      // devices' passkeys; without an answer it is signed, and the server says what is wrong.
-      const registered =
-        passkey ??
-        (await api<ConfigView>("/api/admin/config").then(
-          (config) => config.passkey,
-          () => true,
-        ));
-      const assertion = !registered ? undefined : await signChange({ kind: "admin", action }, remote);
+      const assertion = !(await macPasskey()) ? undefined : await signChange({ kind: "admin", action }, remote);
       sent = true;
-      const answer = await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) });
-      answers.current++;
-      setView(answer);
+      accept(await api<DevicesView>(PATH, { action, ...(assertion !== undefined ? { assertion } : {}) }));
       const name = nameOf(asked);
       setDone(name === undefined ? "Signed out everywhere." : `Revoked ${name}.`);
       // This page's own session ended with it: the answer brings the sign-in screen.
       if (action.id === "sign-out-everywhere" || ("device" in asked && asked.device.current)) ask();
     } catch (e) {
-      setFailed(failure(e, sent));
-      if (sent) void polled.reload();
+      if (action.id === "client-revoke" && sent && leftSomething(e)) {
+        setFailed((await clientGone(action.client)) ? { title: "Revoked, but something is left", text: (e as Error).message } : failure(e, sent));
+      } else {
+        setFailed(failure(e, sent));
+        if (sent) void polled.reload();
+      }
     } finally {
       setBusy(false);
     }
@@ -170,14 +218,25 @@ function DevicesSection({ passkey, changes }: { passkey: boolean | undefined; ch
           }
         />
       </section>
-      {view !== undefined && <Clients clients={view.clients} busy={busy} onRevoke={(client) => open({ action: { id: "client-revoke", client: client.id }, client })} />}
-      {asking !== undefined && <Question asked={asking} onNo={() => setAsking(undefined)} onYes={() => void run(asking)} />}
+      {view !== undefined && (
+        <Clients
+          clients={view.clients}
+          signingKeys={view.keys}
+          noPasskey={passkey === false || macHasNone}
+          remote={remote}
+          busy={busy}
+          onRevoke={(client) => open({ action: { id: "client-revoke", client: client.id }, client })}
+          onRegister={(client) => void openRegister(client)}
+        />
+      )}
+      {registering !== undefined && <RegisterKey client={registering} name={clientName(registering)} onClose={() => setRegistering(undefined)} onRegister={(action) => register(registering, action)} />}
+      {asking !== undefined && <Question asked={asking} signingKeys={view?.keys} onNo={() => setAsking(undefined)} onYes={() => void run(asking)} />}
     </>
   );
 }
 
 /** Asks before a revoke or signing out everywhere: what it does, and what stays. */
-function Question({ asked, onNo, onYes }: { asked: Asked; onNo: () => void; onYes: () => void }) {
+function Question({ asked, signingKeys, onNo, onYes }: { asked: Asked; signingKeys: readonly SigningKeyRow[] | undefined; onNo: () => void; onYes: () => void }) {
   const name = nameOf(asked);
   return (
     <Dialog
@@ -201,6 +260,11 @@ function Question({ asked, onNo, onYes }: { asked: Asked; onNo: () => void; onYe
           <p>
             This is the client whose id starts with <code>{shortId(asked.client)}</code>. Its access and its tokens end at once. To come back it must register and be approved again.
           </p>
+          {keyOf(asked.client, signingKeys) !== undefined ? (
+            <p>Its signing key goes too, and answers that key signed will stop counting as signed.</p>
+          ) : (
+            signingKeys === undefined && asked.client.kind === "app" && <p>The signing keys could not be read. A key this client has goes too, and answers that key signed will stop counting as signed.</p>
+          )}
           <p>This signs no browser out.</p>
         </>
       ) : (
