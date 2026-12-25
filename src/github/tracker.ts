@@ -7,11 +7,13 @@ import { readStatus } from "./labels.js";
 import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
+  addIssueBlocker,
   closeIssue,
   commentOnIssue,
   createFollowUpIssue,
   createNewIssue,
   createTicket,
+  createTrackIssue,
   fetchIssueBrief,
   fetchIssueBriefs,
   fetchIssueConversation,
@@ -118,6 +120,10 @@ export class GitHubTracker implements Tracker {
     return createFollowUpIssue(this.client, repo, title, body);
   }
 
+  createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    return createTrackIssue(this.client, repo, title, body);
+  }
+
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
     const items = await listOpenIssuesBy(this.client, repo, creator, since);
     return items.map((item) => ({ ref: ticketFromParts({ ...repo, number: item.number }), body: item.body, createdAt: item.createdAt, url: item.url }));
@@ -125,6 +131,10 @@ export class GitHubTracker implements Tracker {
 
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void> {
     return linkSubIssue(this.client, track, ticket);
+  }
+
+  addBlocker(ticket: TicketRef, blocker: TicketRef): Promise<boolean> {
+    return addIssueBlocker(this.client, ticket, blocker);
   }
 
   closeTicket(ref: TicketRef): Promise<void> {

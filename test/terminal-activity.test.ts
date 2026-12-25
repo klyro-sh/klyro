@@ -91,6 +91,7 @@ const SAMPLES: readonly Sample[] = [
   onTicket("ticket add", "--title", M, "--body-file", M, "--repo", M),
   bare("ticket issue", "--title", M, "--body-file", M),
   onTicket("ticket close", "--body-file", M),
+  { argv: ["ticket", "block", URL_OF(2), "--by", URL_OF(3)], subject: "O/r#2 O/r#3", failed: "O/r#2 O/r#3" },
   onTicket("ticket priority", M),
   onTicket("ticket status", M),
   onTicket("ticket approve-merge"),

@@ -149,8 +149,22 @@ export interface Tracker {
    * whether the ticket was opened, and the tracker's own error when it refused.
    */
   createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
+  /**
+   * Opens a parent issue that carries the track mark and no status, on no
+   * parent. A missing mark is created first, and that step's failure is the
+   * tracker's own error. The issue is opened and marked in one request, sent
+   * and settled as `createFollowUp` does.
+   */
+  createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]>;
   linkTicket(track: TicketRef, ticket: TicketRef): Promise<void>;
+  /**
+   * Makes `blocker` block `ticket`: true when it added the link, false when
+   * the link was there, and then nothing is written. A failed write counts as
+   * done when a second read finds the link; otherwise its error is thrown.
+   * Refuses a ticket that blocks itself, and the reverse of a link that exists.
+   */
+  addBlocker(ticket: TicketRef, blocker: TicketRef): Promise<boolean>;
   /** Closes a ticket as completed, for a change that merged without closing it. */
   closeTicket(ref: TicketRef): Promise<void>;
 }

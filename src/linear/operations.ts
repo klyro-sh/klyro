@@ -108,9 +108,28 @@ export const operations = {
     z.object({ issueLabelCreate: z.object({ success: z.literal(true), issueLabel: withId }) }),
     "mutation Label($input: IssueLabelCreateInput!) { issueLabelCreate(input: $input) { success issueLabel { id } } }",
   ),
-  createIssue: operation<Input<{ teamId: string; stateId?: string; title: string; description: string; parentId?: string }>>()(
+  createIssue: operation<Input<{ teamId: string; stateId?: string; title: string; description: string; parentId?: string; labelIds?: string[] }>>()(
     z.object({ issueCreate: z.object({ success: z.literal(true), issue: issueSchema }) }),
     `mutation Create($input: IssueCreateInput!) { issueCreate(input: $input) { success issue { ${ISSUE_FIELDS} } } }`,
+  ),
+  /** What this issue does to others: it blocks them, or is a duplicate of them. */
+  relationsFrom: operation<PageById>()(
+    z.object({ issue: z.object({ relations: pageOf(z.object({ type: nonEmpty, relatedIssue: withId })) }) }),
+    `query RelationsFrom($id: String!, $after: String) {
+      issue(id: $id) { relations(first: 50, after: $after) { nodes { type relatedIssue { id } } ${PAGE_INFO} } }
+    }`,
+  ),
+  /** What others do to this issue: they block it, or are duplicates of it. */
+  relationsTo: operation<PageById>()(
+    z.object({ issue: z.object({ inverseRelations: pageOf(z.object({ type: nonEmpty, issue: withId })) }) }),
+    `query RelationsTo($id: String!, $after: String) {
+      issue(id: $id) { inverseRelations(first: 50, after: $after) { nodes { type issue { id } } ${PAGE_INFO} } }
+    }`,
+  ),
+  /** With the type `blocks`, `issueId` blocks `relatedIssueId`. Linear replaces a conflicting relation between the two. */
+  createRelation: operation<Input<{ type: "blocks"; issueId: string; relatedIssueId: string }>>()(
+    z.object({ issueRelationCreate: z.object({ success: z.literal(true) }) }),
+    "mutation Relate($input: IssueRelationCreateInput!) { issueRelationCreate(input: $input) { success } }",
   ),
   createComment: operation<Input<{ issueId: string; body: string }>>()(
     z.object({ commentCreate: z.object({ success: z.literal(true), comment: withId.extend({ url: z.url() }) }) }),
