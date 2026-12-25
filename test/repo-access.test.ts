@@ -196,6 +196,18 @@ describe("repoAccess.github processes", () => {
     ]);
   });
 
+  it.each([
+    ["-o", "r"],
+    ["..", "r"],
+    ["o", "r/x"],
+    ["", "r"],
+    ["o", ""],
+  ])("makes no checkout of the repo %j/%j, and starts no git", async (owner, repo) => {
+    const { run, calls } = recorder();
+    await expect(github.checkout(run, owner, repo, "/d")).rejects.toThrow("is not a repository");
+    expect(calls).toEqual([]);
+  });
+
   it("asks gh api for push access, and says yes only for code 0 and true", async () => {
     const yes = recorder({ code: 0, stdout: "true\n" });
     expect(await github.canPush(yes.run, "o/r")).toBe(true);

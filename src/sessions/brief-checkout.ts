@@ -2,7 +2,6 @@ import { mkdir, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 import { repoAccessFor } from "../codehost/registry.js";
 import type { Runner, RunResult } from "../exec.js";
-import { parseRepo } from "../github/refs.js";
 import { inSession } from "../owner-only.js";
 import type { Env } from "../paths.js";
 import { type TicketRef, ticketRepo, ticketShortId } from "../refs.js";
@@ -39,7 +38,9 @@ function gitSaid(result: RunResult): string {
  * removes the folder this call made.
  */
 export async function checkoutForBrief(run: Runner, env: Env, cwd: string, ref: TicketRef): Promise<BriefCheckout> {
-  const { owner, repo } = parseRepo(ticketRepo(ref));
+  const name = ticketRepo(ref);
+  // The code host checks the name by its own rules before it starts git.
+  const [owner = "", repo = ""] = name.split("/");
   const path = join(await parentFolder(env, cwd), `code-${ticketShortId(ref)}`);
   try {
     // Not recursive, so a file, a folder or a symlink of that name is refused, and the files go nowhere else.
@@ -50,8 +51,8 @@ export async function checkoutForBrief(run: Runner, env: Env, cwd: string, ref: 
   }
   try {
     const cloned = await repoAccessFor(ref).checkout(run, owner, repo, path);
-    if (cloned.code !== 0) throw new Error(`could not check out ${owner}/${repo}: ${gitSaid(cloned)}`);
-    return { ...(await headOf(run, path, `${owner}/${repo}`)), path };
+    if (cloned.code !== 0) throw new Error(`could not check out ${name}: ${gitSaid(cloned)}`);
+    return { ...(await headOf(run, path, name)), path };
   } catch (error) {
     const why = error instanceof Error ? error.message : String(error);
     try {
