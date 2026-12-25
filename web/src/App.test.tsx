@@ -1320,6 +1320,44 @@ describe("Updates", () => {
     expect(screen.getByText("fetching origin/main")).toBeTruthy();
   });
 
+  describe("over Tailscale", () => {
+    const sent = () => calls.filter((c) => c.path === "/api/updates/run" && c.body !== undefined).map((c) => c.body);
+    let get: ReturnType<typeof vi.fn>;
+
+    beforeEach(() => {
+      vi.stubGlobal("PublicKeyCredential", { parseCreationOptionsFromJSON: (o: unknown) => o, parseRequestOptionsFromJSON: (o: unknown) => o });
+      get = vi.fn(async () => ({ toJSON: () => ({ id: "cred" }) }));
+      Object.defineProperty(navigator, "credentials", { value: { get }, configurable: true });
+      vi.stubGlobal("confirm", () => true);
+      at("/system?tab=updates");
+      routes["GET /api/decisions"] = { decisions: [], passkey: true, remote: true, full: true };
+      routes["GET /api/updates"] = updatesView;
+      routes["POST /api/sign/challenge"] = { challenge: "abc" };
+      routes["POST /api/updates/run"] = updatesView;
+    });
+
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, "credentials");
+    });
+
+    it("signs an update with a remote passkey over exactly that", async () => {
+      render(<App remote />);
+      const update = await screen.findByRole("button", { name: "Update" });
+      await act(async () => fireEvent.click(update));
+      await waitFor(() => expect(sent()).toEqual([{ assertion: { id: "cred" } }]));
+      expect(calls.find((c) => c.path === "/api/sign/challenge")?.body).toEqual({ action: { kind: "update" } });
+    });
+
+    it("starts no update when the passkey is declined", async () => {
+      get.mockRejectedValue(new DOMException("The prompt was closed.", "NotAllowedError"));
+      render(<App remote />);
+      const update = await screen.findByRole("button", { name: "Update" });
+      await act(async () => fireEvent.click(update));
+      expect(await screen.findByText(/The prompt was closed\./)).toBeTruthy();
+      expect(sent()).toEqual([]);
+    });
+  });
+
   it("says why it cannot update, and offers no button", async () => {
     at("/system?tab=updates");
     routes["GET /api/updates"] = { ...updatesView, blocked: "/k has local changes; commit or discard them first" };

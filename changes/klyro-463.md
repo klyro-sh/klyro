@@ -1,4 +1,4 @@
 ---
-type: change
+type: fix
 ---
-Klyro's own browser check now opens the dialog of every action on a phone, such as starting a worker, stopping a session or approving a merge. It fails when a dialog does not fit the screen, when closing it loses your place, or when opening or cancelling one would run anything.
+Update and Rebuild on the Updates tab now work on your phone: the page asks for its passkey first, where Klyro used to refuse the update. Klyro's own browser check also opens the dialog of every action on a phone now, and fails when one does not fit the screen, or when opening or cancelling it would run anything.

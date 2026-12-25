@@ -1,7 +1,9 @@
 import { useEffect, useState } from "react";
 import { AUTO_SKIP_THRESHOLD, AUTO_TICK_MINUTES, type ChangeEntry, type UpdatesView } from "../../../src/web/shared";
+import { useActions } from "../action-dialog";
 import { ago, api } from "../api";
 import { Badge, type BadgeTone, Button, Card, EmptyState, ErrorState, LoadingState } from "../components";
+import { signWithPasskey } from "../passkey";
 import { RelatedBar } from "../related";
 import { usePoll } from "../usePoll";
 import { settingHref } from "./settings/areas";
@@ -11,6 +13,7 @@ const TYPE_LABEL: Record<ChangeEntry["type"], string> = { feature: "New", fix: "
 const TYPE_TONE: Record<ChangeEntry["type"], BadgeTone> = { feature: "accent", fix: "good", change: "neutral" };
 
 export function Updates() {
+  const { remote } = useActions();
   const [busy, setBusy] = useState<"check" | "run">();
   const [error, setError] = useState<string>();
   // Kept apart from the polled view: the reload after a check carries no fetch result.
@@ -30,7 +33,9 @@ export function Updates() {
     setBusy(kind);
     setError(undefined);
     try {
-      const view = await api<UpdatesView>(kind === "check" ? "/api/updates/check" : "/api/updates/run", {});
+      // Over Tailscale an update runs only with a remote passkey's signature, as away mode does.
+      const assertion = kind === "run" && remote ? await signWithPasskey(await api("/api/sign/challenge", { action: { kind: "update" } })) : undefined;
+      const view = await api<UpdatesView>(kind === "check" ? "/api/updates/check" : "/api/updates/run", assertion !== undefined ? { assertion } : {});
       setShown(view);
       if (kind === "check") setOffline(view.fetchFailed === true);
       if (kind === "run") setFast(true);
