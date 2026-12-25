@@ -18,6 +18,7 @@ import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { RemoteKeyStore } from "../src/decisions/remote-keys.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { addKey, appWithKey, commandsIn, DAMAGED, HELD, hold } from "./app-keys.js";
 
 /** Makes the nth write of a decision file fail with "disk full", once armed. */
 const disk = vi.hoisted(() => ({ failOn: 0, writes: 0 }));
@@ -1123,7 +1124,7 @@ describe("klyro passkey remove", () => {
     const w = await removeWorld();
     const file = join(w.paths.stateDir, "passkey.json");
     await writeFile(file, "{");
-    expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\nThe passkey file could not be read, so every sign-in device was forgotten.\n");
+    expect(await w.remove()).toBe("Removed the passkey. Register a new one on the inbox page.\nThe passkey file could not be read, so every sign-in device, every OAuth client, every app signing key was forgotten.\n");
     await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
     expect(await w.identity.devices()).toEqual([]);
     expect(JSON.parse(await readFile(join(w.paths.stateDir, "identity", "sessions.json"), "utf8"))).toEqual({ version: 1, sessions: [] });
@@ -1138,7 +1139,7 @@ describe("klyro passkey remove", () => {
     const devices = join(w.paths.stateDir, "identity", "devices.json");
     await rm(devices);
     await mkdir(devices);
-    expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\nCould not forget the devices it signed in: /);
+    expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\n.*every OAuth client, every app signing key was forgotten\.\nCould not forget the devices it signed in: /);
     await expect(stat(file)).rejects.toMatchObject({ code: "ENOENT" });
     expect(w.failed()).toBe(true);
   });
@@ -1157,6 +1158,92 @@ describe("klyro passkey remove", () => {
     expect(await w.remove()).toMatch(/^Removed the passkey\. Register a new one on the inbox page\.\n/);
     expect(await w.passkeys.read()).toBeUndefined();
     expect(await readFile(devices, "utf8")).toBe("{");
+  });
+
+  /** `removeWorld` with an app and its key approved by this passkey, one approved by another, and a key whose client is gone. */
+  async function appWorld() {
+    const w = await removeWorld();
+    const own = await appWithKey(w.identity, (await w.passkeys.read())?.id ?? "", "Own");
+    const other = await appWithKey(w.identity, "other-passkey", "Other");
+    await addKey(w.identity, "gone-client", { label: "Lone", approved: async () => true });
+    const keysFile = w.identity.appKeys.file;
+    const keys = async () => (await w.identity.appKeys.list()).map((k) => k.label);
+    const clients = async () => (await w.identity.clients.list()).map((c) => c.id);
+    const tear = () => writeFile(join(w.paths.stateDir, "passkey.json"), "{");
+    return { ...w, own, other, keysFile, keys, clients, tear, devicesFile: join(w.paths.stateDir, "identity", "devices.json") };
+  }
+
+  it("takes the keys of the clients it approved, and no other", async () => {
+    const w = await appWorld();
+    expect(await w.remove()).toContain("1 OAuth client it approved and 1 app signing key");
+    expect(w.failed()).toBe(false);
+    expect([await w.clients(), await w.keys()]).toEqual([[w.other.client], ["Other", "Lone"]]);
+  });
+
+  it("keeps the passkey removed when the keys' step fails, and names what ends the key", async () => {
+    const w = await appWorld();
+    await hold(w.keysFile);
+    const out = await w.remove();
+    expect(w.failed()).toBe(true);
+    expect(await w.passkeys.read()).toBeUndefined();
+    expect(out).toContain(HELD);
+    expect(out).not.toMatch(/move it away|Restore/);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(commandsIn(out)).toEqual([["remote", "keys", "remove", w.own.key.id.slice(0, 12)]]);
+    expect(await w.clients()).toEqual([w.other.client]);
+    const v = await appWorld();
+    await writeFile(v.keysFile, "{");
+    const damaged = await v.remove();
+    expect(v.failed()).toBe(true);
+    expect(damaged).toContain(DAMAGED);
+    expect(damaged).not.toContain(v.paths.stateDir);
+    expect(await readFile(v.keysFile, "utf8")).toBe("{");
+  });
+
+  it("takes no key when the clients' step fails, and names each client left", async () => {
+    const w = await appWorld();
+    await hold(w.identity.clients.file);
+    const out = await w.remove();
+    expect(w.failed()).toBe(true);
+    expect(commandsIn(out)).toEqual([["identity", "clients", "revoke", w.own.client]]);
+    expect(out).not.toContain(w.paths.stateDir);
+    expect(await w.keys()).toEqual(["Own", "Other", "Lone"]);
+  });
+
+  it.each([false, true])("removes every client and key when the passkey file cannot be read (a damaged keys file: %s)", async (damaged) => {
+    const w = await appWorld();
+    await w.tear();
+    if (damaged) await writeFile(w.keysFile, "{");
+    await w.remove();
+    expect(w.failed()).toBe(false);
+    expect([await w.clients(), JSON.parse(await readFile(w.keysFile, "utf8"))]).toEqual([[], { version: 1, keys: [] }]);
+  });
+
+  it.each(["devices", "clients"])("empties a damaged keys file also when the %s step fails", async (step) => {
+    const w = await appWorld();
+    await w.tear();
+    await writeFile(w.keysFile, "{");
+    await hold(step === "devices" ? w.devicesFile : w.identity.clients.file);
+    const out = await w.remove();
+    expect(w.failed()).toBe(true);
+    expect(await w.keys()).toEqual([]);
+    expect(out).toContain("`klyro identity reset`");
+    expect(out).toContain("app signing key was forgotten");
+    expect(out).not.toContain(w.paths.stateDir);
+    if (step === "clients") expect(out).toContain("then `klyro remote keys remove <id>` for each app signing key");
+  });
+
+  it("tells every step that failed when the passkey file cannot be read", async () => {
+    const w = await appWorld();
+    await w.tear();
+    for (const file of [w.devicesFile, w.identity.clients.file, w.keysFile]) await hold(file);
+    const out = await w.remove();
+    expect(w.failed()).toBe(true);
+    expect(out).toContain("Could not forget the devices");
+    expect(out).toContain("The OAuth clients could not be removed");
+    for (const { id } of await w.identity.appKeys.list()) expect(out).toContain(`\`klyro remote keys remove ${id.slice(0, 12)}\``);
+    expect(out).not.toContain("was forgotten");
+    expect(out).not.toContain(w.paths.stateDir);
   });
 });
 

@@ -2,12 +2,14 @@ import type { IncomingMessage } from "node:http";
 import type { z } from "zod";
 import { SignatureError, type Signer } from "../decisions/passkey.js";
 import type { Device, IdentityStore, SessionClaim } from "../identity/store.js";
+import { remainsOfPasskey } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 import { apiPath, type Handlers, HttpError, matchRoute, OPEN_ROUTE_IDS } from "./api.js";
 import type { OpenSessions } from "./open-sessions.js";
 import type { signInBody } from "./schemas.js";
 import type { InboxServerDeps } from "./server.js";
 import { NEEDS_CODE } from "./shared-admin.js";
+import { toStandardError } from "./stderr.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */
 export interface SignInConfig {
@@ -36,12 +38,14 @@ export interface SignInPage {
 
 /** What sign-in uses, whichever server the page is on. */
 export interface SignInDeps {
-  readonly identity: Pick<IdentityStore, "devices" | "addDevice" | "removeForCredential" | "startSession" | "check" | "endSession">;
+  readonly identity: Pick<IdentityStore, "devices" | "addDevice" | "removeForCredential" | "clients" | "appKeys" | "startSession" | "check" | "endSession">;
   readonly identityCodes: InboxServerDeps["identityCodes"];
   readonly signInConfig: SignInConfig;
   /** What is open on both pages: a sign-out ends its session's at once. */
   readonly openSessions: Pick<OpenSessions, "look">;
   readonly signer: Pick<Signer, "registered" | "signInOptions" | "verifySignIn">;
+  /** Klyro's log; standard error when absent. */
+  readonly log?: ((line: string) => void) | undefined;
 }
 
 /** Fails closed: when nobody can say whether sign-in is on, the page needs it. */
@@ -95,13 +99,19 @@ export function needPageHost(req: IncomingMessage, page: SignInPage): void {
 }
 
 /** Records this browser as a device of the page's passkey `credentialId`, which just signed or was just registered. */
-export async function addBrowser(deps: Pick<SignInDeps, "identity">, page: SignInPage, credentialId: string): Promise<Device> {
+export async function addBrowser(deps: Pick<SignInDeps, "identity" | "log">, page: SignInPage, credentialId: string): Promise<Device> {
   const record = await page.passkey(credentialId);
   if (record === undefined) throw new SignatureError(PASSKEY_GONE);
   const device = await deps.identity.addDevice({ kind: page.kind, label: record.label, credentialId, publicKey: record.publicKey });
   // `klyro passkey remove` and `klyro remote keys remove` delete the passkey, then its devices: one added in between would outlive it.
   if ((await page.passkey(credentialId)) === undefined) {
-    await deps.identity.removeForCredential(credentialId);
+    try {
+      await deps.identity.removeForCredential(credentialId);
+    } catch (error) {
+      // The browser is refused either way; the reason can name a local path, so it stays in the log.
+      const left = await remainsOfPasskey(error, deps.identity, credentialId);
+      (deps.log ?? toStandardError)(`a passkey was removed while its browser was being recorded, and not all it left could be removed: ${(error as Error).message}. ${left.join(" ")}`);
+    }
     throw new SignatureError(PASSKEY_GONE);
   }
   return device;
@@ -113,7 +123,7 @@ const PASSKEY_GONE = "that passkey is no longer registered; start again";
  * The passkey is registered already, so a store that fails is only logged: the
  * first sign-in then needs a code. A passkey that is gone is still refused.
  */
-export async function recordRegisteredBrowser(deps: Pick<SignInDeps, "identity"> & { readonly log?: ((line: string) => void) | undefined }, page: SignInPage, credentialId: string): Promise<void> {
+export async function recordRegisteredBrowser(deps: Pick<SignInDeps, "identity" | "log">, page: SignInPage, credentialId: string): Promise<void> {
   try {
     await addBrowser(deps, page, credentialId);
   } catch (error) {

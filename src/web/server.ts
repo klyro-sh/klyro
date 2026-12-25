@@ -11,6 +11,7 @@ import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type Pub
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
+import { IdentityRemovalError, keysRemain } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
 import { DecisionError } from "../decisions/store.js";
 import { ConfigError } from "../config.js";
@@ -29,6 +30,7 @@ import type { OpenSessions } from "./open-sessions.js";
 import { movedPage } from "./pages.js";
 import { withoutPaths } from "./paths-text.js";
 import { answerBody, batchAnswerBody, batchChallengeBody, challengeBody, emptyBody, passkeyOptionsBody, promptBody, promptChallengeBody, registerBody, roleSetBody, settingsBody } from "./schemas.js";
+import { toStandardError } from "./stderr.js";
 import { withDecisionRelated, withDecisionSettings, type WebViews } from "./views.js";
 import type { SessionTerminals } from "./terminal.js";
 import { UpdateRefused, type UpdatesService } from "../updates.js";
@@ -316,10 +318,6 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
 /** What `dispatch` records a listener's changes with. */
 export function recordingOf(deps: Pick<InboxServerDeps, "identity" | "signInConfig" | "log"> & { readonly activity?: InboxServerDeps["activity"] | undefined }, page: SignInPage): Recording {
   return { log: deps.activity, page, identity: deps.identity, signInConfig: deps.signInConfig, report: deps.log ?? toStandardError };
-}
-
-function toStandardError(line: string): void {
-  process.stderr.write(`${line}\n`);
 }
 
 /**
@@ -827,7 +825,8 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       return undefined;
     }
   };
-  const revokeClient = async (id: string): Promise<void> => {
+  /** Undefined once the client and its signing key are gone; what remains when only the client is. */
+  const revokeClient = async (id: string): Promise<string | undefined> => {
     // Only this text leaves the machine; the reason names a local path.
     const unreadable = (error: unknown): HttpError => {
       log(`the OAuth clients could not be read, so client ${id.slice(0, 8)} was not revoked: ${(error as Error).message}`);
@@ -842,16 +841,21 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       throw unreadable(error);
     }
     if (!all.some((c) => c.id === id && c.approval !== undefined)) throw gone();
-    let removed: Awaited<ReturnType<typeof clients.remove>>;
+    let removed: Awaited<ReturnType<typeof deps.identity.removeClient>>;
     try {
       // It reads the file again under its lock: a client that went in between matches nothing.
-      removed = await clients.remove(id);
+      removed = await deps.identity.removeClient(id);
     } catch (error) {
+      if (error instanceof IdentityRemovalError) {
+        log(`client ${id.slice(0, 8)} was revoked, but its signing key could not be removed: ${error.message}`);
+        return keysRemain(error.failed.keys?.error, deps.identity, [id]);
+      }
       // Any other error, such as a failed write, does not mean that the file could not be read.
       if (error instanceof IdentityStoreError) throw unreadable(error);
       throw error;
     }
     if ("matches" in removed) throw gone();
+    return undefined;
   };
   /** Whether it changed anything; false for a notice settled before. */
   const settleNotice = async (req: IncomingMessage, notice: string): Promise<boolean> => {
@@ -892,12 +896,13 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const { action, assertion } = body as z.infer<typeof devicesBody>;
       const what = deviceActionText(action);
       await signed({ kind: "admin", action }, assertion, what);
+      let remains: string | undefined;
       if (action.id === "settle-notice") {
         if (!(await settleNotice(req, action.notice))) return devicesView(req);
       } else {
         try {
           if (action.id === "sign-out-everywhere") await deps.identity.endAllSessions();
-          else if (action.id === "client-revoke") await revokeClient(action.client);
+          else if (action.id === "client-revoke") remains = await revokeClient(action.client);
           else if (!(await deps.identity.revokeDevice(action.device))) throw new Refusal(`no device has the id ${action.device}; it may be revoked already`);
         } finally {
           await deps.openSessions.look();
@@ -907,6 +912,7 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       const page = action.id === "settle-notice" ? "the Inbox" : "the Access page";
       const command = action.id === "client-revoke" ? "klyro identity clients revoke" : "no CLI command";
       await deps.settings.record(mode.by, `${page}: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      if (remains !== undefined) throw new HttpError(500, `The client was revoked and its access ended. ${remains}`);
       return devicesView(req);
     },
     getHealth: async ({ query }) => admin.health(query.get("refresh") === "1"),

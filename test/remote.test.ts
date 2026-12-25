@@ -1,7 +1,7 @@
 import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { request } from "node:http";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { checkSignedAnswer, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -9,7 +9,14 @@ import { EnrollmentStore, RemoteKeyStore } from "../src/decisions/remote-keys.js
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { OpenSessions } from "../src/web/open-sessions.js";
+import { ActivityLog } from "../src/activity-log.js";
+import { keyFingerprint } from "../src/identity/device-keys.js";
 import { IdentityStore } from "../src/identity/store.js";
+import { Refusal } from "../src/refusal.js";
+import { removeRemotePasskey } from "../src/remote/admin.js";
+import { removeKey } from "../src/remote/keys.js";
+import { checkAccessToken } from "../src/web/oauth.js";
+import { addKey, APP_RESOURCE, appClient, appWithKey, commandsIn, DAMAGED, HELD, hold } from "./app-keys.js";
 import { RemoteAccess, type RemoteSettings } from "../src/remote/access.js";
 import type { ServeRecord } from "../src/remote/serve.js";
 import { isTailnetAddress, type Peer, Tailscale } from "../src/remote/tailscale.js";
@@ -430,6 +437,33 @@ describe("remote passkeys: enrollment and binding", () => {
     expect((await r.call("/api/v1/passkey/options", { body: { code } })).status).toBe(403);
   });
 
+  it("signs in and signs an answer as before beside an app signing key, which no passkey option or file names", async () => {
+    const r = await remote();
+    await r.enroll();
+    const identity = new IdentityStore(r.dir, r.clock);
+    const app = await appClient(identity, r.phone.id);
+    const key = await addKey(identity, app.id);
+    const risky = await r.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const options = await r.call("/api/v1/decisions/deploy/challenge", { body: { chosen: "disk" } });
+    const answered = await r.call("/api/v1/decisions/deploy/answer", { body: { chosen: "disk", note: "", digest: risky.decision.digest, assertion: r.phone.sign(options.json()) } });
+    expect(answered.status, answered.body).toBe(200);
+    let out = "";
+    let failed = false;
+    const program = buildProgram({
+      env: {},
+      paths: { ...(await tempPaths()), stateDir: r.dir },
+      clock: r.clock,
+      run: fakeRunner(() => undefined).run,
+      out: (t) => void (out += t),
+      fail: () => void (failed = true),
+      interactive: async () => 0,
+      stdin: async () => "",
+    });
+    await program.parseAsync(["node", "klyro", "decision", "verify", "deploy"]);
+    expect([out, failed]).toEqual([expect.stringMatching(/^SIGNED "disk"/), false]);
+    for (const text of [await readFile(r.remoteKeys.file, "utf8"), options.body]) for (const part of [key.id, key.publicKey, app.id]) expect(text).not.toContain(part);
+  });
+
   it("binds each passkey to its relying party and origin", async () => {
     const r = await remote();
     await r.enroll();
@@ -571,7 +605,7 @@ describe("RemoteAccess", () => {
 });
 
 describe("klyro remote", () => {
-  async function cli(serve: () => unknown, options: { env?: Record<string, string>; terminal?: boolean } = {}) {
+  async function cli(serve: () => unknown, options: { env?: Record<string, string>; terminal?: boolean; recorded?: boolean } = {}) {
     const paths = await tempPaths();
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC" }));
@@ -594,6 +628,7 @@ describe("klyro remote", () => {
       await buildProgram({
         env: options.env ?? {},
         isTerminal: () => options.terminal ?? true,
+        ...(options.recorded === true ? { atTerminal: () => true } : {}),
         paths,
         clock: new FakeClock(),
         run: runner.run,
@@ -685,8 +720,8 @@ describe("klyro remote", () => {
   });
 
   /** Two remote keys; with `identity`, each has a sign-in device and its session, as has the localhost page. */
-  async function keysWorld(options: { identity?: boolean } = {}) {
-    const k = await cli(() => ({}));
+  async function keysWorld(options: { identity?: boolean } & Parameters<typeof cli>[1] = {}) {
+    const k = await cli(() => ({}), options);
     const clock = new FakeClock();
     const origin = `https://${HOST}:8443`;
     const passkeys = new PasskeyStore(join(k.paths.stateDir, "passkey.json"));
@@ -769,6 +804,347 @@ describe("klyro remote", () => {
     expect(await w.run("remote", "keys", "remove", "phone-key-123456")).toBe("Removed phone (phone-key-12).\n");
     expect(w.failed()).toBe(false);
     await expect(stat(join(w.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+  });
+
+  const PHONE = "phone-key-123456";
+  const TABLET = "tablet-key-123456";
+
+  /** `keysWorld` with an app and its key approved by each device's passkey, and a key whose client is gone. */
+  async function appWorld(options: Parameters<typeof keysWorld>[0] = {}) {
+    const w = await keysWorld(options);
+    const phone = await appWithKey(w.identity, PHONE, "Phone app");
+    const tablet = await appWithKey(w.identity, TABLET, "Tablet app");
+    const lone = await addKey(w.identity, "gone-client", { label: "Lone", approved: async () => true });
+    const keysFile = w.identity.appKeys.file;
+    const clientsFile = w.identity.clients.file;
+    const passkeysFile = w.keys.file;
+    const left = async () => ({
+      passkeys: (await w.keys.list()).map((k) => k.label),
+      clients: (await w.identity.clients.list()).map((c) => c.id),
+      keys: (await w.identity.appKeys.list()).map((k) => k.label),
+    });
+    const texts = () => Promise.all([keysFile, clientsFile, passkeysFile].map((f) => readFile(f, "utf8")));
+    const remove = (id: string) => w.run("remote", "keys", "remove", id);
+    /** Whether the client's token is let in while sign-in is on; without it a request answers 401. */
+    const letIn = async (token: string) => (await checkAccessToken({ identity: w.identity, signInConfig: { signInOn: async () => true } }, token, APP_RESOURCE)) !== undefined;
+    /** Runs every command the text names. */
+    const follow = async (text: string) => {
+      const commands = commandsIn(text);
+      for (const command of commands) await w.run(...command);
+      return commands.map((c) => c.join(" "));
+    };
+    return { ...w, phone, tablet, lone, keysFile, clientsFile, passkeysFile, left, texts, remove, letIn, follow };
+  }
+  type AppWorld = Awaited<ReturnType<typeof appWorld>>;
+  const all = (w: AppWorld) => ({ passkeys: ["phone", "tablet"], clients: [w.phone.client, w.tablet.client], keys: ["Phone app", "Tablet app", "Lone"] });
+
+  /** The removal as the command runs it, and as the page's `remote-key-remove` does. */
+  const ways: Array<[string, (w: AppWorld) => Promise<{ text: string; complete: boolean }>]> = [
+    ["the command", async (w) => ({ text: await w.remove(PHONE), complete: !w.failed() })],
+    [
+      "the page's path",
+      async (w) => {
+        const answer = await removeRemotePasskey({ remoteKeys: w.keys, identity: w.identity }, PHONE);
+        return { text: `${answer?.lines.join("\n")}\n`, complete: answer?.complete === true };
+      },
+    ],
+  ];
+
+  describe.each(ways)("a device's passkey removed by %s", (_name, removal) => {
+    it("takes the clients it approved and their keys, and no other key", async () => {
+      const w = await appWorld();
+      const { text, complete } = await removal(w);
+      expect(text).toBe("Removed phone (phone-key-12).\nRemoved with it: 1 OAuth client it approved and 1 app signing key.\n");
+      expect(complete).toBe(true);
+      expect(await w.left()).toEqual({ passkeys: ["tablet"], clients: [w.tablet.client], keys: ["Tablet app", "Lone"] });
+      expect([await w.letIn(w.phone.token), await w.letIn(w.tablet.token)]).toEqual([false, true]);
+    });
+
+    it("takes no key when the clients' step fails on a held lock, and names each client it approved and no other", async () => {
+      const w = await appWorld();
+      const second = await appWithKey(w.identity, PHONE, "Second app");
+      const release = await hold(w.clientsFile);
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text).toContain(HELD);
+      expect(text).toContain(`\`klyro identity clients revoke ${w.phone.client}\``);
+      expect(text).toContain(`\`klyro identity clients revoke ${second.client}\``);
+      expect(text).not.toContain(w.tablet.client);
+      expect(text).not.toContain(w.paths.stateDir);
+      expect((await w.left()).keys).toEqual(["Phone app", "Tablet app", "Lone", "Second app"]);
+      await release();
+      await w.follow(text);
+      expect(await w.left()).toEqual({ passkeys: ["tablet"], clients: [w.tablet.client], keys: ["Tablet app", "Lone"] });
+    });
+
+    it("gives the reset when the clients cannot be read, and takes no key", async () => {
+      const w = await appWorld();
+      await writeFile(w.clientsFile, "{");
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text).toMatch(/clients that passkey approved could not be removed.*`klyro identity reset`.*then `klyro remote keys remove <id>` for each app signing key/);
+      expect(text).not.toContain(w.paths.stateDir);
+      expect((await w.identity.appKeys.list()).map((k) => k.label)).toEqual(["Phone app", "Tablet app", "Lone"]);
+      expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+    });
+
+    it("still takes the clients and their keys when the devices' step fails", async () => {
+      const w = await appWorld();
+      await writeFile(w.devicesFile, "{");
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text).toContain("Removed with it: 1 OAuth client it approved and 1 app signing key.");
+      expect(text).toMatch(/Could not forget the devices.*`klyro identity reset`/);
+      expect(await w.left()).toEqual({ passkeys: ["tablet"], clients: [w.tablet.client], keys: ["Tablet app", "Lone"] });
+    });
+
+    it("names both when the devices' and the clients' steps fail, and takes no key", async () => {
+      const w = await appWorld();
+      await writeFile(w.devicesFile, "{");
+      await hold(w.clientsFile);
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text).toContain("The OAuth clients that passkey approved could not be removed");
+      expect(text).toContain("Could not forget the devices");
+      expect(text).not.toContain(w.paths.stateDir);
+      expect(await w.left()).toEqual({ ...all(w), passkeys: ["tablet"] });
+    });
+
+    it("names the key that stays when only its step fails, and the command that ends it", async () => {
+      const w = await appWorld();
+      const release = await hold(w.keysFile);
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text).toContain(HELD);
+      expect(text).not.toMatch(/move it away|Restore/);
+      expect(text).not.toContain(w.paths.stateDir);
+      expect((await w.left()).clients).toEqual([w.tablet.client]);
+      await release();
+      expect(await w.follow(text)).toEqual([`remote keys remove ${w.phone.key.id.slice(0, 12)}`]);
+      expect(w.failed()).toBe(false);
+      expect((await w.left()).keys).toEqual(["Tablet app", "Lone"]);
+    });
+
+    it("says that the signing keys are damaged, once and with no path", async () => {
+      const w = await appWorld();
+      await writeFile(w.keysFile, "{");
+      const { text, complete } = await removal(w);
+      expect(complete).toBe(false);
+      expect(text.split(DAMAGED)).toHaveLength(2);
+      expect(text).not.toContain(w.paths.stateDir);
+      expect((await w.identity.clients.list()).map((c) => c.id)).toEqual([w.tablet.client]);
+      expect(await readFile(w.keysFile, "utf8")).toBe("{");
+    });
+  });
+
+  describe("the list of keys", () => {
+    it("shows both kinds, with a signing key's fingerprint and client, labels escaped and no public key", async () => {
+      const w = await appWorld();
+      const odd = await appWithKey(w.identity, TABLET, "a\u001b[2J\u202eb");
+      const out = await w.run("remote", "keys");
+      expect(w.failed()).toBe(false);
+      const line = (key: typeof w.lone, label: string, state: string) => `${key.id}  app signing key  ${keyFingerprint(key.id)}  "${label}"  ${key.origin}  client ${key.client}  ${state}  registered ${key.registeredAt}`;
+      expect(out.split("\n")).toEqual([
+        `phone-key-12  phone  ${w.origin}  registered 1970-01-01T00:00:00.000Z`,
+        `tablet-key-1  tablet  ${w.origin}  registered 1970-01-01T00:00:00.000Z`,
+        line(w.phone.key, "Phone app", "its client is approved"),
+        line(w.tablet.key, "Tablet app", "its client is approved"),
+        line(w.lone, "Lone", "its client is not approved any more, so it signs nothing"),
+        line(odd.key, "a\\u001b[2J\\u202eb", "its client is approved"),
+        "",
+      ]);
+      expect(out).not.toContain(w.phone.key.publicKey);
+      expect(keyFingerprint("0123456789abcdef".repeat(4))).toBe("0123 4567 89ab cdef 0123 4567 89ab cdef");
+      // Reading takes no lock.
+      await hold(w.keysFile);
+      expect(await w.run("remote", "keys")).toBe(out);
+      expect(w.failed()).toBe(false);
+    });
+
+    it("says there are none, and makes no folder", async () => {
+      const k = await cli(() => ({}));
+      expect(await k.run("remote", "keys")).toBe("No remote passkeys.\n");
+      expect(k.failed()).toBe(false);
+      await expect(stat(join(k.paths.stateDir, "identity"))).rejects.toMatchObject({ code: "ENOENT" });
+    });
+
+    it("still lists the other kind when one file cannot be read, and fails", async () => {
+      const w = await appWorld();
+      const before = await readFile(w.keysFile, "utf8");
+      await writeFile(w.keysFile, "{");
+      const passkeysOnly = await w.run("remote", "keys");
+      expect(w.failed()).toBe(true);
+      expect(passkeysOnly).toContain("phone-key-12  phone");
+      expect(passkeysOnly).toContain(DAMAGED);
+      await writeFile(w.keysFile, before);
+      await writeFile(w.passkeysFile, "{");
+      const keysOnly = await w.run("remote", "keys");
+      expect(w.failed()).toBe(true);
+      expect(keysOnly).toContain("The devices' passkeys could not be read (the file does not parse).");
+      expect(keysOnly).not.toContain("No remote passkeys");
+      expect(keysOnly).toContain(w.phone.key.id);
+      for (const out of [passkeysOnly, keysOnly]) expect(out).not.toContain(w.paths.stateDir);
+    });
+
+    it("calls no key one that signs nothing when the clients cannot be read, and fails", async () => {
+      const w = await appWorld();
+      await writeFile(w.clientsFile, "{");
+      const out = await w.run("remote", "keys");
+      expect(w.failed()).toBe(true);
+      for (const key of [w.phone.key, w.tablet.key, w.lone]) expect(out).toContain(key.id);
+      expect(out).toContain("it is not known whether the clients of the app's signing keys are approved");
+      expect(out).not.toContain("signs nothing");
+      expect(out).not.toContain(w.paths.stateDir);
+    });
+
+    it("counts no signing key as a passkey, and changes neither of the passkeys' files", async () => {
+      const w = await appWorld();
+      const copy = join(w.paths.stateDir, "memory", "remote-owner-keys.json");
+      // A store as Klyro builds it, which keeps the public copy.
+      await new RemoteKeyStore(w.passkeysFile, new FakeClock(), copy).syncOwnerKeys();
+      const files = () => Promise.all([w.passkeysFile, copy].map((f) => readFile(f, "utf8")));
+      const before = await files();
+      const added = await appWithKey(w.identity, TABLET);
+      await w.run("remote", "keys");
+      expect(await files()).toEqual(before);
+      for (const text of before) for (const part of [added.key.id, added.key.publicKey, w.lone.id]) expect(text).not.toContain(part);
+
+      let reads = 0;
+      const k = await cli(() => (reads++ === 0 ? {} : withKlyro({ TCP: {}, Web: {} })));
+      await k.run("remote", "setup", "--https-port", "8443");
+      await addKey(new IdentityStore(k.paths.stateDir, new FakeClock()), "client", { approved: async () => true });
+      expect(await k.run("remote", "status")).toContain("No remote passkey yet");
+    });
+  });
+
+  describe("removing a signing key", () => {
+    it.each([64, 6])("removes it and its client by the first %i characters of its id", async (length) => {
+      const w = await appWorld();
+      expect(await w.letIn(w.phone.token)).toBe(true);
+      const out = await w.remove(w.phone.key.id.slice(0, length));
+      expect(out).toBe(`Removed the app signing key "Phone app" (${w.phone.key.id.slice(0, 12)}) and its client ${w.phone.client}, with its tokens.\n`);
+      expect(w.failed()).toBe(false);
+      expect(await w.letIn(w.phone.token)).toBe(false);
+      expect(await w.left()).toEqual({ passkeys: ["phone", "tablet"], clients: [w.tablet.client], keys: ["Tablet app", "Lone"] });
+    });
+
+    it("removes one whose client is gone, also while the clients' lock is held", async () => {
+      const w = await appWorld();
+      await hold(w.clientsFile);
+      expect(await w.remove(w.lone.id)).toContain("its client was gone already");
+      expect(w.failed()).toBe(false);
+      expect((await w.left()).keys).toEqual(["Phone app", "Tablet app"]);
+    });
+
+    it("removes no client whose id only starts with the key's client id", async () => {
+      const w = await appWorld();
+      const short = await addKey(w.identity, w.phone.client.slice(0, 8), { label: "Short", approved: async () => true });
+      await w.remove(short.id);
+      expect(await w.left()).toEqual(all(w));
+    });
+
+    it("changes nothing for a start that is too short or fits nothing, or that fits a passkey and a key", async () => {
+      const w = await appWorld();
+      const [phone] = await w.keys.list();
+      await w.keys.add({ ...phone!, id: `${w.phone.key.id.slice(0, 10)}-passkey`, label: "alike" });
+      const before = await w.texts();
+      await expect(w.remove(w.phone.key.id.slice(0, 8))).rejects.toThrow("names more than one key, so nothing changed");
+      for (const id of [w.phone.key.id.slice(0, 5), "zzzzzzzz"]) expect(await w.remove(id)).toBe(`No remote passkey or app signing key matches ${id}.\n`);
+      expect(await w.texts()).toEqual(before);
+    });
+
+    it("changes nothing for a start that fits two signing keys", async () => {
+      const w = await appWorld();
+      const before = await w.texts();
+      // An id is a hash, so two that start alike are made here, in what the store answers.
+      const alike = (await w.identity.appKeys.list()).map((k) => ({ ...k, id: `abcdef${k.id.slice(6)}` }));
+      vi.spyOn(w.identity.appKeys, "list").mockResolvedValue(alike);
+      await expect(removeKey({ remoteKeys: w.keys, identity: w.identity }, "abcdef", () => {})).rejects.toThrow("names more than one key, so nothing changed");
+      expect(await w.texts()).toEqual(before);
+    });
+
+    it("still removes the key when its client cannot be, and names the command that ends the client", async () => {
+      const w = await appWorld();
+      const release = await hold(w.clientsFile);
+      const out = await w.remove(w.phone.key.id);
+      expect(w.failed()).toBe(true);
+      expect(out).toMatch(/^Removed the app signing key "Phone app"/);
+      expect(out).toContain(HELD);
+      expect(out).not.toContain(w.paths.stateDir);
+      expect(await w.left()).toEqual({ ...all(w), keys: ["Tablet app", "Lone"] });
+      await release();
+      expect(await w.follow(out)).toEqual([`identity clients revoke ${w.phone.client}`]);
+      expect((await w.left()).clients).toEqual([w.tablet.client]);
+
+      await writeFile(w.clientsFile, "{");
+      const unread = await w.remove(w.tablet.key.id);
+      expect(w.failed()).toBe(true);
+      expect(commandsIn(unread)).toEqual([["identity", "reset"]]);
+      expect((await w.identity.appKeys.list()).map((k) => k.label)).toEqual(["Lone"]);
+    });
+
+    it("removes the client when the key cannot be, names the command, and its activity line says it failed", async () => {
+      const w = await appWorld({ recorded: true });
+      const release = await hold(w.keysFile);
+      const out = await w.remove(w.phone.key.id.slice(0, 20));
+      expect(w.failed()).toBe(true);
+      expect(out).toContain(`Removed the client ${w.phone.client}`);
+      expect(out).toContain(HELD);
+      expect(out).not.toMatch(/move it away|Restore/);
+      expect(out).not.toContain(w.paths.stateDir);
+      expect(await w.left()).toEqual({ ...all(w), clients: [w.tablet.client] });
+      const lines = await new ActivityLog({ stateDir: w.paths.stateDir, clock: new FakeClock() }).read(10);
+      expect(lines).toMatchObject([{ action: "remote keys remove", ok: false }]);
+      await release();
+      expect(await w.follow(out)).toEqual([`remote keys remove ${w.phone.key.id.slice(0, 12)}`]);
+      expect((await w.left()).keys).toEqual(["Tablet app", "Lone"]);
+    });
+
+    it.each([{ env: { KLYRO_ROLE: "" } }, { env: { KLYRO_SESSION: "" } }, { env: { KLYRO_ROLE: "manager", KLYRO_SESSION: "x" } }, { terminal: false }])(
+      "is refused with %o, and a passkey's removal is not",
+      async (options: { env?: Record<string, string>; terminal?: boolean }) => {
+        const w = await appWorld(options);
+        const before = await w.texts();
+        for (const id of [w.phone.key.id, w.lone.id.slice(0, 8)]) await expect(w.remove(id)).rejects.toThrow("remove an app signing key yourself, in a terminal");
+        expect(await w.texts()).toEqual(before);
+        expect(await w.remove(PHONE)).toContain("Removed phone (phone-key-12).");
+        expect(w.failed()).toBe(false);
+      },
+    );
+
+    it.each([PHONE, "phone-"])("leaves a passkey removable by %s while the keys' file is damaged, and says so", async (id) => {
+      const w = await appWorld();
+      await writeFile(w.keysFile, "{");
+      const out = await w.remove(id);
+      expect(out).toContain("Removed phone (phone-key-12).");
+      expect(out.split(DAMAGED)).toHaveLength(2);
+      expect(out).not.toContain(w.paths.stateDir);
+      expect(w.failed()).toBe(true);
+      expect((await w.keys.list()).map((k) => k.label)).toEqual(["tablet"]);
+      const none = await w.remove(w.phone.key.id);
+      expect(none).toContain("No remote passkey matches");
+      expect(none).toContain(DAMAGED);
+      expect(w.failed()).toBe(true);
+    });
+
+    it("takes only a whole id while the passkeys' file is damaged", async () => {
+      const w = await appWorld();
+      await writeFile(w.passkeysFile, "{");
+      const before = await w.texts();
+      for (const given of [w.phone.key.id.slice(0, 20), PHONE]) {
+        const refused = w.remove(given);
+        await expect(refused).rejects.toBeInstanceOf(Refusal);
+        await expect(refused).rejects.toThrow("give the whole id of an app signing key");
+      }
+      expect(await w.texts()).toEqual(before);
+      const out = await w.remove(w.phone.key.id);
+      expect(out).toContain('Removed the app signing key "Phone app"');
+      expect(out).toContain("The devices' passkeys could not be read (the file does not parse).");
+      expect(out).not.toContain(w.paths.stateDir);
+      expect(w.failed()).toBe(true);
+      expect((await w.identity.appKeys.list()).map((k) => k.label)).toEqual(["Tablet app", "Lone"]);
+      expect(await readFile(w.passkeysFile, "utf8")).toBe("{");
+    });
   });
 });
 

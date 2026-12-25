@@ -2,14 +2,15 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, enrollmentStore, identityStore, remoteKeyStore, serveRecordStore, settingsService } from "../context.js";
-import { refuseInSession } from "../owner-only.js";
-import { Refusal } from "../refusal.js";
-import { type RemoteAdminDeps, removeRemotePasskey, remoteOff, remoteSetup, remoteState, remoteStatusLines } from "../remote/admin.js";
+import { refuseUnlessOwnerTypes } from "../owner-only.js";
+import { type RemoteAdminDeps, remoteOff, remoteSetup, remoteState, remoteStatusLines } from "../remote/admin.js";
+import { type KeysAnswer, listKeys, removeKey } from "../remote/keys.js";
 import { serveOrigin } from "../remote/serve.js";
 import { Tailscale } from "../remote/tailscale.js";
 import type { CommandIo } from "./tracks.js";
 
 const ENROLL_OWNER_ONLY = "run `klyro remote enroll` yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
+const APP_KEY_OWNER_ONLY = "remove an app signing key yourself, in a terminal on Klyro's machine; a Klyro session or a script never does";
 
 /**
  * `klyro remote …`: Klyro over Tailscale, through `tailscale serve` (SPEC
@@ -60,8 +61,7 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
     .description("Print a one-time code (10 minutes) that lets one of your devices register a passkey on the Tailscale page")
     .action(async () => {
       // Only the owner, typing in a terminal: never a Klyro session, never a script.
-      refuseInSession(deps.env, ENROLL_OWNER_ONLY);
-      if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(ENROLL_OWNER_ONLY);
+      refuseUnlessOwnerTypes(deps, ENROLL_OWNER_ONLY);
       const record = await records.read();
       const { remote: r } = (await loadConfig(deps.paths.configFile)).config;
       if (!r.enabled || record === undefined) throw new Error("remote access is off; run `klyro remote setup` first");
@@ -70,25 +70,23 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
       print(`Open ${serveOrigin(record.host, record.port)}/inbox on your device within 10 minutes and register a passkey with this code. It works once; a new code replaces it.`);
     });
 
-  const keys = remote.command("keys").description("Passkeys registered from your devices over Tailscale");
+  const stores = () => ({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps) });
+  const answer = ({ lines, complete }: KeysAnswer): void => {
+    for (const line of lines) print(line);
+    if (!complete) io.fail();
+  };
+  const keys = remote.command("keys").description("Passkeys registered from your devices over Tailscale, and the mobile app's signing keys");
   keys
     .command("list", { isDefault: true })
-    .description("List them")
-    .action(async () => {
-      const list = await remoteKeyStore(deps).list();
-      if (list.length === 0) return print("No remote passkeys.");
-      for (const k of list) print(`${k.id.slice(0, 12)}  ${k.label}  ${k.origin}  registered ${k.registeredAt}`);
-    });
+    .description("List them; an app signing key with its fingerprint, and whether its client is still approved")
+    .action(async () => answer(await listKeys(stores())));
   keys
     .command("remove <id>")
     // An id is random base64url and may start with a dash: it is still the id, not an option.
     .allowUnknownOption()
     .allowExcessArguments(false)
-    .description("Remove one (by id, or its first 6 or more characters); answers it signed stop counting as signed, and owner rulings it signed become ordinary facts")
-    .action(async (id: string) => {
-      const removed = await removeRemotePasskey({ remoteKeys: remoteKeyStore(deps), identity: identityStore(deps) }, id);
-      if (removed === undefined) return print(`No remote passkey matches ${id}.`);
-      for (const line of removed.lines) print(line);
-      if (!removed.complete) io.fail();
-    });
+    .description(
+      "Remove one (by id, or its first 6 or more characters). A passkey: answers it signed stop counting as signed, owner rulings it signed become ordinary facts, and the OAuth clients it approved go with their app signing keys. An app signing key goes with its client, only for you in a terminal",
+    )
+    .action(async (id: string) => answer(await removeKey(stores(), id, () => refuseUnlessOwnerTypes(deps, APP_KEY_OWNER_ONLY))));
 }

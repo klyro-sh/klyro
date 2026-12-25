@@ -2,8 +2,9 @@ import type { Command } from "commander";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, identityCodes, identityStore } from "../context.js";
 import { MIN_ID_PREFIX, type OAuthClient } from "../identity/oauth.js";
+import { IdentityRemovalError, keysRemain, type Removed } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
-import { refuseInSession } from "../owner-only.js";
+import { refuseUnlessOwnerTypes } from "../owner-only.js";
 import { safeText } from "../text.js";
 import { clientKind } from "../web/shared.js";
 import type { CommandIo } from "./tracks.js";
@@ -25,10 +26,7 @@ const kindOf = (client: OAuthClient): string => (clientKind(client) === "app" ? 
  */
 export function registerIdentityCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
-  const ownerOnly = () => {
-    refuseInSession(deps.env, OWNER_ONLY);
-    if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(OWNER_ONLY);
-  };
+  const ownerOnly = () => refuseUnlessOwnerTypes(deps, OWNER_ONLY);
   const printCode = async () => {
     const { code } = await identityCodes(deps).issue();
     const { inbox, identity: signIn, remote } = (await loadConfig(deps.paths.configFile)).config;
@@ -54,7 +52,7 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
 
   identity
     .command("reset")
-    .description("Forget every sign-in device and session and every OAuth client, then print a new code; passkeys stay as they are")
+    .description("Forget every sign-in device and session and every OAuth client, then print a new code; passkeys and the app's signing keys stay as they are")
     .action(async () => {
       ownerOnly();
       await identityStore(deps).reset();
@@ -79,15 +77,27 @@ export function registerIdentityCommands(program: Command, deps: ContextDeps, io
 
   clients
     .command("revoke <id>")
-    .description(`Remove a client and its tokens; the first ${MIN_ID_PREFIX} or more characters of its id are enough`)
+    .description(`Remove a client, its tokens and its app signing key; the first ${MIN_ID_PREFIX} or more characters of its id are enough`)
     .action(async (id: string) => {
       ownerOnly();
       if (id.length < MIN_ID_PREFIX) throw new Refusal(`give the client's id, or at least its first ${MIN_ID_PREFIX} characters; \`klyro identity clients\` lists them`);
-      const removed = await identityStore(deps).clients.remove(id);
-      if ("matches" in removed) {
-        throw new Refusal(`${removed.matches === 0 ? "no client has" : `${removed.matches} clients have`} an id that starts with ${safeText(id)}, so nothing changed; \`klyro identity clients\` lists them`);
+      const store = identityStore(deps);
+      const say = ({ clients: gone, keys }: Removed) => {
+        for (const c of gone) print(`Removed ${c.approval === undefined ? "the waiting client" : "the client"} ${c.id}  ${nameOf(c)}  ${safeText(c.origin)}, with its tokens${keys.length > 0 ? " and its app signing key" : ""}.`);
+      };
+      try {
+        const removed = await store.removeClient(id);
+        if ("matches" in removed) {
+          throw new Refusal(`${removed.matches === 0 ? "no client has" : `${removed.matches} clients have`} an id that starts with ${safeText(id)}, so nothing changed; \`klyro identity clients\` lists them`);
+        }
+        say(removed);
+      } catch (error) {
+        // Only the key's step is told of here: the client is gone, so this is no refusal and no plain failure.
+        if (!(error instanceof IdentityRemovalError)) throw error;
+        say(error.removed);
+        print(await keysRemain(error.failed.keys?.error, store, error.removed.clients.map((c) => c.id)));
+        io.fail();
       }
-      print(`Removed ${removed.approval === undefined ? "the waiting client" : "the client"} ${removed.id}  ${nameOf(removed)}  ${safeText(removed.origin)}, with its tokens.`);
       if (!(await loadConfig(deps.paths.configFile)).config.identity.signIn) print(SIGN_IN_OFF);
     });
 }

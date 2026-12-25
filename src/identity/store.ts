@@ -6,8 +6,10 @@ import { coseAlgorithm } from "../crypto/passkey-algorithm.js";
 import { writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import { fileExists, hashToken, IDENTITY_LOCK, IdentityStoreError, newToken, readStore, sameHash, TOKEN } from "./common.js";
+import { type DeviceKey, DeviceKeyStore } from "./device-keys.js";
 import { NoticeStore } from "./notices.js";
-import { OAuthClientStore } from "./oauth.js";
+import { type OAuthClient, OAuthClientStore } from "./oauth.js";
+import { IdentityRemovalError, messagesOf, type Removed } from "./removal.js";
 
 export { IdentityStoreError };
 
@@ -23,6 +25,13 @@ export { IdentityStoreError };
  * `clients` holds the OAuth clients and their tokens in a file and under a
  * lock of its own (oauth.ts). A reset and a removed or replaced passkey reach
  * it too.
+ *
+ * `appKeys` holds the mobile app's signing keys, also in a file and under a
+ * lock of its own (device-keys.ts). A key ends with its client: every removal
+ * here takes the clients first and then the keys of exactly those clients, so
+ * a registration at the same time, which asks for its client under the keys'
+ * lock, leaves no key that counts. Only a reset leaves the keys: they stay to
+ * check older signatures, and sign nothing without their client.
  *
  * `notices` says which devices and clients the owner knows of, in a third file
  * with its own lock (notices.ts). Nothing here changes it: ids are random and
@@ -104,6 +113,8 @@ export class IdentityStore {
   readonly sessionsFile: string;
   /** The OAuth clients and their tokens (`oauth.json`). */
   readonly clients: OAuthClientStore;
+  /** The mobile app's signing keys (`device-keys.json`). */
+  readonly appKeys: DeviceKeyStore;
   /** The devices and approved clients the owner has not confirmed yet (`notices.json`). */
   readonly notices: NoticeStore;
 
@@ -115,6 +126,7 @@ export class IdentityStore {
     this.devicesFile = join(stateDir, "identity", "devices.json");
     this.sessionsFile = join(stateDir, "identity", "sessions.json");
     this.clients = new OAuthClientStore(join(stateDir, "identity", "oauth.json"), clock);
+    this.appKeys = new DeviceKeyStore(join(stateDir, "identity", "device-keys.json"), clock);
     this.notices = new NoticeStore(join(stateDir, "identity", "notices.json"), clock, { devices: () => this.devices(), clients: () => this.clients.list() });
   }
 
@@ -144,18 +156,42 @@ export class IdentityStore {
 
   /**
    * Deletes the devices the passkey `credentialId` enrolled and their sessions,
-   * and the OAuth clients it approved. Delete the passkey itself first: an
-   * approval looks for it under the clients' lock, which this takes afterwards.
+   * and the OAuth clients it approved with their signing keys. Delete the
+   * passkey itself first: an approval looks for it under the clients' lock,
+   * which this takes afterwards. A step that fails stops no other, but for the
+   * keys: without the removed clients none is known to go. Then it throws an
+   * `IdentityRemovalError` that names every step that failed.
    */
-  async removeForCredential(credentialId: string): Promise<void> {
-    await bothSides(
-      () => this.removeDevices(credentialId),
-      () => this.clients.removeForCredential(credentialId),
-    );
+  async removeForCredential(credentialId: string): Promise<Removed> {
+    const devices = await settled(() => this.dropDevices(() => credentialId));
+    const clients = await settled(() => this.clients.removeForCredential(credentialId));
+    return finished(devices, clients, "error" in clients ? NO_KEYS : await settled(() => this.keysOf(clients.value)));
   }
 
-  private async removeDevices(credentialId: string): Promise<void> {
-    await this.dropDevices(() => credentialId);
+  /**
+   * Removes the one client whose id is or starts with `id`, then its signing
+   * key. As `clients.remove`, it changes nothing and answers how many match
+   * when that is not one. A client that could not be removed throws as it came;
+   * a key that could not, after its client went, an `IdentityRemovalError`.
+   */
+  async removeClient(id: string): Promise<Removed | { readonly matches: number }> {
+    const client = await this.clients.remove(id);
+    if ("matches" in client) return client;
+    return finished(NOTHING, { value: [client] }, await settled(() => this.keysOf([client])));
+  }
+
+  /** Removes a signing key the owner named, after its client. A client that cannot be removed does not keep the key. */
+  async removeAppKey(key: DeviceKey): Promise<Removed> {
+    const clients = await settled(() => this.clients.removeExactly(key.client));
+    const keys = await settled(async () => [(await this.appKeys.remove(key.id)) ?? key]);
+    return finished(NOTHING, clients, keys);
+  }
+
+  /** Removes the signing keys of clients that just went. With none it still reads the file, so that a damaged one is told of. */
+  private async keysOf(clients: readonly OAuthClient[]): Promise<readonly DeviceKey[]> {
+    if (clients.length > 0) return this.appKeys.removeClients(clients.map((c) => c.id));
+    await this.appKeys.list();
+    return [];
   }
 
   /**
@@ -337,21 +373,26 @@ export class IdentityStore {
   }
 
   /**
-   * Forgets every device, session and OAuth client, after a passkey whose record
-   * could not be read was removed: with no credential id to match, all of them go.
-   * Like `reset`, it rewrites the files without reading them, so a file that does
-   * not parse cannot keep a device. Nothing was ever enrolled: it creates no file or folder.
+   * Forgets every device, session, OAuth client and signing key, after a passkey
+   * whose record could not be read was removed: with no credential id to match,
+   * all of them go. Like `reset`, it rewrites the files without reading them, so a
+   * file that does not parse cannot keep a device. A step that fails stops no
+   * other; an `IdentityRemovalError` then names each. Nothing was ever enrolled: it creates no file or folder.
    */
   async forgetAll(): Promise<void> {
-    await bothSides(
-      async () => {
-        if (await fileExists(this.devicesFile)) await this.emptyDevices();
-      },
-      () => this.clients.clear(),
-    );
+    const devices = await settled(async () => {
+      if (await fileExists(this.devicesFile)) await this.emptyDevices();
+    });
+    const clients = await settled(() => this.clients.clear());
+    const keys = await settled(() => this.appKeys.clear());
+    finished(devices, "error" in clients ? clients : { value: [] }, "error" in keys ? keys : NO_KEYS);
   }
 
-  /** Forgets every device, session and OAuth client, without reading the files: a torn or hand-edited store is replaced too. */
+  /**
+   * Forgets every device, session and OAuth client, without reading the files: a
+   * torn or hand-edited store is replaced too. The signing keys' file is neither
+   * read nor changed, as the passkeys' are not.
+   */
   async reset(): Promise<void> {
     await bothSides(
       () => this.emptyDevices(),
@@ -402,20 +443,35 @@ export class IdentityStore {
   }
 }
 
-/** Runs the change to the devices and sessions, then the one to the OAuth clients, whatever the first did; the first failure is thrown as it came. */
+/** Runs the change to the devices and sessions, then the one to the OAuth clients, whatever the first did. One failure is thrown as it came, two as one error that tells both. */
 async function bothSides(devices: () => Promise<void>, clients: () => Promise<void>): Promise<void> {
-  const [first, second] = [await settled(devices), await settled(clients)];
-  const failed = first ?? second;
-  if (failed !== undefined) throw failed.error;
+  const failed = [await settled(devices), await settled(clients)].filter((step) => "error" in step);
+  if (failed.length > 1) throw new IdentityStoreError(messagesOf(failed));
+  if (failed[0] !== undefined) throw failed[0].error;
 }
 
-async function settled(run: () => Promise<void>): Promise<{ readonly error: unknown } | undefined> {
+type Settled<T> = { readonly value: T } | { readonly error: unknown };
+const NOTHING: Settled<unknown> = { value: undefined };
+const NO_KEYS: Settled<readonly DeviceKey[]> = { value: [] };
+
+async function settled<T>(run: () => Promise<T>): Promise<Settled<T>> {
   try {
-    await run();
-    return undefined;
+    return { value: await run() };
   } catch (error) {
     return { error };
   }
+}
+
+/** What a removal's steps took away; throws an `IdentityRemovalError` with that and every failure when one failed. */
+function finished(devices: Settled<unknown>, clients: Settled<readonly OAuthClient[]>, keys: Settled<readonly DeviceKey[]>): Removed {
+  const removed = { clients: "error" in clients ? [] : clients.value, keys: "error" in keys ? [] : keys.value };
+  const failed = {
+    ...("error" in devices ? { devices } : {}),
+    ...("error" in clients ? { clients } : {}),
+    ...("error" in keys ? { keys } : {}),
+  };
+  if (Object.keys(failed).length > 0) throw new IdentityRemovalError(failed, removed);
+  return removed;
 }
 
 /** The session `claim` opens at `now`: the right token on the right origin and address, of a device that is still there, not expired. */

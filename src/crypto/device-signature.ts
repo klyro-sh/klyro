@@ -6,7 +6,8 @@ import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto
  * signature is checked. Every check of a device key's signature goes through
  * this file, so the signed bytes have one definition.
  *
- * Nothing calls it yet but the key store, `src/identity/device-keys.ts`.
+ * Only the key store, `src/identity/device-keys.ts`, calls it yet: keys can be
+ * listed and removed, but none can be registered or sign anything.
  */
 
 /**

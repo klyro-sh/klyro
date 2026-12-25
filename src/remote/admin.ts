@@ -3,8 +3,8 @@ import type { Clock } from "../clock.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { KlyroConfig } from "../config.js";
 import type { RemoteKey, RemoteKeyStore } from "../decisions/remote-keys.js";
-import { type IdentityStore, IdentityStoreError } from "../identity/store.js";
-import { LockTimeoutError } from "../lock.js";
+import { causeWithoutPath, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
+import type { IdentityStore } from "../identity/store.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { backendUrl, checkServe, isKlyroRoute, planRemoval, planServe, PREFERRED_HTTPS_PORT, type ServeRecordStore, serveOrigin } from "./serve.js";
 import { type Tailscale, TailscaleError } from "./tailscale.js";
@@ -141,15 +141,16 @@ export function remoteStatusLines(state: RemoteState, keys: readonly RemoteKey[]
 }
 
 /**
- * Removes a remote passkey, then the devices it signed in and their sessions,
- * for the page and `klyro remote keys remove`. The key goes first and stays
+ * Removes a remote passkey, then the devices it signed in with their sessions
+ * and the OAuth clients it approved with their signing keys, for the page and
+ * `klyro remote keys remove`. The key goes first and stays
  * removed when a later step fails: its public copy that may still hold it, or
- * its sign-in. `complete` is false then, and the lines say why; neither
- * failure stops the other step. No line holds a path or an error's message:
+ * its sign-in. `complete` is false then, and the lines say why; no
+ * failure stops the other steps. No line holds a path or an error's message:
  * the page sends them to a phone as they are. Undefined when no key matches.
  */
 export async function removeRemotePasskey(
-  deps: { readonly remoteKeys: Pick<RemoteKeyStore, "remove">; readonly identity: Pick<IdentityStore, "removeForCredential"> },
+  deps: { readonly remoteKeys: Pick<RemoteKeyStore, "remove">; readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys"> },
   id: string,
 ): Promise<{ readonly lines: string[]; readonly complete: boolean } | undefined> {
   const removed = await deps.remoteKeys.remove(id);
@@ -168,18 +169,11 @@ export async function removeRemotePasskey(
   }
   try {
     // By the key's full id: `id` may be only its start.
-    await deps.identity.removeForCredential(removed.id);
+    lines.push(...removedLines(await deps.identity.removeForCredential(removed.id)));
     return { lines, complete };
   } catch (error) {
-    lines.push(`The passkey is removed, but forgetting its device failed (${causeWithoutPath(error)}), so that device's sign-in may remain. Run \`klyro identity reset\` in a terminal to end it.`);
+    if (error instanceof IdentityRemovalError) lines.push(...removedLines(error.removed));
+    lines.push(...(await remainsOfPasskey(error, deps.identity, removed.id)));
     return { lines, complete: false };
   }
-}
-
-/** Why a change to the store failed, never in the error's own words: they can hold a path, and the page may be read on another device. */
-function causeWithoutPath(error: unknown): string {
-  if (error instanceof IdentityStoreError) return "a sign-in file does not parse";
-  if (error instanceof LockTimeoutError) return "another process holds the sign-in files";
-  const code = (error as NodeJS.ErrnoException | undefined)?.code;
-  return typeof code === "string" ? code : "unexpected error";
 }

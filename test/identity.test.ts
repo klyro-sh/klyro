@@ -13,6 +13,7 @@ import { guardBash, guardFile } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
+import { addKey, appClient, appWithKey, commandsIn, DAMAGED, HELD, hold } from "./app-keys.js";
 
 const ORIGIN = "http://localhost:6767";
 const HOUR = 60 * 60_000;
@@ -445,6 +446,44 @@ describe("IdentityStore, the OAuth clients", () => {
   });
 });
 
+describe("IdentityStore, the app's signing keys", () => {
+  it("leaves no key when an add meets a revoke of its client, in either order", async () => {
+    const { store, stateDir } = await world();
+    // The revoke waits for the keys' lock until the add let it go, however long the disk takes.
+    let adding: Promise<unknown> | undefined;
+    const waiting = new FakeClock();
+    waiting.sleep = async () => void (await adding);
+    const other = new IdentityStore(stateDir, waiting);
+    const first = await appClient(store, "key");
+    let revoking: Promise<unknown> | undefined;
+    // The client is still approved when the add asks, and goes before the key is written.
+    adding = addKey(store, first.id, {
+      approved: async () => {
+        const approved = (await store.clients.list()).some((c) => c.id === first.id);
+        revoking = other.removeClient(first.id);
+        while ((await store.clients.list()).some((c) => c.id === first.id)) await new Promise((done) => setImmediate(done));
+        return approved;
+      },
+    });
+    await adding;
+    await revoking;
+    expect(await store.appKeys.list()).toEqual([]);
+
+    const second = await appClient(store, "key");
+    await other.removeClient(second.id);
+    await expect(addKey(store, second.id)).rejects.toThrow("not approved");
+    expect(await store.appKeys.list()).toEqual([]);
+  });
+
+  it("tells both failures of a reset", async () => {
+    const { store, devicesFile } = await world();
+    await appClient(store, "key");
+    await hold(devicesFile);
+    await hold(store.clients.file);
+    await expect(store.reset()).rejects.toThrow(/devices\.json\.lock.*oauth\.json\.lock/);
+  });
+});
+
 describe("sign-in codes", () => {
   it("say to run klyro identity code when none waits; the remote store keeps its text", async () => {
     const dir = await tempDir();
@@ -596,6 +635,21 @@ describe("klyro identity", () => {
     await k.run("identity", "reset");
     expect(JSON.parse(await readFile(store.clients.file, "utf8"))).toEqual({ version: 1, clients: [] });
   });
+
+  it("reset leaves the app's signing keys byte for byte, damaged ones too, and one left can then be removed", async () => {
+    const k = await cli();
+    const store = new IdentityStore(k.paths.stateDir, new FakeClock());
+    const { key } = await appWithKey(store, "key");
+    const before = await readFile(store.appKeys.file, "utf8");
+    await k.run("identity", "reset");
+    expect(await readFile(store.appKeys.file, "utf8")).toBe(before);
+    expect(await k.run("remote", "keys")).toMatch(new RegExp(`^${key.id}  .*so it signs nothing`, "m"));
+    await k.run("remote", "keys", "remove", key.id);
+    expect(await store.appKeys.list()).toEqual([]);
+    await writeFile(store.appKeys.file, "{ damaged");
+    await k.run("identity", "reset");
+    expect(await readFile(store.appKeys.file, "utf8")).toBe("{ damaged");
+  });
 });
 
 describe("klyro identity clients", () => {
@@ -608,13 +662,17 @@ describe("klyro identity clients", () => {
     const clock = new FakeClock();
     await mkdir(paths.configDir, { recursive: true });
     await writeFile(paths.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn } }));
-    const store = new IdentityStore(paths.stateDir, clock).clients;
-    const run = async (...args: string[]) => {
+    const identity = new IdentityStore(paths.stateDir, clock);
+    const store = identity.clients;
+    let failed = false;
+    const klyro = async (...args: string[]) => {
       let out = "";
-      const program = buildProgram({ env: {}, isTerminal: () => true, paths, clock, run: async () => ({ code: 0, stdout: "", stderr: "" }), out: (t) => (out += t), fail: () => {}, interactive: async () => 0, stdin: async () => "" });
-      await program.parseAsync(["node", "klyro", "identity", "clients", ...args]);
+      failed = false;
+      const program = buildProgram({ env: {}, isTerminal: () => true, paths, clock, run: async () => ({ code: 0, stdout: "", stderr: "" }), out: (t) => (out += t), fail: () => void (failed = true), interactive: async () => 0, stdin: async () => "" });
+      await program.parseAsync(["node", "klyro", ...args]);
       return out;
     };
+    const run = (...args: string[]) => klyro("identity", "clients", ...args);
     const register = async (origin = LOCAL, name?: string, redirectUris = URIS) => {
       const client = await store.register({ origin, name, redirectUris });
       if ("retryAfter" in client) throw new Error("no place for a client");
@@ -628,7 +686,7 @@ describe("klyro identity clients", () => {
       return { ...client, tokens };
     };
     const text = () => readFile(store.file, "utf8");
-    return { store, clock, run, register, approve, text, paths };
+    return { store, identity, clock, run, klyro, failed: () => failed, register, approve, text, paths };
   }
 
   it("lists the approved clients of both pages, then the waiting ones, with unseen characters escaped and no token", async () => {
@@ -706,6 +764,51 @@ describe("klyro identity clients", () => {
     }
     expect(await r.text()).toBe(before);
     expect(await r.run("revoke", twin)).toContain(twin);
+  });
+
+  it("revoke removes the client's signing key too, and another client's stays", async () => {
+    const r = await rig();
+    const [one, two] = [await appWithKey(r.identity, "key"), await appWithKey(r.identity, "key")];
+    expect(await r.run("revoke", one.client)).toContain("with its tokens and its app signing key.");
+    expect(r.failed()).toBe(false);
+    expect((await r.store.list()).map((c) => c.id)).toEqual([two.client]);
+    expect(await r.identity.appKeys.list()).toEqual([two.key]);
+  });
+
+  it("revoke changes nothing when the clients' step fails", async () => {
+    const r = await rig();
+    const { client, key } = await appWithKey(r.identity, "key");
+    await hold(r.store.file);
+    await expect(r.run("revoke", client)).rejects.toThrow();
+    expect((await r.store.list()).map((c) => c.id)).toEqual([client]);
+    expect(await r.identity.appKeys.list()).toEqual([key]);
+  });
+
+  it("revoke says what remains, with no path, and fails when only the key's step does; the command it names ends it", async () => {
+    const r = await rig();
+    const { client, key } = await appWithKey(r.identity, "key");
+    const release = await hold(r.identity.appKeys.file);
+    const out = await r.run("revoke", client);
+    expect(r.failed()).toBe(true);
+    expect(out).toContain(`Removed the client ${client}`);
+    expect(out).toContain(HELD);
+    expect(out).not.toMatch(/move it away|Restore/);
+    expect(out).not.toContain(r.paths.stateDir);
+    expect([await r.store.list(), await r.identity.appKeys.list()]).toEqual([[], [key]]);
+    await release();
+    const commands = commandsIn(out);
+    expect(commands).toEqual([["remote", "keys", "remove", key.id.slice(0, 12)]]);
+    for (const command of commands) await r.klyro(...command);
+    expect(r.failed()).toBe(false);
+    expect(await r.identity.appKeys.list()).toEqual([]);
+
+    const next = await appWithKey(r.identity, "key");
+    await writeFile(r.identity.appKeys.file, "{");
+    const damaged = await r.run("revoke", next.client);
+    expect(r.failed()).toBe(true);
+    expect(damaged).toContain(DAMAGED);
+    expect(damaged).not.toContain(r.paths.stateDir);
+    expect(await r.store.list()).toEqual([]);
   });
 
   it("revoke of a waiting client gives its place to the next one at once", async () => {
