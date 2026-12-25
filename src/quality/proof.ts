@@ -533,7 +533,7 @@ export async function prove(options: ProveOptions, deps: ProveDeps): Promise<Pro
   if (options.restore === true) {
     if (options.base !== undefined || options.out !== undefined) throw new Error("--restore takes only --dir");
   } else {
-    if (options.base === undefined) throw new Error("--base is required: the PR's base branch as origin/<branch> (gh pr view --json baseRefName), fetched with `klyro worker fetch`");
+    if (options.base === undefined) throw new Error("--base is required: the PR's base branch as origin/<branch> (the `base:` line of `klyro change view <change>`), fetched with `klyro worker fetch`");
     if (!BASE_REF.test(options.base)) throw new Error(`--base must be origin/<branch>, such as origin/main, not "${safeText(options.base)}"`);
     if (options.out === undefined) throw new Error("--out is required: a file outside the worktree for the result");
   }

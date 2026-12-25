@@ -7,7 +7,7 @@ import { commandStart, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInL
 import { isListedCommand } from "../src/plugin/listed-commands.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
-import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
+import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
 import { checklistProblem } from "../src/tickets/result-checklist.js";
@@ -62,6 +62,9 @@ function reviewRecord(text: string, extra: Record<string, unknown> = {}, ref = "
     ...extra,
   });
 }
+
+/** The `gh` entries of EXCLUDED_COMMANDS without their `*`, sorted. */
+const ghEntries = () => EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh ")).map((c) => c.replace(/ ?\*$/, "")).sort();
 
 /** One of each form in which the shell runs a command inside a word. */
 const SUBSTITUTIONS = ["$(id)", "`id`", "${ id; }", "<(id)", ">(id)", "=(id)"];
@@ -440,20 +443,9 @@ describe("brief lines", () => {
 
   it("names in the worker playbook exactly the gh forms that run outside the sandbox", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
-    const line = worker.split("\n").find((l) => l.startsWith("Only these `gh` forms run outside the sandbox:")) ?? "";
-    // `gh pr view|list` names two forms; the sentence after the first full stop names none.
-    const named = [...(line.split(". ")[0] ?? "").matchAll(/`(gh [^`]+)`/g)]
-      .map((m) => (m[1] ?? "").replace(/ ?…$/, ""))
-      .filter((form) => form !== "gh")
-      .flatMap((form) => {
-        const words = form.split(" ");
-        const last = words.pop() ?? "";
-        return last.split("|").map((one) => [...words, one].join(" "));
-      });
-    // Two spellings of `gh api repos/` that the playbook leaves out on purpose: it teaches the path first, without a slash.
-    const unnamed = ["gh api --paginate repos/", "gh api /repos/"];
-    const outside = EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh ")).map((c) => c.replace(/ ?\*$/, ""));
-    expect([...named, ...unnamed].sort()).toEqual([...outside].sort());
+    const line = worker.split("\n").find((l) => l.startsWith("Only these `gh` forms run outside the sandbox,")) ?? "";
+    const named = [...line.matchAll(/`(gh [^`]+)`/g)].map((m) => (m[1] ?? "").split(" ").slice(0, 3).join(" "));
+    expect(named.sort()).toEqual(ghEntries());
   });
 
   it("tells the worker to leave Klyro's own proof list and target alone", async () => {
@@ -1697,8 +1689,8 @@ describe("klyro helper in a call that changes its environment", () => {
 });
 
 describe("a worker's commands that run outside its sandbox", () => {
-  /** A call for each entry, with the arguments the other rules ask for. */
-  const samples = EXCLUDED_COMMANDS.map((entry) => {
+  /** A call for each entry of both lists, with the arguments the other rules ask for. */
+  const samples = [...EXCLUDED_COMMANDS, ...FORMER_OUTSIDE_COMMANDS].map((entry) => {
     if (entry === "gh run watch *") return "gh run watch 5 --interval 60";
     if (entry === "gh pr create *") return "gh pr create --head klyro/12";
     return entry.endsWith("/*") ? `${entry.slice(0, -1)}o/r` : entry.replace(/ \*$/, "");
@@ -1834,14 +1826,16 @@ describe("a worker's commands that run outside its sandbox", () => {
       }
     });
 
-    it("is shown in the worker playbook as a call the guard passes", async () => {
+    it("sends the worker to the call its playbook shows, which the guard passes", async () => {
       const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
-      const shown = [...worker.matchAll(/`(gh pr create --head [^`]+)`/g)].map((m) => m[1] ?? "");
+      const shown = [...worker.matchAll(/`(klyro change open [^`]+)`/g)].map((m) => m[1] ?? "");
       expect(shown).toHaveLength(1);
-      const filled = (shown[0] ?? "").replace("<branch>", "klyro/12").replace("<file>", "pr-body.md");
+      const filled = (shown[0] ?? "").replace("<file>", "pr-body.md");
       expect(filled).not.toContain("<");
       expect(guardBash(filled, "worker")).toBeUndefined();
       expect(PULL_BRANCH_REASON).toContain(`\`${shown[0]}\``);
+      expect(PULL_BRANCH_REASON).not.toMatch(/\bgh\b/);
+      expect(PLAIN_CALL_REASON).not.toMatch(/\bgh\b/);
     });
   });
 
@@ -1879,11 +1873,6 @@ describe("a worker's commands that run outside its sandbox", () => {
     it.each(["env gh pr comment 12 --body x --attach a.png", "(gh pr comment 12 --body x --attach a.png)"])("stays refused behind another word: %j", (command) => {
       expect(guardBash(command, "worker")).toBeDefined();
     });
-
-    it("is named in the worker playbook", async () => {
-      const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
-      expect(worker).toContain("A `gh` call takes no `--attach`: describe the picture in the text, or name the file if it is in the repository.");
-    });
   });
 
   it("finds a command by its name, up to a word boundary or a closing slash", () => {
@@ -1895,10 +1884,9 @@ describe("a worker's commands that run outside its sandbox", () => {
   it("passes every such command the worker playbook and the rules show", async () => {
     const outside = outsideCallPattern(EXCLUDED_COMMANDS);
     const byDesign = new Map([
-      ["gh pr checks --watch", ghPollReason("worker")],
-      ["gh run watch", ghPollReason("worker")],
       ["rm pr-body.md; klyro track list", PLAIN_CALL_REASON],
     ]);
+    const passed: string[] = [];
     let checked = 0;
     for (const path of [["skills", "worker", "SKILL.md"], ["rules", "KLYRO-RULES.md"]]) {
       let fenced = false;
@@ -1907,17 +1895,20 @@ describe("a worker's commands that run outside its sandbox", () => {
           fenced = !fenced;
           continue;
         }
-        // It names the gh forms with "|" and "…", not as calls.
-        if (line.startsWith("Only these `gh` forms run outside the sandbox:")) continue;
         const shown = fenced ? [line.trim()] : [...line.matchAll(/`([^`]+)`/g)].map((m) => m[1] ?? "");
         for (const span of shown.filter((s) => outside.test(s))) {
           const command = span.replaceAll("<owner/repo>", "o/r").replaceAll("<owner>/<repo>", "o/r").replace(/<[^<>]+>/g, "5");
           expect(guardBash(command, "worker"), `${path.at(-1)}: ${span}`).toBe(byDesign.get(span));
           checked += 1;
+          if (path[0] === "skills") passed.push(span);
         }
       }
     }
     expect(checked).toBeGreaterThanOrEqual(60);
+    const change = ["view", "checks", "list", "threads", "comments", "reviews", "open", "edit", "ready", "rerun", "comment", "reply", "resolve"].map((name) => `klyro change ${name}`);
+    for (const command of [...change, "klyro worker issue", "klyro worker follow-up"]) {
+      expect(passed.some((span) => `${span} `.startsWith(`${command} `)), command).toBe(true);
+    }
   });
 
   it("takes a command named only in quoted text or a heredoc body for a mention", () => {
@@ -1996,7 +1987,7 @@ describe("a worker's commands that run outside its sandbox", () => {
 
   it("is taught by the worker playbook", async () => {
     const worker = await readFile(join(pluginDir(), "skills", "worker", "SKILL.md"), "utf8");
-    for (const phrase of ["--search '<n> in:body'", "--json body --jq .body", "--log-failed", "$TMPDIR"]) expect(worker, phrase).toContain(phrase);
+    for (const phrase of ["--json body --jq .body", "--log-failed", "$TMPDIR"]) expect(worker, phrase).toContain(phrase);
     const paragraph = worker.split("\n").find((line) => line.includes("2>&1")) ?? "";
     expect(paragraph).toContain("may only end the call");
     expect(paragraph).toContain("do not take it");
@@ -2603,11 +2594,15 @@ describe("hooks", () => {
   it("names in Codex's appendix only commands its tool or its shell runs, each in the right place", async () => {
     const appendix = await shipped("rules", "codex.md");
     expect(appendix.length).toBeLessThanOrEqual(4_000);
-    const commands = [...appendix.matchAll(/`((?:gh|klyro) [^`]+)`/g)].map((m) => (m[1] ?? "").replace(" <ref>", " o/r#2").replace("/…", "/o/r"));
+    const commands = [...appendix.matchAll(/`((?:gh|klyro) [^`]+)`/g)].map((m) => (m[1] ?? "").replace(" <ref>", " o/r#2"));
     const shell = ["klyro prove", "klyro recall"];
     for (const name of [...shell, "klyro helper", "klyro worker waiting ci", "klyro worker waiting review", "klyro worker waiting ticket o/r#2"]) expect(commands).toContain(name);
-    const toRun = commands.filter((command) => !shell.includes(command));
-    expect(toRun.length).toBeGreaterThan(10);
+    expect(commands.filter((command) => command.startsWith("gh ")).sort()).toEqual(ghEntries());
+    expect(commands).toContain("klyro change");
+    // The group's name stands for every command of the group.
+    const group = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 }).commands.find((c) => c.name() === "change")?.commands.map((c) => `klyro change ${c.name()}`) ?? [];
+    expect(group.length).toBeGreaterThan(10);
+    const toRun = commands.filter((command) => !shell.includes(command)).flatMap((command) => (command === "klyro change" ? group : [command]));
     expect(toRun.filter((command) => !isListedCommand(command))).toEqual([]);
     expect(shell.filter(isListedCommand)).toEqual([]);
     expect(appendix).toMatch(/Everything else runs in the shell, `klyro prove` and `klyro recall` included\./);
@@ -2888,7 +2883,8 @@ describe("commits the sandbox cannot sign", () => {
     expect(worker).toContain("`-c commit.gpgsign=false`");
     const manager = await skill("manager");
     expect(manager).toContain("- **A commit that cannot be signed**: the owner decides once per track");
-    expect(manager).toContain("`required_signatures`");
+    expect(manager).toContain("`klyro ticket signatures <ticket>`");
+    expect(manager).toContain('"not known" is not a no');
     // The command the worker is told to use passes the guard.
     expect(guardBash("git -c commit.gpgsign=false commit -m x", "worker")).toBeUndefined();
   });
@@ -3046,7 +3042,7 @@ describe("the playbooks on repo memory", () => {
     const lines = section(worker, "## 1. Read before you build", "## 2. Build").split("\n");
     const step = (n: number) => lines.find((line) => line.startsWith(`${n}. `)) ?? "";
     expect(step(4)).toContain("klyro recall <owner/repo>");
-    expect(step(5)).toContain("gh pr list");
+    expect(step(5)).toContain("klyro change list <ticket>");
     expect(step(6)).toContain("Install dependencies");
     expect(lines.filter((line) => /^\d+\. /.test(line)).map((line) => Number(line.split(".")[0]))).toEqual([1, 2, 3, 4, 5, 6]);
   });
@@ -3169,15 +3165,18 @@ describe("the playbooks on a PR that waits on review", () => {
     expect(answeredRow).not.toContain("For a held finding with no thread");
     const ready = section(worker, "## 7. Ready", "## Asking");
     for (const phrase of [
-      "gh api repos/<owner>/<repo>/pulls/<n>/reviews --paginate",
-      "commit_id",
-      "klyro-worker-bee[bot]",
-      "collaborators/'<login>'/permission",
+      "`klyro change reviews <change>`",
+      "`head approved:` line",
+      "the bot `klyro-worker-bee`",
       "CHANGES_REQUESTED",
       "waits on the owner's review",
     ]) {
       expect(ready, phrase).toContain(phrase);
     }
+    expect(ready).not.toContain("[bot]");
+    const readyLine = (text: string) => ready.split("\n").find((line) => line.includes(text)) ?? "";
+    expect(readyLine("`not known`")).toContain("do not write `READY FOR MERGE`; ask your manager with `klyro worker ask`");
+    expect(readyLine("who has no verdict there")).toContain("ask your manager with `klyro worker ask` whether they have write access");
     expect(section(worker, "## Asking", "## Never")).toContain("while the PR waits on review");
   });
 
@@ -3495,5 +3494,99 @@ describe("the playbook text on what a worker's sandbox refuses", () => {
     for (const token of [".git/hooks", ".git/config", "klyro worker ask", "sessions.network.allow", "sessions.sandbox.writable"]) expect(install).toContain(token);
     const refused = line(await read("skills", "manager", "SKILL.md"), "- **A host or folder the sandbox refuses**");
     for (const token of ["sessions.network.allow", "sessions.sandbox.writable", "klyro:decision-brief", "git clone"]) expect(refused).toContain(token);
+  });
+});
+
+describe("the gh calls the plugin's texts still name", () => {
+  /** Each use of `gh` that stays, by file, with why no Klyro command is named there. */
+  const KEPT: ReadonlyArray<readonly [file: string, text: string, reason: string]> = [
+    ["skills/worker/SKILL.md", "`gh pr view <pr> --json body --jq .body`", "no Klyro command prints a PR's body"],
+    ["skills/worker/SKILL.md", "`gh run view --job <id> --log-failed`", "no Klyro command prints a job's log"],
+    ["skills/worker/SKILL.md", "the two `gh` forms below", "introduces the two forms"],
+    ["skills/worker/SKILL.md", "Only these `gh` forms run outside the sandbox", "introduces the two forms"],
+    ["skills/worker/SKILL.md", "Any other `gh` call stays in the sandbox and has no sign-in", "says what other calls lack"],
+    ["skills/worker/SKILL.md", "where a skill or the repo's guide says `gh`", "says what to run instead"],
+    ["skills/worker/SKILL.md", "run the Klyro command where it says `gh`", "says what to run instead of a skill's call"],
+    ["skills/manager/SKILL.md", "`gh repo clone`", "a fresh checkout needs the sign-in git lacks, and no Klyro command makes one"],
+    ["skills/manager/SKILL.md", "gh api repos/<owner>/<repo>/issues/<n> --jq .id", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
+    ["skills/manager/SKILL.md", "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
+    ["skills/brief/SKILL.md", "git has no sign-in here, only `gh` has", "the reason the checkout uses it"],
+    ["skills/brief/SKILL.md", "`gh repo clone <owner/repo> <folder> -- --depth 1`", "a fresh checkout needs the sign-in git lacks, and no Klyro command makes one"],
+    ["skills/brief/SKILL.md", "`gh repo clone` refuses a folder", "says when that checkout fails"],
+    ["skills/triage/SKILL.md", "`gh issue create --repo <repo> --title \"<what is wrong>\" --body-file <file>`", "klyro ticket add needs a track, and the triage has none by default"],
+    ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
+    ["rules/KLYRO-RULES.md", "`gh pr view` (a PR's body)", "no Klyro command prints a PR's body"],
+    ["rules/KLYRO-RULES.md", "`gh run view` (a job's log)", "no Klyro command prints a job's log"],
+    ["rules/KLYRO-RULES.md", "Any other `gh` call does too, with no sign-in", "says what other calls lack"],
+    ["rules/KLYRO-RULES.md", "A worker never runs `gh alias`", "names forms a worker never runs"],
+    ["rules/KLYRO-RULES.md", "Where it says `gh`, a worker runs the Klyro command", "says what to run instead of a skill's call"],
+    ["rules/codex.md", "`gh pr view`", "no Klyro command prints a PR's body"],
+    ["rules/codex.md", "`gh run view`", "no Klyro command prints a job's log"],
+    ["agents/klyro-lookup.md", "for a manager, `gh issue view` and `gh pr list`", "no Klyro command prints an issue outside a worker session or lists a repo's PRs"],
+    ["agents/klyro-gatherer.md", "for a manager, `gh issue view` and `gh pr list`", "no Klyro command prints an issue outside a worker session or lists a repo's PRs"],
+  ];
+
+  /** What is wrong with the `gh` words of these files: a kept text that is gone, or a word no kept text covers. A path such as ~/.config/gh is not the word. */
+  function ghProblems(files: ReadonlyMap<string, string>, kept: ReadonlyArray<readonly [string, string, string]>): string[] {
+    const gone = kept.filter(([file, text]) => files.get(file)?.includes(text) !== true).map(([file, text]) => `${file} no longer holds: ${text}`);
+    const left = [...files].flatMap(([file, text]) => {
+      const rest = kept.filter(([of]) => of === file).reduce((all, [, one]) => all.replaceAll(one, "·"), text);
+      return rest.split("\n").filter((line) => /(?<![\w./-])gh(?![\w-])/.test(line)).map((line) => `${file} names gh: ${line}`);
+    });
+    return [...gone, ...left];
+  }
+
+  it("are only the listed ones, each still in its file", async () => {
+    const names = (await readdir(pluginDir(), { recursive: true })).filter((name) => name.endsWith(".md") && !name.includes("node_modules"));
+    expect(names).toContain(join("skills", "worker", "linear.md"));
+    const files = new Map(await Promise.all(names.map(async (name) => [name.replaceAll("\\", "/"), await readFile(join(pluginDir(), name), "utf8")] as const)));
+    expect(ghProblems(files, KEPT)).toEqual([]);
+    for (const [, text, reason] of KEPT) expect(reason, text).not.toBe("");
+  });
+
+  it("fail the check when one is not listed", () => {
+    const files = new Map([["a.md", "Read ~/.config/gh never.\nRun `gh pr view 1`.\nThen `gh pr list`."]]);
+    expect(ghProblems(files, [["a.md", "`gh pr view 1`", "x"]])).toEqual(["a.md names gh: Then `gh pr list`."]);
+  });
+
+  it("fail the check when a listed one is gone from its file", () => {
+    expect(ghProblems(new Map([["a.md", "Nothing."]]), [["a.md", "`gh pr view 1`", "x"]])).toEqual(["a.md no longer holds: `gh pr view 1`"]);
+  });
+
+  it("are the ones SPEC.md lists as outside the sandbox", async () => {
+    const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
+    const paragraph = spec.split("\n").find((line) => line.startsWith("- **Credentials as processes.**")) ?? "";
+    expect([...paragraph.matchAll(/`(gh [^`]+)`/g)].map((m) => m[1] ?? "").sort()).toEqual(ghEntries());
+  });
+});
+
+describe("the Klyro commands the plugin's texts name for GitHub work", () => {
+  const text = (...path: string[]) => readFile(join(pluginDir(), ...path), "utf8");
+  const lineWith = (all: string, part: string) => all.split("\n").find((line) => line.includes(part)) ?? "";
+
+  it("have rows in the klyro skill", async () => {
+    const rows = (await text("skills", "klyro", "SKILL.md")).split("\n").filter((line) => line.startsWith("| "));
+    for (const command of [
+      "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
+      "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
+      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>",
+    ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
+  });
+
+  it("are in the rules, Codex's appendix, the manager playbook and the Linear notes", async () => {
+    expect(lineWith(await text("rules", "KLYRO-RULES.md"), "run outside the sandbox")).toContain("`klyro change`");
+    expect(lineWith(await text("rules", "codex.md"), "**Commands outside the sandbox**")).toContain("`klyro change`");
+    expect(lineWith(await text("skills", "manager", "SKILL.md"), "| `ci-failed` |")).toContain("`klyro change checks <change>`");
+    const linear = await text("skills", "worker", "linear.md");
+    expect(linear).toContain("`klyro worker issue`");
+    expect(linear).toContain('`"issue": "APP-43"`');
+  });
+
+  it("push before the PR is opened, and take a body file by its plain name", async () => {
+    const worker = await text("skills", "worker", "SKILL.md");
+    const open = lineWith(worker, "`klyro change open --title");
+    expect(open.indexOf("`klyro worker push`")).toBeGreaterThanOrEqual(0);
+    expect(open.indexOf("`klyro worker push`")).toBeLessThan(open.indexOf("`klyro change open"));
+    expect(worker).toContain("A body file you pass with `--body-file` is a plain name in your worktree's top folder");
   });
 });

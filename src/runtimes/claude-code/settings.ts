@@ -92,8 +92,9 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  * default, and the macOS Keychain is not covered at all. Klyro denies
  * `~/.config/gh` to the model, so the few commands that need GitHub's
  * credentials run outside the sandbox as excluded commands, each named by
- * its subcommand: the `gh` reads and PR commands a worker uses, and the
- * `klyro` commands that write Klyro's state or push. A whole `gh *`,
+ * its subcommand: two `gh` reads, for a PR's body and a failed job's log, and
+ * the `klyro` commands that read or write through the code host, write Klyro's
+ * state or push. A whole `gh *`,
  * `git push *` or `klyro *` is never excluded: `gh alias set --shell`,
  * `gh extension install`, a repo's pre-push hook or `--receive-pack=` would
  * then run code outside the sandbox. Git reaches GitHub only through

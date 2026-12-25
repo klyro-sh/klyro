@@ -94,30 +94,9 @@ export const DEFAULT_WRITABLE: readonly string[] = [
  * nothing that runs git hooks, installs code or reaches another host.
  */
 export const EXCLUDED_COMMANDS: readonly string[] = [
+  // No Klyro command prints a PR's body or a failed job's log.
   "gh pr view *",
-  "gh pr list *",
-  "gh pr create *",
-  "gh pr edit *",
-  "gh pr ready *",
-  "gh pr checks *",
-  "gh pr comment *",
-  "gh pr diff *",
-  "gh pr status *",
-  "gh issue view *",
-  "gh issue list *",
-  // The worker playbook defers a quality-gate finding to a follow-up issue; the guard checks its body file.
-  "gh issue create *",
   "gh run view *",
-  "gh run list *",
-  "gh run rerun *",
-  "gh run watch *",
-  "gh repo view *",
-  "gh api graphql *",
-  "gh api repos/*",
-  // The same calls with `--paginate` written first, as the playbook once did and models still do:
-  // `gh api repos/*` already takes every option after the path, so this reaches nothing new.
-  "gh api --paginate repos/*",
-  "gh api /repos/*",
   "klyro worker *",
   "klyro brief show *",
   "klyro events *",
@@ -169,6 +148,37 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // The quality gate: the scanners read the worktree, and the reports set
   // commit statuses with the owner's GitHub token from the Keychain.
   "klyro check *",
+];
+
+/**
+ * The `gh` forms that ran outside the sandbox before a Klyro command took
+ * their place. Only the guard reads this list: it holds them to the
+ * plain-arguments rule as it does EXCLUDED_COMMANDS, since a worker's settings
+ * file is written when it starts, and one started before the change still runs
+ * them outside. No entry is in both lists, and none is added back without a
+ * security review. The list can go once no such worker is left: every worker
+ * session started before klyro-sh/klyro#365 has ended.
+ */
+export const FORMER_OUTSIDE_COMMANDS: readonly string[] = [
+  "gh pr list *",
+  "gh pr create *",
+  "gh pr edit *",
+  "gh pr ready *",
+  "gh pr checks *",
+  "gh pr comment *",
+  "gh pr diff *",
+  "gh pr status *",
+  "gh issue view *",
+  "gh issue list *",
+  "gh issue create *",
+  "gh run list *",
+  "gh run rerun *",
+  "gh run watch *",
+  "gh repo view *",
+  "gh api graphql *",
+  "gh api repos/*",
+  "gh api --paginate repos/*",
+  "gh api /repos/*",
 ];
 
 /**

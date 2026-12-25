@@ -391,6 +391,10 @@ process.exit(r("src/a.txt") === "new" ? 0 : 1);
     await expect(prove({ dir: repo, base, out: out() }, harness().deps)).rejects.toThrow("loose.txt");
     await unlink(join(repo, "loose.txt"));
     await expect(prove({ dir: repo, base: "main", out: out() }, harness().deps)).rejects.toThrow("--base must be origin/<branch>");
+    const missing = await prove({ dir: repo, out: out() }, harness().deps).then(() => "", (error: unknown) => String(error));
+    expect(missing).toContain("--base is required");
+    expect(missing).toContain("`klyro change view <change>`");
+    expect(missing).not.toMatch(/\bgh\b/);
     await expect(prove({ dir: repo, base: "origin/nope", out: out() }, harness().deps)).rejects.toThrow("origin/nope does not resolve");
     await expect(prove({ dir: repo, base, out: join(repo, "src", "r.json") }, harness().deps)).rejects.toThrow("inside the worktree");
     // A shallow clone hides the merge base: the refusal says how to get the history back.
