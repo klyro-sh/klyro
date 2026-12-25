@@ -76,7 +76,7 @@ describe.each(["each tool's own hook", "guard-tool"])("the guard on Codex's call
     expect(await run("guard-file", patch(patchOf(...update("src/a.ts")).replaceAll("\n", "\r\n")))).toBe("");
   });
 
-  it("asks a worker to name its branch when it opens a pull request", async () => {
+  it("sends a worker whose pull request names no branch to klyro change open", async () => {
     expect(refusal(await run("guard-bash", bash("gh pr create --draft --title x --body-file b.md")))).toBe(`Klyro: ${PULL_BRANCH_REASON}`);
     // With a branch it is no listed command, so it is not sent to the `run` tool.
     expect(await run("guard-bash", bash("gh pr create --head klyro/12 --draft --title x --body-file b.md"))).toBe("");

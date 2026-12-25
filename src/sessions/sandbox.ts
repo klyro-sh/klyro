@@ -156,7 +156,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
  * plain-arguments rule as it does EXCLUDED_COMMANDS, since a worker's settings
  * file is written when it starts, and one started before the change still runs
  * them outside. No entry is in both lists, and none is added back without a
- * security review.
+ * security review. The list can go once no such worker is left: every worker
+ * session started before klyro-sh/klyro#365 has ended.
  */
 export const FORMER_OUTSIDE_COMMANDS: readonly string[] = [
   "gh pr list *",

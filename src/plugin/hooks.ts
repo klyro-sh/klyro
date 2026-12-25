@@ -543,8 +543,8 @@ const OUTSIDE_CALL_FIRST = new RegExp(`^${OUTSIDE_CALL.source}`);
  * sandbox. A new one is added here, and the guard checks it like the others.
  * `klyro change open` and `klyro change edit` are not: their title is held to
  * the plain-arguments rule every command in EXCLUDED_COMMANDS and
- * FORMER_OUTSIDE_COMMANDS gets, as the title of `gh pr create` is, and their longer text comes from a file the
- * command checks itself.
+ * FORMER_OUTSIDE_COMMANDS gets, as the title of `gh pr create` is, and their
+ * longer text comes from a file the command checks itself.
  */
 export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
 /** One of them anywhere in the call (after `&`, `|`, `(` or `!` too), read from withoutQuoted's output. */
@@ -575,9 +575,10 @@ function readsForCertain(command: string): boolean {
 
 /**
  * The one rule for a worker's call that names a command in EXCLUDED_COMMANDS
- * or FORMER_OUTSIDE_COMMANDS: it starts with that command, and outside single quotes it holds only plain
- * characters, the `#` of a ref and one `2>&1` that ends it. The commands in
- * FREE_TEXT_COMMANDS take neither the `#` nor the `2>&1`.
+ * or FORMER_OUTSIDE_COMMANDS: it starts with that command, and outside single
+ * quotes it holds only plain characters, the `#` of a ref and one `2>&1` that
+ * ends it. The commands in FREE_TEXT_COMMANDS take neither the `#` nor the
+ * `2>&1`.
  *
  * `stripped` and `legacy` are the guard's two readings of the command. When
  * it cannot read the command for certain, the names are also looked for in
@@ -644,7 +645,7 @@ export function onlyPlainText(command: string): boolean {
 }
 
 export const PULL_BRANCH_REASON =
-  "Open your pull request with `klyro change open --title '...' --body-file <file>`: it opens a draft from the branch on your session's record.";
+  "This call does not name your branch first and once. Open your pull request with `klyro change open --title '...' --body-file <file>` instead: it opens a draft from the branch on your session's record.";
 
 /** A call that starts with `gh pr create`, as OUTSIDE_CALL_FIRST finds it: quotes may still follow its last word. */
 const PULL_CREATE_FIRST = /^[ \t]*gh[ \t]+pr[ \t]+create(?![A-Za-z0-9_-])/;
@@ -656,7 +657,8 @@ const HEAD_AGAIN = /^(?:--head(?:=|$)|-(?!-)[^=]*H)/;
 /**
  * Why a worker's `gh pr create` is refused: without `--head`, `gh` works out
  * the branch from the state of the worktree. A worker knows its branch, so it
- * names it, first and once, since the last value counts for `gh`. Only the form
+ * names it, first and once, since the last value counts for `gh`, or lets
+ * `klyro change open` take it from the session's record. Only the form
  * is checked, not that the branch is the worker's own.
  * It is asked after plainCallReason passed, so the call holds only plain
  * characters and single-quoted pieces.
@@ -948,9 +950,9 @@ const GH_FILE_OPTION = /^(--(?:body-file|input|recover|field)(?==|$)|-[defiw]*F)
 
 /**
  * A worker's gh call can run outside the sandbox (EXCLUDED_COMMANDS, and
- * FORMER_OUTSIDE_COMMANDS under an older settings file), so a file it uploads must be
- * one the worker made: inside its own folder, named plainly (no glob, no
- * variable, no `..`).
+ * FORMER_OUTSIDE_COMMANDS under an older settings file), so a file it uploads
+ * must be one the worker made: inside its own folder, named plainly (no glob,
+ * no variable, no `..`).
  */
 function ghFileReason(part: string, context: GuardContext): string | undefined {
   if (!new RegExp(`${START}gh\\s`).test(part)) return undefined;
