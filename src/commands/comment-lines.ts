@@ -2,7 +2,7 @@ import type { ThreadComment } from "../comments.js";
 import { markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
-/** How `klyro change threads`, `klyro change comments` and `klyro worker issue` print what other people wrote. */
+/** How `klyro change threads`, `klyro change comments`, `klyro worker issue` and `klyro ticket text` print what other people wrote. */
 
 /** What a listing says about the text in it, true of the plain and the JSON one. `source` is where the text is from, such as "the code host"; `logins: false` is for one that prints no login. */
 export const othersNote = (source: string, texts: string, also = "", { logins = true }: { readonly logins?: boolean } = {}) =>

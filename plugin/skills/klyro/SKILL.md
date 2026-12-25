@@ -56,11 +56,13 @@ Run `klyro <command> --help` for each command's options.
 | See a PR's state, head, base branch, checks and review decision | `klyro change view <change>`; every check with its link: `klyro change checks <change>` |
 | Read a PR's body, or the end of the log of a finished GitHub Actions job on its head | `klyro change view <change> --body`; `klyro change checks <change> --log <job>`, with the number after `/job/` in the check's link (`--skip <n>` reads further back) |
 | See which PRs close a ticket | `klyro change list <ticket>` |
+| See a repo's open PRs, newest first, at most 100 (not for a worker) | `klyro change repo <owner/repo>` |
 | Read a PR's review threads, its comments and review texts, or its reviewers' verdicts and whether the head is approved | `klyro change threads <change>`, `klyro change comments <change>`, `klyro change reviews <change>` |
 | Open your own PR as a draft, change its title or body, or mark it ready (a worker only) | `klyro change open --title '...' --body-file <file>`, `klyro change edit [--title '...'] [--body-file <file>]`, `klyro change ready`; to change a part of the body, first save it to a new file with `klyro change view <change> --save-body <file>` |
 | Re-run the failed CI runs on your own PR's head (a worker only) | `klyro change rerun` |
 | Comment on your own PR, or answer and resolve one of its review threads (a worker only) | `klyro change comment --body-file <file>`, `klyro change reply <thread> --body-file <file>`, `klyro change resolve <thread>` |
 | Read a ticket's text and comments, without its brief (a worker only) | `klyro worker issue [ticket]` |
+| Read any issue's text and comments the same way (not for a worker) | `klyro ticket text <issue>` |
 | Open an issue for work your ticket leaves out (a worker only) | `klyro worker follow-up --title '...' --body-file <file>` |
 | Open an issue on no track in the repo Klyro's fixes go to (the triage only) | `klyro ticket issue --title '...' --body-file <file>` |
 | Save a CI artifact of your own PR's head as a zip (a worker only) | `klyro worker artifact <run> <name>`, then the `unzip` command it prints |

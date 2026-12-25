@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
@@ -8,6 +8,7 @@ import type { ChangeRef, TicketRef } from "../refs.js";
 import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
+import { parseRepo } from "./refs.js";
 import {
   editPull,
   fetchFindingThreads,
@@ -16,6 +17,7 @@ import {
   fetchLinkedChanges,
   fetchLinkedPulls,
   fetchPullFiles,
+  listOpenPulls,
   listOpenPullsFrom,
   markPullReady,
   openDraftPull,
@@ -105,6 +107,10 @@ export class GitHubCodeHost implements CodeHost {
 
   openChangesFrom(at: TicketRef, branch: string): Promise<OpenChange[]> {
     return listOpenPullsFrom(this.client, at, branch);
+  }
+
+  async openChanges(repo: string): Promise<OpenChangesRead> {
+    return listOpenPulls(this.client, parseRepo(repo));
   }
 
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef> {

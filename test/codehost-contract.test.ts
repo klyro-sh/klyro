@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type DownloadLimits, type LinkedPull, type ListedChange } from "../src/codehost/codehost.js";
+import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type DownloadLimits, type LinkedPull, type ListedChange, type OpenChangesRead } from "../src/codehost/codehost.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type ChangeRef, type TicketRef } from "../src/refs.js";
@@ -216,7 +216,11 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
         moreReviewers: c.moreReviewers === "in-all",
         reviewHistory: (c.history ?? []).map(pastReview),
         gate: "none",
+        ...(c.title !== undefined ? { title: c.title } : {}),
+        ...(c.createdAt !== undefined ? { createdAt: c.createdAt } : {}),
+        ...(c.authorGone === true ? { authorGone: true } : {}),
         ...(c.fork === true ? { headRepo: "mallory/App" } : {}),
+        ...(c.headRepoGone === true ? { headRepo: null } : {}),
       });
       return ref;
     },
@@ -434,6 +438,11 @@ function listing(also: "closed" | "forks"): MakeHost {
     };
     return host;
   };
+}
+
+/** Changes what `openChanges` read. */
+function openRead(change: (read: OpenChangesRead) => OpenChangesRead): MakeHost {
+  return wrapping("openChanges", async (call) => change((await call()) as OpenChangesRead));
 }
 
 /** Changes what `changeChecks` read. */
@@ -1080,6 +1089,9 @@ describe("with the network off", () => {
       { broken: "resolves the thread it replies in", make: (c) => new ReplyResolves(c), fails: "replyToThreadOnce" },
       { broken: "lists a closed change from the branch", make: listing("closed"), fails: "openChangesFrom" },
       { broken: "lists a fork's change from the branch", make: listing("forks"), fails: "openChangesFrom" },
+      { broken: "lists the oldest open change first", make: openRead((read) => ({ ...read, changes: [...read.changes].reverse() })), fails: "openChanges" },
+      { broken: "gives a fork's branch as the repo's own", make: openRead((read) => ({ ...read, changes: read.changes.map((c) => ({ ...c, fork: false })) })), fails: "openChanges" },
+      { broken: "never says that open changes are missing", make: openRead((read) => ({ ...read, truncated: false })), fails: "openChanges: more than it gives" },
       { broken: "lists checks in reverse order", make: checksRead((read) => ({ ...read, checks: [...read.checks].reverse() })), fails: "changeChecks" },
       {
         broken: "lists checks while the head is stale",

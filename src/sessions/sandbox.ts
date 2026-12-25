@@ -120,6 +120,8 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
   // title, the body or comment file, the CI runs, the thread and whose change it
   // is themselves (src/sessions/own-change.ts).
   // Each by name, so a later `klyro change` write stays sandboxed until it is listed.
+  // `klyro change repo`, a repo's open changes, is not one: it is not for a
+  // worker, whose call stays in the sandbox, where the owner's sign-in cannot be read.
   "klyro change view *",
   "klyro change checks *",
   "klyro change list *",

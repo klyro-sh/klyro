@@ -99,6 +99,10 @@ export interface FakePull {
   checkSuitesTotal?: number;
   /** The repo (`owner/repo`) the head branch is in; the PR's own when missing, null when GitHub no longer has it. */
   headRepo?: string | null;
+  /** Its author's account is deleted, for the REST list and create answers. */
+  authorGone?: boolean;
+  /** ISO time GitHub gives as `created_at`; the fake's `now` when missing. */
+  createdAt?: string;
   /** When the PR last left draft, was force-pushed and the like, newest last; unset leaves the timeline out of the answer. */
   timeline?: Array<{ type: string; at: string | null }>;
   /** Whether GitHub has more reviews than it returned. */
@@ -1185,11 +1189,24 @@ export class FakeGitHub {
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/pulls$/.exec(path);
     if (m && method === "GET") {
-      // The state is honoured, the `head` filter is not: a caller must not rely on it.
+      // The state, the order by creation and the pages are honoured, the `head` filter is not: a caller must not rely on it.
       const repo = `${m[1]}/${m[2]}`;
-      const state = new URLSearchParams(search).get("state") ?? "open";
+      const query = new URLSearchParams(search);
+      const state = query.get("state") ?? "open";
+      const sort = query.get("sort") ?? "created";
+      if (sort !== "created") return json(422, { message: `fake: no pulls sorted by ${sort}` });
+      const up = query.get("direction") === "asc" ? 1 : -1;
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
       const pulls = this.pulls.filter((p) => `${p.owner}/${p.repo}`.toLowerCase() === repo.toLowerCase() && (state === "all" || (state === "open") === (p.state === "OPEN")));
-      return json(200, pulls.map((p) => this.restPull(p)));
+      const at = (p: FakePull) => Date.parse(p.createdAt ?? this.now);
+      pulls.sort((a, b) => up * (at(a) - at(b)));
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query.toString()}>; rel="next"`;
+      const answer = json(200, pulls.slice((page - 1) * size, page * size).map((p) => this.restPull(p)), page * size < pulls.length ? { link: next } : {});
+      // The client's paging reads the answer's own address, which a made-up Response lacks.
+      Object.defineProperty(answer, "url", { value: `https://api.github.com${path}${search}` });
+      return answer;
     }
     if (m && method === "POST") {
       const [owner = "", repo = ""] = [m[1], m[2]];
@@ -1353,8 +1370,10 @@ export class FakeGitHub {
       number: p.number,
       html_url: `https://github.com/${base}/pull/${p.number}`,
       state: p.state === "OPEN" ? "open" : "closed",
+      title: p.title,
       draft: p.isDraft,
-      user: { login: p.author },
+      user: p.authorGone === true ? null : { login: p.author },
+      created_at: p.createdAt ?? this.now,
       head: { ref: p.headRefName, sha: p.headRefOid, repo: head === null ? null : { id: FakeGitHub.repoIdOf(head), full_name: head } },
       base: { ref: p.baseRefName, repo: { id: FakeGitHub.repoIdOf(base), full_name: base, ...(p.defaultBranch !== null ? { default_branch: p.defaultBranch } : {}) } },
     };
