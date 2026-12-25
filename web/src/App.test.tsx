@@ -584,11 +584,11 @@ describe("addresses", () => {
       at: new Date().toISOString(),
       passkey: false,
       fixes: [],
-      checks: [{ name: "updates", status: "warn", detail: "12 behind", fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }] }],
+      checks: [{ name: "updates", status: "warn", detail: "12 behind", fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }] }],
     } satisfies HealthView;
     at("/system?tab=health");
     render(<App />);
-    expect((await screen.findByRole("link", { name: "Update on the Updates page" })).getAttribute("href")).toBe("/system?tab=updates");
+    expect((await screen.findByRole("link", { name: "Update in System > Updates" })).getAttribute("href")).toBe("/system?tab=updates");
   });
 });
 

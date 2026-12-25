@@ -263,7 +263,7 @@ describe("the triage stop rule", () => {
     const { paths, clock, cli, tmux } = await setup();
 
     expect(await cli(["triage", "--if-due"])).toBe(
-      "triage: paused: the last 2 runs fixed nothing and opened no PR or issue. Resume it on the Health page, or run `klyro triage --resume`.\n",
+      "triage: paused: the last 2 runs fixed nothing and opened no PR or issue. Resume it in System > Health, or run `klyro triage --resume`.\n",
     );
     expect(tmux.some((a) => a.includes("new-session"))).toBe(false);
 

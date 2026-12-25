@@ -253,7 +253,7 @@ describe("the auto update tick", () => {
     expect(await checkAutoUpdate({ paths })).toEqual({
       status: "warn",
       detail: `skipped the last 3 checks: ${root} has local changes; commit or discard them first`,
-      fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }],
+      fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }],
     });
     await git(root, "checkout", "--quiet", "--", "file.txt");
     expect((await w.tick()).line).toBe("auto update: up to date with origin/main");
@@ -463,7 +463,7 @@ describe("auto update's state", () => {
     expect(failed).toEqual({
       status: "warn",
       detail: "the update to abc1234 failed: the build of abc1234 failed, so nothing changed; auto update waits for a newer commit or `klyro update`",
-      fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }],
+      fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }],
     });
     expect(await checkAutoUpdate({ paths: await pathsFor(stateDir, "{ not json") })).toEqual({ status: "warn", detail: "not checked: the config cannot be read" });
 

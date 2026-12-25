@@ -138,6 +138,11 @@ describe("the tagline", () => {
     for (const wrong of [TAGLINE, `${DESCRIPTION} More.`, undefined]) expect(descriptionProblems(wrong)).toHaveLength(1);
   });
 
+  it("names the places of the web app in the help of klyro inbox serve", () => {
+    const serve = buildProgram().commands.find((c) => c.name() === "inbox")?.commands.find((c) => c.name() === "serve");
+    expect(serve?.description()).toBe("Serve the web app (Inbox, Board, Sessions, Shipped, Memory, System, Settings) on http://localhost:<port>; the scheduled job runs this");
+  });
+
   it.each([
     ["README.md", readme],
     ["SPEC.md", spec],

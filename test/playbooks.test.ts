@@ -3116,7 +3116,7 @@ describe("the playbooks on a PR that waits on review", () => {
   it("gives the manager a review-stuck row", async () => {
     const manager = await read("skills", "manager", "SKILL.md");
     const row = manager.split("\n").find((line) => line.startsWith("| `review-stuck` |")) ?? "";
-    expect(row).toContain("Klyro reminds you once, then names the PR on the Health page");
+    expect(row).toContain("Klyro reminds you once, then names the PR in System > Health");
   });
 
   it("gives the manager a finding-stands row, and has a worker fix what the owner answered with fix", async () => {

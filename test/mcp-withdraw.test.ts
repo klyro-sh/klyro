@@ -389,7 +389,7 @@ describe("what decision_withdraw refuses", () => {
         const before = await s.file(id);
         const error = errorOf(await c.withdraw({ id }).result);
         expect(error, id).toMatchObject({ code: "refused", field: "id", retryable: false });
-        expect(error.message, id).toContain("Decisions page");
+        expect(error.message, id).toContain("in the Inbox");
         expect(await s.file(id), id).toBe(before);
       }
     };
