@@ -1,11 +1,11 @@
-import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
 import type { Env } from "../paths.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import type { ChangeRef, TicketRef } from "../refs.js";
-import { downloadArtifact, latestCiRun, latestDefaultBranchRun, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
+import { downloadArtifact, downloadJobLog, latestCiRun, latestDefaultBranchRun, readJob, rerunFailedJobs, runArtifacts, runJobs, runsOnHead, runSource } from "./actions.js";
 import { createGitHubClient, fetchTokenAccess, fetchViewer, type GitHubClient, type GitHubClientOptions, type TokenAccess, type ViewerInfo } from "./client.js";
 import { readBranchProtection } from "./protection.js";
 import {
@@ -223,8 +223,16 @@ export class GitHubCodeHost implements CodeHost {
     return runArtifacts(this.client, at, runId, name);
   }
 
-  downloadCiArtifact(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]> {
+  downloadCiArtifact(at: TicketRef, artifactId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]> {
     return downloadArtifact(this.client, this.plainFetch ?? globalThis.fetch, at, artifactId, limits);
+  }
+
+  ciJob(change: ChangeRef, jobId: number): Promise<CiJobRead | undefined> {
+    return readJob(this.client, change, jobId);
+  }
+
+  ciJobLog(change: ChangeRef, jobId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]> {
+    return downloadJobLog(this.client, this.plainFetch ?? globalThis.fetch, change, jobId, limits);
   }
 
   /** The signed-in login and GitHub's rate limit; GitHub's alone, so not on CodeHost. */

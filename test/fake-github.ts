@@ -226,6 +226,21 @@ export interface FakeCiRun {
   jobs: Array<{ name: string; status: string; conclusion: string | null; runner_name: string | null; steps: number }>;
 }
 
+/** A job read by its id. The request for its log redirects to `location`, or answers `log` when that is set. */
+export interface FakeJob {
+  repo: string;
+  id: number;
+  name: string;
+  headSha: string;
+  status: string;
+  conclusion: string | null;
+  steps: Array<{ number: number; name: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null }>;
+  /** Null for a job GitHub gives no `html_url` for. */
+  htmlUrl?: null;
+  location?: string;
+  log?: () => Response;
+}
+
 /** An artifact of a run. Its archive request redirects to `location`, or answers `archive` when that is set. */
 export interface FakeArtifact {
   runId: number;
@@ -309,6 +324,8 @@ export class FakeGitHub {
   readonly ciRuns: FakeCiRun[] = [];
   /** Artifacts the Actions routes answer with, listed in this order. */
   readonly artifacts: FakeArtifact[] = [];
+  /** The jobs the routes of one job answer with, apart from those of `ciRuns`. */
+  readonly jobs: FakeJob[] = [];
   /** The run ids `POST .../rerun-failed-jobs` was called with. */
   readonly reruns: number[] = [];
 
@@ -1114,6 +1131,15 @@ export class FakeGitHub {
       if (artifact === undefined) return json(404, { message: "Not Found" });
       if (artifact.archive !== undefined) return artifact.archive();
       return new Response(null, { status: 302, headers: { location: artifact.location ?? `https://artifacts.example/${artifact.id}?sig=SIGNATURE` } });
+    }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/jobs\/(\d+)(\/logs)?$/.exec(path);
+    if (m && method === "GET") {
+      const repo = `${m[1]}/${m[2]}`.toLowerCase();
+      const job = this.jobs.find((j) => j.id === Number(m?.[3]) && j.repo.toLowerCase() === repo);
+      if (job === undefined) return json(404, { message: "Not Found" });
+      if (m[4] !== undefined) return job.log?.() ?? new Response(null, { status: 302, headers: { location: job.location ?? `https://logs.example/${job.id}?sig=SIGNATURE` } });
+      const { id, name, status, conclusion, steps } = job;
+      return json(200, { id, name, status, conclusion, steps, run_id: 1, head_sha: job.headSha, html_url: job.htmlUrl === null ? null : `https://github.com/${job.repo}/actions/runs/1/job/${id}` });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
     if (m && method === "GET") {

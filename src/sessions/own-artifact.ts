@@ -1,12 +1,13 @@
 import { constants } from "node:fs";
 import { open, realpath, unlink } from "node:fs/promises";
 import { join } from "node:path";
-import { ArtifactDownloadError, type CiArtifact, type CiRunSource, type CodeHost } from "../codehost/codehost.js";
+import { type CiArtifact, type CiRunSource, type CodeHost } from "../codehost/codehost.js";
 import { formatChangeRef, formatTicketRef, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { hasUnsafeChar } from "../text.js";
 import { ASK, findOwnChange, type FindOwnHost, type OwnChangeDeps, readOpen, selfWithBranch } from "./own-change.js";
 import { codeOf } from "./safe-read.js";
+import { withinTime } from "./within-time.js";
 
 /**
  * `klyro worker artifact <run> <name>`: saves a CI artifact of the worker's
@@ -83,27 +84,6 @@ function pickArtifact(run: number, name: string, status: string, listed: readonl
   return artifact;
 }
 
-/** Runs the download under the total time limit, even if the host ignores the signal. */
-async function withinTime(what: string, download: (signal: AbortSignal) => Promise<readonly Uint8Array[]>): Promise<readonly Uint8Array[]> {
-  const limit = new AbortController();
-  let timer: NodeJS.Timeout | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => {
-      // Rejected before the abort, so the time limit is the reason given and not the broken read.
-      reject(new ArtifactDownloadError(`it took longer than ${ARTIFACT_TIMEOUT_MS / 60_000} minutes`));
-      limit.abort();
-    }, ARTIFACT_TIMEOUT_MS);
-  });
-  try {
-    return await Promise.race([late, download(limit.signal)]);
-  } catch (error) {
-    if (!(error instanceof ArtifactDownloadError)) throw error;
-    throw new Error(`${what} was not downloaded: ${error.message}`);
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
 /** Writes the pieces, in order, to a new file; one that could not be written whole is removed. */
 async function save(files: ArtifactFiles, folder: string, name: string, pieces: readonly Uint8Array[]): Promise<void> {
   const path = join(folder, name);
@@ -144,7 +124,7 @@ export async function downloadOwnArtifact(deps: OwnArtifactDeps, input: { readon
   const host = await deps.host(ticket);
   if (!servesArtifacts(host)) throw new Refusal(`Klyro cannot download CI artifacts from the code host of ${formatTicketRef(ticket)}; ${ASK}`);
   const artifact = await findArtifact(host, ticket, worktree.branch, run, name);
-  const pieces = await withinTime(`artifact ${name} (${artifact.id}) of run ${run}`, (signal) =>
+  const pieces = await withinTime(`artifact ${name} (${artifact.id}) of run ${run}`, ARTIFACT_TIMEOUT_MS, (signal) =>
     host.downloadCiArtifact(ticket, artifact.id, { maxBytes: MAX_ARTIFACT_BYTES, signal }),
   );
 

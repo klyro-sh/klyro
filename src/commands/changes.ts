@@ -1,10 +1,14 @@
 import type { Command } from "commander";
-import type { ChangeCheck, ChangeThread, ReviewerVerdict } from "../codehost/codehost.js";
+import { ArtifactDownloadError, type ChangeCheck, type ChangeThread, type CiJobRead, type CodeHost, type ReviewerVerdict } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { Refusal } from "../refusal.js";
 import { commentOwnChange, editOwnChange, openOwnChange, readyOwnChange, replyOwnThread, rerunOwnChange, resolveOwnThread, threadLink } from "../sessions/own-change.js";
+import { withinTime } from "../sessions/within-time.js";
+import { cut, markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
 import { commentJson, commentLines, hiddenSays, othersNote, safePrinter } from "./comment-lines.js";
+import { failedSteps, LOG_TIMEOUT_MS, type LogPage, logPage, MAX_LOG_BYTES } from "./job-log.js";
 import type { CommandIo } from "./tracks.js";
 
 interface JsonOption {
@@ -13,6 +17,8 @@ interface JsonOption {
 
 const OTHERS_NOTE = othersNote("the code host", "comments", ", the paths");
 const COMMENTS_NOTE = othersNote("the code host", "comments and reviews");
+const BODY_NOTE = othersNote("the code host", "the body", "", { logins: false });
+const LOG_NOTE = othersNote("the code host", "the log", ", the job's name and the names of its steps", { logins: false });
 
 /** One thread of the plain listing. What Klyro says stands before other people's text on a line, never after it. */
 function threadLines(ref: ChangeRef, thread: ChangeThread): string[] {
@@ -47,6 +53,102 @@ function verdictLine(review: ReviewerVerdict, headSha: string): string {
   return `  ${STANDING[review.standing]}  ${review.verdict}  ${commit}  by ${who}`;
 }
 
+/** The most characters of a job's or a step's name, and the most failed steps named. */
+const NAME_CHARS = 200;
+const NAMED_STEPS = 20;
+
+/** A number an option takes in plain digits; undefined for any other text. */
+function plainNumber(text: string): number | undefined {
+  const number = /^(?:0|[1-9][0-9]*)$/.test(text) ? Number(text) : Number.NaN;
+  return Number.isSafeInteger(number) ? number : undefined;
+}
+
+/** What `--log` and `--skip` ask for; undefined without them. Refuses before anything signs in. */
+function logOptions({ log, skip }: { readonly log?: string; readonly skip?: string }): { readonly jobId: number; readonly skip: number } | undefined {
+  if (log === undefined) {
+    if (skip !== undefined) throw new Refusal("--skip goes with --log <job>: it leaves out the newest lines of that job's log");
+    return undefined;
+  }
+  const jobId = plainNumber(log);
+  if (jobId === undefined || jobId === 0) throw new Refusal("--log takes a job id: its number in plain digits, as it stands after /job/ in the link klyro change checks prints for the check");
+  const lines = skip === undefined ? 0 : plainNumber(skip);
+  if (lines === undefined) throw new Refusal("--skip takes how many of the newest lines to leave out: a whole number from 0, in plain digits");
+  return { jobId, skip: lines };
+}
+
+/** Refuses a job whose log is not one of a finished job on the change's head. */
+function checkJob(job: CiJobRead | undefined, jobId: number, ref: ChangeRef, headSha: string): asserts job is CiJobRead {
+  const change = formatChangeRef(ref);
+  if (job === undefined) throw new Refusal(`the repo of ${change} has no job ${jobId}`);
+  if (job.headSha !== headSha) throw new Refusal(`job ${jobId} ran on another commit, not on ${change}'s head ${headSha.slice(0, 7)}; pass a job of the head, from klyro change checks ${change}`);
+  if (job.status !== "completed") throw new Refusal(`job ${jobId} has not completed yet; its log can be read once it has`);
+  if (job.conclusion === "skipped" || job.steps.length === 0) throw new Refusal(`job ${jobId} did not run, so it has no log`);
+}
+
+function servesJobLogs(host: CodeHost): host is CodeHost & Required<Pick<CodeHost, "ciJob" | "ciJobLog">> {
+  return host.ciJob !== undefined && host.ciJobLog !== undefined;
+}
+
+/** One page of the log of a job on the change's head, with what it was read from. */
+async function readJobLog(host: CodeHost, ref: ChangeRef, jobId: number, skip: number): Promise<{ readonly headSha: string; readonly job: CiJobRead; readonly page: LogPage }> {
+  if (!servesJobLogs(host)) throw new Refusal(`Klyro cannot read CI job logs from the code host of ${formatChangeRef(ref)}`);
+  const [{ headSha }, job] = await Promise.all([host.readChange(ref), host.ciJob(ref, jobId)]);
+  checkJob(job, jobId, ref, headSha);
+  try {
+    const pieces = await withinTime(`the log of job ${jobId}`, LOG_TIMEOUT_MS, (signal) => host.ciJobLog(ref, jobId, { maxBytes: MAX_LOG_BYTES, signal }));
+    return { headSha, job, page: logPage(pieces, job.steps, skip) };
+  } catch (error) {
+    if (!(error instanceof Error && error.cause instanceof ArtifactDownloadError)) throw error;
+    const gone = error.cause.gone === true ? "; the code host has no log for this job any more" : "";
+    throw new Error(`${error.message}${gone}: ${safeText(job.url)}`, { cause: error.cause });
+  }
+}
+
+/** Which lines a page is taken from, in the plain output. */
+const LOG_LINES: Readonly<Record<LogPage["from"], string>> = {
+  "failed-steps": "those of the failed steps",
+  "no-failed-step": "the whole log, as no step failed",
+  "not-told-apart": "the whole log, as the failed steps' lines could not be told apart",
+};
+
+/** Prints the page `read` holds. */
+function printJobLog({ print, printJson }: ReturnType<typeof safePrinter>, ref: ChangeRef, read: Awaited<ReturnType<typeof readJobLog>>, skip: number, json: boolean): void {
+  const { headSha, job, page } = read;
+  // Cut after the escapes are written out, which the printer then leaves alone.
+  const name = (text: string) => cut(safeText(text), NAME_CHARS);
+  const failed = failedSteps(job.steps);
+  const named = failed.slice(0, NAMED_STEPS).map((step) => name(step.name));
+  const moreFailedSteps = failed.length - named.length;
+  const { earlier, later, lines } = page;
+  if (json) {
+    return printJson({
+      ref: formatChangeRef(ref),
+      headSha,
+      job: { id: job.id, name: name(job.name), conclusion: job.conclusion, url: job.url },
+      failedSteps: named,
+      moreFailedSteps,
+      from: page.from === "failed-steps" ? "failed-steps" : "whole-log",
+      earlier,
+      later,
+      note: LOG_NOTE,
+      lines,
+    });
+  }
+  print(`${formatChangeRef(ref)} head ${headSha}`);
+  print(`  job ${job.id}  ${job.conclusion ?? "no conclusion"}`);
+  print(`  ${job.url}`);
+  print(`  ${LOG_NOTE}`);
+  print(`  job name: ${name(job.name)}`);
+  for (const step of named) print(`  failed step: ${step}`);
+  if (moreFailedSteps > 0) print(`  more failed steps: ${moreFailedSteps}`);
+  print(`  lines: ${LOG_LINES[page.from]}`);
+  print(`  not shown: ${earlier} earlier, ${later} later`);
+  if (lines.length === 0 && later === 0) return print("  no line to show: the log has no lines");
+  if (lines.length === 0) return print(`  no line to show: lines in all: ${later}; --skip ${skip} leaves out that many or more`);
+  for (const line of lines) print(`    ${OTHERS_MARK}${line}`);
+  if (earlier > 0) print(`  earlier lines left: ${earlier}; the page before this one: --skip ${skip + lines.length}`);
+}
+
 /**
  * `klyro change …`: reads of a change through its code host (`view`,
  * `checks`, `list`, `threads`, `reviews`, `comments`), and `open`, `edit`,
@@ -54,12 +156,14 @@ function verdictLine(review: ReviewerVerdict, headSha: string): string {
  * draft change, edit it, mark it ready, re-run its failed CI, comment on it, and answer and
  * resolve its review threads. They run outside a worker's sandbox with the
  * owner's token, so each read takes one ref and `--json` (`threads` also
- * `--all`), and a ref is parsed before anything signs in; the seven writes take
+ * `--all`, `view` also `--body`, `checks` also `--log` and `--skip`), and a ref
+ * is parsed before anything signs in; the seven writes take
  * no ref, repo or branch, and their rules are in src/sessions/own-change.ts.
  * Text from the host goes through `safeText`, in `--json` too.
  */
 export function registerChangeCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
-  const { print, printJson } = safePrinter(io);
+  const printer = safePrinter(io);
+  const { print, printJson } = printer;
 
   const own = {
     env: deps.env,
@@ -73,17 +177,20 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
   change
     .command("view <change>")
     .description("Print a change's state, head, base branch, head checks and review decision")
+    .option("--body", "print the change's body too")
     .option("--json", "print it as JSON")
     .allowExcessArguments(false)
-    .action(async (text: string, options: JsonOption) => {
+    .action(async (text: string, options: JsonOption & { readonly body?: boolean }) => {
       const ref = parseChangeRef(text);
       const host = codeHostFor(await signInCodeHosts(deps), ref);
       const [read, review] = await Promise.all([host.readChange(ref), host.readReview(ref)]);
       const moved = read.headSha !== review.headSha;
       const checks = moved ? "pending" : review.checks;
       const url = changeUrl(ref);
+      const noBody = read.body.trim() === "";
       if (options.json === true) {
-        return printJson({ ref: formatChangeRef(ref), url, state: read.state, headSha: read.headSha, baseRef: read.baseRef, checks, review: review.decision });
+        const body = options.body === true ? { note: BODY_NOTE, body: noBody ? [] : othersLines(read.body) } : {};
+        return printJson({ ref: formatChangeRef(ref), url, state: read.state, headSha: read.headSha, baseRef: read.baseRef, checks, review: review.decision, ...body });
       }
       print(`${formatChangeRef(ref)}  ${read.state}`);
       print(`  ${url}`);
@@ -91,15 +198,28 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
       print(`  base: ${read.baseRef}`);
       print(`  checks: ${checks}${moved ? " (head moved)" : ""}`);
       print(`  review: ${review.decision}`);
+      if (options.body !== true) return;
+      if (noBody) return print("  no body");
+      print(`  ${BODY_NOTE}`);
+      print("  body:");
+      // One by one: safeText over the joined list would escape the line breaks between its entries too.
+      for (const line of markedLines(read.body)) print(`    ${line}`);
     });
 
   change
     .command("checks <change>")
-    .description("Print every check run and commit status on a change's head, failures first")
+    .description("Print every check run and commit status on a change's head, failures first, or the end of one job's log")
+    .option("--log <job>", "print the end of the log of this finished job on the head instead: the number after /job/ in its link")
+    .option("--skip <n>", "with --log, leave out the n newest lines, to read further back")
     .option("--json", "print them as JSON")
     .allowExcessArguments(false)
-    .action(async (text: string, options: JsonOption) => {
+    .action(async (text: string, options: JsonOption & { readonly log?: string; readonly skip?: string }) => {
       const ref = parseChangeRef(text);
+      const wanted = logOptions(options);
+      if (wanted !== undefined) {
+        const read = await readJobLog(codeHostFor(await signInCodeHosts(deps), ref), ref, wanted.jobId, wanted.skip);
+        return printJobLog(printer, ref, read, wanted.skip, options.json === true);
+      }
       const { headSha, stale, truncated, checks } = await codeHostFor(await signInCodeHosts(deps), ref).changeChecks(ref);
       if (options.json === true) {
         return printJson({ ref: formatChangeRef(ref), headSha, stale, truncated, checks: checks.map(({ name, state, url }) => ({ name, state, url })) });

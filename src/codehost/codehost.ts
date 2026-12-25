@@ -343,6 +343,30 @@ export interface CiJob {
   readonly url: string;
 }
 
+/** One step of a CI job. */
+export interface CiStep {
+  readonly number: number;
+  readonly name: string;
+  /** `success`, `failure`, `cancelled`, `skipped` and the like; null while it runs. */
+  readonly conclusion: string | null;
+  /** When it started and ended, in ISO 8601 and whole seconds; null when the host gives none. */
+  readonly startedAt: string | null;
+  readonly completedAt: string | null;
+}
+
+/** One CI job read by its id, with the commit it ran on and its steps. */
+export interface CiJobRead {
+  readonly id: number;
+  readonly name: string;
+  /** `queued`, `in_progress`, `completed` and the like. */
+  readonly status: string;
+  /** `success`, `failure`, `cancelled`, `skipped` and the like; null while it runs. */
+  readonly conclusion: string | null;
+  readonly headSha: string;
+  readonly url: string;
+  readonly steps: readonly CiStep[];
+}
+
 /** The newest run of the repo's CI workflow on a head, with its jobs. */
 export interface CiRun {
   readonly id: number;
@@ -402,15 +426,25 @@ export interface CiArtifact {
 }
 
 /**
- * An artifact's bytes were not read. Its message says why in words Klyro
+ * An artifact's or a job log's bytes were not read. Its message says why in words Klyro
  * wrote: never the host's answer, nor the download's address, which carries a
  * signature.
  */
 export class ArtifactDownloadError extends Error {
-  constructor(detail: string) {
+  /** Set when the host no longer has it, or never had: it answered HTTP 404 or 410. */
+  readonly gone?: true;
+
+  constructor(detail: string, { gone = false }: { readonly gone?: boolean } = {}) {
     super(detail);
     this.name = "ArtifactDownloadError";
+    if (gone) this.gone = true;
   }
+}
+
+/** Where a download stops. */
+export interface DownloadLimits {
+  readonly maxBytes: number;
+  readonly signal: AbortSignal;
 }
 
 /** A change that closes a ticket as a list of them gives it: everything but its checks, reviews and threads. */
@@ -562,5 +596,9 @@ export interface CodeHost {
    * them would hold it in memory twice. Reading stops, with an
    * ArtifactDownloadError, once it is over `maxBytes` or `signal` aborts.
    */
-  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]>;
+  downloadCiArtifact?(at: TicketRef, artifactId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]>;
+  /** One CI job of the change's own repo by its id, whatever commit it ran on; undefined when the repo has no such job. */
+  ciJob?(change: ChangeRef, jobId: number): Promise<CiJobRead | undefined>;
+  /** The log of that job, read as `downloadCiArtifact` reads an archive, with the same limits and the same error. */
+  ciJobLog?(change: ChangeRef, jobId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]>;
 }

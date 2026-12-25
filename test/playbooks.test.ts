@@ -1305,6 +1305,11 @@ describe("guardBash", () => {
       expect(guardBash(command, "worker")).toBeUndefined();
     });
 
+    it("lets a worker read a PR's body and a job's log, each as its own command", () => {
+      for (const command of ["klyro change view o/r#1 --body", "klyro change checks o/r#1 --log 5 --skip 900"]) expect(guardBash(command, "worker"), command).toBeUndefined();
+      expect(guardBash("klyro change checks o/r#1 --log 5 --skip 900 | head", "worker")).toBe(REASON);
+    });
+
     it("holds klyro change open to the same rule, its title included", () => {
       const open = "klyro change open --title 'feat(x): it'\\''s done' --body-file pr-body.md";
       expect(guardBash(open, "worker")).toBeUndefined();

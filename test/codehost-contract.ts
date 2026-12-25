@@ -36,6 +36,7 @@ import { inspect } from "node:util";
 import { describe, expect, it } from "vitest";
 import {
   ArtifactDownloadError,
+  type CiJobRead,
   BranchNotFoundError,
   type ChangeCheck,
   type ChangeEdit,
@@ -172,16 +173,12 @@ export interface SeedProtection {
   partUnreadable?: boolean | undefined;
 }
 
-/** How the download of an artifact fails: the host refuses it, it fails before the first byte, or it breaks off after the first piece. */
-export type DownloadFailure = "refused" | "not-started" | "broken-off";
+/** How a download fails: the host refuses it or no longer has it, it fails before the first byte, or it breaks off after the first piece. */
+export type DownloadFailure = "refused" | "gone" | "not-started" | "broken-off";
 
-/** An artifact a CI run left. */
-export interface SeedArtifact {
-  id: number;
-  name: string;
-  /** false by default. */
-  expired?: boolean | undefined;
-  /** Its bytes, in the pieces the host serves. The size the host lists is theirs. */
+/** What the host serves for a download. */
+export interface SeedDownload {
+  /** Its bytes, in the pieces the host serves. */
   pieces: readonly Uint8Array[];
   /** Everything after the first piece waits for `release`; false by default. */
   holdBack?: boolean | undefined;
@@ -189,7 +186,18 @@ export interface SeedArtifact {
   fails?: { how: DownloadFailure; text: string } | undefined;
 }
 
-/** Where a seeded artifact's bytes come from. */
+/** A job of a CI run with its log, which is `pieces`. */
+export interface SeedJob extends SeedDownload, Omit<CiJobRead, "url"> {}
+
+/** An artifact a CI run left. */
+export interface SeedArtifact extends SeedDownload {
+  id: number;
+  name: string;
+  /** false by default. */
+  expired?: boolean | undefined;
+}
+
+/** Where the bytes of a seeded artifact or log come from. */
 export interface ArtifactSource {
   /** Settles when the first piece was taken. */
   readonly firstTaken: Promise<void>;
@@ -260,6 +268,8 @@ export interface CodeHostWorld {
   seedCiRun?(change: ChangeRef, run: SeedCiRun): void;
   /** Puts an artifact in a run of the ticket's repo. Required when `host.ciArtifacts` or `host.downloadCiArtifact` is defined. */
   seedArtifact?(at: TicketRef, runId: number, artifact: SeedArtifact): ArtifactSource;
+  /** Puts a job in the change's repo, apart from the runs of `seedCiRun`. Required when `host.ciJob` or `host.ciJobLog` is defined. */
+  seedJob?(change: ChangeRef, job: SeedJob): ArtifactSource;
   /** Names the default branch of the ticket's repo; "main" until then. */
   setDefaultBranch(at: TicketRef, branch: string): void;
   /** Puts these rules, and no others, on the default branch of the ticket's repo. */
@@ -306,7 +316,7 @@ function entry(pulls: readonly LinkedPull[], ref: ChangeRef): LinkedPull {
 }
 
 /** Fails when the world lacks a hook that `method`, which the host has, needs. */
-function needs(world: CodeHostWorld, method: keyof CodeHost, hooks: ReadonlyArray<"seedCiRun" | "reruns" | "seedArtifact">): void {
+function needs(world: CodeHostWorld, method: keyof CodeHost, hooks: ReadonlyArray<"seedCiRun" | "reruns" | "seedArtifact" | "seedJob">): void {
   for (const hook of hooks) expect(world[hook], `a host with ${method} needs a world with ${hook}`).toBeDefined();
 }
 
@@ -1148,29 +1158,55 @@ const HOST_TEXT = "text-of-the-host";
 
 type Download = (limits: { maxBytes: number; signal?: AbortSignal }) => Promise<readonly Uint8Array[]>;
 
-/** A case of the download of one artifact of 3 pieces, 6 bytes in all, unless `seed` says otherwise. */
-function downloadCase(name: string, seed: Partial<SeedArtifact>, run: (world: CodeHostWorld, download: Download, source: ArtifactSource) => Promise<void>): CodeHostCase {
-  return {
-    name: `downloadCiArtifact: ${name}`,
-    async run(world) {
-      if (world.host.downloadCiArtifact === undefined) return;
-      needs(world, "downloadCiArtifact", ["seedCiRun", "seedArtifact"]);
-      const t100 = world.seedTicket("Zed/App#100");
-      const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
-      world.seedCiRun?.(c110, { id: 7, headSha: H, status: "completed", attempt: 1, jobs: [] });
-      const artifact = { id: 70, name: "report", pieces: [Uint8Array.of(1, 2, 3), Uint8Array.of(4), Uint8Array.of(5, 6)], ...seed };
-      const source = world.seedArtifact?.(t100, 7, artifact) as ArtifactSource;
-      const download: Download = async ({ maxBytes, signal = new AbortController().signal }) =>
-        (await world.host.downloadCiArtifact?.(t100, 70, { maxBytes, signal })) ?? [];
-      await run(world, download, source);
-    },
-  };
+/** The methods that download something. */
+export const DOWNLOADS = ["downloadCiArtifact", "ciJobLog"] as const;
+
+const JOB = {
+  id: 70,
+  name: "test",
+  status: "completed",
+  conclusion: "failure",
+  headSha: H,
+  steps: [
+    { number: 1, name: "Set up job", conclusion: "success", startedAt: "2026-12-10T12:00:00Z", completedAt: "2026-12-10T12:00:02Z" },
+    { number: 2, name: "Run tests", conclusion: "failure", startedAt: "2026-12-10T12:00:02Z", completedAt: "2026-12-10T12:01:00Z" },
+    { number: 3, name: "Clean up", conclusion: null, startedAt: null, completedAt: null },
+  ],
+};
+
+/** Seeds what `method` downloads, and gives its source and the call. */
+function seedDownload(world: CodeHostWorld, method: (typeof DOWNLOADS)[number], seed: SeedDownload): { source: ArtifactSource; download: Download } {
+  const t100 = world.seedTicket("Zed/App#100");
+  const c110 = world.seedChange("Zed/App#110", { closes: [t100] });
+  const none = new AbortController().signal;
+  if (method === "ciJobLog") {
+    needs(world, method, ["seedJob"]);
+    const source = world.seedJob?.(c110, { ...JOB, ...seed }) as ArtifactSource;
+    return { source, download: async ({ maxBytes, signal = none }) => (await world.host.ciJobLog?.(c110, JOB.id, { maxBytes, signal })) ?? [] };
+  }
+  needs(world, method, ["seedCiRun", "seedArtifact"]);
+  world.seedCiRun?.(c110, { id: 7, headSha: H, status: "completed", attempt: 1, jobs: [] });
+  const source = world.seedArtifact?.(t100, 7, { id: 70, name: "report", ...seed }) as ArtifactSource;
+  return { source, download: async ({ maxBytes, signal = none }) => (await world.host.downloadCiArtifact?.(t100, 70, { maxBytes, signal })) ?? [] };
 }
 
-function failedDownload(name: string, how: DownloadFailure): CodeHostCase {
+/** A case, for each method that downloads, of the download of 3 pieces, 6 bytes in all, unless `seed` says otherwise. */
+function downloadCase(name: string, seed: Partial<SeedDownload>, run: (world: CodeHostWorld, download: Download, source: ArtifactSource) => Promise<void>): CodeHostCase[] {
+  return DOWNLOADS.map((method) => ({
+    name: `${method}: ${name}`,
+    async run(world) {
+      if (world.host[method] === undefined) return;
+      const { source, download } = seedDownload(world, method, { pieces: [Uint8Array.of(1, 2, 3), Uint8Array.of(4), Uint8Array.of(5, 6)], ...seed });
+      await run(world, download, source);
+    },
+  }));
+}
+
+function failedDownload(name: string, how: DownloadFailure): CodeHostCase[] {
   return downloadCase(name, { fails: { how, text: HOST_TEXT } }, async (world, download) => {
     const error = await failureOf(world, () => download({ maxBytes: 100 }));
     expect(error).toBeInstanceOf(ArtifactDownloadError);
+    expect((error as ArtifactDownloadError).gone).toBe(how === "gone" ? true : undefined);
     // Its message, its stack, its cause and every other field.
     expect(inspect(error, { depth: null, showHidden: true })).not.toContain(HOST_TEXT);
   });
@@ -1256,23 +1292,23 @@ const CI_CASES: readonly CodeHostCase[] = [
       expect((await host.ciArtifacts(t100, 7, "report")).map((a) => a.id).sort((a, b) => a - b)).toEqual(ids);
     },
   },
-  downloadCase("the artifact's bytes", {}, async (_world, download) => {
+  ...downloadCase("the bytes", {}, async (_world, download) => {
     for (const maxBytes of [100, 6]) {
       const pieces = await given(download({ maxBytes }));
       expect(pieces.flatMap((p) => [...p]), `at most ${maxBytes} bytes`).toEqual([1, 2, 3, 4, 5, 6]);
     }
   }),
-  downloadCase("one byte too many", {}, async (world, download) => {
+  ...downloadCase("one byte too many", {}, async (world, download) => {
     expect(await failureOf(world, () => download({ maxBytes: 5 }))).toBeInstanceOf(ArtifactDownloadError);
   }),
-  downloadCase("stops reading once over the limit", { pieces: Array.from({ length: 100 }, () => new Uint8Array(8)) }, async (world, download, source) => {
+  ...downloadCase("stops reading once over the limit", { pieces: Array.from({ length: 100 }, () => new Uint8Array(8)) }, async (world, download, source) => {
     expect(await failureOf(world, () => download({ maxBytes: 8 }))).toBeInstanceOf(ArtifactDownloadError);
     expect(source.taken()).toBeLessThan(10);
   }),
-  downloadCase("aborted before the call", {}, async (world, download) => {
+  ...downloadCase("aborted before the call", {}, async (world, download) => {
     expect(await failureOf(world, () => download({ maxBytes: 100, signal: AbortSignal.abort() }))).toBeInstanceOf(ArtifactDownloadError);
   }),
-  downloadCase("aborted after the first piece", { holdBack: true }, async (world, download, source) => {
+  ...downloadCase("aborted after the first piece", { holdBack: true }, async (world, download, source) => {
     const abort = new AbortController();
     const error = await failureOf(world, async () => {
       const call = download({ maxBytes: 100, signal: abort.signal });
@@ -1285,9 +1321,43 @@ const CI_CASES: readonly CodeHostCase[] = [
     expect(error).toBeInstanceOf(ArtifactDownloadError);
     expect(source.taken()).toBeGreaterThan(0);
   }),
-  failedDownload("refused", "refused"),
-  failedDownload("fails before the first byte", "not-started"),
-  failedDownload("breaks off midway", "broken-off"),
+  ...failedDownload("refused", "refused"),
+  ...failedDownload("gone", "gone"),
+  ...failedDownload("fails before the first byte", "not-started"),
+  ...failedDownload("breaks off midway", "broken-off"),
+  {
+    name: "ciJob",
+    async run(world) {
+      const { host } = world;
+      if (host.ciJob === undefined) return;
+      needs(world, "ciJob", ["seedJob"]);
+      const c110 = world.seedChange("Zed/App#110", { closes: [world.seedTicket("Zed/App#100")] });
+      const other = world.seedChange("Zed/Other#110", { closes: [world.seedTicket("Zed/Other#100")] });
+      const running = { ...JOB, id: 71, name: "lint", status: "in_progress", conclusion: null, headSha: B, steps: [] };
+      for (const job of [JOB, running]) world.seedJob?.(c110, { ...job, pieces: [] });
+      for (const job of [JOB, running]) {
+        const read = await host.ciJob(c110, job.id);
+        expect(read).toEqual({ ...job, url: read?.url });
+        expect(read?.url).toMatch(/^https:/);
+      }
+      expect(await host.ciJob(c110, 72)).toBeUndefined();
+      expect(await host.ciJob(other, JOB.id), "a job of another repo").toBeUndefined();
+    },
+  },
+  {
+    name: "ciJobLog: a job of another repo",
+    async run(world) {
+      const { host } = world;
+      if (host.ciJobLog === undefined) return;
+      needs(world, "ciJobLog", ["seedJob"]);
+      const c110 = world.seedChange("Zed/App#110", { closes: [world.seedTicket("Zed/App#100")] });
+      const other = world.seedChange("Zed/Other#110", { closes: [world.seedTicket("Zed/Other#100")] });
+      world.seedJob?.(c110, { ...JOB, pieces: [Uint8Array.of(1)] });
+      const error = await failureOf(world, async () => host.ciJobLog?.(other, JOB.id, { maxBytes: 100, signal: new AbortController().signal }));
+      expect(error).toBeInstanceOf(ArtifactDownloadError);
+      expect((error as ArtifactDownloadError).gone).toBe(true);
+    },
+  },
 ];
 
 const VERDICT_CASES: readonly CodeHostCase[] = [
