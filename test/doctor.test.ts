@@ -159,10 +159,11 @@ describe("runDoctor", () => {
     const OUT = "Klyro's Codex CLI sessions are not signed in";
     const tooOld = (version: string) => `Codex CLI ${version} is too old for sessions: Klyro needs 0.180.0 or newer`;
     /** Doctor's row of the runtime, for what Codex prints about itself and the owner's own sign-in, and the sessions' sign-in. */
-    async function setUp(config: unknown, { version = "0.180.0", own = "Not logged in", sessions = false } = {}) {
+    async function setUp(config: unknown, { version = "0.180.0", own = "Not logged in", sessions = false, installed = true } = {}) {
       vi.mocked(sessionSandboxReadiness).mockResolvedValue({ ok: true, detail: "it held" });
       const { run } = fakeRunner((program, args) => {
         if (program !== "codex") return allToolsWork(program, args);
+        if (!installed) return { code: 127 };
         if (args[0] === "--version") return { stdout: `codex-cli ${version}` };
         return { stdout: args[0] === "login" ? own : "KLYRO_READ_ONLY_OK" };
       });
@@ -196,6 +197,14 @@ describe("runDoctor", () => {
       expect(signIns(out)).toEqual(["codex login"]);
       const unknown = await (await setUp(config, { own: "something else", sessions: true })).row();
       expect(unknown).toMatchObject({ status: "warn", detail: `Codex CLI 0.180.0; could not tell whether it is signed in; ${IN}` });
+    });
+
+    it("says only that Codex is missing while it is not installed, and gives no sign-in command", async () => {
+      const result = await (await setUp(WORKER, { installed: false })).row();
+      expect(result?.status).toBe("fail");
+      expect(result?.detail).toContain("codex not found or not working");
+      expect(result?.detail).not.toContain(OUT);
+      expect(signIns(result).join("\n")).not.toContain("login");
     });
 
     it("warns when it cannot tell, with the code", async () => {

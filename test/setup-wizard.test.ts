@@ -293,6 +293,13 @@ describe("setup wizard", () => {
       expectNoSignIn(h);
     });
 
+    it("says only that Codex is missing while it is not installed, and asks nothing about its sessions", async () => {
+      const h = harness({ stateDir, asks: KEEP_ALL, confirms: [undefined], missing: ["codex"], state: { runtimes: async () => runtimesWithNeeds(parseConfig(WORKER)) } });
+      expect((await h.go())[0]).toMatchObject({ outcome: "attention", detail: "codex" });
+      expect(h.said.join("\n")).not.toContain(SIGNED_OUT);
+      expect(h.asked.join("\n")).not.toContain("Is that done?");
+    });
+
     it("only says that it cannot tell", async () => {
       await mkdir(join(home, "auth.json"));
       const h = wizard(WORKER);

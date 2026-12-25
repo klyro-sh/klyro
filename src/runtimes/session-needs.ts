@@ -38,6 +38,9 @@ export function runtimesWithNeeds(config: KlyroConfig): RuntimeInUse[] {
   });
 }
 
+/** Whether to look at the sessions' version and sign-in now: without the runtime's program, the owner could not run the command that signs them in. */
+export const checksSessions = ({ installed }: RuntimeProbe, { sessionCheck }: Pick<SessionNeeds, "sessionCheck">): boolean => sessionCheck && installed;
+
 /** The probe as `runtimeVerdict` may judge it: a sign-in that is left out raises nothing. */
 export const judgedProbe = (probe: RuntimeProbe, { ownSignInLeftOut }: Pick<SessionNeeds, "ownSignInLeftOut">): RuntimeProbe =>
   ownSignInLeftOut ? { ...probe, signedIn: true } : probe;

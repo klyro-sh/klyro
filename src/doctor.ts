@@ -7,7 +7,7 @@ import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { SESSION_ROLES } from "./runtimes/choices.js";
-import { judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
+import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -887,7 +887,7 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       const refusals = SESSION_ROLES
         .filter((role) => roleRuntime(config, role) === id)
         .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
-      const sessions = needs.sessionCheck ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
+      const sessions = checksSessions(probe.value, needs) ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
       const own = ownTooOldLeftOut(runtime, probe.value, needs) ? [] : [result];
       if (refusals.length > 0) {
         const links = result.fixes?.filter((fix) => fix.kind === "page") ?? [];

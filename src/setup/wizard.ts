@@ -1,7 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { type KnownRuntime, requirementText, type RuntimeProbe, runtimeVerdict, versionText } from "../runtimes/index.js";
-import { judgedProbe, ownTooOldLeftOut, type RuntimeInUse, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "../runtimes/session-needs.js";
+import { checksSessions, judgedProbe, ownTooOldLeftOut, type RuntimeInUse, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "../runtimes/session-needs.js";
 import { shellQuote } from "../text.js";
 
 /**
@@ -180,12 +180,13 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   // Two runtime ids can run one command: probe it, and offer its own sign-in when either uses that, once.
   const commands = new Map<string, RuntimeInUse[]>();
   for (const used of await deps.state.runtimes()) commands.set(used.runtime.command, [...(commands.get(used.runtime.command) ?? []), used]);
-  for (const [first, ...others] of commands.values()) {
-    if (first === undefined) continue;
-    const all = [first, ...others];
-    const { probe, problems: own } = await runtimeProblems(deps, first.runtime, all.every((used) => used.ownSignInLeftOut));
+  for (const all of commands.values()) {
+    const runtime = all[0]?.runtime;
+    if (runtime === undefined) continue;
+    // One id that uses the command's own sign-in is enough to need it, so it is left out only when every id leaves it out.
+    const { probe, problems: own } = await runtimeProblems(deps, runtime, all.every((used) => used.ownSignInLeftOut));
     problems.push(...own);
-    for (const { runtime, sessionCheck } of all) if (sessionCheck) problems.push(...(await sessionProblems(deps, runtime, probe)));
+    for (const used of all) if (checksSessions(probe, used)) problems.push(...(await sessionProblems(deps, used.runtime, probe)));
   }
   for (const tool of missing.filter((t) => TOOLS_AFTER_RUNTIMES.includes(t))) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
