@@ -82,6 +82,8 @@ describe("the versioned API", () => {
     expect([schemas.DeviceAssertion.required, schemas.DeviceAssertion.properties.kind.const]).toEqual([["kind", "keyId", "counter", "signature"], "device"]);
     expect(schemas.AnswerChallenge.required).toBeUndefined();
     expect(schemas.AnswerChallenge.properties.device.required).toEqual(["keyId", "counter"]);
+    // A new key starts at 1, and a stored counter only rises.
+    expect(schemas.AnswerChallenge.properties.device.properties.counter.minimum).toBe(1);
     for (const assertion of [{ kind: "device", keyId: "x", extra: 1 }, {}]) expect(answerBody.parse({ chosen: "a", digest: "d", assertion }).assertion).toEqual(assertion);
   });
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
+import { FIRST_COUNTER } from "../crypto/device-signature.js";
 import { deviceForm } from "../decisions/device-answers.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
@@ -394,7 +395,7 @@ const answerAssertion = z.union([
 export const answerChallengeSchema = z
   .looseObject({
     device: z
-      .strictObject({ keyId: z.string().describe("The id of the client's signing key"), counter: z.int().describe("The highest counter accepted from that key; sign with a higher one") })
+      .strictObject({ keyId: z.string().describe("The id of the client's signing key"), counter: z.int().min(FIRST_COUNTER).describe("The highest counter accepted from that key; sign with a higher one") })
       .optional()
       .describe("Only for the mobile app's access token, which signs challenge with its own key"),
   })
