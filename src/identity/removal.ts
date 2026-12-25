@@ -19,13 +19,13 @@ export interface Removed {
 
 /** The steps of a removal, in the order they run. */
 const STEPS = ["devices", "clients", "keys"] as const;
+type Step = (typeof STEPS)[number];
+export type FailedSteps = Readonly<Partial<Record<Step, { readonly error: unknown }>>>;
 
 /** Whether every step of a removal failed, so nothing went. */
 export function allFailed(failed: FailedSteps): boolean {
   return STEPS.every((step) => failed[step] !== undefined);
 }
-type Step = (typeof STEPS)[number];
-export type FailedSteps = Readonly<Partial<Record<Step, { readonly error: unknown }>>>;
 
 /** A removal that did only a part: `failed` holds each step that failed, and `removed` what the others took away. The message is the failures' own, for Klyro's log only. */
 export class IdentityRemovalError extends IdentityStoreError {
