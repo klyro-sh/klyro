@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { type ClientRequest, request } from "node:http";
 import { join } from "node:path";
@@ -212,6 +213,26 @@ describe("an MCP client the owner approves", () => {
     expect((await c.use("tracks_list")).structuredContent).toMatchObject({ tracks: [{ track: "o/r#1" }] });
     expect((await c.use("finding_add", FINDING)).structuredContent).toMatchObject({ repeat: false, state: "open" });
     expect(await w.findings()).toHaveLength(1);
+  });
+
+  it("gets read when it asks for read and answer, and nothing when it asks for answer alone", async () => {
+    const w = await world();
+    const registered = await w.raw("POST", "/oauth/register", { "Content-Type": "application/json" }, JSON.stringify({ redirect_uris: [CALLBACK] }));
+    const client_id = registered.body.client_id as string;
+    const verifier = newToken();
+    const asks = (scope: string) => {
+      const url = new URL(`${w.origin}/oauth/authorize`);
+      const challenge = createHash("sha256").update(verifier).digest("base64url");
+      url.search = new URLSearchParams({ response_type: "code", client_id, redirect_uri: CALLBACK, code_challenge: challenge, code_challenge_method: "S256", scope }).toString();
+      return url;
+    };
+    expect(await w.approve(asks("answer"), false)).toBe(400);
+    const code = String(await w.approve(asks("read answer"), true));
+    const form = new URLSearchParams({ grant_type: "authorization_code", client_id, code, code_verifier: verifier, resource: w.resource }).toString();
+    const issued = await w.raw("POST", "/oauth/token", { "Content-Type": "application/x-www-form-urlencoded" }, form);
+    expect([issued.status, issued.body.scope]).toEqual([200, "read"]);
+    expect(await w.tools(issued.body.access_token as string)).toEqual(READS);
+    expect((await w.clients.list()).map((c) => c.approval?.scopes)).toEqual([["read"]]);
   });
 
   it("asks for a wider scope only after a refresh did not help, once, and then needs a signature", async () => {

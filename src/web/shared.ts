@@ -639,7 +639,7 @@ export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
 /** What an OAuth client is: the mobile app, or any other client, which is an MCP client. */
 export type OAuthClientKind = "app" | "mcp";
 
-/** The scopes a route may ask of the mobile app's token (`appScope` in src/web/api.ts). No client can be granted `answer` until klyro-sh/klyro#779. */
+/** The scopes a route may ask of the mobile app's token (`appScope` in src/web/api.ts). The owner grants each on the approval page. */
 export type AppScope = "read" | "answer";
 
 /** What a client is. Only its registered address decides, never what else it sent, and the kind is not stored. */

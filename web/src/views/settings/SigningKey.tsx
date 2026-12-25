@@ -225,7 +225,7 @@ export function RegisterKey({ client, name, onClose, onRegister }: RegisterKeyPr
           <p>
             Client: <bdi>{name}</bdi>. The client chose this name. Klyro did not check it.
           </p>
-          <p>Your passkey signs this. The key signs nothing yet, and it ends when you revoke the client.</p>
+          <p>Your passkey signs this. The key signs your answers in the app, and it ends when you revoke the client.</p>
         </>
       )}
       {failed !== undefined && <ErrorState title={failed.title} message={failed.text} />}

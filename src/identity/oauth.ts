@@ -19,8 +19,8 @@ export const MCP_SCOPES = ["read", "records"] as const;
 export type McpScope = (typeof MCP_SCOPES)[number];
 /**
  * Every scope the file may hold. For the mobile app `read` opens the API's read
- * routes and `answer` the five that answer and withdraw decisions. No client can
- * be granted `answer` until klyro-sh/klyro#779 (KIND_SCOPES in src/web/oauth.ts).
+ * routes and `answer` the five that answer and withdraw decisions. Only the app
+ * can be granted `answer` (KIND_SCOPES in src/web/oauth.ts).
  */
 export const CLIENT_SCOPES = [...MCP_SCOPES, "answer"] as const;
 export type OAuthScope = (typeof CLIENT_SCOPES)[number];
