@@ -572,6 +572,13 @@ async function openDialog(run: Run, place: PhonePlace, action: NamedAction, chec
   return opener;
 }
 
+/** What `measure` finds with an item open, and whether the text of its hidden field is too small. */
+async function measureItem(run: Run, { hiddenField }: PhoneItem): Promise<PhoneProblem[]> {
+  const found = await measure(run);
+  if (hiddenField === undefined) return found;
+  return [...found, ...named([["field-text", await run.page.evaluate(hiddenFieldText, { selector: hiddenField, least: FIELD_TEXT })]])];
+}
+
 /** Opens the dialog of one action, measures it, cancels it and takes the place back to where it was. */
 async function visitAction(run: Run, place: PhonePlace, action: NamedAction, check: Check): Promise<void> {
   const { page, tools } = run;
@@ -646,8 +653,7 @@ async function visit(run: Run, place: PhonePlace, actions: readonly NamedAction[
     }
     for (const item of place.items ?? []) {
       await openItem(run, item);
-      await check(`with ${item.name} open`);
-      if (item.hiddenField !== undefined) problems.push(...named([["field-text", await page.evaluate(hiddenFieldText, { selector: item.hiddenField, least: FIELD_TEXT })]]));
+      await check(`with ${item.name} open`, (r) => measureItem(r, item));
       if (item.details !== undefined) {
         await openDetails(page, item.details, item.name);
         await check(`with ${item.name} and everything in it open`);
