@@ -31,6 +31,7 @@ import { safeText } from "../text.js";
 import { type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
+import type { HoldReason } from "../triage-held.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles } from "./credential-files.js";
 import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -228,9 +229,23 @@ export type ResumeOutcome =
   /** `restart` only: tmux could not end it, or a check before the kill failed; nothing started. */
   | { readonly kind: "kill-failed"; readonly message: string };
 
-/** How long `restart` waits for tmux to stop listing a killed session, and how often it looks. */
+/** How long a triage session's turn must have ended before it counts as finished: time for an owner who reads its report to answer. */
+export const TRIAGE_FINISHED_MS = 60 * 60_000;
+
+/** What `stopFinishedTriage` found and did. */
+export type FinishedTriageOutcome =
+  /** No triage session is there, or its program has ended. */
+  | { readonly kind: "none" }
+  | { readonly kind: "stopped" }
+  /** It is not finished, or something that would tell cannot be read: nothing was touched. */
+  | { readonly kind: "held"; readonly startedAt: string; readonly reason: HoldReason }
+  /** `error` is tmux's own, for the daily line alone. */
+  | { readonly kind: "stop-failed"; readonly startedAt: string; readonly reason: "not-stopped"; readonly error: string };
+
+/** How long `restart` and `stopFinishedTriage` wait for tmux to stop listing a killed session, and how often they look. */
 const KILL_WAIT_MS = 5_000;
 const KILL_POLL_MS = 200;
+const STILL_LISTED = "tmux still lists it 5 s after the kill";
 
 /** `sessions/<session>/exited.json`: a pane `list` saw exited, for the run that started at `startedAt`. */
 export interface Exited {
@@ -741,23 +756,84 @@ export class SessionService {
     if (worktree !== undefined && options.keepWorktree !== true) {
       await this.deps.workspaces.removeWorktree(worktree, options.force === true);
     }
-    await this.deps.registry.remove(session.record.name);
+    await this.forget(session.record);
+    if (session.record.role === "worker") {
+      await this.deps.ended?.(session.record, { keepWorktree: options.keepWorktree === true }).catch(() => undefined);
+    }
+    return session;
+  }
+
+  /** Removes an ended session's record and the files Klyro keeps for it, never the folder it worked in. */
+  private async forget(record: SessionRecord): Promise<void> {
+    await this.deps.registry.remove(record.name);
     // A later session of this name starts with no activity record.
     try {
-      await rm(dirname(activityFile(this.deps.stateDir, session.record.name)), { recursive: true, force: true });
+      await rm(dirname(activityFile(this.deps.stateDir, record.name)), { recursive: true, force: true });
     } catch {
       // A leftover record is older than the next start, so it does not count.
     }
     // The files it wrote for its helpers; the janitor removes what this leaves.
     try {
-      await rm(handoffDir(this.deps.stateDir, session.record.name), { recursive: true, force: true });
+      await rm(handoffDir(this.deps.stateDir, record.name), { recursive: true, force: true });
     } catch {
       // Never fails the stop: handoffDir throws on a name that has no handoff folder.
     }
-    if (session.record.role === "worker") {
-      await this.deps.ended?.(session.record, { keepWorktree: options.keepWorktree === true }).catch(() => undefined);
+  }
+
+  /**
+   * Stops the triage session when it has finished, so the next one can start.
+   * The look and the stop are under one hold of the sessions lock. It touches
+   * nothing while the session is at work, waits on someone, or cannot be
+   * read, and keeps the record and the session's files when the stop fails,
+   * so a later call finds the session again. The folder it worked in stays.
+   */
+  stopFinishedTriage(): Promise<FinishedTriageOutcome> {
+    return this.locked(async () => {
+      const session = (await this.list()).find((v) => v.record.name === TRIAGE_SESSION && v.record.role === "triage");
+      if (session === undefined || session.state === "exited" || session.state === "gone") return { kind: "none" };
+      const { record } = session;
+      const reason = await this.triageHold(session);
+      if (reason !== undefined) return { kind: "held", startedAt: record.startedAt, reason };
+      const failed = (error: string) => ({ kind: "stop-failed", startedAt: record.startedAt, reason: "not-stopped", error }) as const;
+      try {
+        await this.deps.tmux.kill(record.name);
+        if (!(await this.leftTmux(record.name))) return failed(STILL_LISTED);
+        await this.forget(record);
+      } catch (error) {
+        return failed((error as Error).message);
+      }
+      return { kind: "stopped" };
+    });
+  }
+
+  /** Why the triage session does not count as finished, or undefined when it does. The screen is read last, right before the stop. */
+  private async triageHold({ record, activity }: SessionView): Promise<HoldReason | undefined> {
+    if (activity === undefined) return "activity-unreadable";
+    if (activity.state !== "idle") return activity.state;
+    const path = (await readActivity(this.deps.stateDir, record.name).catch(() => undefined))?.transcriptPath;
+    const source = this.transcriptsFor(record.role);
+    if (path === undefined || source === undefined || (await source.lastWorkAt(path).catch(() => undefined)) === undefined) return "activity-unreadable";
+    // Written so that a time that is no number holds too.
+    if (!(this.deps.clock.now() - activity.since >= TRIAGE_FINISHED_MS)) return "idle-recently";
+    // Every shell of this run, however old: `list` stops counting one after BACKGROUND_SHELL_MAX_MS.
+    if (source.openBackgroundShells !== undefined) {
+      const open = await source.openBackgroundShells(path, Date.parse(record.startedAt)).catch(() => undefined);
+      if (open === undefined) return "shells-unreadable";
+      if (open > 0) return "background-shell";
     }
-    return session;
+    switch ((await this.readInputBox(record)).found) {
+      case "unreadable":
+        return "screen-unreadable";
+      case "menu":
+      case "menu-in-box":
+        return "menu";
+      case "no-box":
+        return "no-input-box";
+      case "typed":
+        return "typed-text";
+      case "empty":
+        return undefined;
+    }
   }
 
   /**
@@ -874,16 +950,22 @@ export class SessionService {
       }
       // Killed: an error from here on is a start that did not happen, never a throw the caller would take for no kill.
       try {
-        const deadline = this.deps.clock.now() + KILL_WAIT_MS;
-        while ((await this.deps.tmux.list()).some((s) => s.name === name)) {
-          if (this.deps.clock.now() >= deadline) return { kind: "kill-failed", message: "tmux still lists it 5 s after the kill" };
-          await this.deps.clock.sleep(KILL_POLL_MS);
-        }
+        if (!(await this.leftTmux(name))) return { kind: "kill-failed", message: STILL_LISTED };
         return await this.startAgain(name, record, start, runtime);
       } catch (error) {
         return { kind: "tmux-failed", message: (error as Error).message };
       }
     });
+  }
+
+  /** Waits, after a kill, until tmux no longer lists the session; false when it still does after KILL_WAIT_MS. */
+  private async leftTmux(name: string): Promise<boolean> {
+    const deadline = this.deps.clock.now() + KILL_WAIT_MS;
+    while ((await this.deps.tmux.list()).some((s) => s.name === name)) {
+      if (this.deps.clock.now() >= deadline) return false;
+      await this.deps.clock.sleep(KILL_POLL_MS);
+    }
+    return true;
   }
 
   /** Whether the session's last activity record is still the stop-failure of the run of failures that began at `runAt`. */

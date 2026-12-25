@@ -71,6 +71,11 @@ describe("the Claude Code transcript source", () => {
     expect(await source.backgroundShells?.(more, 0)).toBe(1);
     expect(await source.backgroundShells?.(join(dir, "missing.jsonl"), 0)).toBe(0);
     expect(await source.backgroundShells?.(dir, 0)).toBe(0);
+    // For a caller that must tell none from a count that could not be read.
+    expect(await source.openBackgroundShells?.(more, 0)).toBe(1);
+    expect(await source.openBackgroundShells?.(more, Date.parse(at(3)))).toBe(0);
+    expect(await source.openBackgroundShells?.(join(dir, "missing.jsonl"), 0)).toBeUndefined();
+    expect(await source.openBackgroundShells?.(dir, 0)).toBeUndefined();
   });
 
   it("gives a reply's model only with its usage, cleaned and cut", () => {

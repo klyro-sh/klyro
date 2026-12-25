@@ -1,5 +1,5 @@
-import { mkdir, readdir, readFile, symlink, utimes, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { describe, expect, it } from "vitest";
@@ -20,9 +20,13 @@ import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate } from "../src/local-time.js";
 import { snapshotDir, takeSnapshot } from "../src/snapshot.js";
+import { activityFile } from "../src/sessions/activity.js";
+import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart } from "../src/triage-cost.js";
+import { triageHeldFile } from "../src/triage-held.js";
 import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
+import { EMPTY_SCREEN, MENU_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const HOUR = 60 * 60_000;
@@ -511,15 +515,35 @@ describe("owner-reported friction", () => {
     await mkdir(paths.stateDir, { recursive: true });
     await configure(options.selfImprovement ?? {});
     const clock = new FakeClock();
-    const tmux = { live: false, starts: 0 };
+    /**
+     * `screen` is what `list` captures and `styled` what the read right before a stop does ("fails": tmux refuses).
+     * After a kill tmux lists the session for `lingers` more looks; `startFails` makes the next start fail.
+     */
+    const tmux = { live: false, starts: 0, kills: 0, screen: "", styled: "" as string, killError: "", lingers: 0, listFailsAfterKill: false, startFails: false, killed: false };
     /** What GitHub says of the owner's push access to selfImprovement.repo. */
     const github: { push: boolean | "fails" } = { push: true };
     const runner = fakeRunner((program, args) => {
       if (program === "gh" && args[0] === "api") return github.push === "fails" ? { code: 1, stderr: "HTTP 502" } : { stdout: `${github.push}\n` };
       if (program !== "tmux") return undefined;
       if (args.includes("new-session")) {
+        if (tmux.startFails) return { code: 1, stderr: "no space for a new pane" };
         tmux.live = true;
+        tmux.killed = false;
         tmux.starts += 1;
+      }
+      if (args.includes("kill-session")) {
+        tmux.kills += 1;
+        if (tmux.killError !== "") return { code: 1, stderr: tmux.killError };
+        tmux.killed = true;
+      }
+      if (args.includes("capture-pane")) {
+        const screen = args.includes("-e") ? tmux.styled : tmux.screen;
+        return screen === "fails" ? { code: 1, stderr: "secret pane text" } : { stdout: screen };
+      }
+      if (args.includes("list-panes") && tmux.killed && tmux.live) {
+        if (tmux.listFailsAfterKill) return { code: 1, stderr: "server \u001b[31mlost" };
+        if (tmux.lingers > 0) tmux.lingers -= 1;
+        else tmux.live = false;
       }
       if (args.includes("list-panes")) return tmux.live ? { stdout: "klyro-triage|0||1\n" } : { code: 1, stderr: "no server running" };
       return { code: 0 };
@@ -749,7 +773,7 @@ describe("owner-reported friction", () => {
     k.tmux.live = true;
     const add = () => k.run("friction", "add", "--what", "x", "--by-owner");
     expect(await add()).toMatch(/^F-[0-9a-f]{6}\n$/);
-    expect(await k.daily()).toBe("triage: klyro-triage is still running");
+    expect(await k.daily()).toBe("triage: klyro-triage is still running: it is working. Look at it first; `klyro session stop klyro-triage` ends it");
     expect(await k.starts()).toHaveLength(1);
 
     // Two later idle runs, the newest still working: the stop rule counts the one before it.
@@ -765,5 +789,238 @@ describe("owner-reported friction", () => {
     await writeFile(k.paths.configFile, "not json");
     expect(await k.run("friction", "add", "--what", "x", "--by-owner")).toMatch(/^F-[0-9a-f]{6}\n$/);
     expect(await k.lines("friction.log")).toHaveLength(1);
+  });
+
+  describe("a triage session that is still there", () => {
+    const STARTED = "triage: started klyro-triage for 1 entry";
+    const STOP = "`klyro session stop klyro-triage`";
+    const PERMISSION = "Do you want to proceed?\n ❯ 1. Yes\n   2. No\n\n Esc to cancel";
+    type Kit = Awaited<ReturnType<typeof setup>>;
+
+    /** A transcript line at `at`, and a file of them whose modification time is the last one's. */
+    const work = (at: number, extra: object = {}) => JSON.stringify({ type: "user", timestamp: new Date(at).toISOString(), message: { content: [] }, ...extra });
+    async function transcript(file: string, at: number, ...lines: string[]) {
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, `${[...lines, work(at)].join("\n")}\n`);
+      await utimes(file, new Date(at), new Date(at));
+    }
+    const main = (k: Kit) => join(k.paths.stateDir, "projects", "triage", "s1.jsonl");
+    const helper = (k: Kit) => join(k.paths.stateDir, "projects", "triage", "s1", "subagents", "agent-1.jsonl");
+    const record = (k: Kit, event: string, at: number, extra: object = {}) =>
+      writeFile(activityFile(k.paths.stateDir, "klyro-triage"), JSON.stringify({ event, at: new Date(at).toISOString(), transcriptPath: main(k), ...extra }));
+    /** The session's turn ended `ago` before now, with an empty input box. */
+    async function ended(k: Kit, ago = 2 * HOUR) {
+      const at = k.clock.now() - ago;
+      await transcript(main(k), at);
+      await record(k, "stop", at);
+      k.tmux.screen = k.tmux.styled = EMPTY_SCREEN;
+    }
+    const held = async (k: Kit) => JSON.parse(await readFile(triageHeldFile(k.paths.stateDir), "utf8").catch(() => "null")) as Record<string, string> | null;
+    const registry = (k: Kit) => new SessionRegistry(join(k.paths.stateDir, "sessions.json"));
+    const inRegistry = async (k: Kit) => (await registry(k).list()).map((r) => r.name);
+
+    /** A day after a start whose session finished, with its entry still waiting. */
+    async function nextDay(selfImprovement: Record<string, unknown> = {}) {
+      const k = await setup({ selfImprovement });
+      // The same screen from the first look on: one that changed would be a sign of life.
+      k.tmux.screen = EMPTY_SCREEN;
+      await k.log.add({ session: "w", what: "first", status: "open" });
+      expect(await k.daily()).toContain(STARTED);
+      k.clock.advance(DAY);
+      await ended(k);
+      return k;
+    }
+
+    it("is replaced once it has finished, once a day, and its folder stays", async () => {
+      const k = await nextDay();
+      const clone = join(k.paths.stateDir, "triage", "klyro");
+      await mkdir(clone, { recursive: true });
+      const git = async (...args: string[]) => (await runProcess("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { cwd: clone })).stdout;
+      await git("init", "-q", "-b", "main");
+      await git("commit", "-q", "--allow-empty", "-m", "base");
+      await git("switch", "-q", "-c", "unpushed");
+      await git("commit", "-q", "--allow-empty", "-m", "work");
+      await writeFile(join(clone, "draft.md"), "not committed");
+      const state = async () => [await git("log", "--all", "--format=%H %D %s"), await git("status", "--porcelain"), await readFile(join(clone, "draft.md"), "utf8")];
+      const before = await state();
+      expect(before[0]).toContain("unpushed");
+
+      expect(await k.daily()).toBe(`${STARTED}; stopped the finished one`);
+      expect(k.tmux).toMatchObject({ kills: 1, starts: 2 });
+      expect(await k.starts()).toHaveLength(2);
+      expect(await k.lines("triage.last")).toEqual(["2026-12-11"]);
+      expect(await state()).toEqual(before);
+      expect(await held(k)).toBeNull();
+
+      await ended(k);
+      expect(await k.daily()).toBe("triage: already ran today");
+      expect(k.tmux).toMatchObject({ kills: 1, starts: 2 });
+    });
+
+    it("is replaced by `klyro triage` too, with the note on fixes last", async () => {
+      const k = await nextDay({ repo: "o/klyro", track: "o/klyro#14", fixes: "prs" });
+      expect(await k.run("triage")).toBe(`${STARTED}; stopped the finished one; o/klyro#14 is not a track here, so fixes go as PRs\n`);
+    });
+
+    it("is replaced on the same day for an owner-reported entry, at most 3 times", async () => {
+      const k = await setup({ selfImprovement: { triageStopAfter: 0 } });
+      await k.log.add({ session: "w", what: "first", status: "open" });
+      expect(await k.daily()).toBe(STARTED);
+      for (let i = 1; i <= 4; i++) {
+        k.clock.advance(2 * HOUR);
+        await ended(k, 61 * MINUTE);
+        await k.run("friction", "add", "--what", `gripe ${i}`, "--by-owner");
+        expect(await k.daily()).toBe(i <= 3 ? `triage: started klyro-triage for ${i + 1} entries, owner-reported; stopped the finished one` : "triage: already ran today");
+      }
+      expect(k.tmux).toMatchObject({ kills: 3, starts: 4 });
+    });
+
+    it("is left alone while nothing waits", async () => {
+      const k = await nextDay();
+      for (const e of await k.log.pending()) await k.log.handle(e.id, "fixed", "done", "klyro-triage");
+      expect(await k.daily()).toBe("triage: nothing waits in the friction log");
+      expect(k.tmux.kills).toBe(0);
+    });
+
+    it("stays stopped when its own run makes the stop rule pause the triage", async () => {
+      const k = await nextDay({ triageStopAfter: 1 });
+      expect(await k.daily()).toMatch(/^triage: stopped the finished klyro-triage; paused: the last 1 runs fixed nothing/);
+      expect(k.tmux).toMatchObject({ kills: 1, starts: 1, live: false });
+      expect(await inRegistry(k)).toEqual([]);
+      expect(await k.daily()).toMatch(/^triage: paused: /);
+    });
+
+    const failure = (k: Kit, extra: object = {}) => record(k, "stop-failure", k.clock.now() - MINUTE, { error: "overloaded", retries: 1, ...extra });
+    const soon = (k: Kit) => new Date(k.clock.now() + MINUTE).toISOString();
+    it.each<[string, string, string, (k: Kit) => unknown]>([
+      ["working", "working", "it is working", (k) => record(k, "prompt", k.clock.now() - MINUTE)],
+      ["quiet", "quiet", "its turn has not ended, and it has gone quiet", (k) => record(k, "prompt", k.clock.now() - 90 * MINUTE)],
+      ["retrying", "retrying", "it retries after an API error", (k) => failure(k, { retryAt: soon(k) })],
+      ["stalled", "stalled", "it is stalled on an API error", (k) => failure(k)],
+      ["waiting-input", "waiting-input", "it waits on a question", (k) => record(k, "notification", k.clock.now() - 90 * MINUTE, { notificationType: "input", message: "secret question" })],
+      ["waiting-manager", "waiting-manager", "it waits on a manager", (k) => record(k, "worker-ask", k.clock.now() - 90 * MINUTE)],
+      ["waiting-permission", "waiting-permission", "it waits on a permission prompt", (k) => (k.tmux.screen = k.tmux.styled = PERMISSION)],
+      ["needs-trust", "needs-trust", "it waits on the folder-trust prompt", (k) => (k.tmux.screen = k.tmux.styled = "Do you trust the files in this folder?")],
+      ["a helper agent at work after the turn ended", "working", "it is working", (k) => transcript(helper(k), k.clock.now() - MINUTE)],
+      ["idle for 59 minutes", "idle-recently", "its turn ended less than 60 minutes ago", (k) => ended(k, 59 * MINUTE)],
+      ["no activity record", "quiet", "its turn has not ended, and it has gone quiet", (k) => rm(activityFile(k.paths.stateDir, "klyro-triage"))],
+      ["no transcript path", "activity-unreadable", "its activity cannot be read", (k) => record(k, "stop", k.clock.now() - 2 * HOUR, { transcriptPath: undefined })],
+      ["no transcript that can be read", "activity-unreadable", "its activity cannot be read", (k) => rm(main(k))],
+      ["a background shell open for 5 hours", "background-shell", "a background shell it started is still open", (k) =>
+        transcript(main(k), k.clock.now() - 2 * HOUR, work(k.clock.now() - 5 * HOUR, { toolUseResult: { backgroundTaskId: "b1" } }))],
+      ["a shell count that cannot be read", "shells-unreadable", "its background shells cannot be read", async (k) => {
+        await transcript(helper(k), k.clock.now() - 2 * HOUR);
+        await rm(main(k));
+      }],
+      ["a menu drawn since the first look", "menu", "its screen shows a menu or prompt", (k) => (k.tmux.styled = PERMISSION)],
+      ["a menu in the input box", "menu", "its screen shows a menu or prompt", (k) => (k.tmux.styled = MENU_SCREEN)],
+      ["text typed in the input box", "typed-text", "its input box holds text that was not sent", (k) => (k.tmux.styled = TYPED_SCREEN)],
+      ["no input box", "no-input-box", "its screen shows no input box", (k) => (k.tmux.screen = k.tmux.styled = "secret text\n")],
+      ["a screen that cannot be captured", "screen-unreadable", "its screen cannot be read", (k) => (k.tmux.screen = k.tmux.styled = "fails")],
+    ])("holds the start back: %s", async (_name, reason, words, change) => {
+      const k = await nextDay();
+      const startedAt = (await registry(k).get("klyro-triage"))?.startedAt;
+      await change(k);
+      expect(await k.daily()).toBe(`triage: klyro-triage is still running: ${words}. Look at it first; ${STOP} ends it`);
+      expect(k.tmux).toMatchObject({ kills: 0, starts: 1 });
+      expect(await k.starts()).toHaveLength(1);
+      expect(await held(k)).toEqual({ since: new Date(k.clock.now()).toISOString(), startedAt, reason });
+    });
+
+    it("is never stopped under a role other than triage", async () => {
+      const k = await nextDay();
+      const kept = await registry(k).get("klyro-triage");
+      if (kept === undefined) throw new Error("no record");
+      await registry(k).put({ ...kept, role: "manager" });
+      await expect(k.run("triage")).rejects.toThrow("klyro-triage is already running");
+      expect(k.tmux.kills).toBe(0);
+    });
+
+    it("may stay listed for one more look after the kill", async () => {
+      const k = await nextDay();
+      k.tmux.lingers = 1;
+      expect(await k.daily()).toBe(`${STARTED}; stopped the finished one`);
+    });
+
+    it.each<[string, (k: Kit) => void, string]>([
+      ["tmux refuses the kill", (k) => (k.tmux.killError = "bad \u001b[31mthing"), "tmux could not stop klyro-triage: bad \\u001b[31mthing"],
+      ["tmux cannot be asked after it", (k) => (k.tmux.listFailsAfterKill = true), "tmux could not list sessions: server \\u001b[31mlost"],
+      ["tmux still lists it after the wait", (k) => (k.tmux.lingers = 1000), "tmux still lists it 5 s after the kill"],
+    ])("starts nothing when %s, and the next run tries again", async (_name, fail, why) => {
+      const k = await nextDay();
+      const runs = await k.lines("triage-runs.jsonl");
+      fail(k);
+      expect(await k.daily()).toBe(`triage: the finished klyro-triage could not be stopped: ${why}. The next run tries again, or run ${STOP}`);
+      expect(k.tmux.starts).toBe(1);
+      expect(await k.lines("triage-runs.jsonl")).toEqual(runs);
+      expect(await k.lines("triage.last")).toEqual(["2026-12-10"]);
+      expect(await inRegistry(k)).toEqual(["klyro-triage"]);
+      expect(await readFile(activityFile(k.paths.stateDir, "klyro-triage"), "utf8")).toContain("stop");
+      expect((await held(k))?.reason).toBe("not-stopped");
+      expect(JSON.stringify(await held(k))).not.toContain("tmux");
+
+      Object.assign(k.tmux, { killError: "", listFailsAfterKill: false, lingers: 0, killed: false });
+      expect(await k.daily()).toBe(`${STARTED}; stopped the finished one`);
+      expect(await held(k)).toBeNull();
+    });
+
+    it("leaves the next run to start one when the stop worked and the start failed", async () => {
+      const k = await nextDay();
+      k.tmux.startFails = true;
+      expect(await k.run("daily")).toContain("failed: tmux could not start klyro-triage");
+      expect(await k.lines("triage.last")).toEqual(["2026-12-10"]);
+      expect(await k.starts()).toHaveLength(1);
+      k.tmux.startFails = false;
+      expect(await k.daily()).toBe(STARTED);
+    });
+
+    it("keeps when the hold began while the same session holds, and forgets it on any other outcome", async () => {
+      const k = await nextDay();
+      const since = new Date(k.clock.now()).toISOString();
+      const hold = async () => {
+        await record(k, "prompt", k.clock.now());
+        expect(await k.daily()).toContain("is still running");
+      };
+      await hold();
+      k.clock.advance(HOUR);
+      k.tmux.styled = TYPED_SCREEN;
+      await ended(k);
+      k.tmux.styled = TYPED_SCREEN;
+      expect(await k.daily()).toContain("not sent");
+      expect(await held(k)).toMatchObject({ since, reason: "typed-text" });
+
+      // Another session's hold, and one from the future, start over.
+      for (const other of [{ startedAt: "2026-12-01T00:00:00.000Z" }, { since: "2027-01-01T00:00:00.000Z" }]) {
+        await writeFile(triageHeldFile(k.paths.stateDir), JSON.stringify({ ...(await held(k)), since, ...other }));
+        await hold();
+        expect((await held(k))?.since).toBe(new Date(k.clock.now()).toISOString());
+      }
+
+      await k.configure({ enabled: false });
+      expect(await k.daily()).toBe("triage: selfImprovement.enabled is off");
+      expect(await held(k)).toBeNull();
+      await k.configure({});
+      await hold();
+      await writeFile(join(k.paths.stateDir, "triage.last"), "2026-12-11\n");
+      expect(await k.daily()).toBe("triage: already ran today");
+      expect(await held(k)).toBeNull();
+      await writeFile(join(k.paths.stateDir, "triage.last"), "");
+      await hold();
+      for (const e of await k.log.pending()) await k.log.handle(e.id, "fixed", "done", "klyro-triage");
+      expect(await k.daily()).toBe("triage: nothing waits in the friction log");
+      expect(await held(k)).toBeNull();
+    });
+
+    it("says when the hold cannot be written or removed, and starts all the same", async () => {
+      const k = await nextDay();
+      // A folder in the file's place refuses both.
+      await mkdir(join(triageHeldFile(k.paths.stateDir), "x"), { recursive: true });
+      k.tmux.styled = TYPED_SCREEN;
+      expect(await k.daily()).toMatch(/ends it; triage-held\.json could not be written \([A-Z]+\)$/);
+      k.tmux.styled = EMPTY_SCREEN;
+      expect(await k.daily()).toMatch(/; stopped the finished one; triage-held\.json could not be removed \([A-Z_]+\)$/);
+      expect(await k.starts()).toHaveLength(2);
+      expect(await k.lines("triage.last")).toEqual(["2026-12-11"]);
+    });
   });
 });

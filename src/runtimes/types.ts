@@ -156,6 +156,11 @@ export interface TranscriptSource {
    * without background shells leaves it out.
    */
   backgroundShells?(transcriptPath: string, since: number): Promise<number>;
+  /**
+   * The same count, or undefined when it could not be read, for a caller that
+   * must not take that for none. A runtime has both methods or neither.
+   */
+  openBackgroundShells?(transcriptPath: string, since: number): Promise<number | undefined>;
   /** Whether any transcript in the folders of `paths` changed after `since`. */
   writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
   /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */

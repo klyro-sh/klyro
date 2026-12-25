@@ -38,7 +38,10 @@ import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
 import { safeText, shellQuote } from "./text.js";
-import { eventBus } from "./context.js";
+import { eventBus, sessionRegistry } from "./context.js";
+import { Tmux } from "./sessions/tmux.js";
+import { localDate, localTime } from "./local-time.js";
+import { HOLD_WORDS, readTriageHold } from "./triage-held.js";
 import { DECIDED_WITHOUT_ASKING } from "./gates.js";
 import { CLERK_SESSION } from "./pipeline/clerk.js";
 import { ClerkStateStore, escalationsOf, healthStalls } from "./pipeline/state.js";
@@ -522,7 +525,10 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
   return { status: "ok", detail: `on, every ${intervalMinutes} minutes; ${checked}` };
 }
 
-/** Warns when the triage's stop rule has paused it. */
+/** A due triage held back for longer than this by an earlier one's session is a warning. */
+const TRIAGE_HELD_WARN_MS = 24 * 60 * 60_000;
+
+/** Warns when the triage's stop rule has paused it, or an earlier triage's session has held a due one back for over a day. */
 async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -532,15 +538,29 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
     throw error;
   }
   if (!config.selfImprovement.enabled) return { status: "ok", detail: "off (selfImprovement.enabled)" };
-  const runs = await readTriageRuns({
-    stateDir: deps.paths.stateDir,
-    friction: await new FrictionLog({ stateDir: deps.paths.stateDir, clock: systemClock }).read(),
-    usage: false,
-  });
-  const inFlight = (await deps.run("tmux", ["has-session", "-t", `=${TRIAGE_SESSION}`], { timeoutMs: 10_000 })).code === 0;
+  const { stateDir } = deps.paths;
+  const log = new FrictionLog({ stateDir, clock: systemClock });
+  const runs = await readTriageRuns({ stateDir, friction: await log.read(), usage: false });
+  // When tmux cannot be asked, the session counts as not alive.
+  const live = await new Tmux(deps.run, deps.clock ?? systemClock, deps.env).list().catch(() => []);
+  const inFlight = live.some((s) => s.name === TRIAGE_SESSION && s.alive);
   const state = triagePause(runs, config.selfImprovement.triageStopAfter, await readResumedAt(deps.paths.stateDir), inFlight);
   if (state.paused) {
     return { status: "warn", detail: `paused: the last ${state.idleRuns} runs fixed nothing and opened no PR or issue`, fixes: [actionFix("triage-resume")] };
+  }
+  const now = doctorClock(deps).now();
+  const hold = inFlight ? await readTriageHold(stateDir, now) : undefined;
+  if (hold !== undefined && now - Date.parse(hold.since) > TRIAGE_HELD_WARN_MS) {
+    const waiting = (await log.pending()).length;
+    const session = await sessionRegistry(deps.paths).get(TRIAGE_SESSION).catch(() => undefined);
+    if (waiting > 0 && session?.startedAt === hold.startedAt) {
+      const when = (iso: string) => `${localDate(Date.parse(iso), config.timeZone)} ${localTime(Date.parse(iso), config.timeZone)}`;
+      return {
+        status: "warn",
+        detail: `held back since ${when(hold.since)} by the ${TRIAGE_SESSION} session started ${when(hold.startedAt)}: ${HOLD_WORDS[hold.reason]}; ${waiting} friction entr${waiting === 1 ? "y waits" : "ies wait"}`,
+        fixes: [{ kind: "command", command: `klyro session stop ${TRIAGE_SESSION}`, why: "ends that session, so look at it first; the next hourly run then starts a new triage" }],
+      };
+    }
   }
   return { status: "ok", detail: runs.length === 0 ? "no runs yet" : `${runs.length} run${runs.length === 1 ? "" : "s"} recorded` };
 }
