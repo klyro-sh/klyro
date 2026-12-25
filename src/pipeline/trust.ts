@@ -17,7 +17,7 @@ import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticket
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
 import { safeText } from "../text.js";
-import { expiryReason, folderTrustApplies, type StandingApproval, standingApproval } from "./repo-trust.js";
+import { type ActiveApproval, anyOf, expiryReason, FOLDER_TRUST_KINDS, type FolderTrustSource, folderTrustSource, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Which of `names` (a runtime's `projectConfig`) exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
@@ -61,21 +61,7 @@ async function blockingConfig(runtime: RuntimeScreen, record: SessionView["recor
   return found;
 }
 
-/** The names of a runtime's `projectConfig` as a question lists them after "has no"; with none, what they are. */
-export function anyOf(names: readonly string[]): string {
-  const last = names.at(-1);
-  if (last === undefined) return "project settings";
-  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
-}
-
-/**
- * Whether the owner's approvals for a whole repository (a standing approval,
- * `gates.folderTrust`) cover a worker on this runtime. They speak of Claude
- * Code, so on any other the owner is asked for each folder.
- */
-function repoApprovalsCover(runtime: RuntimeScreen): boolean {
-  return runtime.kind === "claude-code";
-}
+export { anyOf } from "./repo-trust.js";
 
 /**
  * How long after the owner's signed `trust` answer was marked acted on the
@@ -526,13 +512,13 @@ class TrustWatch {
    * Presses the trust option for a worker at the prompt under the owner's
    * standing approval for its repository, or because `gates.folderTrust`
    * lists it, when every per-folder check passes.
-   * True when it handled the session; false sends it on to a per-folder question.
+   * True when it handled the session; a `NotUsed` sends it on to a per-folder question.
    */
-  private async standing(session: SessionView, trust: TrustTarget, track: string): Promise<boolean> {
+  private async standing(session: SessionView, trust: TrustTarget, track: string): Promise<true | NotUsed> {
     const use = await this.standingUse(session, trust);
-    if (use === undefined) return false;
+    if (!("source" in use)) return use;
     const checked = await standingProblem(this.deps.stateDir, this.state, use);
-    if ("reason" in checked) return this.notCovered(use, checked.reason);
+    if (!("real" in checked)) return notCovered(use, checked);
     if (this.dry) {
       this.actStandingPress(use);
       return true;
@@ -540,7 +526,7 @@ class TrustWatch {
     if (use.source.kind === "gate") return this.underGate(use, track, checked.real);
     const { approval } = use.source;
     const pressed = await this.pressStanding(use, checked.real);
-    if ("config" in pressed) return this.notCovered(use, `it holds ${pressed.config.join(", ")}`);
+    if ("config" in pressed) return notCovered(use, pressed);
     if (!pressed.sent) return this.recordStandingFailure(use, approval, pressed.message);
     await this.recordStandingPress(use, approval, pressed.message);
     await this.reportStandingUse(use, approval, track, pressed.message);
@@ -551,12 +537,12 @@ class TrustWatch {
    * One try under `gates.folderTrust`, its record saved before the key: the
    * trust entry and the `gate-skipped` event in one write, so no use goes
    * unrecorded and no later run presses again. True when it handled the
-   * session; false sends it on to a per-folder question.
+   * session; a `NotUsed` sends it on to a per-folder question.
    */
-  private async underGate(use: StandingUse, track: string, real: string): Promise<boolean> {
+  private async underGate(use: StandingUse, track: string, real: string): Promise<true | NotUsed> {
     const { record, key, entry } = use;
     const ticket = formatTicketRef(use.ticket);
-    const detail = folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo });
+    const detail = folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo, on: onRuntime(use.runtime) });
     const item = { track, event: { type: "gate-skipped", ticket, session: record.name, detail } satisfies NewEvent };
     this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: FOLDER_TRUST_GATE };
     this.state.outbox.push(item);
@@ -566,58 +552,50 @@ class TrustWatch {
       if (entry === undefined) delete this.state.trust[key];
       else this.state.trust[key] = entry;
       this.state.outbox = this.state.outbox.filter((queued) => queued !== item);
-      this.note(`${record.name}: ${standingHow(use)} was not used, since its record could not be saved (${(error as Error).message}); asking you`);
-      return false;
+      return { why: `${standingHow(use)} was not used, since its record could not be saved (${(error as Error).message})` };
     }
     const pressed = await this.pressStanding(use, real);
-    if ("config" in pressed) return this.notCovered(use, `it holds ${pressed.config.join(", ")}`);
+    if ("config" in pressed) return notCovered(use, pressed);
     if (pressed.message === "") this.actStandingPress(use);
     else this.note(`${record.name}: ${standingHow(use)}: the prompt may not be answered (${pressed.message}); the next clerk run asks you if it is still open`);
     return true;
   }
 
   /**
-   * What may cover this worker session, or undefined when nothing does or it
-   * was already pressed under. It also reports: when `gates.folderTrust` lists
-   * the repository but the state of its standing approval keeps the clerk
-   * asking, it adds a note that says so. Call it once per session and run.
+   * What may cover this worker session, or a `NotUsed` when nothing does or it
+   * was already pressed under. Its `why` is there when an active approval does
+   * not cover the worker's runtime, or when `gates.folderTrust` lists the
+   * repository but the state of its standing approval keeps the clerk asking.
    */
-  private async standingUse(session: SessionView, trust: TrustTarget): Promise<StandingUse | undefined> {
+  private async standingUse(session: SessionView, trust: TrustTarget): Promise<StandingUse | NotUsed> {
     const record = session.record;
     let ticket: TicketRef;
     try {
       ticket = parseTicketRef(record.ref);
     } catch {
-      return undefined;
+      return {};
     }
     const repo = ticketRepoKey(ticket);
+    const runtime = this.runtimeOf(trust.role);
     const approval = await standingApproval(this.inbox(), repo, this.now);
     const listed = this.deps.gates?.folderTrust ?? [];
-    const source = standingSource(listed, repo, approval);
+    const source = folderTrustSource(listed, repo, approval, runtime.kind);
     if (source === undefined) {
-      if (approval.state !== "none" && listed.includes(repo)) {
-        const state = approval.state === "revoked" ? `revoked (${safeText(approval.reason)})` : approval.state;
-        this.note(`${record.name}: ${FOLDER_TRUST_GATE} lists ${repo}, but its standing approval ${approval.id} is ${state}; asking you`);
-      }
-      return undefined;
+      if (approval.state === "active") return { why: `the standing approval ${approval.id} for ${repo} does not cover workers on ${runtime.runtimeName}` };
+      if (approval.state === "none" || !listed.includes(repo) || !FOLDER_TRUST_KINDS.some((kind) => kind === runtime.kind)) return {};
+      const state = approval.state === "revoked" ? `revoked (${safeText(approval.reason)})` : approval.state;
+      return { why: `${FOLDER_TRUST_GATE} lists ${repo}, but its standing approval ${approval.id} is ${state}` };
     }
     const key = `standing-${trustDecisionId(trust)}`;
     const entry = this.state.trust[key];
     // At most one standing press per session instance and folder.
-    if (entry?.sent !== undefined) return undefined;
-    return { record, runtime: this.runtimeOf(trust.role), folder: trust.folder, ticket, repo, source, key, entry };
+    if (entry?.sent !== undefined) return {};
+    return { record, runtime, folder: trust.folder, ticket, repo, source, key, entry };
   }
 
   /** Adds the action line of a press under the approval or the list; on a dry run, of the one it would make. */
   private actStandingPress(use: StandingUse): void {
     this.act(`press "${use.runtime.reader.trust.option}" in ${use.record.name} (${standingHow(use)})`);
-  }
-
-  /** Notes that the approval or the list does not cover the folder, and returns false so the owner is asked per folder. */
-  private notCovered(use: StandingUse, reason: string): false {
-    const source = use.source.kind === "approval" ? `the ${standingHow(use)}` : standingHow(use);
-    this.note(`${use.record.name}: ${source} does not cover ${use.folder}: ${reason}; asking you`);
-    return false;
   }
 
   /**
@@ -626,7 +604,7 @@ class TrustWatch {
    * `sent` is true when a key went out (success, or a `TrustKeySentError`).
    */
   private async pressStanding(use: StandingUse, real: string): Promise<{ readonly config: string[] } | { readonly sent: boolean; readonly message: string }> {
-    const config = await projectConfigIn(real, use.runtime.reader.trust.projectConfig);
+    const config = await standingConfig(use, real);
     if (config.length > 0) return { config };
     try {
       await this.deps.sessions.answerTrust(use.record.name, { folder: use.folder, role: "worker", startedAt: use.record.startedAt });
@@ -638,11 +616,10 @@ class TrustWatch {
   }
 
   /** An error before any key: one more try on the next run, then a per-folder question. True when the next run tries again. */
-  private async recordStandingFailure(use: StandingUse, approval: ActiveApproval, message: string): Promise<boolean> {
+  private async recordStandingFailure(use: StandingUse, approval: ActiveApproval, message: string): Promise<true | NotUsed> {
     const { record } = use;
     if (use.entry?.standingFailed !== undefined) {
-      this.note(`${record.name}: the standing approval ${approval.id} was not used again (${message}); asking you`);
-      return false;
+      return { why: `the standing approval ${approval.id} was not used again (${message})` };
     }
     this.state.trust[use.key] = { at: this.now, session: record.name, startedAt: record.startedAt, standing: approval.id, standingFailed: this.now };
     await this.deps.state.write(this.state, this.now);
@@ -664,11 +641,12 @@ class TrustWatch {
     const { record, folder, repo } = use;
     const ref = formatTicketRef(use.ticket);
     const under = `under the owner's standing approval ${approval.id} for ${repo} (until ${approval.expiresAt})`;
+    const on = onRuntime(use.runtime);
     const revoke = `the owner revokes it with \`klyro repo-trust revoke ${repo}\``;
     const detail =
       message === ""
-        ? `${record.name}: the clerk trusted \`${folder}\` for ${ref} ${under}. Nothing to do; ${revoke}.`
-        : `${record.name}: the clerk sent a key at the folder-trust prompt for \`${folder}\` for ${ref} ${under}, but the prompt may still be open (${message}); the next clerk run asks the owner for this folder. Nothing to do; ${revoke}.`;
+        ? `${record.name}: the clerk trusted \`${folder}\`${on} for ${ref} ${under}. Nothing to do; ${revoke}.`
+        : `${record.name}: the clerk sent a key at the folder-trust prompt${on} for \`${folder}\` for ${ref} ${under}, but the prompt may still be open (${message}); the next clerk run asks the owner for this folder. Nothing to do; ${revoke}.`;
     try {
       await this.deps.events.append(parseTicketRef(track), [{ type: "repo-trust-used", ticket: ref, session: record.name, detail }]);
     } catch (error) {
@@ -721,7 +699,8 @@ class TrustWatch {
     // A decision acted on or withdrawn in this run waits for the next one.
     if (latest !== undefined && this.touched.has(latest.posted.id)) return;
     // Only for a session instance and folder never asked about: no session is pressed twice.
-    if (role === "worker" && latest === undefined && repoApprovalsCover(runtime) && (await this.standing(session, trust, track))) return;
+    const standing = role === "worker" && latest === undefined ? await this.standing(session, trust, track) : {};
+    if (standing === true) return;
     if (latest !== undefined && latest.status !== "withdrawn") {
       if (latest.acted === undefined) return;
       if (latest.acted.chosen !== "trust" || this.retryAllowed(latest.posted.id, latest.acted.at)) return;
@@ -729,11 +708,13 @@ class TrustWatch {
     // Any earlier decision under base is settled (withdrawn or acted on): `fresh` makes the store take the next
     // free id. Without it, an acted `base` before a withdrawn `base-2` would come back unchanged, and nobody asks.
     const fresh = latest !== undefined;
-    const blocking = await blockingConfig(runtime, record);
+    const { why, config: found } = standing;
+    const blocking = found ?? (await blockingConfig(runtime, record));
     if (blocking.length > 0) {
-      this.noteOnce(record, `${record.name}: Klyro asks no question about its folder-trust prompt, since ${runtime.runtimeName} would load ${blocking.join(", ")}; answer the prompt in the session's window`);
+      this.noteOnce(record, `${record.name}: ${why === undefined ? "" : `${why}; `}Klyro asks no question about its folder-trust prompt, since ${runtime.runtimeName} would load ${blocking.join(", ")}; answer the prompt in the session's window`);
       return;
     }
+    if (why !== undefined) this.note(`${record.name}: ${why}; asking you`);
     const config = runtime.kind === "claude-code" ? await projectConfigIn(folder, runtime.reader.trust.projectConfig) : [];
     const content = trustQuestion(trust, track, record, this.deps.stateDir, { runtime, id: base, config });
     if (content.question.length > QUESTION_MAX) return;
@@ -753,8 +734,6 @@ function instanceKey(session: string, startedAt: string): string {
   return `${session}\0${startedAt}`;
 }
 
-type ActiveApproval = Extract<StandingApproval, { state: "active" }>;
-
 /** One worker session the owner's active standing approval, or `gates.folderTrust`, may cover. */
 interface StandingUse {
   readonly record: SessionView["record"];
@@ -763,29 +742,71 @@ interface StandingUse {
   readonly ticket: TicketRef;
   /** `owner/repo`, lowercased. */
   readonly repo: string;
-  readonly source: { readonly kind: "approval"; readonly approval: ActiveApproval } | { readonly kind: "gate" };
+  readonly source: FolderTrustSource;
   /** The clerk.json trust key, `standing-<trust id>`. */
   readonly key: string;
   readonly entry: ClerkState["trust"][string] | undefined;
 }
 
-/** An active approval first, then the owner's list (`listed`); undefined when neither lets the clerk answer for `repo`. */
-function standingSource(listed: readonly string[], repo: string, approval: StandingApproval): StandingUse["source"] | undefined {
-  if (approval.state === "active") return { kind: "approval", approval };
-  return folderTrustApplies(listed, repo, approval) ? { kind: "gate" } : undefined;
+/** Neither the approval nor the list answered the prompt, so the owner is asked for the folder. */
+interface NotUsed {
+  /** What the run's note about it says; unset, there is nothing to say. */
+  readonly why?: string;
+  /** Project settings files that keep Klyro from asking too (`blockingConfig`), each with where it is. */
+  readonly config?: readonly string[];
 }
+
+/** Why a folder check failed: project settings files, or another reason. */
+type FolderProblem = { readonly reason: string } | { readonly config: readonly string[] };
 
 /** How an action names what it pressed under. */
 function standingHow(use: Pick<StandingUse, "source" | "repo">): string {
   return `${use.source.kind === "approval" ? `standing approval ${use.source.approval.id}` : FOLDER_TRUST_GATE} for ${use.repo}`;
 }
 
-/** `{ reason }` when neither a standing approval nor the list covers the folder, or `{ real }`, its real path, when it does. */
+/** Where a use happened, for its record; empty for Claude Code, whose records name no runtime. */
+function onRuntime(runtime: RuntimeScreen): string {
+  return runtime.kind === "claude-code" ? "" : ` on ${runtime.runtimeName}`;
+}
+
+/** The approval or the list does not cover the folder. On Claude Code the owner is asked whatever files it holds; on another runtime they answer in the window. */
+function notCovered(use: StandingUse, problem: FolderProblem): NotUsed {
+  const source = use.source.kind === "approval" ? `the ${standingHow(use)}` : standingHow(use);
+  const why = `${source} does not cover ${use.folder}`;
+  if ("reason" in problem) return { why: `${why}: ${problem.reason}` };
+  if (use.runtime.kind === "claude-code") return { why: `${why}: it holds ${problem.config.join(", ")}` };
+  return { why, config: problem.config };
+}
+
+/** The project settings files that keep the clerk from trusting a worker's folder: on Claude Code those in `real`, on another runtime those `blockingConfig` finds. */
+function standingConfig(use: Pick<StandingUse, "record" | "runtime">, real: string): Promise<string[]> {
+  return use.runtime.kind === "claude-code" ? projectConfigIn(real, use.runtime.reader.trust.projectConfig) : blockingConfig(use.runtime, use.record);
+}
+
+/**
+ * Why the clone in a session's record is not Klyro's own for `repo`, or
+ * undefined when it is: exactly `<state>/repos/<owner>/<repo>`, with no link
+ * below the state folder. Codex saves the trust for the clone's root.
+ */
+async function cloneProblem(stateDir: string, repoDir: string, repo: string): Promise<string | undefined> {
+  const below = ["repos", ...repo.split("/")];
+  const expected = join(stateDir, ...below);
+  if (repoDir !== expected) return `its clone ${repoDir} is not ${expected}`;
+  try {
+    const wanted = join(await realpath(stateDir), ...below);
+    const real = await realpath(repoDir);
+    return real === wanted ? undefined : `its clone's real path ${real} is not ${wanted}`;
+  } catch {
+    return `its clone ${repoDir} cannot be resolved`;
+  }
+}
+
+/** The check that failed when neither a standing approval nor the list covers the folder, or `{ real }`, its real path, when it does. */
 async function standingProblem(
   stateDir: string,
   state: ClerkState,
-  use: Pick<StandingUse, "record" | "runtime" | "folder" | "ticket">,
-): Promise<{ readonly reason: string } | { readonly real: string }> {
+  use: Pick<StandingUse, "record" | "runtime" | "folder" | "ticket" | "repo">,
+): Promise<FolderProblem | { readonly real: string }> {
   const { record, folder, ticket } = use;
   const ref = formatTicketRef(ticket);
   const info = state.tickets[ticketIdentity(ticket)];
@@ -809,9 +830,12 @@ async function standingProblem(
   } catch {
     return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", ...parent)}/${leaf}` };
   }
-  const config = await projectConfigIn(real, use.runtime.reader.trust.projectConfig);
-  if (config.length > 0) return { reason: `it holds ${config.join(", ")}` };
-  return { real };
+  if (use.runtime.kind !== "claude-code") {
+    const reason = await cloneProblem(stateDir, record.worktree.repoDir, use.repo);
+    if (reason !== undefined) return { reason };
+  }
+  const config = await standingConfig(use, real);
+  return config.length > 0 ? { config } : { real };
 }
 
 /** What a trust question is built from besides its session. */

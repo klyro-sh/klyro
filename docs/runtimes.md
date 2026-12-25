@@ -104,7 +104,7 @@ These files outside `src/runtimes/` still import from `src/runtimes/claude-code/
 Two more files are Claude-only without such an import, or inside `src/runtimes/`:
 
 - `src/runtimes/default-screen.ts`: the screen reader used when a caller passes none is Claude Code's.
-- `src/pipeline/trust.ts`: the owner's approvals for a whole repository answer only Claude Code's folder-trust prompt (`repoApprovalsCover`).
+- `src/pipeline/trust.ts`: project settings files that keep Klyro from answering the folder-trust prompt still give a question on Claude Code, and only a note on any other kind (`blockingConfig`). The owner's approvals for a whole repository cover the kinds of `FOLDER_TRUST_KINDS` in `src/pipeline/repo-trust.ts`; a new kind needs the owner's decision first.
 
 A hook command names the runtime kind that sends the call: `klyro hook <name> --runtime <kind>`. Without `--runtime` it is Claude Code's. `src/runtimes/hook-adapters.ts` maps the kind to its adapter, and `claude-code` and `codex` have one. It may import only the adapters' own files, since the guard loads it on every tool call and a config that fails to load must not crash the guard. `src/plugin/hook-arguments.ts` lists the same kinds (`HOOK_KINDS`), for the check `src/bin.ts` makes before it loads anything else.
 

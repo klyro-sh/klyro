@@ -4,7 +4,7 @@ import { type ContextDeps, createInbox, trackRegistry } from "../context.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isRepoTrustDecision } from "../decisions/model.js";
 import { FOLDER_TRUST_GATE } from "../gates.js";
-import { approvalOf, folderTrustApplies, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval, standingApproval } from "../pipeline/repo-trust.js";
+import { type ActiveApproval, approvalOf, FOLDER_TRUST_KINDS, folderTrustNames, folderTrustSource, isRepoName, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, type StandingApproval, standingApproval } from "../pipeline/repo-trust.js";
 import { formatTicketRef, parseTicketRef, sameTicket, type TicketRef, ticketRepoKey } from "../refs.js";
 
 export interface RepoTrustIo {
@@ -19,10 +19,16 @@ export interface RepoTrustIo {
 export function registerRepoTrustCommands(program: Command, deps: ContextDeps, io: RepoTrustIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const now = () => (deps.clock ?? systemClock).now();
-  /** Says of each of `repos` that `gates.folderTrust` still covers it, as its approval stands now. */
+  /** Says of each of `repos` that `gates.folderTrust` still covers it, as its approval stands now, and on which runtimes when not on all. */
   const printListed = async (inbox: Inbox, listed: readonly string[], repos: readonly string[]) => {
     for (const repo of repos) {
-      if (!folderTrustApplies(listed, repo, await standingApproval(inbox, repo, now()))) continue;
+      const approval = await standingApproval(inbox, repo, now());
+      const kinds = FOLDER_TRUST_KINDS.filter((kind) => folderTrustSource(listed, repo, approval, kind)?.kind === "gate");
+      if (kinds.length === 0) continue;
+      if (approval.state === "active") {
+        print(`${FOLDER_TRUST_GATE} lists ${repo}: it covers its workers on ${folderTrustNames(kinds)}, which ${approval.id} does not; remove it from that list to stop it`);
+        continue;
+      }
       print(`${FOLDER_TRUST_GATE} lists ${repo}: the clerk still trusts its new worker folders; remove it from that list to stop it`);
     }
   };
@@ -45,7 +51,7 @@ export function registerRepoTrustCommands(program: Command, deps: ContextDeps, i
         case "open":
           throw new Error(`${current.id} already asks about ${repo}; answer it at ${inbox.url}`);
         case "active":
-          throw new Error(`${current.id} already lets the clerk trust new worker folders of ${repo} until ${current.expiresAt}`);
+          throw new Error(`${current.id} already lets the clerk trust new worker folders of ${repo} until ${current.expiresAt}${askAgainHint(current)}`);
         case "ask-each-time":
           // The owner declined: only they change that answer, so a manager cannot keep asking.
           throw new Error(`${current.id}: you chose to be asked for each folder; change that answer in the inbox`);
@@ -129,12 +135,18 @@ async function trackFor(deps: ContextDeps, repo: string, named: string | undefin
   return formatTicketRef(entry.ref);
 }
 
+/** How to widen an active approval that does not cover every runtime it could; empty for one that does. */
+function askAgainHint({ repo, runtimes }: ActiveApproval): string {
+  if (FOLDER_TRUST_KINDS.every((kind) => runtimes.includes(kind))) return "";
+  return `. It covers ${folderTrustNames(runtimes)} only: to ask for ${folderTrustNames(FOLDER_TRUST_KINDS)}, run \`klyro repo-trust revoke ${repo}\` and then \`klyro repo-trust ask ${repo}\`; until the new one is signed, the clerk asks for each folder`;
+}
+
 function listLine(repo: string, approval: StandingApproval): string {
   switch (approval.state) {
     case "none":
       return `${repo}  NONE`;
     case "active":
-      return `${repo}  ACTIVE  ${approval.id}  signed ${approval.signedAt}, expires ${approval.expiresAt}`;
+      return `${repo}  ACTIVE  ${approval.id}  signed ${approval.signedAt}, expires ${approval.expiresAt}, covers ${folderTrustNames(approval.runtimes)}`;
     case "open":
       return `${repo}  OPEN  ${approval.id}`;
     case "not-signed":

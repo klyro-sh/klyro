@@ -181,8 +181,8 @@ export const configSchema = z.strictObject({
       breakingChanges: z.enum(["ask", "decide"]).default("ask"),
       /**
        * Repositories, `owner/repo` in lower case, whose new worker folders the
-       * clerk trusts without asking (src/pipeline/trust.ts); any entry is
-       * looser. The owner's own answer about a repository
+       * clerk trusts without asking (src/pipeline/trust.ts), for workers on
+       * Claude Code and on Codex CLI; any entry is looser. The owner's own answer about a repository
        * (`klyro repo-trust ask`) wins over it. It has no track switch.
        */
       folderTrust: z

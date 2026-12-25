@@ -346,6 +346,7 @@ describe("settings help catalogue", () => {
     for (const part of ["project settings and hooks", "checks each folder and records each use", "Only removing a repository from the list stops it"]) expect(help?.confirm?.text).toContain(part);
     for (const part of ["ask-each-time", "revoked its standing approval", "ran out unanswered"]) expect(help?.what).toContain(part);
     expect(help?.when).toContain("klyro repo-trust revoke does not stop the list");
+    for (const text of [help?.what, help?.confirm?.text]) for (const runtime of ["Claude Code", "Codex"]) expect(text).toContain(runtime);
   });
 
   it.each([

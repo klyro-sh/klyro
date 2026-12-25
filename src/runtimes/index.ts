@@ -1,6 +1,6 @@
 import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.js";
-import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
-import { CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexRuntime } from "./codex/index.js";
+import { CLAUDE_CODE_DEFAULTS, CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
+import { CODEX_DEFAULT_COMMAND, CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexRuntime } from "./codex/index.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
@@ -106,6 +106,15 @@ export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" 
 export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): RuntimeScreen {
   const runtime = resolveRuntime(config, roleRuntime(config, role));
   return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
+}
+
+/**
+ * The screen reader and display name of every runtime of a kind that runs
+ * sessions, whatever the config names: for a text about the kind.
+ */
+export function runtimeScreenOfKind(kind: "claude-code" | "codex"): RuntimeScreen {
+  const runtime = kind === "codex" ? codexRuntime(kind, { command: CODEX_DEFAULT_COMMAND }) : claudeCodeRuntime(kind, CLAUDE_CODE_DEFAULTS);
+  return { reader: runtime.screen, runtimeName: runtime.displayName, kind };
 }
 
 /** The session roles whose transcripts the cost reports read. */
