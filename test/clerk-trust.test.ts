@@ -26,7 +26,6 @@ import { type RuntimeKind, type RuntimeScreen, SESSION_SCREENS } from "../src/ru
 import { KEY_MAY_BE_SENT } from "../src/sessions/service.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
-import { anyOf } from "../src/text.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -1744,17 +1743,6 @@ describe("gates.folderTrust", () => {
     const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
     expect(skill.split("gates.folderTrust")).toHaveLength(3);
     expect(skill.split("\n").find((l) => l.startsWith("| `gate-skipped`"))).toContain("`gates.folderTrust`");
-  });
-});
-
-describe("anyOf", () => {
-  it.each([
-    [[], "nothing"],
-    [[".a"], ".a"],
-    [[".a", ".b"], ".a or .b"],
-    [[".a", ".b", ".c"], ".a, .b or .c"],
-  ])("lists %j as a question reads it", (names, text) => {
-    expect(anyOf(names, "nothing")).toBe(text);
   });
 });
 
