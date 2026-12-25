@@ -284,8 +284,8 @@ export class WebViews {
         // The owner answered about this very run of the session; the clerk has yet to act on it. Once it has, a session still at its prompt has its item again.
         if (decisions.some((d) => answered.has(d.posted.id) && d.posted.trust?.session === s.name && d.posted.trust.startedAt === s.startedAt)) continue;
         // Also the terminal's way in, should the page's terminal not be at hand.
-        // Only when the clerk's question for this session waits in Decisions.
-        const asked = decisions.some((d) => d.status === "open" && d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in Decisions whether to trust it" : "";
+        // Only when the clerk's question for this session waits in the Inbox.
+        const asked = decisions.some((d) => d.status === "open" && d.posted.trust?.session === s.name) ? "; Klyro's clerk asks in the Inbox whether to trust it" : "";
         // Named only when it is about this very run of the session, so a question about an earlier one never hides the item.
         const question = waitingDecisions.find((d) => d.posted.trust?.session === s.name && d.posted.trust.startedAt === s.startedAt);
         needsYou.push({ kind: "session", text: `${s.name} waits for you to trust its folder${asked}`, command: s.attach, ...names.trust(s), ...(question !== undefined ? { decision: question.posted.id } : {}), actions: sessionActions(s, ["open-terminal"]), related: sessionNeedRelated(s, sessions.rows, pulls) });

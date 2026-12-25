@@ -119,7 +119,7 @@ flowchart LR
 | Clerk | scheduled, every 10 minutes | Follows each change and its CI, merges what is green, approved and settled, writes events for managers, keeps the ready floor, and runs the janitor at most hourly. |
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
-| Decision inbox and web app | kept running (`klyro inbox serve`) | The local page where decisions wait, plus the Board, Shipped, Settings and Updates views, on `http://localhost:6767`. |
+| Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, System and Settings. |
 | Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
@@ -235,19 +235,23 @@ Then watch the Board. What needs you waits in the Inbox, and each change merges 
 
 `klyro inbox serve` runs as a kept-alive job and serves a React app on `http://localhost:6767` (`inbox.port`). It answers only on the loopback address, and asks you to sign in with your passkey. The first sign-in of a passkey it does not know yet needs a code from `klyro identity code`, run in a terminal outside Klyro sessions. `klyro config set identity.signIn false` turns sign-in off, which lets any local program act as you.
 
-| View | What it shows |
+| Place | What it shows |
 | --- | --- |
-| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options; on a phone, a track picker and the stages under each other. Each ticket opens beside the board with where it stands, its actions and its links. |
 | **Inbox** | Everything that needs you, beside the open one: questions, merges to approve, stuck sessions, sign-ins and failed setup checks. Answer or act there, and sign with your passkey when a decision needs it. |
+| **Board** | A row per track with what is up next, building, in review and shipped, its manager and its options; on a phone, a track picker and the stages under each other. Each ticket opens beside the board with where it stands, its actions and its links. |
+| **Sessions** | Every manager, worker and triage session by track, with what it does now. Open one to see its terminal, type into it, send it a message or stop it. |
 | **Shipped** | Tickets merged in the last 7 days, by day. Open one to see what changed, its review, checks and size, and what comes next. |
-| **Settings** | Track switches, away hours, time zone, session limits, and each role's model, effort, auto-compact threshold, Remote Control and prompt additions. Each change shows the CLI command it runs. |
-| **Updates** | What an update would bring, from each pull request's changelog entry, and a button that updates Klyro. |
+| **Memory** | What sessions learned about each repository, and your own rulings. Search the facts, retire one that no longer holds, or add a ruling. |
+| **System** | Four tabs. **Health** has the setup checks with their fixes, **Updates** what an update would bring and the button that installs it, **Improve** what slowed sessions down and the open findings, and **Activity** who made each change. |
+| **Settings** | Track switches, away hours, time zone, session limits, safety, access, and each role's model, effort and prompt additions. A change waits until you press Save, and shows the CLI command it runs. |
+
+On a phone the same app has a bar with Inbox, Board, Sessions and More, and More leads to the other places.
 
 The same server exposes a versioned JSON API (`/api/v1`) with an OpenAPI document in [`api/openapi.json`](api/openapi.json) and a live event stream, for clients such as a mobile app.
 
 ### Connect an MCP client
 
-An MCP client you start, such as your own Claude Code, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. One takes back an open decision: your client shows you a dialog with a code, and only typing it withdraws the decision. A client that cannot show such a dialog does not get this tool. Decisions that need your signature, and the clerk's own questions, stay on the Decisions page. Klyro's own sessions cannot start it; they use the CLI.
+An MCP client you start, such as your own Claude Code, can use Klyro through an MCP server over stdio. Run `klyro mcp --install`: it prints one `mcp add` command to run per configured AI runtime that is an MCP client (with the default config, one `claude mcp add` line), and changes nothing itself. Five tools read your tracks and their switches, a track's tickets, one ticket with its brief, the decision inbox, and one decision. Two write only local records, as you: a finding and a friction entry. One takes back an open decision: your client shows you a dialog with a code, and only typing it withdraws the decision. A client that cannot show such a dialog does not get this tool. Decisions that need your signature, and the clerk's own questions, stay in the Inbox. Klyro's own sessions cannot start it; they use the CLI.
 
 A client on another device connects over HTTP, through Tailscale. It needs passkey sign-in (`klyro config set identity.signIn true`) and remote access (`klyro remote setup`). Run `klyro mcp --install --http` here and the line it prints there; the client then opens Klyro's page, where you approve it with your passkey. It gets the same tools but the one that withdraws a decision, within the scopes you approved, and its writes carry its own id. **Settings > Access** lists the clients you approved, and Revoke there ends one, from a phone too while `remote.full` is on. In a terminal, `klyro identity clients` lists them with the ones that wait, and `klyro identity clients revoke <id>` removes one.
 
@@ -272,7 +276,7 @@ Klyro assumes your machine and every session on it are yours. What it guards aga
 - **Credentials stay out of reach.** Deny rules cover SSH, cloud and code host credentials, Klyro's config, decisions and passkeys. A few named commands, such as `klyro worker push`, run outside the sandbox with their own sign-in, so the model never sees a token.
 - **A guard on every session.** Hooks refuse merges, approvals, force-pushes, pushes to the default branch, hand-set commit statuses, downloads piped into a shell, and printing the code host's token.
 - **Only the clerk merges,** and only what is green, approved by someone other than its author, and settled. With `requireSignature` on, a merge needs your passkey-signed answer.
-- **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them. To keep a bypass on purpose, press Keep the bypass on the Health page, or run `klyro config set github.acceptedBypass '["owner/repo"]'`.
+- **`klyro doctor` checks your branch protection.** It names each repo whose default branch does not require a pull request, an approval and a status check, or lets admins bypass them. To keep a bypass on purpose, press Keep the bypass in System > Health, or run `klyro config set github.acceptedBypass '["owner/repo"]'`.
 
 The full threat model is in [SPEC.md](SPEC.md#threat-model). [docs/security/threat-model.md](docs/security/threat-model.md) lists each attack path with its defence and the gaps still open, [docs/security/evidence.md](docs/security/evidence.md) links each defence to the test or setting that proves it, and [SECURITY.md](SECURITY.md) says how to report a vulnerability.
 
@@ -373,7 +377,7 @@ Before you open a pull request:
 | [docs/runtimes/local-pi.md](docs/runtimes/local-pi.md) | The local model runtime for one-shot prompts: its settings, checks, limits and errors. |
 | [`plugin/rules/KLYRO-RULES.md`](plugin/rules/KLYRO-RULES.md) | The rules every Klyro session starts with. |
 | [`api/openapi.json`](api/openapi.json) | The HTTP API, generated from the server's routes and schemas. |
-| [`changes/`](changes/README.md) | One changelog entry per pull request, shown on the Updates page. |
+| [`changes/`](changes/README.md) | One changelog entry per pull request, shown in System > Updates. |
 
 ## Acknowledgements
 

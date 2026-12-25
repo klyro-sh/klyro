@@ -27,13 +27,13 @@ function friction(deps: ContextDeps): FrictionLog {
 }
 
 /** Takes today's snapshot unless one exists; returns what it did, for the log. */
-/** Fetches the clone's branch, so the Updates page lists what an update brings. Code only: no model runs. */
+/** Fetches the clone's branch, so System > Updates lists what an update brings. Code only: no model runs. */
 export async function checkForUpdates(deps: ContextDeps): Promise<string> {
   const view = await updatesService(deps).check();
   if (view.upstream === undefined) return `updates: not checked (${view.blocked ?? "no tracked branch"})`;
   if (view.fetchFailed === true) return `updates: could not fetch ${view.upstream}; ${view.behind} change${view.behind === 1 ? "" : "s"} as last fetched`;
   if (view.behind === 0) return `updates: up to date with ${view.upstream}`;
-  return `updates: ${view.behind} change${view.behind === 1 ? "" : "s"} on ${view.upstream}; see the Updates page`;
+  return `updates: ${view.behind} change${view.behind === 1 ? "" : "s"} on ${view.upstream}; see System > Updates`;
 }
 
 export async function snapshotIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
@@ -194,7 +194,7 @@ export async function triageNow(deps: ContextDeps, options: { resume: boolean; i
 }
 
 export const PAUSED = (runs: number) =>
-  `paused: the last ${runs} runs fixed nothing and opened no PR or issue. Resume it on the Health page, or run \`klyro triage --resume\`.`;
+  `paused: the last ${runs} runs fixed nothing and opened no PR or issue. Resume it in System > Health, or run \`klyro triage --resume\`.`;
 
 export async function scorecardIfDue(deps: ContextDeps, ifDue: boolean, days = 7): Promise<{ line: string; text?: string }> {
   const { config } = await loadConfig(deps.paths.configFile);

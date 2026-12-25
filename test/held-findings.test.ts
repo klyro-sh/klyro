@@ -1311,7 +1311,7 @@ describe("the clerk and held findings", () => {
     w.t.pulls = [pullOf({ state: "merged", mergedAt: at(5) })];
     const report = await w.run();
     const failures = report.notes.filter((n) => n.includes("disk full"));
-    expect(failures).toEqual([`${id}: not withdrawn (disk full); withdraw it on the Decisions page`]);
+    expect(failures).toEqual([`${id}: not withdrawn (disk full); withdraw it in the Inbox`]);
     // The merge handling went on past the failed withdraw and closed the ticket.
     expect(w.t.closes).toBe(1);
   });

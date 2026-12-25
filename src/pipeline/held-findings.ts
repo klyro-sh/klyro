@@ -968,7 +968,7 @@ export class HeldFindings {
       } catch (error) {
         // A failed withdraw never keeps the merge or close handling from running. The clerk does not
         // look at a finished ticket again, so the owner withdraws the question.
-        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); withdraw it on the Decisions page`);
+        this.run.note(`${decision.posted.id}: not withdrawn (${errorReason(error)}); withdraw it in the Inbox`);
       }
     }
   }
