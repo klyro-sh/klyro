@@ -7,7 +7,9 @@ import {
   formatChangeRef,
   formatTicketRef,
   parseChangeRef,
+  parseRepoText,
   parseTicketRef,
+  REPO_KEY,
   sameChange,
   sameTicket,
   ticketFromPathSegments,
@@ -144,5 +146,23 @@ describe("path segments", () => {
         expect(segment).not.toContain("/");
       }
     }
+  });
+});
+
+describe("parseRepoText", () => {
+  it("reads a repo's name in the shape of the config's keys, trimmed, in the case typed", () => {
+    for (const text of ["o/r", "O/R", " Klyro-SH/klyro.sh ", "-x/_r", "a_b/r", "o/.."]) {
+      const repo = parseRepoText(text);
+      expect(repo).toBe(text.trim());
+      expect(repo.toLowerCase()).toMatch(REPO_KEY);
+    }
+  });
+
+  it("refuses any other text, escaped", () => {
+    // The Kelvin sign lowercases to a k, which must not let it through.
+    for (const text of ["", "o", "o/", "/r", "o/r/x", "o/r#2", "o/r\nx", "o.x/r", "o/\u212a", "https://github.com/o/r"]) {
+      expect(() => parseRepoText(text), JSON.stringify(text)).toThrow("is not a repository: use owner/repo");
+    }
+    expect(() => parseRepoText("o/\u001b[31m")).toThrow(/^[^\u001b]*$/);
   });
 });

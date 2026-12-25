@@ -548,7 +548,7 @@ export interface CodeHost {
   changesClosingEach(tickets: readonly TicketRef[]): Promise<Array<PromiseSettledResult<ListedChange[]>>>;
   /** The open changes from `branch` of `at`'s own repo, read fresh: never one from a fork's branch of the same name. */
   openChangesFrom(at: TicketRef, branch: string): Promise<OpenChange[]>;
-  /** The repo's open changes, a fork's too, read fresh with one request. `repo` is `owner/repo`, which the host parses itself. */
+  /** The repo's open changes, a fork's too, read fresh with one request. `repo` is `owner/repo`; the host checks it by its own rules for names before any request. */
   openChanges(repo: string): Promise<OpenChangesRead>;
   /**
    * Opens a draft change from a branch of `at`'s repo into its default branch,

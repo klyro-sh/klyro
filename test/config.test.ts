@@ -133,7 +133,7 @@ describe("config", () => {
         "must be owner/repo in lowercase, such as klyro-sh/klyro",
       );
     }
-    for (const key of ["o/r", "klyro-sh/klyro.sh"]) {
+    for (const key of ["o/r", "klyro-sh/klyro.sh", "a_b/r"]) {
       expect(parseConfig({ providers: { repoCodeHosts: { [key]: "github" } } }).providers.repoCodeHosts).toEqual({ [key]: "github" });
     }
   });

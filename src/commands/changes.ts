@@ -3,9 +3,8 @@ import { ArtifactDownloadError, type ChangeCheck, type ChangeThread, type CiJobR
 import { codeHostFor, codeHostForRepo } from "../codehost/registry.js";
 import { loadConfig } from "../config.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
-import { parseRepo } from "../github/refs.js";
 import { refuseInSession, REPO_CHANGES_MANAGER_ONLY } from "../owner-only.js";
-import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseRepoText, parseTicketRef, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { commentOwnChange, editOwnChange, openOwnChange, readyOwnChange, replyOwnThread, rerunOwnChange, resolveOwnThread, saveOwnBody, threadLink } from "../sessions/own-change.js";
 import { withinTime } from "../sessions/within-time.js";
@@ -285,8 +284,8 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .allowExcessArguments(false)
     .action(async (text: string, options: JsonOption) => {
       refuseInSession(deps.env, REPO_CHANGES_MANAGER_ONLY, "manager", "triage");
-      const at = parseRepo(text);
-      const repo = `${at.owner}/${at.repo}`;
+      // Only the shape every code host shares: the repo's own host checks its rules for names.
+      const repo = parseRepoText(text);
       // The config names the repo's code host, and refuses an id Klyro has no code host for: read before the sign-in.
       const { config } = await loadConfig(deps.paths.configFile);
       const { changes, truncated } = await codeHostForRepo(await signInCodeHosts(deps), config.providers, repo).openChanges(repo);

@@ -6,7 +6,7 @@ import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
 import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
-import { PROVIDER_IDS, TRACKER_IDS, type TrackerId } from "./refs.js";
+import { PROVIDER_IDS, REPO_KEY, TRACKER_IDS, type TrackerId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
 import { CODEX_DEFAULT_COMMAND, type CodexSettings } from "./runtimes/codex/index.js";
@@ -391,7 +391,7 @@ export const configSchema = z.strictObject({
       codeHost: providerId(PROVIDER_IDS).default("github"),
       /** A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts. */
       repoCodeHosts: z
-        .record(z.string().regex(/^[a-z0-9-]+\/[a-z0-9._-]+$/), providerId(PROVIDER_IDS), {
+        .record(z.string().regex(REPO_KEY), providerId(PROVIDER_IDS), {
           error: (issue) => (issue.code === "invalid_key" ? "must be owner/repo in lowercase, such as klyro-sh/klyro" : undefined),
         })
         .default({}),

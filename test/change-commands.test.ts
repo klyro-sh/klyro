@@ -496,6 +496,17 @@ describe("klyro change repo", () => {
     expect(w.calls).toEqual([]);
   });
 
+  it.each(["o/..", "-x/r"])("sends no request for %s, which only GitHub's own rules refuse", async (repo) => {
+    const w = world();
+    await expect(w.klyro("repo", "--", repo)).rejects.toThrow("is not a repository: use owner/repo");
+    expect(w.printed).toEqual([""]);
+    expect(w.seen).toEqual([]);
+  });
+
+  it("lists a repo whose owner has an underscore in its name", async () => {
+    expect(await world().klyro("repo", "a_b/r")).toBe("no open change in a_b/r\n");
+  });
+
   it("is the only one that takes a repo: klyro change list takes a ticket", async () => {
     const w = world({ env: {} });
     await expect(w.klyro("list", "--repo", "o/r")).rejects.toThrow("unknown option");
@@ -517,6 +528,9 @@ describe("klyro change repo", () => {
       expect(text).not.toContain("On GitHub");
       expect(picked.asked).toEqual([[expect.objectContaining({ codeHost: "github", repoCodeHosts: { "o/r": "github" } }), "O/R"]]);
       expect(read.mock.calls).toEqual([["O/R"]]);
+      // A name GitHub refuses is the other host's to judge.
+      expect(await w.klyro("repo", "--", "-x/r")).toBe("no open change in -x/r\n");
+      expect(read.mock.calls).toEqual([["O/R"], ["-x/r"]]);
       expect(w.seen).toEqual([]);
     } finally {
       picked.host = undefined;

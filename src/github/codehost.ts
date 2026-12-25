@@ -109,7 +109,7 @@ export class GitHubCodeHost implements CodeHost {
     return listOpenPullsFrom(this.client, at, branch);
   }
 
-  openChanges(repo: string): Promise<OpenChangesRead> {
+  async openChanges(repo: string): Promise<OpenChangesRead> {
     return listOpenPulls(this.client, parseRepo(repo));
   }
 
