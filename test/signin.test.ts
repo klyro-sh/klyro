@@ -1438,10 +1438,17 @@ describe("registering the app's signing key", () => {
     for (const [what, signed] of Object.entries({ label: { ...action, label: "Another" }, client: s.actionOf(other), key: s.actionOf(s.app, second), proof: again })) {
       expect((await s.act(action, await s.sign(signed))).status, what).toBe(403);
     }
-    const used = await s.sign(EVERYWHERE);
-    expect((await s.act(action, used)).status).toBe(403);
-    expect((await s.act(action, used)).status).toBe(403);
+    expect((await s.act(action, await s.sign(EVERYWHERE))).status).toBe(403);
     expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+
+    // A signature over exactly this action, whose challenge the first registration used up.
+    const used = await s.sign(action);
+    expect((await s.act(action, used)).status).toBe(200);
+    await s.appKeys.remove(s.phone.id);
+    const before = await s.keysText();
+    const twice = await s.act(action, used);
+    expect([twice.status, text(twice)]).toEqual([403, expect.stringContaining("already used")]);
+    expect(await s.keysText()).toBe(before);
   });
 
   it("answers 409 for each thing wrong with the client, the key or the proof, and uses up no challenge", async () => {
@@ -1549,6 +1556,20 @@ describe("registering the app's signing key", () => {
     if (before === undefined) await rm(file);
     else await writeFile(file, before);
     expect((await s.act(action, once)).status).toBe(200);
+  });
+
+  it.each(["read", "save"] as const)("answers 500 with no path when the passkey's file fails on a %s, and saves nothing", async (step) => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const signed = await s.sign(action);
+    const path = "/MARKER/passkey.json";
+    const error = Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+    const failing = vi.spyOn(s.passkeys, step).mockRejectedValue(error);
+    const failed = await s.act(action, signed);
+    failing.mockRestore();
+    expect([failed.status, text(failed)]).toEqual([500, "Klyro's passkey file could not be read or written (EACCES), so nothing was registered. Klyro's log has the reason."]);
+    expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+    expect(s.logged.some((l) => l.includes(path))).toBe(true);
   });
 
   it("answers 500 while the keys' lock is held, and never says to move the file", async () => {

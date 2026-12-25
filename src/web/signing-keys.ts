@@ -39,14 +39,21 @@ export function notRegistered(what: string, error: unknown, client: string, log:
 
 const CLIENTS_UNREAD = "The OAuth clients could not be read";
 
-/** The approved app client `id`, or a `Refusal` that says why it gets no key. */
+/** Why a client gets no key, or undefined when it may have one: the one rule for it, before the signature and again under the keys' lock. */
+function whyNoKey(client: OAuthClient): string | undefined {
+  if (client.approval === undefined) return "that client waits for approval, so it gets no signing key";
+  if (clientKind(client) !== "app") return "that client is not the mobile app, so it gets no signing key";
+  // A key is bound to the Tailscale page's address, which is where the app signs in.
+  if (clientPage(client) !== "tailscale") return "that app did not sign in on the Tailscale page, so it gets no signing key; sign in with the app there";
+  return undefined;
+}
+
+/** The client `id`, or a `Refusal` that says why it gets no key. */
 function appClient(clients: readonly OAuthClient[], id: string): OAuthClient {
   const client = clients.find((c) => c.id === id);
   if (client === undefined) throw new Refusal("there is no such client; it may be revoked already");
-  if (client.approval === undefined) throw new Refusal("that client waits for approval, so it gets no signing key");
-  if (clientKind(client) !== "app") throw new Refusal("that client is not the mobile app, so it gets no signing key");
-  // A key is bound to the Tailscale page's address, which is where the app signs in.
-  if (clientPage(client) !== "tailscale") throw new Refusal("that app did not sign in on the Tailscale page, so it gets no signing key; sign in with the app there");
+  const why = whyNoKey(client);
+  if (why !== undefined) throw new Refusal(why);
   return client;
 }
 
@@ -81,7 +88,7 @@ export async function saveRegistration({ clients, appKeys }: Stores, key: NewDev
     const all = await clients.list().catch((error: unknown) => {
       throw new ClientsUnread(error);
     });
-    return all.some((c) => c.id === key.client && c.approval !== undefined && clientKind(c) === "app");
+    return all.some((c) => c.id === key.client && whyNoKey(c) === undefined);
   };
   try {
     await appKeys.add(key, approved);

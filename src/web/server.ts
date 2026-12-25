@@ -910,7 +910,11 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
   const registerKey = async (req: IncomingMessage, action: Extract<DeviceAction, { id: "device-key-add" }>, assertion: Assertion | undefined): Promise<DevicesView> => {
     const what = deviceActionText(action);
     const signs: SignedAction = { kind: "admin", action };
-    await needPasskey(what);
+    // A refusal goes on as it is; anything else is the passkey's file, whose error may name its path.
+    const passkeyFailed = (error: unknown): never => {
+      throw errorAnswer(error) !== undefined ? error : notRegistered("Klyro's passkey file could not be read or written", error, action.client, log);
+    };
+    await needPasskey(what).catch(passkeyFailed);
     await mode.offered(signs, what);
     const key = await checkRegistration(deps.identity, action, log);
     // Read before the key is saved: after that, nothing the answer needs may fail.
@@ -922,8 +926,8 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
       checked = await signed(signs, assertion, what);
     } catch (error) {
       // The passkey went after the first look: that, and not the signature, is what to tell.
-      if (error instanceof SignatureError) await needPasskey(what);
-      throw error;
+      if (error instanceof SignatureError) await needPasskey(what).catch(passkeyFailed);
+      return passkeyFailed(error);
     }
     // Without a passkey the localhost page asks for no signature, and a key is never saved without one.
     if (!checked) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
