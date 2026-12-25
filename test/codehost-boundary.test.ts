@@ -11,12 +11,13 @@ import { join, relative } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import type { CodeHost } from "../src/codehost/codehost.js";
-import { codeHostFor, createCodeHosts } from "../src/codehost/registry.js";
+import { codeHostFor, codeHostForRepo, type CodeHosts, createCodeHosts } from "../src/codehost/registry.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { readReviewSnapshot } from "../src/github/pulls.js";
-import { formatChangeRef, parseChangeRef, parseTicketRef } from "../src/refs.js";
+import { formatChangeRef, parseChangeRef, parseTicketRef, type ProviderId } from "../src/refs.js";
 import { createTrackers, trackerFor } from "../src/tracker/registry.js";
+import { FakeCodeHost } from "./fake-codehost.js";
 import { FakeGitHub } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -212,6 +213,25 @@ async function worktreeFiles(stateDir: string): Promise<string> {
   await writeFile(join(worktree, ".git"), `gitdir: ${admin}\n`);
   return worktree;
 }
+
+describe("codeHostForRepo", () => {
+  it("reads a mapped repo from its own code host, and any other from the default", async () => {
+    const [first, second] = [new FakeCodeHost(), new FakeCodeHost()];
+    first.seedChange("o/default#1", { closes: [], title: "On the default" });
+    first.seedChange("o/mapped#2", { closes: [], title: "Not this one" });
+    second.seedChange("o/mapped#3", { closes: [], title: "On the second" });
+    // Klyro has one code host today, so a second one has no provider id yet.
+    const id = "second" as ProviderId;
+    const hosts = Object.fromEntries([["github", first], [id, second]]) as unknown as CodeHosts;
+    const titles = async (providers: Parameters<typeof codeHostForRepo>[1], repo: string) => (await codeHostForRepo(hosts, providers, repo).openChanges(repo)).changes.map((c) => c.title);
+    const mapped = { codeHost: "github", repoCodeHosts: { "o/mapped": id } } as const;
+    expect(await titles(mapped, "O/Mapped")).toEqual(["On the second"]);
+    expect(codeHostForRepo(hosts, mapped, " O/Mapped ")).toBe(second);
+    expect(await titles(mapped, "o/default")).toEqual(["On the default"]);
+    expect(await titles({ codeHost: id, repoCodeHosts: { "o/default": "github" } }, "o/mapped")).toEqual(["On the second"]);
+    expect(await titles({ codeHost: id, repoCodeHosts: { "o/default": "github" } }, "o/default")).toEqual(["On the default"]);
+  });
+});
 
 describe("klyro check report through the code host", () => {
   const BODY = "Adds X.\n\nCloses o/r#2\n\n## What existing users lose\n\nNothing.";

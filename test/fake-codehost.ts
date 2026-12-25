@@ -43,7 +43,9 @@ import {
   type HeadRun,
   type LinkedPull,
   type ListedChange,
+  OPEN_CHANGES,
   type OpenChange,
+  type OpenChangesRead,
   type ReviewDecision,
   type ReviewerVerdict,
   type ReviewSnapshot,
@@ -135,7 +137,9 @@ interface FakeChange {
   readonly author: string;
   headSha: string;
   readonly headRef: string;
+  /** The head is in another repo, or in one that is gone. */
   readonly fork: boolean;
+  readonly createdAt: string;
   readonly baseRef: string;
   title: string;
   body: string;
@@ -300,10 +304,12 @@ export class FakeCodeHost implements CodeHost {
       state: seed.state ?? "open",
       mergedAt: seed.state === "merged" ? this.now : undefined,
       draft: seed.draft ?? false,
-      author: seed.author ?? this.ownerLogin,
+      author: seed.authorGone === true ? "" : (seed.author ?? this.ownerLogin),
       headSha,
       headRef: seed.headRef ?? `klyro/${changeShortId(ref)}`,
-      fork: seed.fork ?? false,
+      fork: seed.fork === true || seed.headRepoGone === true,
+      createdAt: seed.createdAt ?? this.now,
+      title: seed.title ?? `Change ${formatChangeRef(ref)}`,
       baseRef: seed.baseRef ?? "main",
       body: seed.body ?? "",
       files: structuredClone(seed.files ?? []),
@@ -458,6 +464,16 @@ export class FakeCodeHost implements CodeHost {
     return [...this.changes.values()]
       .filter((c) => changeRepoKey(c.ref) === ticketRepoKey(at) && c.state === "open" && !c.fork && c.headRef === branch)
       .map((c) => ({ ref: c.ref, author: c.author, draft: c.draft, defaultBranch }));
+  }
+
+  async openChanges(repo: string): Promise<OpenChangesRead> {
+    const open = [...this.changes.values()]
+      .filter((c) => changeRepo(c.ref).toLowerCase() === repo.toLowerCase() && c.state === "open")
+      .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt) || Number(changeShortId(b.ref)) - Number(changeShortId(a.ref)));
+    return {
+      changes: open.slice(0, OPEN_CHANGES).map(({ ref, draft, fork, author, title, headRef, baseRef, createdAt }) => ({ ref, draft, fork, author, title, headRef, baseRef, createdAt })),
+      truncated: open.length > OPEN_CHANGES,
+    };
   }
 
   async readChange(ref: ChangeRef): Promise<ChangeRead> {
@@ -890,6 +906,7 @@ export class FakeCodeHost implements CodeHost {
       headSha: HEAD,
       headRef: "",
       fork: false,
+      createdAt: this.now,
       baseRef: "main",
       title: `Change ${formatChangeRef(ref)}`,
       body: "",

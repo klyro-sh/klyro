@@ -48,6 +48,7 @@ import {
   type HeadChecks,
   type LinkedPull,
   type ListedChange,
+  OPEN_CHANGES,
   type ReviewDecision,
   type ReviewerVerdict,
   SAFE_ID,
@@ -97,6 +98,14 @@ export interface SeedChange {
   headRef?: string | undefined;
   /** The head branch is in a fork, not in the change's repo; false by default. */
   fork?: boolean | undefined;
+  /** The host no longer names the repo its head is in; false by default. */
+  headRepoGone?: boolean | undefined;
+  /** Its author's account is deleted; false by default. */
+  authorGone?: boolean | undefined;
+  /** The world's own choice by default. */
+  title?: string | undefined;
+  /** When it was opened; the world's own choice by default. */
+  createdAt?: string | undefined;
   /** "main" by default. */
   baseRef?: string | undefined;
   /** "main" by default. */
@@ -663,6 +672,50 @@ const READ_CASES: readonly CodeHostCase[] = [
       const of = (ref: ChangeRef) => open.find((o) => sameChange(o.ref, ref));
       expect(of(c110)).toMatchObject({ author: world.owner, draft: true, defaultBranch: "main" });
       expect(of(c111)).toMatchObject({ author: "mallory", draft: false, defaultBranch: "main" });
+    },
+  },
+  {
+    name: "openChanges",
+    async run(world) {
+      world.seedTicket("Zed/App#100");
+      const at = (minute: number) => `2026-12-10T10:0${minute}:00Z`;
+      const seed = (n: number, minute: number, fields: Partial<SeedChange> = {}, repo = "Zed/App") =>
+        world.seedChange(`${repo}#${n}`, { closes: [], headRef: "klyro/7", title: `Change ${n}`, createdAt: at(minute), ...fields });
+      const own = seed(110, 2, { baseRef: "next" });
+      const draft = seed(111, 5, { draft: true });
+      const fork = seed(112, 1, { fork: true, author: "mallory" });
+      const gone = seed(113, 4, { headRepoGone: true, author: "mallory" });
+      const noAuthor = seed(114, 3, { authorGone: true });
+      seed(115, 6, { state: "closed" });
+      seed(116, 7, { state: "merged" });
+      seed(117, 8, {}, "Zed/Other");
+      const read = await world.host.openChanges("Zed/App");
+      const usual = { draft: false, fork: false, author: world.owner, headRef: "klyro/7", baseRef: "main" };
+      expect(read).toEqual({
+        changes: [
+          { ...usual, ref: draft, title: "Change 111", createdAt: at(5), draft: true },
+          { ...usual, ref: gone, title: "Change 113", createdAt: at(4), fork: true, author: "mallory" },
+          { ...usual, ref: noAuthor, title: "Change 114", createdAt: at(3), author: "" },
+          { ...usual, ref: own, title: "Change 110", createdAt: at(2), baseRef: "next" },
+          { ...usual, ref: fork, title: "Change 112", createdAt: at(1), fork: true, author: "mallory" },
+        ],
+        truncated: false,
+      });
+    },
+  },
+  {
+    name: "openChanges: more than it gives",
+    async run(world) {
+      world.seedTicket("Zed/App#100");
+      const seed = (i: number) => world.seedChange(`Zed/App#${110 + i}`, { closes: [], createdAt: new Date(Date.UTC(2026, 11, 10, 10, i)).toISOString() });
+      const refs = Array.from({ length: OPEN_CHANGES }, (_, i) => seed(i));
+      const all = await world.host.openChanges("Zed/App");
+      expect(all.truncated).toBe(false);
+      expect(all.changes.map((c) => c.ref)).toEqual([...refs].reverse());
+      const newest = seed(OPEN_CHANGES);
+      const cut = await world.host.openChanges("Zed/App");
+      expect(cut.truncated).toBe(true);
+      expect(cut.changes.map((c) => c.ref)).toEqual([newest, ...refs.slice(1).reverse()]);
     },
   },
   {

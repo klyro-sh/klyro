@@ -15,6 +15,10 @@ export const TICKET_ISSUE_TRIAGE_ONLY =
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
 export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
+export const TICKET_TEXT_MANAGER_ONLY = "Only the owner, a track's manager or the triage runs `klyro ticket text`; no other Klyro session does. A worker reads an issue with `klyro worker issue`.";
+export const REPO_CHANGES_MANAGER_ONLY =
+  "Only the owner, a track's manager or the triage lists a repo's open changes; no other Klyro session does. `klyro change list <ticket>` prints the changes that close a ticket.";
+
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */
 export function inSession(env: Env): boolean {
   return env.KLYRO_ROLE !== undefined || env.KLYRO_SESSION !== undefined;
@@ -24,10 +28,10 @@ export function inSession(env: Env): boolean {
  * Refuses a command inside any Klyro session. Called first in the command's
  * action, before an argument is parsed or a file is read. It belongs to the
  * command only: the web server calls the same services for the owner. A
- * session whose role is `allowed` may run it.
+ * session whose role is one of `allowed` may run it.
  */
-export function refuseInSession(env: Env, reason: string, allowed?: Role): void {
-  if (inSession(env) && (allowed === undefined || env.KLYRO_ROLE !== allowed)) throw new Refusal(reason);
+export function refuseInSession(env: Env, reason: string, ...allowed: readonly Role[]): void {
+  if (inSession(env) && !allowed.some((role) => role === env.KLYRO_ROLE)) throw new Refusal(reason);
 }
 
 /** Refuses a command unless the owner types it: outside every Klyro session, and in a terminal, never from a script. */

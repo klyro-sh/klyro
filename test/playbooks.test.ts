@@ -2611,10 +2611,15 @@ describe("hooks", () => {
     expect(appendix.split("\n").find((line) => line.startsWith("- **Commands outside the sandbox**"))).toContain("`klyro change`");
     expect(commands.filter((command) => command.startsWith("gh "))).toEqual([]);
     expect(commands).toContain("klyro change");
-    // The group's name stands for every command of the group.
+    // The group's name stands for every command of the group but the one the appendix takes out.
+    const notListed = "klyro change repo";
+    expect(appendix).toContain(`\`klyro change\` (all but \`${notListed}\`)`);
+    expect(isListedCommand(notListed)).toBe(false);
+    expect(isListedCommand(`${notListed} o/r`)).toBe(false);
     const group = buildProgram({ env: {}, paths: await tempPaths(), run: fakeRunner(() => undefined).run, out: () => {}, fail: () => {}, interactive: async () => 0 }).commands.find((c) => c.name() === "change")?.commands.map((c) => `klyro change ${c.name()}`) ?? [];
     expect(group.length).toBeGreaterThan(10);
-    const toRun = commands.filter((command) => !shell.includes(command)).flatMap((command) => (command === "klyro change" ? group : [command]));
+    expect(group).toContain(notListed);
+    const toRun = commands.filter((command) => !shell.includes(command) && command !== notListed).flatMap((command) => (command === "klyro change" ? group.filter((name) => name !== notListed) : [command]));
     expect(toRun.filter((command) => !isListedCommand(command))).toEqual([]);
     expect(shell.filter(isListedCommand)).toEqual([]);
     expect(appendix).toMatch(/Everything else runs in the shell, `klyro prove` and `klyro recall` included\./);
@@ -3525,8 +3530,6 @@ describe("the gh calls the plugin's texts still name", () => {
     ["rules/KLYRO-RULES.md", "So does every `gh` call, with no sign-in", "says what a gh call lacks"],
     ["rules/KLYRO-RULES.md", "A worker never runs `gh alias`", "names forms a worker never runs"],
     ["rules/KLYRO-RULES.md", "Where it says `gh`, a worker runs the Klyro command", "says what to run instead of a skill's call"],
-    ["agents/klyro-lookup.md", "for a manager, `gh issue view` and `gh pr list`", "no Klyro command prints an issue outside a worker session or lists a repo's PRs"],
-    ["agents/klyro-gatherer.md", "for a manager, `gh issue view` and `gh pr list`", "no Klyro command prints an issue outside a worker session or lists a repo's PRs"],
   ];
 
   /** What is wrong with the `gh` words of these files: a kept text that is gone, or a word no kept text covers. A path such as ~/.config/gh is not the word. */
@@ -3571,7 +3574,7 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
   it("have rows in the klyro skill", async () => {
     const rows = (await text("skills", "klyro", "SKILL.md")).split("\n").filter((line) => line.startsWith("| "));
     for (const command of [
-      "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
+      "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro ticket text <issue>", "klyro change repo <owner/repo>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
       "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
       "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>",
     ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
@@ -3584,6 +3587,14 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     const linear = await text("skills", "worker", "linear.md");
     expect(linear).toContain("`klyro worker issue`");
     expect(linear).toContain('`"issue": "APP-43"`');
+  });
+
+  it("give the two read helpers a manager's reads of an issue and of a repo's open PRs", async () => {
+    for (const file of ["klyro-lookup.md", "klyro-gatherer.md"]) {
+      expect(lineWith(await text("agents", file), "You are read-only."), file).toContain("for a manager, `klyro ticket text <issue>` and `klyro change repo <owner/repo>`");
+    }
+    const rows = (await text("skills", "klyro", "SKILL.md")).split("\n");
+    for (const command of ["`klyro ticket text <issue>`", "`klyro change repo <owner/repo>`"]) expect(rows.find((row) => row.includes(command)), command).toContain("(not for a worker)");
   });
 
   it("open the triage's issues, and leave the owner's other repos to a manager or the owner", async () => {

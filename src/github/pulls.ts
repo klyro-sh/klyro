@@ -7,8 +7,8 @@ import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./ro
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
-import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -362,6 +362,37 @@ export async function listOpenPullsFrom(client: GitHubClient, at: TicketRef, bra
       // The client's types promise a name; an answer without one must not read as a branch.
       defaultBranch: (p.base.repo.default_branch as string | undefined) ?? "",
     }));
+}
+
+/** An entry of GitHub's list of pull requests. It names no user for a deleted account, and no head repo for a deleted fork. */
+const openPullSchema = z.object({
+  number: z.number().int().positive(),
+  title: z.string(),
+  draft: z.boolean().optional(),
+  user: z.object({ login: z.string() }).nullable(),
+  created_at: z.string(),
+  head: z.object({ ref: z.string().nullable(), repo: z.object({ id: z.number() }).nullable() }),
+  base: z.object({ ref: z.string(), repo: z.object({ id: z.number() }) }),
+});
+
+/** The newest OPEN_CHANGES open pull requests of a repo, with one request: whether GitHub has more is whether its answer names a next page. */
+export async function listOpenPulls(client: GitHubClient, { owner, repo }: { readonly owner: string; readonly repo: string }): Promise<OpenChangesRead> {
+  const { data, headers } = await client.rest.pulls.list({ owner, repo, state: "open", sort: "created", direction: "desc", per_page: OPEN_CHANGES });
+  const pulls = z.array(openPullSchema).safeParse(data);
+  if (!pulls.success) throw unexpectedShape("open pull requests", `${owner}/${repo}`);
+  return {
+    changes: pulls.data.map((p) => ({
+      ref: changeFromParts({ owner, repo, number: p.number }),
+      draft: p.draft === true,
+      fork: p.head.repo?.id !== p.base.repo.id,
+      author: p.user?.login ?? "",
+      title: p.title,
+      headRef: p.head.ref ?? "",
+      baseRef: p.base.ref,
+      createdAt: p.created_at,
+    })),
+    truncated: /\brel="next"/.test(headers.link ?? ""),
+  };
 }
 
 /**
