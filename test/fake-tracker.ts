@@ -7,6 +7,7 @@ import { formatTicketRef, parseTicketRef, sameTicket, ticketIdentity, ticketRepo
 import { RESULT_MARKER } from "../src/tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../src/tickets/model.js";
 import { type ReadStatus, STATUSES, type TicketStatus } from "../src/tickets/status.js";
+import { blockedTheOtherWay, blocksItself } from "../src/tracker/blockers.js";
 import { marksFor } from "../src/tracker/marks.js";
 import {
   type ListedTicket,
@@ -40,7 +41,7 @@ export interface FakeTicket {
   marks: string[];
   /** Sub-tickets, in the order they were added. */
   readonly subTickets: TicketRef[];
-  readonly blockedBy: readonly TicketRef[];
+  readonly blockedBy: TicketRef[];
   readonly hiddenBlockers: number;
   readonly author: string;
   /** Who last edited the body; undefined until someone does. */
@@ -238,6 +239,11 @@ export class FakeTracker implements Tracker {
     return { ref, url: ticketUrl(ref) };
   }
 
+  async createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    const ref = this.create(repo, title, body, [MARKS.track]);
+    return { ref, url: ticketUrl(ref) };
+  }
+
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {
     const repoKey = `${repo.owner}/${repo.repo}`.toLowerCase();
     return [...this.tickets.values()]
@@ -256,6 +262,17 @@ export class FakeTracker implements Tracker {
     this.get(ticket);
     if (!parent.subTickets.some((sub) => sameTicket(sub, ticket))) parent.subTickets.push(ticket);
     this.touch(parent);
+  }
+
+  async addBlocker(ticket: TicketRef, blocker: TicketRef): Promise<boolean> {
+    const blocked = this.get(ticket);
+    const by = this.get(blocker);
+    if (blocked === by) throw blocksItself(ticket);
+    if (blocked.blockedBy.some((ref) => sameTicket(ref, blocker))) return false;
+    if (by.blockedBy.some((ref) => sameTicket(ref, ticket))) throw blockedTheOtherWay(ticket, blocker);
+    blocked.blockedBy.push(by.ref);
+    this.touch(blocked);
+    return true;
   }
 
   async closeTicket(ref: TicketRef): Promise<void> {

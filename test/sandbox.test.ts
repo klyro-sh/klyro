@@ -377,6 +377,7 @@ describe("buildSessionSettings", () => {
     // The matcher does match what is denied.
     expect(denied("klyro track set o/r#1 autoMerge true")).toBe(true);
     expect(denied("klyro track name o/r#1 x")).toBe(true);
+    expect(denied("klyro ticket block o/r#2 --by o/r#3")).toBe(true);
     expect(denied("klyro track list")).toBe(false);
   });
 

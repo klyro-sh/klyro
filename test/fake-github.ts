@@ -293,6 +293,8 @@ export class FakeGitHub {
   }
   /** When set, every request answers with this rate-limit error. */
   rateLimitedUntilEpochSeconds: number | undefined;
+  /** Adding a blocker is refused with a 422, or done and answered with a 500. */
+  failAddBlocker: "refused" | "lost" | undefined;
   /** When true, making an issue a sub-issue fails. */
   failSubIssue = false;
   /**
@@ -1310,9 +1312,37 @@ export class FakeGitHub {
       }
       return json(200, { number: issue.number, state: issue.state.toLowerCase() });
     }
+    m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)\/dependencies\/blocked_by$/.exec(path);
+    if (m) {
+      const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      if (issue === undefined) return json(404, { message: "Not Found" });
+      if (method === "POST") {
+        const blocker = [...this.issues.values()].find((i) => FakeGitHub.idOf(i) === body?.issue_id);
+        if (blocker === undefined) return json(404, { message: "Not Found" });
+        if (this.failAddBlocker !== "lost") {
+          if (this.failAddBlocker === "refused") return json(422, { message: "fake: adding a blocker failed" });
+          // Stricter than GitHub may be: Klyro reads the links first, so it never sends one that is there.
+          if (issue.blockedBy.some((ref) => this.issue(ref) === blocker)) return json(422, { message: "fake: already blocked by it" });
+        }
+        issue.blockedBy.push(`${blocker.owner}/${blocker.repo}#${blocker.number}`);
+        return this.failAddBlocker === "lost" ? json(500, { message: "fake: the answer was lost" }) : json(201, { id: FakeGitHub.idOf(issue) });
+      }
+      const query = new URLSearchParams(search);
+      const size = Number(query.get("per_page") ?? 30);
+      const page = Number(query.get("page") ?? 1);
+      const all = issue.blockedBy.map((ref) => this.issue(ref));
+      query.set("page", String(page + 1));
+      const next = `<https://api.github.com${path}?${query}>; rel="next"`;
+      return json(200, all.slice((page - 1) * size, page * size).map((i) => ({ id: FakeGitHub.idOf(i), number: i.number })), page * size < all.length ? { link: next } : {});
+    }
     m = /^\/repos\/([^/]+)\/([^/]+)\/issues\/(\d+)$/.exec(path);
     if (m && method === "GET") {
       const issue = this.issues.get(`${m[1]}/${m[2]}#${m[3]}`.toLowerCase());
+      // A pull request is an issue too on this route, with `pull_request` set.
+      const pull = this.pulls.find((p) => `${p.owner}/${p.repo}#${p.number}`.toLowerCase() === `${m?.[1]}/${m?.[2]}#${m?.[3]}`.toLowerCase());
+      if (issue === undefined && pull !== undefined) {
+        return json(200, { id: pull.number + 900_000, number: pull.number, title: pull.title, body: pull.body, state: pull.state === "OPEN" ? "open" : "closed", labels: [], pull_request: {} });
+      }
       if (issue === undefined) return json(404, { message: "Not Found" });
       return json(200, {
         id: FakeGitHub.idOf(issue),

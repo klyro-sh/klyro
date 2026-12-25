@@ -8,6 +8,7 @@ import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, PER_PAGE, readEveryPage, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { githubParts, refFromNameWithOwner, ticketFromParts } from "./refs.js";
+import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
 import { type ResultComment, type SetStatusOptions, StatusConflictError, type TicketConversation, TicketNotFoundError, type TicketWithParent, TicketWriteUnconfirmedError } from "../tracker/tracker.js";
 
 /** GitHub allows 100 sub-issues per parent, so one page reads them all, in one consistent order. */
@@ -306,21 +307,27 @@ export interface IssueText {
   readonly labels: readonly string[];
 }
 
-/** Reads an issue's title, body and labels. */
-export async function fetchIssueText(client: GitHubClient, ref: TicketRef): Promise<IssueText> {
+/** An issue as REST gives it; a missing one and a pull request each get their own error. */
+async function getIssue(client: GitHubClient, ref: TicketRef) {
   try {
     const { data } = await client.rest.issues.get({ ...issueParams(ref) });
     if (data.pull_request !== undefined) throw new StatusConflictError(`${formatTicketRef(ref)} is a pull request, not an issue`);
-    return {
-      title: data.title,
-      body: data.body ?? "",
-      closed: data.state === "closed",
-      labels: data.labels.map((label) => (typeof label === "string" ? label : (label.name ?? ""))),
-    };
+    return data;
   } catch (error) {
     if ((error as { status?: number }).status === 404) throw new TicketNotFoundError(ref);
     throw error;
   }
+}
+
+/** Reads an issue's title, body and labels. */
+export async function fetchIssueText(client: GitHubClient, ref: TicketRef): Promise<IssueText> {
+  const data = await getIssue(client, ref);
+  return {
+    title: data.title,
+    body: data.body ?? "",
+    closed: data.state === "closed",
+    labels: data.labels.map((label) => (typeof label === "string" ? label : (label.name ?? ""))),
+  };
 }
 
 const ISSUE_CONVERSATION_QUERY = `
@@ -539,15 +546,25 @@ export async function createNewIssue(client: GitHubClient, repo: { owner: string
   return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: data.number }), url: data.html_url };
 }
 
+/** Opens an issue with no label and no parent. */
+export function createFollowUpIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+  return createIssueOnce(client, { ...repo, title, body });
+}
+
+/** Opens an issue labelled as a track, with no status and no parent. */
+export async function createTrackIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+  await ensureKlyroLabels(client, repo.owner, repo.repo);
+  return createIssueOnce(client, { ...repo, title, body, labels: [TRACK_LABEL] });
+}
+
 /**
- * Opens an issue with no label and no parent. The request is sent without the
- * client's retries. Only a 4xx says GitHub refused it; the client gives a lost
- * connection the status 500.
+ * Opens an issue with one request, sent without the client's retries. Only a
+ * 4xx says GitHub refused it; the client gives a lost connection the status 500.
  */
-export async function createFollowUpIssue(client: GitHubClient, repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+async function createIssueOnce(client: GitHubClient, issue: { owner: string; repo: string; title: string; body: string; labels?: string[] }): Promise<{ ref: TicketRef; url: string }> {
   let made: { number?: unknown; html_url?: unknown } | undefined;
   try {
-    made = (await client.rest.issues.create({ owner: repo.owner, repo: repo.repo, title, body, request: { retries: 0 } })).data;
+    made = (await client.rest.issues.create({ ...issue, request: { retries: 0 } })).data;
   } catch (error) {
     const { status, message } = error as { status?: number; message?: string };
     if (status !== undefined && status >= 400 && status < 500) throw error;
@@ -555,13 +572,35 @@ export async function createFollowUpIssue(client: GitHubClient, repo: { owner: s
   }
   const { number, html_url: url } = made ?? {};
   if (!Number.isSafeInteger(number) || typeof url !== "string" || url === "") throw new TicketWriteUnconfirmedError("the answer was cut short");
-  return { ref: ticketFromParts({ owner: repo.owner, repo: repo.repo, number: number as number }), url };
+  return { ref: ticketFromParts({ owner: issue.owner, repo: issue.repo, number: number as number }), url };
 }
 
 /** Makes an issue a sub-issue of the track. The REST `id` it needs is not the issue number, so it is read first. */
 export async function linkSubIssue(client: GitHubClient, track: TicketRef, issue: TicketRef): Promise<void> {
   const { data } = await client.rest.issues.get({ ...issueParams(issue) });
   await client.rest.issues.addSubIssue({ ...issueParams(track), sub_issue_id: Number(data.id) });
+}
+
+/** The REST ids of every issue that blocks `ref`, those past the 25 that `fetchTicket` reads too. */
+async function blockerIds(client: GitHubClient, ref: TicketRef): Promise<Set<number>> {
+  const blockers = await client.paginate(client.rest.issues.listDependenciesBlockedBy, { ...issueParams(ref), per_page: 100 });
+  return new Set(blockers.map((blocker) => Number(blocker.id)));
+}
+
+/**
+ * Makes one issue block another; false when it already does. GitHub does not
+ * document what a repeated link answers, so the links are read before the
+ * write, and again when it fails. The write is sent without the client's retries.
+ */
+export async function addIssueBlocker(client: GitHubClient, ticket: TicketRef, blocker: TicketRef): Promise<boolean> {
+  const ticketId = Number((await getIssue(client, ticket)).id);
+  const blockerId = Number((await getIssue(client, blocker)).id);
+  if (ticketId === blockerId) throw blocksItself(ticket);
+  const linked = async () => (await blockerIds(client, ticket)).has(blockerId);
+  if (await linked()) return false;
+  if ((await blockerIds(client, blocker)).has(ticketId)) throw blockedTheOtherWay(ticket, blocker);
+  await writeLink(() => client.rest.issues.addBlockedByDependency({ ...issueParams(ticket), issue_id: blockerId, request: { retries: 0 } }), linked);
+  return true;
 }
 
 export async function updateIssueBody(client: GitHubClient, ref: TicketRef, body: string): Promise<void> {

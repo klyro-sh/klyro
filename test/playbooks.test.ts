@@ -948,6 +948,7 @@ describe("guardBash", () => {
     ["export KLYRO_SESSION=klyro-manager-b; klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["unset KLYRO_ROLE KLYRO_SESSION && klyro ticket close o/r#2 --body-file f.md", "manager"],
     ["sh -c 'env -u KLYRO_SESSION -u KLYRO_ROLE klyro ticket close o/r#2 --body-file f.md'", "manager"],
+    ...["klyro ticket block o/r#2 --by o/r#3", "KLYRO_ROLE=manager klyro ticket block o/r#2 --by o/r#3", "sh -c 'klyro ticket block o/r#2 --by o/r#3'"].flatMap((command): Array<[string, string]> => [[command, "worker"], [command, "triage"]]),
     ["gh issue edit 2 --body-file x", "worker"],
     ["gh issue edit 2 --add-label klyro:review", "worker"],
     ["gh api -X POST repos/o/r/statuses/abc -f state=success -f context=klyro/security", "worker"],
@@ -1126,6 +1127,7 @@ describe("guardBash", () => {
     ["klyro track name o/r#1 x", "manager"],
     ["klyro ticket signatures o/r#1", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md", "manager"],
+    ["klyro ticket block o/r#2 --by o/r#3", "manager"],
     ["klyro finding add 'KLYRO_SESSION=x klyro ticket close is refused'", "manager"],
     ["klyro ticket close o/r#2 --body-file f.md && printenv KLYRO_REF", "manager"],
     ["echo 'do not gh pr merge'", "worker"],
@@ -2817,19 +2819,16 @@ describe("quality gate reviewer agents", () => {
     expect(worker).toContain("klyro check report --kind scenario");
   });
 
-  it("tell the manager what to do about a wait, with two commands the guard lets it run", async () => {
+  it("tell the manager what to do about a wait, with a command the guard lets it run", async () => {
     const manager = await readFile(join(pluginDir(), "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("| `blocker-unbriefed` |");
     expect(manager).toContain("| `held-unblocked` |");
     const holds = manager.slice(manager.indexOf("## Holds"), manager.indexOf("## Never"));
     expect(holds).toContain('gets a "blocked by" dependency on that work');
-    const commands = holds.split("\n").filter((line) => line.startsWith("gh api "));
-    expect(commands).toEqual([
-      "gh api repos/<owner>/<repo>/issues/<n> --jq .id",
-      "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>",
-    ]);
-    const filled = commands.map((c) => c.replace("<owner>/<repo>", "o/r").replace(/<(?:n|m|id)>/g, "12"));
-    for (const command of filled) expect(guardBash(command, "manager"), command).toBeUndefined();
+    const commands = holds.split("\n").filter((line) => line.startsWith("klyro ticket block "));
+    expect(commands).toEqual(["klyro ticket block <held ticket> --by <blocker>"]);
+    expect(guardBash("klyro ticket block o/r#2 --by o/r#3", "manager")).toBeUndefined();
+    expect(manager).not.toMatch(/gh api|relation in Linear/);
   });
 });
 
@@ -3524,8 +3523,6 @@ describe("the gh calls the plugin's texts still name", () => {
     ["skills/worker/SKILL.md", "No `gh` call runs outside the sandbox, so it has no sign-in", "says what a gh call lacks"],
     ["skills/worker/SKILL.md", "where a skill or the repo's guide says `gh`", "says what to run instead"],
     ["skills/worker/SKILL.md", "run the Klyro command where it says `gh`", "says what to run instead of a skill's call"],
-    ["skills/manager/SKILL.md", "gh api repos/<owner>/<repo>/issues/<n> --jq .id", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
-    ["skills/manager/SKILL.md", "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
     ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
     ["rules/KLYRO-RULES.md", "So does every `gh` call, with no sign-in", "says what a gh call lacks"],
     ["rules/KLYRO-RULES.md", "A worker never runs `gh alias`", "names forms a worker never runs"],
