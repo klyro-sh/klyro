@@ -80,7 +80,7 @@ import {
   smallFieldText,
   stuckSideways,
 } from "./page-checks.ts";
-import { BROKEN_PLACES, BROKEN_STEPS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
+import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
   appendSummary,
   baselineError,
@@ -1399,15 +1399,19 @@ function phoneTools(browser: Browser): PhoneTools {
 
 /**
  * `phone-run`: the portal gone through by touch on a phone, in both themes: each place of PHONE_PLACES from the bar or
- * More, with its items, tabs and details open. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * More, with its items, tabs and details open, then the dialog of each action there. An action that no place opens is a
+ * problem too. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function phoneProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const theme of THEMES) {
-    for (const { path, problems } of await phoneRun(phoneTools(browser), theme, PHONE_PLACES)) {
+    const reports = await phoneRun(phoneTools(browser), theme, PHONE_PLACES, OPENED_ACTIONS);
+    for (const { path, opened, problems } of reports) {
       for (const p of problems) lines.push(`${path} ${theme} ${PHONE_WIDTH} phone-run ${p.selector} ${p.check}: ${p.detail}`);
-      console.log(`phone-run ${path} ${theme} ${PHONE_WIDTH}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
+      console.log(`phone-run ${path} ${theme} ${PHONE_WIDTH}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}${opened.length === 0 ? "" : `, opened ${opened.join(", ")}`}`);
     }
+    const opened = new Set(reports.flatMap((r) => r.opened));
+    for (const { name, place } of OPENED_ACTIONS) if (!opened.has(name)) lines.push(`${place} ${theme} ${PHONE_WIDTH} phone-run ${name} dialog: was not opened and closed`);
   }
   return lines;
 }
@@ -1418,7 +1422,33 @@ const SMALL_FIELDS = ["#small-field"] as const;
 /** Where the self-test sends a page of the run: an address nobody can have. */
 const STRAY_URL = "https://example.invalid/";
 
-/** What `phone-run` and its two checks fail to report on the self-test page, on a wrong table, and for a request that leaves the origin. */
+/** What `phone-run` does not say of an action that is wrong on purpose. Its style goes in as a constructed sheet, which the page's policy lets through. */
+async function brokenActionMissed(browser: Browser, { place, action, style, check, detail }: BrokenAction): Promise<string[]> {
+  const tools = phoneTools(browser);
+  const open: PhoneTools["open"] = async (theme) => {
+    const opened = await tools.open(theme);
+    if (style !== undefined) {
+      await opened.page.addInitScript((css) => {
+        const sheet = new CSSStyleSheet();
+        sheet.replaceSync(css);
+        document.adoptedStyleSheets = [sheet];
+      }, style);
+    }
+    return opened;
+  };
+  const before = runErrors.length;
+  const reports = await phoneRun({ ...tools, open }, "light", [place], [action]);
+  const problems = reports.flatMap((r) => r.problems);
+  const missed: string[] = [];
+  if (!problems.some((p) => p.check === check && p.detail.startsWith(detail))) {
+    missed.push(`webcheck self-test: phone-run said "${problems.map((p) => `${p.check}: ${p.detail}`).join("; ")}" of ${action.name}, not "${check}: ${detail}"`);
+  }
+  // Its fixture answers, so only the run's own look at what is sent can tell.
+  if (runErrors.length > before) missed.push(`webcheck self-test: ${action.name} asked for what has no fixture: ${runErrors.slice(before).join("; ")}`);
+  return missed;
+}
+
+/** What `phone-run` and its two checks fail to report on the self-test page, on wrong tables, and for a request that leaves the origin. */
 async function phoneSelfTest(browser: Browser): Promise<string[]> {
   const missed: string[] = [];
   const found = await readPage(browser, "/__webcheck/broken", "light", 360, async (page) => ({
@@ -1432,13 +1462,14 @@ async function phoneSelfTest(browser: Browser): Promise<string[]> {
   }
 
   const tools = phoneTools(browser);
-  const reports = await phoneRun(tools, "light", BROKEN_PLACES);
+  const reports = await phoneRun(tools, "light", BROKEN_PLACES, []);
   BROKEN_STEPS.forEach((wanted, i) => {
     const report = reports[i];
     const steps = report?.problems.filter((p) => p.check === "step").map((p) => p.detail) ?? [];
     if (steps.join("; ") !== (wanted ?? "")) missed.push(`webcheck self-test: phone-run said "${steps.join("; ")}" of ${BROKEN_PLACES[i]?.path}, not "${wanted ?? ""}"`);
     if (wanted === undefined && (report?.measured ?? 0) === 0) missed.push(`webcheck self-test: phone-run did not check ${BROKEN_PLACES[i]?.path} after the places that failed`);
   });
+  for (const broken of BROKEN_ACTIONS) missed.push(...(await brokenActionMissed(browser, broken)));
   if (!(await strayProblems(tools, STRAY_URL)).some((p) => p.check === "origin" && p.detail === `asked for ${STRAY_URL}`)) missed.push(`webcheck self-test: origin did not report ${STRAY_URL}`);
   return missed;
 }

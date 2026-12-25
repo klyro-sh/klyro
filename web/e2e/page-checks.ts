@@ -355,7 +355,15 @@ export function stuckSideways(selector: string): Problem[] {
   return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
 }
 
-/** `action-dialog`: no dialog is open, or the open one goes past the window or scrolls sideways. */
+/** `field-text`: the field `selector` finds, which `smallFieldText` leaves out as it stands out of sight, has text under `least` px, or is not there. */
+export function hiddenFieldText({ selector, least }: { readonly selector: string; readonly least: number }): Problem[] {
+  const field = document.querySelector(selector);
+  if (field === null) return [{ selector, detail: "missing" }];
+  const size = Number.parseFloat(getComputedStyle(field).fontSize);
+  return size >= least ? [] : [{ selector, detail: `text of ${size}px, under ${least}px` }];
+}
+
+/** `action-dialog`, `phone-run`: no dialog is open, or the open one goes past the window or scrolls sideways, or a box in it other than a `pre` does. */
 export function dialogProblems(): Problem[] {
   const selector = "dialog[open]";
   const dialog = document.querySelector(selector);
@@ -365,7 +373,13 @@ export function dialogProblems(): Problem[] {
   if (r.left < 0 || r.top < 0 || r.right > innerWidth || r.bottom > innerHeight) {
     out.push({ selector, detail: `from ${r.left},${r.top} to ${r.right},${r.bottom}, outside the window of ${innerWidth}x${innerHeight}` });
   }
-  if (dialog.scrollWidth > dialog.clientWidth) out.push({ selector, detail: `scrolls sideways: scrollWidth ${dialog.scrollWidth} > clientWidth ${dialog.clientWidth}` });
+  for (const box of [dialog, ...dialog.querySelectorAll("*")]) {
+    if (box.scrollWidth <= box.clientWidth) continue;
+    // Of what is in the dialog, only a box that scrolls: what sticks out of any other widens one around it.
+    if (box !== dialog && (box.closest("pre") !== null || !["auto", "scroll"].includes(getComputedStyle(box).overflowX))) continue;
+    const name = box === dialog ? selector : `${selector} ${[box.tagName.toLowerCase(), ...box.classList].join(".")}`;
+    out.push({ selector: name, detail: `scrolls sideways: scrollWidth ${box.scrollWidth} > clientWidth ${box.clientWidth}` });
+  }
   return out;
 }
 

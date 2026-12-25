@@ -50,6 +50,13 @@ interface CheckModule {
 const check = (await import("../web/e2e/check" + ".ts")) as CheckModule;
 const { FIXTURES, LONG_REPO, LONG_TITLE } = (await import("../web/e2e/fixtures" + ".ts")) as { FIXTURES: Readonly<Record<string, unknown>>; LONG_REPO: string; LONG_TITLE: string };
 
+interface PhoneModule {
+  requestAllowed(allowed: { path: string; body: Record<string, string | number | boolean> } | undefined, method: string, path: string, body: string | null): boolean;
+  readonly PHONE_PLACES: ReadonlyArray<{ readonly path: string }>;
+  readonly PHONE_ACTIONS: Readonly<Record<string, { readonly none: string } | { readonly place: string; readonly sends?: { readonly path: string; readonly body: Record<string, string | number | boolean> } }>>;
+}
+const phone = (await import("../web/e2e/phone" + ".ts")) as PhoneModule;
+
 const failure = (over: Partial<Failure> = {}): Failure => ({
   path: "/board",
   theme: "light",
@@ -222,10 +229,12 @@ describe("webcheck's API answers", () => {
 describe("webcheck's run on a phone", () => {
   const body = (path: string) => check.apiAnswer("/phone", "GET", path).body;
 
-  it("answers as the Tailscale page with every view on, with the decisions of /inbox", () => {
+  it("answers as the Tailscale page with every view on, with the decisions of /inbox and one that needs no signature", () => {
     const decisions = body("/api/decisions") as DecisionsResponse;
     expect([decisions.remote, decisions.full]).toEqual([true, true]);
-    expect(decisions.decisions).toEqual((check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse).decisions);
+    const inbox = (check.apiAnswer("/inbox", "GET", "/api/decisions").body as DecisionsResponse).decisions;
+    expect(decisions.decisions.slice(0, -1)).toEqual(inbox);
+    expect(decisions.decisions.at(-1)).toMatchObject({ needsSignature: false, decision: { status: "open" } });
   });
 
   it("has what the shared answers do not show: a finished update, a fix that opens a page, a finished job and a finding with links", () => {
@@ -243,9 +252,52 @@ describe("webcheck's run on a phone", () => {
     expect(devices.map((d) => d.label)).toEqual([LONG_TITLE, "Phone"]);
   });
 
-  it("answers nothing that is sent, and is no view of its own", () => {
-    expect(check.apiAnswer("/phone", "POST", "/api/actions").error).toBeDefined();
+  it("answers nothing that is sent but the three previews, and is no view of its own", () => {
+    for (const path of ["/api/actions", "/api/sessions/stop", "/api/tickets/claim", "/api/away"]) expect(check.apiAnswer("/phone", "POST", path), path).toMatchObject({ status: 405, error: `unexpected POST ${path}` });
+    for (const path of ["/api/jobs/runner", "/api/jobs/clerk", "/api/sessions/peek"]) {
+      expect(check.apiAnswer("/phone", "POST", path).error, path).toBeUndefined();
+      expect(check.apiAnswer("/board", "POST", path).error, path).toBeDefined();
+    }
     expect(check.checkedPaths([])).not.toContain("/phone");
+  });
+});
+
+describe("webcheck's actions on a phone", () => {
+  const peek = { path: "/api/jobs/runner", body: { peek: true } };
+  const allowed = (body: string | null, { method = "POST", path = peek.path } = {}) => phone.requestAllowed(peek, method, path, body);
+
+  it("lets a preview through by its path and its whole body", () => {
+    expect(allowed('{"peek":true}')).toBe(true);
+  });
+
+  it("refuses the real run, which has the same path, and any other body", () => {
+    for (const body of ['{"peek":false}', '{"peek":"true"}', '{"peek":true,"force":true}', "{}", "[true]", "null", "peek", "", null]) expect(allowed(body), String(body)).toBe(false);
+  });
+
+  it("refuses another path, another method, and everything while nothing is allowed", () => {
+    expect(allowed('{"peek":true}', { path: "/api/jobs/clerk" })).toBe(false);
+    expect(allowed('{"peek":true}', { path: "/api/jobs/runner?now=1" })).toBe(false);
+    expect(allowed('{"peek":true}', { method: "PUT" })).toBe(false);
+    expect(phone.requestAllowed(undefined, "POST", peek.path, '{"peek":true}')).toBe(false);
+  });
+
+  it("opens every action but the one to copy, each at a place of the run, and only previews may be sent", () => {
+    const places = phone.PHONE_PLACES.map((p) => p.path);
+    const sends: Record<string, unknown> = {};
+    for (const [kind, action] of Object.entries(phone.PHONE_ACTIONS)) {
+      if ("none" in action) {
+        expect(kind).toBe("session-attach");
+        continue;
+      }
+      expect(places, kind).toContain(action.place);
+      if (action.sends !== undefined) sends[kind] = [action.sends.path, Object.keys(action.sends.body), action.sends.body.peek ?? action.sends.body.dryRun];
+    }
+    expect(sends).toEqual({
+      "session-choose": ["/api/sessions/peek", ["session", "lines"], undefined],
+      "session-peek": ["/api/sessions/peek", ["session", "lines"], undefined],
+      runner: ["/api/jobs/runner", ["peek"], true],
+      clerk: ["/api/jobs/clerk", ["dryRun"], true],
+    });
   });
 });
 
