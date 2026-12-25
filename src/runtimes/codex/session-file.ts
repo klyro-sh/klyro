@@ -12,6 +12,7 @@ import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
 import { prepareCodexHome } from "./home.js";
 import { PROFILE_NAME } from "./sandbox.js";
+import { CODEX_PROJECT_CONFIG } from "./screen.js";
 import { sessionHooksText } from "./session-hooks.js";
 import { type SessionPlace, sessionProfile } from "./session-profile.js";
 import { codexSessionSettingsSchema, NEEDS_SANDBOX } from "./session-settings.js";
@@ -115,13 +116,10 @@ async function sessionPlace({ stateDir, cwd, home }: SessionPrepareInput): Promi
   return { home: realHome, stateDir, realStateDir, worktree, clone, gitDir };
 }
 
-/** What Codex loads from a repository, and would merge into Klyro's settings or run outside the sandbox. */
-const PROJECT_CONFIG = ["config.toml", "hooks.json", "rules", "agents"].map((name) => join(".codex", name));
-
 /** Refuses a repository with a Codex configuration of its own. Codex takes a worktree's hooks from the clone's checkout, so both are looked at. */
 async function refuseProjectConfig({ worktree, clone }: SessionPlace): Promise<void> {
   const found: string[] = [];
-  for (const path of [worktree, clone].flatMap((folder) => PROJECT_CONFIG.map((name) => join(folder, name)))) {
+  for (const path of [worktree, clone].flatMap((folder) => CODEX_PROJECT_CONFIG.map((name) => join(folder, name)))) {
     try {
       await lstat(path);
       found.push(path);

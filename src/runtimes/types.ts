@@ -305,13 +305,22 @@ export type NamedKey = (typeof NAMED_KEYS)[number];
 
 /** Reads a runtime's folder-trust prompt and names the keys that answer it. */
 export interface TrustPromptReader {
-  /** Checks (d), (f) and (g) on one screen, as readTrustPrompt does today. */
-  read(screen: string, folder: string, home: string, cursorOn: "no" | "trust"): TrustProblem[];
-  /** The option that trusts the folder, as the screen shows it; used only in the (g) timeout text. */
+  /**
+   * Checks (d), (f) and (g) on one screen. `clone` is the clone of the
+   * session's worktree, undefined for a session without one: a runtime whose
+   * prompt names the repository's root compares it. A problem's text names
+   * what Klyro expected, never what the screen shows.
+   */
+  read(screen: string, folder: string, home: string, cursorOn: "no" | "trust", clone?: string): TrustProblem[];
+  /** The option that trusts the folder, as the screen shows it. */
   readonly option: string;
-  /** The option the cursor starts on, which does not trust the folder, as the screen shows it. */
+  /** The option that does not trust the folder, as the screen shows it. */
   readonly noOption: string;
-  /** The keys answerTrust presses: one to move the cursor to `option`, one to confirm. */
+  /** The option the cursor starts on: `noOption` or `option`. */
+  readonly startsOn: "no" | "trust";
+  /** The project settings the runtime may load from a trusted folder, as paths below it, in the order the owner's question names them. */
+  readonly projectConfig: readonly string[];
+  /** The keys answerTrust presses: one to move the cursor to `option`, not pressed when the cursor starts there, and one to confirm. */
   readonly keys: { readonly toTrust: NamedKey; readonly confirm: NamedKey };
 }
 
@@ -320,6 +329,7 @@ export interface RuntimeScreen {
   readonly reader: ScreenReader;
   /** Such as `Claude Code`: the runtime's `displayName`. */
   readonly runtimeName: string;
+  readonly kind: RuntimeKind;
 }
 
 /** Reads a runtime's terminal screen: pure text checks, no tmux and no files. */

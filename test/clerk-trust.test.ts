@@ -1,4 +1,4 @@
-import { access, mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { access, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -21,6 +21,10 @@ import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
+import { runtimeScreenFor } from "../src/runtimes/index.js";
+import { KEY_MAY_BE_SENT } from "../src/sessions/service.js";
+import { plainScreen } from "../src/sessions/screen-redact.js";
+import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -47,6 +51,8 @@ class FakeTmux implements TmuxHost {
   readonly keys: string[] = [];
   stuck = false;
   beforeKey: (() => Promise<void>) | undefined;
+  /** Throws after a key is recorded, as a tmux that fails once the key went out. */
+  failKey: Error | undefined;
   async newSession(options: NewSessionOptions): Promise<void> {
     this.sessions.set(options.name, { name: options.name, alive: true, createdAt: "" });
   }
@@ -58,6 +64,7 @@ class FakeTmux implements TmuxHost {
   async sendNamedKey(name: string, key: NamedKey): Promise<void> {
     await this.beforeKey?.();
     this.keys.push(`${name} ${key}`);
+    if (this.failKey !== undefined) throw this.failKey;
     if (key === "Down" && !this.stuck) this.screens.set(name, (this.screens.get(name) ?? "").replace(ON_NO, ON_TRUST));
   }
   async capture(name: string): Promise<string> {
@@ -74,7 +81,9 @@ class FakeTmux implements TmuxHost {
   }
 }
 
-async function world(options: { home?: string; folderTrust?: string[] } = {}) {
+/** With `codex`, workers run on Codex CLI and managers on Claude Code. */
+async function world(options: { home?: string; folderTrust?: string[]; codex?: boolean } = {}) {
+  const config = parseConfig(options.codex === true ? { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } } : {});
   const dir = await tempDir();
   const stateDir = join(dir, "state");
   await mkdir(stateDir, { recursive: true });
@@ -86,10 +95,10 @@ async function world(options: { home?: string; folderTrust?: string[] } = {}) {
     tmux,
     workspaces: { ensureWorktree: async () => ({ repoDir: "", path: "", branch: "" }), removeWorktree: async () => {} },
     registry,
-    config: parseConfig({}),
+    config,
     stateDir,
     clock,
-    env: { CLAUDE_CONFIG_DIR: dirname(projects) },
+    env: { CLAUDE_CONFIG_DIR: dirname(projects), KLYRO_STATE_DIR: stateDir },
     home: options.home ?? "/home/owner",
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
@@ -195,6 +204,7 @@ async function world(options: { home?: string; folderTrust?: string[] } = {}) {
       clock,
       dryRun,
       inbox: inboxView,
+      ...(options.codex === true ? { screens: (role: SessionRecord["role"]) => runtimeScreenFor(config, role) } : {}),
       ...(options.folderTrust === undefined ? {} : { gates: { ...parseConfig({}).gates, folderTrust: options.folderTrust } }),
     });
   const run = (dryRun = false): Promise<ClerkReport> => clerk(dryRun).run();
@@ -1719,6 +1729,300 @@ describe("gates.folderTrust", () => {
     const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
     expect(skill.split("gates.folderTrust")).toHaveLength(3);
     expect(skill.split("\n").find((l) => l.startsWith("| `gate-skipped`"))).toContain("`gates.folderTrust`");
+  });
+});
+
+describe("a worker on Codex CLI", () => {
+  const clonePath = (w: World) => join(w.stateDir, "repos", "o", "r");
+  const codexPrompt = async (w: World, folder: string) => plainScreen(trustScreen({ folder, clone: await realpath(clonePath(w)) }));
+
+  /** A worker at Codex's prompt in its own worktree, with its ticket working. */
+  async function codexWorker(options: { folderTrust?: string[] } = {}) {
+    const w = await world({ codex: true, ...options });
+    await w.ticket(TICKET);
+    await mkdir(clonePath(w), { recursive: true });
+    const r = await w.workerFor(W, TICKET);
+    w.tmux.screens.set(W, await codexPrompt(w, r.cwd));
+    return { w, r, id: w.idOf(r) };
+  }
+  async function codexConfig(folder: string, name = "hooks.json") {
+    await mkdir(join(folder, ".codex"), { recursive: true });
+    await writeFile(join(folder, ".codex", name), "{}");
+  }
+  const trustQuestions = async (w: World) => (await w.store.list()).map((d) => d.posted.id).filter((id) => id.startsWith("trust-")).sort();
+  const aboutPrompt = (report: ClerkReport) => report.notes.filter((n) => n.startsWith(`${W}: Klyro asks no question about its folder-trust prompt`));
+
+  it("gets one question with Codex's own texts, and none of Claude Code's", async () => {
+    const { w, r, id } = await codexWorker();
+    const report = await w.run();
+    await w.run();
+    expect(await trustQuestions(w)).toEqual([id]);
+    expect(aboutPrompt(report)).toEqual([]);
+    const { posted } = await w.store.get(id);
+    expect(posted.why).toBe(`Codex CLI stopped \`${W}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`);
+    expect(posted.evidence).toEqual([
+      { fact: `The screen shows Codex CLI's folder-trust prompt for \`${r.cwd}\`.`, source: `klyro session peek ${W}` },
+      { fact: `\`${r.cwd}\` is Klyro's worktree for o/r#2 on branch klyro/2, from the clone repos/o/r.`, source: "Klyro's session record (sessions.json)" },
+      {
+        fact: `Neither \`${r.cwd}\` nor the clone repos/o/r has .codex/config.toml, .codex/hooks.json, .codex/rules or .codex/agents.`,
+        source: `files in ${r.cwd} and in the clone repos/o/r`,
+      },
+      { fact: "Codex CLI keeps the trust in this session's own settings, for the path of the clone repos/o/r, until the session starts again.", source: "docs/runtimes/codex.md" },
+    ]);
+    expect(posted.options[0]?.effect).toBe(
+      `Klyro's clerk checks the prompt again and presses "Trust and continue" in ${W}; Codex CLI may then load this folder's project settings and hooks.`,
+    );
+    for (const text of ["Claude Code", ".claude", ".mcp.json", "Yes, I trust this folder"]) expect(JSON.stringify(posted)).not.toContain(text);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("gets one Enter for a signed trust, and nothing for an unsigned one", async () => {
+    const { w, r, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "trust");
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+    expect(report.actions).toContain(`press "Trust and continue" in ${W} (${id})`);
+    expect((await w.state.read()).trust[id]?.sent).toBe(w.clock.now());
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+    expect(r.cwd).toBe((await w.store.get(id)).posted.trust?.folder);
+
+    const unsigned = await codexWorker();
+    await unsigned.w.run();
+    await unsigned.w.forge(unsigned.id, { chosen: "trust" });
+    await unsigned.w.run();
+    expect(unsigned.w.tmux.keys).toEqual([]);
+    expect((await unsigned.w.store.get(unsigned.id)).acted).toBeUndefined();
+  });
+
+  it("is stopped and its ticket held for dont-trust", async () => {
+    const { w, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "dont-trust");
+    await w.run();
+    expect(w.stops).toEqual([{ name: W, keepWorktree: true }]);
+    expect(w.holds).toEqual([{ ref: TICKET, status: "held", from: ["working"] }]);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("leaves a manager on Claude Code its own question", async () => {
+    const { w } = await codexWorker();
+    const m = await w.manager();
+    await w.run();
+    const { posted } = await w.store.get(w.idOf(m));
+    expect(posted.why).toContain("Claude Code stopped");
+    expect(JSON.stringify(posted)).not.toContain("Codex");
+  });
+
+  it("names the cursor's own option when it moved, in the one note of an open question", async () => {
+    const { w, r, id } = await codexWorker();
+    await w.run();
+    w.tmux.screens.set(W, (await codexPrompt(w, r.cwd)).replace("› 1.", "  1.").replace("  2.", "› 2."));
+    const report = await w.run();
+    expect(report.notes).toContain(`${id}: the cursor is not on "Trust and continue"`);
+    expect(aboutPrompt(report)).toEqual([]);
+    await w.sign(id, "trust");
+    await w.run();
+    expect((await w.store.get(id)).withdrawn?.reason).toBe('the cursor is not on "Trust and continue"');
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  const places: Array<[string, (w: World, r: SessionRecord) => string]> = [
+    ["its worktree", (_w, r) => r.cwd],
+    ["its clone", (w) => clonePath(w)],
+  ];
+
+  it.each(places)("gets no key, and its question withdrawn, when hooks appear in %s before the signed answer is used", async (where, folderOf) => {
+    const { w, r, id } = await codexWorker();
+    await w.run();
+    await codexConfig(folderOf(w, r));
+    await w.sign(id, "trust");
+    await w.run();
+    const after = await w.store.get(id);
+    expect(w.tmux.keys).toEqual([]);
+    expect(after.acted).toBeUndefined();
+    expect(after.withdrawn?.reason).toBe(`Codex CLI would load .codex/hooks.json in ${where}`);
+  });
+
+  it.each(places)("gets no question, and one note each run, when hooks are in %s already", async (where, folderOf) => {
+    const { w, r } = await codexWorker();
+    await codexConfig(folderOf(w, r));
+    for (let i = 0; i < 2; i++) {
+      const report = await w.run();
+      expect(aboutPrompt(report)).toEqual([
+        `${W}: Klyro asks no question about its folder-trust prompt, since Codex CLI would load .codex/hooks.json in ${where}; answer the prompt in the session's window`,
+      ]);
+      expect(await trustQuestions(w)).toEqual([]);
+      w.clock.advance(11 * MIN);
+    }
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it.each(["config.toml", "hooks.json", "rules", "agents"])("gets no question for .codex/%s, a dangling link included", async (name) => {
+    const { w, r } = await codexWorker();
+    await mkdir(join(r.cwd, ".codex"));
+    await symlink(join(r.cwd, "nowhere"), join(r.cwd, ".codex", name));
+    const [note] = aboutPrompt(await w.run());
+    expect(note).toContain(`.codex/${name} in its worktree`);
+    expect(await trustQuestions(w)).toEqual([]);
+  });
+
+  it("counts settings that cannot be ruled out as there", async () => {
+    const { w, r } = await codexWorker();
+    // A file in the folder's place: lstat below it fails with ENOTDIR.
+    await writeFile(join(r.cwd, ".codex"), "");
+    const [note] = aboutPrompt(await w.run());
+    expect(note).toContain(".codex/config.toml in its worktree, .codex/hooks.json in its worktree");
+    expect(await trustQuestions(w)).toEqual([]);
+  });
+
+  it.each(places)("gets no key and one note when hooks appear in %s between the mark and the key, on the retry too", async (where, folderOf) => {
+    const { w, r, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "trust");
+    const acted = w.store.acted.bind(w.store);
+    w.store.acted = async (...args) => {
+      const decision = await acted(...args);
+      await codexConfig(folderOf(w, r));
+      return decision;
+    };
+    for (let i = 0; i < 2; i++) {
+      const report = await w.run();
+      expect(report.notes.filter((n) => n.includes(W) || n.startsWith(id))).toEqual([
+        `${id}: no key was sent, since Codex CLI would load .codex/hooks.json in ${where}; answer the prompt in the session's window`,
+      ]);
+      expect((await w.store.get(id)).acted?.chosen).toBe("trust");
+      expect((await w.state.read()).trust[id]?.sent).toBeUndefined();
+      w.clock.advance(MIN);
+    }
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("gets no second key after a press that threw, and a new question while the prompt still shows", async () => {
+    const { w, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "trust");
+    w.tmux.failKey = new Error("tmux timed out");
+    const report = await w.run();
+    expect(report.notes.some((n) => n.startsWith(`${id}: `) && n.includes(KEY_MAY_BE_SENT))).toBe(true);
+    w.tmux.failKey = undefined;
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+    expect(await trustQuestions(w)).toEqual([id, `${id}-2`]);
+    expect((await w.store.get(`${id}-2`)).status).toBe("open");
+  });
+
+  it("restored, is asked again: the earlier answer presses nothing, its own one Enter, and a turn since stops both", async () => {
+    const { w, r, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "trust");
+    // A turn and a transcript of the earlier run.
+    const before = w.clock.now();
+    await writeActivity(w, W, "stop", before);
+    const folder = join(w.stateDir, "codex-home", "sessions", "2026", "12", "10");
+    const transcript = join(folder, "rollout-2026-12-10T12-00-00-01990000-0000-7000-8000-00000000000a.jsonl");
+    await mkdir(folder, { recursive: true });
+    await writeFile(transcript, `${JSON.stringify({ timestamp: "2026-12-10T12:00:00.000Z", type: "session_meta", payload: { session_id: "01990000-0000-7000-8000-00000000000a", id: "01990000-0000-7000-8000-00000000000a", cwd: r.cwd } })}\n`);
+    await utimes(transcript, before / 1000, before / 1000);
+    w.clock.advance(30 * MIN);
+    const restored = { ...r, startedAt: new Date(w.clock.now()).toISOString() };
+    await w.registry.put(restored);
+    w.clock.advance(MIN);
+    await w.run();
+    const fresh = w.idOf(restored);
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(id)).withdrawn?.reason).toBe("the session ended or was restarted");
+    expect(await trustQuestions(w)).toEqual([id, fresh].sort());
+    await w.sign(fresh, "trust");
+    const turned = w.clock.now() / 1000;
+    await utimes(transcript, turned, turned);
+    const report = await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect((await w.store.get(fresh)).withdrawn?.reason).toBe("the session has had a turn or shows another menu");
+    expect(report.actions.filter((a) => a.startsWith("press"))).toEqual([]);
+    // Without that turn, the restored session is asked again and its own answer presses once.
+    await utimes(transcript, before / 1000, before / 1000);
+    await w.run();
+    await w.sign(`${fresh}-2`, "trust");
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+  });
+
+  it("is asked about, with no key and no event, whatever approval covers its repository", async () => {
+    for (const kind of ["approval", "gate"] as const) {
+      const { w, id } = await codexWorker(kind === "gate" ? { folderTrust: ["o/r"] } : {});
+      if (kind === "approval") await w.approve();
+      const report = await w.run();
+      await w.run();
+      expect(await trustQuestions(w), kind).toEqual([id]);
+      expect(w.tmux.keys).toEqual([]);
+      expect(w.appended).toEqual([]);
+      const state = await w.state.read();
+      expect(state.outbox).toEqual([]);
+      expect(Object.keys(state.trust)).toEqual([id]);
+      expect(report.notes.filter((n) => n.includes("gates.folderTrust") || n.includes("standing"))).toEqual([]);
+    }
+  });
+
+  it("lists on a dry run what it would press, and presses nothing", async () => {
+    const { w, id } = await codexWorker();
+    await w.run();
+    await w.sign(id, "trust");
+    expect((await w.run(true)).actions).toContain(`would press "Trust and continue" in ${W} (${id})`);
+    await w.store.acted(id, "trust");
+    expect((await w.run(true)).actions).toContain(`would press "Trust and continue" in ${W} (${id})`);
+    expect(w.tmux.keys).toEqual([]);
+  });
+
+  it("gets one note and no question when the screen shows another folder, which the note does not repeat", async () => {
+    const { w, r } = await codexWorker();
+    w.tmux.screens.set(W, await codexPrompt(w, "/somewhere/else"));
+    const report = await w.run();
+    expect(aboutPrompt(report)).toEqual([`${W}: Klyro asks no question about its folder-trust prompt: (d) the prompt does not show the folder ${await realpath(r.cwd)}, whole and in its place`]);
+    expect(JSON.stringify(report.notes)).not.toContain("/somewhere/else");
+    expect(await trustQuestions(w)).toEqual([]);
+  });
+});
+
+describe("a session at the prompt that gets no question", () => {
+  const unasked = (report: ClerkReport) => report.notes.filter((n) => n.includes("Klyro asks no question"));
+
+  it("gives one note on Claude Code when its folder does not match, on each run", async () => {
+    const w = await world();
+    const r = await w.worker();
+    w.tmux.screens.set(W, w.prompt("/somewhere/else"));
+    for (let i = 0; i < 2; i++) {
+      const report = await w.run();
+      expect(unasked(report)).toEqual([`${W}: Klyro asks no question about its folder-trust prompt: (d) the prompt shows ${await realpath(r.cwd)} on 0 lines, not on exactly one`]);
+    }
+    expect(await w.decisionFiles()).toEqual([]);
+  });
+
+  it("gives none when it ended or left the prompt after the run listed it", async () => {
+    for (const leave of [(w: World) => void w.tmux.sessions.delete(W), (w: World) => void w.tmux.screens.set(W, "> working on it\n")]) {
+      const w = await world();
+      await w.worker();
+      const list = w.svc.list.bind(w.svc);
+      w.svc.list = async () => {
+        const listed = await list();
+        leave(w);
+        return listed;
+      };
+      const report = await w.run();
+      expect(unasked(report)).toEqual([]);
+      expect(await w.decisionFiles()).toEqual([]);
+    }
+  });
+
+  it("gives only the cursor's note for an open question", async () => {
+    const w = await world();
+    const r = await w.worker();
+    await w.run();
+    w.tmux.screens.set(W, w.prompt(r.cwd).replace(ON_NO, ON_TRUST));
+    const report = await w.run();
+    expect(report.notes.filter((n) => n.includes("cursor"))).toEqual([`${w.idOf(r)}: the cursor is not on "No, exit"`]);
+    expect(unasked(report)).toEqual([]);
   });
 });
 

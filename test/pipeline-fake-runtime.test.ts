@@ -250,7 +250,7 @@ async function world({ lacks = [], scripts = {} }: WorldOptions = {}) {
 
   const removeWorktree = vi.fn(async () => {});
   const sessionRegistry = new SessionRegistry(klyroFiles.sessions(stateDir));
-  const screens = () => ({ reader: runtime.screen, runtimeName: runtime.displayName });
+  const screens = () => ({ reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind });
   const config = parseConfig({ runtimes: { fake: { kind: "claude-code" } }, defaultRuntime: "fake" });
   const sessions = new SessionService({
     tmux: agents,

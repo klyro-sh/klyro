@@ -88,8 +88,8 @@ export interface RuntimeWorld {
     readonly running: string;
     /** Input-box text the CLI only suggests; null for a CLI that suggests none. */
     readonly hidden: { readonly screen: string; readonly text: string } | null;
-    /** The folder-trust prompt, the cursor on the option that does not trust; null for a CLI without one. */
-    readonly trust: { readonly screen: string; readonly folder: string; readonly home: string } | null;
+    /** The folder-trust prompt as it first shows, and the clone it names, if it names one; null for a CLI without one. */
+    readonly trust: { readonly screen: string; readonly folder: string; readonly home: string; readonly clone?: string } | null;
   };
   /** What the CLI returns for a one-shot ask with this reply. */
   answer(reply: string): CliOutput;
@@ -384,12 +384,17 @@ export const RUNTIME_CASES: readonly RuntimeCase[] = [
   {
     name: "trust prompt",
     async run({ runtime, screens }) {
-      if (screens.trust === null) return;
       const { trust } = runtime.screen;
-      const { screen, folder, home } = screens.trust;
-      expect(trust.read(screen, folder, home, "no")).toEqual([]);
-      expect(trust.read(screen, "/klyro-contract/another-folder", home, "no"), "another folder").not.toEqual([]);
-      expect(trust.read(screen, folder, home, "trust"), "the cursor on the option that does not trust").not.toEqual([]);
+      expect(["no", "trust"], "startsOn").toContain(trust.startsOn);
+      expect(new Set(trust.projectConfig).size, "projectConfig names each path once").toBe(trust.projectConfig.length);
+      for (const path of trust.projectConfig) expect(path, "projectConfig holds plain paths below the folder").toMatch(/^(?!\.\.?(?:\/|$))[\w.-]+(?:\/(?!\.\.?(?:\/|$))[\w.-]+)*$/);
+      if (screens.trust === null) return;
+      const { screen, folder, home, clone } = screens.trust;
+      const other = trust.startsOn === "no" ? "trust" : "no";
+      expect(trust.projectConfig, "a runtime that asks for trust names what it loads").not.toEqual([]);
+      expect(trust.read(screen, folder, home, trust.startsOn, clone)).toEqual([]);
+      expect(trust.read(screen, "/klyro-contract/another-folder", home, trust.startsOn, clone), "another folder").not.toEqual([]);
+      expect(trust.read(screen, folder, home, other, clone), "the cursor expected on the option it does not start on").not.toEqual([]);
       expect(trust.option).not.toBe(trust.noOption);
       for (const key of [trust.keys.toTrust, trust.keys.confirm]) expect(NAMED_KEYS).toContain(key);
     },

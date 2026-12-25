@@ -172,10 +172,102 @@ describe("Codex's folder-trust prompt", () => {
     for (const screen of both(withBox(EMPTY_BOX, ...quoted))) expect(reader.state(screen)).toBe("running");
   });
 
-  it("always reads with a problem, so no key is pressed on it", () => {
-    for (const cursor of ["no", "trust"] as const) {
-      expect(reader.trust.read(codex.TRUST, "/workspace/project", "/home/owner", cursor)).toEqual([{ check: "d", text: "(d) Codex's folder-trust prompt is answered by hand" }]);
+});
+
+describe("Klyro's checks of Codex's folder-trust prompt", () => {
+  const FOLDER = "/srv/klyro-state/worktrees/some-owner/some-repository/1234";
+  const CLONE = "/srv/klyro-state/repos/some-owner/some-repository";
+  const SCREEN = plainScreen(codex.trustScreen({ folder: FOLDER, clone: CLONE }));
+  const read = (screen: string, { folder = FOLDER, clone = CLONE as string | undefined, cursor = "trust" as "no" | "trust" } = {}) => reader.trust.read(screen, folder, "/home/owner", cursor, clone);
+  const checks = (...args: Parameters<typeof read>) => [...new Set(read(...args).map(({ check }) => check))];
+  const TRUST_ROW = "› 1. Trust and continue";
+  const BACK_ROW = "  2. Back to Agent Command Center";
+  /** SCREEN with one text replaced, which must be there. */
+  const changed = (from: string, to: string, screen = SCREEN) => {
+    expect(screen).toContain(from);
+    return screen.replace(from, () => to);
+  };
+
+  it("pass on a worktree's prompt, wide and with every part wrapped, plain and styled", () => {
+    for (const width of [200, 44, 38]) {
+      const sample = codex.trustScreen({ folder: FOLDER, clone: CLONE, width });
+      expect(plainScreen(sample).includes("⌃c quit"), String(width)).toBe(width !== 38);
+      if (width < 200) for (const path of [FOLDER, CLONE]) expect(plainScreen(sample)).not.toContain(path);
+      for (const screen of both(sample)) {
+        expect(reader.state(screen)).toBe("needs-trust");
+        expect(read(screen), String(width)).toEqual([]);
+      }
     }
+    for (const screen of both(codex.TRUST_WORKTREE)) expect(read(screen, { folder: "/srv/remote/project/nested", clone: "/srv/remote/project" })).toEqual([]);
+  });
+
+  it("pass for a folder without a clone and without the note", () => {
+    const screen = codex.trustScreen({ folder: "/srv/managers/1" });
+    expect(reader.trust.read(screen, "/srv/managers/1", "/home/owner", "trust")).toEqual([]);
+  });
+
+  it.each([
+    ["another folder", changed(FOLDER, "/srv/elsewhere")],
+    ["a folder below it", changed(FOLDER, `${FOLDER}/x`)],
+    ["another clone", changed(`  ${CLONE}\n`, "  /srv/repos/other\n")],
+    ["no note", plainScreen(codex.trustScreen({ folder: FOLDER }))],
+    ["a note without its path", changed(`  ${CLONE}\n`, "")],
+    ["a path cut in its middle", changed(FOLDER, "/srv/klyro-state/…/1234")],
+    ["a path with a space more", changed(FOLDER, FOLDER.replace("some-owner", "some- owner"))],
+    ["a path with a no-break space at its end", changed(FOLDER, `${FOLDER}\u00a0`)],
+    ["a blank row in a path", changed(FOLDER, `${FOLDER.slice(0, 20)}\n\n  ${FOLDER.slice(20)}`)],
+    ["a second heading", changed("  Folder access", "  Folder access\n  Folder access")],
+    ["a second heading at the top", `  Folder access\n${SCREEN}`],
+    ["a further sentence at the end of the text", changed("will be saved.", "will be saved. It covers more.")],
+    ["a further row under the text", changed("will be saved.", "will be saved.\n\n  It covers more.")],
+    ["a further sentence in the text", changed("Continue only", "It covers more. Continue only")],
+    ["the error after a failed save", changed(`${BACK_ROW}\n`, `${BACK_ROW}\n\n${codex.TRUST_ERROR.join("\n")}\n`)],
+    ["text below the key line", `${SCREEN.trimEnd()}\n  more\n`],
+    ["another key line", changed("esc back", "esc leave")],
+    ["no key line", changed("  enter continue · esc back · ⌃c quit", "")],
+  ])("give (d) alone for %s", (_name, screen) => {
+    expect(checks(screen)).toEqual(["d"]);
+  });
+
+  it("give (d) for a note when no clone is given, and for a space too few", () => {
+    expect(SCREEN).toContain("Note:");
+    expect(reader.trust.read(SCREEN, FOLDER, "/home/owner", "trust").map(({ check }) => check)).toEqual(["d"]);
+    const spaced = FOLDER.replace("some-owner", "some- owner");
+    expect(checks(SCREEN, { folder: spaced })).toEqual(["d"]);
+  });
+
+  it.each([
+    ["a third option", changed(BACK_ROW, `${BACK_ROW}\n  3. Quit`)],
+    ["swapped options", changed(`${TRUST_ROW}\n${BACK_ROW}`, "› 1. Back to Agent Command Center\n  2. Trust and continue")],
+    ["the form with Quit", codex.TRUST],
+    ["Open restricted", codex.OPEN_RESTRICTED],
+    ["Open existing task", codex.OPEN_EXISTING],
+    ["another menu above", `  1. One\n  2. Two\n${SCREEN}`],
+    ["a cursor above", `› something\n${SCREEN}`],
+    ["a menu's key line above", `  Press enter to confirm\n${SCREEN}`],
+    ["a longer option", changed("Trust and continue", "Trust and continue always")],
+  ])("give (f) for %s", (_name, screen) => {
+    for (const s of both(screen)) expect(checks(s)).toContain("f");
+  });
+
+  it.each([
+    ["on the second option", changed(`${TRUST_ROW}\n${BACK_ROW}`, "  1. Trust and continue\n› 2. Back to Agent Command Center")],
+    ["on none", changed(TRUST_ROW, "  1. Trust and continue")],
+    ["on both", changed(BACK_ROW, "› 2. Back to Agent Command Center")],
+  ])("give (g) alone for the cursor %s", (_name, screen) => {
+    expect(checks(screen)).toEqual(["g"]);
+  });
+
+  it("give (g) when the cursor is expected on the option that goes back, and none when it is there", () => {
+    expect(checks(SCREEN, { cursor: "no" })).toEqual(["g"]);
+    expect(read(changed(`${TRUST_ROW}\n${BACK_ROW}`, "  1. Trust and continue\n› 2. Back to Agent Command Center"), { cursor: "no" })).toEqual([]);
+  });
+
+  it("never repeat what the screen shows", () => {
+    const marked = SCREEN.replaceAll("/srv/klyro-state", "/screen-only").replace("will be saved.", "screen-only").replace("Agent Command", "screen-only").replace("esc back", "screen-only");
+    const problems = read(marked);
+    expect(problems.length).toBeGreaterThan(2);
+    for (const { text } of problems) expect(text).not.toContain("screen-only");
   });
 });
 
@@ -247,6 +339,7 @@ it("reads a row of 100,000 characters in linear time", () => {
     reader.permissionPrompt(screen);
     reader.usageLimit(screen);
     reader.statusLine(screen);
+    reader.trust.read(screen, "/workspace/project", "/home/owner", "trust", "/workspace");
     expect(performance.now() - started, JSON.stringify(screen.slice(0, 20))).toBeLessThan(1_000);
   }
 });
@@ -309,7 +402,7 @@ describe("the session service with Codex's reader", () => {
       clock,
       env: {},
       home: stateDir,
-      screens: () => ({ reader, runtimeName: "Codex CLI" }),
+      screens: () => ({ reader, runtimeName: "Codex CLI", kind: "codex" }),
     });
     return { svc, keys, cwd, startedAt, stateDir, clock };
   }
@@ -353,9 +446,4 @@ describe("the session service with Codex's reader", () => {
     }
   });
 
-  it("presses no key for answerTrust", async () => {
-    const { svc, keys, cwd, startedAt } = await setup(codex.TRUST);
-    await expect(svc.answerTrust(NAME, { folder: cwd, role: "worker", startedAt })).rejects.toThrow(/Codex's folder-trust prompt is answered by hand/);
-    expect(keys).toEqual([]);
-  });
 });

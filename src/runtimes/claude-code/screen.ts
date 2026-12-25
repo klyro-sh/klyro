@@ -204,6 +204,8 @@ export const CLAUDE_CODE_SCREEN: ScreenReader = {
     read: readTrustPrompt,
     option: TRUST_OPTION,
     noOption: NO_OPTION,
+    startsOn: "no",
+    projectConfig: [".claude/settings.json", ".claude/settings.local.json", ".mcp.json"],
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };

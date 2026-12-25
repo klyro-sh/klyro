@@ -55,7 +55,7 @@ async function setup(styled: string | Error, reader: ScreenReader = CLAUDE_CODE_
     config: parseConfig({}),
     stateDir,
     clock,
-    screens: () => ({ reader, runtimeName: "Claude Code" }),
+    screens: () => ({ reader, runtimeName: "Claude Code", kind: "claude-code" }),
   });
   return { svc, stateDir, calls, sent: () => calls.filter(([kind]) => kind === "send") };
 }

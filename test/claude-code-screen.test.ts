@@ -75,7 +75,7 @@ describe("runtimeScreenFor", () => {
   it("gives each role its runtime's reader and display name as one pair", () => {
     const config = parseConfig({});
     for (const role of ["worker", "manager", "triage"] as const) {
-      expect(runtimeScreenFor(config, role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+      expect(runtimeScreenFor(config, role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
       expect(runtimeScreenFor(config, role).reader).toBe(screenReaderFor(config, role));
     }
   });

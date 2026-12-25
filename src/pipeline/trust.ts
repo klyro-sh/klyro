@@ -9,10 +9,10 @@ import type { EventBus, NewEvent } from "../events/bus.js";
 import { FOLDER_TRUST_GATE, folderTrustDetail } from "../gates.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
-// Claude Code's no option, read through the runtime seam; the session's own runtime names it once klyro-sh/klyro#265 does the same for the trust option's texts below.
-import { DEFAULT_SCREEN_READER } from "../runtimes/default-screen.js";
-import type { TrustProblem } from "../runtimes/types.js";
-import { CURSOR_MOVED, type SessionService, type SessionView, type TrustPromptTarget } from "../sessions/service.js";
+import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
+import type { RuntimeScreen, TrustProblem } from "../runtimes/types.js";
+import type { Role } from "../sessions/registry.js";
+import { CURSOR_MOVED, KEY_MAY_BE_SENT, type SessionService, type SessionView, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
@@ -20,13 +20,10 @@ import { safeText } from "../text.js";
 import { expiryReason, folderTrustApplies, type StandingApproval, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
-/** Project config Claude Code may load from a trusted folder, in the order the question names them. */
-const PROJECT_CONFIG = [".claude/settings.json", ".claude/settings.local.json", ".mcp.json"] as const;
-
-/** Which of PROJECT_CONFIG exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
-export async function projectConfigIn(folder: string): Promise<string[]> {
+/** Which of `names` (a runtime's `projectConfig`) exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
+async function projectConfigIn(folder: string, names: readonly string[]): Promise<string[]> {
   const found: string[] = [];
-  for (const name of PROJECT_CONFIG) {
+  for (const name of names) {
     try {
       await lstat(join(folder, name));
       found.push(name);
@@ -35,6 +32,47 @@ export async function projectConfigIn(folder: string): Promise<string[]> {
     }
   }
   return found;
+}
+
+/**
+ * The project settings that keep Klyro from answering the prompt, each with
+ * where it is: on a runtime other than Claude Code, all of its
+ * `projectConfig` in the session's real folder and its real clone, since such
+ * a runtime may run their hooks outside its sandbox. Anything that cannot be
+ * ruled out counts as there. For Claude Code none: its question names them.
+ */
+async function blockingConfig(runtime: RuntimeScreen, record: SessionView["record"] | undefined): Promise<string[]> {
+  if (runtime.kind === "claude-code") return [];
+  const names = runtime.reader.trust.projectConfig;
+  if (record === undefined) return [...names];
+  const places =
+    record.worktree === undefined
+      ? [{ folder: record.cwd, where: "its folder" }]
+      : [
+          { folder: record.cwd, where: "its worktree" },
+          { folder: record.worktree.repoDir, where: "its clone" },
+        ];
+  const found: string[] = [];
+  for (const { folder, where } of places) {
+    const real = await realpath(folder).catch(() => undefined);
+    const there = real === undefined ? names : await projectConfigIn(real, names);
+    found.push(...there.map((name) => `${name} in ${where}`));
+  }
+  return found;
+}
+
+/**
+ * Whether the owner's approvals for a whole repository (a standing approval,
+ * `gates.folderTrust`) cover a worker on this runtime. They speak of Claude
+ * Code, so on any other the owner is asked for each folder.
+ */
+function repoApprovalsCover(runtime: RuntimeScreen): boolean {
+  return runtime.kind === "claude-code";
+}
+
+/** Whether an `answerTrust` error says that a key went out, so no second one may follow. */
+function keyMayBeSent(message: string): boolean {
+  return message.includes(CURSOR_MOVED) || message.includes(KEY_MAY_BE_SENT);
 }
 
 /**
@@ -78,6 +116,8 @@ export interface TrustDeps {
   readonly dryRun?: boolean;
   /** The repositories whose new worker folders the owner lets the clerk trust without asking; missing means none. */
   readonly gates?: Pick<KlyroConfig["gates"], "folderTrust">;
+  /** A role's runtime's screen reader, display name and kind; unset, Claude Code's. */
+  readonly screens?: (role: Role) => RuntimeScreen;
 }
 
 export interface TrustReport {
@@ -91,12 +131,16 @@ const REASON = {
   folder: "the folder line no longer matches",
   turn: "the session has had a turn or shows another menu",
   unsigned: "the answer is not signed",
-  cursor: `the cursor is not on "${DEFAULT_SCREEN_READER.trust.noOption}"`,
 } as const;
+
+/** The reason when the cursor is not where the runtime's prompt starts it. */
+function cursorReason({ reader: { trust } }: RuntimeScreen): string {
+  return `the cursor is not on "${trust.startsOn === "no" ? trust.noOption : trust.option}"`;
+}
 
 /**
  * Asks the owner, through a trust decision in the inbox, whether to trust the
- * folder of a worker or manager stopped at Claude Code's folder-trust prompt;
+ * folder of a worker or manager stopped at its runtime's folder-trust prompt;
  * acts only on a passkey-signed answer; and withdraws questions that went
  * stale. Runs once per clerk run, after the session watch, with the run's
  * session list (minus sessions it stopped) and the registered tracks. Code
@@ -115,6 +159,8 @@ export async function watchTrust(
 class TrustWatch {
   /** Decision ids acted on, withdrawn or whose marking failed in this run, and the bases they were posted under. */
   private readonly touched = new Set<string>();
+  /** The session instances a note of this run already speaks of (`instanceKey`). */
+  private readonly noted = new Set<string>();
 
   constructor(
     private readonly deps: TrustDeps,
@@ -138,6 +184,15 @@ class TrustWatch {
 
   private note(line: string): void {
     this.report.notes.push(line);
+  }
+
+  private runtimeOf(role: Role): RuntimeScreen {
+    return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
+  }
+
+  /** Adds the action line of a press; on a dry run, of the one it would make. */
+  private actPress(trust: TrustTarget, id: string): void {
+    this.act(`press "${this.runtimeOf(trust.role).reader.trust.option}" in ${trust.session} (${id})`);
   }
 
   /** The run's view of exactly this session instance. */
@@ -181,6 +236,7 @@ class TrustWatch {
       if (this.instance(entry)?.state !== "needs-trust") entry.left = this.now;
     }
     for (const decision of valid) {
+      const notes = this.report.notes.length;
       try {
         if (decision.acted !== undefined) await this.followUp(decision);
         else if (decision.status === "answered") await this.answered(decision);
@@ -188,6 +244,8 @@ class TrustWatch {
       } catch (error) {
         this.note(`${decision.posted.id}: ${(error as Error).message}`);
       }
+      const trust = decision.posted.trust;
+      if (trust !== undefined && this.report.notes.length > notes) this.noted.add(instanceKey(trust.session, trust.startedAt));
     }
     await this.withdrawExpired(inbox);
     for (const session of this.sessions) {
@@ -234,7 +292,7 @@ class TrustWatch {
   }
 
   private trustProblems(trust: TrustTarget): Promise<TrustProblem[]> {
-    return this.deps.sessions.trustProblems(trust.session, this.expected(trust), "no");
+    return this.deps.sessions.trustProblems(trust.session, this.expected(trust));
   }
 
   /** The Auto-close reason the run's list and these problems give, in order; undefined when none does. */
@@ -288,7 +346,7 @@ class TrustWatch {
       }
       return;
     }
-    if (problems.some((p) => p.check === "g")) this.note(`${id}: ${REASON.cursor}`);
+    if (problems.some((p) => p.check === "g")) this.note(`${id}: ${cursorReason(this.runtimeOf(trust.role))}`);
   }
 
   /** Acts on an answered decision not yet acted on: only on a signed answer. */
@@ -304,10 +362,12 @@ class TrustWatch {
     }
     if (chosen === "trust") {
       const problems = await this.trustProblems(trust);
-      if (problems.length > 0) return this.withdraw(id, this.staleReason(trust, problems) ?? REASON.cursor);
+      if (problems.length > 0) return this.withdraw(id, this.staleReason(trust, problems) ?? cursorReason(this.runtimeOf(trust.role)));
+      const config = await this.configOf(trust);
+      if (config.length > 0) return this.withdraw(id, `${this.runtimeOf(trust.role).runtimeName} would load ${config.join(", ")}`);
       if (this.dry) {
         this.touched.add(id);
-        this.act(`press "Yes, I trust this folder" in ${trust.session} (${id})`);
+        this.actPress(trust, id);
         return;
       }
       this.ensureEntry(id, trust);
@@ -352,17 +412,35 @@ class TrustWatch {
     return true;
   }
 
-  /** Presses the prompt's trust option, and records at once that a key was sent. */
+  /** What `blockingConfig` finds for a decision's session now. */
+  private configOf(trust: TrustTarget): Promise<string[]> {
+    return blockingConfig(this.runtimeOf(trust.role), this.instance(trust)?.record);
+  }
+
+  /**
+   * Presses the prompt's trust option, and records at once that a key was
+   * sent. It looks for project settings right before, since a branch may have
+   * added some since the last look.
+   */
   private async press(id: string, trust: TrustTarget): Promise<void> {
+    const config = await this.configOf(trust);
+    if (config.length > 0) {
+      this.note(`${id}: no key was sent, since ${this.runtimeOf(trust.role).runtimeName} would load ${config.join(", ")}; answer the prompt in the session's window`);
+      return;
+    }
+    if (this.dry) {
+      this.actPress(trust, id);
+      return;
+    }
     let sent = false;
     try {
       await this.deps.sessions.answerTrust(trust.session, this.expected(trust));
       sent = true;
-      this.act(`press "Yes, I trust this folder" in ${trust.session} (${id})`);
+      this.actPress(trust, id);
     } catch (error) {
       const message = (error as Error).message;
-      // A Down was sent: the cursor may be on the trust option, so never press again.
-      if (message.includes(CURSOR_MOVED)) sent = true;
+      // The cursor may be on the trust option, or the prompt answered, so never press again.
+      if (keyMayBeSent(message)) sent = true;
       this.note(`${id}: the folder-trust prompt was not answered (${message})`);
     }
     const entry = this.state.trust[id];
@@ -381,10 +459,6 @@ class TrustWatch {
     if (acted.chosen !== "trust" || !this.retryAllowed(id, acted.at)) return;
     if ((await this.trustProblems(trust)).length > 0) return;
     this.touched.add(id);
-    if (this.dry) {
-      this.act(`press "Yes, I trust this folder" in ${trust.session} (${id})`);
-      return;
-    }
     return this.press(id, trust);
   }
 
@@ -527,12 +601,12 @@ class TrustWatch {
     const entry = this.state.trust[key];
     // At most one standing press per session instance and folder.
     if (entry?.sent !== undefined) return undefined;
-    return { record, folder: trust.folder, ticket, repo, source, key, entry };
+    return { record, runtime: this.runtimeOf(trust.role), folder: trust.folder, ticket, repo, source, key, entry };
   }
 
   /** Adds the action line of a press under the approval or the list; on a dry run, of the one it would make. */
   private actStandingPress(use: StandingUse): void {
-    this.act(`press "Yes, I trust this folder" in ${use.record.name} (${standingHow(use)})`);
+    this.act(`press "${use.runtime.reader.trust.option}" in ${use.record.name} (${standingHow(use)})`);
   }
 
   /** Notes that the approval or the list does not cover the folder, and returns false so the owner is asked per folder. */
@@ -545,17 +619,17 @@ class TrustWatch {
   /**
    * Checks the project settings files once more, then presses: no other await
    * between them, since a branch may have added project settings since.
-   * `sent` is true when a key went out (success, or CURSOR_MOVED).
+   * `sent` is true when a key went out (success, or `keyMayBeSent`).
    */
   private async pressStanding(use: StandingUse, real: string): Promise<{ readonly config: string[] } | { readonly sent: boolean; readonly message: string }> {
-    const config = await projectConfigIn(real);
+    const config = await projectConfigIn(real, use.runtime.reader.trust.projectConfig);
     if (config.length > 0) return { config };
     try {
       await this.deps.sessions.answerTrust(use.record.name, { folder: use.folder, role: "worker", startedAt: use.record.startedAt });
       return { sent: true, message: "" };
     } catch (error) {
       const message = (error as Error).message;
-      return { sent: message.includes(CURSOR_MOVED), message };
+      return { sent: keyMayBeSent(message), message };
     }
   }
 
@@ -598,6 +672,21 @@ class TrustWatch {
     }
   }
 
+  /** Adds a note about a session at the prompt, unless one of this run already speaks of it. */
+  private noteOnce(record: SessionView["record"], line: string): void {
+    const key = instanceKey(record.name, record.startedAt);
+    if (this.noted.has(key)) return;
+    this.noted.add(key);
+    this.note(line);
+  }
+
+  /** Says why a session at the prompt gets no question; nothing when it ended or left the prompt meanwhile. */
+  private noteUnasked(record: SessionView["record"], problems: readonly TrustProblem[]): void {
+    const [first] = problems;
+    if (first === undefined || problems.some(({ check }) => check === "a" || check === "c")) return;
+    this.noteOnce(record, `${record.name}: Klyro asks no question about its folder-trust prompt: ${safeText(first.text)}`);
+  }
+
   /** Posts one trust decision for a worker or manager at the real prompt, unless one already asks or was answered. */
   private async post(session: SessionView): Promise<void> {
     const record = session.record;
@@ -610,14 +699,17 @@ class TrustWatch {
     const real = await realpath(record.cwd).catch(() => undefined);
     if (real !== undefined && real !== record.cwd) candidates.push(real);
     let folder: string | undefined;
+    // After the loop, those of the folder's real path.
+    let problems: readonly TrustProblem[] = [];
     for (const candidate of candidates) {
-      const problems = await this.deps.sessions.trustProblems(record.name, { folder: candidate, role, startedAt: record.startedAt }, "no");
+      problems = await this.deps.sessions.trustProblems(record.name, { folder: candidate, role, startedAt: record.startedAt });
       if (problems.length === 0) {
         folder = candidate;
         break;
       }
     }
-    if (folder === undefined) return;
+    if (folder === undefined) return this.noteUnasked(record, problems);
+    const runtime = this.runtimeOf(role);
     const trust: TrustTarget = { session: record.name, role, folder, startedAt: record.startedAt };
     const base = trustDecisionId(trust);
     const inbox = this.inbox();
@@ -625,7 +717,7 @@ class TrustWatch {
     // A decision acted on or withdrawn in this run waits for the next one.
     if (latest !== undefined && this.touched.has(latest.posted.id)) return;
     // Only for a session instance and folder never asked about: no session is pressed twice.
-    if (role === "worker" && latest === undefined && (await this.standing(session, trust, track))) return;
+    if (role === "worker" && latest === undefined && repoApprovalsCover(runtime) && (await this.standing(session, trust, track))) return;
     if (latest !== undefined && latest.status !== "withdrawn") {
       if (latest.acted === undefined) return;
       if (latest.acted.chosen !== "trust" || this.retryAllowed(latest.posted.id, latest.acted.at)) return;
@@ -633,7 +725,13 @@ class TrustWatch {
     // Any earlier decision under base is settled (withdrawn or acted on): `fresh` makes the store take the next
     // free id. Without it, an acted `base` before a withdrawn `base-2` would come back unchanged, and nobody asks.
     const fresh = latest !== undefined;
-    const content = trustQuestion(trust, track, record, this.deps.stateDir, base, await projectConfigIn(folder));
+    const blocking = await blockingConfig(runtime, record);
+    if (blocking.length > 0) {
+      this.noteOnce(record, `${record.name}: Klyro asks no question about its folder-trust prompt, since ${runtime.runtimeName} would load ${blocking.join(", ")}; answer the prompt in the session's window`);
+      return;
+    }
+    const config = runtime.kind === "claude-code" ? await projectConfigIn(folder, runtime.reader.trust.projectConfig) : [];
+    const content = trustQuestion(trust, track, record, this.deps.stateDir, base, config, runtime);
     if (content.question.length > QUESTION_MAX) return;
     if (this.dry) {
       this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
@@ -646,11 +744,17 @@ class TrustWatch {
   }
 }
 
+/** One start of a session: a restart keeps the name and gets a new `startedAt`. */
+function instanceKey(session: string, startedAt: string): string {
+  return `${session}\0${startedAt}`;
+}
+
 type ActiveApproval = Extract<StandingApproval, { state: "active" }>;
 
 /** One worker session the owner's active standing approval, or `gates.folderTrust`, may cover. */
 interface StandingUse {
   readonly record: SessionView["record"];
+  readonly runtime: RuntimeScreen;
   readonly folder: string;
   readonly ticket: TicketRef;
   /** `owner/repo`, lowercased. */
@@ -676,7 +780,7 @@ function standingHow(use: Pick<StandingUse, "source" | "repo">): string {
 async function standingProblem(
   stateDir: string,
   state: ClerkState,
-  use: Pick<StandingUse, "record" | "folder" | "ticket">,
+  use: Pick<StandingUse, "record" | "runtime" | "folder" | "ticket">,
 ): Promise<{ readonly reason: string } | { readonly real: string }> {
   const { record, folder, ticket } = use;
   const ref = formatTicketRef(ticket);
@@ -701,24 +805,45 @@ async function standingProblem(
   } catch {
     return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", ...parent)}/${leaf}` };
   }
-  const config = await projectConfigIn(real);
+  const config = await projectConfigIn(real, use.runtime.reader.trust.projectConfig);
   if (config.length > 0) return { reason: `it holds ${config.join(", ")}` };
   return { real };
 }
 
 /** The trust decision the clerk posts for one session, with every text the owner reads. */
-export function trustQuestion(trust: TrustTarget, track: string, record: SessionView["record"], stateDir: string, id = trustDecisionId(trust), config: readonly string[] = []) {
+export function trustQuestion(
+  trust: TrustTarget,
+  track: string,
+  record: SessionView["record"],
+  stateDir: string,
+  id = trustDecisionId(trust),
+  config: readonly string[] = [],
+  runtime: RuntimeScreen = DEFAULT_RUNTIME_SCREEN,
+) {
   const { folder } = trust;
+  const { runtimeName } = runtime;
+  const { option, projectConfig } = runtime.reader.trust;
+  const clone = `the clone ${relative(stateDir, record.worktree?.repoDir ?? "")}`;
+  const names = `${projectConfig.slice(0, -1).join(", ")} or ${projectConfig.at(-1) ?? ""}`;
   const session = record.name;
   const worker = trust.role === "worker";
   const ticket = record.ref;
-  const screen = { fact: `The screen shows Claude Code's folder-trust prompt for \`${folder}\`.`, source: `klyro session peek ${session}` };
+  const screen = { fact: `The screen shows ${runtimeName}'s folder-trust prompt for \`${folder}\`.`, source: `klyro session peek ${session}` };
   const own = worker
     ? {
-        fact: `\`${folder}\` is Klyro's worktree for ${ticket} on branch ${record.worktree?.branch ?? ""}, from the clone ${relative(stateDir, record.worktree?.repoDir ?? "")}.`,
+        fact: `\`${folder}\` is Klyro's worktree for ${ticket} on branch ${record.worktree?.branch ?? ""}, from ${clone}.`,
         source: "Klyro's session record (sessions.json)",
       }
     : { fact: `\`${folder}\` is Klyro's manager folder for ${track} under the state directory.`, source: "Klyro's session record (sessions.json)" };
+  const otherRuntime = runtime.kind !== "claude-code";
+  const none =
+    otherRuntime && worker
+      ? { fact: `Neither \`${folder}\` nor ${clone} has ${names}.`, source: `files in ${folder} and in ${clone}` }
+      : { fact: `\`${folder}\` has no ${names}.`, source: `files in ${folder}` };
+  const kept = {
+    fact: `${runtimeName} keeps the trust in this session's own settings, for the path of ${worker ? clone : "this folder"}, until the session starts again.`,
+    source: "docs/runtimes/codex.md",
+  };
   return {
     id,
     track,
@@ -728,19 +853,20 @@ export function trustQuestion(trust: TrustTarget, track: string, record: Session
     askFirst: "trust-folder",
     trust,
     question: worker ? `Trust \`${folder}\` for worker ${ticket}?` : `Trust \`${folder}\` for the manager of ${track}?`,
-    why: `Claude Code stopped \`${session}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`,
+    why: `${runtimeName} stopped \`${session}\` at its folder-trust prompt; it does nothing until the folder is trusted, and only you decide that.`,
     evidence: [
       screen,
       own,
       config.length > 0
-        ? { fact: `Trusting \`${folder}\` lets Claude Code load its project settings: ${config.join(", ")}.`, source: `files in ${folder}` }
-        : { fact: `\`${folder}\` has no .claude/settings.json, .claude/settings.local.json or .mcp.json.`, source: `files in ${folder}` },
+        ? { fact: `Trusting \`${folder}\` lets ${runtimeName} load its project settings: ${config.join(", ")}.`, source: `files in ${folder}` }
+        : none,
+      ...(otherRuntime ? [kept] : []),
     ],
     options: [
       {
         id: "trust",
         label: "Trust this folder",
-        effect: `Klyro's clerk checks the prompt again and presses "Yes, I trust this folder" in ${session}; Claude Code may then load this folder's project settings and hooks.`,
+        effect: `Klyro's clerk checks the prompt again and presses "${option}" in ${session}; ${runtimeName} may then load this folder's project settings and hooks.`,
         example: worker ? `The worker starts on ${ticket} within a few minutes.` : `The manager of ${track} starts within a few minutes.`,
       },
       {

@@ -714,7 +714,7 @@ describe("SessionService", () => {
   });
 
   it("names a menu's runtime from the same injected pair its reader comes from", async () => {
-    const { svc, tmux } = await service({}, { screens: () => ({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Other AI" }) });
+    const { svc, tmux } = await service({}, { screens: () => ({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Other AI", kind: "claude-code" }) });
     await svc.startWorker(ticket);
     tmux.screens.set(W, " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n");
     await expect(svc.send(W, "hi")).rejects.toThrow(`${W} shows a Other AI menu waiting for a choice`);
@@ -722,7 +722,7 @@ describe("SessionService", () => {
 
   it("looks up a session's screen reader as find looks up the session, and refuses where find refuses", async () => {
     const other: ScreenReader = { ...CLAUDE_CODE_SCREEN };
-    const { svc } = await service({}, { screens: (role) => ({ reader: role === "worker" ? other : CLAUDE_CODE_SCREEN, runtimeName: "Other AI" }) });
+    const { svc } = await service({}, { screens: (role) => ({ reader: role === "worker" ? other : CLAUDE_CODE_SCREEN, runtimeName: "Other AI", kind: "claude-code" }) });
     await svc.startWorker(ticket);
     await svc.startManager(parseTicketRef("o/r#1"));
     expect(await svc.screenReaderOf(W)).toBe(other);

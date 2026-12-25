@@ -6940,7 +6940,7 @@ describe("check runs from the owner's Klyro GitHub App", () => {
 
     it("maps each role to its runtime's screen reader and name, as createClerk passes them (screens: clerkScreens(config))", () => {
       const screens = clerkScreens(parseConfig({}));
-      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+      for (const role of ["worker", "manager", "triage"] as const) expect(screens(role)).toEqual({ reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
     });
 
     it("reads the App's runs from github.checksApp.id when createClerk builds it", async () => {
@@ -7596,7 +7596,7 @@ describe("clerk: carry-on lines and the nudge", () => {
 
   it("nudges no worker whose runtime's reader sees a typed line on an empty box", async () => {
     const reader: ScreenReader = { ...CLAUDE_CODE_SCREEN, typedText: () => "x" };
-    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { screens: () => ({ reader, runtimeName: "Other AI" }) });
+    const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { screens: () => ({ reader, runtimeName: "Other AI", kind: "claude-code" }) });
     w.typing.screen = EMPTY_SCREEN;
     w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - 3 * 60_000));
     await w.clerk().run();

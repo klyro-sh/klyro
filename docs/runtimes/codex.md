@@ -107,7 +107,8 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 - A repository with `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents` cannot run on Codex. Codex would merge them into Klyro's settings and run their hooks and servers outside the sandbox. Klyro names the files it found, in the worktree or in its own clone.
 - Codex reads the repository's `AGENTS.md`, or `CLAUDE.md` where there is none.
 - The effort levels are `low`, `medium`, `high` and `xhigh`. `autoCompactPercent` has no effect: Codex uses its own limit.
-- Codex asks whether you trust the folder of a new worktree, and can ask again after a restore. You answer in the session's own window.
+- Codex asks whether you trust the folder of a new worktree, and asks again after a restore. Klyro puts that question in your inbox, and after your signed answer its clerk presses `Enter` on "Trust and continue". For a worktree Codex trusts the whole clone. It keeps that in the session's own settings, which no other session reads, until the session starts again. Your approvals for a whole repository (`klyro repo-trust`, `gates.folderTrust`) are for Claude Code and are not used here.
+- You answer in the session's own window when Klyro cannot: when the worktree or the clone holds `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents`, when the window is so small that Codex cuts or wraps a path in a way Klyro cannot read, or after Codex failed to save the trust. A note of the clerk's run says why.
 
 **What a session reads.** Codex loads no Klyro plugin, skill or helper agent. So Klyro's start hook gives a session all its instructions as text, again after a resume and a compaction: the shared rules, [`plugin/rules/codex.md`](../../plugin/rules/codex.md) with what differs from Claude Code, and the role's whole playbook. No session runs on Codex yet, and no real Codex has read them.
 
@@ -139,4 +140,4 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 
 It does not try whether Codex refuses a host that is not on the list.
 
-The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. Klyro does not answer Codex's folder-trust prompt: you answer it by hand.
+The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. It accepts Codex's folder-trust prompt only when every part of it is what Klyro expects, both paths included.

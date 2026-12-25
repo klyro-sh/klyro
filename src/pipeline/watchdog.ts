@@ -10,6 +10,7 @@ import { API_ERRORS, type ApiErrorWord } from "../sessions/api-errors.js";
 import { restartPrompt, RETRY_WAITS_MS } from "../sessions/failures.js";
 import type { Role } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
+import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
@@ -72,9 +73,6 @@ const PASSKEY = /needs your passkey/;
 
 /** A worker's causes that its manager clears, not the owner: raised to the Health page, never to Now. */
 const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "review-finding", "api-error", "unclassified"]);
-
-/** Claude Code's, for a session whose runtime the caller does not name. */
-const DEFAULT_STALL_SCREEN: RuntimeScreen = { reader: DEFAULT_SCREEN_READER, runtimeName: "Claude Code" };
 
 /**
  * How long an event past a manager's cursor stands before the manager counts
@@ -289,7 +287,7 @@ class Watchdog {
 
   /** A role's runtime's screen reader and display name. */
   private screenFor(role: Role): RuntimeScreen {
-    return this.deps.screens?.(role) ?? DEFAULT_STALL_SCREEN;
+    return this.deps.screens?.(role) ?? DEFAULT_RUNTIME_SCREEN;
   }
 
   private act(line: string): void {

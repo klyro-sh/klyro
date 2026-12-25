@@ -193,6 +193,70 @@ export const TRUST_NARROW = rows(
   "  2. Quit",
   dim("  enter continue · esc quit"),
 );
+// onboarding/snapshots/onboarding__trust_directory__tests__renders_snapshot_for_remote_git_subdirectory
+export const TRUST_WORKTREE = rows(
+  "",
+  `  ${bold("Folder access")}`,
+  "  /srv/remote/project/nested",
+  "",
+  "  Note: You’re in a subdirectory of a Git project. Trusting will",
+  "  apply to the repository root:",
+  "  /srv/remote/project",
+  "",
+  ...TRUST_TEXT,
+  "",
+  selected("› 1. Trust and continue"),
+  "  2. Back to Agent Command Center",
+  "",
+  dim("  enter continue · esc back · ⌃c quit"),
+);
+/** The error's rows in onboarding/snapshots/onboarding__trust_directory__tests__renders_snapshot_for_trust_error, shown between the options and the key line. */
+export const TRUST_ERROR = [
+  "  Failed to set trust for /workspace/project: config/batchWrite",
+  "  failed in TUI: Invalid configuration: features.fast_mode=true is",
+  "  not supported; allowed set [fast_mode=false]",
+];
+
+/** `text` in rows of at most `width` characters, broken at spaces. */
+function words(text: string, width: number): string[] {
+  const out = [""];
+  for (const word of text.split(" ")) {
+    const row = out.at(-1) ?? "";
+    if (row === "") out[out.length - 1] = word;
+    else if (row.length + 1 + word.length <= width) out[out.length - 1] = `${row} ${word}`;
+    else out.push(word);
+  }
+  return out;
+}
+/** A path without spaces in rows of `width` characters. */
+const chunks = (path: string, width: number) => Array.from({ length: Math.ceil(path.length / width) }, (_, i) => path.slice(i * width, (i + 1) * width));
+
+/**
+ * The screen of TRUST_WORKTREE for any folder and clone, `width` columns wide;
+ * without a clone, that of a folder that is no part of a repository. The
+ * quit key shows when the key line has room for it.
+ */
+export function trustScreen({ folder, clone, width = 200 }: { readonly folder: string; readonly clone?: string | undefined; readonly width?: number }): string {
+  const room = width - 4;
+  const indented = (lines: readonly string[]) => lines.map((line) => `  ${line}`);
+  const note = "Note: You’re in a subdirectory of a Git project. Trusting will apply to the repository root:";
+  const keys = "enter continue · esc back";
+  const all = `${keys} · ⌃c quit`;
+  return rows(
+    "",
+    `  ${bold("Folder access")}`,
+    ...indented(chunks(folder, room)),
+    "",
+    ...(clone === undefined ? [] : [...indented(words(note, room)), ...indented(chunks(clone, room)), ""]),
+    ...indented(words(TRUST_TEXT.map((line) => line.trim()).join(" "), room)),
+    "",
+    selected("› 1. Trust and continue"),
+    "  2. Back to Agent Command Center",
+    "",
+    dim(`  ${all.length <= room ? all : keys}`),
+  );
+}
+
 // onboarding/snapshots/onboarding__trust_directory__tests__renders_restricted_folder, without its heading
 export const OPEN_RESTRICTED = rows("  Opening will not change saved trust.", "", selected("› 1. Open restricted"), "  2. Back to Agent Command Center", "", dim("  enter continue · esc back"));
 // onboarding/snapshots/onboarding__trust_directory__tests__existing_untrusted_task, without its heading
