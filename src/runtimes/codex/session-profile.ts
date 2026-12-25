@@ -12,8 +12,8 @@ import { tomlString } from "./toml.js";
  * The permission profile of a worker's session on Codex, written from Codex's
  * source at tag `rust-v0.180.0`: the text of one config file, which Codex
  * reads as `<CODEX_HOME>/<name>.config.toml` with `--profile <name>`.
- * src/runtimes/codex/session-file.ts writes it there. No session runs on Codex
- * yet (klyro-sh/klyro#265), and nothing has tried the text with a real one.
+ * src/runtimes/codex/session-file.ts writes it there. No real Codex has tried
+ * the text.
  *
  * In Codex the deepest entry that holds a path decides, whatever the order.
  */

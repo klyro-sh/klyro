@@ -22,7 +22,7 @@ import { tomlString } from "./toml.js";
 /**
  * What a session on Codex reads at its start: its own settings file in the
  * sessions' Codex home, written from Codex's source at tag `rust-v0.180.0`.
- * No session runs on Codex yet (klyro-sh/klyro#265).
+ * No real Codex has read it.
  */
 
 /** The variables a session needs. The state folder's real name, which is the same before and after a start makes anything in it. */

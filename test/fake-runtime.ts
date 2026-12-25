@@ -408,9 +408,8 @@ export function fakeRuntime({ id = "fake", lacks = [] }: { readonly id?: string;
   const capabilities = new Set(CAPABILITIES.filter((capability) => !lacks.includes(capability)));
   return {
     id,
-    // `KnownRuntime` is `ClaudeCodeRuntime` while Klyro has one kind, so the
-    // fake carries that kind and its two settings and uses none of them. The
-    // first second kind (klyro-sh/klyro#265) removes these three lines.
+    // `KnownRuntime` has no kind for a fake, so this one borrows the kind
+    // `claude-code` with its two settings, and uses none of them.
     kind: "claude-code",
     permissionMode: null,
     plugin: false,

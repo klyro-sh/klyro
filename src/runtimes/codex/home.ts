@@ -13,7 +13,7 @@ import { safeText } from "../../text.js";
  * from Codex's source at tag `rust-v0.180.0`. Codex reads its settings,
  * sign-in, hooks, MCP servers and rules from one folder and runs what they
  * name outside a session's sandbox, so these sessions never use the owner's.
- * No session runs on Codex yet (klyro-sh/klyro#265).
+ * No real Codex has run with it.
  */
 
 /** The whole `config.toml`. Written fresh each time, so a folder trust Codex noted in it ends with its session. */

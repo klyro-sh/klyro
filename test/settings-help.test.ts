@@ -349,6 +349,21 @@ describe("settings help catalogue", () => {
     for (const text of [help?.what, help?.confirm?.text]) for (const runtime of ["Claude Code", "Codex"]) expect(text).toContain(runtime);
   });
 
+  it("says of a worker on Codex that it is a preview no real Codex has run, where it is offered and before it is set", () => {
+    const worker = SETTINGS_HELP["sessions.worker.runtime"];
+    const fallback = SETTINGS_HELP.defaultRuntime;
+    for (const text of [worker?.when, worker?.confirm?.text, fallback?.what, fallback?.confirm?.text, SETTINGS_HELP.runtimes?.what]) {
+      expect(text).toContain("no real Codex has run a worker");
+      expect(text).toContain("preview");
+    }
+    expect(worker?.confirm?.text).toContain("goes to your Codex provider");
+    for (const text of [fallback?.what, fallback?.confirm?.text]) expect(text).toContain("runs only the worker's sessions");
+    const sandbox = SETTINGS_HELP["sessions.sandbox.whenUnavailable"];
+    expect(sandbox?.what).toContain("A worker on Codex CLI never starts without its sandbox");
+    expect(sandbox?.options?.find(({ value }) => value === "guard-only")?.text).toContain("A worker on Codex CLI still does not start");
+    for (const role of ["manager", "triage"]) expect(JSON.stringify(SETTINGS_HELP[`sessions.${role}.runtime`])).not.toContain("Codex");
+  });
+
   it.each([
     ["gates.messagePeople", "gates.breakingChanges"],
     ["gates.breakingChanges", "gates.messagePeople"],

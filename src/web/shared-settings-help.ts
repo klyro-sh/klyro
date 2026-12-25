@@ -103,6 +103,9 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
   { value: "false", text: off },
 ];
 
+/** What the texts that offer a worker on Codex say of it. */
+const NO_REAL_CODEX = "no real Codex has run a worker";
+
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
   const key = `sessions.${role}`;
@@ -158,10 +161,10 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     [`${key}.runtime`]: {
       title: `${who} runtime`,
       what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
-      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? " or Codex CLI. No worker starts on Codex CLI yet" : ""}.`,
+      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? ` or Codex CLI. A worker on Codex CLI is a preview: it is written from Codex's source, and ${NO_REAL_CODEX}` : ""}.`,
       default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
       risk: "high",
-      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings. Change it?` },
+      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings.${role === "worker" ? ` On Codex CLI this is a preview: ${NO_REAL_CODEX}, and what the worker reads, the code and the ticket's text included, goes to your Codex provider.` : ""} Change it?` },
       takesEffect: "next-session",
       source: "src/runtimes/index.ts",
       related: ["defaultRuntime", "runtimes", `${key}.model`],
@@ -378,18 +381,18 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",
-    what: "The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists.",
+    what: "The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: " + `${NO_REAL_CODEX}. The manager and the triage do not start on it, so give them a runtime of their own.`,
     when: "Change it to move every role that names no runtime to another configured runtime at once.",
     default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
     risk: "high",
-    confirm: { text: "Every new session and blind pick that names no runtime will run this runtime's program. Change it?" },
+    confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. Change it?` },
     takesEffect: "next-session",
     source: "src/runtimes/index.ts",
     related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"],
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. The id claude-code exists without an entry, with Claude Code's defaults.",
+    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: " + `${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
     when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick or a reviewer, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
@@ -494,12 +497,12 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "sessions.sandbox.whenUnavailable": {
     title: "When the sandbox cannot run",
-    what: "What a worker does where the Bash sandbox cannot run, such as Linux without bubblewrap or socat.",
+    what: "What a worker does where the Bash sandbox cannot run, such as Linux without bubblewrap or socat. A worker on Codex CLI never starts without its sandbox, whatever this says.",
     when: "Keep refuse. Choose guard-only only on a machine where you cannot install the sandbox's tools.",
     default: "refuse: no worker starts.",
     options: [
       { value: "refuse", text: "Starts no worker until the sandbox can run." },
-      { value: "guard-only", text: "Starts the worker with the deny rules and the plugin's guard, but no OS sandbox." },
+      { value: "guard-only", text: "Starts the worker with the deny rules and the plugin's guard, but no OS sandbox. A worker on Codex CLI still does not start." },
     ],
     risk: "high",
     confirm: { text: "Where the Bash sandbox cannot run, guard-only starts workers without it, held only by deny rules and the guard; refuse starts no worker. Change it?" },
