@@ -56,7 +56,7 @@ export async function openTriageIssue(deps: TriageIssueDeps, input: { readonly t
     at: parseRepo(deps.repo),
     title,
     text,
-    mark: issueMark("triage-issue", deps.repo.toLowerCase(), title, text),
+    mark: issueMark("klyro:triage-issue", deps.repo.toLowerCase(), title, text),
     origin: inSession(deps.env) ? FROM_TRIAGE : FROM_OWNER,
   });
 }
