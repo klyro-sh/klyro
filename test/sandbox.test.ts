@@ -136,6 +136,19 @@ describe("buildSessionSettings", () => {
     expect(WORKER_DENY).toEqual(expect.arrayContaining(["klyro identity*", "*dist/bin.js identity*", "env * klyro identity*"]));
   });
 
+  it("keeps every role's file tools from reading or changing a draft, also by the state folder's real name", () => {
+    for (const role of ["manager", "worker", "triage"] as const) {
+      const { deny } = buildSessionSettings({ ...base, role, sandbox: role === "worker", failIfUnavailable: role === "worker", realPaths: { [base.stateDir]: "/private/state" } }).permissions as { deny: string[] };
+      for (const dir of [base.stateDir, "/private/state"]) {
+        const file = `${dir}/drafts/dr-00000000/draft.json`;
+        for (const tool of ["Read", "Edit"]) {
+          const covering = deny.filter((rule) => rule.startsWith(`${tool}(//`) && rule.endsWith("/**)") && file.startsWith(`${rule.slice(tool.length + 2, -4)}/`));
+          expect(covering, `${role}: ${tool} ${file}`).toEqual([`${tool}(/${dir}/drafts/**)`]);
+        }
+      }
+    }
+  });
+
   it("runs klyro remember outside a worker's sandbox and keeps klyro recall inside it", () => {
     expect(EXCLUDED_COMMANDS).toContain("klyro remember *");
     expect(EXCLUDED_COMMANDS.some((c) => c.startsWith("klyro recall"))).toBe(false);

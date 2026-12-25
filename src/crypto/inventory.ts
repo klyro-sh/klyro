@@ -100,6 +100,7 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
       "src/doctor.ts",
+      "src/drafts/store.ts",
       "src/findings.ts",
       "src/friction.ts",
       "src/fsutil.ts",

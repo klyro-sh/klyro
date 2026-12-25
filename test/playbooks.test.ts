@@ -1593,6 +1593,32 @@ describe("guardBash", () => {
     }
   });
 
+  it("refuses the folder of drafts in every role, wherever the state folder is and in any letter case, but not a repository's own", () => {
+    const DRAFTS = /^A draft of a track is reached only through Klyro's commands/;
+    const moved = { ...context, stateDir: "/custom/State" };
+    for (const role of ["manager", "triage", "worker"] as const) {
+      for (const path of [
+        "~/.local/state/klyro/drafts/dr-00000000/draft.json",
+        "~/.local/state/klyro/Drafts/dr-00000000/draft.json",
+        "~/.local/state/Klyro/drafts",
+        "~/.local/state/klyro/./drafts/",
+        "~/.local/state/klyro//drafts/*",
+        "~/.local/state/klyro/events/../drafts/dr-00000000",
+        "/custom/State/drafts/dr-00000000/draft.json",
+        "/custom/State/Drafts/dr-00000000/draft.json",
+        "/custom/state/drafts",
+      ]) {
+        expect(guardBash(`cat ${path}`, role, moved), `${role}: ${path}`).toMatch(DRAFTS);
+        expect(guardFile(path, moved), path).toMatch(DRAFTS);
+      }
+      expect(guardBash("(cd ~/.local/state/klyro/drafts)", role, moved)).toMatch(DRAFTS);
+    }
+    for (const path of ["src/drafts/store.ts", "/w/app/2/src/drafts/store.ts", "~/.local/state/klyro/worktrees/o/klyro/2/src/drafts/store.ts", "test/drafts.test.ts", "/custom/State/drafts-old/x", "/custom/State/events/drafts"]) {
+      expect(guardBash(`cat ${path}`, "manager", moved), path).toBeUndefined();
+      expect(guardFile(path, moved), path).toBeUndefined();
+    }
+  });
+
   it("refuses Klyro's GitHub App key in the default and in a configured config folder, and allows its config.json", async () => {
     const APP_KEY = /Klyro's GitHub App key/;
     const deny = (output: string) => (JSON.parse(output) as { hookSpecificOutput: { permissionDecisionReason: string } }).hookSpecificOutput.permissionDecisionReason;
