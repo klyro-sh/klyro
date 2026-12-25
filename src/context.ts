@@ -49,6 +49,7 @@ import { AwayMode, awayFile } from "./away.js";
 import { detectPlatform, type Platform } from "./platform/index.js";
 import { SettingsService } from "./settings.js";
 import { promptsDir, rolesView } from "./roles.js";
+import { roleRefusal } from "./runtimes/capabilities.js";
 import { blindPickRuntime, resolveRuntime, roleRuntime, runtimeScreenFor } from "./runtimes/index.js";
 import type { FeedChange, RolesView } from "./web/shared.js";
 import type { SignInConfig } from "./web/signin.js";
@@ -635,7 +636,7 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
     watchdog: config.watchdog,
     // Each role's runtime reads its sessions' screens and names itself in owner texts.
     screens: clerkScreens(config),
-    signedIn: async (role) => (await resolveRuntime(config, roleRuntime(config, role)).probe(deps.run)).signedIn,
+    signedIn: clerkSignedIn(config, deps),
     checksApp: config.github.checksApp.id,
     sensitivePaths: config.sensitivePaths,
     gates: config.gates,
@@ -647,6 +648,19 @@ export async function createClerk(deps: ContextDeps, options: { dryRun?: boolean
 /** Each role's runtime's screen reader and display name, as the clerk and its stall watchdog read sessions with them. */
 export function clerkScreens(config: KlyroConfig): NonNullable<ClerkDeps["screens"]> {
   return (role) => runtimeScreenFor(config, role);
+}
+
+/**
+ * Whether the runtime of a role is signed in, as the clerk asks before it tells
+ * a session to carry on: the sign-in its sessions use, where they have their
+ * own and the role may run there, else what the probe says.
+ */
+export function clerkSignedIn(config: KlyroConfig, deps: Pick<ContextDeps, "run" | "paths">): NonNullable<ClerkDeps["signedIn"]> {
+  return async (role) => {
+    const runtime = resolveRuntime(config, roleRuntime(config, role));
+    if (runtime.sessionSignIn !== undefined && roleRefusal(role, runtime, config) === undefined) return (await runtime.sessionSignIn(deps.paths.stateDir)).signedIn;
+    return (await runtime.probe(deps.run)).signedIn;
+  };
 }
 
 /** The janitor, with the sessions and the clerk's last read of the tickets; it needs no GitHub sign-in. */

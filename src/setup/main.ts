@@ -2,7 +2,7 @@ import { realpath } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, parseConfig } from "../config.js";
-import { resolveRuntime, runtimesInUse } from "../runtimes/index.js";
+import { runtimesWithNeeds } from "../runtimes/session-needs.js";
 import { PasskeyStore } from "../decisions/passkey.js";
 import { runProcess } from "../exec.js";
 import { JOBS } from "../install.js";
@@ -44,6 +44,7 @@ try {
     platform: process.platform,
     cloneDir: CLONE_ROOT,
     klyroBin: bin,
+    stateDir: paths.stateDir,
     node: process.execPath,
     run,
     interactive: (program, args, options) => terminal.interactive(program, args, options),
@@ -70,7 +71,7 @@ try {
           (loaded) => loaded.config,
           () => parseConfig({}),
         );
-        return runtimesInUse(config).map((id) => resolveRuntime(config, id));
+        return runtimesWithNeeds(config);
       },
       tailscale: async () => {
         for (const candidate of TAILSCALE_CANDIDATES) if ((await run(candidate, ["version"])).code !== 127) return candidate;

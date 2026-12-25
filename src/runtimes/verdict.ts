@@ -29,6 +29,17 @@ export function runtimeVerdict(runtime: Pick<AgentRuntime, "command" | "signInAr
   return { kind: "ok" };
 }
 
+/**
+ * Whether `version`, such as `1.2.3` or `1.2.3-alpha.1`, is older than
+ * `minimum`, an `x.y.z`. A prerelease of the minimum itself is older: it may
+ * lack what the minimum has.
+ */
+export function versionBelow(version: string, minimum: string): boolean {
+  const [release = version] = version.split("-", 1);
+  const order = release.localeCompare(minimum, "en", { numeric: true });
+  return order < 0 || (order === 0 && release !== version);
+}
+
 /** The parsed version as owner-facing text, or `(version unknown)`. */
 export const versionText = (probe: RuntimeProbe): string => probe.version ?? "(version unknown)";
 

@@ -1,11 +1,13 @@
-import { chmod, mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { type Child, findOnPath, ownerPath, type Prompt, StoppedError, Terminal } from "../src/setup/terminal.js";
 import { parseConfig } from "../src/config.js";
-import { resolveRuntime } from "../src/runtimes/index.js";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
+import { runtimesWithNeeds } from "../src/runtimes/session-needs.js";
 import { type Captured, runWizard, TOOLS, TOOLS_AFTER_RUNTIMES, TOOLS_BEFORE_RUNTIMES, type StepResult, summary, type WizardDeps, type WizardState } from "../src/setup/wizard.js";
+import { tempDir } from "./helpers.js";
 
 const BIN = "/clone/dist/bin.js";
 
@@ -18,6 +20,11 @@ interface Script {
   /** Programs that are not installed. */
   readonly missing?: string[];
   readonly state?: Partial<WizardState>;
+  readonly stateDir?: string;
+  /** What `codex --version` and `codex login status` print. */
+  readonly codex?: { readonly version: string; readonly login: string };
+  /** Called at each ask(), before it is answered. */
+  readonly onAsk?: () => Promise<void>;
   /** Exit codes of interactive programs, by "program arg0". */
   readonly exits?: Record<string, number>;
   readonly ghSignedIn?: boolean;
@@ -31,6 +38,7 @@ function harness(script: Script = {}) {
   const asks = [...(script.asks ?? [])];
   const confirms = [...(script.confirms ?? [])];
   const said: string[] = [];
+  const asked: string[] = [];
   const ran: string[] = [];
   const interactive: string[] = [];
   const configSet: string[] = [];
@@ -50,17 +58,20 @@ function harness(script: Script = {}) {
     klyroOnPath: async () => BIN,
     portFree: async () => true,
     tailscale: async () => undefined,
-    runtimes: async () => [resolveRuntime(parseConfig({}), "claude-code")],
+    runtimes: async () => runtimesWithNeeds(parseConfig({})),
     ...script.state,
   };
   const deps: WizardDeps = {
     platform: script.platform ?? "darwin",
     cloneDir: "/clone",
     klyroBin: BIN,
+    stateDir: script.stateDir ?? "/klyro-test/state",
     node: "/usr/local/bin/node",
     io: {
       say: (text) => said.push(text),
       ask: async (question, fallback) => {
+        asked.push(question);
+        await script.onAsk?.();
         if (asks.length === 0) {
           unexpected.push(question);
           throw new Error(`unexpected question: ${question}`);
@@ -69,6 +80,7 @@ function harness(script: Script = {}) {
         return answer === "" ? (fallback ?? "") : answer;
       },
       confirm: async (question, fallback) => {
+        asked.push(question);
         if (confirms.length === 0) {
           unexpected.push(question);
           throw new Error(`unexpected confirm: ${question}`);
@@ -83,6 +95,7 @@ function harness(script: Script = {}) {
       if (program === "node") return captured(0, `${script.node ?? "v26.1.0"}\n`);
       if (program === "claude" && args[0] === "--version") return captured(0, "2.1.350 (Claude Code)\n");
       if (program === "claude" && args[0] === "auth") return captured(0, (claudeAuth.length > 1 ? claudeAuth.shift() : claudeAuth[0]) ?? "");
+      if (program === "codex" && script.codex !== undefined) return captured(0, args[0] === "--version" ? script.codex.version : script.codex.login);
       if (program === "git" && args.includes("status")) return captured(0, script.dirty === true ? " M src/a.ts\n" : "");
       return captured(0);
     },
@@ -110,8 +123,14 @@ function harness(script: Script = {}) {
     expect({ asks: asks.length, confirms: confirms.length }).toEqual({ asks: 0, confirms: 0 });
     return results;
   };
-  return { deps, said, ran, interactive, configSet, outcome, go };
+  return { deps, said, asked, ran, interactive, configSet, outcome, go };
 }
+
+// The real Codex runtime; the tests of its sessions give it the last capability it lacks.
+vi.mock("../src/runtimes/codex/index.js", async (original) => {
+  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
+  return { ...real, codexRuntime: vi.fn(real.codexRuntime) };
+});
 
 /** Settings kept (three asks), and the track skipped (one ask). */
 const KEEP_ALL = ["", "", "", ""];
@@ -207,11 +226,107 @@ describe("setup wizard", () => {
       claudeAuth: ['{"loggedIn":false}'],
       asks: KEEP_ALL,
       confirms: [false, undefined],
-      state: { runtimes: async () => [resolveRuntime(config, "cc2"), resolveRuntime(config, "claude-code")] },
+      state: { runtimes: async () => runtimesWithNeeds(config) },
     });
     const results = await h.go();
     expect(h.ran.filter((line) => line === "claude --version")).toHaveLength(1);
     expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
+  it("offers the sign-in of a second Claude Code only a worker uses", async () => {
+    const config = parseConfig({ runtimes: { cc2: { kind: "claude-code", command: "claude" }, main: { kind: "claude-code", command: "/x/claude" } }, defaultRuntime: "main", sessions: { worker: { runtime: "cc2" } } });
+    const h = harness({
+      claudeAuth: ['{"loggedIn":false}'],
+      asks: KEEP_ALL,
+      confirms: [true, undefined],
+      state: { runtimes: async () => runtimesWithNeeds(config).filter(({ runtime }) => runtime.id === "cc2") },
+    });
+    const results = await h.go();
+    expect(h.interactive).toContain("claude auth login");
+    expect(results[0]).toMatchObject({ outcome: "attention", detail: "claude is not signed in" });
+  });
+
+  describe("the sessions of a worker on Codex", () => {
+    const made = vi.mocked(codexRuntime);
+    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
+    const SIGNED_OUT = "Klyro's Codex CLI sessions are not signed in";
+    const READY = { version: "codex-cli 0.180.0", login: "Not logged in" };
+    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    let stateDir: string;
+    let home: string;
+    beforeAll(() => {
+      made.mockImplementation((...args) => {
+        const runtime = real(...args);
+        return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
+      });
+    });
+    afterAll(() => {
+      made.mockImplementation(real);
+    });
+    beforeEach(async () => {
+      stateDir = await realpath(await tempDir());
+      home = join(stateDir, "codex-home");
+      await mkdir(home);
+    });
+    const signIn = () => writeFile(join(home, "auth.json"), "made up");
+    const wizard = (config: unknown, script: Script = {}) =>
+      harness({ stateDir, codex: READY, asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => runtimesWithNeeds(parseConfig(config)) }, ...script });
+    /** Nothing of Codex was started but the two reads of the probe. */
+    const expectNoSignIn = (h: ReturnType<typeof harness>) => {
+      expect(h.interactive).toEqual(["klyro doctor"]);
+      expect(new Set(h.ran.filter((line) => line.startsWith("codex")))).toEqual(new Set(["codex --version", "codex login status"]));
+    };
+
+    it("says the text and the command, and is done once the owner signed in elsewhere", async () => {
+      const h = wizard(WORKER, { asks: ["", ...KEEP_ALL], onAsk: signIn });
+      const results = await h.go();
+      expect(h.said.filter((line) => line.startsWith(SIGNED_OUT))).toEqual([expect.stringContaining(`\n  CODEX_HOME=${home} codex login`)]);
+      expect(results[0]).toMatchObject({ outcome: "done" });
+      expectNoSignIn(h);
+      expect(h.asked.join("\n")).not.toContain("codex login");
+    });
+
+    it("asks once and keeps the problem while there is no sign-in", async () => {
+      const h = wizard(WORKER, { asks: ["", ...KEEP_ALL] });
+      expect((await h.go())[0]).toMatchObject({ outcome: "attention", detail: SIGNED_OUT });
+      expect(h.asked.filter((question) => question.startsWith("Is that done?"))).toHaveLength(1);
+      expectNoSignIn(h);
+    });
+
+    it("says only that Codex is missing while it is not installed, and asks nothing about its sessions", async () => {
+      const h = harness({ stateDir, asks: KEEP_ALL, confirms: [undefined], missing: ["codex"], state: { runtimes: async () => runtimesWithNeeds(parseConfig(WORKER)) } });
+      expect((await h.go())[0]).toMatchObject({ outcome: "attention", detail: "codex" });
+      expect(h.said.join("\n")).not.toContain(SIGNED_OUT);
+      expect(h.asked.join("\n")).not.toContain("Is that done?");
+    });
+
+    it("only says that it cannot tell", async () => {
+      await mkdir(join(home, "auth.json"));
+      const h = wizard(WORKER);
+      expect((await h.go())[0]).toMatchObject({ outcome: "done" });
+      expect(h.said).toContain("could not tell whether Klyro's Codex CLI sessions are signed in (not a file)");
+      expectNoSignIn(h);
+    });
+
+    it("keeps a version too old for sessions as a problem, with the runtime's own text only while something else uses it", async () => {
+      await signIn();
+      const sessions = (version: string) => `Codex CLI ${version} is too old for sessions: Klyro needs 0.180.0 or newer`;
+      const old = (version: string, config: unknown = WORKER) => wizard(config, { codex: { version: `codex-cli ${version}`, login: "Logged in using ChatGPT" } });
+      expect((await old("0.179.9").go())[0]).toMatchObject({ outcome: "attention", detail: sessions("0.179.9") });
+      expect((await old("0.146.0").go())[0]?.detail).toBe(sessions("0.146.0"));
+      expect((await old("0.146.0", { ...WORKER, inbox: { blindPickRuntime: "cx" } }).go())[0]?.detail).toBe(`Codex CLI 0.146.0 is too old: Klyro needs 0.147.0 or newer; ${sessions("0.146.0")}`);
+    });
+
+    // The worker's id comes first, then last: the order of the ids must not decide.
+    it.each([["a", "b"], ["b", "a"]])("runs both checks for one command under two ids, the worker's %s and the blind pick's %s", async (worker, pick) => {
+      const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker } }, inbox: { blindPickRuntime: pick } };
+      const h = wizard(config, { asks: ["", ...KEEP_ALL], confirms: [false, undefined] });
+      const results = await h.go();
+      expect(h.asked[0]).toContain("Run `codex login` now?");
+      expect(h.said.some((line) => line.startsWith(SIGNED_OUT))).toBe(true);
+      expect(results[0]).toMatchObject({ outcome: "attention", detail: `codex is not signed in; ${SIGNED_OUT}` });
+      expect(h.ran.filter((line) => line === "codex --version")).toHaveLength(1);
+    });
   });
 
   it("never prints what claude auth status says about the account", async () => {
@@ -234,15 +349,15 @@ describe("setup wizard", () => {
 
   it("names why a local runtime is not ready, and asks for no sign-in", async () => {
     const config = parseConfig({ runtimes: { flint: { kind: "local-pi", local: { server: "rec", model: "flint" } } }, inbox: { blindPickRuntime: "flint" } });
-    const h = harness({ platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [resolveRuntime(config, "flint")] } });
+    const h = harness({ platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => runtimesWithNeeds(config).filter(({ runtime }) => runtime.id === "flint") } });
     await runWizard(h.deps);
     expect(h.said.join("\n")).toContain("Local Pi is not ready: `rec status` gave an answer Klyro cannot read");
     expect(h.said.join("\n")).not.toContain("signed in");
   });
 
   it("checks the configured runtime command, after tmux and before gitleaks", async () => {
-    const custom = resolveRuntime(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/my cc/cl'aude;x" } } }), "claude-code");
-    const h = harness({ missing: ["/opt/my cc/cl'aude;x"], platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => [custom] } });
+    const custom = runtimesWithNeeds(parseConfig({ runtimes: { "claude-code": { kind: "claude-code", command: "/opt/my cc/cl'aude;x" } } }));
+    const h = harness({ missing: ["/opt/my cc/cl'aude;x"], platform: "linux", asks: KEEP_ALL, confirms: [undefined], state: { runtimes: async () => custom } });
     const results = await h.go();
     expect(h.ran).toContain("/opt/my cc/cl'aude;x --version");
     expect(h.ran.some((line) => line.startsWith("claude "))).toBe(false);

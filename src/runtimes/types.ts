@@ -552,6 +552,13 @@ export interface AskIsolation {
   readonly detail: string;
 }
 
+/**
+ * Whether the sign-in of a runtime's sessions is there: null when Klyro cannot
+ * tell, with the code of the error or what is wrong. `command` signs them in,
+ * ready to paste into a shell and safe to print.
+ */
+export type SessionSignIn = { readonly command: string } & ({ readonly signedIn: boolean } | { readonly signedIn: null; readonly code: string });
+
 /** The probe members every runtime has (klyro-sh/klyro#263). */
 export interface RuntimeReadiness {
   /** Where to get it, for a runtime that is not installed. */
@@ -560,6 +567,14 @@ export interface RuntimeReadiness {
   readonly signInArgs: readonly string[] | null;
   /** Reads whether the CLI is installed, new enough and signed in. Never throws on what the CLI prints. */
   probe(run: ProbeRun): Promise<RuntimeProbe>;
+  /**
+   * Only on a runtime whose sessions sign in elsewhere than `probe` looks.
+   * Without it, they are signed in as the probe says. It reads no file, runs
+   * no program and changes nothing. Never throws.
+   */
+  sessionSignIn?(stateDir: string): Promise<SessionSignIn>;
+  /** The oldest version its sessions run on, as `x.y.z`, where they need a newer one than the probe asks for. */
+  readonly minSessionVersion?: string;
   /**
    * Only on a runtime whose one-shot asks rely on an isolation of its own:
    * whether it holds here, for `klyro doctor` while the runtime is in use.

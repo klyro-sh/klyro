@@ -1,6 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
-import { type KnownRuntime, requirementText, runtimeVerdict, versionText } from "../runtimes/index.js";
+import { type KnownRuntime, requirementText, type RuntimeProbe, runtimeVerdict, versionText } from "../runtimes/index.js";
+import { checksSessions, judgedProbe, ownTooOldLeftOut, type RuntimeInUse, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "../runtimes/session-needs.js";
 import { shellQuote } from "../text.js";
 
 /**
@@ -43,8 +44,8 @@ export interface WizardState {
   portFree(port: number): Promise<boolean>;
   /** The Tailscale CLI, on PATH or inside the Mac app; undefined when there is none. */
   tailscale(): Promise<string | undefined>;
-  /** The AI runtimes in use (`runtimesInUse`), from the config, or the defaults when there is none or it cannot be read. */
-  runtimes(): Promise<KnownRuntime[]>;
+  /** The AI runtimes in use, with what their sessions need (`runtimesWithNeeds`), from the config, or the defaults when there is none or it cannot be read. */
+  runtimes(): Promise<RuntimeInUse[]>;
 }
 
 export interface WizardDeps {
@@ -54,6 +55,8 @@ export interface WizardDeps {
   readonly cloneDir: string;
   /** The real path of this clone's dist/bin.js. */
   readonly klyroBin: string;
+  /** Klyro's state folder, where a runtime's sessions may have a sign-in of their own. */
+  readonly stateDir: string;
   /** The Node running the wizard, 26 or newer. */
   readonly node: string;
   /** Runs a program with its output captured. */
@@ -174,12 +177,16 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
     io.say(`missing: ${tool.name} (${tool.hint})`);
     problems.push(tool.name);
   }
-  // Two runtime ids can run one command: probe it, and offer its sign-in, once.
-  const commands = new Set<string>();
-  for (const runtime of await deps.state.runtimes()) {
-    if (commands.has(runtime.command)) continue;
-    commands.add(runtime.command);
-    problems.push(...(await runtimeProblems(deps, runtime)));
+  // Two runtime ids can run one command: probe it, and offer its own sign-in when either uses that, once.
+  const commands = new Map<string, RuntimeInUse[]>();
+  for (const used of await deps.state.runtimes()) commands.set(used.runtime.command, [...(commands.get(used.runtime.command) ?? []), used]);
+  for (const all of commands.values()) {
+    const runtime = all[0]?.runtime;
+    if (runtime === undefined) continue;
+    // One id that uses the command's own sign-in is enough to need it, so it is left out only when every id leaves it out.
+    const { probe, problems: own } = await runtimeProblems(deps, runtime, all.every((used) => used.ownSignInLeftOut));
+    problems.push(...own);
+    for (const used of all) if (checksSessions(probe, used)) problems.push(...(await sessionProblems(deps, used.runtime, probe)));
   }
   for (const tool of missing.filter((t) => TOOLS_AFTER_RUNTIMES.includes(t))) {
     io.say(`missing: ${tool.name} (${tool.hint})`);
@@ -206,20 +213,30 @@ async function toolsStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {
   return { outcome: "done", detail: "all tools found" };
 }
 
-/** Probes one AI runtime and returns the step's problems with it; offers the sign-in when it is signed out. */
-async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise<string[]> {
-  const { io } = deps;
+/** Probes one AI runtime and returns the step's problems with it; offers the sign-in when it is signed out, unless nothing uses that sign-in. */
+async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime, ownSignInLeftOut: boolean): Promise<{ readonly probe: RuntimeProbe; readonly problems: string[] }> {
+  const read = async () => judgedProbe(await runtime.probe(deps.run), { ownSignInLeftOut });
+  let probe = await read();
+  if (await offerSignIn(deps, runtime, probe)) probe = await read();
+  if (ownTooOldLeftOut(runtime, probe, { ownSignInLeftOut })) return { probe, problems: [] };
+  return { probe, problems: verdictProblems(deps, runtime, probe) };
+}
+
+/** Offers the runtime's own sign-in on this terminal when it is signed out; whether it ran. */
+async function offerSignIn(deps: WizardDeps, runtime: KnownRuntime, probe: RuntimeProbe): Promise<boolean> {
+  const verdict = runtimeVerdict(runtime, probe);
+  if (verdict.kind !== "signed-out") return false;
   const { command, displayName } = runtime;
-  let probe = await runtime.probe(deps.run);
-  let verdict = runtimeVerdict(runtime, probe);
-  if (verdict.kind === "signed-out") {
-    const [program = command, ...args] = verdict.signIn;
-    if (!(await io.confirm(`${displayName} (${command}) is not signed in. Run \`${verdict.signIn.map(shellQuote).join(" ")}\` now?`, true))) return [`${command} is not signed in`];
-    await deps.interactive(program, args);
-    probe = await runtime.probe(deps.run);
-    verdict = runtimeVerdict(runtime, probe);
-  }
-  // After a sign-in too, every other verdict still applies.
+  const [program = command, ...args] = verdict.signIn;
+  if (!(await deps.io.confirm(`${displayName} (${command}) is not signed in. Run \`${verdict.signIn.map(shellQuote).join(" ")}\` now?`, true))) return false;
+  await deps.interactive(program, args);
+  return true;
+}
+
+/** The step's problems with what the probe read; says what the owner should know of the rest. */
+function verdictProblems({ io }: WizardDeps, runtime: KnownRuntime, probe: RuntimeProbe): string[] {
+  const { command, displayName } = runtime;
+  const verdict = runtimeVerdict(runtime, probe);
   const version = versionText(probe);
   switch (verdict.kind) {
     case "missing":
@@ -247,6 +264,29 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime): Promise
     case "ok":
       return [];
   }
+}
+
+/**
+ * The step's problems with the sessions of one runtime: a version too old for
+ * them, and their own sign-in. That one the owner makes in another terminal;
+ * the wizard only looks whether it is there.
+ */
+async function sessionProblems({ io, stateDir }: WizardDeps, runtime: KnownRuntime, probe: RuntimeProbe): Promise<string[]> {
+  const problems: string[] = [];
+  const tooOld = tooOldForSessions(runtime, probe);
+  if (tooOld !== undefined) {
+    io.say(tooOld);
+    problems.push(tooOld);
+  }
+  let signIn = await runtime.sessionSignIn?.(stateDir);
+  if (signIn?.signedIn === false) {
+    io.say(`${sessionsSignedOutText(runtime)}. They have a sign-in of their own. Run this in another terminal:\n  ${signIn.command}`);
+    await io.ask("Is that done? Press Enter to look again");
+    signIn = await runtime.sessionSignIn?.(stateDir);
+  }
+  if (signIn?.signedIn === false) problems.push(sessionsSignedOutText(runtime));
+  if (signIn?.signedIn === null) io.say(sessionsUnknownText(runtime, signIn.code));
+  return problems;
 }
 
 async function cloneStep(deps: WizardDeps): Promise<Omit<StepResult, "step">> {

@@ -66,6 +66,8 @@ A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, 
 
 `src/runtimes/local-pi/` goes one step further: it can never run a session, so its session members throw, and `src/config.ts` refuses it as the default runtime and for a session role. It has no sign-in, so its `signInArgs` is null and its probe's `signedIn` stays null, which doctor and the setup wizard then take as ready. Its probe's `problem` says why it cannot answer now. It runs only the cases in `ONE_SHOT_CASES` of the contract suite.
 
+A runtime whose sessions do not use the sign-in its probe reads implements `sessionSignIn(stateDir)`: whether they are signed in, or null with a code when it cannot tell, and the command that signs them in. It only looks: it opens no file, runs no program, changes nothing and never throws. Where sessions need a newer version than the probe asks for, set `minSessionVersion`. `sessionNeeds` in `src/runtimes/session-needs.ts` decides when `klyro doctor` and the setup wizard ask: only while a session role is bound to the runtime and `roleRefusal` lets it run there, and, by `checksSessions`, only once the runtime is installed. The clerk applies the same rule to each role. `codex` has both: its sessions sign in from `codex-home` in Klyro's state folder and need 0.180.0. No session runs on it yet, so nothing asks today. Without these members, the probe's answer counts for sessions too, as for `claude-code`.
+
 ## Register it
 
 The compiler reports a kind missing from these maps:
