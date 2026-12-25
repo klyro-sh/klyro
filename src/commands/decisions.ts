@@ -203,7 +203,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .requiredOption("--reason <text>", "why it is no longer needed")
     .action(async (id: string, options: { reason: string }) => {
       const box = await inbox();
-      // Only the owner's Decisions page (which calls withdraw() directly) or the clerk takes one back: a session must not withdraw the owner's signed answer.
+      // Only the owner's Inbox (which calls withdraw() directly) or the clerk takes one back: a session must not withdraw the owner's signed answer.
       const asked = await box.store.get(id);
       if (isClerkCloseQuestion(asked)) {
         throw new Error(`${id} asks to close a finished track; only the owner in the Inbox, or Klyro's clerk, withdraws it`);

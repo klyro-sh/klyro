@@ -326,6 +326,9 @@ describe("held-finding questions on the page", () => {
     expect(result.command).not.toContain("klyro decision withdraw");
     expect(result.command).toContain("Withdraw in the Inbox (no CLI command");
     expect((await store.get(HELD_ID)).status).toBe("withdrawn");
+
+    await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
+    expect((await withdraw({ store }, "close-track-1-x", "x")).command).toBe("Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)");
   });
 });
 

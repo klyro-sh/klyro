@@ -27,7 +27,7 @@ function friction(deps: ContextDeps): FrictionLog {
 }
 
 /** Takes today's snapshot unless one exists; returns what it did, for the log. */
-/** Fetches the clone's branch, so the Updates page lists what an update brings. Code only: no model runs. */
+/** Fetches the clone's branch, so System > Updates lists what an update brings. Code only: no model runs. */
 export async function checkForUpdates(deps: ContextDeps): Promise<string> {
   const view = await updatesService(deps).check();
   if (view.upstream === undefined) return `updates: not checked (${view.blocked ?? "no tracked branch"})`;
@@ -182,7 +182,7 @@ export async function addFriction(deps: ContextDeps, input: FrictionInput, sessi
   return { id, hint };
 }
 
-/** `klyro triage [--resume]`, for the CLI and the Health page: resumes the stop rule when asked, then starts the triage if entries wait. */
+/** `klyro triage [--resume]`, for the CLI and System > Health: resumes the stop rule when asked, then starts the triage if entries wait. */
 export async function triageNow(deps: ContextDeps, options: { resume: boolean; ifDue: boolean }): Promise<string[]> {
   const lines: string[] = [];
   if (options.resume) {

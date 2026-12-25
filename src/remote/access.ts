@@ -9,7 +9,7 @@ export interface RemoteSettings {
   readonly login: string | null;
   readonly port: number;
   readonly httpsPort: number;
-  /** `remote.full`: serve the whole portal, not only Decisions, Sessions, More and the OAuth approval page. */
+  /** `remote.full`: serve the whole portal, not only Inbox, Sessions, More and the OAuth approval page. */
   readonly full: boolean;
 }
 

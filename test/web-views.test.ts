@@ -1869,7 +1869,7 @@ describe("the Sessions page's titles and worker count", () => {
   });
 });
 
-describe("Needs you: what each item is called", () => {
+describe("the Inbox: what each item is called", () => {
   const TRACK = parseTicketRef("o/r#1");
   const triage = (state: SessionView["state"], activity?: SessionView["activity"]): SessionView => ({ ...session("klyro-triage", "triage", "friction", state), ...(activity !== undefined ? { activity } : {}) });
   const about = ({ id, label, title, track, ticket, since, decision }: NeedItem) => JSON.parse(JSON.stringify({ id, label, title, track, ticket, since, decision })) as Partial<NeedItem>;

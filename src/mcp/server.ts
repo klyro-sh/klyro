@@ -535,7 +535,7 @@ const newCode = (): string => Array.from({ length: CODE_LENGTH }, () => CODE_CHA
 /** Untrusted text on one line of the dialog: escaped first, then each run of whitespace left made one space. */
 const dialogText = (text: string): string => line(text).replace(/\s+/g, " ");
 
-/** Refuses a decision only the Decisions page or the clerk may take back. */
+/** Refuses a decision only the Inbox or the clerk may take back. */
 function checkWithdrawable(view: DecisionView): void {
   const { posted, status } = view.decision;
   const refuse = (why: string) => new WithdrawRefusal("id", `${posted.id} ${why}`);

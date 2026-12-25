@@ -26,7 +26,7 @@ import { type ClerkState, managerKey, type StallCause, type StallEntry, type Sta
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
  * which worker and manager sessions should be working, and names why each
  * one is not. Code only: no model call and no GitHub call. It raises what only
- * the owner can clear as a "Needs you" item, tells an idle manager once to
+ * the owner can clear as an Inbox item, tells an idle manager once to
  * brief the tickets its short track waits for, and records a health issue for
  * what it cannot name. For a worker idle
  * on a review that asks for changes it sends one fixed message, within caps and
@@ -70,7 +70,7 @@ const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set G
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
 
-/** A worker's causes that its manager clears, not the owner: raised to the Health page, never to Now. */
+/** A worker's causes that its manager clears, not the owner: raised to System > Health, never to the Inbox. */
 const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "review-finding", "api-error", "unclassified"]);
 
 /** Claude Code's, for a session whose runtime the caller does not name. */
@@ -424,7 +424,7 @@ class Watchdog {
   }
 
   /**
-   * Writes the session's one item, for the owner or (`MANAGER_CAUSES`) for the Health page, replacing the session watch's for it. Written again on every run while the cause stands.
+   * Writes the session's one item, for the owner or (`MANAGER_CAUSES`) for System > Health, replacing the session watch's for it. Written again on every run while the cause stands.
    * A string `action` is the run's action line instead of the default one, which is added only on the run that sets `raisedAt`; null adds none.
    */
   private raise(entry: StallEntry, session: SessionView, activity: SessionActivity, text: string, action?: string | null, toOwner = entry.role !== "worker" || !MANAGER_CAUSES.has(entry.cause)): void {
@@ -941,7 +941,7 @@ class Watchdog {
     return { name: manager.record.name, activity };
   }
 
-  /** Writes the Health page's item for a manager that did not brief after it was told; written again on every run while it stands. */
+  /** Writes the item in System > Health for a manager that did not brief after it was told; written again on every run while it stands. */
   private raiseUnbriefed(track: string, entry: StallEntry, { name, activity }: { readonly name: string; readonly activity: SessionActivity }, refs: string): void {
     if (entry.raisedAt === undefined) this.act(`raise ${name} (ready-short) to System > Health`);
     entry.raisedAt ??= this.now;

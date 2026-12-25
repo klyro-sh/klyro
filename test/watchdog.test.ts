@@ -396,7 +396,7 @@ type World = Awaited<ReturnType<typeof world>>;
 const idleAt = (w: World): SessionActivity => ({ state: "idle", since: w.t0 - 5 * MIN });
 
 describe("stall watchdog in the clerk run", () => {
-  it("raises a usage limit to Needs you at the threshold, not a minute before, with its fixed text", async () => {
+  it("raises a usage limit to the Inbox at the threshold, not a minute before, with its fixed text", async () => {
     const w = await world();
     w.worker({ state: "idle", since: w.t0 - 5 * MIN }, "Claude usage limit reached; limit will reset at 5pm");
     await w.run();
@@ -433,7 +433,7 @@ describe("stall watchdog in the clerk run", () => {
     ["permission-prompt", { state: "waiting-permission", since: 0 } as SessionActivity, "Do you want to proceed?\n❯ 1. Yes", "has waited 15 min on a Claude Code permission prompt; its track's manager can answer it with `klyro session choose`"],
     ["gh-login", { state: "idle", since: 0 } as SessionActivity, "HTTP 401: Bad credentials", "needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on"],
     ["passkey", { state: "idle", since: 0 } as SessionActivity, "the answer needs your passkey", "waits for your passkey; sign the waiting answer in the Inbox on localhost"],
-  ])("raises a worker's %s at the threshold, a permission prompt to Health and the rest to Needs you, and posts no decision", async (cause, activity, screen, text) => {
+  ])("raises a worker's %s at the threshold, a permission prompt to System > Health and the rest to the Inbox, and posts no decision", async (cause, activity, screen, text) => {
     const key = `${cause === "permission-prompt" ? "manager:" : ""}stall:${cause}:${WORKER}`;
     const w = await world();
     w.worker({ ...activity, since: w.t0 - MIN }, screen);
@@ -447,7 +447,7 @@ describe("stall watchdog in the clerk run", () => {
     expect(await w.store.list()).toEqual([]);
   });
 
-  it("raises a manager's unsent line to Needs you, never storing the line", async () => {
+  it("raises a manager's unsent line to the Inbox, never storing the line", async () => {
     const w = await world();
     w.track.tickets = [];
     w.at(-5 * MIN);
@@ -920,7 +920,7 @@ describe("stall watchdog automatic fixes", () => {
     return { w, report };
   }
 
-  it("stops after stopAfter messages that did not clear and raises the worker to Health", async () => {
+  it("stops after stopAfter messages that did not clear and raises the worker to System > Health", async () => {
     const { w, report } = await stopped();
     expect(w.sent.map((m) => m.text)).toEqual([fixMessage(15), fixMessage(15, HEAD2)]);
     const s = await w.state();
@@ -1824,7 +1824,7 @@ describe("ready-short nudge", () => {
     expect(event?.detail).not.toContain("run this");
   });
 
-  it("goes to the Health page, not to the owner, when the manager stays idle after the nudge", async () => {
+  it("goes to System > Health, not to the owner, when the manager stays idle after the nudge", async () => {
     const w = await short();
     await w.run();
     w.at(M);
