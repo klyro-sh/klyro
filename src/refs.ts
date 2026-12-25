@@ -3,12 +3,15 @@
  * Klyro keeps a ref as its provider and a key the provider wrote; every rule
  * about the key's text lives in the provider's codec (GitHub's in
  * src/github/refs.ts), and code elsewhere reads and builds refs only through
- * the helpers here. It imports nothing from node, so the web app uses it too.
+ * the helpers here. It also holds the neutral shape of a repo's name
+ * (`REPO_KEY`, `parseRepoText`), which the config's keys share; a host's own
+ * rules for names stay with the host. It imports nothing from node, so the web app uses it too.
  *
  * GitHub tickets retain their bare keys. Linear tickets carry an explicit workspace and repo.
  */
 import { linearRefs } from "./linear/refs.js";
 import { githubRefs } from "./github/refs.js";
+import { safeText } from "./text.js";
 export { TicketRefError } from "./github/refs.js";
 
 /** The id of each provider Klyro has: a tracker, a code host, or both. */
@@ -68,6 +71,17 @@ const CODECS: Readonly<Record<TrackerId, RefCodec>> = { linear: linearRefs, gith
 
 function codec(ref: { readonly provider: TrackerId }): RefCodec {
   return CODECS[ref.provider];
+}
+
+/** The shape of a repo's name on any code host, `owner/repo` in lowercase: a key of the config's `providers.repoCodeHosts`. */
+export const REPO_KEY = /^[a-z0-9_-]+\/[a-z0-9._-]+$/;
+const REPO_TEXT = new RegExp(REPO_KEY.source, "i");
+
+/** Reads a repo's name as a person types it, whatever code host holds it: trimmed, in the case typed. The host's own rules for names are checked by the host. */
+export function parseRepoText(text: string): string {
+  const repo = text.trim();
+  if (!REPO_TEXT.test(repo)) throw new Error(`"${safeText(repo)}" is not a repository: use owner/repo`);
+  return repo;
 }
 
 /** Reads an explicit Linear key, a GitHub owner/repo#123 key or a GitHub issue link. */

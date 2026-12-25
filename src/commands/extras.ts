@@ -14,6 +14,7 @@ import { TRIAGE_SESSION } from "../sessions/service.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { roleRuntime, transcriptSources } from "../runtimes/index.js";
 import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
+import { clearTriageHold, HOLD_WORDS, recordTriageHold } from "../triage-held.js";
 import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
 import { takeSnapshot } from "../snapshot.js";
@@ -79,31 +80,43 @@ async function ownerForcesStart(stateDir: string, pending: readonly FrictionEntr
 /**
  * Starts the triage session when entries wait, it has not run today, and its
  * stop rule has not paused it. An owner-reported entry skips only the
- * "not today" check, within `ownerForcesStart`'s limits.
+ * "not today" check, within `ownerForcesStart`'s limits. The session of an
+ * earlier triage is stopped first when it has finished; one that has not
+ * holds the start back, which `triage-held.json` records for `klyro doctor`.
  */
 export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
   const { config } = await loadConfig(deps.paths.configFile);
-  if (!config.selfImprovement.enabled) return "triage: selfImprovement.enabled is off";
-  const pending = await friction(deps).pending();
-  if (pending.length === 0) return "triage: nothing waits in the friction log";
+  const { stateDir } = deps.paths;
   const clock = deps.clock ?? systemClock;
+  if (!config.selfImprovement.enabled) return `triage: selfImprovement.enabled is off${await clearTriageHold(stateDir, clock)}`;
+  const pending = await friction(deps).pending();
+  if (pending.length === 0) return `triage: nothing waits in the friction log${await clearTriageHold(stateDir, clock)}`;
   const today = localDate(clock.now(), config.timeZone);
   const stamp = join(deps.paths.stateDir, "triage.last");
   const ranToday = ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today;
   const forced = ranToday && (await ownerForcesStart(deps.paths.stateDir, pending, clock.now(), config.timeZone));
-  if (ranToday && !forced) return "triage: already ran today";
+  if (ranToday && !forced) return `triage: already ran today${await clearTriageHold(stateDir, clock)}`;
   const sessions = await createSessionService(deps);
-  const running = (await sessions.list()).find((v) => v.record.name === TRIAGE_SESSION && v.state !== "exited" && v.state !== "gone");
-  if (running !== undefined) return `triage: ${TRIAGE_SESSION} is still ${running.state}`;
+  const old = await sessions.stopFinishedTriage();
+  if (old.kind === "held" || old.kind === "stop-failed") {
+    const unrecorded = await recordTriageHold(stateDir, old, clock);
+    const stop = `\`klyro session stop ${TRIAGE_SESSION}\``;
+    if (old.kind === "held") return `triage: ${TRIAGE_SESSION} is still running: ${HOLD_WORDS[old.reason]}. Look at it first; ${stop} ends it${unrecorded}`;
+    return `triage: the finished ${TRIAGE_SESSION} could not be stopped: ${safeText(old.error)}. The next run tries again, or run ${stop}${unrecorded}`;
+  }
+  // Before the start, so that a start that fails leaves no hold of a session that is no longer there.
+  const holdNote = await clearTriageHold(stateDir, clock);
+  const stopped = old.kind === "stopped";
+  const recordNote = old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : "";
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
-  if (state.paused) return `triage: ${PAUSED(state.idleRuns)}`;
+  if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${recordNote}${holdNote}`;
   const { where, note } = await whereFixesGo(deps, config.selfImprovement);
   const started = await sessions.startTriage(
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${note}`;
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${stopped ? "; stopped the finished one" : ""}${note}${recordNote}${holdNote}`;
 }
 
 /**

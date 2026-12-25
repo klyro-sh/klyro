@@ -354,6 +354,16 @@ describe("buildSessionSettings", () => {
     expect(outside("klyro brief show o/r#2 --save")).toBe(true);
   });
 
+  it("keeps the reads that are not a worker's inside the sandbox, where they have no sign-in", () => {
+    // As the runtime matches: a `*` stands for any text, and " *" also for no arguments.
+    const covers = (pattern: string, command: string) =>
+      new RegExp(`^${pattern.split("*").map((text) => text.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*")}$`).test(command) || pattern === `${command} *`;
+    for (const command of ["klyro change repo", "klyro change repo o/r", "klyro change repo o/r --json", "klyro ticket text o/r#2"]) {
+      expect(EXCLUDED_COMMANDS.filter((pattern) => covers(pattern, command)), command).toEqual([]);
+    }
+    expect(EXCLUDED_COMMANDS.filter((pattern) => covers(pattern, "klyro change list o/r#2"))).toEqual(["klyro change list *"]);
+  });
+
   it("runs only the six reads and seven writes of klyro change outside the sandbox, each by name", () => {
     expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("klyro change"))).toEqual(["klyro change view *", "klyro change checks *", "klyro change list *", "klyro change open *", "klyro change edit *", "klyro change ready *", "klyro change rerun *", "klyro change comment *", "klyro change threads *", "klyro change reply *", "klyro change resolve *", "klyro change reviews *", "klyro change comments *"]);
     const outside = (command: string) => EXCLUDED_COMMANDS.some((pattern) => (pattern.endsWith(" *") ? `${command} `.startsWith(pattern.slice(0, -1)) : command === pattern));

@@ -145,7 +145,7 @@ export class TrackService {
     return this.tracker(ref).readTicket(ref);
   }
 
-  /** A ticket's title, body and all its comments, for `klyro worker issue`. */
+  /** A ticket's title, body and all its comments, for `klyro worker issue` and `klyro ticket text`. */
   readConversation(ref: TicketRef): Promise<TicketConversation> {
     return this.tracker(ref).readConversation(ref);
   }

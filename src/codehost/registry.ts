@@ -1,5 +1,6 @@
 import type { GitHubClient } from "../github/codehost.js";
 import { GitHubCodeHost } from "../github/codehost.js";
+import type { KlyroConfig } from "../config.js";
 import type { ChangeRef, ProviderId, TicketRef, TrackerId } from "../refs.js";
 import { type LinearSetup, NO_SETUP } from "../linear/config.js";
 import { retryingOnce } from "../once.js";
@@ -34,6 +35,11 @@ const CODE_HOST_OF: Readonly<Record<TrackerId, ProviderId>> = { github: "github"
 /** The code host a ticket's or change's ref belongs to. */
 export function codeHostFor(hosts: CodeHosts, ref: TicketRef | ChangeRef): CodeHost {
   return hosts[CODE_HOST_OF[ref.provider]];
+}
+
+/** The code host that holds the repo `owner/repo`: its own in `providers.repoCodeHosts`, else `providers.codeHost`. */
+export function codeHostForRepo(hosts: CodeHosts, { codeHost, repoCodeHosts }: Pick<KlyroConfig["providers"], "codeHost" | "repoCodeHosts">, repo: string): CodeHost {
+  return hosts[repoCodeHosts[repo.trim().toLowerCase()] ?? codeHost];
 }
 
 /** The repo access of the code host a ticket's or change's ref belongs to; unlike `codeHostFor`, it needs no sign-in. */
