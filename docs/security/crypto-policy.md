@@ -39,11 +39,21 @@ One exception: enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHABET`
 
 ### Signatures Klyro makes
 
-A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. One exception: the JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm. Klyro makes no other signature today: every signature it checks (a passkey's) is made by an authenticator. Any other signature it comes to make follows this rule.
+A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. One exception: the JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm. Klyro makes no other signature today: every signature it checks (a passkey's, and later a device key's) is made by an authenticator or a phone. Any other signature it comes to make follows this rule.
 
 ### Passkey algorithms
 
 Klyro offers and accepts exactly the COSE algorithms in the inventory, in this order: ML-DSA-44 (-48), EdDSA (-8), ES256 (-7), RS256 (-257). `src/decisions/passkey.ts` passes them as `supportedAlgorithmIDs` both when it asks for a new passkey and when it verifies one, so the server refuses a key with any other algorithm, and a library upgrade cannot change the list silently.
+
+### Device keys
+
+The mobile app's signing key is a P-256 key a phone's secure hardware makes and holds. Klyro only checks its signatures, in [`src/crypto/device-signature.ts`](../../src/crypto/device-signature.ts); no part of Klyro uses that check yet. The formats are exact, so a key or signature has no second spelling:
+
+- **Public key:** base64url without padding, canonical, of a 91-byte DER SubjectPublicKeyInfo with the named curve P-256 and an uncompressed point on the curve.
+- **Signature:** ES256, ECDSA on P-256 with SHA-256, DER encoded, as canonical base64url without padding. The raw 64-byte form is refused. Both values of S are accepted, since secure hardware does not normalize S, so a signature's bytes never serve as an identifier or to detect reuse.
+- **Signed bytes:** `klyro-device`, the origin, the challenge and the counter, with a NUL between them ([SPEC.md "Remote signing"](../../SPEC.md#remote-signing), Native app keys).
+
+Each stored key records its algorithm (`algorithm`, today always `ES256`), so that a key with another one can replace it.
 
 ### Stored keys and credentials
 
@@ -57,6 +67,7 @@ Every stored key and credential records its algorithm and has a way to rotate it
 | Signed-in devices | `identity/devices.json` | Explicitly: each device's record holds the COSE id of its passkey's algorithm (`alg`) | Follows the passkey: replacing the Mac's passkey updates it, removing a passkey removes its devices; a revoke or `klyro identity reset` removes the record |
 | Sign-in sessions | `identity/sessions.json` | Explicitly: each session holds the SHA-256 of its token (`hash`), never the token | Signing out ends one session; `klyro identity reset` ends them all. A session ends 12 hours idle or 7 days after sign-in |
 | OAuth clients | `identity/oauth.json` | Explicitly: each token and each token family's name is held as its SHA-256 (`hash`, `refresh`, `name`), never as itself; codes are held only in memory, as a hash | A refresh replaces the refresh token; `/oauth/revoke` ends a client's tokens; `klyro identity clients revoke`, Revoke in Settings > Access, removing the passkey that approved a client, or `klyro identity reset`, removes it. An access token lasts 1 hour, a refresh token 30 days |
+| Device keys (a store nothing writes yet) | `identity/device-keys.json` | Explicitly: each key's `algorithm`, `ES256` | Planned: removed and registered again by the owner |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |
 
 A passkey's algorithm is read from its COSE key and has no field of its own in `passkey.json`, `remote-keys.json` or their public copies:
@@ -71,6 +82,7 @@ Settings > Access shows the algorithm of each passkey and signed-in device, and 
 | What | Why |
 | --- | --- |
 | Most WebAuthn passkeys | Klyro accepts ML-DSA-44, but most authenticators offer only ES256, EdDSA or RS256, so most passkeys stay classical. RS256 stays accepted though authenticators' RSA keys are often 2048-bit, below the strength of a 256-bit symmetric key: dropping it could lock out an owner whose authenticator offers only RS256. |
+| Device keys of the mobile app | ES256 only: Klyro cannot rely on phones' secure hardware to offer ML-DSA. A key records its algorithm, so it can be replaced once it can. |
 | WireGuard inside Tailscale | Curve25519 key exchange; Tailscale controls it. |
 | Release signing (Sigstore-style, klyro-sh/klyro#164) | That ecosystem has no post-quantum signing yet. |
 | GitHub's TLS and tokens | GitHub controls them. |
@@ -82,12 +94,12 @@ One row per entry of [`src/crypto/inventory.ts`](../../src/crypto/inventory.ts),
 
 | Algorithm | Primitive | Used in | Quantum-safe |
 | --- | --- | --- | --- |
-| sha256 | hash | Decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, the trust in a Codex hook: `src/away.ts`, `src/decisions/model.ts`, `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/findings-promote.ts`, `src/github/linked-cache.ts`, `src/github/search-cache.ts`, `src/identity/common.ts`, `src/linear/tracker.ts`, `src/pipeline/acceptance.ts`, `src/pipeline/finished-track.ts`, `src/pipeline/held-findings.ts`, `src/pipeline/merge-hold.ts`, `src/pipeline/overlaps.ts`, `src/pipeline/repo-trust.ts`, `src/pipeline/runner.ts`, `src/pipeline/trust.ts`, `src/quality/scenario.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/session-hooks.ts`, `src/sessions/activity.ts`, `src/sessions/service.ts`, `src/tickets/brief.ts`, `src/tracks/service.ts` | yes |
+| sha256 | hash | Decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids and signatures, the trust in a Codex hook: `src/away.ts`, `src/crypto/device-signature.ts`, `src/decisions/model.ts`, `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/findings-promote.ts`, `src/github/linked-cache.ts`, `src/github/search-cache.ts`, `src/identity/common.ts`, `src/linear/tracker.ts`, `src/pipeline/acceptance.ts`, `src/pipeline/finished-track.ts`, `src/pipeline/held-findings.ts`, `src/pipeline/merge-hold.ts`, `src/pipeline/overlaps.ts`, `src/pipeline/repo-trust.ts`, `src/pipeline/runner.ts`, `src/pipeline/trust.ts`, `src/quality/scenario.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/session-hooks.ts`, `src/sessions/activity.ts`, `src/sessions/service.ts`, `src/tickets/brief.ts`, `src/tracks/service.ts` | yes |
 | CSPRNG | drbg | Passkey challenges, enrollment codes, sign-in tokens, record ids, temporary file names, the token in the proof queue's lock file, Codex permission profile names, the MCP withdraw dialog's one-time codes: `src/decisions/passkey.ts`, `src/decisions/remote-keys.ts`, `src/doctor.ts`, `src/findings.ts`, `src/friction.ts`, `src/fsutil.ts`, `src/identity/common.ts`, `src/identity/oauth.ts`, `src/identity/store.ts`, `src/mcp/server.ts`, `src/memory.ts`, `src/quality/prove-queue.ts`, `src/runtimes/claude-code/plugin.ts`, `src/runtimes/codex/sandbox.ts`, `src/sessions/tmux.ts` | yes |
 | timingSafeEqual | other | Comparing an enrollment code's, a sign-in token's or an OAuth token's hash: `src/decisions/remote-keys.ts`, `src/identity/common.ts` | yes |
 | ML-DSA-44 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | yes |
 | EdDSA | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
-| ES256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
+| ES256 | signature | Passkeys and the mobile app's device keys, verified only: `src/crypto/device-signature.ts`, `src/decisions/passkey.ts` | no |
 | RS256 | signature | Passkeys, verified only: `src/decisions/passkey.ts` | no |
 | RSA-SHA256 | signature | GitHub App JWT, signing only; GitHub sets the algorithm: `src/github/app.ts` | no |
 | X25519MLKEM768 | kem | Hybrid TLS key exchange, Node's default; doctor checks the remote portal negotiates it: `src/remote/key-exchange.ts` | yes |

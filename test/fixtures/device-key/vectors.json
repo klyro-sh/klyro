@@ -1,0 +1,421 @@
+{
+  "description": {
+    "about": "Test vectors for the signing key of the Klyro mobile app. SPEC.md, \"Native app keys\", has the formats. Every key was made for this file and its private half was thrown away. In each list, `valid` says whether Klyro accepts the entry, and `name` says what it shows.",
+    "publicKeys": "`publicKey`: a DER SubjectPublicKeyInfo as base64url without padding. `id`, on valid entries only: the lower-case hex SHA-256 of its DER bytes.",
+    "signedBytes": "`origin`, `challenge` and `counter`: what a signature covers. `signedBytes`, on valid entries only: the exact bytes to sign, in hex. An entry that is not valid has no signed bytes: refuse to sign it.",
+    "signatures": "`signature`: ECDSA on P-256 with SHA-256, DER encoded, as base64url without padding, checked with `publicKey` over the bytes of `origin`, `challenge` and `counter`, which `signedBytes` gives in hex.",
+    "registrations": "`client`: the OAuth client's id. `origin`: the page the client belongs to. `publicKey`: the key to register. `challenge`: what the proof signs, with the counter 1. `proof`: the signature, written as in `signatures`. `line`: the one line the app shows to copy."
+  },
+  "publicKeys": [
+    {
+      "name": "a P-256 key",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "id": "2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67"
+    },
+    {
+      "name": "another P-256 key",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmFm-rUn_eP5jq4hMGBj429emhhtZVZvQ09_3DJnOyLqqpGcdUJHpxFMWE0XR_iFjYhCLsFnziyQ3jPiIepcTdg",
+      "id": "be3d2b713ecfd645ec7d1eeb076d9bc22b916dcbcb73dd98340c0c9cff45944d"
+    },
+    {
+      "name": "a P-384 key",
+      "valid": false,
+      "publicKey": "MHYwEAYHKoZIzj0CAQYFK4EEACIDYgAEgHZdF27p3ws5cwOrX3UPGZLaI0ZIpoofTfI9oJAJ-QAWTFi9HUS2AAsVsYUiSK4tQkXh1uST48bF3_0LkSJUYD98e3582FSmLJqRIilPGwmlulLrTeM_tVKMuxRz2P6r"
+    },
+    {
+      "name": "a secp256k1 key",
+      "valid": false,
+      "publicKey": "MFYwEAYHKoZIzj0CAQYFK4EEAAoDQgAEUU7gWwRxorObKTuVmdea0N7cSTW26gmUXJXBiIF8JmQMpUWHQFDb2nJXm6Hopfh2OxQlr1A5-o2wD1xWWM2Kkw"
+    },
+    {
+      "name": "an Ed25519 key",
+      "valid": false,
+      "publicKey": "MCowBQYDK2VwAyEAHU6xFtTyl_2TatkpPJKyqqOiuxBUx-afm6c1EyXWcZg"
+    },
+    {
+      "name": "an RSA key",
+      "valid": false,
+      "publicKey": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAip5dQ93w99DyQ2FOjwYLZigdYsvITRtEZGszntRNW6ELPZP0CKlMx0czD4H95I479pjai3Z5JQDuib9dC57hvqbczkByXc3XOv1BoXLKkodQl0Z_6OaasD2qSX0lC0aadmLilWd4F54IHL4HzwG7KkKGMyWH8aN8E01Ky2ryBNvMc2bZABwQpnuTND_pV8Exo7-OOrUEVldpHYhDRyQaURFhREoCQLSu-CBRVlLh_E-oPjFUzs96nmH9Iy8kM649cT8pLWrcPyyRQrA6GURbjofsLEJmPt-wSMaZLIgRNCDBy6OAVUqEUgfK3M3OTf2WzpccHQpIGoI15aOfuPu9PwIDAQAB"
+    },
+    {
+      "name": "a compressed point",
+      "valid": false,
+      "publicKey": "MDkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDIgACIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q"
+    },
+    {
+      "name": "a hybrid point",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAGIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q6BNKulCL1flzjaJHnes4ojJpfLaLs2M6mIwUwgQeIyA"
+    },
+    {
+      "name": "a point off the curve",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q6BNKulCL1flzjaJHnes4ojJpfLaLs2M6mIwUwgQeIyQ"
+    },
+    {
+      "name": "a trailing byte",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q6BNKulCL1flzjaJHnes4ojJpfLaLs2M6mIwUwgQeIyAA"
+    },
+    {
+      "name": "padding",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q6BNKulCL1flzjaJHnes4ojJpfLaLs2M6mIwUwgQeIyA=="
+    },
+    {
+      "name": "a second base64url spelling",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEIbhO0mo04DuAc7bRPrxCOEMe8CQ5_Q1wW4hXLWbc39Q6BNKulCL1flzjaJHnes4ojJpfLaLs2M6mIwUwgQeIyB"
+    },
+    {
+      "name": "the bare point",
+      "valid": false,
+      "publicKey": "BCG4TtJqNOA7gHO20T68QjhDHvAkOf0NcFuIVy1m3N_UOgTSrpQi9X5c42iR53rOKIyaXy2i7NjOpiMFMIEHiMg"
+    },
+    {
+      "name": "no text",
+      "valid": false,
+      "publicKey": ""
+    }
+  ],
+  "signedBytes": [
+    {
+      "name": "a challenge, first counter",
+      "valid": true,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380031"
+    },
+    {
+      "name": "an origin with a port",
+      "valid": true,
+      "origin": "https://mac.tail1234.ts.net:8443",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65743a383434330041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032"
+    },
+    {
+      "name": "a counter of several digits",
+      "valid": true,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1200,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380031323030"
+    },
+    {
+      "name": "the largest counter",
+      "valid": true,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 9007199254740991,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380039303037313939323534373430393931"
+    },
+    {
+      "name": "a registration",
+      "valid": true,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "counter": 1,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740072656769737465722e30623765356331612d336637642d346630652d396135352d3264366331663165386230312e326139376634636438393961343438383033626630303961616234383334623434346463396534313735643361393930326663326566376436353139636436370031"
+    },
+    {
+      "name": "a NUL in the origin",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net\u0000",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1
+    },
+    {
+      "name": "a NUL in the challenge",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAEC\u0000AwQF",
+      "counter": 1
+    },
+    {
+      "name": "counter zero",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 0
+    },
+    {
+      "name": "a negative counter",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": -1
+    },
+    {
+      "name": "a fractional counter",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1.5
+    },
+    {
+      "name": "a counter above the largest",
+      "valid": false,
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 9007199254740992
+    }
+  ],
+  "signatures": [
+    {
+      "name": "a signature with a low S",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEQCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiASjtLHrcgoyslNByhjzubLEyPK6KcoHG7ZKYi33ecj_w"
+    },
+    {
+      "name": "the same signature with S replaced by n - S",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEUCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiEA7XEtN1I31zY2svjXnDEZNKnDL8T_74IWGpBCCx58AVI"
+    },
+    {
+      "name": "a challenge, first counter",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380031",
+      "signature": "MEYCIQDhkw9QX_18yueetW2k4qjcC8nE1mRFbYeWbzMg74k7EwIhAJ3NoORtF6B6cNz7wjOqJ9FvRJNozqd2gQcXKgmpb2Yh"
+    },
+    {
+      "name": "an origin with a port",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net:8443",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65743a383434330041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEYCIQDIuzy8u3baUkYtiksiv7OO5O6aq3JP-95KO18CrDXBtwIhALClMJnNvdg6zP1IO97QfevE52OfaMLvumv1FkHEcvN1"
+    },
+    {
+      "name": "a counter of several digits",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 1200,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380031323030",
+      "signature": "MEUCIFP5u_ii1xjkvKt6Lj2XBhEFAmVxM0bcaiZHZTNc2OOrAiEAxe-0Kw7LOmv9GBggmp4IpdX4IZliAFNz6et3dgikFBQ"
+    },
+    {
+      "name": "the largest counter",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 9007199254740991,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380039303037313939323534373430393931",
+      "signature": "MEUCIDJR_Ue9jev1KvZplkqeTzdavAufonp4m12YwpkfxEcoAiEAsvXosa_ToxnpjS1hPW-UcsBZZ5ZO39Dn9wcceJYPAac"
+    },
+    {
+      "name": "a registration",
+      "valid": true,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "counter": 1,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740072656769737465722e30623765356331612d336637642d346630652d396135352d3264366331663165386230312e326139376634636438393961343438383033626630303961616234383334623434346463396534313735643361393930326663326566376436353139636436370031",
+      "signature": "MEUCIQCHIITwxB_Nu5eRvVp6oHnJwEzlRjHcOZyz_sbr2R2xewIgB500ZkG24Qm7P6LresSStE4BUdMZkssgG53BWtB972c"
+    },
+    {
+      "name": "another key",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmFm-rUn_eP5jq4hMGBj429emhhtZVZvQ09_3DJnOyLqqpGcdUJHpxFMWE0XR_iFjYhCLsFnziyQ3jPiIepcTdg",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEQCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiASjtLHrcgoyslNByhjzubLEyPK6KcoHG7ZKYi33ecj_w"
+    },
+    {
+      "name": "another origin",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net:8443",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65743a383434330041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEQCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiASjtLHrcgoyslNByhjzubLEyPK6KcoHG7ZKYi33ecj_w"
+    },
+    {
+      "name": "another challenge",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "HwECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740048774543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEQCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiASjtLHrcgoyslNByhjzubLEyPK6KcoHG7ZKYi33ecj_w"
+    },
+    {
+      "name": "another counter",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 3,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380033",
+      "signature": "MEQCIG_wePgcW8pfRcKs4PAcefnHJrZ0t2MhGNjSoRvADiEGAiASjtLHrcgoyslNByhjzubLEyPK6KcoHG7ZKYi33ecj_w"
+    },
+    {
+      "name": "a raw 64-byte signature",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "PLT6mb5gDO_fe9VMKaSYTaUDXWOrNXvMaD_wQFCak439nhdcspNhh1fexL9DtTqYSC1aLtlmgS1fqwgMy1PC0Q"
+    },
+    {
+      "name": "a trailing byte",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEUCIEfX1LykolrotQHpECgr6UyjslkBgr5J0x0oYiw6elihAiEAsJZSSFQCspP8Y1aMd3UyS7CvZZmCmYjGiLEOP9AQiM8A"
+    },
+    {
+      "name": "padding",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEUCIEfX1LykolrotQHpECgr6UyjslkBgr5J0x0oYiw6elihAiEAsJZSSFQCspP8Y1aMd3UyS7CvZZmCmYjGiLEOP9AQiM8="
+    },
+    {
+      "name": "a second base64url spelling",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEUCIEfX1LykolrotQHpECgr6UyjslkBgr5J0x0oYiw6elihAiEAsJZSSFQCspP8Y1aMd3UyS7CvZZmCmYjGiLEOP9AQiM9"
+    },
+    {
+      "name": "an integer with a needless zero byte",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": "MEYCIQBH19S8pKJa6LUB6RAoK-lMo7JZAYK-SdMdKGIsOnpYoQIhALCWUkhUArKT_GNWjHd1Mkuwr2WZgpmIxoixDj_QEIjP"
+    },
+    {
+      "name": "no text",
+      "valid": false,
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "origin": "https://mac.tail1234.ts.net",
+      "challenge": "AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8",
+      "counter": 2,
+      "signedBytes": "6b6c79726f2d6465766963650068747470733a2f2f6d61632e7461696c313233342e74732e6e65740041414543417751464267634943516f4c4441304f4478415245684d554652595847426b61477877644868380032",
+      "signature": ""
+    }
+  ],
+  "registrations": [
+    {
+      "name": "a registration",
+      "valid": true,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEYCIQD0qYF8vNN8qGYDKVAZe8zru1hW6OryCERz-jpFXm7AzAIhALlGjjxJT0It3OPKfmG9EdYamzMG5d-Ot8PSM0NFcDmk",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEYCIQD0qYF8vNN8qGYDKVAZe8zru1hW6OryCERz-jpFXm7AzAIhALlGjjxJT0It3OPKfmG9EdYamzMG5d-Ot8PSM0NFcDmk"
+    },
+    {
+      "name": "a registration on an origin with a port",
+      "valid": true,
+      "client": "7c2f4d9e-1b6a-4c83-8e0f-5a9d3b7c6e12",
+      "origin": "https://mac.tail1234.ts.net:8443",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmFm-rUn_eP5jq4hMGBj429emhhtZVZvQ09_3DJnOyLqqpGcdUJHpxFMWE0XR_iFjYhCLsFnziyQ3jPiIepcTdg",
+      "challenge": "register.7c2f4d9e-1b6a-4c83-8e0f-5a9d3b7c6e12.be3d2b713ecfd645ec7d1eeb076d9bc22b916dcbcb73dd98340c0c9cff45944d",
+      "proof": "MEQCIB4qqfIQLGOqXnYwxgVwl470REUwA8ZHReuR9oqCYksEAiAteyOLUWpplccdcvvbypcsgkzPeKgHschKzfm6_57p0w",
+      "line": "klyro-key-1.7c2f4d9e-1b6a-4c83-8e0f-5a9d3b7c6e12.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAEmFm-rUn_eP5jq4hMGBj429emhhtZVZvQ09_3DJnOyLqqpGcdUJHpxFMWE0XR_iFjYhCLsFnziyQ3jPiIepcTdg.MEQCIB4qqfIQLGOqXnYwxgVwl470REUwA8ZHReuR9oqCYksEAiAteyOLUWpplccdcvvbypcsgkzPeKgHschKzfm6_57p0w"
+    },
+    {
+      "name": "a proof for another origin",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEYCIQDt4ys_3Ijr9umscflLRqXijNgNmfvEYIAGXIHQISPVJwIhAOjMoksC7kzucPvZem81otdDLAHc22CjaWenDm1RT6Fx",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEYCIQDt4ys_3Ijr9umscflLRqXijNgNmfvEYIAGXIHQISPVJwIhAOjMoksC7kzucPvZem81otdDLAHc22CjaWenDm1RT6Fx"
+    },
+    {
+      "name": "a proof for another client",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEQCIDdUs-Wh0Rbc5zqORYaqCh_QONzBM0VlSmEyqGnfeWHlAiBiYaeY3GvGdXO3gK-L1JS-jc0lWMlftbPvQmyEnzSE8w",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEQCIDdUs-Wh0Rbc5zqORYaqCh_QONzBM0VlSmEyqGnfeWHlAiBiYaeY3GvGdXO3gK-L1JS-jc0lWMlftbPvQmyEnzSE8w"
+    },
+    {
+      "name": "a proof by another key",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEYCIQC8Kii4Ia0jnxLvFv2phnatpfsd_5OMyU6sMC7AM8bMRQIhALw1wDuYX2loykW5ry9peWL80uX9aQdhvi1canJ-aYCH",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEYCIQC8Kii4Ia0jnxLvFv2phnatpfsd_5OMyU6sMC7AM8bMRQIhALw1wDuYX2loykW5ry9peWL80uX9aQdhvi1canJ-aYCH"
+    },
+    {
+      "name": "a proof that names another key",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEUCIBTnOJZFD0BOvWOwMlFbJoP8t9ajqyWQyYU4M9DNBYhhAiEAqX653YnN48TU0Z85govKmBJA0gm4pAHQG8xyMZHWkiE",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEUCIBTnOJZFD0BOvWOwMlFbJoP8t9ajqyWQyYU4M9DNBYhhAiEAqX653YnN48TU0Z85govKmBJA0gm4pAHQG8xyMZHWkiE"
+    },
+    {
+      "name": "a proof with another counter",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEQCIFxXeps_t6wGWHL4CG1dOi69sYq3-f0m2FurkjO7rzsBAiBrwBLOUQiXQGBsYpwsXc0RbKPL-vckSbzMDxWdTUEeoQ",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEQCIFxXeps_t6wGWHL4CG1dOi69sYq3-f0m2FurkjO7rzsBAiBrwBLOUQiXQGBsYpwsXc0RbKPL-vckSbzMDxWdTUEeoQ"
+    },
+    {
+      "name": "a proof whose challenge does not start with register.",
+      "valid": false,
+      "client": "0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01",
+      "origin": "https://mac.tail1234.ts.net",
+      "publicKey": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw",
+      "challenge": "register.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.2a97f4cd899a448803bf009aab4834b444dc9e4175d3a9902fc2ef7d6519cd67",
+      "proof": "MEQCIGHEtptlkTja5nIyla5_ufv8wERRxQwlECyOvKS8BqLCAiBvnhgrUfor9ZYblBD0uUdQYoLS685sGGYH6FxSoU0HLQ",
+      "line": "klyro-key-1.0b7e5c1a-3f7d-4f0e-9a55-2d6c1f1e8b01.MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAE4ZqMnb4oK48slKt88Yz3Ww3eOfFCuesQz90drhjTONK5YXJIfqIItRK6XOgytU19e1u1ZufXEj2iCgFZTQsfZw.MEQCIGHEtptlkTja5nIyla5_ufv8wERRxQwlECyOvKS8BqLCAiBvnhgrUfor9ZYblBD0uUdQYoLS685sGGYH6FxSoU0HLQ"
+    }
+  ]
+}

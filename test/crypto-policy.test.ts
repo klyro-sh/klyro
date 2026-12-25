@@ -173,7 +173,13 @@ function scanSource(file: string, source: string, inventory: readonly CryptoAlgo
     }
     const position = ALGORITHM_CALLS[fn];
     if (position === undefined) continue;
-    checkAlgorithm(where, fn, position === "self" ? fn : literal(callArguments(text, open)[position]));
+    const args = callArguments(text, open);
+    checkAlgorithm(where, fn, position === "self" ? fn : literal(args[position]));
+    // A check names only its hash, so an ECDSA one says so with dsaEncoding: with SHA-256 it is ES256.
+    if (fn === "verify" || fn === "createVerify") {
+      if (fn === "verify" && /\bdsaEncoding\s*:\s*"der"/.test(args[2] ?? "") && normalize(literal(args[0]) ?? "") === "sha256") uses.add("ES256");
+      else errors.push(`${where}: ${fn} does not show which signature it checks; call verify("sha256", ...) with dsaEncoding: "der" for ES256, or teach this check the new algorithm`);
+    }
   }
 
   // WebCrypto: crypto.subtle (or globalThis.crypto.subtle) with a literal algorithm name.
@@ -440,6 +446,26 @@ describe("the policy check refuses", () => {
       "src/new.ts uses sha256 but is not in its usedIn in src/crypto/inventory.ts",
       "src/away.ts is in sha256's usedIn in src/crypto/inventory.ts but no longer uses it",
     ]);
+  });
+
+  it("a file that checks a device key's signature but is not in ES256's usedIn", async () => {
+    const file = "src/crypto/device-signature.ts";
+    const { errors, uses } = scanSource(file, await readFile(join(ROOT, file), "utf8"));
+    expect(errors).toEqual([]);
+    expect([...uses].sort()).toEqual(["ES256", "sha256"]);
+    const es256 = (CRYPTO_INVENTORY as readonly CryptoAlgorithm[]).filter((e) => e.name === "ES256");
+    const usesByFile = new Map([[file, uses], ["src/decisions/passkey.ts", new Set(["ES256"])]]);
+    expect(checkUsedIn(usesByFile, es256)).toEqual([]);
+    expect(checkUsedIn(usesByFile, es256.map((e) => ({ ...e, usedIn: e.usedIn.filter((f) => f !== file) })))).toEqual([
+      `${file} uses ES256 but is not in its usedIn in src/crypto/inventory.ts`,
+    ]);
+  });
+
+  it("a signature check that does not show its algorithm", () => {
+    const unnamed = (fn: string) =>
+      `src/bad.ts:2: ${fn} does not show which signature it checks; call verify("sha256", ...) with dsaEncoding: "der" for ES256, or teach this check the new algorithm`;
+    expect(scan(`import { verify } from "node:crypto";\nverify("sha256", data, key, signature);`)).toEqual([unnamed("verify")]);
+    expect(scan(`import { createVerify } from "node:crypto";\ncreateVerify("sha256").update(data);`)).toEqual([unnamed("createVerify")]);
   });
 
   it("a policy table missing an inventory entry", async () => {

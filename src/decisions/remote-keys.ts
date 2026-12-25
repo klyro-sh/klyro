@@ -10,10 +10,10 @@ import { withLock } from "../lock.js";
  * "Remote signing"). Each is bound to the origin it was registered on, so a
  * signature made for one origin never counts for another.
  *
- * Today the only kind is a WebAuthn passkey bound to the machine's ts.net
- * name. The schema is a union on `kind` so a native app's device key (a P-256
- * key in the phone's Secure Enclave) can join it later without changing
- * the files that already exist.
+ * The only kind is a WebAuthn passkey bound to the machine's ts.net name. The
+ * mobile app's signing keys are not kept here but in `identity/device-keys.json`
+ * (src/identity/device-keys.ts): this file's schema is strict, so with another
+ * kind of key in it an older Klyro could read none of the owner's passkeys.
  */
 export const MAX_REMOTE_KEYS = 5;
 
