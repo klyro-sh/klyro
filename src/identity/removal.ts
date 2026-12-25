@@ -19,6 +19,11 @@ export interface Removed {
 
 /** The steps of a removal, in the order they run. */
 const STEPS = ["devices", "clients", "keys"] as const;
+
+/** Whether every step of a removal failed, so nothing went. */
+export function allFailed(failed: FailedSteps): boolean {
+  return STEPS.every((step) => failed[step] !== undefined);
+}
 type Step = (typeof STEPS)[number];
 export type FailedSteps = Readonly<Partial<Record<Step, { readonly error: unknown }>>>;
 

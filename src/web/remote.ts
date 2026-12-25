@@ -488,6 +488,6 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       await recordRegisteredBrowser(deps, page, id);
       return { registered: true };
     },
-    ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, openSessions: deps.openSessions, signer }, page),
+    ...signInHandlers({ identity: deps.identity, identityCodes: deps.identityCodes, signInConfig: deps.signInConfig, openSessions: deps.openSessions, signer, ...(deps.log !== undefined ? { log: deps.log } : {}) }, page),
   };
 }

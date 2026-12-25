@@ -448,12 +448,16 @@ describe("IdentityStore, the OAuth clients", () => {
 
 describe("IdentityStore, the app's signing keys", () => {
   it("leaves no key when an add meets a revoke of its client, in either order", async () => {
-    const { store, stateDir, clock } = await world();
-    const other = new IdentityStore(stateDir, clock);
+    const { store, stateDir } = await world();
+    // The revoke waits for the keys' lock until the add let it go, however long the disk takes.
+    let adding: Promise<unknown> | undefined;
+    const waiting = new FakeClock();
+    waiting.sleep = async () => void (await adding);
+    const other = new IdentityStore(stateDir, waiting);
     const first = await appClient(store, "key");
     let revoking: Promise<unknown> | undefined;
     // The client is still approved when the add asks, and goes before the key is written.
-    await addKey(store, first.id, {
+    adding = addKey(store, first.id, {
       approved: async () => {
         const approved = (await store.clients.list()).some((c) => c.id === first.id);
         revoking = other.removeClient(first.id);
@@ -461,6 +465,7 @@ describe("IdentityStore, the app's signing keys", () => {
         return approved;
       },
     });
+    await adding;
     await revoking;
     expect(await store.appKeys.list()).toEqual([]);
 

@@ -1450,6 +1450,21 @@ async function signInRig(options: Parameters<typeof serve>[0] = {}) {
 const OPEN_ROUTES = ["getIdentity", "postPasskeyOptions", "postPasskeyRegister", "postSignIn", "postSignInOptions"];
 
 describe("sign-in over Tailscale: the gate", () => {
+  it("writes a key's removal that failed while a phone signed in to this page's log, and not in the answer", async () => {
+    const r = await signInRig();
+    const key = await r.registerPhone();
+    const app = await appWithKey(r.identity, key.id);
+    r.beforeDevice(async () => {
+      await r.remoteKeys.remove(key.id);
+      await writeFile(r.identity.appKeys.file, "{");
+    });
+    const refused = await r.signIn(key, await r.identityCode());
+    expect(refused.status).toBe(403);
+    expect(refused.body).not.toContain("device-keys");
+    expect((await r.identity.clients.list()).map((c) => c.id)).not.toContain(app.client);
+    expect(r.remoteLog.filter((line) => line.includes("device-keys.json"))).toHaveLength(1);
+  });
+
   it.each([false, true])("answers the count of what waits with X-Klyro and a token, and nothing but the time and the number (remote.full %s)", async (full) => {
     const r = await signInRig({ full });
     const token = await r.tokenOf((await r.register()).key);

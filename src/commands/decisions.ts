@@ -26,7 +26,7 @@ import { createAdminService } from "./admin.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, refuseInSession } from "../owner-only.js";
 import { askAgain } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
-import { type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
+import { allFailed, type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 
 export interface DecisionIo extends BriefIo {
@@ -352,7 +352,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
         // A store that does not parse, a held lock or a failed write alike: the passkey is removed already.
         if (error instanceof IdentityRemovalError) {
           if (removed !== undefined) for (const line of removedLines(error.removed)) print(line);
-          else if (Object.keys(error.failed).length < 3) print(forgotten(error.failed));
+          else if (!allFailed(error.failed)) print(forgotten(error.failed));
         }
         for (const line of await remainsOfPasskey(error, identity, removed?.id)) print(line);
         io.fail();
