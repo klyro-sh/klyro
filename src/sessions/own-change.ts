@@ -1,16 +1,18 @@
+import { realpath } from "node:fs/promises";
 import { BranchNotFoundError, type ChangeChecks, type ChangeEdit, ChangeWriteUnconfirmedError, type ChangeRead, type ChangeThread, type CodeHost, type HeadRun, type OpenChange, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
 import { closingReferences, hasClosingLine } from "../github/closing.js";
 import { CI_RUN_RERUNS } from "../pipeline/ci-reruns.js";
 import { errorReason } from "../pipeline/errors.js";
 import { cutQualitySection } from "../quality/pr-body.js";
 import { checkMarkers, qualityMarkerIn } from "../quality/report.js";
-import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
+import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, sameChange, sameTicket, ticketClosingLine, type TicketRef, ticketShortId } from "../refs.js";
 import { Refusal } from "../refusal.js";
 import { SECRET_PATTERNS } from "../secrets.js";
 import { hasUnsafeChar, LINE_END } from "../text.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { trackerClosings } from "../tracker/closings.js";
-import { readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
+import { saveNewFile } from "./new-file.js";
+import { MAX_WORKER_FILE_BYTES, readWorkerFile, type WorkerSelf, workerSelf, type WorkerSelfDeps } from "./worker-self.js";
 
 /**
  * What a worker may do to its own ticket's change with the owner's sign-in.
@@ -234,6 +236,32 @@ function withKeptSection(text: string, current: string): { readonly body: string
   const section = valid ? cutQualitySection(current)?.section : undefined;
   const body = text.trimEnd();
   return { body: section === undefined ? body : `${body}\n\n${section}`, kept: section !== undefined, refused: !valid };
+}
+
+/** A plain Markdown file name: no folder, no leading dot or dash. */
+const BODY_FILE = /^[A-Za-z0-9_][A-Za-z0-9._-]{0,99}\.md$/;
+
+/**
+ * `klyro change view <change> --save-body <file>`: writes the body of this
+ * worker's own open PR to a new file in the worktree's top folder, as the code
+ * host has it but without the quality section, which `editOwnChange` keeps by
+ * itself. So a worker changes a part of its body without undoing the marks and
+ * escapes of a printed one. Returns the text to print, which holds none of the
+ * body.
+ */
+export async function saveOwnBody(deps: OwnChangeDeps<FindOwnHost & Pick<CodeHost, "readChange">>, input: { readonly change: ChangeRef; readonly file: string }): Promise<string> {
+  const { ref: ticket, worktree } = await selfWithBranch(deps, "klyro change view --save-body");
+  const { change, file } = input;
+  if (!BODY_FILE.test(file)) throw new Refusal("--save-body takes the plain name of a new file in the worktree's top folder: letters, digits, dots, dashes and underscores, no dot or dash first, ending in .md");
+  const host = await deps.host(ticket);
+  const { ref } = await findOwnChange(host, ticket, worktree.branch);
+  if (!sameChange(ref, change)) throw new Refusal(`${formatChangeRef(change)} is not this worker's own open PR (${formatChangeRef(ref)}), so nothing was written`);
+  const { text } = dropQualityCopies((await readOpen(host, ref)).body);
+  if (text.trim() === "") return `${formatChangeRef(ref)} has no body besides its quality section, so no file was written.`;
+  const bytes = Buffer.from(text);
+  if (bytes.byteLength > MAX_WORKER_FILE_BYTES) throw new Refusal(`the body of ${formatChangeRef(ref)} is over ${MAX_WORKER_FILE_BYTES.toLocaleString("en-US")} bytes, more than klyro change edit takes back, so nothing was written; ${ASK}`);
+  await saveNewFile(await realpath(worktree.path), file, [bytes]);
+  return `Saved the body of ${formatChangeRef(ref)} as ${file} (${bytes.byteLength} bytes), without its quality section.`;
 }
 
 /**
