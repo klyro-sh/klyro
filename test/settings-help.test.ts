@@ -370,6 +370,13 @@ describe("settings help catalogue", () => {
     expect(help).not.toContain("Bash sandbox");
   });
 
+  it("says before the sandbox goes off, or may be missing, that a worker on Codex does not start then", () => {
+    const enabled = SETTINGS_HELP["sessions.sandbox.enabled"];
+    expect(enabled?.confirm?.text).toContain("A worker on Codex CLI does not start at all while it is off");
+    expect(enabled?.options?.find(({ value }) => value === "false")?.text).toContain("A worker on Codex CLI does not start");
+    expect(SETTINGS_HELP["sessions.sandbox.whenUnavailable"]?.confirm?.text).toContain("A worker on Codex CLI never starts without its sandbox");
+  });
+
   it.each([
     ["gates.messagePeople", "gates.breakingChanges"],
     ["gates.breakingChanges", "gates.messagePeople"],
