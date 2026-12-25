@@ -24,7 +24,7 @@ import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
-import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -244,6 +244,19 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const note = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       await closeFixed(ref, note, await closeFixedDeps(deps, ref));
       print(`${formatTicketRef(ref)} is closed as already fixed.`);
+    });
+
+  ticket
+    .command("block <ticket>")
+    .description('Add a "blocked by" link: the runner starts the ticket only once the other one is closed')
+    .requiredOption("--by <ticket>", "the ticket that must close first; it may be in another repo and on no track")
+    .allowExcessArguments(false)
+    .action(async (text: string, options: { by: string }) => {
+      refuseInSession(deps.env, TICKET_BLOCK_MANAGER_ONLY, "manager");
+      const [ref, by] = [parseTicketRef(text), parseTicketRef(options.by)];
+      const { added, blockerClosed } = await (await service()).addBlocker(ref, by);
+      const blocker = formatTicketRef(by);
+      print(`${formatTicketRef(ref)} ${added ? "is now" : "was already"} blocked by ${blocker}.${blockerClosed ? ` ${blocker} is closed, so it holds nothing.` : ""}`);
     });
 
   ticket

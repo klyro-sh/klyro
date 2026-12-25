@@ -72,6 +72,8 @@ export function klyroSecretPaths(stateDir: string, configDir: string, realPaths?
       folder(join(d, "decisions")),
       // Sign-in devices, sessions and codes: what the web app's sign-in will trust.
       folder(join(d, "identity")),
+      // Tracks nobody approved yet: a session reaches a draft only through Klyro's commands.
+      folder(join(d, "drafts")),
       file(join(d, "passkey.json")),
       file(remoteKeysFile(d)),
       file(join(d, "remote-enroll.json")),

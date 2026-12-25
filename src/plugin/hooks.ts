@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -379,6 +379,14 @@ const CREDENTIAL_REASON =
 const LINEAR_RECEIPTS = /(?:^|\/)(?:cache\/linear-reviews(?![\w.-])|linear-reviews\/)/i;
 const LINEAR_RECEIPTS_REASON =
   "Only `klyro brief write` writes the receipts under `linear-reviews` in Klyro's cache: a receipt makes a brief count as the owner's own edit, so no session names that folder in a command or a file tool. To search code for it, use the bare word `linear-reviews`.";
+/**
+ * Klyro's folder of drafts (src/drafts/store.ts): in a folder named `klyro`,
+ * and under the state folder, in any letter case, as a macOS volume matches
+ * it. A repository's own `src/drafts` passes.
+ */
+const DRAFTS = /(?:^|\/)klyro\/drafts(?![\w.-])/i;
+const DRAFTS_IN_STATE = /^drafts(?![\w.-])/;
+const DRAFTS_REASON = "A draft of a track is reached only through Klyro's commands: no session names the `drafts` folder of Klyro's state in a command or a file tool.";
 const ENV_REASON = "A session reads .env files only inside its own folder; another checkout's .env holds the owner's secrets.";
 
 /**
@@ -400,12 +408,14 @@ function pathReason(raw: string, context: GuardContext): string | undefined {
   if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
   // As written too: normalize drops the slash of `linear-reviews/.`.
   if (LINEAR_RECEIPTS.test(path) || LINEAR_RECEIPTS.test(normalize(path))) return LINEAR_RECEIPTS_REASON;
+  if (DRAFTS.test(normalize(path))) return DRAFTS_REASON;
   const atHome = home !== undefined && isAbsolute(path) ? resolve(path) : undefined;
   if (atHome !== undefined && home !== undefined && relative(home, atHome).match(HOME_CREDENTIAL) !== null) return CREDENTIAL_REASON;
   if (/(?:^|\/)klyro\/(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|codex-home\/auth\.json$|github-app\.pem$)/.test(path)) return CREDENTIAL_REASON;
   if (context.stateDir !== undefined && isAbsolute(path)) {
     const inState = relative(context.stateDir, resolve(path));
     if (/^(?:decisions(?:\/|$)|identity(?:\/|$)|passkey\.json$|remote-(?:keys|enroll)\.json$|codex-home\/auth\.json$)/.test(inState)) return CREDENTIAL_REASON;
+    if (DRAFTS_IN_STATE.test(relative(context.stateDir.toLowerCase(), resolve(path).toLowerCase()))) return DRAFTS_REASON;
   }
   if (context.configDir !== undefined && isAppKey(path, context)) return CREDENTIAL_REASON;
   if (isCredentialFile(path, context)) return CREDENTIAL_REASON;
@@ -882,6 +892,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: ownerCall("ticket", "approve-merge") }, APPROVE_MERGE_OWNER_ONLY],
   [{ ownerCall: ownerCall("ticket", "priority") }, PRIORITY_OWNER_ONLY],
   [{ ownerCall: TICKET_CLOSE, except: "manager" }, TICKET_CLOSE_MANAGER_ONLY],
+  [{ ownerCall: ownerCall("ticket", "block"), except: "manager" }, TICKET_BLOCK_MANAGER_ONLY],
   [new RegExp(`${GIT}push\\b.*(?:\\s--force(?=\\s|$)|\\s-f(?=\\s|$)|\\s\\+\\S)`), "Force-push only with `--force-with-lease`."],
   [{ ownerCall: ownerCall("decision", "answer") }, DECISION_ANSWER_OWNER_ONLY],
   [{ ownerCall: ownerCall("decision", "post"), plainAllowed: true }, DECISION_POST_ALONE_REASON],

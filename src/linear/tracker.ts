@@ -5,10 +5,13 @@ import { z } from "zod";
 import type { ConversationComment } from "../comments.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { retryingOnce } from "../once.js";
-import { type TicketRef, ticketShortId, ticketUrl } from "../refs.js";
+import { Refusal } from "../refusal.js";
+import { formatTicketRef, type TicketRef, ticketShortId, ticketUrl } from "../refs.js";
 import { RESULT_MARKER } from "../tickets/brief.js";
 import type { Blocker, Ticket, Track } from "../tickets/model.js";
 import { STATUSES, type TicketStatus } from "../tickets/status.js";
+import { safeText } from "../text.js";
+import { blockedTheOtherWay, blocksItself, writeLink } from "../tracker/blockers.js";
 import { marksFor } from "../tracker/marks.js";
 import { type ListedTicket, RateLimitedError, type ResultComment, type SetStatusOptions, StatusConflictError, type TicketBrief, type TicketConversation, TicketNotFoundError, type TicketText, type TicketWithParent, TicketWriteUnconfirmedError, type Tracker } from "../tracker/tracker.js";
 import { LinearHttpError, type LinearOperation, linearQuery, readPages } from "./client.js";
@@ -27,6 +30,9 @@ const STATUS_OF_STATE: ReadonlyMap<string, TicketStatus> = new Map<string, Ticke
   ["Canceled", "done"],
   ["Duplicate", "done"],
 ]);
+
+/** The relations Linear may replace with a "blocks" one: they only say that two issues have to do with each other. */
+const REPLACEABLE_RELATIONS: ReadonlySet<string> = new Set(["related", "similar"]);
 
 /** What every request needs: which team, and the key to sign in with. */
 interface LinearSettings {
@@ -369,10 +375,19 @@ export class LinearTracker implements Tracker {
     return { ref, url: ticketUrl(ref) };
   }
 
-  /** The issue gets the team's own default state. The client never repeats a request. */
   async createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
     this.checkRepo(repo);
-    const input = { teamId: this.mapping().team, title, description: body };
+    return this.createOnce({ title, description: body });
+  }
+
+  async createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    this.checkRepo(repo);
+    return this.createOnce({ title, description: body, labelIds: [await this.label(marks.track)] });
+  }
+
+  /** Opens an issue in the team's own default state, with one request: the client never repeats one. */
+  private async createOnce(fields: { title: string; description: string; labelIds?: string[] }): Promise<{ ref: TicketRef; url: string }> {
+    const input = { teamId: this.mapping().team, ...fields };
     try {
       const { issueCreate } = await this.api(operations.createIssue, { input });
       const ref = this.ref(issueCreate.issue);
@@ -390,6 +405,27 @@ export class LinearTracker implements Tracker {
       throw new Error(`${child.identifier} already has the parent ${child.parent.identifier}; remove it in Linear first`);
     }
     if (!child.parent) await this.update(child, { parentId });
+  }
+
+  async addBlocker(ticket: TicketRef, blocker: TicketRef): Promise<boolean> {
+    const { id } = await this.detail(ticket);
+    const { id: blockerId } = await this.detail(blocker);
+    if (id === blockerId) throw blocksItself(ticket);
+    const fromBlocker = async () => {
+      const relations = await readPages(async (after) => (await this.api(operations.relationsTo, { id, after })).issue.inverseRelations);
+      return relations.filter(({ issue }) => issue.id === blockerId).map(({ type }) => type);
+    };
+    const incoming = await fromBlocker();
+    if (incoming.includes("blocks")) return false;
+    const relations = await readPages(async (after) => (await this.api(operations.relationsFrom, { id, after })).issue.relations);
+    const outgoing = relations.filter(({ relatedIssue }) => relatedIssue.id === blockerId).map(({ type }) => type);
+    if (outgoing.includes("blocks")) throw blockedTheOtherWay(ticket, blocker);
+    const kept = [...incoming, ...outgoing].find((type) => !REPLACEABLE_RELATIONS.has(type));
+    if (kept !== undefined) {
+      throw new Refusal(`${formatTicketRef(ticket)} and ${formatTicketRef(blocker)} have the relation "${safeText(kept)}" in Linear, which a "blocked by" link would replace; remove it there first if it is wrong`);
+    }
+    await writeLink(() => this.api(operations.createRelation, { input: { type: "blocks", issueId: blockerId, relatedIssueId: id } }), async () => (await fromBlocker()).includes("blocks"));
+    return true;
   }
 
   async listOpenBy(repo: { owner: string; repo: string }, creator: string, since: string): Promise<ListedTicket[]> {

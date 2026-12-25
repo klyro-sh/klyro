@@ -172,14 +172,34 @@ export class TrackService {
    * read of the ticket, before anything is written.
    */
   async setPriority(ref: TicketRef, on: boolean): Promise<PriorityChange> {
-    const name = formatTicketRef(ref);
-    const { ticket, parent } = await this.readTicket(ref);
-    if (ticket.closed) throw new Refusal(`${name} is closed; only an open ticket is prioritized`);
-    if (parent === undefined) throw new Refusal(`${name} is on no track: it is not a sub-issue of a track registered here`);
-    if ((await this.deps.registry.get(parent)) === undefined) throw new Refusal(`${name} is on ${formatTicketRef(parent)}, which is not a track here`);
+    const { ticket, parent } = await this.openOnTrack(ref, "only an open ticket is prioritized");
     const changed = isUrgent(ticket) !== on;
     if (changed) await this.tracker(ref).setUrgent(ticket, on);
     return { changed, track: parent, openBlockers: ticket.blockedBy.filter((b) => !b.closed).map((b) => b.ref), blockersUnread: ticket.blockersUnread };
+  }
+
+  /**
+   * Makes `blocker` block `ticket`, for `klyro ticket block`. The ticket must
+   * be open and on a track here; the blocker may be in any repo of the same
+   * tracker, and on no track. `added` is false when the link was already there.
+   */
+  async addBlocker(ticket: TicketRef, blocker: TicketRef): Promise<{ added: boolean; blockerClosed: boolean }> {
+    if (ticket.provider !== blocker.provider) {
+      throw new Refusal(`${formatTicketRef(ticket)} and ${formatTicketRef(blocker)} are on different trackers; a ticket is blocked only by one of its own tracker`);
+    }
+    await this.openOnTrack(ticket, "only an open ticket is blocked");
+    const { closed } = (await this.readTicket(blocker)).ticket;
+    return { added: await this.tracker(ticket).addBlocker(ticket, blocker), blockerClosed: closed };
+  }
+
+  /** Reads a ticket and the track here it is on; refuses a closed one, saying `why`, and one on no track here. */
+  private async openOnTrack(ref: TicketRef, why: string): Promise<Required<TicketWithParent>> {
+    const name = formatTicketRef(ref);
+    const { ticket, parent } = await this.readTicket(ref);
+    if (ticket.closed) throw new Refusal(`${name} is closed; ${why}`);
+    if (parent === undefined) throw new Refusal(`${name} is on no track: it is not a sub-issue of a track registered here`);
+    if ((await this.deps.registry.get(parent)) === undefined) throw new Refusal(`${name} is on ${formatTicketRef(parent)}, which is not a track here`);
+    return { ticket, parent };
   }
 
   /**

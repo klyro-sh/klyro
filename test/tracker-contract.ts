@@ -11,6 +11,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { compareTickets, parseTicketRef, sameTicket, ticketUrl, type TicketRef } from "../src/refs.js";
+import { Refusal } from "../src/refusal.js";
 import { RESULT_MARKER } from "../src/tickets/brief.js";
 import type { TicketStatus } from "../src/tickets/status.js";
 import { isUrgent, marksFor } from "../src/tracker/marks.js";
@@ -71,6 +72,12 @@ async function expectStatusConflict(promise: Promise<unknown>, message?: RegExp)
 function expectSame(actual: TicketRef | undefined, expected: TicketRef): void {
   expect(actual).toBeDefined();
   expect(sameTicket(actual as TicketRef, expected), `${actual?.key} is ${expected.key}`).toBe(true);
+}
+
+async function expectBlockers(tracker: Tracker, ticket: TicketRef, blockers: readonly TicketRef[]): Promise<void> {
+  const { blockedBy } = (await tracker.readTicket(ticket)).ticket;
+  expect(blockedBy).toHaveLength(blockers.length);
+  for (const [i, blocker] of blockers.entries()) expectSame(blockedBy[i]?.ref, blocker);
 }
 
 export const TRACKER_CASES: readonly TrackerCase[] = [
@@ -328,6 +335,69 @@ export const TRACKER_CASES: readonly TrackerCase[] = [
       expect(ticket.blockedBy[1]?.closed).toBe(false);
       expect(ticket.blockersUnread).toBe(0);
       expect((await world.tracker.readTicket(hidden)).ticket.blockersUnread).toBe(2);
+    },
+  },
+  {
+    name: "create track",
+    async run({ tracker }) {
+      const { ref, url } = await tracker.createTrack(REPO, "A track", "Its goal\n\nin two parts");
+      expect(url).toBe(ticketUrl(ref));
+      expect(await tracker.readText(ref)).toMatchObject({ title: "A track", body: "Its goal\n\nin two parts", closed: false });
+      expect(await tracker.readTrack(ref, () => 0)).toMatchObject({ labelled: true, tickets: [] });
+      const { ticket, parent } = await tracker.readTicket(ref);
+      expect(ticket.labels).toEqual([marksFor(ref.provider).track]);
+      expect(parent).toBeUndefined();
+    },
+  },
+  {
+    name: "add a blocker",
+    async run(world) {
+      const blocker = world.seed("Zed/App#100");
+      const ticket = world.seed("Zed/App#101");
+      expect(await world.tracker.addBlocker(ticket, blocker)).toBe(true);
+      await expectBlockers(world.tracker, ticket, [blocker]);
+      await expectBlockers(world.tracker, blocker, []);
+    },
+  },
+  {
+    name: "add a blocker again",
+    async run(world) {
+      const blocker = world.seed("Zed/App#100");
+      const ticket = world.seed("Zed/App#101");
+      await world.tracker.addBlocker(ticket, blocker);
+      expect(await world.tracker.addBlocker(ticket, blocker)).toBe(false);
+      await expectBlockers(world.tracker, ticket, [blocker]);
+    },
+  },
+  {
+    name: "a ticket does not block itself",
+    async run(world) {
+      const ticket = world.seed("Zed/App#100");
+      expect(await rejection(world.tracker.addBlocker(ticket, ticket))).toBeInstanceOf(Refusal);
+      await expectBlockers(world.tracker, ticket, []);
+    },
+  },
+  {
+    name: "a blocker is not blocked by its ticket",
+    async run(world) {
+      const blocker = world.seed("Zed/App#100");
+      const ticket = world.seed("Zed/App#101", { blockedBy: ["Zed/App#100"] });
+      expect(await rejection(world.tracker.addBlocker(blocker, ticket))).toBeInstanceOf(Refusal);
+      await expectBlockers(world.tracker, ticket, [blocker]);
+      await expectBlockers(world.tracker, blocker, []);
+    },
+  },
+  {
+    name: "a blocker or ticket that is not found",
+    async run(world) {
+      const known = world.seed("Zed/App#100");
+      const missing = parseTicketRef(known.key.replace("100", "999"));
+      for (const [ticket, blocker] of [[known, missing], [missing, known]] as const) {
+        const error = await rejection(world.tracker.addBlocker(ticket, blocker));
+        expect(error).toBeInstanceOf(TicketNotFoundError);
+        expectSame((error as TicketNotFoundError).ref, missing);
+      }
+      await expectBlockers(world.tracker, known, []);
     },
   },
   {

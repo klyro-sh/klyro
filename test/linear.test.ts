@@ -6,6 +6,8 @@ import { mappingSchema } from "../src/linear/config.js";
 import { linearRef } from "../src/linear/refs.js";
 import { operations } from "../src/linear/operations.js";
 import { commentId, LinearTracker } from "../src/linear/tracker.js";
+import { Refusal } from "../src/refusal.js";
+import { TicketWriteUnconfirmedError } from "../src/tracker/tracker.js";
 import { parseTicketRef, sameTicket, ticketShortId, type TicketRef } from "../src/refs.js";
 import { marksFor } from "../src/tracker/marks.js";
 import { trackerContract, type SeedTicket, type TrackerWorld } from "./tracker-contract.js";
@@ -63,14 +65,29 @@ async function world() {
     comments.push(row);
     return row;
   }
+  /** Puts a relation from one issue to another in place, as Linear lists it on the second. */
+  function relate(from: string, type: string, to: string) {
+    issues.get(to)!.inverseRelations.nodes.push({ type, issue: { identifier: from, state: { type: "started" } } });
+  }
   const sent: string[] = [];
   /** What the read of a conversation answers for the cursor it was asked for, in place of the comments above. */
   const pages: { answer?: (after: string | null) => Response } = {};
+  /** What an operation answers in place of the fake; undefined goes on with the fake. */
+  const instead = new Map<string, () => Response | undefined>();
+  /** The inputs of the relations Klyro created. */
+  const relations: unknown[] = [];
+  /** One relation per page, so that every read of two relations takes two. */
+  const single = <T>(all: T[], after: string | null) => {
+    const at = Number(after ?? 0);
+    return { nodes: all.slice(at, at + 1), pageInfo: { hasNextPage: at + 1 < all.length, endCursor: String(at + 1) } };
+  };
   const request: typeof fetch = async (_, options) => {
     const { query, variables: { id, input, filter, after } } = JSON.parse(String(options?.body));
     sent.push(query);
     const ok = (data: unknown) => Response.json({ data });
     const row = issues.get(id)!;
+    const other = instead.get(query)?.();
+    if (other !== undefined) return other;
     switch (query) {
       case operations.viewer.query: return ok({ viewer: { id: owner } });
       case operations.detail.query: return ok({ issue: row ?? null });
@@ -85,8 +102,19 @@ async function world() {
         const ref = seed("Zed/App#" + (issues.size + 1), { title: input.title, body: input.description });
         const created = issues.get(ticketShortId(ref))!;
         if (input.parentId) created.parent = { identifier: input.parentId };
+        created.labels.nodes.push(...(input.labelIds ?? []).map(named));
         return ok({ issueCreate: { success: true, issue: created } });
       }
+      case operations.relationsTo.query:
+        return ok({ issue: { inverseRelations: single(row.inverseRelations.nodes.map((r) => ({ type: r.type, issue: { id: r.issue.identifier } })), after) } });
+      case operations.relationsFrom.query: {
+        const from = [...issues.values()].flatMap((i) => i.inverseRelations.nodes.filter((r) => r.issue.identifier === id).map((r) => ({ type: r.type, relatedIssue: { id: i.id } })));
+        return ok({ issue: { relations: single(from, after) } });
+      }
+      case operations.createRelation.query:
+        relations.push(input);
+        relate(input.issueId, input.type, input.relatedIssueId);
+        return ok({ issueRelationCreate: { success: true } });
       case operations.updateIssue.query:
         updates.push(input);
         if (input.stateId) row.state = named(input.stateId);
@@ -109,7 +137,7 @@ async function world() {
     }
   };
   return {
-    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName,
+    tracker: new LinearTracker({ mapping: () => mapping, key: () => "fixture", cacheDir: dir }, request), owner, seed, issues, dir, teamLabels, createdLabels, updates, sent, pages, shownName, instead, relations, relate,
     commentAs(ref: TicketRef, login: string, body: string) {
       return { id: commentId(addComment(ticketShortId(ref), login, body).id) };
     },
@@ -257,5 +285,120 @@ describe("the read of a Linear conversation", () => {
     expect(w.sent.at(-1)?.replace(/\s+/g, " ")).toBe(
       "query Results($id: String!, $after: String) { issue(id: $id) { comments(first: 50, after: $after) { nodes { id url body createdAt editedAt user { id } } pageInfo { hasNextPage endCursor } } } }",
     );
+  });
+});
+
+describe("createTrack on Linear", () => {
+  const REPO = { owner: "Zed", repo: "App" };
+  const creations = (w: Awaited<ReturnType<typeof world>>) => w.sent.filter((query) => query === operations.createIssue.query).length;
+
+  it("refuses a repository other than the mapped one, and creates nothing", async () => {
+    const w = await world();
+    await expect(w.tracker.createTrack({ owner: "zed", repo: "other" }, "t", "b")).rejects.toThrow("belong to zed/app");
+    expect(w.sent).toEqual([]);
+  });
+
+  it("creates a missing track label first, and names no state", async () => {
+    const w = await world();
+    w.teamLabels.length = 0;
+    const { ref } = await w.tracker.createTrack(REPO, "t", "b");
+    expect(w.createdLabels).toEqual([marks.track]);
+    expect((await w.tracker.readTrack(ref, () => 0)).labelled).toBe(true);
+    expect(w.sent).not.toContain(operations.states.query);
+  });
+
+  it.each<[string, () => Response]>([
+    ["a 500", () => new Response("", { status: 500 })],
+    ["an answer that is cut short", () => new Response('{"data":{"issueCr')],
+  ])("sends its create request once on %s, and says the write is unconfirmed", async (_, answer) => {
+    const w = await world();
+    w.instead.set(operations.createIssue.query, answer);
+    await expect(w.tracker.createTrack(REPO, "t", "b")).rejects.toBeInstanceOf(TicketWriteUnconfirmedError);
+    expect(creations(w)).toBe(1);
+  });
+
+  it("gives Linear's own error for a refusal", async () => {
+    const w = await world();
+    w.instead.set(operations.createIssue.query, () => new Response("", { status: 403 }));
+    await expect(w.tracker.createTrack(REPO, "t", "b")).rejects.toMatchObject({ name: "LinearHttpError", status: 403 });
+    expect(creations(w)).toBe(1);
+  });
+
+  it.each([["read", operations.labels.query], ["creation", operations.createLabel.query]])("gives Linear's own error for a failed label %s, and creates no issue", async (_, query) => {
+    const w = await world();
+    w.teamLabels.length = 0;
+    w.instead.set(query, () => new Response("", { status: 500 }));
+    await expect(w.tracker.createTrack(REPO, "t", "b")).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
+    expect(creations(w)).toBe(0);
+  });
+});
+
+describe("addBlocker on Linear", () => {
+  /** The ticket APP-100, its blocker APP-101, and APP-102, whose relations fill the first page. */
+  async function pair() {
+    const w = await world();
+    const [ticket, blocker] = [w.seed("Zed/App#100"), w.seed("Zed/App#101")];
+    w.seed("Zed/App#102");
+    return { ...w, ticket, blocker, add: () => w.tracker.addBlocker(ticket, blocker) };
+  }
+
+  it("sends the blocker as issueId and the ticket as relatedIssueId", async () => {
+    const w = await pair();
+    expect(await w.add()).toBe(true);
+    expect(w.relations).toEqual([{ type: "blocks", issueId: "APP-101", relatedIssueId: "APP-100" }]);
+  });
+
+  it("sends no write for a link on the second page", async () => {
+    const w = await pair();
+    w.relate("APP-102", "blocks", "APP-100");
+    w.relate("APP-101", "blocks", "APP-100");
+    expect(await w.add()).toBe(false);
+    expect(w.relations).toEqual([]);
+  });
+
+  it("refuses the reverse of a link on the second page", async () => {
+    const w = await pair();
+    w.issues.delete("APP-101");
+    w.seed("Zed/App#101");
+    w.relate("APP-100", "blocks", "APP-102");
+    w.relate("APP-100", "blocks", "APP-101");
+    await expect(w.add()).rejects.toThrow(Refusal);
+    expect(w.sent.filter((query) => query === operations.relationsFrom.query)).toHaveLength(2);
+    expect(w.relations).toEqual([]);
+  });
+
+  it.each([["the blocker", "APP-101", "APP-100"], ["the ticket", "APP-100", "APP-101"]])("refuses to replace a duplicate relation from %s", async (_, from, to) => {
+    const w = await pair();
+    w.relate(from, "duplicate", to);
+    await expect(w.add()).rejects.toThrow(Refusal);
+    await expect(w.add()).rejects.toThrow('the relation "duplicate" in Linear');
+    expect(w.relations).toEqual([]);
+  });
+
+  it.each(["related", "similar"])("may replace a %s relation", async (type) => {
+    const w = await pair();
+    w.relate("APP-100", type, "APP-101");
+    expect(await w.add()).toBe(true);
+  });
+
+  it("settles a failed write by reading the links again", async () => {
+    const failed = () => new Response("", { status: 500 });
+    const there = await pair();
+    there.instead.set(operations.createRelation.query, () => {
+      there.relate("APP-101", "blocks", "APP-100");
+      return failed();
+    });
+    expect(await there.add()).toBe(true);
+
+    const gone = await pair();
+    gone.instead.set(operations.createRelation.query, failed);
+    await expect(gone.add()).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
+
+    const unread = await pair();
+    unread.instead.set(operations.createRelation.query, () => {
+      unread.instead.set(operations.relationsTo.query, () => new Response("", { status: 403 }));
+      return failed();
+    });
+    await expect(unread.add()).rejects.toMatchObject({ name: "LinearHttpError", status: 500 });
   });
 });

@@ -20,6 +20,7 @@ Run `klyro <command> --help` for each command's options.
 | Publish a reviewed brief and make the ticket ready | `klyro brief write <ticket> --file <file> --reviewed <record> --ready` |
 | Revise a brief | `klyro brief write <ticket> --file <file> --reviewed <record> --note "<what changed>"` |
 | Set a ticket's status | `klyro ticket status <ticket> <new|ready|working|review|held|done>` |
+| Make a ticket wait until another one is closed (the owner or a manager) | `klyro ticket block <ticket> --by <ticket>` |
 | Give a track a short name, or go back to the one from its title with `""` (never a worker) | `klyro track name <owner/repo#n> "<name>"` |
 | Change a track switch | Only the owner does, in their own terminal or on the Settings page; Klyro refuses it in a session |
 | Ask the owner | `klyro decision post --file <file>` (see the `klyro:decision-brief` skill) |

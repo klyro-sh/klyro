@@ -69,6 +69,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "ticket add": onRef,
   "ticket issue": NO_SUBJECT,
   "ticket close": onRef,
+  "ticket block": { subject: ({ args, options }) => [ref(args[0]), ref(options.by)] },
   "ticket priority": onRef,
   "ticket status": onRef,
   "ticket approve-merge": onRef,
