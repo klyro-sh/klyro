@@ -3,6 +3,7 @@ import { GitHubCodeHost } from "../github/codehost.js";
 import type { ChangeRef, ProviderId, TicketRef, TrackerId } from "../refs.js";
 import { type LinearSetup, NO_SETUP } from "../linear/config.js";
 import { retryingOnce } from "../once.js";
+import { type RepoAccess, repoAccess } from "./access.js";
 import type { CodeHost } from "./codehost.js";
 
 /** One code host per provider id. */
@@ -33,4 +34,9 @@ const CODE_HOST_OF: Readonly<Record<TrackerId, ProviderId>> = { github: "github"
 /** The code host a ticket's or change's ref belongs to. */
 export function codeHostFor(hosts: CodeHosts, ref: TicketRef | ChangeRef): CodeHost {
   return hosts[CODE_HOST_OF[ref.provider]];
+}
+
+/** The repo access of the code host a ticket's or change's ref belongs to; unlike `codeHostFor`, it needs no sign-in. */
+export function repoAccessFor(ref: TicketRef | ChangeRef): RepoAccess {
+  return repoAccess[CODE_HOST_OF[ref.provider]];
 }

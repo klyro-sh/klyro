@@ -1,6 +1,6 @@
 import { mkdir, rm, stat } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
-import { repoAccess } from "../codehost/access.js";
+import { repoAccessFor } from "../codehost/registry.js";
 import type { Runner, RunResult } from "../exec.js";
 import { parseRepo } from "../github/refs.js";
 import { inSession } from "../owner-only.js";
@@ -49,7 +49,7 @@ export async function checkoutForBrief(run: Runner, env: Env, cwd: string, ref: 
     throw new Refusal(`${safeText(path)} is there already; delete it first, then run this again.`);
   }
   try {
-    const cloned = await repoAccess.github.checkout(run, owner, repo, path);
+    const cloned = await repoAccessFor(ref).checkout(run, owner, repo, path);
     if (cloned.code !== 0) throw new Error(`could not check out ${owner}/${repo}: ${gitSaid(cloned)}`);
     return { ...(await headOf(run, path, `${owner}/${repo}`)), path };
   } catch (error) {
