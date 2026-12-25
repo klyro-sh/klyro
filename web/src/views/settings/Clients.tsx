@@ -109,7 +109,7 @@ function Client({ client, alike, signingKeys, noPasskey, remote, busy, onRevoke,
                   To register its signing key, first register a passkey on this Mac, under Passkey on this page.
                 </p>
               ) : (
-                <Button variant="secondary" disabled={busy} aria-label={`Register a signing key for ${about}`} aria-describedby={describedBy} onClick={() => onRegister(client)}>
+                <Button variant="secondary" disabled={busy} aria-label={`Register its signing key: ${about}`} aria-describedby={describedBy} onClick={() => onRegister(client)}>
                   Register its signing key
                 </Button>
               )

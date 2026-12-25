@@ -397,7 +397,7 @@ describe("the app's signing keys", () => {
   const MCP: ClientRow = { ...APP, id: "aaaaaaaa-1111-4222-8333-444455556666", name: "Editor", kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"] };
   const KEY: SigningKeyRow = { id: FIRST.id, client: ID, label: "My phone", registeredAt: at0, keyKind: { algorithm: "ES256", quantumSafe: false } };
   const lineOf = (publicKey: string, client = ID) => `klyro-key-1.${client}.${publicKey}.fake-proof`;
-  const REGISTER = "Register a signing key for Klyro";
+  const REGISTER = "Register its signing key: Klyro";
   const YES = "The same: register it";
   const UNREAD = "The signing keys could not be read";
   const actionOf = (publicKey: string) => ({ id: "device-key-add", client: ID, publicKey, proof: "fake-proof", label: "My phone" });
