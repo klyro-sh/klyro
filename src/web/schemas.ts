@@ -1,5 +1,7 @@
 import { z } from "zod";
 import { GATE_NAMES } from "../config.js";
+import { FIRST_COUNTER } from "../crypto/device-signature.js";
+import { deviceForm } from "../decisions/device-answers.js";
 import { ASK_FIRST, BATCH_MAX } from "../decisions/model.js";
 import { CLIENT_SCOPES } from "../identity/oauth.js";
 import {
@@ -363,8 +365,9 @@ export const batchAnsweredSchema = z.strictObject({ decisions: z.array(decisionV
 export const decisionsSchema = z
   .strictObject({
     decisions: z.array(decisionViewSchema),
-    /** Whether a passkey that signs on this page is registered. */
-    passkey: z.boolean(),
+    passkey: z
+      .boolean()
+      .describe("For a browser, whether a passkey that signs on this page is registered. For the mobile app's access token, whether the app could answer now: the token holds the scope answer, and the client has a signing key registered for this page; false too when that cannot be read"),
     remote: z.boolean().optional(),
     /** Served over Tailscale: whether `remote.full` is on, so the page shows every view. */
     full: z.boolean().optional(),
@@ -380,6 +383,23 @@ export const sessionsSchema = z.strictObject({ sessions: z.array(sessionRow), wo
 export const webauthnOptionsSchema = z.record(z.string(), z.unknown()).meta({ id: "WebAuthnOptions", description: "PublicKeyCredentialCreationOptionsJSON or PublicKeyCredentialRequestOptionsJSON" });
 /** A WebAuthn response (registration or assertion) as JSON. */
 const webauthnResponse = z.record(z.string(), z.unknown()).meta({ id: "WebAuthnResponse" });
+/**
+ * What signs an answer. The first form takes any object, so the second only
+ * describes the app's: one that is malformed still reaches the signer, which refuses it.
+ */
+const answerAssertion = z.union([
+  webauthnResponse,
+  deviceForm.meta({ id: "DeviceAssertion", description: "The mobile app's signature with its own signing key, over the challenge issued to it. It counts only with the app's access token" }),
+]);
+/** What the two challenge routes of decision answers answer. */
+export const answerChallengeSchema = z
+  .looseObject({
+    device: z
+      .strictObject({ keyId: z.string().describe("The id of the client's signing key"), counter: z.int().min(FIRST_COUNTER).describe("The highest counter accepted from that key; sign with a higher one") })
+      .optional()
+      .describe("Only for the mobile app's access token, which signs challenge with its own key"),
+  })
+  .meta({ id: "AnswerChallenge", description: "PublicKeyCredentialRequestOptionsJSON, and for the mobile app what its signing key needs" });
 
 // ---- request bodies ----
 
@@ -389,8 +409,8 @@ export const answerBody = z
     chosen: z.string().min(1).max(40),
     note: z.string().max(4000).default(""),
     digest: z.string().max(100),
-    /** A WebAuthn assertion for the challenge issued for this answer; needed when the answer must be signed. */
-    assertion: webauthnResponse.optional(),
+    /** A signature over the challenge issued for this answer; needed when the answer must be signed. */
+    assertion: answerAssertion.optional(),
   })
   .meta({ id: "AnswerRequest" });
 
@@ -401,8 +421,8 @@ export const batchAnswerBody = z
   .strictObject({
     entries: batchEntries,
     chosen: z.string().min(1).max(40),
-    /** A WebAuthn assertion for the batch challenge issued for this list. */
-    assertion: webauthnResponse,
+    /** A signature over the batch challenge issued for this list. */
+    assertion: answerAssertion,
   })
   .meta({ id: "BatchAnswerRequest" });
 

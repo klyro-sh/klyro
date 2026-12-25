@@ -3,7 +3,7 @@
   "info": {
     "title": "Klyro API",
     "version": "1",
-    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. On both pages, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered. A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. It never stands in for a passkey's signature, nor a signature for it. Over Tailscale the mobile app's OAuth access token, sent the same way, opens the operations with `x-klyro-app-scope` when it holds that scope, and answers 403 on any other but those five. `x-klyro-remote` on each operation says what it does over Tailscale."
+    "description": "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin, which only a POST let in by the mobile app's access token may leave out. Over Tailscale only the owner's Tailscale login gets in. On both pages, while `identity.signIn` is on, every call but getIdentity, postSignInOptions, postSignIn, postPasskeyOptions, postPasskeyRegister also needs `Authorization: Bearer <token>` with the token postSignIn or postPasskeyRegister answered. A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. It never stands in for a passkey's signature, nor a signature for it. Over Tailscale the mobile app's OAuth access token, sent the same way, opens the operations with `x-klyro-app-scope` when it holds that scope, and answers 403 on any other but those five. The operations with the scope answer also need a signing key of the app, which the owner registers in Settings > Access on Klyro's Mac, and answer 403 without one. `x-klyro-remote` on each operation says what it does over Tailscale."
   },
   "servers": [
     {
@@ -496,9 +496,10 @@
     "/decisions/{id}/challenge": {
       "post": {
         "operationId": "postDecisionChallenge",
-        "summary": "Passkey options to sign one answer",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "summary": "Passkey options to sign one answer; the mobile app signs their challenge with its own key",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
         "x-klyro-remote": "allowed",
+        "x-klyro-app-scope": "answer",
         "parameters": [
           {
             "name": "id",
@@ -526,7 +527,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WebAuthnOptions"
+                  "$ref": "#/components/schemas/AnswerChallenge"
                 }
               }
             }
@@ -547,9 +548,10 @@
     "/decisions/{id}/answer": {
       "post": {
         "operationId": "postDecisionAnswer",
-        "summary": "Answer a decision; one that needs a signature carries the passkey assertion",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "summary": "Answer a decision; one that needs a signature carries the passkey assertion, or the mobile app's signature",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
         "x-klyro-remote": "allowed",
+        "x-klyro-app-scope": "answer",
         "parameters": [
           {
             "name": "id",
@@ -598,9 +600,10 @@
     "/decision-batch/challenge": {
       "post": {
         "operationId": "postDecisionBatchChallenge",
-        "summary": "Passkey options to sign one answer to several trust decisions",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "summary": "Passkey options to sign one answer to several trust decisions; the mobile app signs their challenge with its own key",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
         "x-klyro-remote": "allowed",
+        "x-klyro-app-scope": "answer",
         "requestBody": {
           "required": true,
           "content": {
@@ -617,7 +620,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/WebAuthnOptions"
+                  "$ref": "#/components/schemas/AnswerChallenge"
                 }
               }
             }
@@ -638,9 +641,10 @@
     "/decision-batch/answer": {
       "post": {
         "operationId": "postDecisionBatchAnswer",
-        "summary": "Answer several trust decisions with one passkey signature",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "summary": "Answer several trust decisions with one signature, of a passkey or the mobile app's key",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
         "x-klyro-remote": "allowed",
+        "x-klyro-app-scope": "answer",
         "requestBody": {
           "required": true,
           "content": {
@@ -947,7 +951,7 @@
       "post": {
         "operationId": "postPasskeyOptions",
         "summary": "Options to register a passkey on this page; over Tailscale it needs a one-time code from the local Settings page or `klyro remote enroll`, and on localhost while sign-in is on one from `klyro identity code`",
-        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+        "description": "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
         "x-klyro-remote": "allowed",
         "requestBody": {
           "required": true,
@@ -1965,6 +1969,7 @@
         "summary": "Take back an open decision (`klyro decision withdraw`)",
         "description": "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it.",
         "x-klyro-remote": "allowed",
+        "x-klyro-app-scope": "answer",
         "parameters": [
           {
             "name": "id",
@@ -3485,6 +3490,34 @@
         ],
         "additionalProperties": false
       },
+      "AnswerChallenge": {
+        "type": "object",
+        "properties": {
+          "device": {
+            "description": "Only for the mobile app's access token, which signs challenge with its own key",
+            "type": "object",
+            "properties": {
+              "keyId": {
+                "type": "string",
+                "description": "The id of the client's signing key"
+              },
+              "counter": {
+                "type": "integer",
+                "minimum": 1,
+                "maximum": 9007199254740991,
+                "description": "The highest counter accepted from that key; sign with a higher one"
+              }
+            },
+            "required": [
+              "keyId",
+              "counter"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": {},
+        "description": "PublicKeyCredentialRequestOptionsJSON, and for the mobile app what its signing key needs"
+      },
       "AnswerChallengeRequest": {
         "type": "object",
         "properties": {
@@ -3522,7 +3555,14 @@
             "maxLength": 100
           },
           "assertion": {
-            "$ref": "#/components/schemas/WebAuthnResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebAuthnResponse"
+              },
+              {
+                "$ref": "#/components/schemas/DeviceAssertion"
+              }
+            ]
           }
         },
         "required": [
@@ -3804,7 +3844,14 @@
             "maxLength": 40
           },
           "assertion": {
-            "$ref": "#/components/schemas/WebAuthnResponse"
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WebAuthnResponse"
+              },
+              {
+                "$ref": "#/components/schemas/DeviceAssertion"
+              }
+            ]
           }
         },
         "required": [
@@ -4545,7 +4592,8 @@
             }
           },
           "passkey": {
-            "type": "boolean"
+            "type": "boolean",
+            "description": "For a browser, whether a passkey that signs on this page is registered. For the mobile app's access token, whether the app could answer now: the token holds the scope answer, and the client has a signing key registered for this page; false too when that cannot be read"
           },
           "remote": {
             "type": "boolean"
@@ -4559,6 +4607,37 @@
           "passkey"
         ],
         "additionalProperties": false
+      },
+      "DeviceAssertion": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "const": "device"
+          },
+          "keyId": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$"
+          },
+          "counter": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "signature": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "kind",
+          "keyId",
+          "counter",
+          "signature"
+        ],
+        "additionalProperties": false,
+        "description": "The mobile app's signature with its own signing key, over the challenge issued to it. It counts only with the app's access token"
       },
       "Devices": {
         "type": "object",
@@ -4673,7 +4752,8 @@
                     "type": "string",
                     "enum": [
                       "read",
-                      "records"
+                      "records",
+                      "answer"
                     ]
                   }
                 },
@@ -6305,7 +6385,8 @@
                   "type": "string",
                   "enum": [
                     "read",
-                    "records"
+                    "records",
+                    "answer"
                   ]
                 },
                 "description": "The scopes the owner approved it for already; empty for a client not approved yet"
@@ -6337,7 +6418,8 @@
               "type": "string",
               "enum": [
                 "read",
-                "records"
+                "records",
+                "answer"
               ]
             },
             "description": "The scopes this request asks for"

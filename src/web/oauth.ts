@@ -3,7 +3,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { assertionOf, type ClientApproval, SignatureError, type Signer } from "../decisions/passkey.js";
 import { hashToken, newToken, sameHash } from "../identity/common.js";
-import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, type OAuthClient, type OAuthScope } from "../identity/oauth.js";
+import { ACCESS_TOKEN_MS, CLIENT_SCOPES, type IssuedTokens, MAX_APPROVED, MCP_SCOPES, type OAuthClient, type OAuthScope } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { Refusal } from "../refusal.js";
 import { safeText } from "../text.js";
@@ -22,7 +22,7 @@ import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded
 const MAX_OAUTH_BODY = 16 * 1024;
 
 /** The most a client of each kind gets. */
-const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read"], mcp: CLIENT_SCOPES };
+const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read"], mcp: MCP_SCOPES };
 
 /** How long a used code is remembered, so that a second use ends the tokens it gave. */
 const USED_CODE_MS = 60 * 60_000;
@@ -336,7 +336,7 @@ export class AuthorizationServer {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...CLIENT_SCOPES],
+      scopes_supported: [...MCP_SCOPES],
       authorization_response_iss_parameter_supported: true,
     };
   }

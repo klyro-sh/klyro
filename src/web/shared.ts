@@ -631,7 +631,7 @@ export interface SessionScreen {
 }
 
 /** What an OAuth client may be approved for (CLIENT_SCOPES in src/identity/oauth.ts). */
-export type OAuthScopeName = "read" | "records";
+export type OAuthScopeName = "read" | "records" | "answer";
 
 /** The one address of the Klyro mobile app: the server takes a client that registers exactly it as the app (clientKind), and the approval page opens no other private scheme. */
 export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
@@ -639,8 +639,8 @@ export const APP_REDIRECT_URI = "sh.klyro.app:/oauth/callback";
 /** What an OAuth client is: the mobile app, or any other client, which is an MCP client. */
 export type OAuthClientKind = "app" | "mcp";
 
-/** What the mobile app may be granted, and so the only scope a route may ask of its token (`appScope` in src/web/api.ts). */
-export type AppScope = "read";
+/** The scopes a route may ask of the mobile app's token (`appScope` in src/web/api.ts). No client can be granted `answer` until klyro-sh/klyro#779. */
+export type AppScope = "read" | "answer";
 
 /** What a client is. Only its registered address decides, never what else it sent, and the kind is not stored. */
 export function clientKind(client: { readonly redirectUris: readonly string[] }): OAuthClientKind {

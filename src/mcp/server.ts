@@ -13,7 +13,7 @@ import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 // Types only: erased at compile time, so the server loads none of the commands' file, GitHub or environment code.
 import type { FrictionInput } from "../commands/extras.js";
 import type { FindingInput } from "../commands/findings.js";
-import type { OAuthScope } from "../identity/oauth.js";
+import { MCP_SCOPES, type McpScope } from "../identity/oauth.js";
 import type { LoggedFinding } from "../findings.js";
 import { FINDING_PRIORITIES, findingState, parsePriority, parseWhere } from "../findings.js";
 import { FRICTION_STATUSES, HANDLES } from "../friction.js";
@@ -60,15 +60,14 @@ export interface McpLocalOptions {
 }
 
 /** The tools each scope of an HTTP client gives; stdio has them all. */
-const SCOPE_TOOLS: Readonly<Record<OAuthScope, readonly string[]>> = {
+const SCOPE_TOOLS: Readonly<Record<McpScope, readonly string[]>> = {
   read: ["tracks_list", "track_show", "ticket_show", "decisions_list", "decision_show"],
   records: ["finding_add", "friction_add"],
 };
-const ALL_SCOPES: readonly OAuthScope[] = ["read", "records"];
 
 /** The scope the tool `name` needs, or undefined when there is no such tool. */
-export function toolScope(name: unknown): OAuthScope | undefined {
-  return ALL_SCOPES.find((scope) => SCOPE_TOOLS[scope].some((tool) => tool === name));
+export function toolScope(name: unknown): McpScope | undefined {
+  return MCP_SCOPES.find((scope) => SCOPE_TOOLS[scope].some((tool) => tool === name));
 }
 
 const UNTRUSTED =
@@ -316,7 +315,7 @@ async function answer<T extends Record<string, unknown>>(schema: z.ZodType<T>, f
 }
 
 /** The server with the tools of `scopes`; stdio passes undefined and gets them all, and `decision_withdraw` through `local`. */
-export function createMcpServer(services: McpServices, scopes: readonly OAuthScope[] = ALL_SCOPES, local: McpLocalOptions = {}): McpServer {
+export function createMcpServer(services: McpServices, scopes: readonly McpScope[] = MCP_SCOPES, local: McpLocalOptions = {}): McpServer {
   const server = new McpServer({ name: "klyro", version: "1" });
   if (scopes.includes("read")) registerReadTools(server, services);
   if (scopes.includes("records")) registerRecordTools(server, services);

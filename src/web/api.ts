@@ -5,6 +5,7 @@ import { marksFor } from "../tracker/marks.js";
 import { KLYRO_VERSION } from "../version.js";
 import {
   answerBody,
+  answerChallengeSchema,
   answeredSchema,
   batchAnswerBody,
   batchAnsweredSchema,
@@ -99,7 +100,7 @@ import {
   remoteViewSchema,
   signedBody,
 } from "./schemas-admin.js";
-import type { AppScope, MetaView } from "./shared.js";
+import type { AppScope, MetaView, OAuthScopeName } from "./shared.js";
 
 /**
  * Klyro's JSON API, version 1 (SPEC "API"). This table is the one list of
@@ -169,10 +170,10 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "getEvents", method: "GET", path: "/events", summary: "Live updates as server-sent events (FeedEvent): new or changed decisions, stuck or waiting workers, merges, tickets closed as already fixed", response: "event-stream", remote: "read" },
   { id: "getOpenApi", method: "GET", path: "/openapi.json", summary: "This document", response: z.record(z.string(), z.unknown()), remote: "read", appScope: "read" },
   { id: "getMeta", method: "GET", path: "/meta", summary: "Klyro's version, the API's version, and the oldest API version a mobile app may be built for", response: metaSchema, remote: "read", appScope: "read" },
-  { id: "postDecisionChallenge", method: "POST", path: "/decisions/{id}/challenge", summary: "Passkey options to sign one answer", body: challengeBody, response: webauthnOptionsSchema, remote: "allowed" },
-  { id: "postDecisionAnswer", method: "POST", path: "/decisions/{id}/answer", summary: "Answer a decision; one that needs a signature carries the passkey assertion", body: answerBody, response: answeredSchema, remote: "allowed" },
-  { id: "postDecisionBatchChallenge", method: "POST", path: "/decision-batch/challenge", summary: "Passkey options to sign one answer to several trust decisions", body: batchChallengeBody, response: webauthnOptionsSchema, remote: "allowed" },
-  { id: "postDecisionBatchAnswer", method: "POST", path: "/decision-batch/answer", summary: "Answer several trust decisions with one passkey signature", body: batchAnswerBody, response: batchAnsweredSchema, remote: "allowed" },
+  { id: "postDecisionChallenge", method: "POST", path: "/decisions/{id}/challenge", summary: "Passkey options to sign one answer; the mobile app signs their challenge with its own key", body: challengeBody, response: answerChallengeSchema, remote: "allowed", appScope: "answer" },
+  { id: "postDecisionAnswer", method: "POST", path: "/decisions/{id}/answer", summary: "Answer a decision; one that needs a signature carries the passkey assertion, or the mobile app's signature", body: answerBody, response: answeredSchema, remote: "allowed", appScope: "answer" },
+  { id: "postDecisionBatchChallenge", method: "POST", path: "/decision-batch/challenge", summary: "Passkey options to sign one answer to several trust decisions; the mobile app signs their challenge with its own key", body: batchChallengeBody, response: answerChallengeSchema, remote: "allowed", appScope: "answer" },
+  { id: "postDecisionBatchAnswer", method: "POST", path: "/decision-batch/answer", summary: "Answer several trust decisions with one signature, of a passkey or the mobile app's key", body: batchAnswerBody, response: batchAnsweredSchema, remote: "allowed", appScope: "answer" },
   { id: "postSettings", method: "POST", path: "/settings", summary: "Change one setting or track switch; over Tailscale it must be signed", body: settingsBody, response: settingsResult, remote: "signed" },
   { id: "getRoles", method: "GET", path: "/roles", summary: "Each role's settings, shipped prompt and the owner's additions", response: rolesSchema, remote: "local-only" },
   { id: "postRoleSet", method: "POST", path: "/roles", summary: "Set a role's model, effort, auto-compact percentage or Remote Control", body: roleSetBody, response: roleSetResult, remote: "local-only" },
@@ -210,7 +211,7 @@ export const API_ROUTES: readonly ApiRoute[] = [
   { id: "postTicketPriority", method: "POST", path: "/tickets/priority", summary: "Put a ticket ahead of the others, or take that back (`klyro ticket priority <issue> on|off`); over Tailscale it must be signed", body: ticketPriorityBody, response: actionResultSchema, remote: "signed" },
   { id: "postFindingPromote", method: "POST", path: "/findings/promote", summary: `Turn a finding into a ${marksFor("github").status("new")} ticket on a track of its repo (\`klyro finding promote\`)`, body: findingPromoteBody, response: actionResultSchema, remote: "local-only" },
   { id: "postFindingDismiss", method: "POST", path: "/findings/dismiss", summary: "Close a finding that needs no work (`klyro finding dismiss`)", body: findingDismissBody, response: actionResultSchema, remote: "local-only" },
-  { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
+  { id: "postDecisionWithdraw", method: "POST", path: "/decisions/{id}/withdraw", summary: "Take back an open decision (`klyro decision withdraw`)", body: withdrawBody, response: actionResultSchema, remote: "allowed", appScope: "answer", remoteNote: "Served over Tailscale for a decision whose answer counts without a signature; one whose answer counts only when signed is withdrawn only on the localhost page. A trust-folder decision is withdrawn by no route: only Klyro's clerk closes it." },
   { id: "postRunner", method: "POST", path: "/jobs/runner", summary: "Run the runner now, or with peek show what it would claim (`klyro runner`)", body: runnerBody, response: actionResultSchema, remote: "local-only" },
   { id: "postClerk", method: "POST", path: "/jobs/clerk", summary: "Run the clerk now, or with dryRun show what it would do (`klyro clerk`)", body: clerkBody, response: actionResultSchema, remote: "local-only" },
   { id: "getAway", method: "GET", path: "/away", summary: "Whether away mode is on, and the away hours", response: awaySchema, remote: "read", appScope: "read" },
@@ -342,6 +343,15 @@ export interface RouteContext {
   readonly query: URLSearchParams;
   /** The parsed body, for a POST. */
   readonly body: unknown;
+  /** The mobile app whose access token let the request in. Only the Tailscale listener's token check sets it; absent for a browser and while sign-in is off. */
+  readonly app?: AppCaller;
+}
+
+/** The mobile app's OAuth client as the check of its access token found it, never as a request names it. */
+export interface AppCaller {
+  readonly id: string;
+  /** What the token holds. */
+  readonly scopes: readonly OAuthScopeName[];
 }
 
 export const SECURITY_HEADERS: Record<string, string> = {
@@ -377,7 +387,7 @@ export const ADMIN_ROUTE_IDS: readonly string[] = API_ROUTES.filter((r) => /^\/(
 
 const REMOTE_TEXT: Record<RemotePolicy, string> = {
   read: "Served over Tailscale.",
-  allowed: "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page.",
+  allowed: "Served over Tailscale; an answer that needs a signature is signed with a passkey registered on the Tailscale page, or by the mobile app with its own signing key.",
   signed: "Over Tailscale, refused unless `assertion` signs exactly this action (see postSignChallenge).",
   "local-only": "Refused over Tailscale unless `remote.full` is on.",
   "local-always": "Refused over Tailscale, even with `remote.full` on.",
@@ -445,12 +455,13 @@ export function buildOpenApi(routes: readonly ApiRoute[] = API_ROUTES): Record<s
       version: API_VERSION,
       description:
         "The API of Klyro's web server, on http://localhost:<inbox.port> and, with remote access on, on https://<machine>.ts.net[:port] through tailscale serve. " +
-        "Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin. Over Tailscale only the owner's Tailscale login gets in. " +
+        "Every request sends `X-Klyro: 1`; every POST sends JSON and the page's own Origin, which only a POST let in by the mobile app's access token may leave out. Over Tailscale only the owner's Tailscale login gets in. " +
         "On both pages, while `identity.signIn` is on, every call but " +
         `${OPEN_ROUTE_IDS.join(", ")} also needs \`Authorization: Bearer <token>\` with the token postSignIn or postPasskeyRegister answered. ` +
         "A token counts only on the page that issued it: on localhost with Host `localhost:<inbox.port>`, over Tailscale from the tailnet address it was issued to. " +
         "It never stands in for a passkey's signature, nor a signature for it. " +
         "Over Tailscale the mobile app's OAuth access token, sent the same way, opens the operations with `x-klyro-app-scope` when it holds that scope, and answers 403 on any other but those five. " +
+        "The operations with the scope answer also need a signing key of the app, which the owner registers in Settings > Access on Klyro's Mac, and answer 403 without one. " +
         "`x-klyro-remote` on each operation says what it does over Tailscale.",
     },
     servers: [{ url: API_PREFIX }],

@@ -20,7 +20,8 @@ export const MAX_CLIENT_CHALLENGES = 8;
 const counter = z.int().min(FIRST_COUNTER);
 const signature = z.string().min(1).max(200);
 
-const deviceForm = z.strictObject({ kind: z.literal("device"), keyId: z.string().regex(/^[0-9a-f]{64}$/), counter, signature });
+/** Exported for the API's document (src/web/schemas.ts); `readDeviceAssertion` is what checks one. */
+export const deviceForm = z.strictObject({ kind: z.literal("device"), keyId: z.string().regex(/^[0-9a-f]{64}$/), counter, signature });
 /** What the app sends where a page sends a WebAuthn assertion. */
 export type DeviceAssertion = z.infer<typeof deviceForm>;
 

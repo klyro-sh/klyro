@@ -81,10 +81,13 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   const passkeys = new PasskeyStore(join(dir, "passkey.json"), ownerKeyFile(dir));
   const remoteKeys = new RemoteKeyStore(join(dir, "remote-keys.json"), clock, remoteOwnerKeysFile(dir));
   const enrollment = new EnrollmentStore(join(dir, "remote-enroll.json"), clock);
+  const identity = new IdentityStore(dir, clock);
+  stores.push(identity);
   const inbox = new Inbox({
     store: new DecisionStore({ dir: join(dir, "decisions"), clock }),
     passkeys,
     remoteKeys,
+    appKeys: identity.appKeys,
     registry,
     events,
     blindPick: async () => ({ state: "failed", error: "off" }),
@@ -197,8 +200,6 @@ async function serve(options: { full?: boolean; peer?: Peer; signIn?: boolean; s
   } as unknown as AdminService;
   const roles = { view: async () => ({ roles: [], maxAdditions: 4000, passkey: false }) };
   const localLog: string[] = [];
-  const identity = new IdentityStore(dir, clock);
-  stores.push(identity);
   const codes = new EnrollmentStore(join(dir, "identity", "enroll.json"), clock);
   const signIn = options.signInConfig ?? signInConfig({ paths: { configFile }, clock });
   const feed = new LiveFeed({ store: inbox.store, registry, events, clock });
@@ -395,7 +396,7 @@ describe("an assertion that cannot be read, over Tailscale", () => {
   });
 });
 
-describe("the form of the app's signing key, which no route takes", () => {
+describe("the form of the app's signing key, sent without the app's token", () => {
   /** The app's client with a registered key, two decisions, and a well-formed signature of that key. */
   async function withKey() {
     const r = await serve({ full: true });
@@ -2043,13 +2044,15 @@ describe("the OAuth flow over Tailscale", () => {
 
 const APP = "sh.klyro.app:/oauth/callback";
 const API = `${ORIGIN}/api/v1`;
-/** The routes the mobile app's token opens. A new route belongs to this list, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
+/** The routes the mobile app's token opens. A new route belongs to this list, to APP_ANSWERS, to CLOSED_TO_APP or to OPEN_ROUTES, and someone decides which. */
 const APP_READS: Readonly<Record<string, string>> = {
   getNow: "/now", getWaiting: "/now/waiting", getShipped: "/shipped", getShippedDetails: "/shipped/details?pr=o/r%239", getTrackNames: "/tracks/names", getSettings: "/settings", getSettingsHelp: "/settings/help",
   getUpdates: "/updates", getDecisions: "/decisions", getSessions: "/sessions", getSessionScreen: "/sessions/klyro-worker-x/screen", getAway: "/away", getOpenApi: "/openapi.json", getMeta: "/meta",
 };
+/** The routes it opens with the scope `answer` and the client's signing key. */
+const APP_ANSWERS = ["postDecisionChallenge", "postDecisionAnswer", "postDecisionBatchChallenge", "postDecisionBatchAnswer", "postDecisionWithdraw"];
 const CLOSED_TO_APP = [
-  "getEvents", "postDecisionChallenge", "postDecisionAnswer", "postDecisionBatchChallenge", "postDecisionBatchAnswer", "postDecisionWithdraw", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
+  "getEvents", "postSettings", "getRoles", "postRoleSet", "postPromptChallenge", "postPrompt",
   "postUpdatesCheck", "postUpdatesRun", "postSignChallenge", "postSignOut", "postOAuthRequest", "postOAuthChallenge", "postOAuthAnswer", "getSessionTerminal", "postTrackAdd", "postTrackRemove", "postTrackName",
   "postSessionStart", "postSessionStop", "postSessionSend", "postSessionChoose", "postSessionPeek", "postTicketStatus", "postTicketClaim", "postTicketApproveMerge", "postTicketPriority", "postFindingPromote", "postFindingDismiss",
   "postRunner", "postClerk", "postAway", "getHealth", "postHealthAction", "getHealthJobs", "getImprove", "getMemoryDigest", "getMemory", "postMemoryForget", "postMemoryForgetChallenge", "postMemoryRulingChallenge", "postMemoryRuling",
@@ -2088,11 +2091,11 @@ async function appRig(options: Parameters<typeof serve>[0] = {}) {
     return { id, access: access ?? "", refresh: refreshToken ?? "", scope };
   };
   /** A client the store holds as approved, with a token for `resource`. */
-  const stored = async (origin: string, redirectUris: string[], resource: string) => {
+  const stored = async (origin: string, redirectUris: string[], resource: string, scopes: readonly ("read" | "answer")[] = ["read"]) => {
     const client = await r.identity.clients.register({ origin, redirectUris });
     if ("retryAfter" in client) throw new Error("no place for a client");
-    await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes: ["read"] });
-    return (await r.identity.clients.startFamily(client.id, origin, { family: `fake-test-family-${client.id}`, resource, scopes: ["read"] }))?.accessToken ?? "";
+    await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes });
+    return (await r.identity.clients.startFamily(client.id, origin, { family: `fake-test-family-${client.id}`, resource, scopes }))?.accessToken ?? "";
   };
   const read = (path: string, token?: string, headers: Record<string, string | undefined> = {}) => r.call(path, { headers: { ...(token !== undefined ? r.bearer(token) : {}), ...headers } });
   const session = await r.tokenOf(r.second);
@@ -2120,7 +2123,9 @@ describe("the mobile app over Tailscale: signing in", () => {
     const readsAll = async (token: string) => {
       for (const [route, path] of Object.entries(APP_READS)) {
         const [app, browser] = [await r.read(`/api/v1${path}`, token), await r.read(`/api/v1${path}`, r.session)];
-        expect([app.status, app.body], route).toEqual([browser.status, browser.body]);
+        // `passkey` says there whether the one who asks can sign, and this app cannot.
+        const shown = ({ body, json }: typeof app) => (route === "getDecisions" ? { ...json(), passkey: undefined } : body);
+        expect([app.status, shown(app)], route).toEqual([browser.status, shown(browser)]);
         expect(app.status, route).toBe(route === "getShippedDetails" ? 404 : 200);
       }
     };
@@ -2223,15 +2228,18 @@ describe("the mobile app over Tailscale: signing in", () => {
 describe("the mobile app over Tailscale: its token at the API", () => {
   it.each([false, true])("answers 403 on every other route, before a body is read or a handler runs (remote.full %s)", async (full) => {
     const r = await appRig({ full });
-    expect(API_ROUTES.map((route) => route.id).sort()).toEqual([...Object.keys(APP_READS), ...CLOSED_TO_APP, ...OPEN_ROUTES].sort());
+    expect(API_ROUTES.map((route) => route.id).sort()).toEqual([...Object.keys(APP_READS), ...APP_ANSWERS, ...CLOSED_TO_APP, ...OPEN_ROUTES].sort());
     const { access } = await r.granted();
+    const wider = await r.stored(ORIGIN, [APP], API, ["read", "answer"]);
     const everything = async () => [await r.state(), await readFile(r.file, "utf8"), await readFile(join(r.dir, "identity", "sessions.json"), "utf8"), [...r.seen], [...r.started], await r.inbox.store.list()];
     const before = await everything();
-    for (const route of API_ROUTES.filter((x) => CLOSED_TO_APP.includes(x.id))) {
+    for (const route of API_ROUTES.filter((x) => CLOSED_TO_APP.includes(x.id) || APP_ANSWERS.includes(x.id))) {
       const { path, method } = callFor(route);
-      // A body no route takes: reading it would answer 400.
-      const answer = await r.call(path, { method, headers: r.bearer(access), ...(method === "POST" ? { raw: "{" } : {}) });
-      expect([answer.status, answer.json()], route.id).toEqual([403, NOT_FOR_APP]);
+      for (const token of APP_ANSWERS.includes(route.id) ? [access] : [access, wider]) {
+        // A body no route takes: reading it would answer 400.
+        const answer = await r.call(path, { method, headers: r.bearer(token), ...(method === "POST" ? { raw: "{" } : {}) });
+        expect([answer.status, answer.json()], route.id).toEqual([403, NOT_FOR_APP]);
+      }
     }
     for (const [method, path] of [["POST", "/api/v1/now"], ["POST", "/api/v1/meta"], ["GET", "/api/v1/nope"], ["GET", "/api/v1/now/"], ["GET", "/api/v1/sessions/x/screen/y"], ["DELETE", "/api/v1/now"]] as const) {
       expect((await r.call(path, { method, headers: r.bearer(access) })).status, `${method} ${path}`).toBe(403);
@@ -2379,6 +2387,302 @@ describe("the mobile app over Tailscale: its token at the API", () => {
     release();
     await done;
     expect(await r.seenAt()).toEqual([new Date(r.clock.now()).toISOString()]);
+  });
+});
+
+describe("the mobile app over Tailscale: answering decisions", () => {
+  const NO_KEY = { error: "the app answers decisions here only with its own signing key: register it in Settings > Access on Klyro's Mac" };
+  type App = { id: string; access: string; device: SoftDevice };
+  type Options = { challenge: string; device?: { keyId: string; counter: number } };
+
+  /** The page with two phones, and apps the store holds as approved. */
+  async function answerRig(options: Parameters<typeof serve>[0] = {}) {
+    const r = await appRig(options);
+    /** An approved app with a token that holds `scopes`, and unless `key` is false a signing key. */
+    const app = async (scopes: readonly ("read" | "answer")[] = ["read", "answer"], key = true): Promise<App> => {
+      const client = await r.identity.clients.register({ origin: ORIGIN, name: "Klyro", redirectUris: [APP] });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      await r.identity.clients.confirm(client, { credentialId: r.first.id, registered: async () => true, scopes });
+      const tokens = await r.identity.clients.startFamily(client.id, ORIGIN, { family: `fake-family-${client.id}`, resource: API, scopes });
+      const device = new SoftDevice();
+      if (key) await addKey(r.identity, client.id, { device, label: "Owner's phone" });
+      return { id: client.id, access: tokens?.accessToken ?? "", device };
+    };
+    /** A request as the app sends it: with its token and no Origin. */
+    const post = (from: App, path: string, body: unknown, headers: Record<string, string | undefined> = {}) => r.call(`/api/v1${path}`, { body, headers: { ...r.bearer(from.access), Origin: undefined, ...headers } });
+    const signed = ({ device }: App, { challenge }: Options, counter: number) => ({ kind: "device", keyId: device.id, counter, signature: device.sign({ origin: ORIGIN, challenge, counter }) });
+    const decision = async (id: string, more: Record<string, unknown> = {}) => (await r.inbox.post(sampleDecision({ id, ...more }))).decision;
+    const trust = async (id: string) => (await r.inbox.post(sampleTrustDecision({ id }), { clerk: true })).decision;
+    const challenge = async (from: App, id: string): Promise<Options> => {
+      const issued = await post(from, `/decisions/${id}/challenge`, { chosen: "disk", note: "" });
+      expect(issued.status, issued.body).toBe(200);
+      return issued.json();
+    };
+    const body = async (id: string, assertion?: unknown) => ({ chosen: "disk", note: "", digest: (await r.inbox.store.get(id)).digest, ...(assertion !== undefined ? { assertion } : {}) });
+    const statusOf = async (id: string) => (await r.inbox.store.get(id)).status;
+    const lines = async () => (await r.activity.read(1_000)).reverse().map(({ at: _at, ...rest }) => rest);
+    const requireSignature = (on: boolean) => new TrackRegistry(join(r.dir, "tracks.json")).setSwitch(parseTicketRef("o/r#1"), "requireSignature", String(on));
+    const damageKeys = () => writeFile(r.identity.appKeys.file, "{");
+    /** The five routes, each with a body it takes. */
+    const five = async (): Promise<Array<[string, unknown]>> => {
+      const entries = [{ id: "trust-a", digest: (await r.inbox.store.get("trust-a")).digest }];
+      return [
+        ["/decisions/cache/challenge", { chosen: "disk", note: "" }],
+        ["/decisions/cache/answer", await body("cache")],
+        ["/decision-batch/challenge", { entries, chosen: "trust" }],
+        ["/decision-batch/answer", { entries, chosen: "trust", assertion: {} }],
+        ["/decisions/cache/withdraw", { reason: "not needed" }],
+      ];
+    };
+    /** Sends an app's request up to the middle of its body, once the first checks passed; `finish` sends the rest. */
+    const halfSent = async (from: App, path: string, sent: unknown) => {
+      const keys = vi.spyOn(r.identity.appKeys, "list");
+      const text = JSON.stringify(sent);
+      const headers = { Host: `${HOST}:8443`, "X-Forwarded-For": DEVICE, "Tailscale-User-Login": "owner@example.com", "X-Klyro": "1", "Content-Type": "application/json", "Content-Length": String(text.length), ...r.bearer(from.access) };
+      let req!: ReturnType<typeof request>;
+      const answer = new Promise<{ status: number; body: string }>((resolve, reject) => {
+        req = request({ host: "127.0.0.1", port: r.server.port, path: `/api/v1${path}`, method: "POST", headers }, (res) => {
+          let got = "";
+          res.on("data", (c) => (got += c));
+          res.on("end", () => resolve({ status: res.statusCode ?? 0, body: got }));
+        });
+        req.on("error", reject);
+      });
+      req.write(text.slice(0, 10));
+      await vi.waitFor(() => expect(keys).toHaveBeenCalled());
+      await Promise.all(keys.mock.results.map((result) => result.value as Promise<unknown>));
+      await r.identity.clients.idle();
+      keys.mockRestore();
+      return { finish: () => (req.end(text.slice(10)), answer) };
+    };
+    return { ...r, app, post, signed, decision, trust, challenge, body, statusOf, lines, requireSignature, damageKeys, five, halfSent };
+  }
+
+  it.each([false, true])("signs an answer and a trust batch with its own key and no Origin (remote.full %s)", async (full) => {
+    const r = await answerRig({ full });
+    const app = await r.app();
+    await r.decision("deploy", { askFirst: "production" });
+    const options = await r.challenge(app, "deploy");
+    expect(options.device).toEqual({ keyId: app.device.id, counter: 1 });
+    const done = await r.post(app, "/decisions/deploy/answer", await r.body("deploy", r.signed(app, options, 2)));
+    expect([done.status, done.json().settled, done.json().decision.answer.by], done.body).toEqual([200, true, "remote"]);
+    const entries = [];
+    for (const id of ["trust-a", "trust-b"]) entries.push({ id, digest: (await r.trust(id)).digest });
+    const batch = (await r.post(app, "/decision-batch/challenge", { entries, chosen: "trust" })).json() as Options;
+    // The counter the answer before used.
+    expect(batch.device).toEqual({ keyId: app.device.id, counter: 2 });
+    const all = await r.post(app, "/decision-batch/answer", { entries, chosen: "trust", assertion: r.signed(app, batch, 3) });
+    expect([all.status, all.json().decisions.map((d: { settled: boolean }) => d.settled)], all.body).toEqual([200, [true, true]]);
+    const device = { client: "mobile", device: app.id };
+    expect(await r.lines()).toEqual([
+      { actor: device, signed: true, action: "postDecisionAnswer", subject: "deploy", ok: true },
+      { actor: device, signed: true, action: "postDecisionBatchAnswer", subject: "trust-a trust-b", ok: true },
+    ]);
+  });
+
+  it.each([false, true])("signs a merge question while the Mac has a passkey and the page has none (remote.full %s)", async (full) => {
+    const r = await answerRig({ full });
+    const app = await r.app();
+    await r.registerLocal();
+    for (const key of [r.first, r.second]) await r.remoteKeys.remove(key.id);
+    await r.requireSignature(false);
+    await r.decision("merge-x", { askFirst: "merge" });
+    expect((await r.post(app, "/decisions/merge-x/answer", await r.body("merge-x"))).json().error).toContain("sign the answer in the app");
+    const options = await r.challenge(app, "merge-x");
+    const done = await r.post(app, "/decisions/merge-x/answer", await r.body("merge-x", r.signed(app, options, 2)));
+    expect([done.status, done.json().settled], done.body).toEqual([200, true]);
+  });
+
+  it("answers what needs no signature without one, and withdraws only what a browser may", async () => {
+    const r = await answerRig();
+    const app = await r.app();
+    for (const id of ["cache", "other"]) await r.decision(id);
+    await r.decision("deploy", { askFirst: "production" });
+    await r.trust("trust-a");
+    expect((await r.post(app, "/decisions/cache/answer", await r.body("cache"))).status).toBe(200);
+    const gone = await r.post(app, "/decisions/other/withdraw", { reason: "not needed" });
+    expect(gone.status, gone.body).toBe(200);
+    for (const id of ["deploy", "trust-a"]) {
+      const [own, browser] = [await r.post(app, `/decisions/${id}/withdraw`, { reason: "x" }), await r.call(`/api/v1/decisions/${id}/withdraw`, { body: { reason: "x" }, headers: r.bearer(r.session) })];
+      expect([own.status, own.body], id).toEqual([403, browser.body]);
+    }
+    expect([await r.statusOf("cache"), await r.statusOf("other"), await r.statusOf("deploy"), await r.statusOf("trust-a")]).toEqual(["answered", "withdrawn", "open", "open"]);
+    const line = (action: string, subject: string) => ({ actor: { client: "mobile", device: app.id }, signed: false, action, subject, ok: true });
+    expect(await r.lines()).toEqual([line("postDecisionAnswer", "cache"), line("postDecisionWithdraw", "other")]);
+  });
+
+  it("opens none of the five without the scope, or without a key, before a body is read", async () => {
+    const r = await answerRig();
+    await r.decision("cache");
+    await r.trust("trust-a");
+    const [reader, keyless] = [await r.app(["read"]), await r.app(["read", "answer"], false)];
+    for (const [path, body] of await r.five()) {
+      const refused = await r.post(reader, path, body);
+      expect([refused.status, refused.json()], path).toEqual([403, NOT_FOR_APP]);
+      const without = await r.post(keyless, path, body);
+      expect([without.status, without.json()], path).toEqual([403, NO_KEY]);
+      const torn = await r.call(`/api/v1${path}`, { raw: "{", headers: { ...r.bearer(keyless.access), Origin: undefined } });
+      expect([torn.status, torn.json()], path).toEqual([403, NO_KEY]);
+    }
+    expect([await r.statusOf("cache"), await r.statusOf("trust-a"), await r.lines()]).toEqual(["open", "open", []]);
+  });
+
+  it("refuses another client's key, a passkey, a used counter, another page's Origin and no X-Klyro", async () => {
+    const r = await answerRig();
+    const [app, other] = [await r.app(), await r.app()];
+    await r.decision("deploy", { askFirst: "production" });
+    await r.decision("later", { askFirst: "production" });
+    await r.decision("cache");
+    const answer = async (id: string, assertion: unknown, headers = {}) => (await r.post(app, `/decisions/${id}/answer`, await r.body(id, assertion), headers)).status;
+    const options = await r.challenge(app, "deploy");
+    expect(await answer("deploy", r.signed(other, options, 2))).toBe(403);
+    // Over the page's own challenge, with a passkey that signs there for a browser.
+    const browser = await r.call("/api/v1/decisions/deploy/challenge", { body: { chosen: "disk", note: "" }, headers: r.bearer(r.session) });
+    expect(browser.json()).not.toHaveProperty("device");
+    expect(await answer("deploy", r.second.sign(browser.json()))).toBe(403);
+    for (const headers of [{ Origin: "https://evil.example" }, { Origin: "null" }, { "X-Klyro": undefined }]) expect((await r.post(app, "/decisions/cache/answer", await r.body("cache"), headers)).status, JSON.stringify(headers)).toBe(403);
+    expect((await r.post(app, "/decisions/cache/answer", await r.body("cache"), { "Content-Type": "text/plain" })).status).toBe(415);
+    expect(await r.lines()).toEqual([]);
+    expect(await answer("deploy", r.signed(app, options, 2), { Origin: ORIGIN })).toBe(200);
+    expect(await answer("later", r.signed(app, await r.challenge(app, "later"), 2))).toBe(403);
+    expect([await r.statusOf("later"), await r.statusOf("cache")]).toEqual(["open", "open"]);
+    expect(await r.lines()).toHaveLength(1);
+  });
+
+  it("knows a client by its token alone: not by a body, a query or another's challenge", async () => {
+    const r = await answerRig();
+    const [a, b] = [await r.app(), await r.app()];
+    await r.decision("deploy", { askFirst: "production" });
+    const issued = await r.challenge(a, "deploy");
+    const own = r.signed(b, issued, 2);
+    expect((await r.post(b, "/decisions/deploy/answer", await r.body("deploy", own))).status).toBe(403);
+    expect((await r.post(b, `/decisions/deploy/answer?client=${a.id}`, await r.body("deploy", own))).status).toBe(403);
+    expect((await r.post(b, "/decisions/deploy/answer", { ...(await r.body("deploy", own)), client: a.id })).status).toBe(400);
+    expect((await r.post(b, `/decisions/deploy/challenge?client=${a.id}`, { chosen: "disk", note: "" })).json().device.keyId).toBe(b.device.id);
+    expect(await r.statusOf("deploy")).toBe("open");
+    const done = await r.post(a, `/decisions/deploy/answer?client=${b.id}`, await r.body("deploy", r.signed(a, issued, 2)));
+    expect(done.status, done.body).toBe(200);
+    expect((await r.lines()).map((l) => l.actor.device)).toEqual([a.id]);
+  });
+
+  it.each([
+    ["answer", "a revoked client", 401],
+    ["withdraw", "a revoked client", 401],
+    ["answer", "a removed key", 403],
+    ["withdraw", "a removed key", 403],
+    ["answer", "a damaged keys file", 500],
+    ["withdraw", "a damaged keys file", 500],
+  ])("asks again once the body of an unsigned %s is read: %s answers %i", async (route, what, status) => {
+    const r = await answerRig();
+    const app = await r.app();
+    await r.decision("cache");
+    const sending = await r.halfSent(app, `/decisions/cache/${route}`, route === "answer" ? await r.body("cache") : { reason: "not needed" });
+    if (what === "a revoked client") await new IdentityStore(r.dir, r.clock).clients.remove(app.id);
+    else if (what === "a removed key") await new IdentityStore(r.dir, r.clock).appKeys.remove(app.device.id);
+    else await r.damageKeys();
+    const answer = await sending.finish();
+    expect(answer.status, answer.body).toBe(status);
+    expect(answer.body).not.toContain(r.dir);
+    expect([await r.statusOf("cache"), await r.lines()]).toEqual(["open", []]);
+  });
+
+  it("changes nothing for a browser's session and for the open routes", async () => {
+    const r = await answerRig();
+    const app = await r.app();
+    await r.decision("deploy", { askFirst: "production" });
+    await r.decision("cache");
+    const auth = r.bearer(r.session);
+    const bare = await r.call("/api/v1/decisions/cache/answer", { body: await r.body("cache"), headers: { ...auth, Origin: undefined } });
+    expect([bare.status, bare.json()]).toEqual([403, { error: "missing Origin" }]);
+    const options = (await r.call("/api/v1/decisions/deploy/challenge", { body: { chosen: "disk", note: "" }, headers: auth })).json();
+    expect((await r.call("/api/v1/decisions/deploy/answer", { body: await r.body("deploy", r.signed(app, options, 2)), headers: auth })).status).toBe(403);
+    const open = await r.post(app, "/signin/options", {});
+    expect([open.status, open.json()]).toEqual([403, { error: "missing Origin" }]);
+    expect([await r.statusOf("deploy"), await r.statusOf("cache")]).toEqual(["open", "open"]);
+  });
+
+  it("is a request like any without a token while sign-in is off", async () => {
+    const r = await answerRig();
+    const app = await r.app();
+    await r.decision("cache");
+    await r.decision("deploy", { askFirst: "production" });
+    await r.trust("trust-a");
+    await writeFile(r.configFile, JSON.stringify({ timeZone: "UTC", identity: { signIn: false } }));
+    r.clock.advance(5_000);
+    for (const [path, body] of await r.five()) expect((await r.post(app, path, body)).json(), path).toEqual({ error: "missing Origin" });
+    const asked = await r.post(app, "/decisions/deploy/challenge", { chosen: "disk", note: "" }, { Origin: ORIGIN });
+    expect(asked.json()).not.toHaveProperty("device");
+    expect((await r.post(app, "/decisions/deploy/answer", await r.body("deploy", r.signed(app, asked.json(), 2)), { Origin: ORIGIN })).status).toBe(403);
+    expect((await r.post(app, "/decisions/cache/answer", await r.body("cache"), { Origin: ORIGIN })).status).toBe(200);
+    expect(await r.statusOf("deploy")).toBe("open");
+    expect(await r.lines()).toEqual([{ actor: { client: "remote-browser", device: null }, signed: false, action: "postDecisionAnswer", subject: "cache", ok: true }]);
+  });
+
+  it("answers 401 on the localhost page, and here once the client is revoked or its key removed in the terminal", async () => {
+    const r = await answerRig();
+    const [one, two] = [await r.app(), await r.app()];
+    await r.decision("cache");
+    await r.trust("trust-a");
+    const port = r.local.port;
+    for (const [path, body] of await r.five()) expect((await r.call(`/api/v1${path}`, { port, body, headers: r.bearer(one.access) })).status, path).toBe(401);
+    await new IdentityStore(r.dir, r.clock).clients.remove(one.id);
+    expect((await removeKey({ remoteKeys: r.remoteKeys, identity: r.identity }, two.device.id, () => {})).complete).toBe(true);
+    for (const app of [one, two]) for (const [path, body] of await r.five()) expect((await r.post(app, path, body)).status, path).toBe(401);
+    expect(await r.statusOf("cache")).toBe("open");
+  });
+
+  it("says in GET /decisions whether the client could answer now, always with the list", async () => {
+    const r = await answerRig();
+    const [app, reader, keyless] = [await r.app(), await r.app(["read"]), await r.app(["read", "answer"], false)];
+    await r.decision("cache");
+    const list = async (token: string) => {
+      const answer = await r.read("/api/v1/decisions", token);
+      expect(answer.status, answer.body).toBe(200);
+      const { passkey, ...rest } = answer.json();
+      expect(rest.decisions).toHaveLength(1);
+      return { passkey, rest };
+    };
+    const browser = await list(r.session);
+    expect(browser.passkey).toBe(true);
+    for (const [from, passkey] of [[app, true], [reader, false], [keyless, false]] as const) expect(await list(from.access)).toEqual({ passkey, rest: browser.rest });
+    await r.damageKeys();
+    expect(await list(app.access)).toEqual({ passkey: false, rest: browser.rest });
+  });
+
+  it("answers 500 with no path to the five while the keys file is damaged, and changes nothing", async () => {
+    const r = await answerRig();
+    const app = await r.app();
+    await r.decision("cache");
+    await r.trust("trust-a");
+    const requests = await r.five();
+    await r.damageKeys();
+    for (const [path, body] of requests) {
+      const failed = await r.post(app, path, body);
+      expect(failed.status, path).toBe(500);
+      expect(failed.body, path).not.toContain(r.dir);
+      expect(failed.body, path).not.toContain("device-keys");
+    }
+    expect(r.remoteLog.join("\n")).not.toContain(app.access);
+    expect([await r.statusOf("cache"), await r.statusOf("trust-a"), await r.lines()]).toEqual(["open", "open", []]);
+  });
+
+  it("shows its lines in the Activity view under the key's label, and by the bare id once the key is gone or unread", async () => {
+    const r = await answerRig({ full: true });
+    const app = await r.app();
+    await r.decision("cache");
+    expect((await r.post(app, "/decisions/cache/answer", await r.body("cache"))).status).toBe(200);
+    const devices = async () => {
+      const answer = (await r.read("/api/v1/admin/activity", r.session)).json();
+      expect(answer.entries).toMatchObject([{ client: "mobile", device: app.id }]);
+      return answer.devices;
+    };
+    expect(await devices()).toEqual([{ id: app.id, label: "Owner's phone" }]);
+    const kept = await readFile(r.identity.appKeys.file, "utf8");
+    await r.damageKeys();
+    expect(await devices()).toEqual([{ id: app.id }]);
+    await writeFile(r.identity.appKeys.file, kept);
+    await r.identity.appKeys.remove(app.device.id);
+    expect(await devices()).toEqual([{ id: app.id }]);
   });
 });
 

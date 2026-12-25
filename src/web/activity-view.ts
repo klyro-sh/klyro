@@ -28,7 +28,7 @@ export function activityFilter(query: URLSearchParams): ActivityFilter {
 
 export interface ActivitySources {
   readonly log: Pick<ActivityLog, "read">;
-  readonly identity: Pick<IdentityStore, "devices">;
+  readonly identity: { readonly devices: IdentityStore["devices"]; readonly appKeys: Pick<IdentityStore["appKeys"], "list"> };
   /** Klyro's own log, for why a file could not be read. */
   readonly report: (line: string) => void;
 }
@@ -42,14 +42,16 @@ export async function activityView({ log, identity, report }: ActivitySources, f
   const shown = (text: string): string => (remote ? withoutPaths(safeText(text)) : safeText(text));
   const rows = (await readable(log, report)).map((entry) => rowOf(entry, shown)).filter((row) => row !== undefined);
   const matching = rows.filter((row) => (filter.client === undefined || row.client === filter.client) && (filter.device === undefined || (row.device ?? NO_DEVICE) === filter.device));
-  const labels = await labelsOf(identity, report);
+  const labels = await labelsOf(async () => (await identity.devices()).map(({ id, label }) => [id, label]), "device names", report);
+  // A line of the mobile app has its client's id, which the owner named with the client's key.
+  const appLabels = await labelsOf(async () => (await identity.appKeys.list()).map(({ client, label }) => [client, label]), "names of the app's phones", report);
   const ids = new Set(rows.flatMap((row) => (row.device !== undefined ? [row.device] : [])));
   return {
     entries: matching.slice(0, ACTIVITY_SHOWN),
     more: matching.length > ACTIVITY_SHOWN,
     clients: ACTIVITY_CLIENTS.filter((client) => rows.some((row) => row.client === client)),
     devices: [...ids].map((id): ActivityDevice => {
-      const label = labels?.get(id);
+      const label = labels?.get(id) ?? appLabels?.get(id);
       return { id, ...(label !== undefined ? { label: shown(label) } : {}) };
     }),
     ...(labels === undefined ? { devicesUnread: true as const } : {}),
@@ -72,12 +74,12 @@ function rowOf({ at, actor, signed, action, subject, ok }: ActivityEntry, shown:
   return { at, client: actor.client, ...(device !== undefined ? { device } : {}), signed, action: shown(action), ...(subject !== undefined ? { subject: shown(subject) } : {}), ok };
 }
 
-/** Each known device's label by its id as the answer shows it; undefined when the store cannot be read. */
-async function labelsOf(identity: ActivitySources["identity"], report: ActivitySources["report"]): Promise<ReadonlyMap<string, string> | undefined> {
+/** The labels one store gives, by id as the answer shows it; undefined when the store cannot be read. */
+async function labelsOf(read: () => Promise<ReadonlyArray<readonly [id: string, label: string]>>, what: string, report: ActivitySources["report"]): Promise<ReadonlyMap<string, string> | undefined> {
   try {
-    return new Map((await identity.devices()).map(({ id, label }) => [safeText(id), label]));
+    return new Map((await read()).map(([id, label]) => [safeText(id), label]));
   } catch (error) {
-    report(`The activity page shows no device names: ${(error as Error).message}`);
+    report(`The activity page shows no ${what}: ${(error as Error).message}`);
     return undefined;
   }
 }

@@ -12,7 +12,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { API_PREFIX, API_ROUTES, apiPath, assertHandlers, buildOpenApi, matchRoute, openApiText } from "../src/web/api.js";
 import { FEED_HEARTBEAT_MS, FEED_POLL_MS, LiveFeed, type LiveFeedDeps, MAX_LISTENERS } from "../src/web/feed.js";
-import { type FeedEvent, feedEventSchema } from "../src/web/schemas.js";
+import { answerBody, type FeedEvent, feedEventSchema } from "../src/web/schemas.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
 
@@ -64,13 +64,27 @@ describe("the versioned API", () => {
     expect(doc.paths["/settings/help"]?.get).toMatchObject({ operationId: "getSettingsHelp", "x-klyro-remote": "read" });
   });
 
-  it("marks exactly the routes the mobile app's token opens, all of them reads over Tailscale", () => {
+  it("marks exactly the routes the mobile app's token opens: reads with read, and the five of decisions with answer", () => {
     const doc = buildOpenApi() as { paths: Record<string, Record<string, any>> };
     const marked = Object.entries(doc.paths).flatMap(([path, ops]) => Object.entries(ops).filter(([, op]) => "x-klyro-app-scope" in op).map(([method, op]) => `${method} ${path} ${op["x-klyro-app-scope"]}`));
     const open = ["/now", "/now/waiting", "/shipped", "/shipped/details", "/tracks/names", "/settings", "/settings/help", "/updates", "/decisions", "/sessions", "/sessions/{name}/screen", "/away", "/openapi.json", "/meta"];
-    expect(marked.sort()).toEqual(open.map((path) => `get ${path} read`).sort());
-    for (const route of API_ROUTES.filter((r) => r.appScope !== undefined)) expect([route.method, route.remote], route.id).toEqual(["GET", "read"]);
+    const answers = ["/decisions/{id}/challenge", "/decisions/{id}/answer", "/decision-batch/challenge", "/decision-batch/answer", "/decisions/{id}/withdraw"];
+    expect(marked.sort()).toEqual([...open.map((path) => `get ${path} read`), ...answers.map((path) => `post ${path} answer`)].sort());
+    for (const route of API_ROUTES.filter((r) => r.appScope === "read")) expect([route.method, route.remote], route.id).toEqual(["GET", "read"]);
+    expect(API_ROUTES.filter((r) => r.appScope === "answer").map((r) => r.id).sort()).toEqual(["postDecisionAnswer", "postDecisionBatchAnswer", "postDecisionBatchChallenge", "postDecisionChallenge", "postDecisionWithdraw"]);
     expect(API_ROUTES.find((r) => r.id === "getMeta")).toMatchObject({ path: "/meta", remote: "read" });
+  });
+
+  it("describes both forms of an answer's assertion, and takes any object as before", () => {
+    const { schemas } = (buildOpenApi() as { components: { schemas: Record<string, any> } }).components;
+    const both = { anyOf: [{ $ref: "#/components/schemas/WebAuthnResponse" }, { $ref: "#/components/schemas/DeviceAssertion" }] };
+    for (const name of ["AnswerRequest", "BatchAnswerRequest"]) expect(schemas[name].properties.assertion, name).toEqual(both);
+    expect([schemas.DeviceAssertion.required, schemas.DeviceAssertion.properties.kind.const]).toEqual([["kind", "keyId", "counter", "signature"], "device"]);
+    expect(schemas.AnswerChallenge.required).toBeUndefined();
+    expect(schemas.AnswerChallenge.properties.device.required).toEqual(["keyId", "counter"]);
+    // A new key starts at 1, and a stored counter only rises.
+    expect(schemas.AnswerChallenge.properties.device.properties.counter.minimum).toBe(1);
+    for (const assertion of [{ kind: "device", keyId: "x", extra: 1 }, {}]) expect(answerBody.parse({ chosen: "a", digest: "d", assertion }).assertion).toEqual(assertion);
   });
 
   it("refuses a server whose handlers disagree with the table", () => {

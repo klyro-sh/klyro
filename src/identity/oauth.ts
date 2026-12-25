@@ -14,8 +14,15 @@ import { fileExists, hashToken, IDENTITY_LOCK, newToken, readStore, sameHash, TO
  * `IdentityStore` holds this store as `clients`, so a reset or a removed
  * passkey reaches both.
  */
-/** What an OAuth client may be granted: for an MCP client the MCP read tools, and the two that record a finding or a friction entry; for the mobile app the API's read routes. */
-export const CLIENT_SCOPES = ["read", "records"] as const;
+/** What an MCP client may be granted: the MCP read tools, and the two that record a finding or a friction entry. */
+export const MCP_SCOPES = ["read", "records"] as const;
+export type McpScope = (typeof MCP_SCOPES)[number];
+/**
+ * Every scope the file may hold. For the mobile app `read` opens the API's read
+ * routes and `answer` the five that answer and withdraw decisions. No client can
+ * be granted `answer` until klyro-sh/klyro#779 (KIND_SCOPES in src/web/oauth.ts).
+ */
+export const CLIENT_SCOPES = [...MCP_SCOPES, "answer"] as const;
 export type OAuthScope = (typeof CLIENT_SCOPES)[number];
 
 export const ACCESS_TOKEN_MS = 60 * 60_000;

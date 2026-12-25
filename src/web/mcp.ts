@@ -1,7 +1,7 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
 import type { Clock } from "../clock.js";
-import { CLIENT_SCOPES, type OAuthScope } from "../identity/oauth.js";
+import { MCP_SCOPES, type McpScope } from "../identity/oauth.js";
 import type { IdentityStore } from "../identity/store.js";
 import { createMcpServer, type McpReadServices, type McpServices, type McpWriteServices, toolScope } from "../mcp/server.js";
 import { RateLimitedError } from "../tracker/tracker.js";
@@ -91,7 +91,8 @@ export interface McpEndpointDeps {
   readonly log?: ((line: string) => void) | undefined;
 }
 
-type AcceptedClient = NonNullable<Awaited<ReturnType<typeof checkAccessToken>>>;
+/** `scopes`: those of the token that count at this endpoint. */
+type AcceptedClient = Omit<NonNullable<Awaited<ReturnType<typeof checkAccessToken>>>, "scopes"> & { readonly scopes: readonly McpScope[] };
 
 export class McpEndpoint {
   private readonly resource: string;
@@ -114,7 +115,7 @@ export class McpEndpoint {
       if (mcp === undefined) throw notFound();
       await checkClientRequest(req, this.deps, this.page, path === MCP_PATH ? "POST" : "GET");
       if (path === MCP_PATH) await this.serve(req, res, mcp);
-      else sendJson(res, 200, { resource: this.resource, authorization_servers: [this.page.origin], scopes_supported: [...CLIENT_SCOPES], bearer_methods_supported: ["header"] });
+      else sendJson(res, 200, { resource: this.resource, authorization_servers: [this.page.origin], scopes_supported: [...MCP_SCOPES], bearer_methods_supported: ["header"] });
     } catch (error) {
       if (error instanceof OAuthError) sendJson(res, error.status, { error: error.code, error_description: error.message }, error.headers);
       // Nobody is there to answer when the client went away while it sent its body.
@@ -151,21 +152,21 @@ export class McpEndpoint {
     const found = sent === undefined ? undefined : await checkAccessToken(this.deps, sent, this.resource);
     // Asked after the token, which does not count either while sign-in is off.
     if (!(await signInNeeded(this.deps))) throw notFound();
-    if (found !== undefined) return found;
-    if (sent === undefined) throw new OAuthError(401, "invalid_request", "an access token is needed", this.challenge(CLIENT_SCOPES));
-    throw new OAuthError(401, "invalid_token", "the access token does not count here", this.challenge(CLIENT_SCOPES, "invalid_token"));
+    if (found !== undefined) return { ...found, scopes: MCP_SCOPES.filter((s) => found.scopes.includes(s)) };
+    if (sent === undefined) throw new OAuthError(401, "invalid_request", "an access token is needed", this.challenge(MCP_SCOPES));
+    throw new OAuthError(401, "invalid_token", "the access token does not count here", this.challenge(MCP_SCOPES, "invalid_token"));
   }
 
   /** Refuses a call of a tool the token's scopes do not give. A tool that does not exist is left to the SDK. */
-  private needScope(message: object, scopes: readonly OAuthScope[]): void {
+  private needScope(message: object, scopes: readonly McpScope[]): void {
     const { method, params } = message as { readonly method?: unknown; readonly params?: { readonly name?: unknown } | null };
     const needed = method === "tools/call" ? toolScope(params?.name) : undefined;
     if (needed === undefined || scopes.includes(needed)) return;
-    const wanted = CLIENT_SCOPES.filter((s) => s === needed || scopes.includes(s));
+    const wanted = MCP_SCOPES.filter((s) => s === needed || scopes.includes(s));
     throw new OAuthError(403, "insufficient_scope", `this tool needs the scope ${needed}`, this.challenge(wanted, "insufficient_scope"));
   }
 
-  private challenge(scopes: readonly OAuthScope[], error?: string): Readonly<Record<string, string>> {
+  private challenge(scopes: readonly McpScope[], error?: string): Readonly<Record<string, string>> {
     const parts = [...(error !== undefined ? [`error="${error}"`] : []), `resource_metadata="${this.metadataUrl}"`, `scope="${scopes.join(" ")}"`];
     return { "WWW-Authenticate": `Bearer ${parts.join(", ")}` };
   }
@@ -194,7 +195,7 @@ function jsonObject(text: string): object {
  * and sends the answer once the call has ended, also when the client is gone
  * by then. The transport sees only the three headers it needs, never the token.
  */
-async function answer(req: IncomingMessage, res: ServerResponse, url: string, message: object, services: McpServices, scopes: readonly OAuthScope[]): Promise<void> {
+async function answer(req: IncomingMessage, res: ServerResponse, url: string, message: object, services: McpServices, scopes: readonly McpScope[]): Promise<void> {
   const headers = new Headers();
   for (const name of ["accept", "content-type", "mcp-protocol-version"]) {
     const value = req.headers[name];
