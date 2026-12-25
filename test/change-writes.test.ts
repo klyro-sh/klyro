@@ -675,7 +675,7 @@ describe("klyro change view --save-body", () => {
     expect(w.pull.body).toBe(body);
   });
 
-  it.each(["", "b.md", "CLAUDE.md", "AGENTS.md", ".pr-body.md", "pr-body", "pr-body.txt", "pr-body.md.sh", "pr-body.x.md", "pr-body-A.md", "PR-BODY.md", "a/pr-body.md", "../pr-body.md", "/tmp/pr-body.md", "pr-body/x.md", "pr-body\\x.md", "pr-body\n.md", "pr-body.md\n", "pr-body x.md"])("refuses the file name %j before any request", async (file) => {
+  it.each(["", "notes.md", "CLAUDE.md", "AGENTS.md", ".pr-body.md", "pr-body", "pr-body.txt", "pr-body.md.sh", "pr-body.x.md", "pr-body-A.md", "PR-BODY.md", "a/pr-body.md", "../pr-body.md", "/tmp/pr-body.md", "pr-body/x.md", "pr-body\\x.md", "pr-body\n.md", "pr-body.md\n", "pr-body x.md"])("refuses the file name %j before any request", async (file) => {
     const w = await own();
     expect(await unsaved(w, ["view", "o/r#7", `--save-body=${file}`])).toContain("takes the name of a new file");
     expect(w.requests()).toBe(0);
@@ -695,11 +695,34 @@ describe("klyro change view --save-body", () => {
     const w = await own();
     w.gh.addPull("o/r#8", { ...OWN, headRefName: "other" });
     expect(await unsaved(w, save("pr-body.md", "o/r#8"))).toContain("o/r#8 is not this worker's own open PR (o/r#7)");
-    for (const [fields, message] of [[{ author: "mallory" }, "o/r#7 by mallory"], [{ state: "CLOSED" as const }, "no open PR from klyro/2"]] as const) {
+    for (const [fields, message] of [[{ author: "mallory" }, "o/r#7 by mallory"], [{ state: "CLOSED" as const }, "no open PR from klyro/2"], [{ state: "MERGED" as const }, "no open PR from klyro/2"]] as const) {
       const other = await world();
       other.gh.addPull("o/r#7", { ...OWN, ...fields });
       expect(await unsaved(other, save())).toContain(message);
     }
+  });
+
+  it.each([
+    ["CLOSED", "o/r#7 is closed now"],
+    ["MERGED", "o/r#7 is merged now"],
+  ] as const)("refuses a PR that turned %s after it was found", async (state, message) => {
+    const w = await own();
+    w.answer((r, pass) => {
+      if (isPullRead(r)) w.pull.state = state;
+      return pass();
+    });
+    expect(await unsaved(w, save())).toContain(message);
+  });
+
+  it("refuses to run from a subfolder of the worktree", async () => {
+    const subfolder = async (worktree: string) => {
+      await mkdir(join(worktree, "sub"));
+      return join(worktree, "sub");
+    };
+    const w = await own({}, { cwd: subfolder });
+    expect(await unsaved(w, save())).toContain("in its top folder");
+    expect(await readdir(join(w.worktree, "sub"))).toEqual([]);
+    expect(w.requests()).toBe(0);
   });
 
   it("runs only in a worker's session, from its worktree's top folder, before any request", async () => {
