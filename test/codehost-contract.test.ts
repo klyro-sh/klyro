@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
-import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type LinkedPull, type ListedChange } from "../src/codehost/codehost.js";
+import { ArtifactDownloadError, ChangeWriteUnconfirmedError, type CodeHost, type DownloadLimits, type LinkedPull, type ListedChange } from "../src/codehost/codehost.js";
 import { createGitHubClient, type GitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { changeRepo, changeShortId, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, ticketRepo, type ChangeRef, type TicketRef } from "../src/refs.js";
@@ -12,9 +12,10 @@ import {
   codeHostContract,
   type CodeHostWorld,
   type DownloadFailure,
-  type SeedArtifact,
+  DOWNLOADS,
   type SeedChange,
   type SeedCiRun,
+  type SeedDownload,
   type SeedPastReview,
   type SeedProtection,
   type SeedRule,
@@ -59,14 +60,14 @@ async function skipWaits<T>(call: () => Promise<T>): Promise<T> {
   }
 }
 
-/** A served artifact: its source, as a case sees it, and the answer to its download. */
+/** A served artifact or log: its source, as a case sees it, and the answer to its download. */
 interface Served {
   readonly source: ArtifactSource;
   answer(signal: AbortSignal | null | undefined): Response;
 }
 
-/** Serves an artifact's pieces one by one, each only once it is asked for. */
-function serve({ pieces, holdBack, fails }: SeedArtifact): Served {
+/** Serves the pieces of an artifact or a log one by one, each only once it is asked for. */
+function serve({ pieces, holdBack, fails }: SeedDownload): Served {
   let taken = 0;
   let tellFirst = () => {};
   const firstTaken = new Promise<void>((resolve) => {
@@ -82,6 +83,7 @@ function serve({ pieces, holdBack, fails }: SeedArtifact): Served {
     answer(signal) {
       if (signal?.aborted === true) throw signal.reason;
       if (fails?.how === "not-started") throw new TypeError(`fetch failed: ${fails.text}`);
+      if (fails?.how === "gone") return new Response(fails.text, { status: 410 });
       if (fails?.how === "refused") return new Response(fails.text, { status: 403 });
       let next = 0;
       const body = new ReadableStream<Uint8Array>(
@@ -151,9 +153,10 @@ const githubHost = (client: GitHubClient, plain: typeof fetch) => new GitHubCode
 /** GitHubCodeHost (or what `make` builds on the same client) over FakeGitHub, through the real Octokit client. */
 function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
   const gh = new FakeGitHub();
-  const served = new Map<number, Served>();
+  /** What each download address serves, by its path. */
+  const served = new Map<string, Served>();
   const plain: typeof globalThis.fetch = async (input, init) => {
-    const artifact = served.get(Number(new URL(String(input)).pathname.slice(1)));
+    const artifact = served.get(new URL(String(input)).pathname);
     if (artifact === undefined) throw new Error(`no artifact at ${String(input)}`);
     return artifact.answer(init?.signal);
   };
@@ -247,7 +250,7 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
     seedArtifact(_at, runId, artifact): ArtifactSource {
       const { id, name, expired, pieces, fails } = artifact;
       const file = serve(artifact);
-      served.set(id, file);
+      served.set(`/${id}`, file);
       gh.artifacts.push({
         runId,
         id,
@@ -255,6 +258,18 @@ function githubWorld(make: MakeHost = githubHost): CodeHostWorld {
         size: pieces.reduce((sum, p) => sum + p.byteLength, 0),
         expired: expired === true,
         location: `https://artifacts.example/${id}?sig=${fails?.text ?? "none"}`,
+      });
+      return file.source;
+    },
+    seedJob(change, { headSha, steps, pieces, holdBack, fails, ...job }): ArtifactSource {
+      const file = serve({ pieces, holdBack, fails });
+      served.set(`/log/${job.id}`, file);
+      gh.jobs.push({
+        ...job,
+        repo: changeRepo(change),
+        headSha,
+        steps: steps.map(({ startedAt, completedAt, ...step }) => ({ ...step, started_at: startedAt, completed_at: completedAt })),
+        location: `https://logs.example/log/${job.id}?sig=${fails?.text ?? "none"}`,
       });
       return file.source;
     },
@@ -320,6 +335,7 @@ function fakeWorld(host: FakeCodeHost = new FakeCodeHost()): CodeHostWorld {
     setStatusAs: (change, sha, login, status) => host.setStatusAs(change, sha, login, status),
     seedCiRun: (change, run) => host.seedCiRun(change, run),
     seedArtifact: (at, runId, artifact) => host.seedArtifact(at, runId, artifact),
+    seedJob: (change, job) => host.seedJob(change, job),
     setDefaultBranch: (at, branch) => host.setDefaultBranch(at, branch),
     protect: (at, protection) => host.protect(at, protection),
     hideChangesOf: (ticket) => host.hideChangesOf(ticket),
@@ -645,17 +661,24 @@ function artifactsRead(per: { name?: string; pages: "all" | "first" }, keep: (na
   };
 }
 
-type DownloadArgs = Parameters<GitHubCodeHost["downloadCiArtifact"]>;
+/** The download of an artifact or a log, whichever ref it takes. */
+type AnyDownload = (at: never, id: number, limits: DownloadLimits) => Promise<readonly Uint8Array[]>;
+type DownloadMethod = (typeof DOWNLOADS)[number];
 
-/** A GitHubCodeHost whose download is `instead`; `real` runs its own. */
-function downloading(instead: (real: GitHubCodeHost["downloadCiArtifact"], ...args: DownloadArgs) => Promise<readonly Uint8Array[]>): MakeHost {
-  return (client, plain) => {
-    const host = githubHost(client, plain);
-    const real = host.downloadCiArtifact.bind(host);
-    host.downloadCiArtifact = (...args) => instead(real, ...args);
-    return host;
-  };
+/** Puts `instead` in place of the host's `method`; `real` runs its own. */
+function replaceDownload<H extends CodeHost>(host: H, method: DownloadMethod, instead: (real: AnyDownload, ...args: Parameters<AnyDownload>) => Promise<readonly Uint8Array[]>): H {
+  const real = (host[method] as AnyDownload).bind(host);
+  Object.defineProperty(host, method, { value: (...args: Parameters<AnyDownload>) => instead(real, ...args) });
+  return host;
 }
+
+type DownloadMutation = (method: DownloadMethod) => MakeHost;
+
+const downloading =
+  (instead: Parameters<typeof replaceDownload>[2]): DownloadMutation =>
+  (method) =>
+  (client, plain) =>
+    replaceDownload(githubHost(client, plain), method, instead);
 
 const GivesAnySize = downloading((real, at, id, { signal }) => real(at, id, { maxBytes: Number.POSITIVE_INFINITY, signal }));
 const ReadsAllFirst = downloading(async (real, at, id, { maxBytes, signal }) => {
@@ -664,6 +687,11 @@ const ReadsAllFirst = downloading(async (real, at, id, { maxBytes, signal }) => 
   return pieces;
 });
 const IgnoresSignal = downloading((real, at, id, { maxBytes }) => real(at, id, { maxBytes, signal: new AbortController().signal }));
+const NeverSaysGone = downloading((real, ...args) =>
+  real(...args).catch((error: Error) => {
+    throw new ArtifactDownloadError(error.message);
+  }),
+);
 
 /** A stream that hands on what `body` gives, and tells `onError` what broke it. */
 function watched(body: ReadableStream<Uint8Array>, onPiece: (piece: Uint8Array) => void, onError: (error: unknown) => void): ReadableStream<Uint8Array> {
@@ -687,23 +715,22 @@ function watched(body: ReadableStream<Uint8Array>, onPiece: (piece: Uint8Array) 
   );
 }
 
-const GivesWhatItRead: MakeHost = (client, plain) => {
+const GivesWhatItRead: DownloadMutation = (method) => (client, plain) => {
   const read: Uint8Array[] = [];
   const host = githubHost(client, async (input, init) => {
     const { body } = await plain(input, init);
     return new Response(body === null ? null : watched(body, (piece) => read.push(piece), () => {}));
   });
-  const real = host.downloadCiArtifact.bind(host);
-  host.downloadCiArtifact = (at, id, limits) =>
+  return replaceDownload(host, method, (real, at, id, limits) =>
     real(at, id, limits).catch((error: unknown) => {
       if (limits.signal.aborted) return read;
       throw error;
-    });
-  return host;
+    }),
+  );
 };
 
 /** Its download error repeats what the host answered, or the error that broke the download. */
-const RepeatsTheHost: MakeHost = (client, plain) => {
+const RepeatsTheHost: DownloadMutation = (method) => (client, plain) => {
   let said = "";
   const note = (error: unknown) => {
     said = String(error);
@@ -716,15 +743,14 @@ const RepeatsTheHost: MakeHost = (client, plain) => {
     if (response.status !== 200) note(await response.clone().text());
     return response.body === null ? response : new Response(watched(response.body, () => {}, note), { status: response.status });
   });
-  const real = host.downloadCiArtifact.bind(host);
-  host.downloadCiArtifact = (...args) =>
-    real(...args).catch((error: Error) => {
-      throw new ArtifactDownloadError(`${error.message}: ${said}`);
-    });
-  return host;
+  return replaceDownload(host, method, (real, ...args) =>
+    real(...args).catch((error: ArtifactDownloadError) => {
+      throw new ArtifactDownloadError(`${error.message}: ${said}`, { gone: error.gone === true });
+    }),
+  );
 };
 
-const DOWNLOAD_FAILURES: Record<DownloadFailure, string> = { refused: "refused", "not-started": "fails before the first byte", "broken-off": "breaks off midway" };
+const DOWNLOAD_FAILURES: Record<DownloadFailure, string> = { refused: "refused", gone: "gone", "not-started": "fails before the first byte", "broken-off": "breaks off midway" };
 
 const CI_MUTATIONS: readonly Mutation[] = [
   { broken: "defaultBranchCi gives a pull request's run", make: newestRun((r) => r.workflow_id === 1), fails: "defaultBranchCi" },
@@ -744,16 +770,25 @@ const CI_MUTATIONS: readonly Mutation[] = [
   },
   { broken: "ciArtifacts ignores letter case", make: artifactsRead({ pages: "all" }, (name) => name.toLowerCase() === "report"), fails: "ciArtifacts" },
   { broken: "ciArtifacts gives only the first 100", make: artifactsRead({ name: "report", pages: "first" }, () => true), fails: "ciArtifacts: 101 of one name" },
-  { broken: "downloadCiArtifact gives more than it may", make: GivesAnySize, fails: "downloadCiArtifact: one byte too many" },
-  { broken: "downloadCiArtifact reads all and then refuses", make: ReadsAllFirst, fails: "downloadCiArtifact: stops reading once over the limit" },
-  { broken: "downloadCiArtifact ignores the signal", make: IgnoresSignal, fails: "downloadCiArtifact: aborted before the call" },
-  { broken: "downloadCiArtifact ignores the signal", make: IgnoresSignal, fails: "downloadCiArtifact: aborted after the first piece" },
-  { broken: "downloadCiArtifact gives what it read before the abort", make: GivesWhatItRead, fails: "downloadCiArtifact: aborted after the first piece" },
-  ...Object.values(DOWNLOAD_FAILURES).map((name): Mutation => ({
-    broken: "downloadCiArtifact repeats the host's text",
-    make: RepeatsTheHost,
-    fails: `downloadCiArtifact: ${name}`,
-  })),
+  ...DOWNLOADS.flatMap((method): Mutation[] => [
+    { broken: `${method} gives more than it may`, make: GivesAnySize(method), fails: `${method}: one byte too many` },
+    { broken: `${method} reads all and then refuses`, make: ReadsAllFirst(method), fails: `${method}: stops reading once over the limit` },
+    { broken: `${method} ignores the signal`, make: IgnoresSignal(method), fails: `${method}: aborted before the call` },
+    { broken: `${method} ignores the signal`, make: IgnoresSignal(method), fails: `${method}: aborted after the first piece` },
+    { broken: `${method} gives what it read before the abort`, make: GivesWhatItRead(method), fails: `${method}: aborted after the first piece` },
+    { broken: `${method} never says that it is gone`, make: NeverSaysGone(method), fails: `${method}: gone` },
+    ...Object.values(DOWNLOAD_FAILURES).map((name): Mutation => ({ broken: `${method} repeats the host's text`, make: RepeatsTheHost(method), fails: `${method}: ${name}` })),
+  ]),
+  {
+    broken: "ciJob gives a job of any repo",
+    make: (client, plain) => {
+      const host = githubHost(client, plain);
+      const real = host.ciJob.bind(host);
+      host.ciJob = (_change, id) => real(parseChangeRef("Zed/App#110"), id);
+      return host;
+    },
+    fails: "ciJob",
+  },
 ];
 
 type Verdicts = Read<"changeVerdicts">;
@@ -832,8 +867,8 @@ const COMMENT_MUTATIONS: readonly Mutation[] = [
 ];
 
 /** The optional methods of `CodeHost`, and the hooks of a world that belong to them. */
-const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact"] as const;
-const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "reruns"] as const;
+const OPTIONAL_METHODS = ["ciJobs", "defaultBranchCi", "rerunFailedJobs", "headRuns", "rerunFailedJobsOnce", "ciRunSource", "ciArtifacts", "downloadCiArtifact", "ciJob", "ciJobLog"] as const;
+const OPTIONAL_HOOKS = ["seedCiRun", "seedArtifact", "seedJob", "reruns"] as const;
 
 /** One broken host, and the case it fails. */
 interface Mutation {
@@ -913,8 +948,8 @@ class RepeatsItsHost extends FakeCodeHost {
   }
 
   override async downloadCiArtifact(...args: FakeDownload): Promise<readonly Uint8Array[]> {
-    return super.downloadCiArtifact(...args).catch((error: Error) => {
-      throw new ArtifactDownloadError(`${error.message}: ${this.said}`);
+    return super.downloadCiArtifact(...args).catch((error: ArtifactDownloadError) => {
+      throw new ArtifactDownloadError(`${error.message}: ${this.said}`, { gone: error.gone === true });
     });
   }
 }
@@ -965,8 +1000,8 @@ describe("with the network off", () => {
     expect(() => fetch("https://api.github.com/")).toThrow("the code host contract reached the network");
   });
 
-  it("has at least 91 cases, with distinct names", () => {
-    expect(CODEHOST_CASES.length).toBeGreaterThanOrEqual(91);
+  it("has at least 104 cases, with distinct names", () => {
+    expect(CODEHOST_CASES.length).toBeGreaterThanOrEqual(104);
     expect(new Set(CODEHOST_CASES.map((c) => c.name)).size).toBe(CODEHOST_CASES.length);
   });
 

@@ -31,11 +31,13 @@ import {
   type ChecksState,
   type CiArtifact,
   type CiJob,
+  type CiJobRead,
   type CiRun,
   type CiRunSource,
   type CodeHost,
   type CommitStatus,
   type DefaultBranchCiRun,
+  type DownloadLimits,
   type DraftChange,
   type FindingThreadsRead,
   type HeadRun,
@@ -79,6 +81,8 @@ import type {
   SeedCiRun,
   SeedComment,
   SeedConversationComment,
+  SeedDownload,
+  SeedJob,
   SeedPastReview,
   SeedProtection,
   SeedThread,
@@ -177,6 +181,11 @@ interface Served {
   open(): AsyncGenerator<Uint8Array, void>;
 }
 
+interface FakeJob {
+  readonly read: CiJobRead;
+  readonly served: Served;
+}
+
 interface FakeRepo {
   /** `owner/repo`, as first written. */
   readonly name: string;
@@ -189,6 +198,7 @@ interface FakeRepo {
   readonly statuses: Array<CommitStatus & { readonly sha: string }>;
   readonly runs: Map<number, FakeRun>;
   readonly artifacts: Map<number, FakeArtifact>;
+  readonly jobs: Map<number, FakeJob>;
 }
 
 const HEAD = "a".repeat(40);
@@ -222,8 +232,8 @@ function gate(): { readonly opened: Promise<undefined>; open(): void } {
   return { opened, open };
 }
 
-/** Serves an artifact's pieces, each only once it is asked for. */
-function serve({ pieces, holdBack, fails }: SeedArtifact): Served {
+/** Serves the pieces of an artifact or a log, each only once it is asked for. */
+function serve({ pieces, holdBack, fails }: SeedDownload): Served {
   let taken = 0;
   const first = gate();
   const rest = gate();
@@ -231,7 +241,7 @@ function serve({ pieces, holdBack, fails }: SeedArtifact): Served {
   return {
     source: { firstTaken: first.opened, taken: () => taken, release: rest.open },
     async *open() {
-      if (fails !== undefined && fails.how !== "broken-off") throw new Error(`${fails.how}: ${fails.text}`);
+      if (fails !== undefined && fails.how !== "broken-off") throw Object.assign(new Error(`${fails.how}: ${fails.text}`), { gone: fails.how === "gone" });
       for (let next = 0; ; next += 1) {
         if (next > 0) {
           await rest.opened;
@@ -347,6 +357,13 @@ export class FakeCodeHost implements CodeHost {
     const pieces = artifact.pieces.map((p) => Uint8Array.from(p));
     const served = serve({ ...artifact, pieces });
     repo.artifacts.set(id, { runId, file: { id, name, bytes: pieces.reduce((sum, p) => sum + p.byteLength, 0), expired }, served });
+    return served.source;
+  }
+
+  seedJob(ref: ChangeRef, { pieces, holdBack, fails, ...job }: SeedJob): ArtifactSource {
+    const served = serve({ pieces: pieces.map((p) => Uint8Array.from(p)), holdBack, fails });
+    const url = `${new URL(changeUrl(ref)).origin}/${changeRepo(ref)}/actions/runs/1/job/${job.id}`;
+    this.repoOfChange(ref).jobs.set(job.id, { read: { ...structuredClone(job), url }, served });
     return served.source;
   }
 
@@ -625,20 +642,31 @@ export class FakeCodeHost implements CodeHost {
     return [...repo.artifacts.values()].filter((a) => a.runId === runId && a.file.name === name).map((a) => ({ ...a.file }));
   }
 
-  /** Reads what `openArtifact` serves. The host's own words stay out of every error. */
-  async downloadCiArtifact(at: TicketRef, artifactId: number, { maxBytes, signal }: { readonly maxBytes: number; readonly signal: AbortSignal }): Promise<readonly Uint8Array[]> {
-    const fail = (why: string) => new ArtifactDownloadError(`fake code host: artifact ${artifactId} of ${formatTicketRef(at)}'s repo ${why}`);
-    const served = this.openArtifact(at, artifactId);
-    if (served === undefined) throw fail("was not found");
+  async downloadCiArtifact(at: TicketRef, artifactId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]> {
+    return this.download(`artifact ${artifactId} of ${formatTicketRef(at)}'s repo`, this.openArtifact(at, artifactId), limits);
+  }
+
+  async ciJob(ref: ChangeRef, jobId: number): Promise<CiJobRead | undefined> {
+    return structuredClone(this.repoOfChange(ref).jobs.get(jobId)?.read);
+  }
+
+  async ciJobLog(ref: ChangeRef, jobId: number, limits: DownloadLimits): Promise<readonly Uint8Array[]> {
+    return this.download(`the log of job ${jobId} of ${formatChangeRef(ref)}'s repo`, this.openJobLog(ref, jobId), limits);
+  }
+
+  /** Reads what the host's side serves. The host's own words stay out of every error. */
+  private async download(what: string, served: AsyncGenerator<Uint8Array, void> | undefined, { maxBytes, signal }: DownloadLimits): Promise<readonly Uint8Array[]> {
+    const fail = (why: string, gone = false) => new ArtifactDownloadError(`fake code host: ${what} ${why}`, { gone });
+    if (served === undefined) throw fail("was not found", true);
     const abort = gate();
     signal.addEventListener("abort", abort.open, { once: true });
     try {
       const read: Uint8Array[] = [];
       let bytes = 0;
       while (!signal.aborted) {
-        const next = await Promise.race([served.next().catch(() => undefined), abort.opened]);
-        if (signal.aborted) break;
-        if (next === undefined) throw fail("could not be downloaded");
+        const next = await Promise.race([served.next().catch((error: { gone?: boolean }) => ({ gone: error.gone === true })), abort.opened]);
+        if (signal.aborted || next === undefined) break;
+        if ("gone" in next) throw fail("could not be downloaded", next.gone);
         if (next.done === true) return read;
         bytes += next.value.byteLength;
         if (bytes > maxBytes) throw fail(`is over ${maxBytes} bytes`);
@@ -744,6 +772,11 @@ export class FakeCodeHost implements CodeHost {
     return this.repoOfTicket(at).artifacts.get(artifactId)?.served.open();
   }
 
+  /** The same for `ciJobLog`. */
+  protected openJobLog(ref: ChangeRef, jobId: number): AsyncGenerator<Uint8Array, void> | undefined {
+    return this.repoOfChange(ref).jobs.get(jobId)?.served.open();
+  }
+
   /**
    * Runs one write, once. A refused one is not run. One whose answer is lost
    * is run and then fails: as unconfirmed where the interface says the write is
@@ -787,7 +820,7 @@ export class FakeCodeHost implements CodeHost {
   private repoNamed(key: string, name: string): FakeRepo {
     const found = this.repos.get(key);
     if (found !== undefined) return found;
-    const repo: FakeRepo = { name, defaultBranch: "main", branches: new Map(), protections: new Map(), statuses: [], runs: new Map(), artifacts: new Map() };
+    const repo: FakeRepo = { name, defaultBranch: "main", branches: new Map(), protections: new Map(), statuses: [], runs: new Map(), artifacts: new Map(), jobs: new Map() };
     this.repos.set(key, repo);
     return repo;
   }

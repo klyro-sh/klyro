@@ -54,6 +54,7 @@ Run `klyro <command> --help` for each command's options.
 | Read what sessions learned about a repo | `klyro recall <owner/repo> [words]` |
 | Report a ships: none ticket's result (a worker only) | `klyro worker report --file <file>` |
 | See a PR's state, head, base branch, checks and review decision | `klyro change view <change>`; every check with its link: `klyro change checks <change>` |
+| Read a PR's body, or the end of the log of a finished GitHub Actions job on its head | `klyro change view <change> --body`; `klyro change checks <change> --log <job>`, with the number after `/job/` in the check's link (`--skip <n>` reads further back) |
 | See which PRs close a ticket | `klyro change list <ticket>` |
 | Read a PR's review threads, its comments and review texts, or its reviewers' verdicts and whether the head is approved | `klyro change threads <change>`, `klyro change comments <change>`, `klyro change reviews <change>` |
 | Open your own PR as a draft, change its title or body, or mark it ready (a worker only) | `klyro change open --title '...' --body-file <file>`, `klyro change edit [--title '...'] [--body-file <file>]`, `klyro change ready` |

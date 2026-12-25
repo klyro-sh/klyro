@@ -94,7 +94,7 @@ export const DEFAULT_WRITABLE: readonly string[] = [
  * nothing that runs git hooks, installs code or reaches another host.
  */
 export const EXCLUDED_COMMANDS: readonly string[] = [
-  // No Klyro command prints a PR's body or a failed job's log.
+  // `klyro change view --body` and `klyro change checks --log` do what these two do; the playbooks still name them until klyro-sh/klyro#787.
   "gh pr view *",
   "gh run view *",
   "klyro worker *",
