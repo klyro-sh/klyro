@@ -186,10 +186,8 @@ describe("the run tool", () => {
 
   it.each<[string, readonly string[]]>([
     ["gh pr view 12 --json title", ["pr", "view", "12", "--json", "title"]],
-    ["gh pr list", ["pr", "list"]],
-    ["gh pr create --head klyro/12 --title 'It'\\''s done' --body-file body.md", ["pr", "create", "--head", "klyro/12", "--title", "It's done", "--body-file", "body.md"]],
-    ["gh issue view klyro-sh/klyro#12", ["issue", "view", "klyro-sh/klyro#12"]],
-    ["gh pr checks 12 2>&1", ["pr", "checks", "12"]],
+    ["klyro change open --title 'It'\\''s done' --body-file body.md", ["change", "open", "--title", "It's done", "--body-file", "body.md"]],
+    ["klyro change view klyro-sh/klyro#12", ["change", "view", "klyro-sh/klyro#12"]],
     ["klyro track list 2>&1", ["track", "list"]],
     ["gh  pr view 12", ["pr", "view", "12"]],
     [`gh pr view 12 --json title --jq '.title | "\\(.) $HOME ~ * ; x"'`, ["pr", "view", "12", "--json", "title", "--jq", '.title | "\\(.) $HOME ~ * ; x"']],
@@ -254,7 +252,8 @@ describe("a call that is refused", () => {
 
   it("names the reason: the shell for what is not listed, the guard's and the server's own limits", async () => {
     const { call, started } = await serve();
-    for (const command of ["ls", "", "/usr/bin/gh pr view 12", "gh pr viewer"]) expect((await call(command)).text, command).toBe(`Klyro: ${NOT_LISTED_REASON}`);
+    const former = ["gh pr list", "gh pr create --head klyro/12 --title x --body-file body.md", "gh issue view 12", "gh pr checks 12", "gh api repos/o/r/pulls"];
+    for (const command of ["ls", "", "/usr/bin/gh pr view 12", "gh pr viewer", ...former]) expect((await call(command)).text, command).toBe(`Klyro: ${NOT_LISTED_REASON}`);
     expect(NOT_LISTED_REASON).toContain("in the shell");
     expect((await call("gh pr view $HOME")).text).toBe(`Klyro: ${PLAIN_CALL_REASON}`);
     expect((await call("gh pr create --title x --body-file body.md")).text).toBe(`Klyro: ${PULL_BRANCH_REASON}`);
@@ -631,7 +630,7 @@ describe("a running program", () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "setInterval", "clearTimeout", "clearInterval", "Date"] });
     try {
       let answered = false;
-      const running = call("gh run watch 1 --interval 60").finally(() => (answered = true));
+      const running = call("gh run view 1").finally(() => (answered = true));
       await vi.waitFor(async () => expect(await counted()).toHaveLength(1), { timeout: 15_000 });
       await vi.advanceTimersByTimeAsync(3 * 60 * 60_000);
       expect({ answered, ends }).toEqual({ answered: false, ends: [] });
@@ -724,7 +723,7 @@ describe("the server's process", () => {
     expect(await callRun(client, "gh pr view 1")).toEqual({ text: `${records.w1.cwd}\nexit code 0`, isError: false });
     expect((await callRun(client, "gh pr view exit3")).isError).toBe(true);
     expect((await callRun(client, "ls")).text).toContain(NOT_LISTED_REASON);
-    expect((await callRun(client, "gh api repos/o/r/pulls")).isError).toBe(false);
+    expect((await callRun(client, "gh run view 1")).isError).toBe(false);
     lowBudget(Date.now());
     await writeFile(credentialFilesFile(stateDir), "[]");
     expect((await callRun(client, "gh pr view 1")).text).toContain("budget");

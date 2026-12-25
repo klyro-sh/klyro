@@ -6,7 +6,7 @@ import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, 
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
-import { EXCLUDED_COMMANDS } from "../sessions/sandbox.js";
+import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../sessions/sandbox.js";
 import { RESULT_TEXT } from "../tickets/result-marker.js";
 import { MAX_COMMAND_LENGTH, MAX_READING_LENGTH } from "./command-limits.js";
 import { type HeredocResult, readHeredocs, readHeredocsExactly } from "./heredocs.js";
@@ -534,16 +534,16 @@ export function outsideCallPattern(commands: readonly string[]): RegExp {
   });
   return new RegExp(String.raw`(?<![A-Za-z0-9_\-./\u00b7])(?:${names.join("|")})`);
 }
-/** A command that runs outside a worker's sandbox, anywhere in the call. */
-const OUTSIDE_CALL = outsideCallPattern(EXCLUDED_COMMANDS);
+/** A command that runs outside a worker's sandbox, or did for a worker started with an older settings file, anywhere in the call. */
+const OUTSIDE_CALL = outsideCallPattern([...EXCLUDED_COMMANDS, ...FORMER_OUTSIDE_COMMANDS]);
 /** The same at the very start of a text. */
 const OUTSIDE_CALL_FIRST = new RegExp(`^${OUTSIDE_CALL.source}`);
 /**
  * The klyro subcommands that take free text from a worker and run outside its
  * sandbox. A new one is added here, and the guard checks it like the others.
  * `klyro change open` and `klyro change edit` are not: their title is held to
- * the plain-arguments rule every command in EXCLUDED_COMMANDS gets, as the
- * title of `gh pr create` is, and their longer text comes from a file the
+ * the plain-arguments rule every command in EXCLUDED_COMMANDS and
+ * FORMER_OUTSIDE_COMMANDS gets, as the title of `gh pr create` is, and their longer text comes from a file the
  * command checks itself.
  */
 export const FREE_TEXT_COMMANDS: readonly string[] = ["finding add", "forget", "friction", "remember", "worker ask", "worker report"];
@@ -559,7 +559,7 @@ const REF_HASH = /(?<=[A-Za-z0-9_.-])#(?=[0-9])/g;
 const JOINED_OUTPUT = /[ \t]2>&1$/;
 
 export const PLAIN_CALL_REASON =
-  "This command runs outside the sandbox, so the shell must find nothing to run. Start the call with the command, on its own: no pipe, redirect or variable, and no line break outside single quotes. Keep the command's own words outside quotes and put only the part that needs it in single quotes, with a ' inside written as '\\''. Leave backticks, $(, ${, <(, >( and =( out even in quotes. Put longer text in a file in your worktree and pass it with `--body-file <file>`, or `-F body=@<file>` with `gh api`.";
+  "This command runs outside the sandbox, so the shell must find nothing to run. Start the call with the command, on its own: no pipe, redirect or variable, and no line break outside single quotes. Keep the command's own words outside quotes and put only the part that needs it in single quotes, with a ' inside written as '\\''. Leave backticks, $(, ${, <(, >( and =( out even in quotes. Put longer text in a file in your worktree and pass it with `--body-file <file>`.";
 
 /**
  * Whether the guard reads the call for certain: the heredoc reader was exact,
@@ -574,8 +574,8 @@ function readsForCertain(command: string): boolean {
 }
 
 /**
- * The one rule for a worker's call that names a command in EXCLUDED_COMMANDS:
- * it starts with that command, and outside single quotes it holds only plain
+ * The one rule for a worker's call that names a command in EXCLUDED_COMMANDS
+ * or FORMER_OUTSIDE_COMMANDS: it starts with that command, and outside single quotes it holds only plain
  * characters, the `#` of a ref and one `2>&1` that ends it. The commands in
  * FREE_TEXT_COMMANDS take neither the `#` nor the `2>&1`.
  *
@@ -644,7 +644,7 @@ export function onlyPlainText(command: string): boolean {
 }
 
 export const PULL_BRANCH_REASON =
-  "Name your branch when you open a pull request, as the first option and only once: `gh pr create --head <branch> --draft --title '…' --body-file <file>`. `git branch --show-current` prints it.";
+  "Open your pull request with `klyro change open --title '...' --body-file <file>`: it opens a draft from the branch on your session's record.";
 
 /** A call that starts with `gh pr create`, as OUTSIDE_CALL_FIRST finds it: quotes may still follow its last word. */
 const PULL_CREATE_FIRST = /^[ \t]*gh[ \t]+pr[ \t]+create(?![A-Za-z0-9_-])/;
@@ -947,7 +947,8 @@ const ANY_OWNER_CALL = new RegExp(RULES.flatMap(([rule]) => ("ownerCall" in rule
 const GH_FILE_OPTION = /^(--(?:body-file|input|recover|field)(?==|$)|-[defiw]*F)(.+)?$/;
 
 /**
- * A worker's gh call runs outside the sandbox, so a file it uploads must be
+ * A worker's gh call can run outside the sandbox (EXCLUDED_COMMANDS, and
+ * FORMER_OUTSIDE_COMMANDS under an older settings file), so a file it uploads must be
  * one the worker made: inside its own folder, named plainly (no glob, no
  * variable, no `..`).
  */

@@ -34,7 +34,7 @@ flowchart LR
   end
   State[("~/.local/state/klyro<br/>events, decisions, sessions, clerk.json")]
   R -->|claims ready ticket, starts| W
-  W -->|klyro worker push, gh pr create| PR
+  W -->|klyro worker push, klyro change open| PR
   C -->|reads, merges| PR
   C -->|appends events| State
   M -->|klyro events wait| State
