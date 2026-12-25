@@ -10,7 +10,7 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
 import { OpenSessions } from "../src/web/open-sessions.js";
 import { ActivityLog } from "../src/activity-log.js";
-import { keyFingerprint } from "../src/identity/device-keys.js";
+import { keyFingerprint } from "../src/web/shared-admin.js";
 import { IdentityStore } from "../src/identity/store.js";
 import { Refusal } from "../src/refusal.js";
 import { removeRemotePasskey } from "../src/remote/admin.js";

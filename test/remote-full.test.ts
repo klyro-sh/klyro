@@ -38,7 +38,8 @@ import { configCommand, REMOTE_SIGN_IN_RECOVERY, type RemoteKeyRow } from "../sr
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
-import { addKey, appWithKey, DAMAGED, hold } from "./app-keys.js";
+import { addKey, appClient, appWithKey, DAMAGED, hold } from "./app-keys.js";
+import { SoftDevice } from "./soft-device.js";
 import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -2463,7 +2464,7 @@ describe("the signed-in devices over Tailscale", () => {
     const issued = (await r.call("/api/v1/sign/challenge", { body: { action: { kind: "admin", action } }, headers: auth })).json();
     await writeFile(r.file, "{");
     const list = await r.call(DEVICES, { headers: auth });
-    expect([list.status, Object.keys(list.json())]).toEqual([200, ["devices"]]);
+    expect([list.status, Object.keys(list.json())]).toEqual([200, ["devices", "keys"]]);
     const failed = await r.call(DEVICES, { body: { action, assertion: r.second.sign(issued) }, headers: auth });
     expect([failed.status, failed.json()]).toEqual([500, { error: "the OAuth clients could not be read, so nothing was revoked; Klyro's log has the reason" }]);
     expect(r.localLog.filter((l) => l.includes("the OAuth clients could not be read"))).toHaveLength(2);
@@ -2689,6 +2690,68 @@ describe("the activity log", () => {
       await r.identity.appKeys.remove(last.key.id);
       await r.lines();
     }
+  });
+
+  describe("registering the app's signing key", () => {
+    const actionOf = (client: string, more: Record<string, string> = {}, device = new SoftDevice()) => ({ id: "device-key-add", client, publicKey: device.publicKey, proof: device.proof(client, ORIGIN), label: "MARKER-label", ...more });
+
+    it("is refused over Tailscale before the client, the key or the proof is looked at, and uses up no challenge", async () => {
+      const r = await activityRig();
+      const [free, taken] = [await appClient(r.identity, r.phoneKey.id), await appWithKey(r.identity, r.phoneKey.id)];
+      const before = await readFile(r.identity.appKeys.file, "utf8");
+      const good = actionOf(free.id);
+      const revoke = { id: "client-revoke", client: free.id };
+      const phoneOnce = await r.phoneSigns({ kind: "admin", action: revoke });
+      const macOnce = await r.macSigns({ kind: "admin", action: good });
+      for (const action of [good, { ...good, proof: "x" }, actionOf("00000000-0000-4000-8000-000000000000"), actionOf(taken.client)]) {
+        for (const assertion of [undefined, phoneOnce, macOnce]) {
+          const refused = await r.phone("/admin/devices", { action, ...(assertion !== undefined ? { assertion } : {}) });
+          expect([refused.status, refused.json()]).toEqual([403, { error: `registering a signing key for client ${action.client.slice(0, 8)} is done only on the localhost page on Klyro's machine` }]);
+        }
+      }
+      expect((await r.phone("/admin/devices", { action: { ...good, label: "" } })).status).toBe(400);
+      expect((await r.phone("/sign/challenge", { action: { kind: "admin", action: good } })).status).toBe(400);
+      expect([await readFile(r.identity.appKeys.file, "utf8"), await r.lines()]).toEqual([before, []]);
+      // Both signatures still count, each on its own page.
+      expect((await r.mac("/admin/devices", { action: good, assertion: macOnce })).status).toBe(200);
+      expect((await r.phone("/admin/devices", { action: revoke, assertion: phoneOnce })).status).toBe(200);
+      await r.passkeys.remove();
+      for (const action of [good, actionOf(taken.client)]) expect((await r.phone("/admin/devices", { action })).status).toBe(409);
+    });
+
+    it("is opened by no token of the app, whose sign-in still gets read only", async () => {
+      const r = await appRig({ full: true });
+      await r.registerLocal();
+      const app = await r.granted();
+      expect(app.scope).toBe("read");
+      const action = actionOf(app.id);
+      const headers = r.bearer(app.access);
+      expect((await r.call("/api/v1/admin/devices", { headers, body: { action } })).status).toBe(403);
+      expect((await r.call("/api/v1/admin/sign", { headers, body: { action: { kind: "admin", action } } })).status).toBe(403);
+      await r.identity.clients.idle();
+    });
+
+    it("leaves one line with the client's id, one marked failed after a 500 and none after a refusal, and no log holds the label, key or proof", async () => {
+      const r = await activityRig();
+      const app = await appClient(r.identity, r.phoneKey.id);
+      const action = actionOf(app.id);
+      const send = async () => (await r.mac("/admin/devices", { action, assertion: await r.macSigns({ kind: "admin", action }) })).status;
+      await writeFile(r.identity.appKeys.file, "{");
+      expect(await send()).toBe(500);
+      expect(await r.lines()).toEqual([r.macLine("postDevices", `device-key-add ${app.id}`, false, false)]);
+      expect(await r.logged()).toEqual([]);
+      await rm(r.identity.appKeys.file);
+      expect((await r.mac("/admin/devices", { action })).status).toBe(403);
+      expect(await r.lines()).toEqual([]);
+      expect(await send()).toBe(200);
+      expect(await r.lines()).toEqual([r.macLine("postDevices", `device-key-add ${app.id}`, true)]);
+      expect(await send()).toBe(409);
+      expect(await r.lines()).toEqual([]);
+      expect(await r.logged()).toEqual([{ by: "page", command: `the Access page: registering a signing key for client ${app.id.slice(0, 8)} (no CLI command)` }]);
+      const logs = JSON.stringify([await r.logged(), r.localLog, await readFile(r.activity.file, "utf8")]);
+      expect(r.localLog.some((l) => l.includes(app.id.slice(0, 8)))).toBe(true);
+      for (const secret of ["MARKER", action.publicKey, action.proof]) expect(logs).not.toContain(secret);
+    });
   });
 
   it("names a confirmed device by its id alone, unsigned with no passkey on the Mac, on both pages", async () => {

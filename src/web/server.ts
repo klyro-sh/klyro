@@ -76,8 +76,9 @@ import type {
   memoryRulingChallengeBody,
   signedBody,
 } from "./schemas-admin.js";
-import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
+import { adminCommand, type ClientRow, configChangeSigned, configStaysOnMac, type ConfigView, type DeviceAction, deviceActionText, type DevicesView, type ImproveView, NEEDS_CODE, SIGN_IN_RECOVERY, switchChangeSigned } from "./shared-admin.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
+import { checkRegistration, notRegistered, saveRegistration, signingKeyRows } from "./signing-keys.js";
 import { addBrowser, claimOf, needPageHost, openRoute, type SignInConfig, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
 
 export { HttpError, SECURITY_HEADERS, type SignInConfig };
@@ -385,6 +386,8 @@ interface HandlerMode {
   readonly by: ChangeSource;
   /** Checks, once a passkey is registered, that an assertion signs exactly the action. */
   readonly signed: SignedCheck;
+  /** Refuses an action this page never does, before anything it names is looked at. */
+  readonly offered: (action: SignedAction, what: string) => Promise<void>;
   /** The same for a change of a role's prompt additions. */
   readonly promptSigned: (role: string, text: string, assertion: Assertion | undefined) => Promise<void>;
   /** Signs owner rulings with this page's own passkeys. */
@@ -396,10 +399,12 @@ function localMode(deps: Handling): HandlerMode {
   return {
     by: "page",
     rulings: deps.signer,
+    offered: async () => {},
     signed: async (action, assertion, what) => {
-      if (!(await deps.signer.registered())) return;
+      if (!(await deps.signer.registered())) return false;
       if (assertion === undefined) throw new SignatureError(`${what} needs your passkey`);
       await deps.signer.verifyAction(action, assertionOf(assertion));
+      return true;
     },
     promptSigned: async (role, text, assertion) => {
       if (!(await deps.signer.registered())) return;
@@ -439,16 +444,18 @@ export async function phoneMaySign(remote: Signer, action: SignedAction, what: s
  */
 function remoteMode(deps: Handling, remote: Signer): HandlerMode {
   const signed: SignedCheck = async (action, assertion, what) => {
-    if (!(await deps.signer.registered())) return;
+    if (!(await deps.signer.registered())) return false;
     await phoneMaySign(remote, action, what);
     if (assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
     await remote.verifyAction(action, assertionOf(assertion));
+    return true;
   };
   return {
     by: "remote",
     signed,
+    offered: (action, what) => phoneMaySign(remote, action, what),
     rulings: remoteRulings(deps.signer, remote),
-    promptSigned: (role, text, assertion) => signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt"),
+    promptSigned: async (role, text, assertion) => void (await signed({ kind: "prompt", role, text }, assertion, "changing a role's prompt")),
   };
 }
 
@@ -780,8 +787,8 @@ function clientRow(client: OAuthClient): ClientRow[] {
   ];
 }
 
-/** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed. */
-type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<void>;
+/** Checks, once a passkey is registered, that `assertion` signs exactly `action`; with none registered, nothing is needed, and it answers that nothing was checked. */
+type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
 /**
  * The admin routes: Health, Improve, Activity, and the config rows, Config file, Passkey
@@ -811,9 +818,12 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
     }
   };
   // A key or action that weakens a safety check needs a passkey to exist first: until then a local process could change it with nothing asked.
-  const signedAdmin: SignedCheck = async (action, assertion, what) => {
+  const needPasskey = async (what: string): Promise<void> => {
     if (!(await deps.signer.registered())) throw new Refusal(`${what} needs your passkey; register one under Passkey in Settings first`);
-    await signed(action, assertion, what);
+  };
+  const signedAdmin: SignedCheck = async (action, assertion, what) => {
+    await needPasskey(what);
+    return signed(action, assertion, what);
   };
   const log = deps.log ?? toStandardError;
   // Undefined when the file cannot be read or a stored client cannot be shown: the devices must stay in reach without it.
@@ -881,19 +891,56 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
         throw new HttpError(500, "the OAuth clients could not be read, so nothing was confirmed; Klyro's log has the reason");
     }
   };
-  const devicesView = async (req: IncomingMessage): Promise<DevicesView> => {
-    const rows = await deps.identity.deviceUse(claimOf(req, deps.page));
+  const deviceRows = (req: IncomingMessage) => deps.identity.deviceUse(claimOf(req, deps.page));
+  const devicesView = async (req: IncomingMessage, read?: Awaited<ReturnType<typeof deviceRows>>): Promise<DevicesView> => {
+    const rows = read ?? (await deviceRows(req));
+    // The clients first: a key goes after its client, so a revoke between the two reads shows no key without its client.
     const clients = await clientRows();
+    const keys = await signingKeyRows(deps.identity, log);
     return {
       devices: rows.map(({ device, sessions, current }) => ({ id: device.id, kind: device.kind, label: device.label, enrolledAt: device.enrolledAt, lastSeenAt: device.lastSeenAt, sessions, current, ...algorithmKind(device.alg) })),
       ...(clients !== undefined ? { clients } : {}),
+      ...(keys !== undefined ? { keys } : {}),
     };
+  };
+  // It is done: a log that cannot be written must not read as a refusal.
+  const recordDone = (page: string, what: string, command: string) =>
+    deps.settings.record(mode.by, `${page}: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+  /** Registers the app's signing key; each step answers before the next one looks at anything (SPEC "Native app keys"). */
+  const registerKey = async (req: IncomingMessage, action: Extract<DeviceAction, { id: "device-key-add" }>, assertion: Assertion | undefined): Promise<DevicesView> => {
+    const what = deviceActionText(action);
+    const signs: SignedAction = { kind: "admin", action };
+    // A refusal goes on as it is; anything else is the passkey's file, whose error may name its path.
+    const passkeyFailed = (error: unknown): never => {
+      throw errorAnswer(error) !== undefined ? error : notRegistered("Klyro's passkey file could not be read or written", error, action.client, log);
+    };
+    await needPasskey(what).catch(passkeyFailed);
+    await mode.offered(signs, what);
+    const key = await checkRegistration(deps.identity, action, log);
+    // Read before the key is saved: after that, nothing the answer needs may fail.
+    const devices = await deviceRows(req).catch((error: unknown) => {
+      throw notRegistered("The signed-in devices could not be read", error, action.client, log);
+    });
+    let checked: boolean;
+    try {
+      checked = await signed(signs, assertion, what);
+    } catch (error) {
+      // The passkey went after the first look: that, and not the signature, is what to tell.
+      if (error instanceof SignatureError) await needPasskey(what).catch(passkeyFailed);
+      return passkeyFailed(error);
+    }
+    // Without a passkey the localhost page asks for no signature, and a key is never saved without one.
+    if (!checked) throw new Refusal(`${what} needs your passkey, and it is gone; register one under Passkey in Settings first`);
+    await saveRegistration(deps.identity, key, log);
+    await recordDone("the Access page", what, "no CLI command");
+    return devicesView(req, devices);
   };
   return {
     getDevices: async ({ req }) => devicesView(req),
-    // Each action only takes access away, or confirms a new device or client, so it is signed as removing a device's passkey is.
+    // Each action but device-key-add only takes access away, or confirms a new device or client, so it is signed as removing a device's passkey is.
     postDevices: async ({ req, body }) => {
       const { action, assertion } = body as z.infer<typeof devicesBody>;
+      if (action.id === "device-key-add") return registerKey(req, action, assertion);
       const what = deviceActionText(action);
       await signed({ kind: "admin", action }, assertion, what);
       let remains: string | undefined;
@@ -908,10 +955,9 @@ function adminHandlers(deps: Handling, mode: HandlerMode): Handlers {
           await deps.openSessions.look();
         }
       }
-      // It is done: a log that cannot be written must not read as a refusal.
       const page = action.id === "settle-notice" ? "the Inbox" : "the Access page";
       const command = action.id === "client-revoke" ? "klyro identity clients revoke" : "no CLI command";
-      await deps.settings.record(mode.by, `${page}: ${what} (${command})`).catch((error: unknown) => log(`${what} is done, but settings.log has no line for it: ${(error as Error).message}`));
+      await recordDone(page, what, command);
       if (remains !== undefined) throw new HttpError(500, `The client was revoked and its access ended. ${remains}`);
       return devicesView(req);
     },

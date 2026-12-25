@@ -995,7 +995,7 @@ const phoneImprove = {
   findings: improve.findings.map((f, i) => (i === 0 ? { ...f, related: [shippedTrack, { kind: "ticket", label: LONG_REF, href: LONG_URL }] } : f)),
 } satisfies ImproveView;
 
-/** The devices signed in to either page: one whose label is long, and this phone. The approved clients: one whose name and address are long, and the app. */
+/** The devices signed in to either page: one whose label is long, and this phone. The approved clients: one whose name and address are long, and the app twice, once with a signing key whose label is long and once without a key. A key without a client is there too. */
 const phoneDevices = {
   devices: [
     { id: "d1", kind: "local-browser", label: LONG_TITLE, enrolledAt: EARLIER, lastSeenAt: EARLIER, sessions: 0, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
@@ -1004,8 +1004,20 @@ const phoneDevices = {
   clients: [
     { id: "0b9f7c1e-1111-4222-8333-444455556666", name: LONG_TITLE, kind: "mcp", page: "localhost", redirectUris: [`https://client.example.com/${TOKEN}/callback`, "http://127.0.0.1:4567/callback"], scopes: ["read", "records"], approvedAt: EARLIER, lastSeenAt: AT },
     { id: "1c8e6d2f-1111-4222-8333-444455556666", kind: "app", page: "tailscale", redirectUris: ["sh.klyro.app:/oauth/callback"], scopes: ["read"], approvedAt: EARLIER },
+    { id: "2d7f5e3a-1111-4222-8333-444455556666", name: "Klyro", kind: "app", page: "tailscale", redirectUris: ["sh.klyro.app:/oauth/callback"], scopes: ["read"], approvedAt: EARLIER },
+  ],
+  keys: [
+    { id: "2a97f4cd".repeat(8), client: "1c8e6d2f-1111-4222-8333-444455556666", label: "p".repeat(80), registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
+    { id: "be3d2b71".repeat(8), client: "3e6a4f4b-1111-4222-8333-444455556666", label: "Old phone", registeredAt: EARLIER, keyKind: { algorithm: "ES256", quantumSafe: false } },
   ],
 } satisfies DevicesView;
+
+/** The localhost page's answers to a browser that is signed in, so that Access lists the devices, the clients and their keys (`/settings/access-signed-in` in check.ts). */
+export const SIGNED_IN_FIXTURES: Readonly<Record<string, unknown>> = {
+  ...FIXTURES,
+  "/api/identity": { signIn: true, passkey: true, signedIn: true, recovery: SIGN_IN_RECOVERY } satisfies IdentityView,
+  "/api/admin/devices": phoneDevices,
+};
 
 /** The localhost page's answers while the Mac has no passkey, and remote access is on with a route that is not in place (`/settings/access-no-passkey` in check.ts). */
 export const NO_PASSKEY_FIXTURES: Readonly<Record<string, unknown>> = {

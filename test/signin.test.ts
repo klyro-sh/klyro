@@ -20,6 +20,7 @@ import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
 import { addKey, appWithKey, DAMAGED, HELD, hold } from "./app-keys.js";
 import { sampleDecision } from "./decision-fixtures.js";
+import { SoftDevice } from "./soft-device.js";
 
 /** Told of each Tailscale listener `klyro inbox serve` starts here, with the port it picked: a recorded route on port 0 lets it take a free one. */
 const listener = vi.hoisted(() => ({ starting: (_port: Promise<number>): void => {} }));
@@ -783,6 +784,7 @@ describe("the signed-in devices", () => {
         { id: s.other.id, kind: "remote-browser", label: "<b>phone</b>", enrolledAt: at, lastSeenAt: at, sessions: 1, current: false, keyKind: { algorithm: "ES256", quantumSafe: false } },
       ],
       clients: [],
+      keys: [],
     });
     const sessions = (JSON.parse((await s.files())[1] ?? "") as { sessions: Array<{ hash: string }> }).sessions;
     for (const secret of [s.mine, s.others, s.key.id, "fake-credential", ...sessions.map((x) => x.hash)]) expect(JSON.stringify(list.body)).not.toContain(secret);
@@ -1023,7 +1025,7 @@ describe("the approved clients", () => {
     await writeFile(s.file, "{");
     const answer = await s.view();
     expect(answer.status).toBe(200);
-    expect(Object.keys(answer.body)).toEqual(["devices"]);
+    expect(Object.keys(answer.body)).toEqual(["devices", "keys"]);
     expect(answer.body.devices).toHaveLength(2);
     expect(s.logged).toEqual([expect.stringContaining("the OAuth clients could not be read")]);
 
@@ -1035,7 +1037,7 @@ describe("the approved clients", () => {
 
     const device = { id: "device-revoke", device: s.other.id };
     const revoked = await s.act(device, await s.sign(device));
-    expect([revoked.status, Object.keys(revoked.body)]).toEqual([200, ["devices"]]);
+    expect([revoked.status, Object.keys(revoked.body)]).toEqual([200, ["devices", "keys"]]);
     expect(await s.now(s.bearer(s.others))).toBe(401);
     const everywhere = await s.act(EVERYWHERE, await s.sign(EVERYWHERE));
     expect(everywhere.status).toBe(200);
@@ -1061,7 +1063,7 @@ describe("the approved clients", () => {
     file.clients[1]!.origin = "nowhere";
     await writeFile(s.file, JSON.stringify(file));
     const answer = await s.view();
-    expect([answer.status, Object.keys(answer.body)]).toEqual([200, ["devices"]]);
+    expect([answer.status, Object.keys(answer.body)]).toEqual([200, ["devices", "keys"]]);
     expect(answer.body.devices).toHaveLength(2);
     expect(s.logged).toHaveLength(1);
   });
@@ -1367,5 +1369,266 @@ describe("an open event stream", () => {
     expect(cuts).toHaveLength(1);
     cuts[0]?.();
     expect(socket.destroy).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("registering the app's signing key", () => {
+  const TAILSCALE = `https://${HOST}:8443`;
+  const APP = "sh.klyro.app:/oauth/callback";
+  const UNKNOWN = "00000000-0000-4000-8000-000000000000";
+  type Action = { id: string; client: string; publicKey: string; proof: string; label: string };
+
+  /** Two browsers, the app approved on the Tailscale page and a phone that holds its key. */
+  async function keyRig(options: Parameters<typeof devicesRig>[0] = {}) {
+    const logged: string[] = [];
+    const s = await devicesRig({ log: (line) => void logged.push(line), ...options });
+    const { clients, appKeys } = s.identity;
+    const register = async (redirectUri = APP, origin = TAILSCALE) => {
+      const client = await clients.register({ origin, redirectUris: [redirectUri], name: "MARKER-name" });
+      if ("retryAfter" in client) throw new Error("no place for a client");
+      return client;
+    };
+    const approved = async (redirectUri = APP, origin = TAILSCALE) => {
+      const client = await register(redirectUri, origin);
+      expect(await clients.confirm(client, { credentialId: s.key.id, registered: async () => true, scopes: ["read"] })).toBe("confirmed");
+      return client.id;
+    };
+    const app = await approved();
+    const phone = new SoftDevice();
+    const actionOf = (client = app, device = phone, more: Partial<Action> = {}): Action => ({ id: "device-key-add", client, publicKey: device.publicKey, proof: device.proof(client, TAILSCALE), label: "My phone", ...more });
+    const keysText = () => readFile(appKeys.file, "utf8").catch(() => undefined);
+    const activity = async () => (await new ActivityLog({ stateDir: s.dir, clock: s.clock }).read(100)).reverse();
+    return { ...s, logged, clients, appKeys, register, approved, app, phone, actionOf, keysText, activity };
+  }
+  const text = (answer: { body: Record<string, unknown> }) => String(answer.body.error);
+
+  it("saves the key with the passkey's signature over exactly the action, lists it, and ends it with its client", async () => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const done = await s.act(action, await s.sign(action));
+    expect(done.status, text(done)).toBe(200);
+    expect(await s.appKeys.list()).toEqual([{ id: s.phone.id, client: s.app, origin: TAILSCALE, label: "My phone", algorithm: "ES256", publicKey: s.phone.publicKey, registeredAt: expect.any(String), counter: 1 }]);
+    const row = { id: s.phone.id, client: s.app, label: "My phone", registeredAt: expect.any(String), keyKind: { algorithm: "ES256", quantumSafe: false } };
+    expect(done.body.keys).toEqual([row]);
+    const view = await s.api("/api/v1/admin/devices", undefined, s.auth);
+    expect(view.body.keys).toEqual([row]);
+    for (const secret of [action.publicKey, action.proof, "counter"]) expect(JSON.stringify(view.body)).not.toContain(secret);
+    expect(await s.log()).toEqual([expect.objectContaining({ by: "page", command: `the Access page: registering a signing key for client ${s.app.slice(0, 8)} (no CLI command)` })]);
+
+    const listed = async () => {
+      const lines: string[] = [];
+      const { listKeys } = await import("../src/remote/keys.js");
+      lines.push(...(await listKeys({ remoteKeys: { list: async () => [], remove: async () => undefined } as never, identity: s.identity })).lines);
+      return lines.join("\n");
+    };
+    expect(await listed()).toContain(s.phone.id);
+    const revoke = { id: "client-revoke", client: s.app };
+    expect((await s.act(revoke, await s.sign(revoke))).body.keys).toEqual([]);
+    expect(await listed()).not.toContain(s.phone.id);
+  });
+
+  it("answers 403 and saves nothing without a signature over exactly this action, or with one used before", async () => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const other = await s.approved();
+    const second = new SoftDevice();
+    expect((await s.act(action)).status).toBe(403);
+    const again = s.actionOf();
+    expect(again.proof).not.toBe(action.proof);
+    for (const [what, signed] of Object.entries({ label: { ...action, label: "Another" }, client: s.actionOf(other), key: s.actionOf(s.app, second), proof: again })) {
+      expect((await s.act(action, await s.sign(signed))).status, what).toBe(403);
+    }
+    expect((await s.act(action, await s.sign(EVERYWHERE))).status).toBe(403);
+    expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+
+    // A signature over exactly this action, whose challenge the first registration used up.
+    const used = await s.sign(action);
+    expect((await s.act(action, used)).status).toBe(200);
+    await s.appKeys.remove(s.phone.id);
+    const before = await s.keysText();
+    const twice = await s.act(action, used);
+    expect([twice.status, text(twice)]).toEqual([403, expect.stringContaining("already used")]);
+    expect(await s.keysText()).toBe(before);
+  });
+
+  it("answers 409 for each thing wrong with the client, the key or the proof, and uses up no challenge", async () => {
+    const s = await keyRig();
+    const good = s.actionOf();
+    const taken = await s.approved();
+    const held = new SoftDevice();
+    const first = s.actionOf(taken, held);
+    expect((await s.act(first, await s.sign(first))).status).toBe(200);
+    // Signed last: a passkey's counter only goes up.
+    const once = await s.sign(good);
+    const before = await s.keysText();
+    const mcp = await s.approved("http://127.0.0.1:4567/callback");
+    const near = await s.approved(APP, s.origin);
+    const waiting = (await s.register()).id;
+    const other = new SoftDevice();
+    const cases: Record<string, [Action, string]> = {
+      "an unknown client": [s.actionOf(UNKNOWN), "no such client"],
+      "a waiting client": [s.actionOf(waiting), "waits for approval"],
+      "an MCP client": [s.actionOf(mcp), "not the mobile app"],
+      "an app of the localhost page": [s.actionOf(near), "did not sign in on the Tailscale page"],
+      "a client that has a key": [s.actionOf(taken), "already has a key"],
+      "a client that has a key, with a malformed one": [s.actionOf(taken, s.phone, { publicKey: "x" }), "already has a key"],
+      "a malformed key": [{ ...good, publicKey: `${good.publicKey}==` }, "not a public key"],
+      "a key of another client": [s.actionOf(s.app, held), "already registered"],
+      "a proof for another client": [{ ...good, proof: s.phone.proof(taken, TAILSCALE) }, "the proof"],
+      "a proof for another origin": [{ ...good, proof: s.phone.proof(s.app, s.origin) }, "the proof"],
+      "a proof of another key": [{ ...good, proof: other.proof(s.app, TAILSCALE) }, "the proof"],
+      "a malformed proof": [{ ...good, proof: "x" }, "the proof"],
+    };
+    const lines = (await s.log()).length;
+    for (const [what, [action, why]] of Object.entries(cases)) {
+      for (const assertion of [undefined, once]) {
+        const refused = await s.act(action, assertion);
+        expect([refused.status, text(refused)], what).toEqual([409, expect.stringContaining(why)]);
+      }
+    }
+    expect(await s.keysText()).toBe(before);
+    expect(await s.log()).toHaveLength(lines);
+    // The one signature every refusal above was sent with still counts.
+    expect((await s.act(good, once)).status).toBe(200);
+  });
+
+  it("refuses a sixth key, naming the command, and takes it with the same signature once one is removed", async () => {
+    const s = await keyRig();
+    const keys = [];
+    for (let i = 0; i < 5; i++) keys.push(await addKey(s.identity, `gone-${i}`, { approved: async () => true }));
+    const before = await s.keysText();
+    const action = s.actionOf();
+    const once = await s.sign(action);
+    const full = await s.act(action, once);
+    expect([full.status, text(full)]).toEqual([409, expect.stringContaining("`klyro remote keys`")]);
+    expect(await s.keysText()).toBe(before);
+    await s.appKeys.remove(keys[0]?.id ?? "");
+    expect((await s.act(action, once)).status).toBe(200);
+  });
+
+  it.each([true, false])("answers 409 and saves nothing with no passkey on the Mac, or one that goes before the signature is checked (with an assertion: %s)", async (signed) => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const assertion = signed ? await s.sign(action) : undefined;
+    // The keys are read between the two looks at the passkey.
+    const list = s.appKeys.list.bind(s.appKeys);
+    vi.spyOn(s.appKeys, "list").mockImplementationOnce(async () => {
+      await s.passkeys.remove();
+      return list();
+    });
+    const gone = await s.act(action, assertion);
+    expect([gone.status, text(gone)]).toEqual([409, expect.stringContaining("needs your passkey")]);
+    // Now it was gone from the start, which is told before the client is looked at.
+    const none = await s.act(s.actionOf(UNKNOWN), assertion);
+    expect([none.status, text(none)]).toEqual([409, expect.stringContaining("register one under Passkey")]);
+    expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+  });
+
+  it("takes a label of 80 units, and answers 400 for one that is empty, too long, padded, unsafe or not Unicode", async () => {
+    const s = await keyRig();
+    const bad = ["", "x".repeat(81), "\u{1f600}".repeat(41), " a", "a ", "a\u0007", "a\u202eb", "a\u2066b", "a\u061cb", "a\ud83d", "\ude00a"];
+    for (const label of bad) {
+      const action = s.actionOf(s.app, s.phone, { label });
+      expect((await s.act(action)).status, JSON.stringify(label)).toBe(400);
+      expect((await s.api("/api/v1/admin/sign", { action: { kind: "admin", action } }, s.auth)).status, JSON.stringify(label)).toBe(400);
+    }
+    for (const more of [{ client: s.app.slice(0, 8) }, { publicKey: "" }, { proof: "x".repeat(201) }]) expect((await s.act({ ...s.actionOf(), ...more })).status).toBe(400);
+    expect(await s.keysText()).toBeUndefined();
+    const action = s.actionOf(s.app, s.phone, { label: "\u{1f600}".repeat(40) });
+    expect((await s.act(action, await s.sign(action))).status).toBe(200);
+  });
+
+  it.each(["the keys", "the clients"])("answers 500 with no path when the file of %s is damaged, and uses up no challenge", async (which) => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const once = await s.sign(action);
+    const file = which === "the keys" ? s.appKeys.file : s.clients.file;
+    const before = await readFile(file, "utf8").catch(() => undefined);
+    await writeFile(file, "{");
+    for (const assertion of [undefined, once]) {
+      const failed = await s.act(action, assertion);
+      expect(failed.status).toBe(500);
+      expect(text(failed)).toBe(which === "the keys" ? `Nothing was registered. ${DAMAGED}` : "The OAuth clients could not be read (a sign-in file does not parse), so nothing was registered. Klyro's log has the reason.");
+    }
+    expect(await readFile(file, "utf8")).toBe("{");
+    expect(await s.log()).toEqual([]);
+    expect(s.logged.some((l) => l.includes(file))).toBe(true);
+    if (before === undefined) await rm(file);
+    else await writeFile(file, before);
+    expect((await s.act(action, once)).status).toBe(200);
+  });
+
+  it.each(["read", "save"] as const)("answers 500 with no path when the passkey's file fails on a %s, and saves nothing", async (step) => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const signed = await s.sign(action);
+    const path = "/MARKER/passkey.json";
+    const error = Object.assign(new Error(`EACCES: permission denied, open '${path}'`), { code: "EACCES" });
+    const failing = vi.spyOn(s.passkeys, step).mockRejectedValue(error);
+    const failed = await s.act(action, signed);
+    failing.mockRestore();
+    expect([failed.status, text(failed)]).toEqual([500, "Klyro's passkey file could not be read or written (EACCES), so nothing was registered. Klyro's log has the reason."]);
+    expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+    expect(s.logged.some((l) => l.includes(path))).toBe(true);
+  });
+
+  it("answers 500 while the keys' lock is held, and never says to move the file", async () => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const signed = await s.sign(action);
+    await hold(s.appKeys.file);
+    const failed = await s.act(action, signed);
+    expect([failed.status, text(failed)]).toEqual([500, `The app's signing keys could not be changed (${HELD}), so nothing was registered. Klyro's log has the reason.`]);
+    expect([await s.keysText(), await s.log()]).toEqual([undefined, []]);
+  });
+
+  it("needs the signature with sign-in off too, and a session with it on", async () => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const once = await s.sign(action);
+    expect((await s.api("/api/v1/admin/devices", post(action, once))).status).toBe(401);
+    await s.setConfig({ identity: { signIn: false } });
+    s.clock.advance(5_000);
+    expect((await s.api("/api/v1/admin/devices", post(action))).status).toBe(403);
+    expect((await s.api("/api/v1/admin/devices", post(action, once))).status).toBe(200);
+  });
+
+  it.each(["before", "after"])("leaves no key that counts when the client is revoked just %s the key is saved", async (when) => {
+    const s = await keyRig();
+    const action = s.actionOf();
+    const [signed, revoke] = [await s.sign(action), { id: "client-revoke", client: s.app }];
+    const revokeSigned = await s.sign(revoke);
+    const add = s.appKeys.add.bind(s.appKeys);
+    let revoked: Promise<{ status: number }> | undefined;
+    let saved = () => {};
+    const isSaved = new Promise<void>((done) => (saved = done));
+    const removeClients = s.appKeys.removeClients.bind(s.appKeys);
+    vi.spyOn(s.appKeys, "add").mockImplementationOnce(async (key, approved) => {
+      if (when === "before") {
+        expect((await s.act(revoke, revokeSigned)).status).toBe(200);
+        return add(key, approved);
+      }
+      // The client goes while the add holds the lock and was told that it is approved. The revoke's second step waits for
+      // the lock, which the fake clock would give up on at once.
+      vi.spyOn(s.appKeys, "removeClients").mockImplementationOnce(async (ids) => isSaved.then(() => removeClients(ids)));
+      return add(key, async () => {
+        const answer = await approved();
+        revoked = s.act(revoke, revokeSigned);
+        await vi.waitFor(async () => expect((await s.clients.list()).some((c) => c.id === s.app)).toBe(false));
+        return answer;
+      }).finally(saved);
+    });
+    const done = await s.act(action, signed);
+    expect(done.status, text(done)).toBe(when === "before" ? 409 : 200);
+    if (revoked !== undefined) expect((await revoked).status).toBe(200);
+    expect(await s.appKeys.list()).toEqual([]);
+  });
+
+  it("answers the devices and clients without the keys when their file is damaged, and logs why once", async () => {
+    const s = await keyRig();
+    await writeFile(s.appKeys.file, "{");
+    const view = await s.api("/api/v1/admin/devices", undefined, s.auth);
+    expect([view.status, Object.keys(view.body)]).toEqual([200, ["devices", "clients"]]);
+    expect(s.logged.filter((l) => l.includes("signing keys could not be read"))).toHaveLength(1);
   });
 });

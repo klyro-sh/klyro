@@ -48,6 +48,7 @@ import {
   INBOX_FIXTURES,
   LONG_REPO,
   NO_PASSKEY_FIXTURES,
+  SIGNED_IN_FIXTURES,
   OPEN_SESSION,
   PHONE_FIXTURES,
   SIGN_IN_FIXTURES,
@@ -221,6 +222,8 @@ async function fulfilFile(route: Route, file: string, type: string, headers: Rec
 
 /** Access on the localhost page of a Mac with no passkey. */
 const NO_PASSKEY_VIEW = "/settings/access-no-passkey";
+/** Access on the localhost page of a signed-in browser, which alone lists the devices, the clients and the app's signing keys. */
+const SIGNED_IN_VIEW = "/settings/access-signed-in";
 
 /** The address a view opens, where the view's name is not an address of the app. */
 const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
@@ -229,6 +232,7 @@ const VIEW_ADDRESSES: Readonly<Record<string, string>> = {
   "/authorize": `/oauth/authorize?${AUTHORIZE_QUERY}`,
   "/settings/safety": "/settings?section=safety",
   [NO_PASSKEY_VIEW]: "/settings?section=access",
+  [SIGNED_IN_VIEW]: "/settings?section=access",
   "/tailscale/safety": "/settings?section=safety",
   "/tailscale/roles": "/settings?section=roles",
   "/tailscale/advanced": "/settings?section=advanced",
@@ -271,6 +275,7 @@ const VIEW_FIXTURES: Readonly<Record<string, Readonly<Record<string, unknown>>>>
   "/inbox-empty": INBOX_EMPTY_FIXTURES,
   [PHONE_VIEW]: PHONE_FIXTURES,
   [NO_PASSKEY_VIEW]: NO_PASSKEY_FIXTURES,
+  [SIGNED_IN_VIEW]: SIGNED_IN_FIXTURES,
   ...Object.fromEntries(TAILSCALE_VIEWS.map((view) => [view, TAILSCALE_FIXTURES])),
   [SESSION_VIEWS.full]: TAILSCALE_FIXTURES,
   [SESSION_VIEWS.read]: TAILSCALE_READ_FIXTURES,
@@ -691,12 +696,13 @@ interface SectionCheck {
   readonly changed?: true;
 }
 
-/** Access is checked with a passkey on the Mac, and with none and a route that is not in place: each has rows of its own. */
+/** Access is checked with a passkey on the Mac, with none and a route that is not in place, and signed in: each has rows of its own. */
 const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: SECTION_VIEW, widths: [360] },
   { view: SECTION_VIEW, widths: [360, 1280], changed: true },
   { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
+  { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
 ];
 
 /** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */

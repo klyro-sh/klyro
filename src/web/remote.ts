@@ -44,7 +44,7 @@ function signedWhat(action: SignedAction): string {
     case "prompt":
       return "changing a role's prompt";
     case "admin":
-      if (action.action.id === "device-revoke" || action.action.id === "client-revoke" || action.action.id === "settle-notice" || action.action.id === "sign-out-everywhere") return deviceActionText(action.action);
+      if (action.action.id === "device-revoke" || action.action.id === "client-revoke" || action.action.id === "device-key-add" || action.action.id === "settle-notice" || action.action.id === "sign-out-everywhere") return deviceActionText(action.action);
       return action.action.id === "passkey-replace" ? "replacing the passkey" : adminCommand(action.action);
   }
 }

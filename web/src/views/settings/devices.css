@@ -4,3 +4,5 @@
 .devices-list > li + li { border-top: 1px solid var(--line); }
 .devices-done { margin: 0; }
 .devices-question { overflow-wrap: anywhere; }
+.signing-key-command { overflow-wrap: anywhere; }
+.signing-key-command code { min-width: 0; }

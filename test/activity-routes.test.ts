@@ -55,6 +55,7 @@ const SAMPLES: Readonly<Record<string, readonly Sample[]>> = {
     { body: { action: { id: "client-revoke", client: DEVICE }, assertion: ASSERTION }, subject: `client-revoke ${DEVICE}` },
     { body: { action: { id: "settle-notice", notice: `client:${DEVICE}` }, assertion: ASSERTION }, subject: `settle-notice client:${DEVICE}` },
     { body: { action: { id: "sign-out-everywhere" }, assertion: ASSERTION }, subject: "sign-out-everywhere" },
+    { body: { action: { id: "device-key-add", client: DEVICE, publicKey: M, proof: M, label: M }, assertion: ASSERTION }, subject: `device-key-add ${DEVICE}` },
   ],
   postHealthAction: [{ body: { action: "uninstall", assertion: ASSERTION }, subject: "uninstall" }],
   postOAuthAnswer: [{ body: { query: `response_type=code&client_id=client-1&state=${M}&scope=${M}&redirect_uri=${M}`, approve: true, assertion: ASSERTION }, subject: "client-1" }],

@@ -314,6 +314,21 @@ describe("webcheck's Access with no passkey", () => {
   });
 });
 
+describe("webcheck's Access of a signed-in browser", () => {
+  const view = "/settings/access-signed-in";
+
+  it("opens Access on localhost, with an app client that has a key, one without, and a key without a client", () => {
+    expect([check.viewOrigin(view), check.viewAddress(view)]).toEqual(["http://localhost", "/settings?section=access"]);
+    expect(check.apiAnswer(view, "GET", "/api/identity").body).toMatchObject({ signIn: true, signedIn: true });
+    const { clients, keys } = check.apiAnswer(view, "GET", "/api/admin/devices").body as { clients: Array<{ id: string; kind: string }>; keys: Array<{ client: string; label: string }> };
+    const has = (id: string) => keys.some((k) => k.client === id);
+    expect(clients.filter((c) => c.kind === "app").map((c) => has(c.id))).toEqual([true, false]);
+    expect(keys.filter((k) => !clients.some((c) => c.id === k.client))).toHaveLength(1);
+    expect(Math.max(...keys.map((k) => k.label.length))).toBe(80);
+    expect(check.checkedPaths([])).not.toContain(view);
+  });
+});
+
 describe("webcheck's control heights", () => {
   const control = (kind: string, height: number) => ({ kind, selector: `.${kind}`, height });
 

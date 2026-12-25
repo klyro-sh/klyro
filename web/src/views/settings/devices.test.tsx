@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 // @vitest-environment-options {"url": "http://localhost:6767/settings?section=access"}
-import { act, cleanup, configure, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ClientRow, DeviceRow, IdentityView, RemoteView } from "../../../../src/web/shared-admin";
+import { type ClientRow, type DeviceRow, type IdentityView, keyFingerprint, type RemoteView, type SigningKeyRow } from "../../../../src/web/shared-admin";
+import vectors from "../../../../test/fixtures/device-key/vectors.json";
 import { App } from "../../App";
 import { storedToken, storeToken } from "../../session";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
@@ -39,8 +40,8 @@ beforeEach(() => {
     "GET /api/admin/config": configView({}, true),
     "GET /api/events": () => new Promise(() => {}),
     "GET /api/away": { away: false, hours: null, timeZone: "UTC" },
-    [`GET ${DEVICES}`]: { devices: [MINE, PHONE], clients: [] },
-    [`POST ${DEVICES}`]: () => (order.push("action"), { devices: [MINE], clients: [] }),
+    [`GET ${DEVICES}`]: { devices: [MINE, PHONE], clients: [], keys: [] },
+    [`POST ${DEVICES}`]: () => (order.push("action"), { devices: [MINE], clients: [], keys: [] }),
     "POST /api/admin/sign": () => (order.push("challenge"), { challenge: "abc" }),
     "POST /api/sign/challenge": () => (order.push("challenge"), { challenge: "abc" }),
   };
@@ -93,6 +94,7 @@ describe("the signed-in devices", () => {
         PHONE,
       ],
       clients: [],
+      keys: [],
     };
     await open();
     const [classical, safe, unknown] = rows().map((r) => r.textContent);
@@ -107,10 +109,10 @@ describe("the signed-in devices", () => {
 
   it("shows the new key's kind once the Mac's passkey is replaced, without waiting for the next read", async () => {
     const mine = { ...MINE, keyKind: { algorithm: "ES256", quantumSafe: false } };
-    routes[`GET ${DEVICES}`] = { devices: [mine], clients: [] };
+    routes[`GET ${DEVICES}`] = { devices: [mine], clients: [], keys: [] };
     routes["POST /api/admin/passkey/replace"] = { options: { challenge: "abc" } };
     routes["POST /api/passkey/register"] = () => {
-      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }], clients: [] };
+      routes[`GET ${DEVICES}`] = { devices: [{ ...mine, keyKind: { algorithm: "ML-DSA-44", quantumSafe: true } }], clients: [], keys: [] };
       return { registered: true };
     };
     vi.stubGlobal("confirm", () => true);
@@ -163,7 +165,7 @@ describe("the signed-in devices", () => {
   ])("brings the sign-in screen after %s, with no view left", async (_what, button, yes, action) => {
     routes[`POST ${DEVICES}`] = () => {
       routes["GET /api/identity"] = OUT;
-      return { devices: [], clients: [] };
+      return { devices: [], clients: [], keys: [] };
     };
     await open();
     await press(button);
@@ -218,7 +220,7 @@ describe("the signed-in devices", () => {
     await press("Revoke", question());
     await flush();
     expect(rows()).toHaveLength(1);
-    answer({ devices: [MINE, PHONE], clients: [] });
+    answer({ devices: [MINE, PHONE], clients: [], keys: [] });
     await flush();
     expect(rows()).toHaveLength(1);
   });
@@ -253,14 +255,14 @@ describe("the approved clients", () => {
   const client = (id: string, more: Partial<ClientRow> = {}): ClientRow => ({ id: `${id}-1111-4222-8333-444455556666`, kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"], scopes: ["read", "records"], approvedAt: at0, ...more });
   const MCP = client("aaaaaaaa", { name: "Editor", lastSeenAt: at0 });
   const APP = client("bbbbbbbb", { name: "Klyro", kind: "app", page: "tailscale", scopes: ["read"], redirectUris: ["sh.klyro.app:/oauth/callback"] });
-  const both = { devices: [MINE, PHONE], clients: [MCP, APP] };
+  const both = { devices: [MINE, PHONE], clients: [MCP, APP], keys: [] };
   const REVOKE = { id: "client-revoke", client: MCP.id };
   const section = () => screen.getByRole("heading", { level: 2, name: "Approved clients" }).closest("section") as HTMLElement;
   /** The rows only: a client's addresses are list items too. */
   const clients = () => [...screen.getByRole("list", { name: "Approved clients" }).children] as HTMLElement[];
   /** Opens the page with these clients; `undefined` is an answer without them. */
   async function openWith(list: readonly ClientRow[] | undefined, remote = false) {
-    routes[`GET ${DEVICES}`] = { devices: [MINE, PHONE], ...(list !== undefined ? { clients: list } : {}) };
+    routes[`GET ${DEVICES}`] = { devices: [MINE, PHONE], ...(list !== undefined ? { clients: list } : {}), keys: [] };
     await open(remote);
   }
   const names = () => clients().map((c) => c.querySelector("bdi")?.textContent);
@@ -315,7 +317,7 @@ describe("the approved clients", () => {
     ["localhost", false, "/api/admin/sign"],
     ["Tailscale", true, "/api/sign/challenge"],
   ])("revokes on the %s page: the challenge, the prompt, then exactly the signed action", async (_page, remote, signs) => {
-    routes[`POST ${DEVICES}`] = () => (order.push("action"), { devices: [MINE, PHONE], clients: [APP] });
+    routes[`POST ${DEVICES}`] = () => (order.push("action"), { devices: [MINE, PHONE], clients: [APP], keys: [] });
     await openWith(both.clients, remote);
     const asked = calls.filter((c) => c.path === "/api/identity").length;
     await press("Revoke Editor");
@@ -381,5 +383,262 @@ describe("the approved clients", () => {
     expect((await screen.findAllByRole("alert")).map((a) => a.textContent)).toEqual([expect.stringContaining("The devices could not be read")]);
     expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(1);
     expect(screen.queryByRole("heading", { name: "Approved clients" })).toBeNull();
+  });
+});
+
+describe("the app's signing keys", () => {
+  const valid = (n: number) => {
+    const { publicKey = "", id = "" } = vectors.publicKeys.filter((k) => k.valid)[n] ?? {};
+    return { publicKey, id };
+  };
+  const [FIRST, SECOND] = [valid(0), valid(1)];
+  const ID = "bbbbbbbb-1111-4222-8333-444455556666";
+  const APP: ClientRow = { id: ID, name: "Klyro", kind: "app", page: "tailscale", scopes: ["read"], redirectUris: ["sh.klyro.app:/oauth/callback"], approvedAt: at0 };
+  const MCP: ClientRow = { ...APP, id: "aaaaaaaa-1111-4222-8333-444455556666", name: "Editor", kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"] };
+  const KEY: SigningKeyRow = { id: FIRST.id, client: ID, label: "My phone", registeredAt: at0, keyKind: { algorithm: "ES256", quantumSafe: false } };
+  const lineOf = (publicKey: string, client = ID) => `klyro-key-1.${client}.${publicKey}.fake-proof`;
+  const REGISTER = "Register its signing key: Klyro";
+  const YES = "The same: register it";
+  const UNREAD = "The signing keys could not be read";
+  const actionOf = (publicKey: string) => ({ id: "device-key-add", client: ID, publicKey, proof: "fake-proof", label: "My phone" });
+  const section = () => screen.getByRole("heading", { level: 2, name: "Approved clients" }).closest("section") as HTMLElement;
+  const row = (name: string) => [...screen.getByRole("list", { name: "Approved clients" }).children].find((c) => c.querySelector("bdi")?.textContent === name) as HTMLElement;
+  const button = (name: string) => screen.queryByRole("button", { name }) as HTMLButtonElement | null;
+
+  async function openWith(view: { clients?: readonly ClientRow[]; keys?: readonly SigningKeyRow[] }, remote = false) {
+    routes[`GET ${DEVICES}`] = { devices: [MINE], ...view };
+    await open(remote);
+  }
+  const type = (label: string, value: string) => act(async () => void fireEvent.change(within(question()).getByLabelText(label), { target: { value } }));
+  const fill = async (line: string, label = "  My phone ") => {
+    await type("The line the app shows", line);
+    await type("What you call this phone", label);
+    await act(async () => void fireEvent.submit(question().querySelector("form") as HTMLFormElement));
+  };
+  /** Opens the dialog and goes to the comparison. */
+  async function compare(publicKey = FIRST.publicKey) {
+    await openWith({ clients: [MCP, APP], keys: [] });
+    await press(REGISTER);
+    await fill(`  ${lineOf(publicKey)}\n`);
+    await waitFor(() => expect(question().textContent).toContain("Fingerprint: "));
+  }
+
+  it("shows the client's name and the key's fingerprint before anything is sent, then signs and sends exactly that action", async () => {
+    routes[`POST ${DEVICES}`] = () => (order.push("action"), { devices: [MINE], clients: [MCP, APP], keys: [KEY] });
+    await compare();
+    for (const text of [keyFingerprint(FIRST.id), "Label: My phone", "Client: Klyro", "Klyro did not check it", "the phone's own screen", "your own phone"]) expect(question().textContent).toContain(text);
+    expect(sent()).toEqual([]);
+    await press(YES);
+    await flush();
+    expect(order).toEqual(["challenge", "prompt", "action"]);
+    expect(sent()).toEqual([
+      ["/api/admin/sign", { action: { kind: "admin", action: actionOf(FIRST.publicKey) } }],
+      [DEVICES, { action: actionOf(FIRST.publicKey), assertion: { id: "fake-assertion" } }],
+    ]);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.getByText("Registered the signing key of Klyro.")).toBeDefined();
+    expect(row("Klyro").textContent).toMatch(/My phone · 2a97 .* · classical, ES256 · registered .* ago/);
+    expect(button(REGISTER)).toBeNull();
+  });
+
+  it("sends nothing on Cancel, in either step", async () => {
+    await compare();
+    await press("Cancel", question());
+    await press(REGISTER);
+    await press("Cancel", question());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(sent()).toEqual([]);
+    expect(passkey.get).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["no text", "", "not the line"],
+    ["another start", lineOf(FIRST.publicKey).replace("key-1", "key-2"), "not the line"],
+    ["a part too few", `klyro-key-1.${ID}.${FIRST.publicKey}`, "not the line"],
+    ["a part too many", `${lineOf(FIRST.publicKey)}.x`, "not the line"],
+    ["padding", lineOf(`${FIRST.publicKey}==`), "not the line"],
+    ["a space inside", lineOf(FIRST.publicKey).replace(".fake", ". fake"), "not the line"],
+    ["another client", lineOf(FIRST.publicKey, MCP.id), "another client"],
+    ["a key that does not decode", lineOf("AAAAA"), "cannot be read"],
+    ["a key in a second spelling", lineOf("AB"), "cannot be read"],
+  ])("refuses a line with %s in the dialog, with no request and no prompt", async (_what, line, problem) => {
+    await openWith({ clients: [APP], keys: [] });
+    await press(REGISTER);
+    await fill(line);
+    await flush();
+    expect(within(question()).getByLabelText("The line the app shows").getAttribute("aria-invalid")).toBe("true");
+    expect(question().textContent).toContain(problem);
+    expect(sent()).toEqual([]);
+    expect(passkey.get).not.toHaveBeenCalled();
+  });
+
+  it.each(["", "  ", "x".repeat(81), "a\u202eb", "a\u061cb", "\ud800"])("refuses the label %j before it asks for anything", async (label) => {
+    await openWith({ clients: [APP], keys: [] });
+    await press(REGISTER);
+    await fill(lineOf(FIRST.publicKey), label);
+    expect(within(question()).getByLabelText("What you call this phone").getAttribute("aria-invalid")).toBe("true");
+    expect(sent()).toEqual([]);
+  });
+
+  it("throws the fingerprint away on Back, and sends the key whose fingerprint was shown last", async () => {
+    await compare();
+    await press("Back", question());
+    expect(question().textContent).not.toContain(keyFingerprint(FIRST.id));
+    await fill(lineOf(SECOND.publicKey));
+    await waitFor(() => expect(question().textContent).toContain(keyFingerprint(SECOND.id)));
+    expect(question().textContent).not.toContain(keyFingerprint(FIRST.id));
+    await press(YES);
+    await flush();
+    expect(sent().at(-1)).toEqual([DEVICES, { action: actionOf(SECOND.publicKey), assertion: { id: "fake-assertion" } }]);
+  });
+
+  it("keeps the button off until the fingerprint shows, and never lets a digest that ends late replace a newer one", async () => {
+    const ends: Array<() => void> = [];
+    const real = crypto.subtle.digest.bind(crypto.subtle);
+    vi.spyOn(crypto.subtle, "digest").mockImplementation(async (name, data) => {
+      const digest = await real(name, data);
+      await new Promise<void>((done) => void ends.push(done));
+      return digest;
+    });
+    try {
+      await openWith({ clients: [APP], keys: [] });
+      await press(REGISTER);
+      await fill(lineOf(FIRST.publicKey));
+      await waitFor(() => expect(ends).toHaveLength(1));
+      expect(button(YES)?.disabled).toBe(true);
+      await press("Back", question());
+      await fill(lineOf(SECOND.publicKey));
+      await waitFor(() => expect(ends).toHaveLength(2));
+      await act(async () => ends[0]?.());
+      await flush();
+      expect(button(YES)?.disabled).toBe(true);
+      expect(question().textContent).not.toContain(keyFingerprint(FIRST.id));
+      await act(async () => ends[1]?.());
+      await waitFor(() => expect(question().textContent).toContain(keyFingerprint(SECOND.id)));
+      expect(button(YES)?.disabled).toBe(false);
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("says that the fingerprint cannot be shown where the browser has no crypto.subtle, and keeps the button off", async () => {
+    vi.stubGlobal("crypto", {});
+    await openWith({ clients: [APP], keys: [] });
+    await press(REGISTER);
+    await fill(lineOf(FIRST.publicKey));
+    await flush();
+    expect(question().textContent).toContain("cannot show the fingerprint");
+    expect(button(YES)?.disabled).toBe(true);
+  });
+
+  it.each([
+    ["a cancelled prompt", () => void passkey.get.mockRejectedValueOnce(dismissed()), "Nothing was registered", 0],
+    ["a 409", () => void (routes[`POST ${DEVICES}`] = fail(409, "that app key is already registered")), "Nothing was registered", 1],
+    ["a 500", () => void (routes[`POST ${DEVICES}`] = fail(500, "so nothing was registered")), "Nothing was registered", 1],
+    ["a lost answer", () => void (routes[`POST ${DEVICES}`] = () => Promise.reject(new TypeError("Failed to fetch"))), "This may not have been done", 1],
+  ])("shows %s in the dialog and keeps the line and the label", async (_what, arrange, title, more) => {
+    arrange();
+    await compare();
+    const before = reads();
+    await press(YES);
+    await flush();
+    expect(within(question()).getByRole("alert").textContent).toContain(title);
+    expect(reads()).toBe(before + more);
+    await press("Back", question());
+    expect((within(question()).getByLabelText("The line the app shows") as HTMLTextAreaElement).value).toContain(lineOf(FIRST.publicKey));
+    expect((within(question()).getByLabelText("What you call this phone") as HTMLInputElement).value).toBe("  My phone ");
+  });
+
+  it.each([true, false])("says that the Mac needs a passkey first, and opens nothing (known before the press: %s)", async (known) => {
+    routes["GET /api/admin/remote"] = known ? { ...REMOTE, passkey: { registered: false } } : fail(500, "no answer");
+    if (known) routes["GET /api/admin/config"] = configView({}, false);
+    await openWith({ clients: [APP], keys: [] });
+    await flush();
+    if (!known) {
+      routes["GET /api/admin/config"] = configView({}, false);
+      await press(REGISTER);
+      await flush();
+    }
+    expect(row("Klyro").textContent).toContain("first register a passkey on this Mac, under Passkey");
+    expect(button(REGISTER)).toBeNull();
+    expect(screen.queryByRole("dialog")).toBeNull();
+  });
+
+  it("goes on when nobody can say whether there is a passkey, and shows what the server says", async () => {
+    routes["GET /api/admin/remote"] = fail(500, "no answer");
+    await openWith({ clients: [APP], keys: [] });
+    routes["GET /api/admin/config"] = fail(500, "no answer");
+    routes["POST /api/admin/sign"] = fail(403, "no passkey is registered for this page yet");
+    await press(REGISTER);
+    await flush();
+    await fill(lineOf(FIRST.publicKey));
+    await waitFor(() => expect(button(YES)?.disabled).toBe(false));
+    await press(YES);
+    await flush();
+    expect(within(question()).getByRole("alert").textContent).toContain("Nothing was registeredno passkey is registered for this page yet");
+  });
+
+  it("offers no form at an MCP client or on the Tailscale page, which says where the key is registered", async () => {
+    await openWith({ clients: [MCP, APP], keys: [] }, true);
+    expect(button(REGISTER)).toBeNull();
+    expect(row("Klyro").textContent).toContain("registered on Klyro's Mac");
+    expect(row("Editor").textContent).not.toContain("key");
+    cleanup();
+    await openWith({ clients: [MCP, APP], keys: [] });
+    expect(button(REGISTER)).not.toBeNull();
+    expect(row("Editor").textContent).not.toContain("key");
+    expect(screen.queryAllByRole("button", { name: /signing key/ })).toHaveLength(1);
+  });
+
+  it("shows a key without a client with the command that removes it, but not when the clients could not be read", async () => {
+    await openWith({ clients: [MCP], keys: [KEY] });
+    expect(section().textContent).toContain("signs nothing");
+    expect(within(section()).getByText(`klyro remote keys remove ${KEY.id}`)).toBeDefined();
+    cleanup();
+    await openWith({ keys: [KEY] });
+    expect(section().textContent).not.toContain("klyro remote keys");
+    expect(section().textContent).toContain("The clients could not be read");
+  });
+
+  it.each([false, true])("says that the keys could not be read, and nothing of a key at any client (over Tailscale: %s)", async (remote) => {
+    await openWith({ clients: [APP] }, remote);
+    expect(within(section()).getByRole("alert").textContent).toContain(UNREAD);
+    expect(within(section()).getByRole("alert").textContent).toContain("klyro remote keys in a terminal on Klyro's machine");
+    expect(row("Klyro").textContent).not.toMatch(/key/i);
+    await press("Revoke Klyro");
+    expect(question().textContent).toContain("A key this client has goes too");
+    cleanup();
+    await openWith({}, remote);
+    expect(within(section()).getAllByRole("alert").map((a) => a.textContent)).toEqual([expect.stringContaining("The clients could not be read"), expect.stringContaining(UNREAD)]);
+  });
+
+  it("names the key in the question before Revoke only when the client has one", async () => {
+    await openWith({ clients: [MCP, APP], keys: [KEY] });
+    await press("Revoke Klyro");
+    expect(question().textContent).toContain("Its signing key goes too, and answers that key signed will stop counting as signed.");
+    await press("Cancel", question());
+    await press("Revoke Editor");
+    expect(question().textContent).not.toContain("key");
+  });
+
+  it.each([
+    ["the client is gone", { devices: [MINE], clients: [MCP] }, "Revoked, but something is left"],
+    ["the client is still there", { devices: [MINE], clients: [MCP, APP], keys: [KEY] }, "This may not have been done"],
+    ["the clients could not be read", { devices: [MINE], keys: [KEY] }, "This may not have been done"],
+    ["the read fails", fail(500, "no answer"), "This may not have been done"],
+  ])("reads the lists before it says what a revoke that answered 500 did: %s", async (_what, after, title) => {
+    await openWith({ clients: [MCP, APP], keys: [KEY] });
+    routes[`POST ${DEVICES}`] = () => ((routes[`GET ${DEVICES}`] = after), Promise.resolve(undefined));
+    const answer = fetch;
+    vi.stubGlobal("fetch", async (path: string, init: RequestInit = {}) => {
+      const response = await answer(path, init);
+      return init.method === "POST" && path === DEVICES ? new Response(JSON.stringify({ error: "The client was revoked and its access ended. MORE" }), { status: 500 }) : response;
+    });
+    await press("Revoke Klyro");
+    await press("Revoke", question());
+    await flush();
+    const alert = screen.getAllByRole("alert").find((a) => a.textContent?.includes("MORE"));
+    expect(alert?.textContent).toContain(title);
+    expect(alert?.textContent).toContain("The client was revoked and its access ended. MORE");
   });
 });
