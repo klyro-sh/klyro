@@ -171,6 +171,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "identity clients",
   "repo-trust list",
   // They write a report or a copy only.
+  "brief checkout",
   "snapshot",
   "scorecard",
   "memory-digest",

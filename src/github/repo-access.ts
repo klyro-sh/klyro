@@ -1,4 +1,5 @@
 import type { RepoAccess } from "../codehost/access.js";
+import { driverOff, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, safeGitEnv } from "../sessions/safe-git.js";
 import { changeFromParts, parseRepo } from "./refs.js";
 
 /** origin as Klyro may print it: userinfo that can hold a password becomes `***`, control and invisible characters become `?`, and it is cut to 200 characters. */
@@ -43,6 +44,15 @@ export const githubRepoAccess: RepoAccess = {
   },
   clone(run, owner, repo, dir) {
     return run("gh", ["repo", "clone", `${owner}/${repo}`, dir], { timeoutMs: 600_000 });
+  },
+  async checkout(run, owner, repo, dir) {
+    const checked = parseRepo(`${owner}/${repo}`);
+    const options = [...SAFE_GIT_CONFIG, ...SAFE_GIT_NETWORK, ...driverOff("filter", "lfs"), ...githubRepoAccess.gitCredentials];
+    // No template: the owner's init.templateDir could hold hooks.
+    const shape = ["--quiet", "--depth", "1", "--single-branch", "--no-tags", "--no-recurse-submodules", "--template="];
+    // After `clone`, so the new repo keeps it: a symlink becomes a plain file that holds its target, and leads no reader out of the checkout.
+    const noSymlinks = ["-c", "core.symlinks=false"];
+    return run("git", [...options, "clone", ...shape, ...noSymlinks, "--", githubRepoAccess.remoteUrl(checked.owner, checked.repo), dir], { env: safeGitEnv(), timeoutMs: 600_000 });
   },
   async canPush(run, repo) {
     const result = await run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });

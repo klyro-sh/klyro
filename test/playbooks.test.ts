@@ -2742,17 +2742,21 @@ describe("plugin files", () => {
       "--reviewed <record> --ready",
       "a revision needs a new review",
       "## Current code",
-      "`gh repo clone <owner/repo> <folder> -- --depth 1`",
+      "`klyro brief checkout <ticket>`",
+      "Read the code there, never in another checkout on the machine",
+      "For each brief, make a fresh one",
+      "A symlink of the repo shows there as a plain file that holds its target's path",
       "the path of that checkout",
       '(see "Current code" above)',
       "Delete the folder once the brief is written",
-      "delete it before you clone",
+      "delete it before you make a new checkout",
     ]) {
       expect(brief).toContain(phrase);
     }
     const manager = await readFile(join(root, "skills", "manager", "SKILL.md"), "utf8");
     expect(manager).toContain("`klyro brief write <ticket> --file <file> --reviewed <record> --ready`");
     expect(manager).toContain("`klyro:klyro-brief-reviewer`");
+    expect(manager).toContain("against a fresh checkout of the default branch from `klyro brief checkout <ticket>`");
     expect(manager).toContain('`klyro brief write <ticket> --file <file> --reviewed <record> --note "<what changed and why>"`, without `--ready`');
     // The skill's Security lines are the template's, so a brief copied from either is refused as unfilled.
     expect(brief).toContain(SECURITY_TEMPLATE);
@@ -3507,12 +3511,8 @@ describe("the gh calls the plugin's texts still name", () => {
     ["skills/worker/SKILL.md", "Any other `gh` call stays in the sandbox and has no sign-in", "says what other calls lack"],
     ["skills/worker/SKILL.md", "where a skill or the repo's guide says `gh`", "says what to run instead"],
     ["skills/worker/SKILL.md", "run the Klyro command where it says `gh`", "says what to run instead of a skill's call"],
-    ["skills/manager/SKILL.md", "`gh repo clone`", "a fresh checkout needs the sign-in git lacks, and no Klyro command makes one"],
     ["skills/manager/SKILL.md", "gh api repos/<owner>/<repo>/issues/<n> --jq .id", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
     ["skills/manager/SKILL.md", "gh api -X POST repos/<owner>/<repo>/issues/<m>/dependencies/blocked_by -F issue_id=<id>", "no Klyro command adds a blocked-by link until klyro-sh/klyro#698"],
-    ["skills/brief/SKILL.md", "git has no sign-in here, only `gh` has", "the reason the checkout uses it"],
-    ["skills/brief/SKILL.md", "`gh repo clone <owner/repo> <folder> -- --depth 1`", "a fresh checkout needs the sign-in git lacks, and no Klyro command makes one"],
-    ["skills/brief/SKILL.md", "`gh repo clone` refuses a folder", "says when that checkout fails"],
     ["skills/triage/SKILL.md", "`gh issue create --repo <repo> --title \"<what is wrong>\" --body-file <file>`", "klyro ticket add needs a track, and the triage has none by default"],
     ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
     ["rules/KLYRO-RULES.md", "`gh pr view` (a PR's body)", "no Klyro command prints a PR's body"],

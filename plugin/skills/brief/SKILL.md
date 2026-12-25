@@ -54,7 +54,7 @@ Cases the PR may leave unhandled, each with one line of why. `None.` if nothing.
 
 ## Current code
 
-Premises are checked against the repo's default branch as it is now, not a copy from an earlier day. Your folder holds no checkout, and a plain `git fetch` or `git pull` over HTTPS asks for a username: git has no sign-in here, only `gh` has. For each brief, make a fresh shallow checkout in a folder inside your own, such as `code-<ticket number>`: `gh repo clone <owner/repo> <folder> -- --depth 1`. Read the code there, never in another checkout on the machine. Delete the folder once the brief is written; if one is left from an earlier round, delete it before you clone, since `gh repo clone` refuses a folder with files in it.
+Premises are checked against the repo's default branch as it is now, not a copy from an earlier day. Your folder holds no checkout, and git has no sign-in of its own here. For each brief, make a fresh one with `klyro brief checkout <ticket>`: it makes a shallow checkout in the new folder `code-<id>` inside your own, and prints the folder, the branch and the commit. Read the code there, never in another checkout on the machine. A symlink of the repo shows there as a plain file that holds its target's path. Delete the folder once the brief is written; if one is left from an earlier round, delete it before you make a new checkout, since the command refuses a folder that is already there.
 
 ## Before publishing
 

@@ -11,6 +11,7 @@ export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a t
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
+export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */
 export function inSession(env: Env): boolean {
