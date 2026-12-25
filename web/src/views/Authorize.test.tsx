@@ -645,11 +645,16 @@ describe("a client of the Klyro app's address", () => {
     routes["POST /api/oauth/answer"] = ({ approve }: { approve: boolean }) => ({ redirect: approve ? approved : denied });
   });
 
-  it("says what a request that holds answer lets it do, and on what that hangs", async () => {
-    await ready(app({ scopes: ["read", "answer"] }));
+  it.each([
+    ["a new client", [], "This client is new"],
+    ["a client approved for read", ["read"], "and now it asks for more"],
+  ] as const)("says what a request of %s that asks for answer lets it do, and on what that hangs", async (_what, held, standing) => {
+    await ready(app({ scopes: ["read", "answer"], client: { scopes: [...held] } }));
+    expect(text()).toContain(standing);
     const [sentence = ""] = [...document.querySelectorAll(".authorize-scopes li")].map((li) => li.textContent ?? "").filter((words) => words.startsWith("Answer"));
     for (const words of ["Answer and withdraw your decisions", "merging a pull request", "trusting a folder", "only once you registered the app's signing key in Settings > Access on Klyro's Mac", "An answer that must be signed is signed with that key", "one that needs no signature is taken with the app's access alone"]) expect(sentence).toContain(words);
     expect(text()).not.toContain("None of this lets it answer a decision");
+    expect(text()).not.toContain("or change anything");
     expect(text()).toContain("None of this lets it change a setting.");
   });
 
