@@ -20,7 +20,7 @@ import { trackKey } from "./tracks/service.js";
 import { z } from "zod";
 import { APP_KEY_FILE, appKeyProblem, type InstallationState, isAppCallError, readApp, readAppKey, readInstallation } from "./github/app.js";
 import { type BudgetView, budgetTarget, GITHUB_BUDGET_CHECK, pruneBudget, readBudget } from "./github/budget.js";
-import { GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess } from "./github/codehost.js";
+import { ghSignIn, GitHubCodeHost, type GitHubConnection, obtainCredentials, type TokenAccess, tokenVariable } from "./github/codehost.js";
 import { rateLimitedUntil } from "./github/tracker.js";
 import { linearSetup, mappedRepo } from "./linear/config.js";
 import { checkLinear } from "./linear/doctor.js";
@@ -202,6 +202,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
     guard("providers", async () => checkProviders(config, inUse)),
     ...inUse.map((id) => PROVIDER_CHECKS[id](deps, runtimeConfig)),
     guard(GITHUB_BUDGET_CHECK, () => checkGitHubBudget(deps)),
+    guard("session sign-in", () => checkSessionSignIn(deps)),
     guard("branch protection", () => checkBranchProtection(deps)),
     guard("checks app", () => checkChecksApp(deps)),
   ];
@@ -601,6 +602,30 @@ async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<Check
     const parts = [signedIn, ...lines, ...(more > 0 ? [`${more} more ${more === 1 ? "repo" : "repos"} not checked`] : [])];
     return { status: lines.length > 0 ? "warn" : "ok", detail: parts.join("; ") };
   });
+}
+
+/**
+ * Whether sessions, which never get a token variable (src/sessions/tmux.ts),
+ * have the sign-in of `gh` where the owner's shell sets one. It asks `gh`
+ * only then: with no variable, the github check asks the same thing.
+ */
+async function checkSessionSignIn(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
+  const name = tokenVariable(deps.env);
+  if (name === undefined) return { status: "ok", detail: "no token variable is set here; the github check covers the sign-in of gh" };
+  switch (await ghSignIn(deps.env, deps.run)) {
+    case "signed-in":
+      return { status: "ok", detail: `sessions use the sign-in of gh; ${name} is for your own commands only` };
+    case "timed-out":
+      return { status: "warn", detail: "not checked: gh did not answer within 30 seconds. The machine may be busy; run the checks again" };
+    case "not-installed":
+      return { status: "warn", detail: "not checked: gh is not installed" };
+    case "signed-out":
+      return {
+        status: "warn",
+        detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
+        fixes: [{ kind: "command", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login", why: "signs gh in to GitHub in a browser, for sessions too; only you can do that" }],
+      };
+  }
 }
 
 /** The most track repos the github check reads per run, so its cost stays bounded. */

@@ -234,6 +234,14 @@ describe("klyro helper", () => {
     expect((await helper([HELPER, ...FILE], { from: "s1", env })).calls[0]?.options.env).not.toHaveProperty("KLYRO_TRACK");
   });
 
+  it.each(["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"])("gives the helper no %s that its session still holds, and keeps GH_HOST", async (name) => {
+    const { calls } = await helper([HELPER, ...FILE], { from: "w1", env: { [name]: "fixture-value", GH_HOST: "ghe.example" } });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.options.env).not.toHaveProperty(name);
+    expect(calls[0]?.options.env).toMatchObject({ GH_HOST: "ghe.example" });
+    expect(JSON.stringify(calls.map((c) => [c.args, c.options.env]))).not.toContain("fixture-value");
+  });
+
   it("exits 1 with the runtime's error when the run fails, and tries no other runtime", async () => {
     const ran = await helper([HELPER, "--runtime", "second", ...FILE], { config: SECOND, result: { code: 1, stdout: "part", stderr: "x\nno credit\n" } });
     expect(ran).toMatchObject({ codes: [1], out: "" });

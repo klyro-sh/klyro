@@ -13,7 +13,7 @@ const SRC = join(import.meta.dirname, "..", "src");
 
 /** Per file (relative to src), the texts that excuse a `gh auth `, `gh repo ` or `gh api ` line. */
 const ALLOWED: Readonly<Record<string, readonly string[]>> = {
-  "doctor.ts": ['command: "gh auth login"'],
+  "doctor.ts": ['command: "gh auth login"', 'command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login"'],
   "commands/extras.ts": ["gh repo fork"],
   "pipeline/watchdog.ts": ["gh auth login"],
   "setup/wizard.ts": ["Run `gh auth login` now?"],

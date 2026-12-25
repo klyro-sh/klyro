@@ -41,7 +41,7 @@ import { resolveToken, type TokenSource } from "./token.js";
 
 export type { GitHubClient, TokenAccess, ViewerInfo } from "./client.js";
 export type { PullLink, TicketLinks } from "./pulls.js";
-export type { TokenSource } from "./token.js";
+export { type GhSignIn, ghSignIn, type TokenSource, tokenVariable } from "./token.js";
 
 /** How the client reaches GitHub; tests pass a fake fetch. */
 export type GitHubConnection = Pick<GitHubClientOptions, "fetch" | "throttle" | "maxRetryAfterSeconds" | "onWarn" | "budget">;

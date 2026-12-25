@@ -13,7 +13,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { parseGitHubRef } from "../src/github/refs.js";
 import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
-import { NoTokenError, resolveToken } from "../src/github/token.js";
+import { NoTokenError, resolveToken, tokenVariable } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
@@ -180,7 +180,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );
@@ -1632,6 +1632,95 @@ describe("the github budget check", () => {
     const names = (await runDoctor({ ...(await deps()), now: NOW })).map((r) => r.name);
     expect(names.indexOf("github budget")).toBe(names.indexOf("github") + 1);
     expect(names.indexOf("github")).toBe(names.indexOf("providers") + 1);
+  });
+});
+
+describe("the session sign-in check", () => {
+  const VARIABLE = "fixture-from-variable";
+  const PRINTED = "fixture-from-gh";
+  const SAID = "fixture-in-stderr";
+  const FOUR = ["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"];
+  const SIGNED_IN = { code: 0, stdout: `${PRINTED}\n`, stderr: SAID };
+  type Answer = { code: number; stdout?: string; stderr?: string };
+
+  /** The check's result and the `gh auth token` calls that came with an `env`, which only this check gives. */
+  const check = async (env: Record<string, string>, answer: Answer = SIGNED_IN) => {
+    const calls: Array<{ env: NodeJS.ProcessEnv | undefined; timeoutMs: number | undefined }> = [];
+    const results = await runDoctor(
+      await deps({
+        env,
+        run: async (program, args, options) => {
+          if (program !== "gh" || args.join(" ") !== "auth token") return { stderr: "", ...allToolsWork(program, args) };
+          calls.push({ env: options?.env, timeoutMs: options?.timeoutMs });
+          return { stdout: "", stderr: "", ...answer };
+        },
+      }),
+    );
+    return { result: results.find((r) => r.name === "session sign-in"), calls };
+  };
+  const base = { PATH: "/bin", HOME: "/klyro-test/home", GH_HOST: "ghe.example" };
+  const loginFix = { kind: "command", command: "env -u GITHUB_TOKEN -u GH_TOKEN gh auth login", why: expect.any(String) };
+
+  it.each([
+    ["none set", {}],
+    ["both blank", { GITHUB_TOKEN: "", GH_TOKEN: "  " }],
+  ])("is ok and asks gh nothing with %s", async (_name, env) => {
+    const { result, calls } = await check({ ...base, ...env });
+    expect(result).toEqual({ name: "session sign-in", status: "ok", detail: "no token variable is set here; the github check covers the sign-in of gh" });
+    // The one call is the github check's own, with no `env`.
+    expect(calls).toEqual([{ env: undefined, timeoutMs: 30_000 }]);
+  });
+
+  it.each([
+    ["only GITHUB_TOKEN", { GITHUB_TOKEN: VARIABLE }, "GITHUB_TOKEN"],
+    ["only GH_TOKEN", { GH_TOKEN: VARIABLE }, "GH_TOKEN"],
+    ["a blank GITHUB_TOKEN and GH_TOKEN", { GITHUB_TOKEN: " ", GH_TOKEN: VARIABLE }, "GH_TOKEN"],
+    ["both", { GITHUB_TOKEN: VARIABLE, GH_TOKEN: VARIABLE }, "GITHUB_TOKEN"],
+  ])("names the variable in use with %s, and asks gh once without the four", async (_name, env, name) => {
+    const { result, calls } = await check({ ...base, GITHUB_ENTERPRISE_TOKEN: VARIABLE, GH_ENTERPRISE_TOKEN: VARIABLE, ...env });
+    expect(result).toEqual({ name: "session sign-in", status: "ok", detail: `sessions use the sign-in of gh; ${name} is for your own commands only` });
+    expect(calls).toEqual([{ env: base, timeoutMs: 30_000 }]);
+    for (const dropped of FOUR) expect(calls[0]?.env).not.toHaveProperty(dropped);
+    expect((await check({ ...base, ...env }, { code: 1 })).result).toEqual({
+      name: "session sign-in",
+      status: "warn",
+      detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
+      fixes: [loginFix],
+    });
+  });
+
+  it("names the variable that resolveToken takes, for every mix of the four, set, blank or unset", async () => {
+    const gh = fakeRunner(() => ({ code: 0, stdout: PRINTED }));
+    const values = [undefined, "", "  ", VARIABLE];
+    const mixes = FOUR.reduce<Array<Record<string, string | undefined>>>((envs, name) => envs.flatMap((env) => values.map((value) => ({ ...env, [name]: value }))), [{}]);
+    expect(mixes).toHaveLength(256);
+    for (const env of mixes) expect(tokenVariable(env) ?? "gh auth token", JSON.stringify(env)).toBe((await resolveToken(env, gh.run)).source);
+  });
+
+  it("warns with the sign-in command on an empty answer", async () => {
+    const { result, calls } = await check({ ...base, GITHUB_TOKEN: VARIABLE }, { code: 0, stdout: "\n" });
+    expect(result).toMatchObject({ status: "warn", detail: "GITHUB_TOKEN does not reach sessions, and gh has no sign-in of its own", fixes: [loginFix] });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["does not answer in time", 124, "not checked: gh did not answer within 30 seconds. The machine may be busy; run the checks again"],
+    ["is not installed", 127, "not checked: gh is not installed"],
+  ])("warns without a fix when gh %s", async (_name, code, detail) => {
+    const { result, calls } = await check({ ...base, GITHUB_TOKEN: VARIABLE }, { code });
+    expect(result).toEqual({ name: "session sign-in", status: "warn", detail });
+    expect(calls).toHaveLength(1);
+  });
+
+  it.each([
+    ["signed in", 0],
+    ["signed out", 1],
+    ["timed out", 124],
+  ])("holds no token and no text of gh when %s", async (_name, code) => {
+    const { result } = await check({ ...base, GITHUB_TOKEN: VARIABLE }, { ...SIGNED_IN, code });
+    expect(result).toBeDefined();
+    const text = JSON.stringify(result) + formatReport([result as CheckResult]);
+    for (const secret of [VARIABLE, PRINTED, SAID]) expect(text).not.toContain(secret);
   });
 });
 

@@ -16,7 +16,8 @@ import { SessionError, SessionService, type SessionServiceDeps, TRIAGE_SESSION, 
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { wasSentByKlyro } from "../src/away.js";
-import { sessionEnv, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
+import { GITHUB_TOKEN_VARIABLES } from "../src/secrets.js";
+import { sessionEnv, Tmux, TmuxError, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { githubParts } from "../src/github/refs.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -106,6 +107,66 @@ describe("Tmux", () => {
     const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 0, stdout: "PATH=/bin\nCLAUDECODE=1\nTMUX_TMPDIR=/tmp/t\n" } : { code: 0 }));
     await new Tmux(run, new FakeClock(), {}).newSession({ name: "s", cwd: "/", command: ["true"] });
     expect(calls.filter((c) => c.args[2] === "set-environment").map((c) => c.args.slice(2))).toEqual([["set-environment", "-g", "-u", "CLAUDECODE"]]);
+  });
+
+  it("drops exactly the four variables gh reads a token from", () => {
+    expect([...GITHUB_TOKEN_VARIABLES]).toEqual(["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"]);
+    const kept = { GH_HOST: "ghe.example", GITHUB_ACTIONS: "true", GITHUB_TOKEN_FILE: "/x", MY_GH_TOKEN: "x" };
+    expect(sessionEnv({ ...kept, ...Object.fromEntries(GITHUB_TOKEN_VARIABLES.map((name) => [name, "fixture"])) })).toEqual(kept);
+  });
+
+  describe.each(["GITHUB_TOKEN", "GH_TOKEN", "GITHUB_ENTERPRISE_TOKEN", "GH_ENTERPRISE_TOKEN"])("with %s set", (name) => {
+    const start = (run: Runner, env = {}) => new Tmux(run, new FakeClock(), env).newSession({ name: "s", cwd: "/", command: ["true"] });
+
+    it("keeps it out of the tmux call that starts a session, and keeps GH_HOST", async () => {
+      expect(sessionEnv({ [name]: "fixture", GH_HOST: "ghe.example" })).toEqual({ GH_HOST: "ghe.example" });
+      const calls: Array<{ args: readonly string[]; env: NodeJS.ProcessEnv | undefined }> = [];
+      await start(async (_program, args, options) => {
+        calls.push({ args, env: options?.env });
+        return { code: 0, stdout: "", stderr: "" };
+      }, { [name]: "fixture-value", GH_HOST: "ghe.example" });
+      expect(calls.find((c) => c.args[2] === "new-session")?.env).toEqual({ GH_HOST: "ghe.example" });
+      expect(JSON.stringify(calls)).not.toContain("fixture-value");
+    });
+
+    it("unsets it by name on a server that already holds it", async () => {
+      const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 0, stdout: `${name}=fixture-value\nGH_HOST=ghe.example\n` } : { code: 0 }));
+      await start(run);
+      const names = calls.map((c) => c.args[2]);
+      expect(calls.filter((c) => c.args[2] === "set-environment").map((c) => c.args.slice(2))).toEqual([["set-environment", "-g", "-u", name]]);
+      expect(names.indexOf("set-environment")).toBeLessThan(names.indexOf("new-session"));
+      expect(JSON.stringify(calls)).not.toContain("fixture-value");
+    });
+
+    it("refuses the start when the server keeps it, naming the variable and not its value", async () => {
+      const { run, calls } = fakeRunner((_p, args) =>
+        args[2] === "show-environment" ? { code: 0, stdout: `${name}=fixture-value\n` } : args[2] === "set-environment" ? { code: 1, stderr: "lost server" } : { code: 0 },
+      );
+      const error = await start(run).then(() => undefined, (e: unknown) => e);
+      expect(error).toBeInstanceOf(TmuxError);
+      expect((error as Error).message).toBe(`tmux could not take ${name} out of its server's environment, so no session was started: lost server`);
+      expect(calls.map((c) => c.args[2])).not.toContain("new-session");
+    });
+  });
+
+  it("starts a session although another variable cannot be unset", async () => {
+    const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 0, stdout: "CLAUDECODE=1\n" } : { code: args[2] === "set-environment" ? 1 : 0 }));
+    await new Tmux(run, new FakeClock(), {}).newSession({ name: "s", cwd: "/", command: ["true"] });
+    expect(calls.map((c) => c.args[2])).toEqual(["show-environment", "set-environment", "new-session", "set-option"]);
+  });
+
+  it("refuses the start when the server's environment cannot be read", async () => {
+    const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 124, stderr: "tmux: timed out after 15000 ms" } : { code: 0 }));
+    const started = new Tmux(run, new FakeClock(), {}).newSession({ name: "s", cwd: "/", command: ["true"] });
+    await expect(started).rejects.toBeInstanceOf(TmuxError);
+    await expect(started).rejects.toThrow("tmux could not read its server's environment, so no session was started: tmux: timed out after 15000 ms");
+    expect(calls.map((c) => c.args[2])).toEqual(["show-environment"]);
+  });
+
+  it.each(["no server running on /tmp/tmux-501/klyro", "error connecting to /tmp/tmux-501/klyro (No such file or directory)"])("starts a session when no server runs yet: %s", async (stderr) => {
+    const { run, calls } = fakeRunner((_p, args) => (args[2] === "show-environment" ? { code: 1, stderr } : { code: 0 }));
+    await new Tmux(run, new FakeClock(), {}).newSession({ name: "s", cwd: "/", command: ["true"] });
+    expect(calls.map((c) => c.args[2])).toEqual(["show-environment", "new-session", "set-option"]);
   });
 
   it("ends the session again when it cannot be set up", async () => {
