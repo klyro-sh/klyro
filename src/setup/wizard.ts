@@ -281,8 +281,7 @@ async function sessionProblems({ io, stateDir }: WizardDeps, runtime: KnownRunti
   let signIn = await runtime.sessionSignIn?.(stateDir);
   if (signIn?.signedIn === false) {
     io.say(`${sessionsSignedOutText(runtime)}. They have a sign-in of their own. Run this in another terminal:\n  ${signIn.command}`);
-    // It only waits for the owner. Whatever the answer, what is there now decides.
-    await io.confirm("Is that sign-in done?", true);
+    await io.ask("Is that done? Press Enter to look again");
     signIn = await runtime.sessionSignIn?.(stateDir);
   }
   if (signIn?.signedIn === false) problems.push(sessionsSignedOutText(runtime));

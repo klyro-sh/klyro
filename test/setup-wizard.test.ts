@@ -23,8 +23,8 @@ interface Script {
   readonly stateDir?: string;
   /** What `codex --version` and `codex login status` print. */
   readonly codex?: { readonly version: string; readonly login: string };
-  /** Called at each confirm(), before it is answered. */
-  readonly onConfirm?: () => Promise<void>;
+  /** Called at each ask(), before it is answered. */
+  readonly onAsk?: () => Promise<void>;
   /** Exit codes of interactive programs, by "program arg0". */
   readonly exits?: Record<string, number>;
   readonly ghSignedIn?: boolean;
@@ -70,6 +70,8 @@ function harness(script: Script = {}) {
     io: {
       say: (text) => said.push(text),
       ask: async (question, fallback) => {
+        asked.push(question);
+        await script.onAsk?.();
         if (asks.length === 0) {
           unexpected.push(question);
           throw new Error(`unexpected question: ${question}`);
@@ -79,7 +81,6 @@ function harness(script: Script = {}) {
       },
       confirm: async (question, fallback) => {
         asked.push(question);
-        await script.onConfirm?.();
         if (confirms.length === 0) {
           unexpected.push(question);
           throw new Error(`unexpected confirm: ${question}`);
@@ -277,7 +278,7 @@ describe("setup wizard", () => {
     };
 
     it("says the text and the command, and is done once the owner signed in elsewhere", async () => {
-      const h = wizard(WORKER, { confirms: [true, undefined], onConfirm: signIn });
+      const h = wizard(WORKER, { asks: ["", ...KEEP_ALL], onAsk: signIn });
       const results = await h.go();
       expect(h.said.filter((line) => line.startsWith(SIGNED_OUT))).toEqual([expect.stringContaining(`\n  CODEX_HOME=${home} codex login`)]);
       expect(results[0]).toMatchObject({ outcome: "done" });
@@ -285,9 +286,10 @@ describe("setup wizard", () => {
       expect(h.asked.join("\n")).not.toContain("codex login");
     });
 
-    it.each([true, false])("asks once and keeps the problem while there is no sign-in, whatever the answer: %s", async (answer) => {
-      const h = wizard(WORKER, { confirms: [answer, undefined] });
+    it("asks once and keeps the problem while there is no sign-in", async () => {
+      const h = wizard(WORKER, { asks: ["", ...KEEP_ALL] });
       expect((await h.go())[0]).toMatchObject({ outcome: "attention", detail: SIGNED_OUT });
+      expect(h.asked.filter((question) => question.startsWith("Is that done?"))).toHaveLength(1);
       expectNoSignIn(h);
     });
 
@@ -311,7 +313,7 @@ describe("setup wizard", () => {
     // The worker's id comes first, then last: the order of the ids must not decide.
     it.each([["a", "b"], ["b", "a"]])("runs both checks for one command under two ids, the worker's %s and the blind pick's %s", async (worker, pick) => {
       const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker } }, inbox: { blindPickRuntime: pick } };
-      const h = wizard(config, { confirms: [false, true, undefined] });
+      const h = wizard(config, { asks: ["", ...KEEP_ALL], confirms: [false, undefined] });
       const results = await h.go();
       expect(h.asked[0]).toContain("Run `codex login` now?");
       expect(h.said.some((line) => line.startsWith(SIGNED_OUT))).toBe(true);
