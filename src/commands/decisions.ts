@@ -26,6 +26,7 @@ import { createAdminService } from "./admin.js";
 import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, refuseInSession } from "../owner-only.js";
 import { askAgain } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
+import { type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import { Refusal } from "../refusal.js";
 
 export interface DecisionIo extends BriefIo {
@@ -339,19 +340,34 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       const removed = await passkeys.remove();
       print(removed !== undefined || unreadable ? "Removed the passkey. Register a new one on the inbox page." : "No passkey was registered.");
       if (removed === undefined && !unreadable) return;
-      // The devices that passkey signed in go with it; the passkey stays removed if this fails.
+      // The devices that passkey signed in, the clients it approved and their signing keys go with it; the passkey stays removed if a step fails.
+      const identity = identityStore(deps);
       try {
-        if (removed !== undefined) await identityStore(deps).removeForCredential(removed.id);
+        if (removed !== undefined) for (const line of removedLines(await identity.removeForCredential(removed.id))) print(line);
         else {
-          await identityStore(deps).forgetAll();
-          print("The passkey file could not be read, so every sign-in device was forgotten.");
+          await identity.forgetAll();
+          print(forgotten({}));
         }
       } catch (error) {
         // A store that does not parse, a held lock or a failed write alike: the passkey is removed already.
-        print(`Could not forget the devices it signed in: ${(error as Error).message}`);
+        if (error instanceof IdentityRemovalError) {
+          if (removed !== undefined) for (const line of removedLines(error.removed)) print(line);
+          else if (Object.keys(error.failed).length < 3) print(forgotten(error.failed));
+        }
+        for (const line of await remainsOfPasskey(error, identity, removed?.id)) print(line);
         io.fail();
       }
     });
+}
+
+/** What went with a passkey whose file could not be read: all of it, but for the steps that failed. */
+function forgotten(failed: FailedSteps): string {
+  const went = [
+    ...(failed.devices === undefined ? ["sign-in device"] : []),
+    ...(failed.clients === undefined ? ["OAuth client"] : []),
+    ...(failed.keys === undefined ? ["app signing key"] : []),
+  ];
+  return `The passkey file could not be read, so every ${went.join(", every ")} was forgotten.`;
 }
 
 function untilSignal(): Promise<void> {

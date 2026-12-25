@@ -121,6 +121,15 @@ export class OAuthClientStore {
   }
 
   /**
+   * Forgets the client with exactly this id and answers it; none when it is gone.
+   * Ids are never used again, so one the file does not hold needs no lock.
+   */
+  async removeExactly(id: string): Promise<readonly OAuthClient[]> {
+    if (!(await this.read()).some((c) => c.id === id)) return [];
+    return this.removeWhere((c) => c.id === id);
+  }
+
+  /**
    * Records that the client `id` used a token, when `lastSeenAt`, as the caller
    * read it, is a minute old. It never throws, and a request does not wait for
    * it: the lock can take seconds. One write per client waits at a time, and
@@ -274,12 +283,17 @@ export class OAuthClientStore {
     await this.locked(() => this.write([]));
   }
 
-  /** Forgets the clients the passkey `credentialId` approved. Always under the lock, so an approval being saved is seen. */
-  async removeForCredential(credentialId: string): Promise<void> {
-    if (!(await fileExists(this.file))) return;
-    await this.change(async (clients) => {
-      const kept = clients.filter((c) => c.approval?.credentialId !== credentialId);
-      if (kept.length < clients.length) await this.write(kept);
+  /** Forgets the clients the passkey `credentialId` approved and answers them. Always under the lock, so an approval being saved is seen. */
+  async removeForCredential(credentialId: string): Promise<readonly OAuthClient[]> {
+    if (!(await fileExists(this.file))) return [];
+    return this.removeWhere((c) => c.approval?.credentialId === credentialId);
+  }
+
+  private removeWhere(matches: (client: OAuthClient) => boolean): Promise<readonly OAuthClient[]> {
+    return this.change(async (clients) => {
+      const removed = clients.filter(matches);
+      if (removed.length > 0) await this.write(clients.filter((c) => !matches(c)));
+      return removed;
     });
   }
 

@@ -26,3 +26,9 @@ export function inSession(env: Env): boolean {
 export function refuseInSession(env: Env, reason: string, allowed?: Role): void {
   if (inSession(env) && (allowed === undefined || env.KLYRO_ROLE !== allowed)) throw new Refusal(reason);
 }
+
+/** Refuses a command unless the owner types it: outside every Klyro session, and in a terminal, never from a script. */
+export function refuseUnlessOwnerTypes(deps: { readonly env: Env; readonly isTerminal?: (() => boolean) | undefined }, reason: string): void {
+  refuseInSession(deps.env, reason);
+  if (!(deps.isTerminal ?? (() => process.stdin.isTTY === true && process.stdout.isTTY === true))()) throw new Refusal(reason);
+}

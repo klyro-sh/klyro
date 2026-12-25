@@ -19,6 +19,7 @@ import { MemoryStore, memoryFile } from "../src/memory.js";
 import { remoteOwnerKeysFile } from "../src/paths.js";
 import { pluginDir } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
+import { removeKey } from "../src/remote/keys.js";
 import { ServeRecordStore } from "../src/remote/serve.js";
 import type { Peer } from "../src/remote/tailscale.js";
 import { type ChangeSource, SettingsService } from "../src/settings.js";
@@ -37,6 +38,7 @@ import { configCommand, REMOTE_SIGN_IN_RECOVERY, type RemoteKeyRow } from "../sr
 import { WebViews } from "../src/web/views.js";
 import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir } from "./helpers.js";
+import { addKey, appWithKey, DAMAGED, hold } from "./app-keys.js";
 import { mcpOver, watched } from "./serve-inbox.js";
 import { rulingRequests, runCli, savedMemory } from "./ruling-helpers.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -2424,6 +2426,19 @@ describe("the signed-in devices over Tailscale", () => {
     expect(await r.identity.notices.open()).toEqual([]);
   });
 
+  it("answers the app's token 401 once `klyro remote keys remove` removed its signing key", async () => {
+    const r = await appRig({ full: true });
+    const { id, access } = await r.granted();
+    const key = await addKey(r.identity, id);
+    expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    await r.identity.clients.idle();
+    // Beside the key a passkey signs in as before, and its options do not name the key.
+    expect(await r.tokenOf(r.first)).toEqual(expect.any(String));
+    expect((await r.call("/api/v1/signin/options", { body: {} })).body).not.toContain(key.id);
+    expect((await removeKey({ remoteKeys: r.remoteKeys, identity: r.identity }, key.id, () => {})).complete).toBe(true);
+    expect((await r.read("/api/v1/now", access)).status).toBe(401);
+  });
+
   it("tells a phone no path when the clients' file cannot be read", async () => {
     const r = await appRig({ full: true });
     const { id } = await r.granted();
@@ -2612,6 +2627,53 @@ describe("the activity log", () => {
       expect(await r.lines()).toEqual([line("postDevices", `client-revoke ${client.id}`, false)]);
     }
     expect(JSON.stringify(await r.logged())).not.toContain("MARKER");
+  });
+
+  it("revokes a client with its signing key on both pages, and marks one whose key stayed as failed", async () => {
+    const r = await activityRig({ macPasskey: false });
+    const other = await appWithKey(r.identity, r.phoneKey.id);
+    const { file } = r.identity.appKeys;
+    for (const [post, line, by] of [[r.mac, r.macLine, "page"], [r.phone, r.phoneLine, "remote"]] as const) {
+      const revoke = async (client: string) => post("/admin/devices", { action: { id: "client-revoke", client } });
+      const whole = await appWithKey(r.identity, r.phoneKey.id);
+      const done = await revoke(whole.client);
+      expect(done.status, done.body).toBe(200);
+      expect(await r.identity.appKeys.list()).toEqual([other.key]);
+      expect(await r.lines()).toEqual([line("postDevices", `client-revoke ${whole.client}`, false)]);
+
+      // With the clients' step failing, nothing changes.
+      const kept = await appWithKey(r.identity, r.phoneKey.id);
+      const releaseClients = await hold(r.identity.clients.file);
+      const logged = (await r.logged()).length;
+      expect((await revoke(kept.client)).status).toBe(500);
+      await releaseClients();
+      expect((await r.identity.clients.list()).map((c) => c.id)).toEqual([other.client, kept.client]);
+      expect(await r.identity.appKeys.list()).toEqual([other.key, kept.key]);
+      expect(await r.logged()).toHaveLength(logged);
+      await r.lines();
+
+      // With only the key's step failing, the client is gone and all three say so.
+      const release = await hold(file);
+      const half = await revoke(kept.client);
+      await release();
+      expect(half.status).toBe(500);
+      expect(half.json().error).toMatch(/^The client was revoked/);
+      expect(half.json().error).toContain(`\`klyro remote keys remove ${kept.key.id.slice(0, 12)}\``);
+      expect(half.body).not.toContain(r.dir);
+      expect(await r.lines()).toEqual([line("postDevices", `client-revoke ${kept.client}`, false, false)]);
+      expect((await r.logged()).at(-1)).toEqual({ by, command: `the Access page: revoking client ${kept.client.slice(0, 8)} (klyro identity clients revoke)` });
+      expect((await r.identity.clients.list()).map((c) => c.id)).toEqual([other.client]);
+      await r.identity.appKeys.remove(kept.key.id);
+
+      const last = await appWithKey(r.identity, r.phoneKey.id);
+      const before = await readFile(file, "utf8");
+      await writeFile(file, "{");
+      const damaged = await revoke(last.client);
+      expect([damaged.status, damaged.json().error]).toEqual([500, `The client was revoked and its access ended. ${DAMAGED}`]);
+      await writeFile(file, before);
+      await r.identity.appKeys.remove(last.key.id);
+      await r.lines();
+    }
   });
 
   it("names a confirmed device by its id alone, unsigned with no passkey on the Mac, on both pages", async () => {

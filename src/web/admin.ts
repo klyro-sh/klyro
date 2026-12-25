@@ -85,7 +85,7 @@ export interface AdminDeps {
   readonly remote: RemoteAdminDeps;
   readonly remoteKeys: Pick<RemoteKeyStore, "list" | "remove">;
   /** Forgets the sign-in devices of a removed remote passkey. */
-  readonly identity: Pick<IdentityStore, "removeForCredential">;
+  readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
   readonly passkeys: Pick<PasskeyStore, "read">;
   /** The clerk's state as clerk.json holds it, for the stall watchdog's fix log. */

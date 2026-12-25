@@ -14,7 +14,9 @@ import { fileExists, IDENTITY_LOCK } from "./common.js";
  * not in `remote-keys.json`, whose strict schema knows only passkeys: with
  * another kind of key in it, an older Klyro could read none of them.
  *
- * Nothing uses this store yet.
+ * `IdentityStore` holds this store as `appKeys` and removes a key with its
+ * client; `klyro remote keys` lists the keys and removes one. Nothing adds a
+ * key yet but tests: registering one is not built.
  */
 export const MAX_DEVICE_KEYS = 5;
 
@@ -57,6 +59,11 @@ export class DeviceKeysUnreadableError extends Error {
     super(`${file} is damaged, so no app key in it counts; restore it, or move it away to start with no app keys`);
     this.name = "DeviceKeysUnreadableError";
   }
+}
+
+/** A key's fingerprint, for the owner to compare: the first 32 characters of its id in groups of 4, with a space between them. */
+export function keyFingerprint(id: string): string {
+  return (id.slice(0, 32).match(/.{1,4}/g) ?? []).join(" ");
 }
 
 export interface NewDeviceKey {

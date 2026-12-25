@@ -28,6 +28,7 @@ import { type RunningInboxServer, startInboxServer } from "../src/web/server.js"
 import { configChangeSigned, type DeviceRow, type HealthAction, switchChangeSigned } from "../src/web/shared-admin.js";
 import { WebViews } from "../src/web/views.js";
 import { pluginDir } from "../src/plugin/hooks.js";
+import { appWithKey } from "./app-keys.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -1295,6 +1296,19 @@ describe("remote access", () => {
     expect(await d.identity.check(d.tablet.token, d.origin)).toBeDefined();
     expect(await d.identity.check(d.page.token, d.origin)).toBeDefined();
     expect(JSON.parse(await readFile(join(s.stateDir, "identity", "sessions.json"), "utf8")).sessions).toHaveLength(2);
+  });
+
+  it("answers an app signing key's id as an unknown one, and changes nothing", async () => {
+    const s = await serve();
+    const d = await signedInDevices(s);
+    const { client, key } = await appWithKey(d.identity, "phonekey123456");
+    for (const id of [key.id, key.id.slice(0, 12), "no-such-key"]) {
+      const answer = await d.remove(id);
+      expect([answer.status, answer.body.error], id).toEqual([409, `no remote passkey matches ${id}`]);
+    }
+    expect((await d.identity.clients.list()).map((c) => c.id)).toEqual([client]);
+    expect(await d.identity.appKeys.list()).toEqual([key]);
+    expect(await s.remoteKeys.list()).toHaveLength(2);
   });
 
   it("removes a device key and says its sign-in may remain when the devices cannot be read", async () => {

@@ -18,6 +18,7 @@ import { EventEmitter } from "node:events";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
+import { addKey, appWithKey, DAMAGED, HELD, hold } from "./app-keys.js";
 import { sampleDecision } from "./decision-fixtures.js";
 
 /** Told of each Tailscale listener `klyro inbox serve` starts here, with the port it picked: a recorded route on port 0 lets it take a free one. */
@@ -246,6 +247,29 @@ describe("sign-in on the localhost page: signing in", () => {
     // The device is known now, so the used code is told apart only without one.
     await s.identity.reset();
     expect((await s.signIn(code)).status).toBe(403);
+  });
+
+  it.each([false, true])("removes the client and key a passkey approved when it goes while its browser is recorded (the keys' step fails: %s)", async (fails) => {
+    const logged: string[] = [];
+    const s = await gated({ log: (line) => void logged.push(line) });
+    await appWithKey(s.identity, s.key.id);
+    const other = await appWithKey(s.identity, "other-passkey");
+    const add = s.identity.addDevice.bind(s.identity);
+    vi.spyOn(s.identity, "addDevice").mockImplementationOnce(async (input) => {
+      const device = await add(input);
+      // The passkey goes once its browser is written, before anything is cleaned up after it.
+      await s.passkeys.remove();
+      if (fails) await writeFile(s.identity.appKeys.file, "{");
+      return device;
+    });
+    const refused = await s.signIn(await s.code());
+    expect([refused.status, refused.body]).toEqual([403, { error: "that passkey is no longer registered; start again" }]);
+    expect((await s.identity.clients.list()).map((c) => c.id)).toEqual([other.client]);
+    expect(await s.stored("devices")).toBe(0);
+    if (fails) {
+      expect(logged.filter((l) => l.includes(s.identity.appKeys.file))).toHaveLength(1);
+      expect(await readFile(s.identity.appKeys.file, "utf8")).toBe("{");
+    } else expect(await s.identity.appKeys.list()).toEqual([other.key]);
   });
 
   it("keeps no device for a passkey removed while it signed in", async () => {
@@ -913,6 +937,47 @@ describe("the approved clients", () => {
     const log = await s.log();
     expect(log).toEqual([expect.objectContaining({ by: "page", command: `the Access page: revoking client ${s.mcp.id.slice(0, 8)} (klyro identity clients revoke)` })]);
     expect(JSON.stringify([log, s.logged])).not.toContain("MARKER");
+  });
+
+  it("revokes the app with its signing key, and leaves another client's", async () => {
+    const s = await clientsRig();
+    await addKey(s.identity, s.app.id);
+    const other = await addKey(s.identity, s.mcp.id);
+    const action = revokeOf(s.app.id);
+    expect((await s.act(action, await s.sign(action))).status).toBe(200);
+    expect(await s.identity.appKeys.list()).toEqual([other]);
+  });
+
+  it("removes no key when the client's step fails", async () => {
+    const s = await clientsRig();
+    const key = await addKey(s.identity, s.app.id);
+    const before = await s.text();
+    const action = revokeOf(s.app.id);
+    const signed = await s.sign(action);
+    await hold(s.file);
+    expect((await s.act(action, signed)).status).toBe(500);
+    expect([await s.text(), await s.identity.appKeys.list(), await s.log()]).toEqual([before, [key], []]);
+  });
+
+  it.each(["held", "damaged"])("says that the client was revoked and what remains when the keys' file is %s", async (how) => {
+    const s = await clientsRig();
+    const key = await addKey(s.identity, s.app.id);
+    const action = revokeOf(s.app.id);
+    const signed = await s.sign(action);
+    if (how === "held") await hold(s.identity.appKeys.file);
+    else await writeFile(s.identity.appKeys.file, "{");
+    const answer = await s.act(action, signed);
+    expect(answer.status).toBe(500);
+    const text = String(answer.body.error);
+    expect(text).toMatch(/^The client was revoked/);
+    if (how === "held") {
+      expect(text).toContain(HELD);
+      expect(text).toContain(`\`klyro remote keys remove ${key.id.slice(0, 12)}\``);
+      expect(text).not.toMatch(/move it away|Restore/);
+    } else expect(text).toContain(DAMAGED);
+    expect(text).not.toContain(s.dir);
+    expect((await s.clients.list()).map((c) => c.id)).toEqual([s.mcp.id, s.waiting.id]);
+    expect(await s.log()).toEqual([expect.objectContaining({ by: "page", command: `the Access page: revoking client ${s.app.id.slice(0, 8)} (klyro identity clients revoke)` })]);
   });
 
   it("changes nothing without a signature over exactly this action, or with one used before", async () => {
