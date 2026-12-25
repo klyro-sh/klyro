@@ -8,6 +8,7 @@ import { Refusal } from "../refusal.js";
 import { checkIssueText, issueMark, openIssueOnce, type OpenIssueDeps } from "./follow-up.js";
 import { checkPlainTitle } from "./own-change.js";
 import { protectedReadPathsFor, readNamedFile } from "./protected-paths.js";
+import { codeOf } from "./safe-read.js";
 import { MAX_WORKER_FILE_BYTES } from "./worker-self.js";
 
 /**
@@ -28,21 +29,31 @@ export interface TriageIssueDeps extends OpenIssueDeps {
   readonly configDir: string;
   /** The home folder whose credentials are protected; the account's when unset. */
   readonly home?: string;
-  /** The folder the command runs in. */
-  readonly cwd: string;
+  /** The folder the command runs in. The process's own throws when that folder is gone. */
+  readonly cwd: () => string;
   /** `selfImprovement.repo` of the config, as `owner/repo`. */
   readonly repo: string;
 }
 
+/** The folder the command runs in, as given and as its real path. */
+async function folderHere(deps: TriageIssueDeps): Promise<{ cwd: string; folder: string }> {
+  try {
+    const cwd = deps.cwd();
+    return { cwd, folder: await realpath(cwd) };
+  } catch (error) {
+    throw new Refusal(`the folder ${COMMAND} runs in is gone or cannot be read (${codeOf(error)}); run it from the folder that holds the issue's text`);
+  }
+}
+
 /** Reads the file through the protected-path rule, only from inside the folder the command runs in. */
 async function readIssueFile(deps: TriageIssueDeps, file: string): Promise<string> {
-  const folder = await realpath(deps.cwd);
+  const { cwd, folder } = await folderHere(deps);
   const list = await protectedReadPathsFor(deps);
-  return readNamedFile(resolve(deps.cwd, file), list, {
+  return readNamedFile(resolve(cwd, file), list, {
     command: COMMAND,
     owns: "files in the folder it runs in",
     maxBytes: MAX_WORKER_FILE_BYTES,
-    limit: "60,000 bytes",
+    limit: `${MAX_WORKER_FILE_BYTES.toLocaleString("en-US")} bytes`,
     expects: "an issue's text up to that size",
     refuse: (real) => (isInside(folder, real) ? undefined : new Refusal(`${file} is outside the folder ${COMMAND} runs in; it reads only a file inside it`)),
   });

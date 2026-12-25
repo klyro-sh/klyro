@@ -215,7 +215,7 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const { repo } = (await loadConfig(configFile)).config.selfImprovement;
       const clock = deps.clock ?? systemClock;
       const home = deps.home !== undefined ? { home: deps.home } : {};
-      print(await openTriageIssue({ env: deps.env, stateDir, configDir, ...home, cwd: deps.cwd ?? process.cwd(), repo, clock, tracks: service }, options));
+      print(await openTriageIssue({ env: deps.env, stateDir, configDir, ...home, cwd: () => deps.cwd ?? process.cwd(), repo, clock, tracks: service }, options));
     });
 
   ticket

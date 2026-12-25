@@ -230,6 +230,7 @@ describe("what klyro ticket issue refuses before the sign-in", () => {
       await link(join(w.folder, "cause.md"), join(w.folder, "twin.md"));
       return w.open();
     }, "has other hard links"],
+    ["a folder that is gone", (w) => w.commandIn(join(w.folder, "gone"), "--title", TITLE, "--body-file", "cause.md"), "the folder klyro ticket issue runs in is gone or cannot be read (ENOENT)"],
     ["a file above the folder", async (w) => {
       await mkdir(join(w.folder, "sub"));
       return w.commandIn(join(w.folder, "sub"), "--title", TITLE, "--body-file", "../cause.md");
