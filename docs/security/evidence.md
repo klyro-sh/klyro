@@ -82,7 +82,7 @@ Later security tickets add their rows here, in the same pull request that adds t
 
 ## Reading the key-exchange check
 
-With remote access on, run `klyro doctor`, or open the Health page, and find the `key exchange` line. It connects to the remote portal's ts.net address as Node's default TLS client and reads the group the handshake chose.
+With remote access on, run `klyro doctor`, or open System > Health, and find the `key exchange` line. It connects to the remote portal's ts.net address as Node's default TLS client and reads the group the handshake chose.
 
 - `ok` with `TLSv1.3, X25519MLKEM768 (hybrid ML-KEM)`: the endpoint negotiates the hybrid post-quantum group.
 - `warn` with `(not hybrid ML-KEM); update Node: its OpenSSL <version> has no ML-KEM`: the Node running Klyro is built on an OpenSSL older than 3.5. Update Node.

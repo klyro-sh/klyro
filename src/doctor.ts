@@ -469,7 +469,7 @@ async function checkFreshness(deps: DoctorDeps, root: string): Promise<Omit<Chec
   const stamp = await readBuildStamp(root);
   if (stamp === undefined) warnings.push("dist/ has no build stamp");
   else if (stamp.commit !== commit) warnings.push(`dist/ was built from ${short(stamp.commit)} but the checkout is at ${short(commit)}`);
-  if (warnings.length > 0) return { status: "warn", detail: warnings.join("; "), fixes: [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }] };
+  if (warnings.length > 0) return { status: "warn", detail: warnings.join("; "), fixes: [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }] };
   return { status: "ok", detail: `${short(commit)} in ${root}${tracking}${stamp?.dirty === true ? ", built with local changes" : ""}` };
 }
 
@@ -507,7 +507,7 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
   const { auto, intervalMinutes } = config.updates;
   if (!auto) return { status: "ok", detail: "off" };
   const state = await readAutoState(deps.paths.stateDir);
-  const fixes: CheckFix[] = [{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }];
+  const fixes: CheckFix[] = [{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }];
   if (state.failed !== undefined) {
     return {
       status: "warn",

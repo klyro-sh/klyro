@@ -689,7 +689,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Remote access ----
   "remote.enabled": {
     title: "Remote access",
-    what: "Serves Decisions, Sessions, More and the OAuth approval page to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
+    what: "Serves Inbox, Sessions, More and the OAuth approval page to your other devices over Tailscale, through tailscale serve. klyro remote setup turns it on.",
     when: "Turn it on to answer decisions from your phone.",
     default: "false: Klyro is served only on this machine.",
     options: onOff("Served over Tailscale to your own login.", "Served only on localhost."),
@@ -738,10 +738,10 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "remote.full": {
     title: "Full portal over Tailscale",
-    what: "Serves the whole portal over Tailscale, not only Decisions, Sessions, More and the OAuth approval page: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
+    what: "Serves the whole portal over Tailscale, not only Inbox, Sessions, More and the OAuth approval page: every localhost route, the owner actions and the web terminal, to your login on an untagged device. Passkey registration and enrollment stay on the localhost page.",
     when: "Turn it on to run Klyro from another laptop on your tailnet without an SSH tunnel.",
-    default: "false: only Decisions, Sessions, More and the OAuth approval page are served remotely.",
-    options: onOff("Every page, action and the terminal over Tailscale.", "Only Decisions, Sessions, More and the OAuth approval page over Tailscale."),
+    default: "false: only Inbox, Sessions, More and the OAuth approval page are served remotely.",
+    options: onOff("Every page, action and the terminal over Tailscale.", "Only Inbox, Sessions, More and the OAuth approval page over Tailscale."),
     risk: "high",
     confirm: { value: true, text: "While remote access is on, anyone holding an unlocked device signed in to your Tailscale login can then use the whole portal: every owner action (starting, stopping and typing into sessions, ticket status and merges, the runner and the clerk, health actions and settings) and the web terminal, which runs commands on Klyro's Mac as you. While identity.signIn is on, the device also needs a passkey sign-in; while it is off, it needs none. Turn the full portal on?" },
     takesEffect: "now",

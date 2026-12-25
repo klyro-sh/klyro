@@ -150,7 +150,7 @@ export function needsYouText(cause: StallCause, session: string, minutes: number
     case "gh-login":
       return `${session} needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on`;
     case "passkey":
-      return `${session} waits for your passkey; sign the waiting answer on the localhost Decisions page`;
+      return `${session} waits for your passkey; sign the waiting answer in the Inbox on localhost`;
     case "unsent-prompt":
       return `${session} has had a line typed in its prompt and not sent for ${minutes} min; open its terminal and send or clear it`;
     default:
@@ -436,7 +436,7 @@ class Watchdog {
     const at = entry.raisedAt ?? this.now;
     entry.raisedAt = at;
     if (typeof action === "string") this.act(action);
-    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to ${toOwner ? "Needs you" : "Health"}`);
+    else if (action === undefined && first) this.act(`raise ${name} (${entry.cause}) to ${toOwner ? "the Inbox" : "System > Health"}`);
     this.state.escalated[key] = {
       kind: "stall",
       track: entry.track,
@@ -580,7 +580,7 @@ class Watchdog {
         outcome: "raised",
         count: n,
       });
-      this.raise(entry, session, activity, stopText(name, pull.pr, n), `raise ${name} (review-finding) to Health after ${n} automatic message(s)`);
+      this.raise(entry, session, activity, stopText(name, pull.pr, n), `raise ${name} (review-finding) to System > Health after ${n} automatic message(s)`);
       return false;
     }
     if (!this.settings.autoFix) return false;
@@ -775,7 +775,7 @@ class Watchdog {
       ...(restarted ? { count } : {}),
     });
     const text = restarted ? restartedText(name, what, count) : couldNotRestartText(name, what);
-    const action = restarted ? `raise ${name} (api-error) to Health after ${count} restart(s)` : `raise ${name} (api-error) to Health: Klyro could not restart it`;
+    const action = restarted ? `raise ${name} (api-error) to System > Health after ${count} restart(s)` : `raise ${name} (api-error) to System > Health: Klyro could not restart it`;
     this.raise(entry, session, activity, text, action);
   }
 
@@ -943,7 +943,7 @@ class Watchdog {
 
   /** Writes the Health page's item for a manager that did not brief after it was told; written again on every run while it stands. */
   private raiseUnbriefed(track: string, entry: StallEntry, { name, activity }: { readonly name: string; readonly activity: SessionActivity }, refs: string): void {
-    if (entry.raisedAt === undefined) this.act(`raise ${name} (ready-short) to Health`);
+    if (entry.raisedAt === undefined) this.act(`raise ${name} (ready-short) to System > Health`);
     entry.raisedAt ??= this.now;
     this.state.escalated[managerKey(`stall:ready-short:${name.toLowerCase()}`)] = {
       kind: "stall",

@@ -345,12 +345,12 @@ describe("Now view", () => {
     expect(await held()).toBe(0);
   });
 
-  it("says the clerk asks in Decisions only while its trust question for that session is open", async () => {
+  it("says the clerk asks in the Inbox only while its trust question for that session is open", async () => {
     const w = await world();
     await w.store.post(sampleTrustDecision({ trust: { session: "klyro-worker-o-r-7", role: "worker", folder: "/work/o/r/7", startedAt: "2026-12-10T11:00:00.000Z" } }));
     const now = await w.views.now();
     expect(now.needsYou.filter((n) => n.kind === "session").map((n) => n.text)).toEqual([
-      "klyro-worker-o-r-7 waits for you to trust its folder; Klyro's clerk asks in Decisions whether to trust it",
+      "klyro-worker-o-r-7 waits for you to trust its folder; Klyro's clerk asks in the Inbox whether to trust it",
     ]);
   });
 
@@ -2198,7 +2198,7 @@ describe("Needs you: what each item is called", () => {
       expect(item).toBeDefined();
       expect(item).not.toHaveProperty("decision");
       // The words keep today's match, by the session's name.
-      expect(item?.text).toContain("asks in Decisions");
+      expect(item?.text).toContain("asks in the Inbox");
     });
 
     it("is one item for a manager, with and without an open question, and has its own title for the triage", async () => {

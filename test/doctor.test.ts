@@ -1071,7 +1071,7 @@ describe("doctor's klyro check", () => {
     const { check } = await freshness({ behind: "3", stamp: { commit: OLD, dirty: false } });
     expect(check?.status).toBe("warn");
     expect(check?.detail).toBe("3 commits behind origin/main; dist/ was built from bbbbbbb but the checkout is at aaaaaaa");
-    expect(check?.fixes).toEqual([{ kind: "page", page: "/updates", label: "Update on the Updates page", command: "klyro update" }]);
+    expect(check?.fixes).toEqual([{ kind: "page", page: "/updates", label: "Update in System > Updates", command: "klyro update" }]);
   });
 
   it("warns on a build with no stamp, and says when the remote could not be fetched", async () => {

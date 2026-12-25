@@ -418,7 +418,7 @@ describe("stall watchdog in the clerk run", () => {
       at: w.t0 + M,
       text: `${WORKER} stopped at the Claude Code usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`,
     });
-    expect(report.actions).toContain(`raise ${WORKER} (usage-limit) to Needs you`);
+    expect(report.actions).toContain(`raise ${WORKER} (usage-limit) to the Inbox`);
     // The session watch's own item for that worker is replaced.
     expect(Object.values(s.escalated).filter((e) => e.session === WORKER)).toHaveLength(1);
     expect(await w.store.list()).toEqual([]);
@@ -432,7 +432,7 @@ describe("stall watchdog in the clerk run", () => {
   it.each([
     ["permission-prompt", { state: "waiting-permission", since: 0 } as SessionActivity, "Do you want to proceed?\n❯ 1. Yes", "has waited 15 min on a Claude Code permission prompt; its track's manager can answer it with `klyro session choose`"],
     ["gh-login", { state: "idle", since: 0 } as SessionActivity, "HTTP 401: Bad credentials", "needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on"],
-    ["passkey", { state: "idle", since: 0 } as SessionActivity, "the answer needs your passkey", "waits for your passkey; sign the waiting answer on the localhost Decisions page"],
+    ["passkey", { state: "idle", since: 0 } as SessionActivity, "the answer needs your passkey", "waits for your passkey; sign the waiting answer in the Inbox on localhost"],
   ])("raises a worker's %s at the threshold, a permission prompt to Health and the rest to Needs you, and posts no decision", async (cause, activity, screen, text) => {
     const key = `${cause === "permission-prompt" ? "manager:" : ""}stall:${cause}:${WORKER}`;
     const w = await world();
@@ -723,7 +723,7 @@ describe("stall watchdog in the clerk run", () => {
     await w.run();
     w.at(M);
     const report = await w.run(true);
-    expect(report.actions).toContain(`would raise ${WORKER} (usage-limit) to Needs you`);
+    expect(report.actions).toContain(`would raise ${WORKER} (usage-limit) to the Inbox`);
     expect((await w.state()).escalated[`stall:usage-limit:${WORKER}`]).toBeUndefined();
   });
 
@@ -949,7 +949,7 @@ describe("stall watchdog automatic fixes", () => {
     const after = await w.state();
     expect(after.escalated[`manager:stall:review-finding:${WORKER}`]?.text).toBe(first?.text);
     const raiseLines = [...report.actions, ...later.actions, ...last.actions].filter((a) => /^raise .* after \d+ automatic message\(s\)$/.test(a));
-    expect(raiseLines).toEqual([`raise ${WORKER} (review-finding) to Health after 2 automatic message(s)`]);
+    expect(raiseLines).toEqual([`raise ${WORKER} (review-finding) to System > Health after 2 automatic message(s)`]);
     expect(after.stallFixes.filter((f) => f.action === "raise")).toHaveLength(1);
   });
 
@@ -1365,7 +1365,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
       },
     ]);
     expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(restartedEscalation(1));
-    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Health after 1 restart(s)`);
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to System > Health after 1 restart(s)`);
     w.at(2 * M + 3 * MIN);
     const later = await w.run();
     expect(w.restarts).toHaveLength(1);
@@ -1465,7 +1465,7 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
       },
     ]);
     expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
-    expect(report.actions).toContain(`raise ${WORKER} (api-error) to Health: Klyro could not restart it`);
+    expect(report.actions).toContain(`raise ${WORKER} (api-error) to System > Health: Klyro could not restart it`);
     w.at(M + MIN);
     await w.run();
     expect(w.resumeStarts).toHaveLength(1);
@@ -1834,7 +1834,7 @@ describe("ready-short nudge", () => {
     expect((await w.state()).escalated[HEALTH]).toBeUndefined();
     w.at(2 * M);
     const report = await w.run();
-    expect(report.actions).toContain(`raise ${MANAGER} (ready-short) to Health`);
+    expect(report.actions).toContain(`raise ${MANAGER} (ready-short) to System > Health`);
     expect((await w.state()).escalated[HEALTH]).toMatchObject({
       kind: "stall",
       session: MANAGER,

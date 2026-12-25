@@ -539,10 +539,10 @@ const dialogText = (text: string): string => line(text).replace(/\s+/g, " ");
 function checkWithdrawable(view: DecisionView): void {
   const { posted, status } = view.decision;
   const refuse = (why: string) => new WithdrawRefusal("id", `${posted.id} ${why}`);
-  if (status !== "open") throw refuse(`is already ${status}; see it on the Decisions page`);
+  if (status !== "open") throw refuse(`is already ${status}; see it in the Inbox`);
   // Before the signature: the clerk's questions stay its own whatever the track's switches say.
-  if (posted.session === "clerk") throw refuse("is a question of Klyro's clerk; answer it on the Decisions page");
-  if (view.needsSignature) throw refuse("needs an answer signed with your passkey; answer or withdraw it on the Decisions page");
+  if (posted.session === "clerk") throw refuse("is a question of Klyro's clerk; answer it in the Inbox");
+  if (view.needsSignature) throw refuse("needs an answer signed with your passkey; answer or withdraw it in the Inbox");
 }
 
 /** Whether the client said it can show a form. The SDK reads an empty `elicitation` as form. */
@@ -601,7 +601,7 @@ function registerWithdrawTool(server: McpServer, services: McpReadServices, with
       answer(decisionWithdrawOutput, "id", WRITE_INTERNAL, async () => {
         // Checked before the store is called: the id names a file.
         if (!DECISION_ID.test(id)) throw new InputError(`"${id}" is not a decision id`);
-        if (!showsForms(server)) throw new WithdrawRefusal(null, "your MCP client shows no form dialogs; withdraw it on the Decisions page");
+        if (!showsForms(server)) throw new WithdrawRefusal(null, "your MCP client shows no form dialogs; withdraw it in the Inbox");
         // Taken before the first await, so that two calls sent together open one dialog.
         if (busy) throw new WithdrawRefusal(null, "another withdrawal is waiting for the owner's answer", true);
         busy = true;

@@ -206,10 +206,10 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       // Only the owner's Decisions page (which calls withdraw() directly) or the clerk takes one back: a session must not withdraw the owner's signed answer.
       const asked = await box.store.get(id);
       if (isClerkCloseQuestion(asked)) {
-        throw new Error(`${id} asks to close a finished track; only the owner on the Decisions page, or Klyro's clerk, withdraws it`);
+        throw new Error(`${id} asks to close a finished track; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
       }
       if (isClerkFindingQuestion(asked)) {
-        throw new Error(`${id} is the clerk's held-finding question; only the owner on the Decisions page, or Klyro's clerk, withdraws it`);
+        throw new Error(`${id} is the clerk's held-finding question; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
       }
       print((await withdraw(box, id, options.reason)).text);
     });
@@ -227,7 +227,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
 
   server
     .command("serve")
-    .description("Serve the web app (Now, Decisions, Shipped, Settings) on http://localhost:<port>; the scheduled job runs this")
+    .description("Serve the web app (Inbox, Board, Sessions, Shipped, Memory, System, Settings) on http://localhost:<port>; the scheduled job runs this")
     .option("--port <port>", "override inbox.port")
     .action(async (options: { port?: string }) => {
       const { inbox: box, passkeys, remoteKeys, config } = await createInbox(deps);
