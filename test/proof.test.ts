@@ -762,6 +762,7 @@ describe("Klyro's own proof settings", () => {
     expect(JSON.parse(text)).toEqual({
       version: 1,
       command: ["./zuke", "proof"],
+      timeoutMinutes: 20,
       tests: ["test/!(admin.test.ts|codex-session-check-port.test.ts|inbox-server.test.ts|mcp-http.test.ts|oauth.test.ts|portal-actions.test.ts|remote-full.test.ts|remote.test.ts|signin.test.ts|terminal.test.ts)", "test/*/**", "web/src/**/*.test.tsx"],
     });
   });
