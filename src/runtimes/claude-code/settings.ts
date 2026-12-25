@@ -50,9 +50,10 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  * - `excludedCommands` entries use `Bash(...)` rule syntax: everything
  *   before the first `*` is matched as written, a `*` matches any text
  *   (spaces included), and a trailing ` *` also matches the bare command, so
- *   `gh pr view *` takes `gh pr view 12 --json x` out of the sandbox but not
- *   `gh api …`. A redirect, `cd`, `$()`, subshell, `sudo`/`eval`/`xargs`
- *   start, or a command name from a variable keeps the call sandboxed.
+ *   `klyro change view *` takes `klyro change view o/r#12 --body` out of the
+ *   sandbox but not `klyro change close …`. A redirect, `cd`, `$()`,
+ *   subshell, `sudo`/`eval`/`xargs` start, or a command name from a variable
+ *   keeps the call sandboxed.
  *   https://code.claude.com/docs/en/permissions#wildcard-patterns
  *   https://code.claude.com/docs/en/settings-reference#sandbox-excludedcommands
  *
@@ -92,10 +93,9 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  * default, and the macOS Keychain is not covered at all. Klyro denies
  * `~/.config/gh` to the model, so the few commands that need GitHub's
  * credentials run outside the sandbox as excluded commands, each named by
- * its subcommand: two `gh` reads, for a PR's body and a failed job's log, and
- * the `klyro` commands that read or write through the code host, write Klyro's
- * state or push. A whole `gh *`,
- * `git push *` or `klyro *` is never excluded: `gh alias set --shell`,
+ * its subcommand: the `klyro` commands that read or write through the code
+ * host, write Klyro's state or push. No `gh` call is among them. A whole
+ * `gh *`, `git push *` or `klyro *` is never excluded: `gh alias set --shell`,
  * `gh extension install`, a repo's pre-push hook or `--receive-pack=` would
  * then run code outside the sandbox. Git reaches GitHub only through
  * `klyro worker push` and `klyro worker fetch`, which pin the URL, the

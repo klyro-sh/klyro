@@ -5,18 +5,14 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import { type After, realAfter } from "./clock.js";
-import { repoAccess } from "./codehost/access.js";
 import type { KlyroConfig } from "./config.js";
-import type { Runner } from "./exec.js";
 import { readBudget } from "./github/budget.js";
 import { callingSession, type HelperDeps, programFolders, requireDefaultFolders, sessionProgramEnv } from "./helper.js";
-import { type BudgetGuardModule, CHECK_FAILED_REASON, guardContext, loadBudgetGuard, recordGhCalls, shellCallReason } from "./plugin/guard-hook.js";
+import { type BudgetGuardModule, CHECK_FAILED_REASON, guardContext, loadBudgetGuard, shellCallReason } from "./plugin/guard-hook.js";
 import { NOT_LISTED_REASON, readListedCommand } from "./plugin/listed-commands.js";
 import { Refusal } from "./refusal.js";
-import { safeCommand } from "./runtime-command.js";
 import { credentialFiles } from "./sessions/credential-files.js";
 import type { SessionRecord } from "./sessions/registry.js";
-import { configEnv, guardRepo, SAFE_GIT_CONFIG, safeGitEnv, trustWorktree } from "./sessions/safe-git.js";
 import { EXCLUDED_COMMANDS } from "./sessions/sandbox.js";
 import { safeText } from "./text.js";
 
@@ -214,8 +210,6 @@ export function programStarter(after: After = realAfter, graceMs = GRACE_MS): St
 // ---------------------------------------------------------------- the server
 
 export interface OutsideCommandsDeps extends Pick<HelperDeps, "env" | "home" | "stateDir" | "configDir" | "cwd" | "sessions" | "bin" | "node" | "tempRoots"> {
-  /** Runs the worktree check's git; it only reads config files. */
-  readonly run: Runner;
   readonly config: () => Promise<KlyroConfig>;
   readonly now: () => number;
   /** Defaults to `programStarter()`. */
@@ -267,7 +261,6 @@ export async function createOutsideCommands(deps: OutsideCommandsDeps): Promise<
       // Nothing is awaited from here to the start, so a cancelled call or an ending server starts nothing.
       if (ending) throw new Refusal(ENDING_REASON);
       if (signal.aborted) throw new Refusal(CANCELLED_REASON);
-      recordGhCalls(command, { KLYRO_SESSION: deps.env.KLYRO_SESSION }, deps.stateDir, deps.now);
       const kept = new KeptOutput();
       const program = start(plan.file, plan.args, { cwd: plan.cwd, env: plan.env, output: (chunk) => kept.add(chunk) });
       groups.add(program);
@@ -317,7 +310,7 @@ export async function createOutsideCommands(deps: OutsideCommandsDeps): Promise<
   };
 }
 
-/** Every check of one call, in SPEC's order; what it would start, or a refusal. Starts nothing but the worktree check's git. */
+/** Every check of one call, in SPEC's order; what it would start, or a refusal. Starts nothing. */
 async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, command: string): Promise<Plan> {
   requireDefaultFolders(deps, CALLER);
   const { record } = await readable("sessions.json in its state folder", callingSession(deps, CALLER, "use it"));
@@ -326,29 +319,14 @@ async function planOf(deps: OutsideCommandsDeps, budget: BudgetGuardModule, comm
   const reason = await guardReason(deps, budget, record, command);
   if (reason !== undefined) throw new Refusal(reason);
 
-  const [name = "", ...args] = readListedCommand(command);
+  const [name, ...args] = readListedCommand(command);
+  // Every listed command is Klyro's own; one of another program would need its own checks here first.
+  if (name !== "klyro") throw new Refusal(NOT_LISTED_REASON);
 
-  const { roots, path } = await programFolders({ ...deps, config: await readable("config.json in its config folder", deps.config()) }, record);
-  const cwd = record.cwd;
-  const env = programEnv(deps, record, path);
-  if (name === "klyro") {
-    // An empty PATH means the current folder to some programs, and that is the session's own.
-    if (path === "") throw new Refusal("PATH names no folder outside the ones a session can write, so klyro was not started.");
-    return { file: deps.node, args: [deps.bin, ...args], cwd, env };
-  }
-  const { program } = repoAccess.github.cli;
-  if (name !== program) throw new Refusal(NOT_LISTED_REASON);
-  // Both are only looked up here, since the worktree check needs a `git` that the session cannot have planted.
-  const [file, git] = await Promise.all([program, "git"].map(async (wanted) => {
-    const found = await safeCommand(wanted, path, roots, wanted);
-    return "file" in found ? found.file : undefined;
-  }));
-  const admin = git === undefined ? undefined : await requireOwnWorktree(deps, record, git, env);
-  if (file === undefined || admin === undefined) throw new Refusal(`${file === undefined ? program : "git"} was not found on PATH outside the folders a session can write, so ${program} was not started.`);
-  // The worktree's `.git` file, which the worker can rewrite, was only compared: git gets the folder that was checked and never follows it.
-  // The config wins over the clone's, so an fsmonitor or a hooks folder written there after the check does not run.
-  // Without an index, `git status` fails before it enters a folder of the worktree, and the CLI goes on without it.
-  return { file, args, cwd, env: { ...env, ...configEnv(SAFE_GIT_CONFIG), GIT_DIR: admin, GIT_WORK_TREE: cwd, GIT_INDEX_FILE: "/dev/null" } };
+  const { path } = await programFolders({ ...deps, config: await readable("config.json in its config folder", deps.config()) }, record);
+  // An empty PATH means the current folder to some programs, and that is the session's own.
+  if (path === "") throw new Refusal("PATH names no folder outside the ones a session can write, so klyro was not started.");
+  return { file: deps.node, args: [deps.bin, ...args], cwd: record.cwd, env: programEnv(deps, record, path) };
 }
 
 /** The same promise, but an error that is no refusal becomes one that says what to fix, without the error's own text, which can quote the file. */
@@ -370,20 +348,7 @@ async function guardReason(deps: OutsideCommandsDeps, budget: BudgetGuardModule,
   }
 }
 
-/** Refuses unless the session's folder is its worktree of Klyro's clone, with a git config that names no program. Returns the worktree's git folder in the clone. */
-async function requireOwnWorktree(deps: OutsideCommandsDeps, record: SessionRecord, git: string, env: Readonly<Record<string, string>>): Promise<string> {
-  const refuse = (problem: string) => new Refusal(`the worktree cannot be trusted, so nothing was started: ${problem}`);
-  if (record.worktree === undefined) throw refuse("the session's record names none");
-  const { repoDir } = record.worktree;
-  const run: Runner = (_git, args, options) => deps.run(git, args, { ...options, env: safeGitEnv(env) });
-  const trusted = await trustWorktree(run, repoDir, record.cwd);
-  if (typeof trusted === "string") throw refuse(trusted);
-  const guarded = await guardRepo(run, repoDir, trusted.admin);
-  if ("problem" in guarded) throw refuse(guarded.problem);
-  return trusted.admin;
-}
-
-/** A helper's environment, but without its `GIT_DIR`, so a `klyro` command finds the worktree itself; no variable of the GitHub CLI passes, and the CLI asks nothing. */
+/** A helper's environment, but without its `GIT_DIR`, so a `klyro` command finds the worktree itself; no variable of the GitHub CLI, which `klyro` starts itself, passes, and that CLI asks nothing. */
 function programEnv(deps: OutsideCommandsDeps, record: SessionRecord, path: string): Record<string, string> {
   const own = Object.entries(sessionProgramEnv(deps, record, path)).filter(([name]) => !name.startsWith("GH_") && !name.startsWith("GITHUB_"));
   return { ...Object.fromEntries(own), GH_PROMPT_DISABLED: "1" };
