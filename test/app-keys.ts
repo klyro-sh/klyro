@@ -9,12 +9,12 @@ export const DAMAGED =
 /** The cause a held lock is given as. */
 export const HELD = "another process holds the sign-in files";
 
-const APP_ORIGIN = "https://mac.tail1234.ts.net:8443";
+export const APP_ORIGIN = "https://mac.tail1234.ts.net:8443";
 export const APP_RESOURCE = `${APP_ORIGIN}/api/v1`;
 
 /** Saves a signing key for `client` as a registration will: only while the client is approved, unless `approved` says otherwise. */
-export async function addKey(store: IdentityStore, client: string, options: { label?: string; approved?: () => Promise<boolean> } = {}): Promise<DeviceKey> {
-  const device = new SoftDevice();
+export async function addKey(store: IdentityStore, client: string, options: { label?: string; approved?: () => Promise<boolean>; device?: SoftDevice } = {}): Promise<DeviceKey> {
+  const device = options.device ?? new SoftDevice();
   const approved = options.approved ?? (async () => (await store.clients.list()).some((c) => c.id === client && c.approval !== undefined));
   return store.appKeys.add({ id: device.id, client, origin: APP_ORIGIN, label: options.label ?? "Phone", publicKey: device.publicKey }, approved);
 }

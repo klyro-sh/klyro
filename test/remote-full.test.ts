@@ -395,6 +395,68 @@ describe("an assertion that cannot be read, over Tailscale", () => {
   });
 });
 
+describe("the form of the app's signing key, which no route takes", () => {
+  /** The app's client with a registered key, two decisions, and a well-formed signature of that key. */
+  async function withKey() {
+    const r = await serve({ full: true });
+    const laptop = await r.registerLocal();
+    const phone = await r.registerPhone();
+    const device = new SoftDevice();
+    const { id: client } = await appClient(r.identity, phone.id);
+    await addKey(r.identity, client, { device });
+    const { decision } = await r.inbox.post(sampleDecision({ id: "deploy", askFirst: "production" }));
+    const trust = (await r.inbox.post(sampleTrustDecision({ id: "trust-a" }), { clerk: true })).decision;
+    const entries = [{ id: "trust-a", digest: trust.digest }];
+    /** Over the very challenge the page issued, so only the form is wrong. */
+    const signed = (origin: string, options: { challenge: string }) => ({ kind: "device", keyId: device.id, counter: 2, signature: device.sign({ origin, challenge: options.challenge, counter: 2 }) });
+    const nothingChanged = async () => {
+      for (const id of ["deploy", "trust-a"]) {
+        const stored = await r.inbox.store.get(id);
+        expect([stored.status, stored.answer], id).toEqual(["open", undefined]);
+      }
+      expect(r.started).toEqual([]);
+      expect(await r.logged()).toEqual([]);
+      expect((await r.identity.appKeys.list()).map((k) => k.counter)).toEqual([1]);
+    };
+    return { ...r, laptop, phone, decision, entries, signed, nothingChanged };
+  }
+
+  it("is refused over Tailscale for an answer, a trust batch, a settings change and away mode", async () => {
+    const r = await withKey();
+    const cases = [
+      ["/api/v1/decisions/deploy/challenge", { chosen: "disk", note: "" }, "/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: r.decision.digest }],
+      ["/api/v1/decision-batch/challenge", { entries: r.entries, chosen: "trust" }, "/api/v1/decision-batch/answer", { entries: r.entries, chosen: "trust" }],
+      ["/api/v1/sign/challenge", { action: { kind: "settings", change: { kind: "config", key: "timeZone", value: "Europe/Sofia" } } }, "/api/v1/settings", { kind: "config", key: "timeZone", value: "Europe/Sofia" }],
+      ["/api/v1/sign/challenge", { action: { kind: "away", on: true } }, "/api/v1/away", { on: true }],
+    ] as const;
+    for (const [ask, about, path, body] of cases) {
+      const options = await r.call(ask, { body: about });
+      expect(options.status, path).toBe(200);
+      const refused = await r.call(path, { body: { ...body, assertion: r.signed(ORIGIN, options.json()) } });
+      expect([refused.status, refused.json()], path).toEqual([403, { error: "the passkey response cannot be read" }]);
+    }
+    await r.nothingChanged();
+  });
+
+  it("is refused on localhost for an answer, a trust batch and turning signatures off", async () => {
+    const r = await withKey();
+    const off = { kind: "switch", track: "o/r#1", name: "requireSignature", value: "false" };
+    const cases = [
+      ["/api/v1/decisions/deploy/challenge", { chosen: "disk", note: "" }, "/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: r.decision.digest }],
+      ["/api/v1/decision-batch/challenge", { entries: r.entries, chosen: "trust" }, "/api/v1/decision-batch/answer", { entries: r.entries, chosen: "trust" }],
+      ["/api/v1/admin/sign", { action: { kind: "settings", change: off } }, "/api/v1/settings", off],
+    ] as const;
+    const port = r.local.port;
+    for (const [ask, about, path, body] of cases) {
+      const options = await r.call(ask, { body: about, port });
+      expect(options.status, path).toBe(200);
+      const refused = await r.call(path, { body: { ...body, assertion: r.signed(`http://localhost:${port}`, options.json()) }, port });
+      expect([refused.status, refused.json()], path).toEqual([403, { error: "the passkey response cannot be read" }]);
+    }
+    await r.nothingChanged();
+  });
+});
+
 describe("the page's full-mode signal", () => {
   it("answers full on the remote GET /decisions, and no full key on localhost", async () => {
     const on = await serve({ full: true });

@@ -13,9 +13,12 @@ import {
 } from "@simplewebauthn/server";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
+import { checkDeviceSignature } from "../crypto/device-signature.js";
 import { WEBAUTHN_ALGORITHM_IDS } from "../crypto/inventory.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import type { CounterUse, DeviceKeyStore } from "../identity/device-keys.js";
 import type { AdminAction } from "../web/shared-admin.js";
+import { appKeyOf, appMaySign, type AppStores, batchAnswer, ClientChallenges, DEVICE_SCHEME, type DeviceAssertion, readDeviceAssertion, readStoredDeviceAssertion, singleAnswer, type StoredDeviceAssertion } from "./device-answers.js";
 import { type AnswerSignature, BATCH_MAX, canonicalJson, type Decision, digestOf, isMergeQuestion, isTrustDecision } from "./model.js";
 import { MAX_REMOTE_KEYS, readRemoteOwnerKeys, type RemoteKeyStore, type RemoteOwnerKey } from "./remote-keys.js";
 import { ownerKeyFile, passkeyFile, REMOTE_KEYS_NAME, remoteKeysFile, remoteOwnerKeysFile } from "../paths.js";
@@ -31,6 +34,10 @@ import { ownerKeyFile, passkeyFile, REMOTE_KEYS_NAME, remoteKeysFile, remoteOwne
  * party, so the local page is always served as http://localhost:<port>.
  * Over Tailscale the page is https://<machine>.ts.net[:port] (tailscale
  * serve), with its own passkeys bound to that name (SPEC "Remote signing").
+ *
+ * The mobile app signs a decision answer over that same challenge with its own
+ * key instead (SPEC "Native app keys"). A caller that checked the app's token
+ * names its client; without one only a passkey counts.
  */
 export const RP_ID = "localhost";
 const CHALLENGE_TTL_MS = 120_000;
@@ -456,10 +463,29 @@ export interface SignerDeps {
   readonly passkeys?: PasskeyStore;
   /** Remote passkeys; needed for a ts.net origin. */
   readonly remoteKeys?: RemoteKeyStore;
+  /** The OAuth clients and the app's signing keys; without both, a ts.net page refuses every client. */
+  readonly clients?: AppStores["clients"];
+  readonly appKeys?: AppStores["appKeys"];
 }
+
+/** The signature that comes with a decision answer: a page's passkey assertion, or the app's. */
+export type AnswerAssertion = AuthenticationResponseJSON | DeviceAssertion;
+
+/** Why an app that signed correctly is still refused at the counter. */
+const COUNTER_REFUSED: Record<Exclude<CounterUse, "saved">, string> = {
+  "no-key": "the app's signing key is no longer registered",
+  "client-ended": "this client can no longer sign; sign in with the app again",
+  used: "the app's counter was used already; sign the answer again",
+};
 
 /** The request being answered, and whether a passkey signed what it asks for. */
 const signedRequest = new AsyncLocalStorage<{ signed: boolean }>();
+
+/** Marks the running request as signed. */
+function noteSigned(): void {
+  const request = signedRequest.getStore();
+  if (request !== undefined) request.signed = true;
+}
 
 /** Runs `fn`, whose argument says whether a `Signer` has accepted a signature over a change within this very run; one running beside it does not count. */
 export function noticeSignature<T>(fn: (signed: () => boolean) => Promise<T>): Promise<T> {
@@ -477,6 +503,8 @@ export function noticeSignature<T>(fn: (signed: () => boolean) => Promise<T>): P
  */
 export class Signer {
   private readonly issued = new Map<string, Issued>();
+  /** The app's challenges, apart from the page's: neither kind reaches or displaces the other. */
+  private readonly clientIssued = new ClientChallenges();
   /** Checks run one at a time, so two tabs cannot both save the sign counter. */
   private queue: Promise<unknown> = Promise.resolve();
   readonly rpId: string;
@@ -661,16 +689,50 @@ export class Signer {
     });
   }
 
-  /** Options to sign one answer. The page passes them to the browser's passkey prompt. */
-  async answerOptions(decision: Decision, chosen: string, note: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  /**
+   * The stores a client's signature is checked with. `client`, here and below,
+   * is the OAuth client whose access token the caller checked, never a value
+   * from the request's body.
+   */
+  private appStores(): AppStores {
+    const { clients, appKeys } = this.deps;
+    if (this.local || clients === undefined || appKeys === undefined) throw new SignatureError("this page takes no signature of the Klyro app");
+    return { clients, appKeys };
+  }
+
+  /** Refuses a client that could not sign what it asks a challenge for. */
+  private async clientReady(client: string): Promise<void> {
+    const { clients, appKeys } = this.appStores();
+    if (!(await appMaySign(clients, client, this.deps.origin))) throw new SignatureError("this client cannot sign: it is not the Klyro app, approved on this page");
+    if (appKeyOf(await appKeys.list(), client, this.deps.origin) === undefined) {
+      throw new SignatureError("this app has no signing key for this page; register it in Settings > Access on Klyro's machine");
+    }
+  }
+
+  /** This page's passkeys that sign answers. */
+  private async answerKeys(merge: boolean): Promise<SigningKey[]> {
     const keys = await this.keys();
-    if (keys.length === 0 && !this.local && isMergeQuestion(decision)) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
+    if (keys.length === 0 && !this.local && merge) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
     if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
+    return keys;
+  }
+
+  /**
+   * Options to sign one answer. The page passes them to the browser's passkey
+   * prompt; the app, named by `client`, reads their `challenge`.
+   */
+  async answerOptions(decision: Decision, chosen: string, note: string, client?: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    if (client !== undefined) await this.clientReady(client);
+    const keys = client === undefined ? await this.answerKeys(isMergeQuestion(decision)) : [];
     if (!decision.posted.options.some((o) => o.id === chosen)) throw new SignatureError(`${decision.posted.id} has no option "${chosen}"`);
     if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
     const nonce = randomBytes(16);
     const challenge = answerChallenge(nonce, decision, chosen, note);
     const options = await this.requestOptions(keys, challenge);
+    if (client !== undefined) {
+      this.rememberFor(client, singleAnswer(decision.posted.id, chosen, note), options.challenge, nonce, decision.digest);
+      return options;
+    }
     this.remember(options.challenge, {
       kind: "answer",
       expires: this.deps.clock.now() + CHALLENGE_TTL_MS,
@@ -683,12 +745,12 @@ export class Signer {
     return options;
   }
 
-  /** Options to sign one answer to several trust decisions: the same option for each. */
-  async batchOptions(decisions: readonly Decision[], chosen: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  /** Options to sign one answer to several trust decisions: the same option for each. `client` as in `answerOptions`. */
+  async batchOptions(decisions: readonly Decision[], chosen: string, client?: string): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const shape = batchShapeProblem(decisions.map((d) => d.posted.id)) ?? batchKindProblem(decisions);
     if (shape !== undefined) throw new SignatureError(shape);
-    const keys = await this.keys();
-    if (keys.length === 0) throw new SignatureError(this.local ? "no passkey is registered yet; register one on the inbox page" : "no passkey is registered for this page yet");
+    if (client !== undefined) await this.clientReady(client);
+    const keys = client === undefined ? await this.answerKeys(false) : [];
     for (const decision of decisions) {
       if (!decision.posted.options.some((o) => o.id === chosen)) throw new SignatureError(`${decision.posted.id} has no option "${chosen}"`);
       if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
@@ -696,6 +758,10 @@ export class Signer {
     const list = batchList(decisions, chosen);
     const nonce = randomBytes(16);
     const options = await this.requestOptions(keys, batchChallenge(nonce, list));
+    if (client !== undefined) {
+      this.rememberFor(client, batchAnswer(list.map((e) => e.id), chosen), options.challenge, nonce, canonicalJson(list));
+      return options;
+    }
     this.remember(options.challenge, { kind: "batch", expires: this.deps.clock.now() + CHALLENGE_TTL_MS, list, nonce: nonce.toString("base64url") });
     return options;
   }
@@ -703,17 +769,22 @@ export class Signer {
   /**
    * Checks one signature over several trust decisions against the challenge
    * issued for them and the decisions as they are now. Returns what each
-   * decision stores with its answer.
+   * decision stores with its answer. With `client`, only that client's own key
+   * signs; without one, only a passkey.
    */
-  verifyBatch(decisions: readonly Decision[], chosen: string, assertion: AuthenticationResponseJSON): Promise<AnswerSignature> {
+  verifyBatch(decisions: readonly Decision[], chosen: string, sent: AnswerAssertion, client?: string): Promise<AnswerSignature> {
     return this.serial(async () => {
       // Refused before the challenge is taken, so a bad request does not use it up.
       const kind = batchKindProblem(decisions);
       if (kind !== undefined) throw new SignatureError(kind);
+      const list = batchList(decisions, chosen);
+      if (client !== undefined) {
+        return { ...(await this.verifyDevice(client, sent, batchAnswer(list.map((e) => e.id), chosen), canonicalJson(list), decisions)), batch: list };
+      }
+      const assertion = passkeyAssertion(sent);
       const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, "batch");
       if (issued.kind !== "batch") throw new SignatureError("that challenge was not issued for a batch answer");
-      const list = batchList(decisions, chosen);
       if (canonicalJson(list) !== canonicalJson(issued.list)) throw new SignatureError("the signature is for another answer");
       for (const decision of decisions) {
         if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
@@ -735,10 +806,44 @@ export class Signer {
 
   /**
    * Checks a signed answer against the challenge issued for it and the
-   * decision as it is now. Returns what is stored with the answer.
+   * decision as it is now. Returns what is stored with the answer. `client` as
+   * in `verifyBatch`.
    */
-  verifyAnswer(decision: Decision, chosen: string, note: string, assertion: AuthenticationResponseJSON): Promise<AnswerSignature> {
-    return this.serial(() => this.verifyAnswerNow(decision, chosen, note, assertion));
+  verifyAnswer(decision: Decision, chosen: string, note: string, sent: AnswerAssertion, client?: string): Promise<AnswerSignature> {
+    return this.serial(async () =>
+      client === undefined
+        ? this.verifyAnswerNow(decision, chosen, note, passkeyAssertion(sent))
+        : this.verifyDevice(client, sent, singleAnswer(decision.posted.id, chosen, note), decision.digest, [decision]),
+    );
+  }
+
+  /**
+   * Checks the app's signature for `answer`, in the order SPEC gives: the form
+   * and the key, which use up no challenge; the challenge; the decisions as
+   * they are now; the signature; and only then the counter. A file that cannot
+   * be read, a held lock or a failed write goes on as the error it is.
+   */
+  private async verifyDevice(client: string, sent: unknown, answer: string, covers: string, decisions: readonly Decision[]): Promise<Pick<AnswerSignature, "credentialId" | "nonce" | "assertion">> {
+    const { clients, appKeys } = this.appStores();
+    const { origin, clock } = this.deps;
+    const form = readDeviceAssertion(sent);
+    if (form === undefined) throw new SignatureError("the app's signature cannot be read");
+    const key = appKeyOf(await appKeys.list(), client, origin);
+    if (key === undefined) throw new SignatureError("this app has no signing key for this page");
+    if (key.id !== form.keyId) throw new SignatureError("the answer was signed with another key than this app's");
+    const issued = this.clientIssued.take(client, answer);
+    if (issued === undefined) throw new SignatureError("no challenge was issued to this app for that answer, or it was already used; try again");
+    if (issued.expires <= clock.now()) throw new SignatureError("signing took too long; try again");
+    if (issued.covers !== covers) throw new SignatureError(`${decisions.map((d) => d.posted.id).join(", ")} changed while you were signing; read it again`);
+    for (const decision of decisions) {
+      if (!digestHolds(decision)) throw new SignatureError(`${decision.posted.id}: ${CHANGED_AFTER_SIGNING}; it cannot be signed`);
+    }
+    if (!checkDeviceSignature(key.publicKey, form.signature, { origin, challenge: issued.challenge, counter: form.counter })) throw new SignatureError("the app's signature does not verify");
+    const used = await appKeys.useCounter(key, form.counter, () => appMaySign(clients, client, origin));
+    if (used !== "saved") throw new SignatureError(COUNTER_REFUSED[used]);
+    noteSigned();
+    const assertion: StoredDeviceAssertion = { scheme: DEVICE_SCHEME, counter: form.counter, signature: form.signature };
+    return { credentialId: key.id, nonce: issued.nonce, assertion };
   }
 
   /** Checks that `assertion` signs exactly `action`; returns the key that signed it. */
@@ -778,8 +883,7 @@ export class Signer {
   private async accept(assertion: AuthenticationResponseJSON, challenge: string, key: SigningKey): Promise<void> {
     const verified = await verifyAssertion(assertion, challenge, this.deps.origin, this.rpId, key, key.counter);
     await this.saveCounter(key, verified.newCounter);
-    const request = signedRequest.getStore();
-    if (request !== undefined) request.signed = true;
+    noteSigned();
   }
 
   private serial<T>(fn: () => Promise<T>): Promise<T> {
@@ -918,6 +1022,12 @@ export class Signer {
     });
   }
 
+  /** Keeps a challenge issued to the app's client; it does not count toward MAX_ISSUED. */
+  private rememberFor(client: string, answer: string, challenge: string, nonce: Buffer, covers: string): void {
+    const now = this.deps.clock.now();
+    this.clientIssued.remember(client, answer, { challenge, nonce: nonce.toString("base64url"), expires: now + CHALLENGE_TTL_MS, covers }, now);
+  }
+
   private remember(challenge: string, issued: Issued): void {
     const now = this.deps.clock.now();
     for (const [c, i] of this.issued) if (i.expires <= now) this.issued.delete(c);
@@ -966,6 +1076,17 @@ function clientData(response: unknown): { readonly challenge?: unknown; readonly
  */
 export function assertionOf(body: Readonly<Record<string, unknown>>): AuthenticationResponseJSON {
   return body as unknown as AuthenticationResponseJSON;
+}
+
+/**
+ * The assertion of an answer that no client sent. One with a `scheme` is
+ * refused before its challenge is looked at: a stored answer is told to be an
+ * app key's by that field, so no passkey's may have it. The app's own form has
+ * no client data, so `clientChallenge` refuses it.
+ */
+function passkeyAssertion(sent: AnswerAssertion): AuthenticationResponseJSON {
+  if (typeof sent === "object" && sent !== null && "scheme" in sent) throw new SignatureError("the passkey response cannot be read: it has a scheme");
+  return sent as AuthenticationResponseJSON;
 }
 
 /** The challenge a browser's response answers; a response without a readable one is a SignatureError. */
@@ -1021,12 +1142,17 @@ export type SignatureCheck = { readonly state: "signed" } | { readonly state: "u
  * found by its id: the local passkey (bound to http://localhost) or a remote
  * passkey (bound to the ts.net origin it was registered on). A signature
  * made on any other origin never counts.
+ *
+ * An assertion with the scheme `device-key` was signed by the mobile app, and
+ * its key is looked for among the app's only (`appKeys`); any other is looked
+ * for among the passkeys only.
  */
-export async function checkSignedAnswer(decision: Decision, passkeys: PasskeyStore, remoteKeys?: RemoteKeyStore): Promise<SignatureCheck> {
+export async function checkSignedAnswer(decision: Decision, passkeys: PasskeyStore, remoteKeys?: RemoteKeyStore, appKeys?: Pick<DeviceKeyStore, "list">): Promise<SignatureCheck> {
   const answer = decision.answer;
   if (answer?.signature === undefined) return { state: "unsigned" };
   // The challenge is rebuilt from the stored digest, so the content must still have that digest.
   if (!digestHolds(decision)) return { state: "invalid", why: CHANGED_AFTER_SIGNING };
+  if (answer.signature.assertion.scheme === DEVICE_SCHEME) return checkDeviceAnswer(decision, answer, answer.signature, appKeys);
   const local = await passkeys.read().catch(() => undefined);
   const remote = local?.id === answer.signature.credentialId ? undefined : (await remoteKeys?.list().catch(() => []))?.find((k) => k.id === answer.signature?.credentialId);
   if (local === undefined && remote === undefined) return { state: "invalid", why: "no passkey is registered" };
@@ -1040,19 +1166,48 @@ export async function checkSignedAnswer(decision: Decision, passkeys: PasskeySto
       return { state: "invalid", why: `signed on ${origin || "an unknown page"}, not ${remote.origin} where that passkey was registered` };
     }
     const key = (remote ?? local) as SigningKey;
-    const nonce = Buffer.from(answer.signature.nonce, "base64url");
-    const batch = answer.signature.batch;
-    if (batch !== undefined) {
-      const why = batchAnswerProblem(decision, answer.chosen, answer.note, batch);
-      if (why !== undefined) return { state: "invalid", why };
-    }
-    const challenge = Buffer.from(batch !== undefined ? batchChallenge(nonce, batch) : answerChallenge(nonce, decision, answer.chosen, answer.note)).toString("base64url");
+    const rebuilt = storedChallenge(decision, answer, answer.signature);
+    if ("why" in rebuilt) return { state: "invalid", why: rebuilt.why };
+    const { challenge } = rebuilt;
     // The counter was checked when the answer was signed; here only the signature itself is.
     await verifyAssertion(assertion, challenge, origin, remote?.rpId ?? RP_ID, key, 0);
     return { state: "signed" };
   } catch (error) {
     return { state: "invalid", why: (error as Error).message };
   }
+}
+
+type StoredAnswer = NonNullable<Decision["answer"]>;
+
+/** The challenge a stored answer must have been signed over, from the decision and the answer as they are now; or why no signature can count on it. */
+function storedChallenge(decision: Decision, answer: StoredAnswer, signature: AnswerSignature): { readonly challenge: string } | { readonly why: string } {
+  const nonce = Buffer.from(signature.nonce, "base64url");
+  const { batch } = signature;
+  if (batch !== undefined) {
+    const why = batchAnswerProblem(decision, answer.chosen, answer.note, batch);
+    if (why !== undefined) return { why };
+  }
+  const bytes = batch !== undefined ? batchChallenge(nonce, batch) : answerChallenge(nonce, decision, answer.chosen, answer.note);
+  return { challenge: Buffer.from(bytes).toString("base64url") };
+}
+
+/**
+ * Checks a stored answer the mobile app signed. Its counter was used when the
+ * answer was signed and is not compared again, and the app's client is not
+ * asked for: a key outlives its client until it is removed.
+ */
+async function checkDeviceAnswer(decision: Decision, answer: StoredAnswer, signature: AnswerSignature, appKeys: Pick<DeviceKeyStore, "list"> | undefined): Promise<SignatureCheck> {
+  const stored = readStoredDeviceAssertion(signature.assertion);
+  if (stored === undefined) return { state: "invalid", why: "the app's stored signature cannot be read" };
+  // The error names the file's path, so it is not passed on.
+  const keys = await appKeys?.list().catch(() => undefined);
+  if (keys === undefined) return { state: "invalid", why: "the app's signing keys could not be read" };
+  const key = keys.find((k) => k.id === signature.credentialId);
+  if (key === undefined) return { state: "invalid", why: "signed with a signing key of the app that is not registered" };
+  const rebuilt = storedChallenge(decision, answer, signature);
+  if ("why" in rebuilt) return { state: "invalid", why: rebuilt.why };
+  const signed = checkDeviceSignature(key.publicKey, stored.signature, { origin: key.origin, challenge: rebuilt.challenge, counter: stored.counter });
+  return signed ? { state: "signed" } : { state: "invalid", why: "the app's signature does not verify" };
 }
 
 /** A fact as `checkSignedRuling` reads it: its id, its exact text and any stored ruling. */
