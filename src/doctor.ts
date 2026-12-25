@@ -6,6 +6,7 @@ import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
+import { SESSION_ROLES } from "./runtimes/choices.js";
 import { judgedProbe, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -863,7 +864,7 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       const needs = sessionNeeds(config, runtime);
       const result = runtimeResult(runtime, probe.value, needs);
       if (!used.includes(id)) return { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
-      const refusals = (["manager", "worker", "triage"] as const)
+      const refusals = SESSION_ROLES
         .filter((role) => roleRuntime(config, role) === id)
         .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
       const sessions = needs.sessionCheck ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];

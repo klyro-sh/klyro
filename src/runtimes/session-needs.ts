@@ -6,6 +6,7 @@
 import type { KlyroConfig } from "../config.js";
 import { roleRefusal } from "./capabilities.js";
 import { boundHelperRuntimes } from "./catalog.js";
+import { SESSION_ROLES } from "./choices.js";
 import { blindPickRuntime, type KnownRuntime, resolveRuntime, roleRuntime, runtimesInUse } from "./index.js";
 import type { AgentRuntime, RuntimeProbe } from "./types.js";
 import { versionBelow } from "./verdict.js";
@@ -19,7 +20,7 @@ export interface SessionNeeds {
 
 export function sessionNeeds(config: KlyroConfig, runtime: KnownRuntime): SessionNeeds {
   const { id } = runtime;
-  const runs = (["manager", "worker", "triage"] as const).some((role) => roleRuntime(config, role) === id && roleRefusal(role, runtime, config) === undefined);
+  const runs = SESSION_ROLES.some((role) => roleRuntime(config, role) === id && roleRefusal(role, runtime, config) === undefined);
   const sessionCheck = runtime.sessionSignIn !== undefined && runs;
   return { sessionCheck, ownSignInLeftOut: sessionCheck && blindPickRuntime(config) !== id && !boundHelperRuntimes(config).includes(id) };
 }
