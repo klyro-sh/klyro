@@ -288,6 +288,14 @@
         "--version"
       ],
       "timeoutMs": 15000
+    },
+    {
+      "program": "gh",
+      "args": [
+        "auth",
+        "token"
+      ],
+      "timeoutMs": 30000
     }
   ],
   "janitor-pull": [

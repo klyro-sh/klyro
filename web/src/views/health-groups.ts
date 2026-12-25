@@ -34,6 +34,7 @@ const CHECKS: ReadonlyMap<string, Known> = new Map<string, Known>([
   ["providers", { group: "GitHub", label: "Providers" }],
   ["github", { group: "GitHub", label: "GitHub sign-in" }],
   ["github budget", { group: "GitHub", label: "GitHub request budget" }],
+  ["session sign-in", { group: "GitHub", label: "Sign-in for sessions" }],
   ["config", { group: "Storage", label: "Config" }],
   ["state dir", { group: "Storage", label: "State folder" }],
   ["snapshots", { group: "Storage", label: "Snapshots" }],

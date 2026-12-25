@@ -4,21 +4,29 @@ import type { Runner } from "../exec.js";
 import type { Env } from "../paths.js";
 import { INHERITED_ENV_PREFIXES } from "../runtimes/index.js";
 import { NAMED_KEYS, type NamedKey } from "../runtimes/types.js";
+import { GITHUB_TOKEN_VARIABLES } from "../secrets.js";
 
 /** The owner's tmux pointers, by exact name: `TMUX_TMPDIR` and the like stay. */
 const TMUX_POINTERS: ReadonlySet<string> = new Set(["TMUX", "TMUX_PANE"]);
 /** The trackers' API keys: only Klyro itself talks to a tracker. */
 const TRACKER_KEYS: ReadonlySet<string> = new Set(["LINEAR_API_KEY"]);
+/** The owner's GitHub token, by exact name: `GH_HOST` and the like stay. */
+const GITHUB_TOKENS: ReadonlySet<string> = new Set(GITHUB_TOKEN_VARIABLES);
+/** What tmux says when Klyro's server does not run. */
+const NO_SERVER = /no server running|error connecting|no such file/i;
 
 /**
  * Variables a Klyro session must not inherit: each runtime's own (for Claude
  * Code, a session started from inside Claude Code would otherwise take it
  * for its parent, share its session id or messaging socket, or refuse to
  * start as nested; src/runtimes/index.ts `INHERITED_ENV_PREFIXES`), the
- * owner's tmux pointers and the trackers' API keys.
+ * owner's tmux pointers, the trackers' API keys and the owner's GitHub token.
+ * A worker reads text anyone may have written, and its sandbox hides the
+ * sign-in of `gh`: a token in its environment would undo that. A session's
+ * own GitHub access is the sign-in of `gh` (`gh auth login`).
  */
 function inherited(name: string): boolean {
-  return TRACKER_KEYS.has(name) || TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
+  return TRACKER_KEYS.has(name) || GITHUB_TOKENS.has(name) || TMUX_POINTERS.has(name) || INHERITED_ENV_PREFIXES.some((prefix) => name.startsWith(prefix));
 }
 
 export function sessionEnv(env: Env): NodeJS.ProcessEnv {
@@ -82,14 +90,20 @@ export class Tmux {
 
   /**
    * Removes inherited variables from a server that was started before Klyro
-   * cleaned its environment, or by hand.
+   * cleaned its environment, or by hand. Throws when a GitHub token may be
+   * left in it, so no session starts with one.
    */
   private async scrubServer(): Promise<void> {
     const shown = await this.tmux(["show-environment", "-g"]);
-    if (shown.code !== 0) return; // no server yet: it starts with the clean environment
+    if (shown.code !== 0) {
+      if (NO_SERVER.test(shown.stderr)) return; // no server yet: it starts with the clean environment
+      throw new TmuxError("read its server's environment, so no session was started", shown.stderr);
+    }
     for (const line of shown.stdout.split("\n")) {
       const name = line.replace(/^-/, "").split("=")[0] ?? "";
-      if (name !== "" && inherited(name)) await this.tmux(["set-environment", "-g", "-u", name]);
+      if (name === "" || !inherited(name)) continue;
+      const unset = await this.tmux(["set-environment", "-g", "-u", name]);
+      if (unset.code !== 0 && GITHUB_TOKENS.has(name)) throw new TmuxError(`take ${name} out of its server's environment, so no session was started`, unset.stderr);
     }
   }
 
@@ -138,7 +152,7 @@ export class Tmux {
       "#{session_name}|#{pane_dead}|#{pane_dead_status}|#{session_created}",
     ]);
     if (result.code !== 0) {
-      if (/no server running|error connecting|no such file/i.test(result.stderr)) return [];
+      if (NO_SERVER.test(result.stderr)) return [];
       throw new TmuxError("list sessions", result.stderr);
     }
     const sessions = new Map<string, TmuxSession>();

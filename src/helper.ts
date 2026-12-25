@@ -11,6 +11,7 @@ import { DEFAULT_TEMP_ROOTS, safeCommand, safePath, sessionWritableRoots } from 
 import { boundRuntime, helperRuntime, missingHelperCapabilities } from "./runtimes/catalog.js";
 import { buildHelperPlugin, HELPER_PLUGIN_PREFIX, rolePluginRoot } from "./runtimes/claude-code/plugin.js";
 import { type AskResult, INHERITED_ENV_PREFIXES, type KnownRuntime, resolveRuntime } from "./runtimes/index.js";
+import { GITHUB_TOKEN_VARIABLES } from "./secrets.js";
 import { SAFE_NAME } from "./sessions/activity.js";
 import type { SessionRecord } from "./sessions/registry.js";
 import { settingsFile } from "./sessions/sandbox.js";
@@ -245,11 +246,14 @@ async function helperPlugin(deps: HelperDeps, refuse: (reason: string) => Refusa
  * so the ones that make a shell run a file or a function first, or read a
  * command another way, go too. So do the ones that load code into Node or Bun,
  * git's own, which can name a program or a repository, and ripgrep's config
- * file, which can name a program that Grep would run on each file.
+ * file, which can name a program that Grep would run on each file. The owner's
+ * GitHub token goes as well: a session started before Klyro dropped it may
+ * still hold one, and no helper needs it.
  */
 const DROPPED: ReadonlySet<string> = new Set([
   "COMPOSE_PROJECT_NAME", "TMPDIR", "NODE_OPTIONS", "NODE_PATH", "XDG_STATE_HOME", "XDG_CONFIG_HOME",
   "BASH_ENV", "ENV", "ZDOTDIR", "SHELLOPTS", "BASHOPTS", "CDPATH", "IFS", "RIPGREP_CONFIG_PATH",
+  ...GITHUB_TOKEN_VARIABLES,
 ]);
 const DROPPED_PREFIXES: readonly string[] = [...INHERITED_ENV_PREFIXES, "KLYRO_", "LD_", "DYLD_", "BASH_FUNC_", "GIT_", "BUN_"];
 
