@@ -735,7 +735,7 @@ class TrustWatch {
       return;
     }
     const config = runtime.kind === "claude-code" ? await projectConfigIn(folder, runtime.reader.trust.projectConfig) : [];
-    const content = trustQuestion(trust, track, record, this.deps.stateDir, base, config, runtime);
+    const content = trustQuestion(trust, track, record, this.deps.stateDir, { runtime, id: base, config });
     if (content.question.length > QUESTION_MAX) return;
     if (this.dry) {
       this.act(`ask in the inbox whether to trust ${folder} for ${record.name}`);
@@ -814,15 +814,23 @@ async function standingProblem(
   return { real };
 }
 
+/** What a trust question is built from besides its session. */
+export interface TrustQuestionOptions {
+  /** The session's own runtime: the question names its option and its files. */
+  readonly runtime: RuntimeScreen;
+  /** The decision's id; unset, `trustDecisionId`'s. */
+  readonly id?: string;
+  /** The project settings the folder has, by name; unset, none. */
+  readonly config?: readonly string[];
+}
+
 /** The trust decision the clerk posts for one session, with every text the owner reads. */
 export function trustQuestion(
   trust: TrustTarget,
   track: string,
   record: SessionView["record"],
   stateDir: string,
-  id = trustDecisionId(trust),
-  config: readonly string[] = [],
-  runtime: RuntimeScreen = DEFAULT_RUNTIME_SCREEN,
+  { runtime, id = trustDecisionId(trust), config = [] }: TrustQuestionOptions,
 ) {
   const { folder } = trust;
   const { runtimeName } = runtime;
