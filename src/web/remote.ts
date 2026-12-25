@@ -143,7 +143,8 @@ export interface RunningRemoteServer {
  */
 export async function startRemoteServer(deps: RemoteServerDeps): Promise<RunningRemoteServer> {
   const origin = serveOrigin(deps.host, deps.httpsPort);
-  const signer = new Signer({ clock: deps.clock, origin, remoteKeys: deps.remoteKeys, passkeys: deps.inbox.passkeys });
+  const { clients, appKeys } = deps.identity;
+  const signer = new Signer({ clock: deps.clock, origin, remoteKeys: deps.remoteKeys, passkeys: deps.inbox.passkeys, clients, appKeys });
   const page = remotePage(deps, origin);
   const opened = deps.full?.(signer, page);
   const full = opened !== undefined;

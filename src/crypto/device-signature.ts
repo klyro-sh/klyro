@@ -6,8 +6,10 @@ import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto
  * signature is checked. Every check of a device key's signature goes through
  * this file, so the signed bytes have one definition.
  *
- * The key store, `src/identity/device-keys.ts`, and the registration,
- * `src/web/signing-keys.ts`, call it. A registered key signs nothing yet.
+ * The key store, `src/identity/device-keys.ts`, the registration,
+ * `src/web/signing-keys.ts`, and the check of a decision answer,
+ * `src/decisions/passkey.ts`, call it. A registered key signs decision answers
+ * and nothing else, and no route takes one until klyro-sh/klyro#765.
  */
 
 /**

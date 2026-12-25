@@ -450,6 +450,7 @@ export async function createInbox(deps: ContextDeps): Promise<{ inbox: Inbox; pa
     store: new DecisionStore({ dir: join(deps.paths.stateDir, "decisions"), clock }),
     passkeys,
     remoteKeys,
+    appKeys: identityStore(deps).appKeys,
     registry: trackRegistry(deps.paths),
     events: eventBus(deps),
     blindPick: (decision) =>

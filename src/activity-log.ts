@@ -9,7 +9,7 @@ import { safeText } from "./text.js";
 /**
  * `activity-log.jsonl`: who made each of the owner's changes (SPEC "Actor on
  * every record"). One line per action in the web app or command in a terminal,
- * with its client, the device's id and whether a passkey signed it; never a
+ * with its client, the device's id and whether a passkey or the app's key signed it; never a
  * value, a message or a token. It is a recent history: past 1 MiB only the
  * newest lines stay.
  */

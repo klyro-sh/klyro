@@ -76,6 +76,9 @@ export interface NewDeviceKey {
   readonly publicKey: string;
 }
 
+/** What became of a counter: saved, or why not. `client-ended`: the client can no longer sign. */
+export type CounterUse = "saved" | "no-key" | "client-ended" | "used";
+
 export class DeviceKeyStore {
   constructor(
     readonly file: string,
@@ -114,6 +117,28 @@ export class DeviceKeyStore {
       if (!(await approved())) throw new Refusal("that app is not approved");
       await writeFileAtomic(this.file, text);
       return key;
+    });
+  }
+
+  /**
+   * Uses up `counter` for exactly this key, in one step under the lock: saved
+   * only when it is above the stored one, so of two uses of one counter one is
+   * refused. `maySign` says whether the key's client can still sign; it is
+   * asked as `add` asks `approved`, under the same rule.
+   *
+   * It does NOT check a signature. Its one caller, `Signer` in
+   * src/decisions/passkey.ts, has checked one over this counter: without that,
+   * anybody could move a counter out of the phone's reach.
+   */
+  async useCounter(key: Pick<DeviceKey, "id" | "client" | "origin">, counter: number, maySign: () => Promise<boolean>): Promise<CounterUse> {
+    return this.ifFolder<CounterUse>("no-key", async () => {
+      const keys = await this.list();
+      const stored = keys.find((k) => k.id === key.id && k.client === key.client && k.origin === key.origin);
+      if (stored === undefined) return "no-key";
+      if (!(await maySign())) return "client-ended";
+      if (!(counter > stored.counter)) return "used";
+      await writeFileAtomic(this.file, fileText(keys.map((k) => (k === stored ? { ...stored, counter } : k))));
+      return "saved";
     });
   }
 

@@ -1,12 +1,12 @@
-import type { AuthenticationResponseJSON } from "@simplewebauthn/server";
 import type { EventBus } from "../events/bus.js";
 import { ASK_FIRST_GATES, type DecidableAskFirst, type KlyroConfig } from "../config.js";
 import { decidedDetail, unsignedAnswerDetail } from "../gates.js";
 import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
+import type { DeviceKeyStore } from "../identity/device-keys.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
 import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
-import { batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
+import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
 
@@ -23,6 +23,8 @@ export interface InboxDeps {
   readonly passkeys: PasskeyStore;
   /** Passkeys registered over Tailscale; their signatures count too, each on its own origin. */
   readonly remoteKeys?: RemoteKeyStore;
+  /** The mobile app's signing keys; a stored answer one of them signed counts too. */
+  readonly appKeys?: Pick<DeviceKeyStore, "list">;
   readonly registry: Pick<TrackRegistry, "list">;
   readonly events: Pick<EventBus, "append" | "read">;
   /** Runs the second, blind pick on an important decision. */
@@ -50,8 +52,8 @@ export interface BatchAnswerRequest {
   readonly entries: readonly { id: string; digest: string }[];
   readonly chosen: string;
   readonly by: "page" | "remote";
-  /** A passkey assertion for the batch challenge `signer` issued. */
-  readonly assertion: AuthenticationResponseJSON;
+  /** A signature over the batch challenge `signer` issued: a passkey's, or with a client the app's. */
+  readonly assertion: AnswerAssertion;
 }
 
 export interface AnswerRequest {
@@ -59,8 +61,8 @@ export interface AnswerRequest {
   readonly note?: string;
   readonly digest?: string;
   readonly by: "page" | "cli" | "remote";
-  /** A passkey assertion for the challenge `signer` issued; the page sends it. */
-  readonly assertion?: AuthenticationResponseJSON;
+  /** A signature over the challenge `signer` issued: a passkey's from a page, or with a client the app's. */
+  readonly assertion?: AnswerAssertion;
 }
 
 /**
@@ -178,15 +180,16 @@ export class Inbox {
         ? { ...stored, blindPick: { state: "failed", error: "the second pick was cut off before it finished" } }
         : stored;
     const required = needsSignature(decision, signatureGate(decision, tracks).on);
-    const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys);
+    const signature = await checkSignedAnswer(decision, this.deps.passkeys, this.deps.remoteKeys, this.deps.appKeys);
     const settled = decision.status === "answered" && (!required || signature.state === "signed");
     return { decision: publicDecision(decision), needsSignature: required, signOnPage: required || (macPasskey && isMergeQuestion(decision)), signature, settled };
   }
 
   /** What an answer that must be signed and is not is told: why it must be, and where to sign it. */
-  private unsigned(decision: Decision, by: AnswerRequest["by"], mergeOnPage: boolean): DecisionError {
+  private unsigned(decision: Decision, by: AnswerRequest["by"], mergeOnPage: boolean, client: string | undefined): DecisionError {
     const { id, askFirst } = decision.posted;
     const why = mergeOnPage ? `${id} is a merge question` : `${id} asks before "${askFirst}"`;
+    if (client !== undefined) return new DecisionError(`${why}; sign the answer in the app`);
     return new DecisionError(
       by === "remote" ? `${why}; sign the answer with a passkey registered for this page` : `${why}; answer it on the inbox page, where your passkey signs it: ${this.deps.url}`,
     );
@@ -199,8 +202,11 @@ export class Inbox {
    * Mac has a passkey, whatever the switches say. The track's manager hears of it. `gateSkipped`: the answer
    * counts without a signature only because `requireSignature` is off, on
    * the track or in the config's `gates`, which leaves a `gate-skipped` event beside the answer's.
+   * `client`: the mobile app's OAuth client, whose access token the caller
+   * checked, never a value from the request's body. Its own key then signs in
+   * place of a passkey.
    */
-  async answer(id: string, request: AnswerRequest, signer?: Signer): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
+  async answer(id: string, request: AnswerRequest, signer?: Signer, client?: string): Promise<{ view: DecisionView; told: boolean; gateSkipped: boolean }> {
     const decision = await this.deps.store.get(id);
     const note = request.note?.trim() ?? "";
     const gate = signatureGate(decision, await this.deps.registry.list());
@@ -208,9 +214,9 @@ export class Inbox {
     const mergeOnPage = request.by !== "cli" && isMergeQuestion(decision) && (await this.macPasskeyFor([decision]));
     let signature;
     if (required || mergeOnPage) {
-      if (mergeOnPage && request.by === "remote" && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
-      if (request.assertion === undefined || signer === undefined) throw this.unsigned(decision, request.by, mergeOnPage);
-      signature = await signer.verifyAnswer(decision, request.chosen, note, request.assertion);
+      if (mergeOnPage && request.by === "remote" && client === undefined && signer !== undefined && !(await signer.registered())) throw new SignatureError(needsEnrolledPasskey(MERGE_ANSWER));
+      if (request.assertion === undefined || signer === undefined) throw this.unsigned(decision, request.by, mergeOnPage, client);
+      signature = await signer.verifyAnswer(decision, request.chosen, note, request.assertion, client);
     }
     const gateSkipped = signature === undefined && !required && needsSignature(decision, true);
     const answered = await this.deps.store.answer(id, {
@@ -236,7 +242,7 @@ export class Inbox {
               ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}) for the standing folder-trust approval of ${answered.posted.repoTrust?.repo ?? ""}. Klyro's clerk uses it; nothing to do.`
               : isClerkFindingQuestion(answered) || isClerkCloseQuestion(answered)
                 ? `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)}). Klyro's clerk acts on it; nothing to do.`
-                : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature !== undefined ? "; signed with the owner's passkey" : ""}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
+                : `${id}: the owner chose "${request.chosen}" (${optionLabel(answered, request.chosen)})${note !== "" ? `, noting: ${note}` : ""}${signature === undefined ? "" : client === undefined ? "; signed with the owner's passkey" : "; signed with the key of the owner's Klyro app"}. Read it with \`klyro decision show ${id}\`; mark it with \`klyro decision acted ${id} ${request.chosen}\` once done.`,
         },
         ...(gateSkipped ? [{ type: "gate-skipped" as const, ...about, detail: unsignedAnswerDetail(id, gate.source) }] : []),
       ]);
@@ -268,11 +274,11 @@ export class Inbox {
 
   /**
    * Records one signed answer for several trust decisions: all of them, or,
-   * when a check fails, none. Each decision's manager hears of it.
+   * when a check fails, none. Each decision's manager hears of it. `client` as in `answer`.
    */
-  async answerBatch(request: BatchAnswerRequest, signer: Signer): Promise<{ views: DecisionView[]; told: boolean }> {
+  async answerBatch(request: BatchAnswerRequest, signer: Signer, client?: string): Promise<{ views: DecisionView[]; told: boolean }> {
     const decisions = await this.batchDecisions(request.entries);
-    const signature = await signer.verifyBatch(decisions, request.chosen, request.assertion);
+    const signature = await signer.verifyBatch(decisions, request.chosen, request.assertion, client);
     const answered = await this.deps.store.answerMany(request.entries, { chosen: request.chosen, by: request.by, signature });
     let told = true;
     for (const decision of answered) {

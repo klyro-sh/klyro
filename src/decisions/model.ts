@@ -134,7 +134,11 @@ const signatureSchema = z.strictObject({
   credentialId: z.string(),
   /** The random part of the challenge; the rest is derived from the decision and the answer. */
   nonce: z.string(),
-  /** The WebAuthn assertion as the browser returned it (JSON). */
+  /**
+   * The WebAuthn assertion as the browser returned it (JSON). For an answer the
+   * mobile app signed, `{ scheme: "device-key", counter, signature }`, and then
+   * `credentialId` is the id of the app's key (src/decisions/device-answers.ts).
+   */
   assertion: z.record(z.string(), z.unknown()),
   /**
    * Set when one signature answered several trust decisions at once: the sorted
