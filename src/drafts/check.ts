@@ -5,7 +5,8 @@ import type { Runner } from "../exec.js";
 import { mappedRepo } from "../linear/config.js";
 import { type AcceptanceFault, acceptanceFault } from "../tickets/brief.js";
 import type { DraftContent, DraftRevision } from "./model.js";
-import { type CheckProblem, checkSecrets, type DraftNames } from "./secret-check.js";
+import type { CheckProblem, DraftNames } from "./problems.js";
+import { checkSecrets } from "./secret-check.js";
 
 export interface CheckDeps {
   readonly run: Runner;
@@ -163,7 +164,7 @@ async function accessProblems(content: DraftContent, names: DraftNames, { run, p
   const answers = await Promise.all(
     content.repositories.map(async (repo, i): Promise<{ where: string; name: string | undefined; access: PushAccess }> => {
       const name = names.shown(repo);
-      const access = name === undefined ? "unknown" : await repoAccessForRepo(providers, name).pushAccess(run, name).catch(() => "unknown" as const);
+      const access = name === undefined ? "unknown" : await pushAccessOf(name, { run, providers });
       return { where: `repositories[${i}]`, name, access };
     }),
   );
@@ -176,6 +177,15 @@ async function accessProblems(content: DraftContent, names: DraftNames, { run, p
     else if (access === "not-found") errors.push(entry(where, `${name} does not exist, or your sign-in cannot see it; correct the name or get access`));
   }
   return { errors, notRun };
+}
+
+/** The code host's answer; `unknown` also when asking it fails. */
+async function pushAccessOf(repo: string, { run, providers }: CheckDeps): Promise<PushAccess> {
+  try {
+    return await repoAccessForRepo(providers, repo).pushAccess(run, repo);
+  } catch {
+    return "unknown";
+  }
 }
 
 const FAULTS: Readonly<Record<AcceptanceFault, string>> = {

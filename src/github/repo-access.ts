@@ -56,6 +56,7 @@ export const githubRepoAccess: RepoAccess = {
   },
   async pushAccess(run, repo) {
     const result = await run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });
+    // gh ends its error for a refused request with the status, as in "gh: Not Found (HTTP 404)". Worded otherwise, it counts as unknown.
     if (result.code !== 0) return result.stderr.includes("HTTP 404") ? "not-found" : "unknown";
     const answer = result.stdout.trim();
     return answer === "true" ? "yes" : answer === "false" ? "no" : "unknown";

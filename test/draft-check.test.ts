@@ -203,6 +203,15 @@ describe("checkRevision", () => {
     expect(places((await check(complete({ objective: "" }), run)).errors)).toEqual([["required", "objective"]]);
   });
 
+  it("does not pass when asking the code host fails", async () => {
+    const failing = machine({ push: () => { throw new Error("MARKER"); } }).run;
+    const noHost = { ...PROVIDERS, codeHost: "other" as "github" };
+    for (const result of [await check(complete(), failing), await check(complete(), machine().run, noHost)]) {
+      expect(places(result.notRun)).toEqual([["access", "repositories[0]"], ["access", "repositories[1]"]]);
+      expect(wordsOf(result)).not.toContain("MARKER");
+    }
+  });
+
   it("allows only the mapped repository when the tracker has one", async () => {
     const one = (name: string) => complete({ repositories: [name], tickets: complete().tickets.map((t) => ({ ...t, repository: name })) });
     const limits = async (content: DraftContent) => places((await check(content, machine().run, LINEAR)).errors);

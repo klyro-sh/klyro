@@ -48,7 +48,7 @@ describe("repoAccessForRepo", () => {
     const other = "other" as "github";
     expect(repoAccessForRepo({ codeHost: "github", repoCodeHosts: {} }, "o/r")).toBe(github);
     expect(repoAccessForRepo({ codeHost: other, repoCodeHosts: { "o/r": "github" } }, "O/R")).toBe(github);
-    expect(repoAccessForRepo({ codeHost: "github", repoCodeHosts: { "o/r": other } }, "o/r")).toBeUndefined();
+    expect(() => repoAccessForRepo({ codeHost: "github", repoCodeHosts: { "o/r": other } }, "o/r")).toThrow("a code host Klyro does not have");
   });
 });
 

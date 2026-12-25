@@ -42,9 +42,11 @@ export function codeHostForRepo(hosts: CodeHosts, settings: RepoHostSettings, re
   return hosts[providerOfRepo(settings, repo)];
 }
 
-/** The repo access of the code host that holds the repo `owner/repo`, by the same settings as `codeHostForRepo`. */
+/** The repo access of the code host that holds the repo `owner/repo`, by the same settings as `codeHostForRepo`; throws when the settings name a code host Klyro does not have. */
 export function repoAccessForRepo(settings: RepoHostSettings, repo: string): RepoAccess {
-  return repoAccess[providerOfRepo(settings, repo)];
+  const access: RepoAccess | undefined = repoAccess[providerOfRepo(settings, repo)];
+  if (access === undefined) throw new Error("the settings name a code host Klyro does not have; correct providers.codeHost or providers.repoCodeHosts");
+  return access;
 }
 
 type RepoHostSettings = Pick<KlyroConfig["providers"], "codeHost" | "repoCodeHosts">;
