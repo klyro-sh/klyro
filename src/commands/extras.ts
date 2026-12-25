@@ -105,17 +105,18 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
     return `triage: the finished ${TRIAGE_SESSION} could not be stopped: ${safeText(old.error)}. The next run tries again, or run ${stop}${unrecorded}`;
   }
   // Before the start, so that a start that fails leaves no hold of a session that is no longer there.
-  const uncleared = `${old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : ""}${await clearTriageHold(stateDir)}`;
+  const holdNote = await clearTriageHold(stateDir);
   const stopped = old.kind === "stopped";
+  const recordNote = old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : "";
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
-  if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${uncleared}`;
+  if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${recordNote}${holdNote}`;
   const { where, note } = await whereFixesGo(deps, config.selfImprovement);
   const started = await sessions.startTriage(
     `You are the Klyro triage session. Load the klyro:triage skill and follow it. ${pending.length} friction entr${pending.length === 1 ? "y waits" : "ies wait"}. ${where}`,
   );
   await writeFile(stamp, `${today}\n`, { mode: 0o600 });
   await recordTriageStart(deps.paths.stateDir, clock.now(), pending.length, forced, roleRuntime(config, "triage"));
-  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${stopped ? "; stopped the finished one" : ""}${note}${uncleared}`;
+  return `triage: started ${started.record.name} for ${pending.length} entr${pending.length === 1 ? "y" : "ies"}${forced ? ", owner-reported" : ""}${stopped ? "; stopped the finished one" : ""}${note}${recordNote}${holdNote}`;
 }
 
 /**
