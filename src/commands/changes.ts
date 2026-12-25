@@ -4,7 +4,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, signInCodeHosts } from "../context.js";
 import { type ChangeRef, changeUrl, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, type TicketRef } from "../refs.js";
 import { Refusal } from "../refusal.js";
-import { commentOwnChange, editOwnChange, openOwnChange, readyOwnChange, replyOwnThread, rerunOwnChange, resolveOwnThread, threadLink } from "../sessions/own-change.js";
+import { commentOwnChange, editOwnChange, openOwnChange, readyOwnChange, replyOwnThread, rerunOwnChange, resolveOwnThread, saveOwnBody, threadLink } from "../sessions/own-change.js";
 import { withinTime } from "../sessions/within-time.js";
 import { cut, markedLines, OTHERS_MARK, othersLines, safeText } from "../text.js";
 import { commentJson, commentLines, hiddenSays, othersNote, safePrinter } from "./comment-lines.js";
@@ -157,7 +157,9 @@ function printJobLog({ print, printJson }: ReturnType<typeof safePrinter>, ref: 
  * resolve its review threads. They run outside a worker's sandbox with the
  * owner's token, so each read takes one ref and `--json` (`threads` also
  * `--all`, `view` also `--body`, `checks` also `--log` and `--skip`), and a ref
- * is parsed before anything signs in; the seven writes take
+ * is parsed before anything signs in. `view --save-body` prints no body: it
+ * writes that of a worker's own open change to a new file in its worktree, by
+ * the rules in src/sessions/own-change.ts. The seven writes take
  * no ref, repo or branch, and their rules are in src/sessions/own-change.ts.
  * Text from the host goes through `safeText`, in `--json` too.
  */
@@ -178,10 +180,15 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .command("view <change>")
     .description("Print a change's state, head, base branch, head checks and review decision")
     .option("--body", "print the change's body too")
+    .option("--save-body <file>", "only write the body of this worker's own open PR, without its quality section, to this new file in the worktree's top folder, such as pr-body.md (worker sessions only)")
     .option("--json", "print it as JSON")
     .allowExcessArguments(false)
-    .action(async (text: string, options: JsonOption & { readonly body?: boolean }) => {
+    .action(async (text: string, options: JsonOption & { readonly body?: boolean; readonly saveBody?: string }) => {
       const ref = parseChangeRef(text);
+      if (options.saveBody !== undefined) {
+        if (options.body === true || options.json === true) throw new Refusal("--save-body prints no body, so it goes without --body and --json");
+        return print(await saveOwnBody(own, { change: ref, file: options.saveBody }));
+      }
       const host = codeHostFor(await signInCodeHosts(deps), ref);
       const [read, review] = await Promise.all([host.readChange(ref), host.readReview(ref)]);
       const moved = read.headSha !== review.headSha;

@@ -7,7 +7,6 @@
 import { registerHooks } from "node:module";
 import { join } from "node:path";
 import { parseConfig } from "../src/config.js";
-import { runProcess } from "../src/exec.js";
 import { type OutsideCommandsDeps, serveOutsideCommands } from "../src/outside-commands.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 
@@ -15,7 +14,6 @@ const home = process.env.HOME ?? "";
 const stateDir = join(home, ".local", "state", "klyro");
 let started = false;
 const deps: OutsideCommandsDeps = {
-  run: runProcess,
   config: async () => parseConfig({}),
   env: process.env,
   home,
@@ -27,8 +25,9 @@ const deps: OutsideCommandsDeps = {
     return process.cwd();
   },
   sessions: new SessionRegistry(join(stateDir, "sessions.json")),
+  // The test's script in place of Klyro's own CLI.
   bin: join(home, "bin.js"),
-  node: process.execPath,
+  node: "/bin/sh",
   now: () => Date.now(),
   tempRoots: [],
 };
