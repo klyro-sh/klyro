@@ -3568,7 +3568,7 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     for (const command of [
       "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
       "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
-      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>",
+      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>",
     ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
   });
 
@@ -3579,6 +3579,15 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     const linear = await text("skills", "worker", "linear.md");
     expect(linear).toContain("`klyro worker issue`");
     expect(linear).toContain('`"issue": "APP-43"`');
+  });
+
+  it("open the triage's issues, and leave the owner's other repos to a manager or the owner", async () => {
+    const triage = await text("skills", "triage", "SKILL.md");
+    for (const part of ["- **Issues:**", "- **Cannot fix**"]) expect(lineWith(triage, part), part).toContain('`klyro ticket issue --title "<what is wrong>" --body-file <file>`');
+    const other = lineWith(triage, "- **A track or repo of the owner's**");
+    expect(other).toContain("`klyro session send <track>");
+    expect(other).toContain("when the repo has no track here, post the cause to the decision inbox");
+    expect(other).not.toContain("open an issue");
   });
 
   it("push before the PR is opened, and take a body file by its plain name", async () => {

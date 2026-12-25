@@ -266,7 +266,8 @@ describe("what klyro ticket issue refuses before the sign-in", () => {
       const w = await world({ env: { GITHUB_TOKEN: token } });
       const message = await failure(attempt(w));
       expect(message).toContain(expected);
-      expect(message).not.toMatch(/zz|ghp_/);
+      // The planted texts in full: a refusal names the file, and a temp folder's random name may hold "zz".
+      expect(message).not.toMatch(/zz-text|zz-owner-token|ghp_/);
       expect(w.gh.requests).toEqual([]);
       expect(w.processes).toEqual([]);
     }
