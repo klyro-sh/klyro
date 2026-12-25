@@ -239,6 +239,9 @@ export class SessionRestore {
           case "kill-failed":
             report.failed.push({ ...entry, reason: `tmux could not stop it: ${outcome.message}` });
             break;
+          case "prepare-failed":
+            report.failed.push({ ...entry, reason: outcome.message });
+            break;
           case "tmux-failed":
             report.failed.push({ ...entry, reason: `tmux could not start it: ${outcome.message}` });
             break;
@@ -303,8 +306,8 @@ export class SessionRestore {
     // 4. The sandbox it ran in.
     if (launch.sandbox) {
       const support = await sessions.sandboxSupport();
-      if (support === undefined) return fail("the Bash sandbox cannot run here: no sandbox check");
-      if (!support.ok) return fail(`the Bash sandbox cannot run here: ${support.detail}`);
+      if (support === undefined) return fail("its sandbox cannot run here: no sandbox check");
+      if (!support.ok) return fail(`its sandbox cannot run here: ${support.detail}`);
     }
     // 5. The record against what Klyro would start now.
     let check;

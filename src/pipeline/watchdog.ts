@@ -12,7 +12,7 @@ import type { Role } from "../sessions/registry.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
-import type { RuntimeScreen, ScreenReader } from "../runtimes/types.js";
+import type { EndedTurn, RuntimeScreen, ScreenReader } from "../runtimes/types.js";
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { safeText } from "../text.js";
@@ -98,6 +98,11 @@ function lastNonBlank(screen: string | undefined, n: number): string {
   return screen === undefined ? "" : screenRows(plainScreen(screen)).filter((l) => l.trim() !== "").slice(-n).join("\n");
 }
 
+/** How the screen says the last turn ended, for a runtime whose reader can tell (`endedTurn`). */
+export function endedTurnOn(reader: ScreenReader, screen: string | undefined): EndedTurn | undefined {
+  return reader.endedTurn?.(lastNonBlank(screen, 15));
+}
+
 /** Whether the session should be working now: a worker on its ticket, or a manager with events to handle. */
 function shouldWork(input: Omit<StallInput, "screen">): boolean {
   const { role, activity, ticket } = input;
@@ -121,13 +126,19 @@ export function classifyStall(input: StallInput): Stall | undefined {
   const reader = input.reader ?? DEFAULT_SCREEN_READER;
   const state = activity.state;
   if (state === "needs-trust") return { cause: "folder-trust", ownerOnly: true };
+  // Without a hook for a failed turn, these states are all the session shows of one.
+  if (state === "quiet" || state === "waiting-permission" || state === "idle") {
+    const ended = endedTurnOn(reader, screen);
+    if (ended !== undefined) return { cause: ended === "signed-out" ? "runtime-login" : "usage-limit", ownerOnly: true };
+  }
   if (state === "waiting-permission" && (reader.permissionPrompt(bottom(screen, 25)) || /permission/i.test(activity.detail ?? ""))) {
     return { cause: "permission-prompt", ownerOnly: true };
   }
   if (state === "waiting-permission" || state === "waiting-input") return { cause: "menu", ownerOnly: false };
   if (state === "stalled" && activity.failure?.ownerOnly === true) return { cause: "owner-error", ownerOnly: true };
   const tail = lastNonBlank(screen, 15);
-  if ((state === "stalled" || state === "idle") && reader.usageLimit(tail)) return { cause: "usage-limit", ownerOnly: true };
+  // `usageLimit` reads the session's own words too, so a reader with `endedTurn` is not asked.
+  if ((state === "stalled" || state === "idle") && reader.endedTurn === undefined && reader.usageLimit(tail)) return { cause: "usage-limit", ownerOnly: true };
   if (state === "stalled") return { cause: "api-error", ownerOnly: false };
   if (state === "idle") {
     if (GH_LOGIN.test(tail)) return { cause: "gh-login", ownerOnly: true };
@@ -145,6 +156,8 @@ export function needsYouText(cause: StallCause, session: string, minutes: number
       return `${session} has waited ${minutes} min on a ${runtimeName} permission prompt; its track's manager can answer it with \`klyro session choose\``;
     case "usage-limit":
       return `${session} stopped at the ${runtimeName} usage limit, first seen ${minutes} min ago; once it resets, open its terminal and tell it to carry on`;
+    case "runtime-login":
+      return `${session} was signed out of ${runtimeName}; run \`klyro doctor\` for the command that signs in again, then open its terminal and tell it to carry on`;
     case "gh-login":
       return `${session} needs a GitHub login; run gh auth login in a terminal, then open its terminal and tell it to carry on`;
     case "passkey":
@@ -181,6 +194,11 @@ function couldNotRestartText(session: string, what: string): string {
 /** The Health page's text once automatic messages did not clear a review-finding. */
 function stopText(session: string, pr: string, n: number): string {
   return `${session} stayed idle on ${pr} with changes requested after ${n} automatic message(s); its track's manager checks whether a re-review is due and tells it what to do next`;
+}
+
+/** The message to a worker idle on a review that asks for changes. Fixed words, refs and a SHA only: no GitHub text reaches the worker's prompt. */
+export function reviewFindingText(pr: string, sha7: string, minutes: number): string {
+  return `Klyro: ${pr} has changes requested on ${sha7}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. ${FIX_IS_FIXED} Then carry on with your ticket.`;
 }
 
 type StallPull = NonNullable<StallTicket["pull"]>;
@@ -594,8 +612,7 @@ class Watchdog {
     }
     const sha7 = pull.head.slice(0, 7);
     const minutes = Math.floor((this.now - entry.since) / 60_000);
-    // Fixed words, refs and a SHA only: no GitHub text reaches the worker's prompt.
-    const text = `Klyro: ${pull.pr} has changes requested on ${sha7}, and you have been idle for ${minutes} minutes. Settle each open review finding: fix it and push, or contest it in its thread, or in a PR comment quoting its id when it has no thread. ${FIX_IS_FIXED} Then carry on with your ticket.`;
+    const text = reviewFindingText(pull.pr, sha7, minutes);
     if (!this.dry) {
       try {
         await this.deps.sessions.send(name, text);
@@ -727,7 +744,8 @@ class Watchdog {
         this.report.notes.push(`${name}: it is no longer stalled on that run of failures; not restarted`);
         return;
       case "kill-failed":
-        this.report.notes.push(`${name}: Klyro could not stop it to restart it (${outcome.message})`);
+      case "prepare-failed":
+        this.report.notes.push(`${name}: Klyro could not ${outcome.kind === "kill-failed" ? "stop it to restart it" : "prepare it for a restart"} (${outcome.message})`);
         this.raiseApiError(entry, session, activity, head, what, undefined);
         return;
       case "tmux-failed":

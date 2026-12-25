@@ -291,6 +291,9 @@ export interface HookAdapter {
 /** What a running session's screen shows at its bottom: the folder-trust prompt, another menu, or neither. */
 export type ScreenState = "needs-trust" | "menu" | "running";
 
+/** A failed turn that only the owner can help: the runtime's usage limit, or its sign-in is lost. */
+export type EndedTurn = "usage-limit" | "signed-out";
+
 /** One failed check of `trustProblems`; `text` names its letter. */
 export interface TrustProblem {
   readonly check: "a" | "b" | "c" | "d" | "e" | "f" | "g";
@@ -364,6 +367,18 @@ export interface ScreenReader {
   compactAsk(tail: string): boolean;
   /** Whether one line is the runtime's busy status line, which changes while nothing happens. */
   statusLine(line: string): boolean;
+  /**
+   * Why Klyro may not type this message, for a runtime that takes some texts as
+   * commands of its own; undefined when it may. The text never quotes the message.
+   * For a reader with this member `send` also types only into an empty input box.
+   */
+  messageProblem?(text: string): string | undefined;
+  /**
+   * How the last turn ended, read from the screen's last lines, for a runtime that
+   * runs no hook when a turn fails; undefined when they show neither. A reader
+   * with this member answers for `usageLimit` in the stall watchdog.
+   */
+  endedTurn?(tail: string): EndedTurn | undefined;
   readonly trust: TrustPromptReader;
 }
 

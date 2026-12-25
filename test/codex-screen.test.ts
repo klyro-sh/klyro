@@ -6,6 +6,11 @@ import { DEFAULT_SCREEN_READER, resolveRuntime } from "../src/runtimes/index.js"
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import { CODEX_SCREEN as reader } from "../src/runtimes/codex/screen.js";
 import { recordActivity } from "../src/sessions/activity.js";
+import { API_ERROR_WORDS } from "../src/sessions/api-errors.js";
+import { carryOnPrompt, signedInPrompt } from "../src/sessions/failures.js";
+import { checksDoneLine, COMPACT_DONE_LINE, nudgeLine, reviewLine, ticketDoneLine } from "../src/sessions/wait.js";
+import { findingFixText, findingStandsText } from "../src/pipeline/held-findings.js";
+import { reviewFindingText } from "../src/pipeline/watchdog.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { plainScreen, styledText } from "../src/sessions/screen-redact.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
@@ -296,6 +301,90 @@ describe("Codex's other screen text", () => {
   });
 });
 
+describe("messages Codex would not take as text", () => {
+  const COMMAND = "Codex CLI takes a message that starts with `!` or `/` as a command of its own; start the message with a word";
+  const CONTROL = "the message holds a control character, which Codex CLI could take as a key";
+
+  it.each([
+    ...["!ls", "/compact", " !ls", "\n/x", "/Users/x/file is wrong"].map((text) => [text, COMMAND] as const),
+    ...["see \x1b[201~", "see \0", "see \x7f", "see \u009b"].map((text) => [text, CONTROL] as const),
+    ...["see !ls", "ls /tmp", "one\n\ttwo\r\nthree", "Klyro: carry on"].map((text) => [text, undefined] as const),
+  ])("answers for %j", (text, problem) => {
+    expect(reader.messageProblem?.(text)).toBe(problem);
+  });
+
+  it.each<readonly [string, string]>([
+    ...API_ERROR_WORDS.map((word) => ["carry-on", carryOnPrompt(word, 0)] as const),
+    ["signed in, worker", signedInPrompt("worker")],
+    ["signed in, manager", signedInPrompt("manager")],
+    ["compaction done", COMPACT_DONE_LINE],
+    ["checks", checksDoneLine("o/r#9")],
+    ["review", reviewLine("o/r#9")],
+    ["ticket", ticketDoneLine("o/r#3")],
+    ["nudge", nudgeLine(20, "o/r#2", "working")],
+    ["held finding, fix", findingFixText("2t2aze85fi6kj", "o/r#9", "finding-1")],
+    ["held finding, stands", findingStandsText("2t2aze85fi6kj", "o/r#9", "ccccccc", "finding-1")],
+    ["review finding", reviewFindingText("o/r#9", "ccccccc", 15)],
+  ])("lets Klyro's own message through: %s", (_name, text) => {
+    expect(reader.messageProblem?.(text)).toBeUndefined();
+  });
+});
+
+describe("a turn of Codex that ended on an error", () => {
+  const LIMIT = "■ You've hit your usage limit. Try again later.";
+  const SIGN_IN = "■ Your access token could not be refreshed because your refresh token was revoked. Please log out and sign in again.";
+  /** The answer for a screen, the same plain, styled and without its blank rows. */
+  const ended = (screen: string) => {
+    const tail = plainScreen(screen).split("\n").filter((row) => row.trim() !== "").join("\n");
+    const answers = [...both(screen), tail].map((s) => reader.endedTurn?.(s));
+    expect(new Set(answers).size, screen).toBe(1);
+    return answers[0];
+  };
+
+  it.each<readonly [string, string]>([
+    ["the usage banner", codex.USAGE_BANNER],
+    ["the usage banner on a narrow screen", codex.USAGE_BANNER_NARROW],
+    ...["You've hit your usage limit", "You\u2019ve hit your usage limit", "Your workspace is out of credits", "You're out of credits", "You\u2019re out of credits", "You hit your spend cap", "Usage limit reached"].map(
+      (text) => [text, withBox(EMPTY_BOX, sent("fix it"), "", `■ ${text}. More.`)] as const,
+    ),
+  ])("is at the usage limit with %s", (_name, screen) => {
+    expect(ended(screen)).toBe("usage-limit");
+  });
+
+  it("is signed out with the error of a lost sign-in, on one row and broken after any word past its beginning", () => {
+    expect(ended(withBox(EMPTY_BOX, SIGN_IN))).toBe("signed-out");
+    const parts = SIGN_IN.split(" ");
+    const beginning = "■ Your access token could not be refreshed".split(" ").length;
+    for (let n = beginning; n < parts.length; n++) {
+      expect(ended(withBox(EMPTY_BOX, parts.slice(0, n).join(" "), parts.slice(n).join(" "))), String(n)).toBe("signed-out");
+    }
+  });
+
+  it.each<readonly [string, string]>([
+    ["the words without the mark", withBox(EMPTY_BOX, LIMIT.slice(2), SIGN_IN.slice(2))],
+    ["indented rows", withBox(EMPTY_BOX, `  ${LIMIT}`, `  ${SIGN_IN}`)],
+    ["a sent message", withBox(EMPTY_BOX, sent(LIMIT), `  ${SIGN_IN}`)],
+    ["the input box", withBox(box(LIMIT), "• All done.")],
+    ["another error", withBox(EMPTY_BOX, "■ stream disconnected before completion")],
+    ["an ordinary menu", codex.APPROVE_COMMAND],
+    ["errors with a sent message below them", withBox(EMPTY_BOX, LIMIT, SIGN_IN, "", sent("go on"), "", "• On it.")],
+    ["an empty screen", ""],
+  ])("is not read from %s", (_name, screen) => {
+    expect(ended(screen)).toBeUndefined();
+  });
+
+  it("goes by the last error, and by the banner before any", () => {
+    expect(ended(withBox(EMPTY_BOX, LIMIT, "", SIGN_IN))).toBe("signed-out");
+    expect(ended(withBox(EMPTY_BOX, SIGN_IN, "", LIMIT))).toBe("usage-limit");
+    expect(ended(withBox(EMPTY_BOX, SIGN_IN, "", ...plainScreen(codex.USAGE_BANNER).split("\n").slice(0, 5)))).toBe("usage-limit");
+  });
+
+  it("counts an error with no marked row below it", () => {
+    expect(ended(rows("• Working on it.", LIMIT))).toBe("usage-limit");
+    expect(ended(rows(sent("fix it"), "", SIGN_IN))).toBe("signed-out");
+  });
+});
+
 describe("Codex's peek", () => {
   const last = (screen: string) => reader.peek(screen).split("\n").at(-1);
 
@@ -327,7 +416,7 @@ describe("Codex's peek", () => {
 });
 
 it("reads a row of 100,000 characters in linear time", () => {
-  const long = ["(", "(1 ", "(1 • a", "(1 • a to interrupt", " ", "enter ", "a number ", "\u001b[2m", "\u001b]", "1. ", "› ", "you've hit your ", "Would you like to "].flatMap((part) => {
+  const long = ["(", "(1 ", "(1 • a", "(1 • a to interrupt", " ", "enter ", "a number ", "\u001b[2m", "\u001b]", "1. ", "› ", "you've hit your ", "■ You've hit your ", "■ Usage limit reached\n", "Would you like to "].flatMap((part) => {
     const row = part.repeat(Math.ceil(100_000 / part.length));
     return [row, `› 1. ${row}\n${row}\n  enter select`];
   });
@@ -338,6 +427,8 @@ it("reads a row of 100,000 characters in linear time", () => {
     reader.peek(screen);
     reader.permissionPrompt(screen);
     reader.usageLimit(screen);
+    reader.endedTurn?.(screen);
+    reader.messageProblem?.(screen);
     reader.statusLine(screen);
     reader.trust.read(screen, "/workspace/project", "/home/owner", "trust", "/workspace");
     expect(performance.now() - started, JSON.stringify(screen.slice(0, 20))).toBeLessThan(1_000);

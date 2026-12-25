@@ -100,7 +100,7 @@ type InputBoxReading =
   | { readonly found: "typed" }
   | { readonly found: "empty" };
 
-/** Why `send` with `emptyBox` types nothing, or undefined on an empty box. Holds neither the typed text nor tmux's error. */
+/** Why `send` types nothing when it checks the box, or undefined on an empty box. Holds neither the typed text nor tmux's error. */
 function sendRefusal(name: string, box: InputBoxReading): string | undefined {
   switch (box.found) {
     case "typed":
@@ -217,13 +217,15 @@ export type ResumeOutcome =
   | { readonly kind: "started"; readonly startedAt: string }
   /** The record is gone or another run, or tmux has a session of that name: nothing started. */
   | { readonly kind: "not-gone" }
-  /** tmux refused, or for `resume` the runtime no longer resolves or could not prepare the session; nothing started and the record is as it was. */
+  /** The runtime no longer resolves or could not prepare the session; nothing was stopped or started and the record is as it was. */
+  | { readonly kind: "prepare-failed"; readonly message: string }
+  /** tmux refused; nothing started and the record is as it was. */
   | { readonly kind: "tmux-failed"; readonly message: string }
   /** It started, but its record still names the old run. */
   | { readonly kind: "record-failed"; readonly message: string }
   /** `restart` only: the session is no longer stalled on that run of failures; nothing changed. */
   | { readonly kind: "not-stalled" }
-  /** `restart` only: tmux could not end it, or a check or the runtime's preparation before the kill failed; nothing started. */
+  /** `restart` only: tmux could not end it, or a check before the kill failed; nothing started. */
   | { readonly kind: "kill-failed"; readonly message: string };
 
 /** How long `restart` waits for tmux to stop listing a killed session, and how often it looks. */
@@ -492,6 +494,8 @@ export class SessionService {
    * Types a message into a running session and submits it. With `emptyBox`,
    * it first reads the screen once more and types nothing unless the input
    * box is there and empty, so the message never joins a line already typed.
+   * A runtime that takes some texts as commands (`messageProblem`) gets none
+   * of them, and always that check of the box.
    */
   async send(nameOrRef: string, text: string, options: { readonly emptyBox?: boolean } = {}): Promise<SessionView> {
     if (text.trim() === "") throw new SessionError("the message is empty");
@@ -507,7 +511,10 @@ export class SessionService {
       );
     }
     if (session.state !== "running") throw new SessionError(`${session.record.name} is ${session.state}; start it again first`);
-    if (options.emptyBox === true) {
+    const reader = this.screenOf(session.record.role);
+    const problem = reader.messageProblem?.(text);
+    if (problem !== undefined) throw new SessionError(problem);
+    if (options.emptyBox === true || reader.messageProblem !== undefined) {
       const box = await this.readInputBox(session.record);
       const refusal = sendRefusal(session.record.name, box);
       // tmux's own error is the cause, for whoever debugs it: the page gets the text alone.
@@ -803,7 +810,8 @@ export class SessionService {
    * otherwise it starts nothing and returns `not-gone`. A resumed session is a
    * new run: its record gets a new `startedAt` and no `leftTrustAt`, written
    * only once tmux started it. The runtime prepares the session first; when
-   * it cannot, nothing has changed. Throws `LockTimeoutError` when the lock wait ends.
+   * it cannot, or no longer resolves, nothing has changed and it returns
+   * `prepare-failed`. Throws `LockTimeoutError` when the lock wait ends.
    */
   resume(name: string, startedAt: string, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
@@ -815,7 +823,7 @@ export class SessionService {
         runtime = this.resumeRuntime(start);
         await this.prepareAgain(runtime, record, start);
       } catch (error) {
-        return { kind: "tmux-failed", message: (error as Error).message };
+        return { kind: "prepare-failed", message: (error as Error).message };
       }
       return this.startAgain(name, record, start, runtime);
     });
@@ -828,17 +836,17 @@ export class SessionService {
    * the activity record is still the stop-failure of the run of failures
    * starting at `expectRunAt`, resolves the runtime and lets it prepare the
    * session, kills the tmux session, waits until tmux no longer lists it, and
-   * starts it again as `resume` does. A session it could not start again is
-   * never killed for that. It never removes
-   * the worktree, the record, the activity folder or `failures.json`. An
-   * error after the kill returns `tmux-failed`. Throws only from the sessions
+   * starts it again as `resume` does. A session whose runtime does not resolve
+   * or cannot prepare it is not killed, and returns `prepare-failed`; an error
+   * in the checks or the kill returns `kill-failed`, and one after the kill
+   * `tmux-failed`. It never removes the worktree, the record, the activity
+   * folder or `failures.json`. Throws only from the sessions
    * lock: `LockTimeoutError` when its wait ends, or another error taking it
    * (before any kill) or releasing it (after one).
    */
   restart(name: string, startedAt: string, expectRunAt: number, start: ResumeStart): Promise<ResumeOutcome> {
     return this.locked(async () => {
       let record: SessionRecord | undefined;
-      let runtime: KnownRuntime;
       // Nothing is killed before these checks pass, so an error in them is a kill that did not happen.
       try {
         record = await this.deps.registry.get(name);
@@ -846,9 +854,20 @@ export class SessionService {
         // Someone may have sent it a message since the scan, or it failed again in a new run.
         if (!(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
         if (!(await this.deps.tmux.list()).some((s) => s.name === name)) return { kind: "not-gone" };
+      } catch (error) {
+        return { kind: "kill-failed", message: (error as Error).message };
+      }
+      let runtime: KnownRuntime;
+      let prepared: boolean;
+      try {
         runtime = this.resumeRuntime(start);
+        prepared = await this.prepareAgain(runtime, record, start);
+      } catch (error) {
+        return { kind: "prepare-failed", message: (error as Error).message };
+      }
+      try {
         // The preparation can take a while, and the session may have gone on meanwhile.
-        if ((await this.prepareAgain(runtime, record, start)) && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
+        if (prepared && !(await this.stalledOn(name, expectRunAt))) return { kind: "not-stalled" };
         await this.deps.tmux.kill(name);
       } catch (error) {
         return { kind: "kill-failed", message: (error as Error).message };

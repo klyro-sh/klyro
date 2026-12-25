@@ -1,7 +1,7 @@
 /**
  * Reading a Codex CLI session's screen: its input box, the menu at its bottom
  * (an approval, a question, the usage banner or the folder-trust prompt), its
- * busy row and its usage-limit text. Read from Codex's source at 0.180.0, not
+ * busy row and the errors that end a turn. Read from Codex's source at 0.180.0, not
  * from a running Codex.
  *
  * It holds back when unsure: only a screen that proves the input box empty,
@@ -10,7 +10,7 @@
  */
 
 import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
-import type { ScreenReader, ScreenState, TrustProblem } from "../types.js";
+import type { EndedTurn, ScreenReader, ScreenState, TrustProblem } from "../types.js";
 import { CODEX_PROJECT_CONFIG } from "./project-config.js";
 
 /** What Codex shows, dim, in an input box that holds no text. */
@@ -51,6 +51,19 @@ const TRUST_OPTIONS = [TRUST_OPTION, "Open restricted", "Open existing task"];
 const PERMISSION_TITLE =
   /Would you like to (?:run the following command\?|make the following edits\?|grant these permissions\?|send input to)|Do you want to approve network access to/;
 const USAGE_LIMIT = /you['\u2019]ve hit your usage limit|usage limit reached|out of credits|you hit your spend cap/i;
+/**
+ * The first row of the error of a failed turn, as Codex's history draws it: `■ `
+ * in the first column, then the error's text. Its further rows have no mark.
+ */
+const LIMIT_ERROR =
+  /^■ (?:You['\u2019]ve hit your usage limit|Your workspace is out of credits|You['\u2019]re out of credits|You hit your spend cap|Usage limit reached)/;
+/** How all five errors for a lost sign-in in Codex's `login/src/auth/manager.rs` start. */
+const SIGN_IN_ERROR = /^■ Your access token could not be refreshed/;
+
+/** A message Codex takes as a shell command (`!`) or as one of its own commands (`/`). */
+const COMMAND_MESSAGE = /^\s*[!/]/;
+/** A control character other than a tab, a line feed or a carriage return. */
+const CONTROL = /[^\P{Cc}\t\n\r]/u;
 /** The busy row's `(12s • esc to interrupt)`; its key can be remapped. */
 const BUSY = /\(\d[\dhms ]* • [^()•]+ to interrupt\)/;
 
@@ -184,6 +197,28 @@ function peek(screen: string): string {
   return [...out, verdict].join("\n");
 }
 
+function messageProblem(text: string): string | undefined {
+  if (COMMAND_MESSAGE.test(text)) return "Codex CLI takes a message that starts with `!` or `/` as a command of its own; start the message with a word";
+  if (CONTROL.test(text)) return "the message holds a control character, which Codex CLI could take as a key";
+  return undefined;
+}
+
+/**
+ * The usage banner decides first, then the last row that starts as one of the
+ * errors. The last row with a mark is the input box; an error above another
+ * mark is from before a later message and does not count.
+ */
+function endedTurn(tail: string): EndedTurn | undefined {
+  const { rows, menu } = read(tail);
+  if (menu?.kind === "usage-banner") return "usage-limit";
+  const marks = rows.flatMap(({ text }, i) => (MARK.test(text) ? [i] : []));
+  for (const { text } of rows.slice((marks.at(-2) ?? -1) + 1).reverse()) {
+    if (LIMIT_ERROR.test(text)) return "usage-limit";
+    if (SIGN_IN_ERROR.test(text)) return "signed-out";
+  }
+  return undefined;
+}
+
 /** A row without the spaces at its ends. Only spaces: any other white space belongs to what the row shows. */
 function unpadded(row: string): string {
   let start = 0;
@@ -295,6 +330,8 @@ export const CODEX_SCREEN: ScreenReader = {
   // Codex compacts by itself and never asks for it.
   compactAsk: () => false,
   statusLine: (line) => BUSY.test(plainScreen(line)),
+  messageProblem,
+  endedTurn,
   trust: {
     // Codex shows every path in full, so the home folder is not needed.
     read: (screen, folder, _home, cursorOn, clone) => readTrustPrompt(screen, folder, cursorOn, clone),

@@ -28,12 +28,14 @@ import { LockTimeoutError } from "../src/lock.js";
 import type { SessionActivity } from "../src/sessions/activity.js";
 import { restartPrompt } from "../src/sessions/failures.js";
 import { CLAUDE_CODE_SCREEN, promptBox, typedPromptText } from "../src/runtimes/claude-code/screen.js";
+import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
 import type { ScreenReader } from "../src/runtimes/types.js";
 import type { SessionRecord } from "../src/sessions/registry.js";
 import type { ResumeOutcome, ResumeStart, SessionView } from "../src/sessions/service.js";
 import type { Ticket } from "../src/tickets/model.js";
 import { DEFAULT_GATE_SOURCES, DEFAULT_SWITCHES, type TrackSwitches } from "../src/tracks/registry.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
+import * as codex from "./fixtures/codex/screens-0.180.0.js";
 import { DIM_SCREEN, EMPTY_SCREEN, GREY_SCREEN, SUGGESTION, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
 /** Runs the doctor offline: a fake runner and a fake GitHub. */
@@ -1511,6 +1513,20 @@ describe("stall watchdog restart of a worker stalled on an API error", () => {
     expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
   });
 
+  it("notes and raises once on prepare-failed, with no restart logged", async () => {
+    const w = await apiWorld();
+    w.restartWith.outcome = { kind: "prepare-failed", message: "trust its hooks first" };
+    w.at(M);
+    const report = await w.run();
+    expect(report.notes).toContain(`${WORKER}: Klyro could not prepare it for a restart (trust its hooks first)`);
+    w.at(M + MIN);
+    await w.run();
+    expect(w.restarts).toHaveLength(1);
+    const s = await w.state();
+    expect(s.stallFixes.map((f) => [f.action, f.outcome])).toEqual([["raise", "raised"]]);
+    expect(s.escalated[`manager:stall:api-error:${WORKER}`]?.text).toBe(couldNotEscalation);
+  });
+
   it.each([
     ["tmux-failed", { kind: "tmux-failed", message: "no server" } as ResumeOutcome, `${WORKER}: tmux could not start it again (no server)`],
     ["a thrown error", new Error("EPERM: sessions.lock"), `${WORKER}: Klyro could not restart it (EPERM: sessions.lock)`],
@@ -2394,6 +2410,48 @@ describe("stall watchdog with the role's runtime's screen reader", () => {
     w.at(M);
     await withScreens(w, reader).run();
     expect(w.compacts).toEqual([]);
+  });
+});
+
+describe("stall watchdog on Codex, which runs no hook for a failed turn", () => {
+  const { withBox, EMPTY_BOX } = codex;
+  const LIMIT = withBox(EMPTY_BOX, "■ You've hit your usage limit. Try again later.");
+  const SIGNED_OUT = withBox(EMPTY_BOX, "■ Your access token could not be refreshed because your refresh token was revoked.");
+  const onCodex = (w: World) => new Clerk({ ...w.deps(), screens: () => ({ reader: CODEX_SCREEN, runtimeName: "Codex CLI", kind: "codex" }) });
+  const LIMIT_TEXT = `${WORKER} stopped at the Codex CLI usage limit, first seen 15 min ago; once it resets, open its terminal and tell it to carry on`;
+  const LOGIN_TEXT = `${WORKER} was signed out of Codex CLI; run \`klyro doctor\` for the command that signs in again, then open its terminal and tell it to carry on`;
+
+  it.each([
+    ["quiet", "a limit's row", LIMIT, "usage-limit", LIMIT_TEXT],
+    ["idle", "a limit's row", LIMIT, "usage-limit", LIMIT_TEXT],
+    ["waiting-permission", "the banner", codex.USAGE_BANNER, "usage-limit", LIMIT_TEXT],
+    ["quiet", "a lost sign-in", SIGNED_OUT, "runtime-login", LOGIN_TEXT],
+  ] as const)("raises a worker that is %s with %s to the owner, and does nothing else", async (state, _what, screen, cause, text) => {
+    expect(classifyStall({ ...base, activity: act(state), screen, reader: CODEX_SCREEN })).toEqual({ cause, ownerOnly: true });
+    const w = await world();
+    w.worker({ state, since: w.t0 - 11 * MIN }, screen);
+    await onCodex(w).run();
+    w.at(M);
+    await onCodex(w).run();
+    const s = await w.state();
+    expect(s.escalated[`stall:${cause}:${WORKER}`]?.text).toBe(text);
+    // Read back whole from clerk.json.
+    expect(s.watchdog[`session:${WORKER}`]).toMatchObject({ cause, ownerOnly: true, raisedAt: w.t0 + M });
+    expect([w.sent, w.restarts, w.compacts, s.stallFixes]).toEqual([[], [], [], []]);
+  });
+
+  it.each([
+    ["idle, with the limit's words in its own text", act("idle"), withBox(EMPTY_BOX, "• The page says usage limit reached."), "unclassified", false],
+    ["quiet, with neither row", act("quiet"), withBox(EMPTY_BOX, "• Building."), "unclassified", false],
+    ["at an approval", act("waiting-permission"), codex.APPROVE_COMMAND, "permission-prompt", true],
+    ["at an ordinary menu", act("waiting-permission"), codex.LONG_DESCRIPTIONS, "menu", false],
+    ["at the folder-trust prompt", act("needs-trust"), codex.TRUST, "folder-trust", true],
+  ] as const)("names a worker %s as before", (_what, activity, screen, cause, ownerOnly) => {
+    expect(classifyStall({ ...base, activity, screen, reader: CODEX_SCREEN })).toEqual({ cause, ownerOnly });
+  });
+
+  it("leaves a quiet session on Claude Code unclassified, whatever its screen says", () => {
+    expect(classifyStall({ ...base, activity: act("quiet"), screen: "usage limit reached" })?.cause).toBe("unclassified");
   });
 });
 

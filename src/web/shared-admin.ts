@@ -91,6 +91,7 @@ export const STALL_FIX_CAUSES = [
   "owner-error",
   "api-error",
   "usage-limit",
+  "runtime-login",
   "gh-login",
   "passkey",
   "unsent-prompt",
