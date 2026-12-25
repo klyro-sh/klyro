@@ -266,13 +266,13 @@ describe("klyro change checks --log", () => {
   it("shows 500 of 10,000 empty lines", async () => {
     const out = await world({ job: { steps: FAILED.slice(0, 1) }, serve: () => new Response("\n".repeat(10_000)) }).checks("--log", "4201");
     expect(out.split("\n").filter((l) => l === "    | ")).toHaveLength(500);
-    expect(out).toMatch(/\n {2}9500 earlier lines are left; the page before this one: --skip 500\n$/);
+    expect(out).toMatch(/\n {2}earlier lines left: 9500; the page before this one: --skip 500\n$/);
   });
 
   it("prints no line for a --skip past the end, and how many there are", async () => {
     for (const skip of ["2", "900"]) {
       const out = await world().checks("--log", "4201", "--skip", skip);
-      expect(out).toMatch(/\n {2}not shown: 0 earlier, 2 later\n {2}no line to show: there are 2 lines, and --skip \d+ leaves out that many or more\n$/);
+      expect(out).toMatch(/\n {2}not shown: 0 earlier, 2 later\n {2}no line to show: lines in all: 2; --skip \d+ leaves out that many or more\n$/);
       expect(JSON.parse(await world().checks("--log", "4201", "--skip", skip, "--json"))).toMatchObject({ earlier: 0, later: 2, lines: [] });
     }
   });
