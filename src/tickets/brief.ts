@@ -375,13 +375,22 @@ const VAGUE =
 const OBSERVABLE =
   /[`"\d<>]|\b(?:prints?|returns?|exits?|shows?|displays?|refuses?|rejects?|throws?|contains?|equals?|matches|logs?|writes?|creates?|deletes?|removes?|lists?|responds?|status code|error message|within|less than|more than|at most|at least|when|whenever|after|before|across|if|unless|while|once|twice|times|one|two|three|four|five|six|seven|eight|nine|ten|hundred|thousand)\b/i;
 
+export type AcceptanceFault = "too-short" | "vague";
+
+/** Why code obviously cannot check an acceptance item; undefined when it may. A brief and a track's draft are held to this one rule. */
+export function acceptanceFault(item: string): AcceptanceFault | undefined {
+  if (words(item) < 2 && !item.includes("`")) return "too-short";
+  return VAGUE.test(item) && !OBSERVABLE.test(item) ? "vague" : undefined;
+}
+
 /** Acceptance items that are obviously not checkable by code, each with why. */
 function acceptanceProblems(items: readonly string[]): string[] {
   const problems: string[] = [];
   for (const item of items) {
-    if (words(item) < 2 && !item.includes("`")) {
+    const fault = acceptanceFault(item);
+    if (fault === "too-short") {
       problems.push(`acceptance item "${item}" is too short to check; say what is run and what it must see`);
-    } else if (VAGUE.test(item) && !OBSERVABLE.test(item)) {
+    } else if (fault === "vague") {
       problems.push(`acceptance item "${item}" is not checkable by a test; name the command, input or measure and the result it must show`);
     }
   }

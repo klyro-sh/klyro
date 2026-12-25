@@ -91,7 +91,7 @@ export interface DraftList {
 }
 
 const inputSchema = z.strictObject({ author: authorSchema, summary: summarySchema });
-const abandonSchema = z.strictObject({ by: authorSchema });
+const bySchema = z.strictObject({ by: authorSchema });
 const versionSchema = z.looseObject({ version: z.number() });
 
 /**
@@ -100,8 +100,10 @@ const versionSchema = z.looseObject({ version: z.number() });
  * lists it, so `draft.json` decides which revisions exist, and a crash
  * between the two writes leaves the draft as it was.
  *
- * The caller says who the author is. The store has no move to `in-review`,
- * `approved` or `published`: those come with the checks that guard them.
+ * The caller says who the author is. The move to `in-review` is `toReview`,
+ * for `requestReview` in `review.ts`, which checks the revision first. The
+ * store has no move to `approved` or `published`: those come with the checks
+ * that guard them.
  */
 export class DraftStore {
   private readonly dir: string;
@@ -149,12 +151,29 @@ export class DraftStore {
   /** Gives a draft up for good. Only the owner may. */
   async abandon(id: string, input: { readonly by: DraftAuthor }): Promise<Draft> {
     await this.get(id);
-    const { by } = check(abandonSchema, input, "input");
+    const { by } = checkBy(input);
     if (by.kind !== "owner") throw new DraftError("only the owner abandons a draft");
     return this.locked(async () => {
       const draft = await this.get(id);
       if (!canMove(draft.state, "abandoned")) throw new DraftError(`draft ${id} is ${draft.state} and cannot be abandoned`);
       const next: Draft = { ...draft, state: "abandoned", stateAt: this.time(), stateBy: by };
+      await this.write(this.draftFile(id), next);
+      return next;
+    });
+  }
+
+  /**
+   * Moves a draft to `in-review` for the revision with this hash. Only
+   * `requestReview` calls it, once its checks of that revision passed.
+   */
+  async toReview(id: string, input: { readonly by: DraftAuthor; readonly hash: string }): Promise<Draft> {
+    const { by } = checkBy({ by: input.by });
+    return this.locked(async () => {
+      const draft = await this.get(id);
+      if (draft.state !== "draft") throw new DraftError(`draft ${id} is ${draft.state} and cannot go to review`);
+      const newest = await this.readRevision(draft, newestOf(draft));
+      if (newest.hash !== input.hash) throw new DraftError(`draft ${id} got a new revision while Klyro checked the one before it; ask again for the review`);
+      const next: Draft = { ...draft, state: "in-review", stateAt: this.time(), stateBy: by };
       await this.write(this.draftFile(id), next);
       return next;
     });
@@ -280,6 +299,9 @@ function check<S extends z.ZodType>(schema: S, value: unknown, root: string): z.
 
 const checkContent = (content: unknown): DraftContent => check(contentSchema, content, "content");
 const checkInput = (input: unknown): z.infer<typeof inputSchema> => check(inputSchema, input, "input");
+
+/** Who asks for a move, checked. */
+export const checkBy = (input: unknown): z.infer<typeof bySchema> => check(bySchema, input, "input");
 
 /** A file's text, or undefined when it does not exist. */
 async function readText(file: string): Promise<string | undefined> {

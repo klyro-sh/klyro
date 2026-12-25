@@ -54,9 +54,14 @@ export const githubRepoAccess: RepoAccess = {
     const noSymlinks = ["-c", "core.symlinks=false"];
     return run("git", [...options, "clone", ...shape, ...noSymlinks, "--", githubRepoAccess.remoteUrl(checked.owner, checked.repo), dir], { env: safeGitEnv(), timeoutMs: 600_000 });
   },
-  async canPush(run, repo) {
+  async pushAccess(run, repo) {
     const result = await run("gh", ["api", `repos/${repo}`, "--jq", ".permissions.push"], { timeoutMs: 30_000 });
-    return result.code === 0 && result.stdout.trim() === "true";
+    if (result.code !== 0) return result.stderr.includes("HTTP 404") ? "not-found" : "unknown";
+    const answer = result.stdout.trim();
+    return answer === "true" ? "yes" : answer === "false" ? "no" : "unknown";
+  },
+  async canPush(run, repo) {
+    return (await githubRepoAccess.pushAccess(run, repo)) === "yes";
   },
   async signedIn(run) {
     return (await run("gh", ["auth", "status"])).code === 0;

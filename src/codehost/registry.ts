@@ -38,8 +38,19 @@ export function codeHostFor(hosts: CodeHosts, ref: TicketRef | ChangeRef): CodeH
 }
 
 /** The code host that holds the repo `owner/repo`: its own in `providers.repoCodeHosts`, else `providers.codeHost`. */
-export function codeHostForRepo(hosts: CodeHosts, { codeHost, repoCodeHosts }: Pick<KlyroConfig["providers"], "codeHost" | "repoCodeHosts">, repo: string): CodeHost {
-  return hosts[repoCodeHosts[repo.trim().toLowerCase()] ?? codeHost];
+export function codeHostForRepo(hosts: CodeHosts, settings: RepoHostSettings, repo: string): CodeHost {
+  return hosts[providerOfRepo(settings, repo)];
+}
+
+/** The repo access of the code host that holds the repo `owner/repo`, by the same settings as `codeHostForRepo`. */
+export function repoAccessForRepo(settings: RepoHostSettings, repo: string): RepoAccess {
+  return repoAccess[providerOfRepo(settings, repo)];
+}
+
+type RepoHostSettings = Pick<KlyroConfig["providers"], "codeHost" | "repoCodeHosts">;
+
+function providerOfRepo({ codeHost, repoCodeHosts }: RepoHostSettings, repo: string): ProviderId {
+  return repoCodeHosts[repo.trim().toLowerCase()] ?? codeHost;
 }
 
 /** The repo access of the code host a ticket's or change's ref belongs to; unlike `codeHostFor`, it needs no sign-in. */
