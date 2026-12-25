@@ -182,7 +182,7 @@ export async function addFriction(deps: ContextDeps, input: FrictionInput, sessi
   return { id, hint };
 }
 
-/** `klyro triage [--resume]`, for the CLI and System > Health: resumes the stop rule when asked, then starts the triage if entries wait. */
+/** `klyro triage [--resume]`, for the CLI and the Health page: resumes the stop rule when asked, then starts the triage if entries wait. */
 export async function triageNow(deps: ContextDeps, options: { resume: boolean; ifDue: boolean }): Promise<string[]> {
   const lines: string[] = [];
   if (options.resume) {

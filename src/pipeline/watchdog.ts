@@ -26,7 +26,7 @@ import { type ClerkState, managerKey, type StallCause, type StallEntry, type Sta
  * The stall watchdog (SPEC "Stall watchdog"): once per clerk run it decides
  * which worker and manager sessions should be working, and names why each
  * one is not. Code only: no model call and no GitHub call. It raises what only
- * the owner can clear as an Inbox item, tells an idle manager once to
+ * the owner can clear as a "Needs you" item, tells an idle manager once to
  * brief the tickets its short track waits for, and records a health issue for
  * what it cannot name. For a worker idle
  * on a review that asks for changes it sends one fixed message, within caps and
@@ -70,7 +70,7 @@ const GH_LOGIN = /gh auth login|HTTP 401: Bad credentials|No GitHub token: set G
 /** Klyro's own refusal of an answer that must be signed (src/web/server.ts). */
 const PASSKEY = /needs your passkey/;
 
-/** A worker's causes that its manager clears, not the owner: raised to System > Health, never to the Inbox. */
+/** A worker's causes that its manager clears, not the owner: raised to the Health page, never to Now. */
 const MANAGER_CAUSES: ReadonlySet<StallCause> = new Set(["permission-prompt", "menu", "review-finding", "api-error", "unclassified"]);
 
 /** Claude Code's, for a session whose runtime the caller does not name. */

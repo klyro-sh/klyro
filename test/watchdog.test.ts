@@ -447,7 +447,7 @@ describe("stall watchdog in the clerk run", () => {
     expect(await w.store.list()).toEqual([]);
   });
 
-  it("raises a manager's unsent line to the Inbox, never storing the line", async () => {
+  it("raises a manager's unsent line to Needs you, never storing the line", async () => {
     const w = await world();
     w.track.tickets = [];
     w.at(-5 * MIN);
