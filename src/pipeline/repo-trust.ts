@@ -22,6 +22,11 @@ export const REPO_TRUST_MS = REPO_TRUST_DAYS * 24 * 60 * 60_000;
 /** The runtime kinds a standing approval and `gates.folderTrust` may cover, by the owner's decision codex-folder-trust-approvals. A new kind needs a decision of its own. */
 export const FOLDER_TRUST_KINDS = ["claude-code", "codex"] as const satisfies readonly RuntimeKind[];
 
+/** Whether an approval or the list may cover workers on a runtime of `kind` at all. */
+export function isFolderTrustKind(kind: RuntimeKind): boolean {
+  return FOLDER_TRUST_KINDS.some((covered) => covered === kind);
+}
+
 /** What an approval without `repoTrust.runtimes` covers: the text its owner signed names Claude Code only. */
 const KINDS_WITHOUT_FIELD: readonly RuntimeKind[] = ["claude-code"];
 
@@ -186,7 +191,7 @@ export type FolderTrustSource = { readonly kind: "approval"; readonly approval: 
  * Undefined when neither does, and for every kind outside `FOLDER_TRUST_KINDS`.
  */
 export function folderTrustSource(listed: readonly string[], repo: string, approval: StandingApproval, kind: RuntimeKind): FolderTrustSource | undefined {
-  if (!FOLDER_TRUST_KINDS.some((covered) => covered === kind)) return undefined;
+  if (!isFolderTrustKind(kind)) return undefined;
   if (approval.state !== "active") return folderTrustApplies(listed, repo, approval) ? { kind: "gate" } : undefined;
   if (approval.runtimes.includes(kind)) return { kind: "approval", approval };
   return listed.includes(repo) ? { kind: "gate" } : undefined;

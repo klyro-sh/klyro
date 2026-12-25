@@ -17,7 +17,7 @@ import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticket
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
 import { anyOf, safeText } from "../text.js";
-import { type ActiveApproval, expiryReason, FOLDER_TRUST_KINDS, type FolderTrustSource, folderTrustSource, standingApproval } from "./repo-trust.js";
+import { type ActiveApproval, expiryReason, type FolderTrustSource, folderTrustSource, isFolderTrustKind, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Which of `names` (a runtime's `projectConfig`) exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
@@ -580,7 +580,7 @@ class TrustWatch {
     const source = folderTrustSource(listed, repo, approval, runtime.kind);
     if (source === undefined) {
       if (approval.state === "active") return { why: `the standing approval ${approval.id} for ${repo} does not cover workers on ${runtime.runtimeName}` };
-      if (approval.state === "none" || !listed.includes(repo) || !FOLDER_TRUST_KINDS.some((kind) => kind === runtime.kind)) return {};
+      if (approval.state === "none" || !listed.includes(repo) || !isFolderTrustKind(runtime.kind)) return {};
       const state = approval.state === "revoked" ? `revoked (${safeText(approval.reason)})` : approval.state;
       return { why: `${FOLDER_TRUST_GATE} lists ${repo}, but its standing approval ${approval.id} is ${state}` };
     }
