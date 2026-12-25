@@ -47,7 +47,7 @@ Klyro offers and accepts exactly the COSE algorithms in the inventory, in this o
 
 ### Device keys
 
-The mobile app's signing key is a P-256 key a phone's secure hardware makes and holds. Klyro only checks its signatures, in [`src/crypto/device-signature.ts`](../../src/crypto/device-signature.ts); only tests use that check yet, since no key can be registered. The formats are exact, so a key or signature has no second spelling:
+The mobile app's signing key is a P-256 key a phone's secure hardware makes and holds. Klyro only checks its signatures, in [`src/crypto/device-signature.ts`](../../src/crypto/device-signature.ts): the proof that comes with a key as the owner registers it on the localhost page. A registered key signs nothing else yet. The formats are exact, so a key or signature has no second spelling:
 
 - **Public key:** base64url without padding, canonical, of a 91-byte DER SubjectPublicKeyInfo with the named curve P-256 and an uncompressed point on the curve.
 - **Signature:** ES256, ECDSA on P-256 with SHA-256, DER encoded, as canonical base64url without padding. The raw 64-byte form is refused. Both values of S are accepted, since secure hardware does not normalize S, so a signature's bytes never serve as an identifier or to detect reuse.
@@ -67,7 +67,7 @@ Every stored key and credential records its algorithm and has a way to rotate it
 | Signed-in devices | `identity/devices.json` | Explicitly: each device's record holds the COSE id of its passkey's algorithm (`alg`) | Follows the passkey: replacing the Mac's passkey updates it, removing a passkey removes its devices; a revoke or `klyro identity reset` removes the record |
 | Sign-in sessions | `identity/sessions.json` | Explicitly: each session holds the SHA-256 of its token (`hash`), never the token | Signing out ends one session; `klyro identity reset` ends them all. A session ends 12 hours idle or 7 days after sign-in |
 | OAuth clients | `identity/oauth.json` | Explicitly: each token and each token family's name is held as its SHA-256 (`hash`, `refresh`, `name`), never as itself; codes are held only in memory, as a hash | A refresh replaces the refresh token; `/oauth/revoke` ends a client's tokens; `klyro identity clients revoke`, Revoke in Settings > Access, removing the passkey that approved a client, or `klyro identity reset`, removes it. An access token lasts 1 hour, a refresh token 30 days |
-| Device keys (none can be registered yet) | `identity/device-keys.json` | Explicitly: each key's `algorithm`, `ES256` | Removed with its client by a revoke or the removal of the passkey that approved it, or with `klyro remote keys remove <id>`; registering one, and so again, is planned |
+| Device keys (registered on the localhost page; they sign nothing yet) | `identity/device-keys.json` | Explicitly: each key's `algorithm`, `ES256` | Removed with its client by a revoke or the removal of the passkey that approved it, or with `klyro remote keys remove <id>`; the app then signs in as a new client, and the owner registers its new key |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |
 
 A passkey's algorithm is read from its COSE key and has no field of its own in `passkey.json`, `remote-keys.json` or their public copies:
