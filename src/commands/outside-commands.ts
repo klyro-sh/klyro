@@ -16,7 +16,6 @@ export function outsideCommandDeps(deps: ContextDeps, { bin, node }: Pick<Instal
   const { stateDir, configDir, configFile } = deps.paths;
   const clock = deps.clock ?? systemClock;
   return {
-    run: deps.run,
     config: async () => (await loadConfig(configFile)).config,
     env: deps.env,
     get home() {

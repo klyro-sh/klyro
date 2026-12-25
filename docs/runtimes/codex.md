@@ -120,7 +120,7 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 **What checks each step.** The settings file also registers Klyro's hooks and one server. No session runs on Codex yet, and no real Codex has run either.
 
 - Codex asks Klyro before every tool call it has a hook for. Klyro checks shell commands and patches as on Claude Code, sends a question to the manager or the inbox, and refuses every tool it does not know, such as Codex's own tools for threads and worktrees. When the check fails or takes over 30 seconds, the call is refused.
-- The commands a worker runs with your sign-in, such as `gh pr view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
+- The commands a worker runs with your sign-in, such as `klyro change view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
 - Codex runs a hook only when you trust it. The file gives that trust to Klyro's five hooks, by a hash of each, and to no other. If a later Codex computes the hash in another way, it asks about the hooks at the start, and the session waits and runs nothing.
 - Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The sandbox still holds the commands.
 
