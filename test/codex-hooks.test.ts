@@ -229,22 +229,25 @@ describe("guard-tool, the hook of every tool", () => {
   });
 
   it("sends a worker's listed command to the server's tool, after every other rule, and no other role's", async () => {
-    for (const command of ["gh pr view 12", "klyro worker push", " gh  pr view 12 2>&1", "klyro worker ask 'MARKER?'"]) {
+    for (const command of ["klyro change view 12", "klyro worker push", " klyro  change view 12 2>&1", "klyro worker ask 'MARKER?'"]) {
       expect(refusal(await run(bash(command))), command).toBe(`Klyro: ${RUN_TOOL_REASON}`);
       expect(await run(bash(command), { ...ENV, KLYRO_ROLE: "manager" }), command).toBe("");
     }
     expect(RUN_TOOL_REASON).toContain("the tool `run` of the server `klyro`");
-    expect(refusal(await run(bash("gh pr view 12 | cat")))).toBe(`Klyro: ${PLAIN_CALL_REASON}`);
-    for (const command of ["git status", "klyro recall x", "klyro prove"]) expect(await run(bash(command)), command).toBe("");
+    expect(refusal(await run(bash("klyro change view 12 | cat")))).toBe(`Klyro: ${PLAIN_CALL_REASON}`);
+    for (const command of ["git status", "klyro recall x", "klyro prove", "gh pr view 12", "gh run view 1"]) expect(await run(bash(command)), command).toBe("");
     // The hook of the shell alone does not send it there.
-    expect(await runHook("guard-bash", bash("gh pr view 12"))).toBe("");
+    expect(await runHook("guard-bash", bash("klyro change view 12"))).toBe("");
   });
 
-  it("counts no gh call that it sent to the server", async () => {
-    await run(bash("gh pr view 12"));
-    expect((await readBudget(stateDir, Date.now())).calls).toBe(0);
-    await run(bash("gh pr view 12"), { ...ENV, KLYRO_ROLE: "manager" });
-    expect((await readBudget(stateDir, Date.now())).calls).toBe(1);
+  it("lets a worker's gh call run in the shell, and counts it once, as a manager's", async () => {
+    const calls = async () => (await readBudget(stateDir, Date.now())).calls;
+    expect(refusal(await run(bash("klyro change view 12")))).toBe(`Klyro: ${RUN_TOOL_REASON}`);
+    expect(await calls()).toBe(0);
+    expect(await run(bash("gh pr view 12"))).toBe("");
+    expect(await calls()).toBe(1);
+    expect(await run(bash("gh pr view 12"), { ...ENV, KLYRO_ROLE: "manager" })).toBe("");
+    expect(await calls()).toBe(2);
   });
 
   it("is no hook of Claude Code", async () => {

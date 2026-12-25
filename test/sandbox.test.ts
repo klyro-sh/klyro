@@ -292,22 +292,19 @@ describe("buildSessionSettings", () => {
     }
   });
 
-  it("takes the gh forms the worker playbook runs out of the sandbox, and no broader gh", () => {
+  it("takes no gh call out of the sandbox", () => {
     // Claude Code's Bash rule syntax: a `*` matches any text, spaces included; a trailing ` *` also matches the bare command.
     const outside = (command: string) =>
       EXCLUDED_COMMANDS.some((pattern) => {
         const body = pattern.split("*").map((piece) => piece.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join(".*");
         return new RegExp(`^${body}$`, "s").test(command) || (pattern.endsWith(" *") && command === pattern.slice(0, -2));
       });
-    for (const command of [
-      "gh pr view 5 --json body",
-      "gh run view --job 7 --log-failed",
-    ]) {
-      expect(outside(command), command).toBe(true);
-    }
-    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh "))).toEqual(["gh pr view *", "gh run view *"]);
+    // The matcher finds a listed command, so a false below is no accident of it.
+    expect(outside("klyro change view o/r#5 --body")).toBe(true);
+    expect(EXCLUDED_COMMANDS.filter((c) => /^gh(?: |$)/.test(c))).toEqual([]);
     // One call of each form a Klyro command took the place of.
     const former = [
+      "gh pr view 5 --json body", "gh run view --job 7 --log-failed",
       "gh pr list --repo o/r", "gh pr create --head klyro/2 --title x --body-file b.md", "gh pr edit 5 --body-file b.md", "gh pr ready 5", "gh pr checks 5", "gh pr comment 5 --body-file b.md", "gh pr diff 5", "gh pr status",
       "gh issue view 2 --comments", "gh issue list", "gh issue create --repo o/r --title x --body-file issue.md",
       "gh run list", "gh run rerun 7 --failed", "gh run watch 7 --interval 60", "gh repo view o/r",

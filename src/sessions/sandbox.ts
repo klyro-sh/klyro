@@ -94,9 +94,6 @@ export const DEFAULT_WRITABLE: readonly string[] = [
  * nothing that runs git hooks, installs code or reaches another host.
  */
 export const EXCLUDED_COMMANDS: readonly string[] = [
-  // `klyro change view --body` and `klyro change checks --log` do what these two do; the playbooks still name them until klyro-sh/klyro#787.
-  "gh pr view *",
-  "gh run view *",
   "klyro worker *",
   "klyro brief show *",
   "klyro events *",
@@ -157,9 +154,11 @@ export const EXCLUDED_COMMANDS: readonly string[] = [
  * file is written when it starts, and one started before the change still runs
  * them outside. No entry is in both lists, and none is added back without a
  * security review. The list can go once no such worker is left: every worker
- * session started before klyro-sh/klyro#365 has ended.
+ * session started before klyro-sh/klyro#787 has ended.
  */
 export const FORMER_OUTSIDE_COMMANDS: readonly string[] = [
+  "gh pr view *",
+  "gh run view *",
   "gh pr list *",
   "gh pr create *",
   "gh pr edit *",

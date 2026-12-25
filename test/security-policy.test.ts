@@ -53,6 +53,8 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
 
 /** Every `excludedCommands` entry of that commit removed since, kept apart from the fixtures as ADDED_EXCLUDED is. */
 const REMOVED_EXCLUDED: readonly string[] = [
+  "gh pr view *",
+  "gh run view *",
   "gh pr list *",
   "gh pr create *",
   "gh pr edit *",

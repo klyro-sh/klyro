@@ -14,7 +14,8 @@ import { createGitHubClient } from "../src/github/client.js";
 import { GitHubCodeHost } from "../src/github/codehost.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { Refusal } from "../src/refusal.js";
-import { ARTIFACT_TIMEOUT_MS, type ArtifactFiles, type ArtifactHost, downloadOwnArtifact, MAX_ARTIFACT_BYTES, savedArtifactIn } from "../src/sessions/own-artifact.js";
+import type { NewFiles } from "../src/sessions/new-file.js";
+import { ARTIFACT_TIMEOUT_MS, type ArtifactHost, downloadOwnArtifact, MAX_ARTIFACT_BYTES, savedArtifactIn } from "../src/sessions/own-artifact.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { type FakeArtifact, type FakeCiRun, FakeGitHub, type FakePull } from "./fake-github.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
@@ -481,7 +482,7 @@ describe("klyro worker artifact", () => {
         (async () => new Response(BYTES)) as typeof fetch,
       );
       const { open, unlink } = await import("node:fs/promises");
-      const files: ArtifactFiles = {
+      const files: NewFiles = {
         create: async (path) => {
           const handle = await open(path, "wx");
           return {
