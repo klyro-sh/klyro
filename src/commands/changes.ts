@@ -85,13 +85,17 @@ function checkJob(job: CiJobRead | undefined, jobId: number, ref: ChangeRef, hea
   if (job.conclusion === "skipped" || job.steps.length === 0) throw new Refusal(`job ${jobId} did not run, so it has no log`);
 }
 
+function servesJobLogs(host: CodeHost): host is CodeHost & Required<Pick<CodeHost, "ciJob" | "ciJobLog">> {
+  return host.ciJob !== undefined && host.ciJobLog !== undefined;
+}
+
 /** One page of the log of a job on the change's head, with what it was read from. */
 async function readJobLog(host: CodeHost, ref: ChangeRef, jobId: number, skip: number): Promise<{ readonly headSha: string; readonly job: CiJobRead; readonly page: LogPage }> {
-  if (host.ciJob === undefined || host.ciJobLog === undefined) throw new Refusal(`Klyro cannot read CI job logs from the code host of ${formatChangeRef(ref)}`);
+  if (!servesJobLogs(host)) throw new Refusal(`Klyro cannot read CI job logs from the code host of ${formatChangeRef(ref)}`);
   const [{ headSha }, job] = await Promise.all([host.readChange(ref), host.ciJob(ref, jobId)]);
   checkJob(job, jobId, ref, headSha);
   try {
-    const pieces = await withinTime(`the log of job ${jobId}`, LOG_TIMEOUT_MS, async (signal) => (await host.ciJobLog?.(ref, jobId, { maxBytes: MAX_LOG_BYTES, signal })) ?? []);
+    const pieces = await withinTime(`the log of job ${jobId}`, LOG_TIMEOUT_MS, (signal) => host.ciJobLog(ref, jobId, { maxBytes: MAX_LOG_BYTES, signal }));
     return { headSha, job, page: logPage(pieces, job.steps, skip) };
   } catch (error) {
     if (!(error instanceof Error && error.cause instanceof ArtifactDownloadError)) throw error;
