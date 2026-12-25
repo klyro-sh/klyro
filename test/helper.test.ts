@@ -655,6 +655,35 @@ describe("klyro helper on a codex runtime", () => {
     expect(ran.err).toContain("sessions.agentRuntimes.klyro-premise-checker");
     expect((await codexHelper([REVIEWER, "--runtime", "cx", ...FILE], { from: "s1" })).codes).toEqual([0]);
   });
+
+  it("runs an unbound helper for a session whose own role runs on it, and for no session on Claude Code", async () => {
+    const { runtimes } = CX;
+    const onCodex = { runtimes, sessions: { worker: { runtime: "cx" } } };
+    for (const args of [[REVIEWER, ...FILE], [REVIEWER, "--runtime", "cx", ...FILE]]) {
+      expect(await codexHelper(args, { config: onCodex })).toMatchObject({ codes: [0], out: "no findings", steps: ["sandbox", "exec"] });
+    }
+    // The worker's role is on Codex, the manager's is not; then neither is.
+    for (const [from, config] of [["s1", onCodex], ["s1", { runtimes }], ["w1", { runtimes }]] as const) {
+      expect(await codexHelper([REVIEWER, "--runtime", "cx", ...FILE], { from, config }), from).toMatchObject({ calls: [], codes: [1], out: "" });
+    }
+  });
+
+  it("starts an unbound helper there without the model the owner set for Claude Code, and a bound one with its own", async () => {
+    const model = async (config: Record<string, unknown>) => after((await codexHelper([REVIEWER, ...FILE], { config })).calls[1]!.args, "--model");
+    const worker = { runtime: "cx" };
+    expect(await model({ runtimes: CX.runtimes, sessions: { worker, agents: { [REVIEWER]: "opus" } } })).toEqual([]);
+    expect(await model({ runtimes: CX.runtimes, sessions: { worker, agents: { [REVIEWER]: "gpt-5.5" }, agentRuntimes: { [REVIEWER]: "cx" } } })).toEqual(["gpt-5.5"]);
+  });
+
+  it("runs a helper bound to another runtime only there, also for a session whose role runs on it", async () => {
+    const config = { runtimes: { ...CX.runtimes, ...SECOND.runtimes }, sessions: { manager: { runtime: "cx" }, worker: { runtime: "cx" }, agentRuntimes: { [REVIEWER]: "second" } } };
+    for (const from of ["s1", "w1"] as const) {
+      expect((await codexHelper([REVIEWER, ...FILE], { from, config })).calls.map((c) => c.program)).toEqual([join(bin, "claude-second")]);
+      expect(await codexHelper([REVIEWER, "--runtime", "cx", ...FILE], { from, config }), from).toMatchObject({ calls: [], codes: [1], out: "" });
+    }
+    // Its unbound helpers still run on the manager's own runtime.
+    expect((await codexHelper(["klyro-premise-checker", "--runtime", "cx", ...FILE], { from: "s1", config })).codes).toEqual([0]);
+  });
 });
 
 describe("the record of a klyro helper run", () => {

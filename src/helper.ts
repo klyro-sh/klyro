@@ -149,9 +149,10 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   // A worker's helper is held to the worker's level, whatever sessions.sandbox says.
   const missing = [...(runtime.runHelper === undefined ? ["runHelper"] : []), ...missingHelperCapabilities(runtime.capabilities, record.role)];
   if (runtime.runHelper === undefined || missing.length > 0) throw refuse(`the runtime ${request.runtime} lacks ${missing.join(", ")}`);
-  // Such a runtime may be there for the blind pick alone, so it reads code only where the owner bound the helper to it.
-  if (runtime.capabilities.has("helper-confinement") && boundRuntime(deps.config.sessions, name) !== request.runtime) {
-    throw refuse(`the runtime ${request.runtime} runs only a helper that is bound to it; the owner can set sessions.agentRuntimes.${name}`);
+  // Such a runtime may be there for the blind pick alone, so it reads code only where the owner bound the helper to it,
+  // or put the session's role on it and bound the helper nowhere: what `own` says.
+  if (runtime.capabilities.has("helper-confinement") && request.runtime !== own) {
+    throw refuse(`the runtime ${request.runtime} runs only a helper that is bound to it, or an unbound one of a session whose role runs on it; the owner can set sessions.agentRuntimes.${name}`);
   }
   for (const [what, path] of [["Klyro's CLI", deps.bin], ["Node", deps.node]] as const) {
     if (!(await isFile(path))) throw refuse(`${what} is not at ${path}, so its read guard could not start`);
@@ -160,8 +161,11 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
   if (Buffer.byteLength(prompt, "utf8") > MAX_HELPER_PROMPT_BYTES) throw refuse(`the prompt is over ${MAX_HELPER_PROMPT_BYTES} bytes`);
 
   const override = (await agentOverrides(deps.config, deps.configDir, [agent])).get(name);
-  // The owner's model always; the shipped file's only where the runtime lists it, since that name may mean nothing there.
-  const shipped = agent.model !== undefined && runtime.catalog.models.includes(agent.model) ? agent.model : null;
+  // The shipped file's model only where the runtime lists it, since that name may mean nothing there. The owner's always,
+  // but for an unbound helper on a runtime without helper agents: the config checked that name for other runtimes.
+  const listed = (model: string | undefined) => (model !== undefined && runtime.catalog.models.includes(model) ? model : null);
+  const checkedElsewhere = boundRuntime(deps.config.sessions, name) === null && !runtime.capabilities.has("helper-agents");
+  const model = (checkedElsewhere ? listed(override?.model) : override?.model) ?? listed(agent.model);
   const text = withoutFrontmatter(agent.text).trim();
   const start = await commandToStart(deps, record, runtime, refuse);
   const helperPluginDir = await helperPlugin(deps, refuse);
@@ -171,7 +175,7 @@ export async function runHelperAgent(deps: HelperDeps, request: HelperRequest): 
     command: start.file,
     system: override?.additions !== undefined ? `${text}\n\n${additionsBlock(name, override.additions)}` : text,
     prompt,
-    model: override?.model ?? shipped,
+    model,
     tools,
     settingsFile: settings,
     pluginDir: helperPluginDir,

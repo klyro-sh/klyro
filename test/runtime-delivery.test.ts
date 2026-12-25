@@ -8,8 +8,10 @@ import { runGuardHook } from "../src/plugin/guard-hook.js";
 import { pluginDir, sessionStartContext } from "../src/plugin/hooks.js";
 import { agentOverrides, readAgents, RoleError, rolesView, shippedPrompt } from "../src/roles.js";
 import { CLAUDE_CODE_DELIVERY, rolePluginRoot } from "../src/runtimes/claude-code/plugin.js";
-import { CLAUDE_CODE_CONTEXT_LIMIT, CLAUDE_CODE_RULES_APPENDIX } from "../src/runtimes/claude-code/rules.js";
+import { CLAUDE_CODE_CONTEXT_LIMIT } from "../src/runtimes/claude-code/rules.js";
+import { hookAdapter } from "../src/runtimes/hook-adapters.js";
 import { resolveRuntime } from "../src/runtimes/index.js";
+import { RUNTIME_KINDS } from "../src/runtimes/types.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /**
@@ -122,6 +124,24 @@ describe("the rules a session role sees", () => {
     expect(view.roles.find((r) => r.name === "klyro-lookup")?.shipped).not.toContain("## Claude Code");
   });
 
+  it("holds the playbook on exactly the kinds whose delivery says so, and each kind's own appendix", async () => {
+    const playbook = "\n# Klyro worker\n";
+    const inText: string[] = [];
+    for (const kind of RUNTIME_KINDS) {
+      const { delivery } = resolveRuntime(parseConfig({ runtimes: { [kind]: { kind, ...(kind === "local-pi" ? { local: { server: "rec", model: "flint" } } : {}) } } }), kind);
+      if (delivery.playbookInText === true) inText.push(kind);
+      if (hookAdapter(kind) === undefined) {
+        // Nothing prints a start context there, so its first prompt may not point to one.
+        expect(delivery.playbookInText, kind).toBeUndefined();
+        continue;
+      }
+      const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, undefined, false, kind as "claude-code" | "codex");
+      expect(text.includes(playbook), kind).toBe(delivery.playbookInText === true);
+      expect(text, kind).toContain((await readFile(join(PLUGIN, "rules", delivery.rulesAppendix ?? expect.fail(kind)), "utf8")).trim());
+    }
+    expect(inText).toEqual(["codex"]);
+  });
+
   it("gives a worker the shared rules, then the appendix, then this session's lines", async () => {
     const text = await sessionStartContext({ KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", KLYRO_SESSION: "s" }, { source: "startup" });
     const rules = text.indexOf("# Klyro rules");
@@ -146,7 +166,7 @@ describe("the rules a session role sees", () => {
     const dir = await tempDir();
     const rules = join(dir, "KLYRO-RULES.md");
     await writeFile(rules, `# rules\n\n${"x".repeat(12_000)}\n`);
-    const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, rules, false, join(PLUGIN, "rules", CLAUDE_CODE_RULES_APPENDIX));
+    const text = await sessionStartContext({ KLYRO_ROLE: "worker" }, { source: "startup" }, rules);
     expect(text.length).toBeLessThanOrEqual(10_000);
     expect(text.endsWith("(rules cut short at the size limit)")).toBe(true);
   });
@@ -171,6 +191,7 @@ describe("the start-context and guard hooks", () => {
     }
     const loaded = [...seen].map((f) => relative(ROOT, f).split("\\").join("/"));
     expect(loaded).toContain("src/runtimes/claude-code/rules.ts");
+    expect(loaded).toContain("src/runtimes/codex/rules.ts");
     for (const banned of ["src/config.ts", "src/roles.ts", "src/runtimes/index.ts", "src/runtimes/claude-code/plugin.ts"]) expect(loaded, banned).not.toContain(banned);
   });
 

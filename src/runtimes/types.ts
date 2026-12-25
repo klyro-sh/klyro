@@ -473,6 +473,8 @@ export interface DeliveryInput {
 export interface RuntimeDelivery {
   /** The file under `plugin/rules/` appended to the shared rules for this runtime, or null. */
   readonly rulesAppendix: string | null;
+  /** True for a runtime that loads no skills: its start context holds the role's whole playbook, and a worker's first prompt points there. */
+  readonly playbookInText?: true;
   /**
    * What a session would load, writing nothing; `generated` when that is a copy Klyro builds.
    * `input` is called only when the delivery needs it: a runtime that loads no

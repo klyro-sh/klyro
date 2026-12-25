@@ -44,6 +44,22 @@ describe("a session's shell", () => {
     }
   });
 
+  it("is left alone by the hook of a Codex session", async () => {
+    const file = join(await tempDir(), "env.sh");
+    const hook = async (...args: string[]) => {
+      await writeFile(file, "export A=1\n");
+      const env = { KLYRO_SESSION: "klyro-worker-a", KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", CLAUDE_ENV_FILE: file };
+      const stdin = async () => JSON.stringify({ session_id: "s", cwd: "/w", transcript_path: null, hook_event_name: "SessionStart", source: "startup" });
+      let out = "";
+      await buildProgram({ paths: await tempPaths(), env, clock: new FakeClock(0), run: fakeRunner(() => undefined).run, out: (t) => void (out += t), fail: () => {}, interactive: async () => 0, stdin })
+        .parseAsync(["node", "klyro", "hook", "session-start", ...args]);
+      expect(out).toContain("# Klyro rules");
+      return readFile(file, "utf8");
+    };
+    expect(await hook("--runtime", "codex")).toBe("export A=1\n");
+    expect(await hook()).toBe(`export A=1\n${SHELL_PREAMBLE}`);
+  });
+
   // What Claude Code does: aliases from the snapshot, then this file, then the command through eval.
   // zsh, the usual shell on macOS, is not on every Linux machine; a Mac, and CI's macOS job on main, run it.
   const shells = [

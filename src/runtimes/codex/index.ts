@@ -10,6 +10,7 @@ import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs
 import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
+import { CODEX_RULES_APPENDIX } from "./rules.js";
 import { CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
@@ -69,8 +70,8 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     capabilities: CODEX_CAPABILITIES,
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
-    // It loads no plugin (role texts and helpers: klyro-sh/klyro#641).
-    delivery: { rulesAppendix: null, plan: async () => ({ pluginDir: null, generated: false }), prepare: async () => ({ pluginDir: null }) },
+    // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
+    delivery: { rulesAppendix: CODEX_RULES_APPENDIX, playbookInText: true, plan: async () => ({ pluginDir: null, generated: false }), prepare: async () => ({ pluginDir: null }) },
     launchArgs: (input) => codexLaunchArgs(command, input),
     launchOptions: () => ({}),
     promptArgs: codexPromptArgs,

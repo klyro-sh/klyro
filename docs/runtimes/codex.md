@@ -52,7 +52,7 @@ Klyro drops a pick when Codex reports that it used any tool.
 
 ## Let it run a helper
 
-`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The helper's card in Settings > Roles sets the same. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` never runs there. Codex uses its own default model.
+`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The helper's card in Settings > Roles sets the same. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` does not run there. The one exception is for later: a session whose own role runs on `cx` may run its unbound helpers there too, but Klyro starts no such session yet. Codex uses its own default model.
 
 To pick another one, type its id on the helper's card in Settings > Roles, or run `klyro role set klyro-code-reviewer model <id>`; any id your account can use works. Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
 
@@ -108,6 +108,13 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 - Codex reads the repository's `AGENTS.md`, or `CLAUDE.md` where there is none.
 - The effort levels are `low`, `medium`, `high` and `xhigh`. `autoCompactPercent` has no effect: Codex uses its own limit.
 - Codex asks whether you trust the folder of a new worktree, and can ask again after a restore. You answer in the session's own window.
+
+**What a session reads.** Codex loads no Klyro plugin, skill or helper agent. So Klyro's start hook gives a session all its instructions as text, again after a resume and a compaction: the shared rules, [`plugin/rules/codex.md`](../../plugin/rules/codex.md) with what differs from Claude Code, and the role's whole playbook. No session runs on Codex yet, and no real Codex has read them.
+
+- `klyro role show worker` and Settings > Roles show the same rules and playbook for a role set to `cx`.
+- A worker runs the four read-only helpers with `klyro helper`: on the runtime you bound each to, else on `cx`, where its own role runs.
+- The other helper agents do not exist there, so the worker does that work itself. A scenario needs a fresh helper, so the worker asks its manager instead of running it.
+- Nothing wakes a Codex session when a background command ends. A worker that waits for CI or a review ends its turn, and Klyro sends it a message when to go on.
 
 **What checks each step.** The settings file also registers Klyro's hooks and one server. No session runs on Codex yet, and no real Codex has run either.
 

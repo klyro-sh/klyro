@@ -247,7 +247,9 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const adapter = adapterOf(options.runtime);
       const input = hookEvent(adapter, "session-start", "start", await io.stdin());
       if (input === undefined) return;
-      if (deps.env.KLYRO_SESSION) await prepareShell(deps.env);
+      const codex = options.runtime === "codex";
+      // It writes the file of Claude Code's Bash tool; Codex's shell is set up by the session's settings file.
+      if (!codex && deps.env.KLYRO_SESSION) await prepareShell(deps.env);
       await note(input, "start", input.source !== undefined ? { source: input.source } : {});
       // Started or cleared, the session no longer has the work its run of API errors was about.
       if ((input.source === "startup" || input.source === "clear") && deps.env.KLYRO_SESSION) {
@@ -257,7 +259,7 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
       const away = await awayMode(deps)
         .state()
         .catch(() => ({ away: false }));
-      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away);
+      const context = await sessionStartContext(deps.env, input.source !== undefined ? { source: input.source } : {}, undefined, away.away, codex ? "codex" : "claude-code");
       print(adapter.reply("session-start", { kind: "context", text: context }));
     });
 

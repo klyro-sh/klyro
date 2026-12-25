@@ -155,6 +155,16 @@ describe("the block that tells a session of its routed helpers", () => {
     expect(sessionSystemText("worker", "Be brief.", [HELPER])?.startsWith(`${block(HELPER)}\n\n## Owner's additions for worker\n`)).toBe(true);
   });
 
+  it("differs only in its heading and first sentence on a runtime without helper agents", () => {
+    const all = READ_ONLY_HELPERS.join(", ");
+    expect(routedHelpersBlock(READ_ONLY_HELPERS)).toBe(block(all));
+    const own = routedHelpersBlock(READ_ONLY_HELPERS, false);
+    expect(own.startsWith(`## Helper agents\n\nThis session has no helper agents of its own: ${all}. Your playbook may`)).toBe(true);
+    const rest = (text: string) => text.slice(text.indexOf(" Your playbook may write"));
+    expect(rest(own)).toBe(rest(block(all)));
+    expect(sessionSystemText("worker", "", READ_ONLY_HELPERS, false)).toBe(own);
+  });
+
   it("gives commands a worker's guard allows", () => {
     const context = { cwd: "/wt", stateDir: "/s", configDir: "/c" };
     expect(guardBash(`klyro helper ${HELPER} --file .klyro-helper/prompt.md`, "worker", context)).toBeUndefined();

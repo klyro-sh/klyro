@@ -4,6 +4,8 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { parseTicketRef } from "../src/refs.js";
+import { routedHelpersBlock } from "../src/roles.js";
+import { READ_ONLY_HELPERS } from "../src/runtimes/catalog.js";
 import { codexLaunchArgs } from "../src/runtimes/codex/argv.js";
 import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { codexSessionEnv, prepareCodexSession } from "../src/runtimes/codex/session-file.js";
@@ -407,7 +409,7 @@ it("a worker starts and is restored through the session service, with the capabi
 
   const [first] = started;
   const id = first?.command[first.command.indexOf("--profile") + 1] ?? "";
-  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: null }, id);
+  const launch = codexLaunchArgs("codex", { name, model: null, effort: "xhigh", settingsFile: settingsFile(state, name), pluginDir: null, appendSystemPrompt: routedHelpersBlock(READ_ONLY_HELPERS, false) }, id);
   expect(first).toMatchObject({ cwd: worktree, command: [...launch, "--", "-go"], env: { CODEX_HOME: codexHome, KLYRO_SESSION: name } });
   expect(JSON.parse(await readFile(launchRecordFile(state, name), "utf8"))).toMatchObject({ runtime: "cx", argv: launch });
   const text = await written(id);

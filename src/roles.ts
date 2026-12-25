@@ -190,13 +190,17 @@ export const HELPER_FILES_DIR = ".klyro-helper";
 
 /**
  * What a session is told of the helper agents its runtime does not have
- * because the owner runs them on another one (`routedHelpers`). It names no
- * runtime's own tools, since a session on any runtime reads it.
+ * because the owner runs them on another one (`routedHelpers`), or, with
+ * `helperAgents` false, because its runtime has no helper agents at all. It
+ * names no runtime's own tools, since a session on any runtime reads it.
  */
-export function routedHelpersBlock(names: readonly string[]): string {
-  return `## Helper agents on another runtime
+export function routedHelpersBlock(names: readonly string[], helperAgents = true): string {
+  const [heading, why] = helperAgents
+    ? ["Helper agents on another runtime", "The owner runs these helper agents on another AI runtime, so they are not agents of this session"]
+    : ["Helper agents", "This session has no helper agents of its own"];
+  return `## ${heading}
 
-The owner runs these helper agents on another AI runtime, so they are not agents of this session: ${names.join(", ")}. Your playbook may write a name with \`klyro:\` in front; the command takes it without.
+${why}: ${names.join(", ")}. Your playbook may write a name with \`klyro:\` in front; the command takes it without.
 Wherever your playbook starts one of them, run it this way instead:
 
 1. Make a folder \`.klyro-helper/\` in the folder your session started in, and first write a file \`.gitignore\` in it that holds only \`*\`, so git never adds what is there. The helper reads only inside your session's folder, so copy each file its prompt names (a diff, a brief) into it, and name the copies in the prompt. Give each run a prompt file of its own there, such as \`.klyro-helper/<name>-1.md\`, at most 100,000 bytes.
@@ -210,10 +214,11 @@ Wherever your playbook starts one of them, run it this way instead:
  * The whole text a session gets beside its shipped prompt, or null when there
  * is none: the block on the helpers left out of it, then the owner's
  * additions. A launch and the launch-record check both take it from here, so
- * they compare the same bytes.
+ * they compare the same bytes. `helperAgents` says whether its runtime has
+ * the capability `helper-agents`.
  */
-export function sessionSystemText(role: SessionRole, additions: string, leftOut: readonly string[]): string | null {
-  const parts = [...(leftOut.length > 0 ? [routedHelpersBlock(leftOut)] : []), ...(additions !== "" ? [additionsBlock(role, additions)] : [])];
+export function sessionSystemText(role: SessionRole, additions: string, leftOut: readonly string[], helperAgents = true): string | null {
+  const parts = [...(leftOut.length > 0 ? [routedHelpersBlock(leftOut, helperAgents)] : []), ...(additions !== "" ? [additionsBlock(role, additions)] : [])];
   return parts.length === 0 ? null : parts.join("\n\n");
 }
 

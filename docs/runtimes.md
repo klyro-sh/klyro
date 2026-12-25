@@ -50,13 +50,15 @@ A session role does not start on a runtime that lacks a capability the role need
 | `file-deny-rules` | every session role | while `sessions.sandbox.enabled` is on |
 | `os-sandbox` | the worker | while `sessions.sandbox.enabled` is on and `sessions.sandbox.whenUnavailable` is `refuse` |
 
-A read-only helper that runs as its own process needs `tool-limits` and one of two ways to keep it in its folder (`missingHelperCapabilities` in `src/runtimes/catalog.ts`). With `helper-confinement` the runtime's OS sandbox does it: implement `runHelper`, which checks the confinement before every run, and `helperIsolation`, the same check for doctor. Such a runtime runs only a helper bound to it. Without it the runtime needs `file-deny-rules` and `pre-tool-hook`, and `os-sandbox` for a worker's helper.
+A read-only helper that runs as its own process needs `tool-limits` and one of two ways to keep it in its folder (`missingHelperCapabilities` in `src/runtimes/catalog.ts`). With `helper-confinement` the runtime's OS sandbox does it: implement `runHelper`, which checks the confinement before every run, and `helperIsolation`, the same check for doctor. Such a runtime runs only a helper bound to it, or an unbound one of a session whose role runs on it. Without it the runtime needs `file-deny-rules` and `pre-tool-hook`, and `os-sandbox` for a worker's helper.
 
 ## What a first version needs
 
 SPEC.md's hard requirements are that a runtime can probe, launch a session, run a one-shot ask, read a session's state from its screen, deliver the role's rules and list its models. Without all six it cannot run a session. A one-shot-only kind needs the probe, the one-shot ask and the models.
 
 Beyond those, a kind declares only the capabilities it has. It still implements every member that is not optional, and it passes the whole contract suite: a case about a capability the kind does not declare checks nothing, or checks that the member is absent.
+
+A kind that loads no skills sets `delivery.playbookInText`: a worker's first prompt then names the playbook in its instructions, and the `session-start` hook must print the whole playbook (`sessionStartContext` in `src/plugin/hooks.ts`), as it does for `codex`. A kind without `helper-agents` needs nothing for its helpers: its sessions are told to run the four read-only ones with `klyro helper`.
 
 A kind without `pre-tool-hook` can be bound to the decision inbox's blind pick, which is a one-shot ask, and with `helper-confinement` to a read-only helper, but to no session role. That is a sound first version. `src/runtimes/codex/` is one: it declares `tool-limits`, `helper-confinement`, `transcripts-with-usage` (it reads Codex's session files), `file-deny-rules` (it renders every file rule) `os-sandbox` (`sandboxReadiness` tries a session's permission profile) and `resume`. The members that start a session are there too, so only the missing `pre-tool-hook` keeps session roles off it. The Settings page offers such a runtime for no session role (`runsSessions` in `src/runtimes/catalog.ts`).
 
@@ -92,8 +94,8 @@ These files outside `src/runtimes/` still import from `src/runtimes/claude-code/
 
 - `src/config.ts`: the config entry's settings, permission modes and defaults, and the exported effort levels and helper models, are Claude Code's.
 - `src/helper.ts`: `klyro helper` builds the helper plugin in Claude Code's plugin format.
-- `src/commands/briefs.ts`: `klyro hook session-start` prepares the shell of Claude Code's Bash tool.
-- `src/plugin/hooks.ts`: the start context uses Claude Code's rules appendix and size limit.
+- `src/commands/briefs.ts`: `klyro hook session-start` prepares the shell of Claude Code's Bash tool, unless the call is Codex's.
+- `src/plugin/hooks.ts`: the start context uses Claude Code's rules appendix and size limit, or Codex's appendix with the whole playbook and no limit.
 - `src/sessions/activity.ts`: older activity records hold Claude Code's notification types.
 - `src/sessions/restore.ts`: older activity records hold Claude Code's reasons for a session the owner ended.
 
