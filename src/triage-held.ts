@@ -2,29 +2,13 @@ import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import { writeFileAtomic } from "./fsutil.js";
-import { ACTIVITY_STATES, type ActivityState } from "./sessions/activity-states.js";
+import { HOLD_REASONS, type HoldReason } from "./sessions/triage-hold-reasons.js";
 
 /**
  * Why a due triage did not start: the session of an earlier one is still
  * there. The reasons are a fixed list, so no text from a screen, a
  * transcript, a hook or tmux reaches the daily log, this file or the doctor.
  */
-
-/** The reasons that are not an activity state. */
-const OTHER_REASONS = [
-  "idle-recently",
-  "activity-unreadable",
-  "background-shell",
-  "shells-unreadable",
-  "menu",
-  "typed-text",
-  "no-input-box",
-  "screen-unreadable",
-  "not-stopped",
-] as const;
-
-export type HoldReason = Exclude<ActivityState, "idle"> | (typeof OTHER_REASONS)[number];
-export const HOLD_REASONS: readonly HoldReason[] = [...ACTIVITY_STATES.filter((state) => state !== "idle"), ...OTHER_REASONS];
 
 /** Each reason in words, for the daily line and the doctor's. */
 export const HOLD_WORDS: Readonly<Record<HoldReason, string>> = {

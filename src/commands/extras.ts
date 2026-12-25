@@ -105,7 +105,7 @@ export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<st
     return `triage: the finished ${TRIAGE_SESSION} could not be stopped: ${safeText(old.error)}. The next run tries again, or run ${stop}${unrecorded}`;
   }
   // Before the start, so that a start that fails leaves no hold of a session that is no longer there.
-  const uncleared = await clearTriageHold(stateDir);
+  const uncleared = `${old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : ""}${await clearTriageHold(stateDir)}`;
   const stopped = old.kind === "stopped";
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);
   if (state.paused) return `triage: ${stopped ? `stopped the finished ${TRIAGE_SESSION}; ` : ""}${PAUSED(state.idleRuns)}${uncleared}`;

@@ -31,7 +31,7 @@ import { safeText } from "../text.js";
 import { type LaunchCurrent, type LaunchRecord, SETTINGS_CHANGED } from "./launch-record.js";
 import type { Role, SessionRecord, SessionRegistry } from "./registry.js";
 import { handoffDir } from "./handoff.js";
-import type { HoldReason } from "../triage-held.js";
+import type { HoldReason } from "./triage-hold-reasons.js";
 import { recordSessionRuntime, sessionRuntimesFile } from "../session-runtimes.js";
 import { credentialFiles, recordCredentialFiles } from "./credential-files.js";
 import { buildSecurityPolicy, ownMcpAddresses, type SandboxSupport, settingsFile } from "./sandbox.js";
@@ -236,7 +236,8 @@ export const TRIAGE_FINISHED_MS = 60 * 60_000;
 export type FinishedTriageOutcome =
   /** No triage session is there, or its program has ended. */
   | { readonly kind: "none" }
-  | { readonly kind: "stopped" }
+  /** `recordLeft`: the session ended, but its record could not be removed; the next start replaces it. */
+  | { readonly kind: "stopped"; readonly recordLeft: boolean }
   /** It is not finished, or something that would tell cannot be read: nothing was touched. */
   | { readonly kind: "held"; readonly startedAt: string; readonly reason: HoldReason }
   /** `error` is tmux's own, for the daily line alone. */
@@ -798,11 +799,14 @@ export class SessionService {
       try {
         await this.deps.tmux.kill(record.name);
         if (!(await this.leftTmux(record.name))) return failed(STILL_LISTED);
-        await this.forget(record);
       } catch (error) {
         return failed((error as Error).message);
       }
-      return { kind: "stopped" };
+      const recordLeft = await this.forget(record).then(
+        () => false,
+        () => true,
+      );
+      return { kind: "stopped", recordLeft };
     });
   }
 

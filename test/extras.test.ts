@@ -2,7 +2,7 @@ import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:f
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { AwayMode, SENT_KEEP, inWindow, recordSent, wasSentByKlyro } from "../src/away.js";
 import { buildProgram } from "../src/cli.js";
 
@@ -962,6 +962,22 @@ describe("owner-reported friction", () => {
       Object.assign(k.tmux, { killError: "", listFailsAfterKill: false, lingers: 0, killed: false });
       expect(await k.daily()).toBe(`${STARTED}; stopped the finished one`);
       expect(await held(k)).toBeNull();
+    });
+
+    it("still counts as stopped when only its record cannot be removed", async () => {
+      const k = await nextDay({ triageStopAfter: 1 });
+      const remove = vi.spyOn(SessionRegistry.prototype, "remove").mockRejectedValue(new Error("secret path"));
+      try {
+        const line = await k.daily();
+        expect(line).toMatch(/^triage: stopped the finished klyro-triage; paused: /);
+        expect(line).toMatch(/; the record of the stopped session could not be removed$/);
+      } finally {
+        remove.mockRestore();
+      }
+      expect(k.tmux).toMatchObject({ kills: 1, live: false });
+      expect(await held(k)).toBeNull();
+      await k.configure({});
+      expect(await k.daily()).toBe(STARTED);
     });
 
     it("leaves the next run to start one when the stop worked and the start failed", async () => {
