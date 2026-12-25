@@ -381,7 +381,7 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",
-    what: "The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: " + `${NO_REAL_CODEX}. The manager and the triage do not start on it, so give them a runtime of their own.`,
+    what: `The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}. The manager and the triage do not start on it, so give them a runtime of their own.`,
     when: "Change it to move every role that names no runtime to another configured runtime at once.",
     default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
     risk: "high",
@@ -392,7 +392,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: " + `${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
+    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
     when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick or a reviewer, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
