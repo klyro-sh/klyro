@@ -218,10 +218,12 @@ describe("the app's signature is refused", () => {
     await refused(w, p, "deploy", w.send(p.client, "deploy", { ...w.form(new SoftDevice(), await ask(), 900), keyId: p.device.id }), /does not verify/);
     const signed = w.form(p.device, await ask(), 900);
     await refused(w, p, "deploy", w.send(p.client, "deploy", { ...signed, counter: 901 }), /does not verify/);
-    const { challenge } = await ask();
-    for (const [why, signature] of Object.entries(refusedSignatures(p.device, { origin: APP_ORIGIN, challenge, counter: 900 }))) {
-      await ask();
-      await refused(w, p, "deploy", w.send(p.client, "deploy", { ...signed, signature })).catch((error: unknown) => {
+    const badly = (challenge: string) => refusedSignatures(p.device, { origin: APP_ORIGIN, challenge, counter: 900 });
+    for (const why of Object.keys(badly("AAEC"))) {
+      // Made over the very challenge it is sent for, so only its form is wrong.
+      const signature = badly((await ask()).challenge)[why];
+      const reason = signature === "" ? /cannot be read/ : /does not verify/;
+      await refused(w, p, "deploy", w.send(p.client, "deploy", { ...signed, signature }), reason).catch((error: unknown) => {
         throw new Error(why, { cause: error });
       });
     }
