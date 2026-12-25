@@ -6,6 +6,7 @@ import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
+import { judgedProbe, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -859,33 +860,63 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       const probe = (await probes).get(id);
       if (probe === undefined) throw new Error("the probe did not run");
       if (probe.status === "rejected") throw probe.reason;
-      const result = runtimeResult(runtime, probe.value);
+      const needs = sessionNeeds(config, runtime);
+      const result = runtimeResult(runtime, probe.value, needs);
       if (!used.includes(id)) return { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
       const refusals = (["manager", "worker", "triage"] as const)
         .filter((role) => roleRuntime(config, role) === id)
         .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
+      const sessions = needs.sessionCheck ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
+      // The runtime's own "too old" says nothing more when only sessions use it and their minimum is not met either.
+      const own = needs.ownSignInLeftOut && tooOldForSessions(runtime, probe.value) !== undefined && probe.value.versionOk === false ? [] : [result];
       if (refusals.length > 0) {
         const links = result.fixes?.filter((fix) => fix.kind === "page") ?? [];
-        return { status: "fail", detail: [result.detail, ...refusals].join(". "), ...(links.length > 0 ? { fixes: links } : {}) };
+        return joined([...own.map(({ status, detail }) => ({ status, detail, fixes: links })), ...refusals.map((detail) => ({ status: "fail" as const, detail })), ...sessions]);
       }
-      if (result.status !== "ok") return result;
+      if (result.status !== "ok") return joined([...own, ...sessions]);
       // Each check only for what uses the runtime: the blind pick's asks, a bound helper's runs.
       const checks = [
         ...(blindPickRuntime(config) === id ? [runtime.askIsolation?.(deps.run, deps.env, deps.paths)] : []),
         ...(boundHelperRuntimes(config).includes(id) ? [runtime.helperIsolation?.(deps.run, deps.env, deps.paths)] : []),
       ];
       const isolations = (await Promise.all(checks)).filter((isolation) => isolation !== undefined);
-      const status = (["fail", "warn"] as const).find((worse) => isolations.some((isolation) => isolation.status === worse)) ?? "ok";
-      return { status, detail: [result.detail, ...isolations.map((isolation) => isolation.detail)].join(". ") };
+      return joined([result, ...isolations, ...sessions]);
     }),
   );
+}
+
+type Result = Omit<CheckResult, "name">;
+
+/** Several results as one: the worst status, every text and every fix. */
+function joined(results: readonly Result[]): Result {
+  const status = (["fail", "warn"] as const).find((worse) => results.some((result) => result.status === worse)) ?? "ok";
+  const fixes = results.flatMap((result) => result.fixes ?? []);
+  return { status, detail: results.map((result) => result.detail).join(". "), ...(fixes.length > 0 ? { fixes } : {}) };
+}
+
+/** What a runtime's sessions need of their own: a new enough version, and their sign-in, looked at on every run. */
+async function sessionResults(runtime: KnownRuntime, probe: RuntimeProbe, stateDir: string): Promise<Result[]> {
+  const results: Result[] = [];
+  const tooOld = tooOldForSessions(runtime, probe);
+  if (tooOld !== undefined) results.push({ status: "fail", detail: tooOld });
+  const signIn = await runtime.sessionSignIn?.(stateDir);
+  if (signIn === undefined) return results;
+  if (signIn.signedIn === null) results.push({ status: "warn", detail: sessionsUnknownText(runtime, signIn.code) });
+  else if (signIn.signedIn) results.push({ status: "ok", detail: "Klyro's sessions are signed in" });
+  else {
+    const why = `signs Klyro's own ${runtime.displayName} sessions in, apart from your own sign-in; only you can do that`;
+    results.push({ status: "fail", detail: sessionsSignedOutText(runtime), fixes: [{ kind: "command", command: signIn.command, why }] });
+  }
+  return results;
 }
 
 /**
  * One runtime: installed, signed in where it has a sign-in, new enough and
  * able to answer (SPEC "AI runtime", Probe). The first matching row wins; signed out outranks too old.
+ * A sign-in only its sessions would not use is neither judged nor named.
  */
-function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckResult, "name"> {
+function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: SessionNeeds): Result {
+  const probe = judgedProbe(read, needs);
   const command = safeText(runtime.command);
   const name = runtime.displayName;
   const version = versionText(probe);
@@ -911,7 +942,7 @@ function runtimeResult(runtime: KnownRuntime, probe: RuntimeProbe): Omit<CheckRe
     case "cannot-say":
       return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
     case "ok":
-      return { status: "ok", detail: `${name} ${version}${runtime.signInArgs === null ? "" : ", signed in"}${probe.note === undefined ? "" : `; ${safeText(probe.note)}`}` };
+      return { status: "ok", detail: `${name} ${version}${runtime.signInArgs === null || needs.ownSignInLeftOut ? "" : ", signed in"}${probe.note === undefined ? "" : `; ${safeText(probe.note)}`}` };
   }
 }
 

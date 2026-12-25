@@ -8,7 +8,7 @@ import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
 import type { SessionRole } from "../choices.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
-import { codexProbe } from "./cli.js";
+import { codexProbe, MIN_CODEX_SESSION_VERSION } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
@@ -17,6 +17,7 @@ import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
+import { codexSessionSignIn } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
 
@@ -94,6 +95,8 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",
     signInArgs: ["login"],
     probe: (run) => codexProbe(command, run),
+    sessionSignIn: (state) => codexSessionSignIn(command, state),
+    minSessionVersion: MIN_CODEX_SESSION_VERSION,
     askIsolation: (run, env, paths) => codexIsolation(command, run, env, paths),
     ask: (run, input) => codexAsk(command, run, input),
     helperIsolation: (run, env, paths) => codexHelperIsolation(command, run, env, paths),

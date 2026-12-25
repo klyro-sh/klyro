@@ -1,8 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
@@ -137,6 +137,128 @@ describe("runDoctor", () => {
     } finally {
       made.mockImplementation(real);
     }
+  });
+
+  describe("the sessions of a worker on a Codex that lacks nothing", () => {
+    const made = vi.mocked(codexRuntime);
+    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
+    beforeAll(() => {
+      made.mockImplementation((...args) => {
+        const runtime = real(...args);
+        return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
+      });
+    });
+    afterAll(() => {
+      made.mockImplementation(real);
+    });
+
+    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    const PICK = { ...WORKER, inbox: { blindPickRuntime: "cx" } };
+    const HELPER = { ...WORKER, sessions: { ...WORKER.sessions, agentRuntimes: { "klyro-code-reviewer": "cx" } } };
+    const IN = "Klyro's sessions are signed in";
+    const OUT = "Klyro's Codex CLI sessions are not signed in";
+    const tooOld = (version: string) => `Codex CLI ${version} is too old for sessions: Klyro needs 0.180.0 or newer`;
+    /** Doctor's row of the runtime, for what Codex prints about itself and the owner's own sign-in, and the sessions' sign-in. */
+    async function setUp(config: unknown, { version = "0.180.0", own = "Not logged in", sessions = false } = {}) {
+      vi.mocked(sessionSandboxReadiness).mockResolvedValue({ ok: true, detail: "it held" });
+      const { run } = fakeRunner((program, args) => {
+        if (program !== "codex") return allToolsWork(program, args);
+        if (args[0] === "--version") return { stdout: `codex-cli ${version}` };
+        return { stdout: args[0] === "login" ? own : "KLYRO_READ_ONLY_OK" };
+      });
+      const d = await deps({ run, env: { GITHUB_TOKEN: "test-token", HOME: await tempDir() }, now: Date.UTC(2026, 11, 10, 12) });
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify(config));
+      const home = join(await realpath(d.paths.stateDir).catch(() => d.paths.stateDir), "codex-home");
+      await mkdir(home, { recursive: true });
+      const auth = join(home, "auth.json");
+      if (sessions) await writeFile(auth, "made up");
+      const row = async (name = "runtime cx", at = 0) => (await runDoctor({ ...d, now: (d.now ?? 0) + at })).find((r) => r.name === name);
+      return { d, auth, row, command: `CODEX_HOME=${await realpath(home)} codex login` };
+    }
+    const signIns = (row: CheckResult | undefined) => (row?.fixes ?? []).flatMap((fix) => (fix.kind === "command" ? [fix.command] : []));
+
+    it("fails while they are signed out, though the owner's own home is signed in", async () => {
+      const { row, command } = await setUp(WORKER, { own: "Logged in using ChatGPT" });
+      const result = await row();
+      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.180.0. ${OUT}` });
+      expect(signIns(result)).toEqual([command]);
+    });
+
+    it.each(["Not logged in", "something else"])("is ok while they are signed in and only the worker uses it, whatever the owner's home says: %s", async (own) => {
+      const { row } = await setUp(WORKER, { own, sessions: true });
+      expect(await row()).toEqual({ name: "runtime cx", status: "ok", detail: `Codex CLI 0.180.0. ${IN}` });
+    });
+
+    it.each([["the blind pick", PICK], ["a helper", HELPER]])("keeps the owner's own sign-in while %s uses it", async (_name, config) => {
+      const out = await (await setUp(config, { sessions: true })).row();
+      expect(out).toMatchObject({ status: "fail", detail: `Codex CLI (codex) 0.180.0 is not signed in. ${IN}` });
+      expect(signIns(out)).toEqual(["codex login"]);
+      const unknown = await (await setUp(config, { own: "something else", sessions: true })).row();
+      expect(unknown).toMatchObject({ status: "warn", detail: `Codex CLI 0.180.0; could not tell whether it is signed in. ${IN}` });
+    });
+
+    it("warns when it cannot tell, with the code", async () => {
+      const { row, auth } = await setUp(WORKER);
+      await mkdir(auth);
+      expect(await row()).toEqual({ name: "runtime cx", status: "warn", detail: "Codex CLI 0.180.0. could not tell whether Klyro's Codex CLI sessions are signed in (not a file)" });
+    });
+
+    it.each(["0.146.0", "0.179.9", "0.180.0-alpha.1"])("fails version %s, which is too old for sessions", async (version) => {
+      const result = await (await setUp(WORKER, { version, sessions: true })).row();
+      expect(result?.status).toBe("fail");
+      expect(result?.detail).toContain(tooOld(version));
+    });
+
+    it("says only what the sessions need below both minimums, and both while the blind pick uses it", async () => {
+      const old = { version: "0.146.0", sessions: true };
+      expect((await (await setUp(WORKER, old)).row())?.detail).toBe(`${tooOld("0.146.0")}. ${IN}`);
+      const both = await (await setUp(PICK, { ...old, own: "Logged in using ChatGPT" })).row();
+      expect(both).toMatchObject({ status: "fail", detail: `Codex CLI 0.146.0 is too old: Klyro needs 0.147.0 or newer. ${tooOld("0.146.0")}. ${IN}` });
+    });
+
+    it("gives only today's warning for a version it cannot read", async () => {
+      const result = await (await setUp(WORKER, { version: "soon", sessions: true })).row();
+      expect(result).toEqual({ name: "runtime cx", status: "warn", detail: `Codex CLI (version unknown); could not read its version, so could not tell whether it is 0.147.0 or newer. ${IN}` });
+    });
+
+    it("says both when they are signed out and it is too old", async () => {
+      const { row, command } = await setUp(WORKER, { version: "0.179.9" });
+      const result = await row();
+      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.179.9. ${tooOld("0.179.9")}. ${OUT}` });
+      expect(signIns(result)).toEqual([command]);
+    });
+
+    it("shows the refusals of the other roles, the text and the command with every role on it", async () => {
+      const { row, command } = await setUp({ runtimes: { cx: { kind: "codex" } }, defaultRuntime: "cx" });
+      const result = await row();
+      expect(result?.status).toBe("fail");
+      for (const text of ["manager cannot run on runtime cx", "triage cannot run on runtime cx", OUT]) expect(result?.detail).toContain(text);
+      expect(result?.detail).not.toContain("worker cannot run");
+      expect(signIns(result)).toEqual([command]);
+    });
+
+    it("looks again on every run, also while the probe is kept", async () => {
+      const { row, auth, d } = await setUp(WORKER, { own: "Logged in using ChatGPT", sessions: true });
+      expect((await row())?.status).toBe("ok");
+      const kept = await readFile(join(d.paths.cacheDir, "runtime-probe.json"), "utf8");
+      expect(JSON.parse(kept)).toHaveProperty("cx");
+      expect(kept).not.toMatch(/session|codex-home/i);
+      await rm(auth);
+      expect(await row("runtime cx", 60_000)).toMatchObject({ status: "fail", detail: expect.stringContaining(OUT) });
+    });
+  });
+
+  it("fails a second Claude Code that only a worker uses while it is signed out, with its own sign-in as the fix", async () => {
+    const { run } = fakeRunner((program, args) => (program === "/x/claude" ? { stdout: args[0] === "auth" ? '{"loggedIn":false}' : "2.1.350" } : allToolsWork(program, args)));
+    const d = await deps({ run });
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cc2: { kind: "claude-code", command: "/x/claude" } }, sessions: { worker: { runtime: "cc2" } } }));
+    expect((await runDoctor(d)).find((r) => r.name === "runtime cc2")).toMatchObject({
+      status: "fail",
+      detail: "Claude Code (/x/claude) 2.1.350 is not signed in",
+      fixes: [{ kind: "command", command: "/x/claude auth login" }],
+    });
   });
 
   it("shows Codex's own sandbox check for a worker bound to it, and that none starts on a no, guard-only or not", async () => {

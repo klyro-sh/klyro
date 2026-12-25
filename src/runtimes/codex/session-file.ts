@@ -7,7 +7,7 @@ import { isNotFound, PRIVATE_FILE_MODE, writeFileAtomic } from "../../fsutil.js"
 import { codexHomeDir } from "../../paths.js";
 import { Refusal } from "../../refusal.js";
 import { realName } from "../../sessions/credential-files.js";
-import { safeText, shellQuote } from "../../text.js";
+import { safeText } from "../../text.js";
 import type { SessionPrepareInput } from "../types.js";
 import { launchProfileName } from "./argv.js";
 import { prepareCodexHome } from "./home.js";
@@ -16,6 +16,7 @@ import { PROFILE_NAME } from "./sandbox.js";
 import { sessionHooksText } from "./session-hooks.js";
 import { type SessionPlace, sessionProfile } from "./session-profile.js";
 import { codexSessionSettingsSchema, NEEDS_SANDBOX } from "./session-settings.js";
+import { codexSessionSignIn } from "./session-sign-in.js";
 import { tomlString } from "./toml.js";
 
 /**
@@ -41,7 +42,7 @@ export async function prepareCodexSession(command: string, input: SessionPrepare
   const place = await orCode("find the session's folders", () => sessionPlace(input));
   await refuseProjectConfig(place);
   const home = await orCode("prepare the home folder of its Codex sessions", () => prepareCodexHome(place.realStateDir));
-  await requireSignIn(home, command);
+  await requireSignIn(place.realStateDir, command);
 
   const profile = await orCode("write the session's Codex permission profile", async () => sessionProfile(settings.data, place, { name: id }));
   // `home` is below the state folder's real path, and Codex's trust in a hook names the file by it.
@@ -133,14 +134,11 @@ async function refuseProjectConfig({ worktree, clone }: SessionPlace): Promise<v
   throw new Refusal(`A repository with a Codex configuration of its own cannot run on Codex yet: Codex would merge it into Klyro's settings and run its hooks and servers outside the sandbox. Found: ${found.map(safeText).join(", ")}`);
 }
 
-/** Looks only whether the sign-in is there. `prepareCodexHome` has checked that it is a regular file, when it is. */
-async function requireSignIn(home: string, command: string): Promise<void> {
-  try {
-    await lstat(join(home, "auth.json"));
-  } catch (error) {
-    if (!isNotFound(error)) throw new Refusal(`Klyro could not tell whether its Codex sessions are signed in (${codeOf(error) ?? "error"}), so it did not start the session`);
-    throw new Refusal(`Klyro's Codex sessions are not signed in. Run \`CODEX_HOME=${safeText(shellQuote(home))} ${safeText(shellQuote(command))} login\`, then start the session again`);
-  }
+/** The same check as `klyro doctor` makes, after `prepareCodexHome` made the folder. */
+async function requireSignIn(stateDir: string, command: string): Promise<void> {
+  const signIn = await codexSessionSignIn(command, stateDir);
+  if (signIn.signedIn === null) throw new Refusal(`Klyro could not tell whether its Codex sessions are signed in (${signIn.code}), so it did not start the session`);
+  if (!signIn.signedIn) throw new Refusal(`Klyro's Codex sessions are not signed in. Run \`${signIn.command}\`, then start the session again`);
 }
 
 /** The folder of the `klyro` command, shipped beside dist/. */

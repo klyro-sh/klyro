@@ -24,8 +24,8 @@ import { readToml, type TomlValue } from "./toml.js";
 
 /** What a session on Codex reads at its start (klyro-sh/klyro#630). Codex is not installed: only texts and files are looked at. */
 
-/** Every path the code opens, so a test can show that the sign-in is not one, and paths that cannot be removed. */
-const files = vi.hoisted(() => ({ opened: [] as string[], stuck: "" }));
+/** Every path the code opens, so a test can show that the sign-in is not one, paths that cannot be removed, and one whose look-up fails after some that work. */
+const files = vi.hoisted(() => ({ opened: [] as string[], stuck: "", closed: { path: "", after: 0 } }));
 vi.mock("node:fs/promises", async (importOriginal) => {
   const real = await importOriginal<typeof import("node:fs/promises")>();
   const mocked = {
@@ -37,6 +37,10 @@ vi.mock("node:fs/promises", async (importOriginal) => {
     readFile: (...args: Parameters<typeof real.readFile>) => {
       files.opened.push(String(args[0]));
       return real.readFile(...args);
+    },
+    lstat: async (...args: Parameters<typeof real.lstat>) => {
+      if (String(args[0]) === files.closed.path && files.closed.after-- <= 0) throw Object.assign(new Error("EACCES: made up"), { code: "EACCES" });
+      return real.lstat(...args);
     },
     rm: async (...args: Parameters<typeof real.rm>) => {
       if (String(args[0]) === files.stuck) throw Object.assign(new Error("EPERM: made up"), { code: "EPERM" });
@@ -88,6 +92,7 @@ beforeEach(async () => {
   await layOut();
   files.opened = [];
   files.stuck = "";
+  files.closed = { path: "", after: 0 };
 });
 
 const policy = (over: Partial<Parameters<typeof buildSecurityPolicy>[0]> = {}) =>
@@ -318,6 +323,12 @@ describe("it refuses, and writes no settings file, for", () => {
     await rm(join(codexHome, "auth.json"));
     expect(await refusal()).toContain(`\`CODEX_HOME=${codexHome} codex login\``);
     expect(await refusal({}, "/opt/my tools/codex")).toContain(`\`CODEX_HOME=${codexHome} '/opt/my tools/codex' login\``);
+  });
+
+  it("a sign-in it cannot look up, with the code", async () => {
+    // The preparation looks at the file first, so only the second look fails.
+    files.closed = { path: join(codexHome, "auth.json"), after: 1 };
+    expect(await refusal()).toBe("Klyro could not tell whether its Codex sessions are signed in (EACCES), so it did not start the session");
   });
 });
 
