@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, REPO_TRUST_ASK_EACH_TIME } from "../decisions/model.js";
-import { type RuntimeKind, SESSION_SCREENS } from "../runtimes/index.js";
+import { type RuntimeKind, type RuntimeScreen, SESSION_SCREENS } from "../runtimes/index.js";
 import { anyOf } from "../text.js";
 
 export { isRepoName } from "../patterns.js";
@@ -37,6 +37,11 @@ export function folderTrustNames(kinds: readonly RuntimeKind[]): string {
     .join(" and ");
 }
 
+/** The runtime's project settings files as a question lists them, such as "a, b or c". */
+export function projectConfigNames(runtime: RuntimeScreen): string {
+  return anyOf(runtime.reader.trust.projectConfig, "project settings");
+}
+
 /** The option the owner signs to grant the approval, and the one that ends it. */
 export const STANDING = "standing";
 export const ASK_EACH_TIME = REPO_TRUST_ASK_EACH_TIME;
@@ -62,7 +67,6 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
   const expiresAt = new Date(now + REPO_TRUST_MS).toISOString();
   const claude = SESSION_SCREENS["claude-code"];
   const codex = SESSION_SCREENS.codex;
-  const claudeFiles = claude.reader.trust.projectConfig;
   return {
     id: repoTrustDecisionId(name),
     track,
@@ -75,11 +79,11 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
     evidence: [
       { fact: `Worker folders of \`${name}\` are \`<state>/worktrees/${owner}/${short}/<n>\`, one per ticket.`, source: "Workspaces.worktreePath (src/sessions/git.ts)" },
       {
-        fact: `On ${claude.runtimeName}, a folder holding ${anyOf(claudeFiles, "project settings")} still asks you.`,
+        fact: `On ${claude.runtimeName}, a folder holding ${projectConfigNames(claude)} still asks you.`,
         source: "the clerk's checks (src/pipeline/trust.ts, klyro-sh/klyro#110)",
       },
       {
-        fact: `On ${codex.runtimeName}, which trusts the whole clone, the clerk looks in the folder and in Klyro's clone of the repo. While either holds ${anyOf(codex.reader.trust.projectConfig, "project settings")}, it presses nothing and you answer in the session's window.`,
+        fact: `On ${codex.runtimeName}, which trusts the whole clone, the clerk looks in the folder and in Klyro's clone of the repo. While either holds ${projectConfigNames(codex)}, it presses nothing and you answer in the session's window.`,
         source: "the clerk's checks (src/pipeline/trust.ts, klyro-sh/klyro#782)",
       },
       { fact: `The approval ends at ${expiresAt}, or when you revoke it.`, source: "the decision's repoTrust.expiresAt" },
@@ -89,7 +93,7 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
         id: STANDING,
         label: "Trust new worker folders for 30 days",
         effect: STANDING_EFFECT,
-        example: `You sign once for ${name}. Workers on its next tickets start without stopping, but the worktree of a worker on ${claude.runtimeName} whose branch adds ${claudeFiles.at(-1)} asks you.`,
+        example: `You sign once for ${name}. Workers on its next tickets start without stopping, but the worktree of a worker on ${claude.runtimeName} whose branch adds ${claude.reader.trust.projectConfig.at(-1)} asks you.`,
       },
       {
         id: ASK_EACH_TIME,

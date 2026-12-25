@@ -63,7 +63,7 @@ export function resultRecordDetail(t: string, resultId: number): string {
 /** What a trust entry in clerk.json holds as `standing`, and what every text calls it, when the clerk trusted a folder because the owner listed its repository. */
 export const FOLDER_TRUST_GATE = "gates.folderTrust";
 
-/** Where a use happened, for its record; empty for Claude Code, whose records name no runtime. */
+/** The runtime part of a use's record, such as " on Codex CLI", to put right after a word; empty for Claude Code, whose records name no runtime. */
 export function onRuntime(runtime: RuntimeScreen): string {
   return runtime.kind === "claude-code" ? "" : ` on ${runtime.runtimeName}`;
 }

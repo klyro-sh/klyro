@@ -16,8 +16,8 @@ import { type SessionService, type SessionView, TrustKeySentError, type TrustPro
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
-import { anyOf, safeText } from "../text.js";
-import { type ActiveApproval, expiryReason, type FolderTrustSource, folderTrustSource, isFolderTrustKind, standingApproval } from "./repo-trust.js";
+import { safeText } from "../text.js";
+import { type ActiveApproval, expiryReason, type FolderTrustSource, folderTrustSource, isFolderTrustKind, projectConfigNames, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Which of `names` (a runtime's `projectConfig`) exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
@@ -35,6 +35,15 @@ async function projectConfigIn(folder: string, names: readonly string[]): Promis
 }
 
 /**
+ * Whether a runtime gets the folder-trust rules made for Codex, which trusts
+ * the whole clone and may run a project's hooks outside its sandbox: every
+ * kind but Claude Code (docs/runtimes.md names the rules).
+ */
+function codexTrustRules(runtime: RuntimeScreen): boolean {
+  return runtime.kind !== "claude-code";
+}
+
+/**
  * The project settings that keep Klyro from answering the prompt, each with
  * where it is: on a runtime other than Claude Code, all of its
  * `projectConfig` in the session's real folder and its real clone, since such
@@ -42,7 +51,7 @@ async function projectConfigIn(folder: string, names: readonly string[]): Promis
  * ruled out counts as there. For Claude Code none: its question names them.
  */
 async function blockingConfig(runtime: RuntimeScreen, record: SessionView["record"] | undefined): Promise<string[]> {
-  if (runtime.kind === "claude-code") return [];
+  if (!codexTrustRules(runtime)) return [];
   const names = runtime.reader.trust.projectConfig;
   if (record === undefined) return [...names];
   const places =
@@ -713,7 +722,7 @@ class TrustWatch {
       return;
     }
     if (why !== undefined) this.note(`${record.name}: ${why}; asking you`);
-    const config = runtime.kind === "claude-code" ? await projectConfigIn(folder, runtime.reader.trust.projectConfig) : [];
+    const config = codexTrustRules(runtime) ? [] : await projectConfigIn(folder, runtime.reader.trust.projectConfig);
     const content = trustQuestion(trust, track, record, this.deps.stateDir, { runtime, id: base, config });
     if (content.question.length > QUESTION_MAX) return;
     if (this.dry) {
@@ -767,13 +776,12 @@ function notCovered(use: StandingUse, problem: FolderProblem): NotUsed {
   const source = use.source.kind === "approval" ? `the ${standingHow(use)}` : standingHow(use);
   const why = `${source} does not cover ${use.folder}`;
   if ("reason" in problem) return { why: `${why}: ${problem.reason}` };
-  if (use.runtime.kind === "claude-code") return { why: `${why}: it holds ${problem.config.join(", ")}` };
-  return { why, config: problem.config };
+  return codexTrustRules(use.runtime) ? { why, config: problem.config } : { why: `${why}: it holds ${problem.config.join(", ")}` };
 }
 
 /** The project settings files that keep the clerk from trusting a worker's folder: on Claude Code those in `real`, on another runtime those `blockingConfig` finds. */
 function standingConfig(use: Pick<StandingUse, "record" | "runtime">, real: string): Promise<string[]> {
-  return use.runtime.kind === "claude-code" ? projectConfigIn(real, use.runtime.reader.trust.projectConfig) : blockingConfig(use.runtime, use.record);
+  return codexTrustRules(use.runtime) ? blockingConfig(use.runtime, use.record) : projectConfigIn(real, use.runtime.reader.trust.projectConfig);
 }
 
 /**
@@ -823,7 +831,7 @@ async function standingProblem(
   } catch {
     return { reason: `its real path ${folder} is not ${join(stateDir, "worktrees", ...parent)}/${leaf}` };
   }
-  if (use.runtime.kind !== "claude-code") {
+  if (codexTrustRules(use.runtime)) {
     const reason = await cloneProblem(stateDir, record.worktree.repoDir, use.repo);
     if (reason !== undefined) return { reason };
   }
@@ -851,9 +859,9 @@ export function trustQuestion(
 ) {
   const { folder } = trust;
   const { runtimeName } = runtime;
-  const { option, projectConfig } = runtime.reader.trust;
+  const { option } = runtime.reader.trust;
   const clone = `the clone ${relative(stateDir, record.worktree?.repoDir ?? "")}`;
-  const names = anyOf(projectConfig, "project settings");
+  const names = projectConfigNames(runtime);
   const session = record.name;
   const worker = trust.role === "worker";
   const ticket = record.ref;
