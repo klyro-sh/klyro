@@ -57,12 +57,19 @@ export interface PriorityChange {
   readonly blockersUnread: number;
 }
 
+/** Where a ticket on no track goes: the repo and tracker of a ticket, or a repo of the default tracker, GitHub, where no ticket is known yet. */
+export type TicketHome = TicketRef | { readonly owner: string; readonly repo: string };
+
 /** Tracks and tickets, read from GitHub and written back as labels. */
 export class TrackService {
   constructor(private readonly deps: TrackServiceDeps) {}
 
   private tracker(ref: TicketRef): Tracker {
     return trackerFor(this.deps.trackers, ref);
+  }
+
+  private home(at: TicketHome): { tracker: Tracker; repo: { owner: string; repo: string } } {
+    return "provider" in at ? { tracker: this.tracker(at), repo: parseRepo(ticketRepo(at)) } : { tracker: this.deps.trackers.github, repo: at };
   }
 
   /** Reads a track from GitHub, or its last good copy while rate limited. */
@@ -143,15 +150,16 @@ export class TrackService {
     return this.tracker(ref).readConversation(ref);
   }
 
-  /** The open tickets of the ref's repo that the owner's login opened, for `klyro worker follow-up`. The tracker may list older ones than `since` too. */
-  async openedByOwner(ref: TicketRef, since: string): Promise<ListedTicket[]> {
-    const tracker = this.tracker(ref);
-    return tracker.listOpenBy(parseRepo(ticketRepo(ref)), await tracker.owner(), since);
+  /** The open tickets of the repo that the owner's login opened, for `klyro worker follow-up` and `klyro ticket issue`. The tracker may list older ones than `since` too. */
+  async openedByOwner(at: TicketHome, since: string): Promise<ListedTicket[]> {
+    const { tracker, repo } = this.home(at);
+    return tracker.listOpenBy(repo, await tracker.owner(), since);
   }
 
-  /** Opens a ticket on no track in the ref's repo, for `klyro worker follow-up`. */
-  createFollowUp(ref: TicketRef, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-    return this.tracker(ref).createFollowUp(parseRepo(ticketRepo(ref)), title, body);
+  /** Opens a ticket on no track in the repo, for `klyro worker follow-up` and `klyro ticket issue`. */
+  createFollowUp(at: TicketHome, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+    const { tracker, repo } = this.home(at);
+    return tracker.createFollowUp(repo, title, body);
   }
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {
