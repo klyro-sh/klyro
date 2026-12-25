@@ -7,7 +7,7 @@ import { HELPER_ISOLATED } from "../src/runtimes/codex/sandbox.js";
 import { type CodexSessionSettings, codexSessionSettingsSchema } from "../src/runtimes/codex/session-settings.js";
 import type { DenyRule, ProbeRun } from "../src/runtimes/types.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
-import { APPROVE_COMMAND, BUSY, EMPTY, PLACEHOLDER, TRUST, TYPED } from "./fixtures/codex/screens-0.180.0.js";
+import { APPROVE_COMMAND, BUSY, EMPTY, PLACEHOLDER, TRUST_WORKTREE, TYPED } from "./fixtures/codex/screens-0.180.0.js";
 import { casesNamed, isolateEach, ONE_SHOT_CASES, RUNTIME_CASES, runtimeContract, type RuntimeWorld } from "./runtime-contract.js";
 
 // The helper check's temp folder is the one each case watches: a worker's sandbox refuses /tmp.
@@ -67,8 +67,7 @@ function world(): RuntimeWorld {
       boxMenu: APPROVE_COMMAND,
       running: BUSY,
       hidden: { screen: EMPTY, text: PLACEHOLDER },
-      // Read as needs-trust; "trust prompt" is not run, since Klyro never answers it.
-      trust: { screen: TRUST, folder: "/workspace/project", home: "/home/owner" },
+      trust: { screen: TRUST_WORKTREE, folder: "/srv/remote/project/nested", home: "/home/owner", clone: "/srv/remote/project" },
     },
     answer,
     helperAnswer: (args, reply) => (args[0] === "sandbox" ? { code: 0, stdout: HELPER_ISOLATED, stderr: "" } : answer(reply)),
@@ -105,7 +104,7 @@ function world(): RuntimeWorld {
 }
 
 runtimeContract("the codex runtime", world, [...ONE_SHOT_CASES, ...casesNamed([
-  "screen", "ask", "transcripts", "security policy", "launch argv round trip", "foreign argv", "prompt stays a prompt", "resume argv", "delivery", "session environment",
+  "screen", "trust prompt", "ask", "transcripts", "security policy", "launch argv round trip", "foreign argv", "prompt stays a prompt", "resume argv", "delivery", "session environment",
 ])]);
 
 it("a list that names a case the contract does not have throws", () => {

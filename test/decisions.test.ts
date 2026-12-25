@@ -8,6 +8,7 @@ import { buildProgram } from "../src/cli.js";
 import { BATCH_MAX, type Decision, decisionSchema, digestOf, isMergeQuestion, needsSignature, postProblems } from "../src/decisions/model.js";
 import { actionChallenge, answerChallenge, batchList, checkSignedAnswer, PasskeyStore, rulingChallenge, rulingRetireChallenge, SignatureError, Signer } from "../src/decisions/passkey.js";
 import { trustQuestion } from "../src/pipeline/trust.js";
+import { DEFAULT_RUNTIME_SCREEN } from "../src/runtimes/default-screen.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { BLIND_TIMEOUT_MS } from "../src/decisions/blind.js";
 import { Inbox } from "../src/decisions/inbox.js";
@@ -754,7 +755,7 @@ describe("batch answers to trust decisions", () => {
   function clerkTrust(id: string, n: number) {
     const trust = { session: `klyro-worker-o-r-${n}-abcdef`, role: "worker" as const, folder: `/work/o/r/${n}`, startedAt: "2026-12-10T11:00:00.000Z" };
     const record = { name: trust.session, ref: `o/r#${n}`, worktree: { branch: `klyro/${n}`, repoDir: "/state/repos/o/r" } } as never;
-    return trustQuestion(trust, "o/r#1", record, "/state", id);
+    return trustQuestion(trust, "o/r#1", record, "/state", { runtime: DEFAULT_RUNTIME_SCREEN, id });
   }
 
   async function batchWorld() {

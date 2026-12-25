@@ -67,13 +67,10 @@ const SCREEN_STRINGS = [
 ];
 
 /**
- * The only exemptions: src/pipeline/trust.ts's action and decision texts name
- * Claude Code's trust option until klyro-sh/klyro#265, so its lines may
- * contain "I trust this folder" and no other entry; and Codex words three of
- * its own texts as Claude Code does, so its screen reader may hold those.
+ * The only exemption: Codex words three of its own texts as Claude Code does,
+ * so its screen reader may hold those.
  */
 const SCREEN_EXEMPT: Readonly<Record<string, readonly string[]>> = {
-  "src/pipeline/trust.ts": ["I trust this folder"],
   "src/runtimes/codex/screen.ts": ["Do you want to", "usage limit reached", "you've hit your"],
 };
 
@@ -137,9 +134,9 @@ describe("Claude Code's screen text stays behind the runtime seam", () => {
     expect(screenHits("src/runtimes/codex/screen.ts", "const X = /esc to interrupt/;")).toEqual(["src/runtimes/codex/screen.ts:1 esc to interrupt"]);
   });
 
-  it("passes the same text in a comment, and the trust option in src/pipeline/trust.ts", () => {
+  it("passes the same text in a comment, and fails on the trust option in src/pipeline/trust.ts", () => {
     expect(screenHits("src/pipeline/trust.ts", "// const X = /esc to interrupt/;\n * esc to interrupt")).toEqual([]);
-    expect(screenHits("src/pipeline/trust.ts", 'this.act(`press "Yes, I trust this folder"`);')).toEqual([]);
+    expect(screenHits("src/pipeline/trust.ts", 'this.act(`press "Yes, I trust this folder"`);')).toEqual(["src/pipeline/trust.ts:1 I trust this folder"]);
     expect(screenHits("src/runtimes/claude-code/screen.ts", "const X = /esc to interrupt/;")).toEqual([]);
   });
 

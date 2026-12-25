@@ -287,6 +287,9 @@ const BROKEN: readonly Broken[] = [
   { fails: "screen", broken: "typedText never finds text", make: (r) => ({ ...r, screen: { ...r.screen, typedText: () => undefined } }) },
   { fails: "screen", broken: "peek shows the screen as it is", make: (r) => ({ ...r, screen: { ...r.screen, peek: (screen) => screen } }) },
   { fails: "trust prompt", broken: "read finds no problem", make: (r) => ({ ...r, screen: { ...r.screen, trust: { ...r.screen.trust, read: () => [] } } }) },
+  { fails: "trust prompt", broken: "the cursor starts on the other option", make: (r) => ({ ...r, screen: { ...r.screen, trust: { ...r.screen.trust, startsOn: "trust" } } }) },
+  { fails: "trust prompt", broken: "it names no project settings", make: (r) => ({ ...r, screen: { ...r.screen, trust: { ...r.screen.trust, projectConfig: [] } } }) },
+  { fails: "trust prompt", broken: "its project settings leave the folder", make: (r) => ({ ...r, screen: { ...r.screen, trust: { ...r.screen.trust, projectConfig: ["../x"] } } }) },
   {
     fails: "security policy",
     broken: "render drops the last deny rule",

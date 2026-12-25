@@ -10,7 +10,8 @@
  */
 
 import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
-import type { ScreenReader, ScreenState } from "../types.js";
+import type { ScreenReader, ScreenState, TrustProblem } from "../types.js";
+import { CODEX_PROJECT_CONFIG } from "./project-config.js";
 
 /** What Codex shows, dim, in an input box that holds no text. */
 const PLACEHOLDER = "Ask Codex to do anything";
@@ -36,6 +37,14 @@ const BANNER_KEYS = /(?:^\s*press a number to choose)|(?:\btype to continue\b)/i
 
 const TRUST_HEADING = "Folder access";
 const TRUST_OPTION = "Trust and continue";
+const NO_TRUST_OPTION = "Back to Agent Command Center";
+/** Shown for a folder that is not the root of the main checkout, with that root under it. */
+const TRUST_NOTE = "Note: You\u2019re in a subdirectory of a Git project. Trusting will apply to the repository root:";
+const TRUST_TEXT =
+  "Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.";
+const TRUST_KEYS = ["enter continue \u00b7 esc back", "enter continue \u00b7 esc back \u00b7 \u2303c quit"];
+/** The trust prompt's two option rows, in order and without the cursor. */
+const TRUST_ROWS = [`1. ${TRUST_OPTION}`, `2. ${NO_TRUST_OPTION}`];
 /** The first options of the folder-access screens: trust it, open it without trust, open a task that was trusted before. */
 const TRUST_OPTIONS = [TRUST_OPTION, "Open restricted", "Open existing task"];
 
@@ -175,6 +184,100 @@ function peek(screen: string): string {
   return [...out, verdict].join("\n");
 }
 
+/** A row without the spaces at its ends. Only spaces: any other white space belongs to what the row shows. */
+function unpadded(row: string): string {
+  let start = 0;
+  let end = row.length;
+  while (start < end && row[start] === " ") start++;
+  while (end > start && row[end - 1] === " ") end--;
+  return row.slice(start, end);
+}
+
+/** The first row from `at` on that is not blank, or the number of rows. */
+function nextShown(rows: readonly string[], at: number): number {
+  let i = at;
+  while (rows[i] === "") i++;
+  return i;
+}
+
+/**
+ * The index after the rows that show exactly `text`, wrapped, from the first
+ * row at or after `at` that is not blank; undefined when they show anything
+ * else. `glue` is what Codex left out where it wrapped.
+ */
+function pastText(rows: readonly string[], at: number, text: string, glue: "" | " "): number | undefined {
+  let shown = "";
+  for (let i = nextShown(rows, at); i < rows.length; i++) {
+    const row = rows[i] ?? "";
+    if (row === "") return undefined;
+    shown = shown === "" ? row : `${shown}${glue}${row}`;
+    if (shown === text) return i + 1;
+    if (!text.startsWith(shown)) return undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Checks (d), (f) and (g) on Codex's prompt as `onboarding/trust_directory.rs`
+ * draws it before a session. Every part is compared whole, and anything more
+ * is a problem: a path Codex cut, one wrapped at a space of its own, and the
+ * error after a failed save are left to the owner.
+ */
+function readTrustPrompt(screen: string, folder: string, cursorOn: "no" | "trust", clone: string | undefined): TrustProblem[] {
+  const problems: TrustProblem[] = [];
+  const add = (check: TrustProblem["check"], text: string) => problems.push({ check, text: `(${check}) ${text}` });
+  const rows = styledRows(screen).map(({ text }) => unpadded(text));
+  const optionRows = rows.flatMap((row, i) => (OPTION.test(row) ? [i] : []));
+  const [first] = optionRows;
+  const last = optionRows.at(-1);
+
+  // (d) Under the heading: the folder, the clone where there is one, and Codex's text, up to the options.
+  const headings = rows.flatMap((row, i) => (row === TRUST_HEADING ? [i] : []));
+  const [heading] = headings;
+  if (headings.length !== 1 || heading === undefined) add("d", `the screen shows "${TRUST_HEADING}" on ${headings.length} rows, not on exactly one`);
+  else {
+    const parts = [
+      { what: `the folder ${folder}`, text: folder, glue: "" },
+      ...(clone === undefined
+        ? []
+        : ([
+            { what: "the note about the repository root", text: TRUST_NOTE, glue: " " },
+            { what: `the clone ${clone}`, text: clone, glue: "" },
+          ] as const)),
+      { what: "Codex's question", text: TRUST_TEXT, glue: " " },
+    ] as const;
+    let at: number | undefined = heading + 1;
+    for (const { what, text, glue } of parts) {
+      at = pastText(rows, at, text, glue);
+      if (at !== undefined) continue;
+      add("d", `the prompt does not show ${what}, whole and in its place`);
+      break;
+    }
+    if (at !== undefined && nextShown(rows, at) !== first) add("d", "the prompt shows more than Klyro expects above its options");
+  }
+  if (last !== undefined) {
+    const keys = nextShown(rows, last + 1);
+    if (!TRUST_KEYS.includes(rows[keys] ?? "")) add("d", "the key line is not the next thing below the options");
+    else if (nextShown(rows, keys + 1) < rows.length) add("d", "the prompt is not the last thing on the screen");
+  }
+
+  // (f) Exactly the two options, and no other menu.
+  const label = (at: number) => (rows[at] ?? "").replace(/^› */, "");
+  if (first === undefined || last !== first + 1 || optionRows.length !== 2 || label(first) !== TRUST_ROWS[0] || label(last) !== TRUST_ROWS[1]) {
+    add("f", `the prompt's options are not exactly "${TRUST_ROWS[0]}" then "${TRUST_ROWS[1]}"`);
+  }
+  const cursors = rows.flatMap((row, i) => (row.startsWith("›") ? [i] : []));
+  if (cursors.some((i) => !optionRows.includes(i)) || rows.slice(0, first ?? 0).some(isKeyLine)) add("f", "another menu shows on the screen");
+
+  // (g) The cursor on the expected option alone.
+  const wanted = cursorOn === "trust" ? TRUST_ROWS[0] : TRUST_ROWS[1];
+  const [cursor] = cursors;
+  if (cursors.length !== 1 || cursor === undefined || label(cursor) !== wanted) {
+    add("g", `the cursor is not on "${cursorOn === "trust" ? TRUST_OPTION : NO_TRUST_OPTION}" alone`);
+  }
+  return problems;
+}
+
 /** Codex CLI's screen reader. */
 export const CODEX_SCREEN: ScreenReader = {
   state: (screen) => read(screen).state,
@@ -193,10 +296,12 @@ export const CODEX_SCREEN: ScreenReader = {
   compactAsk: () => false,
   statusLine: (line) => BUSY.test(plainScreen(line)),
   trust: {
-    // Klyro's way of answering expects the cursor on the option that does not trust, and Codex starts on the one that does (klyro-sh/klyro#265).
-    read: () => [{ check: "d", text: "(d) Codex's folder-trust prompt is answered by hand" }],
+    // Codex shows every path in full, so the home folder is not needed.
+    read: (screen, folder, _home, cursorOn, clone) => readTrustPrompt(screen, folder, cursorOn, clone),
     option: TRUST_OPTION,
-    noOption: "Quit",
+    noOption: NO_TRUST_OPTION,
+    startsOn: "trust",
+    projectConfig: CODEX_PROJECT_CONFIG,
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };

@@ -105,7 +105,7 @@ export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" 
 /** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
 export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): RuntimeScreen {
   const runtime = resolveRuntime(config, roleRuntime(config, role));
-  return { reader: runtime.screen, runtimeName: runtime.displayName };
+  return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
 }
 
 /** The session roles whose transcripts the cost reports read. */

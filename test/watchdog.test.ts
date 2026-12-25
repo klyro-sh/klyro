@@ -2345,7 +2345,7 @@ describe("stall watchdog compaction of an idle worker (#349)", () => {
 describe("stall watchdog with the role's runtime's screen reader", () => {
   /** Claude Code's reader with some answers fixed, as another runtime's reader could give them. */
   const stub = (over: Partial<ScreenReader>): ScreenReader => ({ ...CLAUDE_CODE_SCREEN, ...over });
-  const withScreens = (w: World, reader: ScreenReader, runtimeName = "Other AI") => new Clerk({ ...w.deps(), screens: () => ({ reader, runtimeName }) });
+  const withScreens = (w: World, reader: ScreenReader, runtimeName = "Other AI") => new Clerk({ ...w.deps(), screens: () => ({ reader, runtimeName, kind: "claude-code" }) });
 
   it("names a usage limit by the reader's answer, and the owner text by the runtime's name", async () => {
     const reader = stub({ usageLimit: () => true });

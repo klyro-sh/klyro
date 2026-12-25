@@ -54,6 +54,17 @@ export type SessionState = "running" | "needs-trust" | "needs-attention" | "exit
 /** Said by every `answerTrust` failure after the key that moves the cursor to the trust option was sent. */
 export const CURSOR_MOVED = "the cursor may now be on the trust option; check it before pressing Enter";
 
+/** Said by `answerTrust` when the confirm key was pressed with the cursor on the trust option and tmux failed: the key may have arrived. */
+export const KEY_MAY_BE_SENT = "the key that trusts the folder may have been sent";
+
+/** An `answerTrust` failure after a key went out: the prompt may be answered, so no second key may follow. */
+export class TrustKeySentError extends SessionError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TrustKeySentError";
+  }
+}
+
 /** How long after `Down` `answerTrust` waits for the cursor to reach the trust option, and how often it looks. */
 const TRUST_POLL_MS = 2_000;
 const TRUST_POLL_EVERY_MS = 100;
@@ -589,10 +600,11 @@ export class SessionService {
 
   /**
    * Checks (a) to (g): whether the session `name` shows the real folder-trust
-   * prompt for exactly `expected`, with the cursor on `cursorOn`. The files
-   * are read first and the screen last, once. Returns the failed checks; sends no key.
+   * prompt for exactly `expected`, with the cursor on `cursorOn`, by default
+   * the option the prompt of the session's runtime starts on. The files are read first and the
+   * screen last, once. Returns the failed checks; sends no key.
    */
-  async trustProblems(name: string, expected: TrustPromptTarget, cursorOn: "no" | "trust" = "no"): Promise<TrustProblem[]> {
+  async trustProblems(name: string, expected: TrustPromptTarget, cursorOn?: "no" | "trust"): Promise<TrustProblem[]> {
     const problems: TrustProblem[] = [];
     const add = (check: TrustProblem["check"], text: string) => problems.push({ check, text: `(${check}) ${text}` });
     const [record, live] = await Promise.all([this.deps.registry.get(name), this.deps.tmux.list()]);
@@ -607,6 +619,17 @@ export class SessionService {
     const realCwd = await realpath(record.cwd).catch(() => undefined);
     if (realCwd === undefined) add("b", `${name}'s folder ${record.cwd} cannot be resolved`);
     else if (expected.folder !== record.cwd && expected.folder !== realCwd) add("b", `${expected.folder} is not ${name}'s folder`);
+    const { reader, kind } = this.runtimeScreenOf(record.role);
+    const cursor = cursorOn ?? reader.trust.startsOn;
+    // The names of its clone the prompt may show, the real one last. Claude Code's prompt names no clone, so none is looked at there.
+    const clones: Array<string | undefined> = [];
+    if (record.worktree !== undefined && kind !== "claude-code") {
+      const { repoDir } = record.worktree;
+      const realClone = await realpath(repoDir).catch(() => undefined);
+      if (realClone === undefined) add("b", `${name}'s clone ${repoDir} cannot be resolved`);
+      clones.push(repoDir);
+      if (realClone !== undefined && realClone !== repoDir) clones.push(realClone);
+    } else clones.push(undefined);
     // (e) The session never got past the prompt: one that had a turn can only show a look-alike.
     for (const text of await this.pastTrustSigns(record, realCwd)) add("e", text);
     // The screen last, so nothing is awaited after it.
@@ -615,10 +638,9 @@ export class SessionService {
       add("c", `${name}'s screen cannot be read`);
       return problems;
     }
-    const reader = this.screenOf(record.role);
     if (reader.state(screen) !== "needs-trust") add("c", `${name} does not show the folder-trust prompt`);
-    for (const problem of reader.trust.read(screen, expected.folder, this.deps.home ?? homedir(), cursorOn)) problems.push(problem);
-    return problems;
+    const read = clones.map((clone) => reader.trust.read(screen, expected.folder, this.deps.home ?? homedir(), cursor, clone));
+    return read.some((found) => found.length === 0) ? problems : [...problems, ...(read.at(-1) ?? [])];
   }
 
   /**
@@ -627,7 +649,8 @@ export class SessionService {
    * cursor on the no option, it presses the role's runtime's `trust.keys.toTrust`
    * (`Down` on Claude Code), waits until a capture passes every check with the
    * cursor on the trust option, and presses `trust.keys.confirm` (`Enter`)
-   * straight after it. The only code that answers
+   * straight after it. On a runtime whose cursor starts on the trust option
+   * (Codex CLI) it checks once and presses only the confirm key. The only code that answers
    * the trust prompt; the clerk calls it on the owner's signed trust answer
    * (src/pipeline/trust.ts).
    */
@@ -640,15 +663,24 @@ export class SessionService {
     try {
       await withLock(join(this.deps.stateDir, `trust-${name}.lock`), { clock, waitMs: 0 }, async () => {
         const trust = this.screenOf(expected.role).trust;
-        const before = await this.trustProblems(name, expected, "no");
+        const before = await this.trustProblems(name, expected, trust.startsOn);
         if (before.length > 0) throw new SessionError(`${name}'s folder-trust prompt is not answered: ${before.map((p) => p.text).join("; ")}`);
+        if (trust.startsOn === "trust") {
+          // No await between the passing capture and the key.
+          try {
+            await sendNamedKey(name, trust.keys.confirm);
+          } catch (error) {
+            throw new TrustKeySentError(`${name}'s folder-trust prompt may still be open: ${(error as Error).message}; ${KEY_MAY_BE_SENT}`, { cause: error });
+          }
+          return;
+        }
         await sendNamedKey(name, trust.keys.toTrust);
         const deadline = clock.now() + TRUST_POLL_MS;
         let first = true;
         for (;;) {
           if (!first) {
             if (clock.now() + TRUST_POLL_EVERY_MS > deadline) {
-              throw new SessionError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${trust.option}" in time; ${CURSOR_MOVED}`);
+              throw new TrustKeySentError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${trust.option}" in time; ${CURSOR_MOVED}`);
             }
             await clock.sleep(TRUST_POLL_EVERY_MS);
           }
@@ -660,7 +692,7 @@ export class SessionService {
             return;
           }
           if (after.length === 1 && after[0]?.cursorStillOnNo === true) continue;
-          throw new SessionError(`${name}'s folder-trust prompt is not answered: ${after.map((p) => p.text).join("; ")}; ${CURSOR_MOVED}`);
+          throw new TrustKeySentError(`${name}'s folder-trust prompt is not answered: ${after.map((p) => p.text).join("; ")}; ${CURSOR_MOVED}`);
         }
       });
     } catch (error) {

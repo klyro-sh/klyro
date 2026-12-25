@@ -104,7 +104,7 @@ These files outside `src/runtimes/` still import from `src/runtimes/claude-code/
 Two more files are Claude-only without such an import, or inside `src/runtimes/`:
 
 - `src/runtimes/default-screen.ts`: the screen reader used when a caller passes none is Claude Code's.
-- `src/pipeline/trust.ts`: its texts quote Claude Code's trust option.
+- `src/pipeline/trust.ts`: the owner's approvals for a whole repository answer only Claude Code's folder-trust prompt (`repoApprovalsCover`).
 
 A hook command names the runtime kind that sends the call: `klyro hook <name> --runtime <kind>`. Without `--runtime` it is Claude Code's. `src/runtimes/hook-adapters.ts` maps the kind to its adapter, and `claude-code` and `codex` have one. It may import only the adapters' own files, since the guard loads it on every tool call and a config that fails to load must not crash the guard. `src/plugin/hook-arguments.ts` lists the same kinds (`HOOK_KINDS`), for the check `src/bin.ts` makes before it loads anything else.
 
@@ -116,7 +116,7 @@ A runtime whose settings need more than the policy, such as the session's worktr
 
 A runtime that sends every tool call to one hook uses `guard-tool`: the adapter names the tool, the guard makes that tool's checks, and a tool it does not know is refused. It exists only for a kind that fails closed.
 
-Codex has an adapter, `src/runtimes/codex/hooks.ts`, and `src/runtimes/codex/session-hooks.ts` registers its hooks in each session's settings file, with the hash by which Codex trusts each one. No real Codex has run them yet, so it does not declare `pre-tool-hook` and runs no session (klyro-sh/klyro#265). It has its own screen reader too, `src/runtimes/codex/screen.ts`, which reads the folder-trust prompt but never lets Klyro answer it.
+Codex has an adapter, `src/runtimes/codex/hooks.ts`, and `src/runtimes/codex/session-hooks.ts` registers its hooks in each session's settings file, with the hash by which Codex trusts each one. No real Codex has run them yet, so it does not declare `pre-tool-hook` and runs no session (klyro-sh/klyro#265). It has its own screen reader too, `src/runtimes/codex/screen.ts`, which checks the folder-trust prompt too, so that Klyro can answer it once the owner signed.
 
 **The rule:** a new kind may declare `pre-tool-hook` only once it has an adapter in `src/runtimes/hook-adapters.ts`, Klyro registers its hooks with `--runtime <kind>` in every session it starts, and a test shows a refused command, a refused file path and a refused unreadable call in that runtime's own format.
 
@@ -130,7 +130,7 @@ Copy one of the existing runs:
 
 - `test/runtime-contract.test.ts`: Claude Code. It also shows that broken runtimes fail.
 - `test/fake-runtime.test.ts`: a made-up runtime with its own formats, in `test/fake-runtime.ts`, also run with only its guard and deny rules.
-- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and every other case but the two for hooks, which no session registers, and `trust prompt`, which Klyro never answers there.
+- `test/codex-contract.test.ts`: Codex, a kind that runs no sessions. It runs `ONE_SHOT_CASES` and every other case but the two for hooks, which no session registers.
 - `test/local-pi-contract.test.ts`: Local Pi, a runtime for one-shot asks only.
 
 Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude-code/`, with the CLI's version in the file name. Codex's, in `test/fixtures/codex/`, are built from the snapshots in its source, not recorded, and say so. A fixture holds no real account name, email, token or home folder: replace them before you commit.
@@ -147,7 +147,7 @@ Keep recorded screens in a folder of the kind's own beside `test/fixtures/claude
 | `hook events` | Each sample gives its event; unreadable input never throws, and stays a tool call on a guard hook. |
 | `hook replies` | A refusal carries its reason unchanged; no reply prints nothing. |
 | `screen` | Typed text, an empty box, menus, a running session and the trust prompt are told apart; suggested text stays out of a peek; an empty screen never throws. |
-| `trust prompt` | The reader accepts the prompt for the right folder and cursor only, and names keys Klyro can press. |
+| `trust prompt` | The reader accepts the prompt for the right folder and cursor only, and names keys Klyro can press, the option the cursor starts on, and the project settings the runtime would load. |
 | `security policy` | The settings hold each deny rule and the sandbox exactly, the same every time, and keep a session from loading an MCP server at any of Klyro's own addresses (`ownMcpAddresses`), with deny rules and without; a sandbox without deny rules throws. |
 | `credential files` | Every session's deny list holds each file in `credentialPaths`. |
 | `probe` | Ready, signed out, not installed and unreadable output are told apart, and none of the CLI's own text comes back. |

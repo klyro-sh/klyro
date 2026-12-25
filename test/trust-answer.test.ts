@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
@@ -8,9 +8,12 @@ import { activityFile } from "../src/sessions/activity.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { RuntimeScreen, ScreenReader } from "../src/runtimes/types.js";
 import { type Role, SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
-import { CURSOR_MOVED, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
+import { CURSOR_MOVED, KEY_MAY_BE_SENT, SessionError, TrustKeySentError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
+import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
+import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
+import { plainScreen } from "../src/sessions/screen-redact.js";
 import { FakeClock, fakeRunner, tempDir } from "./helpers.js";
 
 /** Real prompts of Claude Code 2.1.346 (`tmux capture-pane -p -J` at 200x50); only the folder line is the fixed path. */
@@ -120,7 +123,7 @@ describe("answerTrust", () => {
     const w = await setup();
     w.tmux.screens = [w.prompt];
     const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(SessionError);
+    expect(error).toBeInstanceOf(TrustKeySentError);
     expect((error as Error).message).toMatch(/\(g\)/);
     expect((error as Error).message).toContain(CURSOR_MOVED);
     expect(w.clock.sleeps).toEqual(Array(20).fill(100));
@@ -267,7 +270,7 @@ describe("answerTrust", () => {
 
 /** Claude Code's reader with other trust keys, as a runtime with its own prompt would press; the fake tmux records any key name. */
 const OTHER_KEYS: ScreenReader = { ...CLAUDE_CODE_SCREEN, trust: { ...CLAUDE_CODE_SCREEN.trust, keys: { toTrust: "Up" as NamedKey, confirm: "Space" as NamedKey } } };
-const workerOnly = (role: Role): RuntimeScreen => (role === "worker" ? { reader: OTHER_KEYS, runtimeName: "Other AI" } : { reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code" });
+const workerOnly = (role: Role): RuntimeScreen => (role === "worker" ? { reader: OTHER_KEYS, runtimeName: "Other AI", kind: "claude-code" } : { reader: CLAUDE_CODE_SCREEN, runtimeName: "Claude Code", kind: "claude-code" });
 
 describe("answerTrust with the role's runtime's reader", () => {
   it("presses a worker's runtime's own keys", async () => {
@@ -294,6 +297,86 @@ describe("answerTrust with the role's runtime's reader", () => {
     moved.tmux.screens = [moved.prompt, moved.moved.replace(moved.cwd, "/tmp/elsewhere")];
     await expect(moved.svc.answerTrust(NAME, moved.expected)).rejects.toThrow(/\(d\)/);
     expect(moved.tmux.keys).toEqual(["Up"]);
+  });
+});
+
+describe("answerTrust on Codex's reader", () => {
+  const screens = (): RuntimeScreen => ({ reader: CODEX_SCREEN, runtimeName: "Codex CLI", kind: "codex" });
+
+  /** A worker at Codex's prompt for its own folder and clone. */
+  async function codex() {
+    const clone = await realpath(await tempDir());
+    const w = await setup({ screens, record: { worktree: { repoDir: clone, path: "", branch: "klyro/2" } } });
+    const screen = plainScreen(trustScreen({ folder: w.cwd, clone }));
+    w.tmux.screens = [screen];
+    return { ...w, clone, screen };
+  }
+
+  it("presses Enter once, straight after the one capture that passed", async () => {
+    const w = await codex();
+    expect(await w.svc.trustProblems(NAME, w.expected)).toEqual([]);
+    w.tmux.calls.length = 0;
+    await w.svc.answerTrust(NAME, w.expected);
+    expect(w.tmux.calls).toEqual(["capture", "Enter"]);
+  });
+
+  it("passes by the real path of a state folder behind a link", async () => {
+    const real = await realpath(await tempDir());
+    const link = join(await tempDir(), "state");
+    await symlink(real, link);
+    for (const part of ["clone", "work"]) await mkdir(join(real, part));
+    const w = await setup({ screens, record: { cwd: join(link, "work"), worktree: { repoDir: join(link, "clone"), path: "", branch: "klyro/2" } } });
+    const expected = { ...w.expected, folder: join(link, "work") };
+    w.tmux.screens = [plainScreen(trustScreen({ folder: expected.folder, clone: join(real, "clone") }))];
+    await w.svc.answerTrust(NAME, expected);
+    expect(w.tmux.calls).toEqual(["capture", "Enter"]);
+    // Neither name of the clone: the problems are those for its real one.
+    w.tmux.screens = [plainScreen(trustScreen({ folder: expected.folder, clone: "/elsewhere" }))];
+    expect(await w.svc.trustProblems(NAME, expected)).toEqual([{ check: "d", text: `(d) the prompt does not show the clone ${join(real, "clone")}, whole and in its place` }]);
+  });
+
+  it.each([
+    ["the cursor on the second option", "(g)", async (w: Awaited<ReturnType<typeof codex>>) => {
+      w.tmux.screens = [w.screen.replace("› 1.", "  1.").replace("  2.", "› 2.")];
+    }],
+    ["a session that had a turn", "(e)", async (w: Awaited<ReturnType<typeof codex>>) => {
+      const file = activityFile(w.stateDir, NAME);
+      await mkdir(dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ event: "stop", at: new Date(w.clock.now()).toISOString() }));
+    }],
+    ["a folder that is not the session's", "(d)", async (w: Awaited<ReturnType<typeof codex>>) => {
+      w.tmux.screens = [w.screen.replace(w.cwd, "/elsewhere")];
+    }],
+    ["a clone that is not the session's", "(d)", async (w: Awaited<ReturnType<typeof codex>>) => {
+      w.tmux.screens = [w.screen.replace(w.clone, "/elsewhere")];
+    }],
+    ["a clone that cannot be resolved", "(b)", async (w: Awaited<ReturnType<typeof codex>>) => {
+      await rm(w.clone, { recursive: true });
+    }],
+  ])("presses nothing on %s, and says why", async (_what, check, arrange) => {
+    const w = await codex();
+    await arrange(w);
+    const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SessionError);
+    expect(error).not.toBeInstanceOf(TrustKeySentError);
+    expect((error as Error).message).toContain(check);
+    for (const text of [CURSOR_MOVED, KEY_MAY_BE_SENT]) expect((error as Error).message).not.toContain(text);
+    expect(w.tmux.calls).toEqual(["capture"]);
+  });
+
+  it("says that the key may have been sent when the press itself fails, and presses no other", async () => {
+    const w = await codex();
+    let presses = 0;
+    w.tmux.sendNamedKey = async () => {
+      presses += 1;
+      throw new Error("tmux timed out");
+    };
+    const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(SessionError);
+    expect(error).toBeInstanceOf(TrustKeySentError);
+    expect((error as Error).message).toContain(KEY_MAY_BE_SENT);
+    expect((error as Error).message).toContain("tmux timed out");
+    expect(presses).toBe(1);
   });
 });
 

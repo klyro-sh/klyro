@@ -258,6 +258,8 @@ const SCREEN: ScreenReader = {
     read: () => [{ check: "d", text: `(d) ${COMMAND} has no folder-trust prompt` }],
     option: "(no option that trusts)",
     noOption: "(no option that refuses)",
+    startsOn: "no",
+    projectConfig: [],
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };
