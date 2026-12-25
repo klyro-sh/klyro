@@ -277,6 +277,14 @@ describe("klyro change checks --log", () => {
     }
   });
 
+  it("says that an empty log has no lines, whatever --skip is", async () => {
+    for (const args of [[], ["--skip", "3"]]) {
+      const w = world({ serve: () => new Response("") });
+      expect((await w.checks("--log", "4201", ...args)).split("\n").slice(-4)).toEqual(["  lines: the whole log, as the failed steps' lines could not be told apart", "  not shown: 0 earlier, 0 later", "  no line to show: the log has no lines", ""]);
+      expect(JSON.parse(await w.checks("--log", "4201", ...args, "--json"))).toMatchObject({ from: "whole-log", earlier: 0, later: 0, lines: [] });
+    }
+  });
+
   it("escapes and cuts each name, on a line it ends, and names at most 20 failed steps", async () => {
     const name = `x\n  lines: all${ESC}[2J`;
     const steps = Array.from({ length: 23 }, (_, i) => ({ ...FAILED[1], number: i, conclusion: "failure", name: i === 0 ? name : "y".repeat(300) }));

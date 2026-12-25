@@ -143,6 +143,7 @@ function printJobLog({ print, printJson }: ReturnType<typeof safePrinter>, ref: 
   if (moreFailedSteps > 0) print(`  more failed steps: ${moreFailedSteps}`);
   print(`  lines: ${LOG_LINES[page.from]}`);
   print(`  not shown: ${earlier} earlier, ${later} later`);
+  if (lines.length === 0 && later === 0) return print("  no line to show: the log has no lines");
   if (lines.length === 0) return print(`  no line to show: there are ${later} lines, and --skip ${skip} leaves out that many or more`);
   for (const line of lines) print(`    ${OTHERS_MARK}${line}`);
   if (earlier > 0) print(`  ${earlier} earlier lines are left; the page before this one: --skip ${skip + lines.length}`);
