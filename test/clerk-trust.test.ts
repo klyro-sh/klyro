@@ -2100,10 +2100,10 @@ describe("a worker on Codex CLI", () => {
       expect(notes[0]).toMatch(/; asking you$/);
     });
 
-    it("gets no key and no event once its ticket is closed, and no question, as on Claude Code", async () => {
+    it("gets no key, no event, no note and no question once its ticket is closed, as on Claude Code", async () => {
       const { w } = await covered();
       await w.ticket(TICKET, { closed: true });
-      await w.run();
+      expect(about(await w.run())).toEqual([]);
       expect(w.tmux.keys).toEqual([]);
       expect(await uses(w)).toEqual([]);
       expect(await trustQuestions(w)).toEqual([]);
