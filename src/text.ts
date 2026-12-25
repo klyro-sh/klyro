@@ -86,3 +86,10 @@ export function shellQuote(word: string): string {
 export function singleQuoted(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
+
+/** The names of a runtime's `projectConfig` as a question lists them after "has no"; with none, what they are. */
+export function anyOf(names: readonly string[]): string {
+  const last = names.at(-1);
+  if (last === undefined) return "project settings";
+  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
+}

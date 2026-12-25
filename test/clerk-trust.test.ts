@@ -2,7 +2,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { access, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import type { Decision } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -13,7 +13,7 @@ import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
 import { repoTrustDecisionId, repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
-import { anyOf, TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
+import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
@@ -22,10 +22,11 @@ import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
-import { type RuntimeKind, type RuntimeScreen, runtimeScreenFor, runtimeScreenOfKind } from "../src/runtimes/index.js";
+import { type RuntimeKind, type RuntimeScreen, SESSION_SCREENS } from "../src/runtimes/index.js";
 import { KEY_MAY_BE_SENT } from "../src/sessions/service.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
+import { anyOf } from "../src/text.js";
 import { FakeClock, tempDir } from "./helpers.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 
@@ -82,35 +83,22 @@ class FakeTmux implements TmuxHost {
   }
 }
 
-/**
- * With `codex`, workers run on Codex CLI and managers on Claude Code; `kind`
- * is what the clerk then takes the worker's runtime for. With `linkedState`
- * the state folder is a link.
- */
-async function world(options: { home?: string; folderTrust?: string[]; codex?: boolean; kind?: RuntimeKind; linkedState?: boolean } = {}) {
-  const config = parseConfig(options.codex === true ? { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } } : {});
+interface WorldOptions {
+  readonly home?: string;
+  readonly folderTrust?: string[];
+  /** The config the sessions run on; unset, the default one. */
+  readonly config?: KlyroConfig;
+  /** The state folder; unset, a new one. */
+  readonly stateDir?: string;
+  /** Each role's screen as the sessions read it, and as the clerk does; unset, Claude Code's. */
+  readonly screens?: { readonly service: (role: SessionRecord["role"]) => RuntimeScreen; readonly clerk: (role: SessionRecord["role"]) => RuntimeScreen };
+}
+
+async function world(options: WorldOptions = {}) {
+  const config = options.config ?? parseConfig({});
   const dir = await tempDir();
-  const stateDir = join(dir, "state");
-  if (options.linkedState === true) await symlink(await tempDir(), stateDir);
-  else await mkdir(stateDir, { recursive: true });
-  /** `onConfigRead` runs before each look of the clerk for project settings files; `managerOnCodex` puts managers on Codex CLI too. */
-  const hooks: { onConfigRead?: () => void; managerOnCodex?: boolean } = {};
-  const codexScreens = (role: SessionRecord["role"]): RuntimeScreen => {
-    if (role === "manager" && hooks.managerOnCodex === true) return runtimeScreenOfKind("codex");
-    const screen = runtimeScreenFor(config, role);
-    const { trust } = screen.reader;
-    const reader = {
-      ...screen.reader,
-      trust: {
-        ...trust,
-        get projectConfig() {
-          hooks.onConfigRead?.();
-          return trust.projectConfig;
-        },
-      },
-    };
-    return { ...screen, reader, ...(role === "worker" && options.kind !== undefined ? { kind: options.kind } : {}) };
-  };
+  const stateDir = options.stateDir ?? join(dir, "state");
+  await mkdir(stateDir, { recursive: true });
   const projects = join(dir, "projects");
   const clock = new FakeClock();
   const registry = new SessionRegistry(join(stateDir, "sessions.json"), { clock });
@@ -124,7 +112,7 @@ async function world(options: { home?: string; folderTrust?: string[]; codex?: b
     clock,
     env: { CLAUDE_CONFIG_DIR: dirname(projects), KLYRO_STATE_DIR: stateDir },
     home: options.home ?? "/home/owner",
-    ...(options.codex === true ? { screens: (role: SessionRecord["role"]) => (hooks.managerOnCodex === true ? runtimeScreenOfKind("codex") : runtimeScreenFor(config, role)) } : {}),
+    ...(options.screens === undefined ? {} : { screens: options.screens.service }),
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
   await tracks.add(parseTicketRef(TRACK), new Date(clock.now()));
@@ -229,7 +217,7 @@ async function world(options: { home?: string; folderTrust?: string[]; codex?: b
       clock,
       dryRun,
       inbox: inboxView,
-      ...(options.codex === true ? { screens: codexScreens } : {}),
+      ...(options.screens === undefined ? {} : { screens: options.screens.clerk }),
       ...(options.folderTrust === undefined ? {} : { gates: { ...parseConfig({}).gates, folderTrust: options.folderTrust } }),
     });
   const run = (dryRun = false): Promise<ClerkReport> => clerk(dryRun).run();
@@ -312,7 +300,7 @@ async function world(options: { home?: string; folderTrust?: string[]; codex?: b
     );
   };
 
-  return { dir, stateDir, hooks, appended, ticket, approve, wt, workerFor, projects, clock, registry, tmux, svc, tracks, store, inbox, state, run, posts, failActed, stops, holds, fail, prompt, worker, worker3, manager, idOf, sign, signBatch, forge, file, decisionFiles };
+  return { dir, stateDir, appended, ticket, approve, wt, workerFor, projects, clock, registry, tmux, svc, tracks, store, inbox, state, run, posts, failActed, stops, holds, fail, prompt, worker, worker3, manager, idOf, sign, signBatch, forge, file, decisionFiles };
 }
 
 type World = Awaited<ReturnType<typeof world>>;
@@ -1774,9 +1762,36 @@ describe("a worker on Codex CLI", () => {
   const clonePath = (w: World) => join(w.stateDir, "repos", "o", "r");
   const codexPrompt = async (w: World, folder: string) => plainScreen(trustScreen({ folder, clone: await realpath(clonePath(w)) }));
 
+  interface CodexOptions extends WorldOptions {
+    /** Put managers on Codex CLI too; unset, they run on Claude Code. */
+    readonly managers?: boolean;
+    /** The kind the clerk takes the worker's runtime for; unset, `codex`. */
+    readonly kind?: RuntimeKind;
+    /** Runs before the clerk's `n`th look for project settings files, from 1. */
+    readonly beforeLook?: (n: number) => void;
+  }
+  /** A world whose workers run on Codex CLI. */
+  function codexWorld({ managers = false, kind = "codex", beforeLook, ...options }: CodexOptions) {
+    const { codex } = SESSION_SCREENS;
+    const { trust } = codex.reader;
+    let looks = 0;
+    // The clerk reads `projectConfig` once at the start of each look.
+    const watched = {
+      ...trust,
+      get projectConfig() {
+        beforeLook?.(++looks);
+        return trust.projectConfig;
+      },
+    };
+    const ofWorker: RuntimeScreen = { ...codex, kind, reader: { ...codex.reader, trust: watched } };
+    const pick = (worker: RuntimeScreen) => (role: SessionRecord["role"]) => (role === "worker" ? worker : managers ? codex : SESSION_SCREENS["claude-code"]);
+    const config = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
+    return world({ ...options, config, screens: { service: pick(codex), clerk: pick(ofWorker) } });
+  }
+
   /** A worker at Codex's prompt in its own worktree, with its ticket working. */
-  async function codexWorker(options: { folderTrust?: string[]; linkedState?: boolean; kind?: RuntimeKind } = {}) {
-    const w = await world({ codex: true, ...options });
+  async function codexWorker(options: CodexOptions = {}) {
+    const w = await codexWorld(options);
     await w.ticket(TICKET);
     await mkdir(clonePath(w), { recursive: true });
     const r = await w.workerFor(W, TICKET);
@@ -2000,7 +2015,7 @@ describe("a worker on Codex CLI", () => {
 
   describe.each(["approval", "gate"] as const)("under the %s of its repository", (kind) => {
     /** A worker at Codex's prompt whose repository has a new approval, or is on the list. */
-    async function covered(options: { linkedState?: boolean; kind?: RuntimeKind } = {}) {
+    async function covered(options: CodexOptions = {}) {
       const made = await codexWorker({ ...options, ...(kind === "gate" ? { folderTrust: ["o/r"] } : {}) });
       const approval = kind === "approval" ? (await made.w.approve()).id : "";
       const how = kind === "approval" ? `standing approval ${approval} for o/r` : "gates.folderTrust for o/r";
@@ -2036,7 +2051,9 @@ describe("a worker on Codex CLI", () => {
     });
 
     it("gets one Enter with the state folder itself behind a link", async () => {
-      const { w } = await covered({ linkedState: true });
+      const stateDir = join(await tempDir(), "state");
+      await symlink(await tempDir(), stateDir);
+      const { w } = await covered({ stateDir });
       await w.run();
       expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
       expect(await trustQuestions(w)).toEqual([]);
@@ -2127,17 +2144,20 @@ describe("a worker on Codex CLI", () => {
     });
 
     it.each(places)("gets the same when hooks appear in %s between the check and the key", async (where, folderOf) => {
-      const made = await covered();
-      const folder = join(folderOf(made.w, made.r), ".codex");
-      let looks = 0;
-      made.w.hooks.onConfigRead = () => {
-        looks += 1;
-        if (looks !== 2) return;
-        mkdirSync(folder);
-        writeFileSync(join(folder, "hooks.json"), "{}");
-      };
+      let folder = "";
+      const looks: number[] = [];
+      const made = await covered({
+        beforeLook: (n) => {
+          looks.push(n);
+          // The first look is the check, the second the one right before the key.
+          if (n !== 2) return;
+          mkdirSync(folder);
+          writeFileSync(join(folder, "hooks.json"), "{}");
+        },
+      });
+      folder = join(folderOf(made.w, made.r), ".codex");
       await toTheWindow(made, `.codex/hooks.json in ${where}`);
-      expect(looks).toBe(2);
+      expect(looks).toEqual([1, 2]);
     });
 
     it.each(places)("gets the same for settings that cannot be ruled out in %s", async (where, folderOf) => {
@@ -2192,11 +2212,10 @@ describe("a worker on Codex CLI", () => {
     });
 
     it("covers no manager on Codex", async () => {
-      const { w } = await covered();
+      const { w } = await covered({ managers: true });
       w.tmux.sessions.delete(W);
       await w.registry.remove(W);
       const m = await w.manager();
-      w.hooks.managerOnCodex = true;
       w.tmux.screens.set(M, plainScreen(trustScreen({ folder: m.cwd })));
       await w.run();
       expect(w.tmux.keys).toEqual([]);

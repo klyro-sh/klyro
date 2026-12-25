@@ -104,18 +104,21 @@ export function screenReaderFor(config: KlyroConfig, role: "manager" | "worker" 
 
 /** The screen reader and display name of the runtime a session role uses, resolved once: the one place both are picked. */
 export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker" | "triage"): RuntimeScreen {
-  const runtime = resolveRuntime(config, roleRuntime(config, role));
+  return screenOf(resolveRuntime(config, roleRuntime(config, role)));
+}
+
+function screenOf(runtime: KnownRuntime): RuntimeScreen {
   return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
 }
 
 /**
- * The screen reader and display name of every runtime of a kind that runs
- * sessions, whatever the config names: for a text about the kind.
+ * The screen reader and display name of each kind with a screen of its own,
+ * whatever the config names: for a text about the kind.
  */
-export function runtimeScreenOfKind(kind: "claude-code" | "codex"): RuntimeScreen {
-  const runtime = kind === "codex" ? codexRuntime(kind, { command: CODEX_DEFAULT_COMMAND }) : claudeCodeRuntime(kind, CLAUDE_CODE_DEFAULTS);
-  return { reader: runtime.screen, runtimeName: runtime.displayName, kind };
-}
+export const SESSION_SCREENS = {
+  "claude-code": screenOf(claudeCodeRuntime("claude-code", CLAUDE_CODE_DEFAULTS)),
+  codex: screenOf(codexRuntime("codex", { command: CODEX_DEFAULT_COMMAND })),
+} as const satisfies Partial<Record<RuntimeKind, RuntimeScreen>>;
 
 /** The session roles whose transcripts the cost reports read. */
 export type TranscriptRole = "manager" | "worker" | "triage";

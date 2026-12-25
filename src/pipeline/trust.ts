@@ -16,8 +16,8 @@ import { type SessionService, type SessionView, TrustKeySentError, type TrustPro
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
-import { safeText } from "../text.js";
-import { type ActiveApproval, anyOf, expiryReason, FOLDER_TRUST_KINDS, type FolderTrustSource, folderTrustSource, standingApproval } from "./repo-trust.js";
+import { anyOf, safeText } from "../text.js";
+import { type ActiveApproval, expiryReason, FOLDER_TRUST_KINDS, type FolderTrustSource, folderTrustSource, standingApproval } from "./repo-trust.js";
 import { type ClerkState, type ClerkStateStore, SENT_RETENTION_MS } from "./state.js";
 
 /** Which of `names` (a runtime's `projectConfig`) exist under `folder`: lstat only, never read; an error other than not-found counts as present. */
@@ -60,8 +60,6 @@ async function blockingConfig(runtime: RuntimeScreen, record: SessionView["recor
   }
   return found;
 }
-
-export { anyOf } from "./repo-trust.js";
 
 /**
  * How long after the owner's signed `trust` answer was marked acted on the

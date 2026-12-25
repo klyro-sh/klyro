@@ -1,7 +1,8 @@
 import { createHash } from "node:crypto";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, REPO_TRUST_ASK_EACH_TIME } from "../decisions/model.js";
-import { type RuntimeKind, runtimeScreenOfKind } from "../runtimes/index.js";
+import { type RuntimeKind, SESSION_SCREENS } from "../runtimes/index.js";
+import { anyOf } from "../text.js";
 
 export { isRepoName } from "../patterns.js";
 
@@ -27,15 +28,8 @@ const KINDS_WITHOUT_FIELD: readonly RuntimeKind[] = ["claude-code"];
 /** The display names of those of `kinds` that Klyro uses an approval or the list for, such as "Claude Code and Codex CLI". */
 export function folderTrustNames(kinds: readonly RuntimeKind[]): string {
   return FOLDER_TRUST_KINDS.filter((kind) => kinds.includes(kind))
-    .map((kind) => runtimeScreenOfKind(kind).runtimeName)
+    .map((kind) => SESSION_SCREENS[kind].runtimeName)
     .join(" and ");
-}
-
-/** The names of a runtime's `projectConfig` as a question lists them after "has no"; with none, what they are. */
-export function anyOf(names: readonly string[]): string {
-  const last = names.at(-1);
-  if (last === undefined) return "project settings";
-  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
 }
 
 /** The option the owner signs to grant the approval, and the one that ends it. */
@@ -61,8 +55,8 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
   const name = repo.toLowerCase();
   const [owner = "", short = ""] = name.split("/");
   const expiresAt = new Date(now + REPO_TRUST_MS).toISOString();
-  const claude = runtimeScreenOfKind("claude-code");
-  const codex = runtimeScreenOfKind("codex");
+  const claude = SESSION_SCREENS["claude-code"];
+  const codex = SESSION_SCREENS.codex;
   const claudeFiles = claude.reader.trust.projectConfig;
   return {
     id: repoTrustDecisionId(name),
