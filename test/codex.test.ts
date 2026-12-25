@@ -16,10 +16,10 @@ it("keeps Claude as the default and rejects unknown runtime values", () => {
 });
 const codex = (deps: RuntimeDeps = {}) => resolveRuntime(parseConfig({ runtimes: { cx: { kind: "codex" } } }), "cx", deps);
 
-it("has what a session needs but pre-tool-hook, without which no session role runs on it", async () => {
+it("has what a worker's session needs, pre-tool-hook too", async () => {
   const runtime = codex();
-  expect([...runtime.capabilities]).toEqual(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
-  // Its hooks are read, but none is registered, so no session runs on them.
+  expect([...runtime.capabilities]).toEqual(["pre-tool-hook", "file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+  // The hooks a session's settings file registers.
   expect(runtime.hooks).toBe(CODEX_HOOKS);
   const policy = { role: "worker", autoCompactPercent: null, remoteControl: "owner", ownMcpAddresses: [], sandbox: null, rules: [] } as const;
   expect(runtime.security.render(policy)).toEqual(policy);
@@ -29,7 +29,7 @@ it("has what a session needs but pre-tool-hook, without which no session role ru
   expect(await runtime.delivery.prepare(unasked, { inUse: [], now: 0 })).toEqual({ pluginDir: null });
   // The session-start hook prints the playbook, and the Roles page the same appendix.
   expect(runtime.delivery).toMatchObject({ rulesAppendix: "codex.md", playbookInText: true });
-  // Its session files are read, though Klyro starts none.
+  // The session files of the workers Klyro starts there.
   expect(runtime.transcripts?.({}, "/klyro-test/home").location).toBe("/klyro-test/home/.local/state/klyro/codex-home/sessions");
 });
 
@@ -51,12 +51,12 @@ function startsUnheld(runtime: Pick<ReturnType<typeof codex>, "capabilities" | "
   }
 }
 
-it("does not declare pre-tool-hook before a launch passes the profile that holds the file rules", () => {
+it("declares pre-tool-hook, and a launch passes the profile that holds the file rules", () => {
   const runtime = codex();
+  expect(runtime.capabilities.has("pre-tool-hook")).toBe(true);
   expect(startsUnheld(runtime)).toBe(false);
-  // What the check is for: `file-deny-rules` is declared, so `pre-tool-hook` alone would open the gate.
-  const opened = { capabilities: new Set([...runtime.capabilities, "pre-tool-hook" as const]), launchArgs: runtime.launchArgs };
-  expect(startsUnheld(opened)).toBe(false);
+  // What the check is for: a made-up runtime with the same capabilities whose launch no profile holds.
+  const opened = { capabilities: runtime.capabilities };
   expect(startsUnheld({ ...opened, launchArgs: () => expect.fail("no launch") })).toBe(true);
   expect(startsUnheld({ ...opened, launchArgs: () => ["codex"] })).toBe(true);
   expect(startsUnheld({ ...opened, launchArgs: () => ["codex", "--profile", "klyro-0"] })).toBe(false);

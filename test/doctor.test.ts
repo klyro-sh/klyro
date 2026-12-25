@@ -1,8 +1,8 @@
 import { generateKeyPairSync } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, realpath, writeFile, rm } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { bypassGaps, ruleGaps, tokenGaps } from "../src/doctor.js";
 import { WAITING_REASON } from "../src/janitor/janitor.js";
 import { type CheckResult, fixText, formatReport, PROTECTION_CACHE_MS, PROTECTION_RETRY_MS, runDoctor, RUNTIME_PROBE_CACHE_MS, SANDBOX_CACHE_MS, tmuxTooOld, type DoctorDeps } from "../src/doctor.js";
@@ -21,17 +21,10 @@ import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
-import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
 vi.mock("../src/runtimes/codex/session-readiness.js", () => ({ sessionSandboxReadiness: vi.fn(async () => { throw new Error("a doctor test ran the Codex session check"); }) }));
-
-// The real Codex runtime; one test gives it the last capability it lacks.
-vi.mock("../src/runtimes/codex/index.js", async (original) => {
-  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
-  return { ...real, codexRuntime: vi.fn(real.codexRuntime) };
-});
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -101,11 +94,12 @@ describe("runDoctor", () => {
       return (name: string) => checks.find((r) => r.name === name);
     };
     const on = await rows(true);
-    expect(on("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
+    const refusal = { status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: Codex CLI runs only worker sessions in Klyro") };
+    expect(on("runtime cx")).toMatchObject(refusal);
     expect(on("runtime claude-code")?.status).toBe("ok");
     expect(on("sandbox")?.status).toBe("ok");
     const off = await rows(false);
-    expect(off("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
+    expect(off("runtime cx")).toMatchObject(refusal);
     expect(off("sandbox")).toMatchObject({ status: "warn", detail: expect.stringContaining("off (sessions.sandbox.enabled)") });
   });
 
@@ -121,37 +115,15 @@ describe("runDoctor", () => {
     expect(await row("claude-code")).toEqual({ name: "sandbox", status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox", fixes });
   });
 
-  it("names a manager on a runtime that has every capability and runs workers alone", async () => {
-    const made = vi.mocked(codexRuntime);
-    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
-    made.mockImplementation((...args) => {
-      const runtime = real(...args);
-      return { ...runtime, displayName: "Made Up", capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
-    });
-    try {
-      const d = await deps();
-      await mkdir(dirname(d.paths.configFile), { recursive: true });
-      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { manager: { runtime: "cx" }, triage: { runtime: "claude-code" } } }));
-      const row = (await runDoctor(d)).find((r) => r.name === "runtime cx");
-      expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(/\. manager cannot run on runtime cx: Made Up runs only worker sessions in Klyro$/) });
-    } finally {
-      made.mockImplementation(real);
-    }
+  it("names a manager on Codex, which runs workers alone", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { manager: { runtime: "cx" }, triage: { runtime: "claude-code" } } }));
+    const row = (await runDoctor(d)).find((r) => r.name === "runtime cx");
+    expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(/\. manager cannot run on runtime cx: Codex CLI runs only worker sessions in Klyro$/) });
   });
 
-  describe("the sessions of a worker on a Codex that lacks nothing", () => {
-    const made = vi.mocked(codexRuntime);
-    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
-    beforeAll(() => {
-      made.mockImplementation((...args) => {
-        const runtime = real(...args);
-        return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
-      });
-    });
-    afterAll(() => {
-      made.mockImplementation(real);
-    });
-
+  describe("the sessions of a worker on Codex", () => {
     const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
     const PICK = { ...WORKER, inbox: { blindPickRuntime: "cx" } };
     const HELPER = { ...WORKER, sessions: { ...WORKER.sessions, agentRuntimes: { "klyro-code-reviewer": "cx" } } };
@@ -167,7 +139,7 @@ describe("runDoctor", () => {
         if (args[0] === "--version") return { stdout: `codex-cli ${version}` };
         return { stdout: args[0] === "login" ? own : "KLYRO_READ_ONLY_OK" };
       });
-      const d = await deps({ run, env: { GITHUB_TOKEN: "test-token", HOME: await tempDir() }, now: Date.UTC(2026, 11, 10, 12) });
+      const d = await deps({ run, env: { GITHUB_TOKEN: "test-token", HOME: await tempDir() }, home: await tempDir(), now: Date.UTC(2026, 11, 10, 12) });
       await mkdir(dirname(d.paths.configFile), { recursive: true });
       await writeFile(d.paths.configFile, JSON.stringify(config));
       const home = join(await realpath(d.paths.stateDir).catch(() => d.paths.stateDir), "codex-home");
@@ -189,6 +161,7 @@ describe("runDoctor", () => {
     it.each(["Not logged in", "something else"])("is ok while they are signed in and only the worker uses it, whatever the owner's home says: %s", async (own) => {
       const { row } = await setUp(WORKER, { own, sessions: true });
       expect(await row()).toEqual({ name: "runtime cx", status: "ok", detail: `Codex CLI 0.180.0; ${IN}` });
+      expect(await row("sandbox")).toEqual({ name: "sandbox", status: "ok", detail: "it held" });
     });
 
     it.each([["the blind pick", PICK], ["a helper", HELPER]])("keeps the owner's own sign-in while %s uses it", async (_name, config) => {
@@ -277,7 +250,7 @@ describe("runDoctor", () => {
     const rows = async (support: { ok: boolean; detail: string }, whenUnavailable: string, role = "worker") => {
       // A new cache each time: doctor keeps the answer for an hour.
       const made = await deps();
-      const d = { ...made, env: { ...made.env, PATH: "/klyro-test/bin" } };
+      const d = { ...made, env: { ...made.env, PATH: "/klyro-test/bin" }, home: await tempDir() };
       used = d.paths.stateDir;
       if (role === "worker") readiness.mockResolvedValueOnce(support);
       await mkdir(dirname(d.paths.configFile), { recursive: true });
@@ -285,16 +258,14 @@ describe("runDoctor", () => {
       const checks = await runDoctor(d);
       return { sandbox: checks.find((r) => r.name === "sandbox"), runtime: checks.find((r) => r.name === "runtime cx") };
     };
-    const refusal = { status: "fail", detail: expect.stringContaining("worker cannot run on runtime cx: it lacks pre-tool-hook") };
     const yes = await rows({ ok: true, detail: "it held" }, "refuse");
     expect(yes.sandbox).toEqual({ name: "sandbox", status: "ok", detail: "it held" });
-    expect(yes.runtime).toMatchObject(refusal);
-    expect(yes.runtime?.detail).not.toContain("os-sandbox");
+    expect(yes.runtime?.detail).not.toContain("cannot run");
     expect(readiness).toHaveBeenCalledExactlyOnceWith("cx-cli", "darwin", expect.any(Function), { stateDir: used, path: "/klyro-test/bin" });
     for (const whenUnavailable of ["refuse", "guard-only"]) {
       const no = await rows({ ok: false, detail: "it did not hold" }, whenUnavailable);
       expect(no.sandbox).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });
-      expect(no.runtime).toMatchObject(refusal);
+      expect(no.runtime?.detail).not.toContain("cannot run");
     }
     readiness.mockClear();
     const { sandbox } = await rows({ ok: true, detail: "" }, "refuse", "triage");
@@ -1744,7 +1715,6 @@ describe("the github budget check", () => {
     const d = await deps();
     await mkdir(join(d.paths.stateDir, "github-budget"), { recursive: true });
     await writeFile(join(d.paths.stateDir, "elsewhere"), "");
-    const { symlink } = await import("node:fs/promises");
     await symlink(join(d.paths.stateDir, "elsewhere"), join(d.paths.stateDir, "github-budget", `${new Date(NOW).toISOString().slice(0, 13)}.jsonl`));
     expect(await budget(d)).toMatchObject({ status: "warn", detail: expect.stringContaining("could not be read") });
   });

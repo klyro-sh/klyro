@@ -380,11 +380,10 @@ describe("the files of earlier launches", () => {
   });
 });
 
-it("a worker starts and is restored through the session service, with the capability gate passed by hand", async () => {
+it("a worker starts and is restored through the session service", async () => {
   const ticket = parseTicketRef("octo/app#12");
   const name = SessionService.nameFor("worker", ticket);
-  const codex = codexRuntime("cx", { command: "codex" });
-  const runtime = { ...codex, capabilities: new Set([...codex.capabilities, "pre-tool-hook" as const]) };
+  const runtime = codexRuntime("cx", { command: "codex" });
   const started: NewSessionOptions[] = [];
   let live: { name: string; alive: boolean; createdAt: string }[] = [];
   const tmux: TmuxHost = {

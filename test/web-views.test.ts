@@ -1,5 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
-import { configRuntimeOf, type RuntimeOf, sessionRuntimeIds } from "../src/runtimes/catalog.js";
+import { configRuntimeOf, sessionRuntimeIds } from "../src/runtimes/catalog.js";
 import { GITHUB_BUDGET_CHECK } from "../src/github/budget.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -814,17 +814,15 @@ describe("Settings view: runtimes", () => {
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
   });
 
-  it("offers every session role the Claude Code runtimes alone, beside a codex and a local one", async () => {
+  it("offers a codex runtime to the worker alone, and a local one to no session role", async () => {
     const w = await world({ config: { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { sessionIds, roleIds } = (await w.views.settings()).settings.runtimes;
     const both = ["claude-code", "second"];
-    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: both, triage: both } });
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: ["claude-code", "second", "cx"], triage: both } });
   });
 
   it("offers a runtime that runs workers alone to the worker only", () => {
-    const real = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
-    // Codex's own traits, with the last capability it lacks.
-    const runtimeOf: RuntimeOf = (id) => ({ ...real(id), capabilities: new Set([...real(id).capabilities, "pre-tool-hook"]) });
+    const runtimeOf = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
     expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
       sessionIds: ["claude-code"],
       roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
@@ -848,9 +846,13 @@ describe("Settings view: runtimes", () => {
     expect(helperIds).not.toContain("desk");
   });
 
-  it("offers a codex runtime to no session role, also while a helper is bound to it", async () => {
+  it("offers a codex runtime to the worker and not as the default, also while a helper is bound to it", async () => {
     const w = await world({ config: { runtimes: { cx: { kind: "codex" } }, sessions: { agentRuntimes: { "klyro-code-reviewer": "cx" } } } });
-    expect((await w.views.settings()).settings.runtimes).toMatchObject({ ids: ["claude-code", "cx"], sessionIds: ["claude-code"] });
+    expect((await w.views.settings()).settings.runtimes).toMatchObject({
+      ids: ["claude-code", "cx"],
+      sessionIds: ["claude-code"],
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+    });
   });
 
   it("keeps a role's own runtime apart from the effective one in its choices", async () => {
