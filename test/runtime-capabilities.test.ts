@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type KlyroConfig, parseConfig } from "../src/config.js";
-import { capabilityRefusal, missingCapabilities } from "../src/runtimes/capabilities.js";
+import { capabilityRefusal, missingCapabilities, roleRefusal } from "../src/runtimes/capabilities.js";
 import { type KnownRuntime, resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
 import type { Role, SessionRecord } from "../src/sessions/registry.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -29,6 +29,12 @@ function configWith(role?: Role, raw: Raw = {}): KlyroConfig {
 function stub(...lacks: RuntimeCapability[]): KnownRuntime {
   const real = resolveRuntime(parseConfig({}), "claude-code");
   return { ...real, id: "fake", capabilities: new Set(RUNTIME_CAPABILITIES.filter((c) => !lacks.includes(c))) };
+}
+
+/** A made-up runtime under the id `fake` that Klyro can hold only for a worker, through its sandbox; without the capabilities in `lacks`. */
+function workerOnly(...lacks: RuntimeCapability[]): KnownRuntime {
+  const runtime = stub(...lacks);
+  return { ...runtime, displayName: "Made Up", sessionRoles: ["worker"], security: { ...runtime.security, sandboxRequired: true } };
 }
 
 const GUARD_ONLY: Raw = { sessions: { sandbox: { whenUnavailable: "guard-only" } } };
@@ -105,6 +111,38 @@ describe("missingCapabilities", () => {
     const runtime = stub("os-sandbox", "pre-tool-hook");
     const missing = missingCapabilities("worker", runtime, configWith());
     expect(capabilityRefusal("worker", runtime, missing)).toBe("worker cannot run on runtime fake: it lacks pre-tool-hook, os-sandbox");
+  });
+});
+
+describe("roleRefusal", () => {
+  const off = configWith(undefined, SANDBOX_OFF);
+
+  it("names a missing capability first, whatever else applies", () => {
+    expect(roleRefusal("manager", workerOnly("pre-tool-hook"), off)).toBe("manager cannot run on runtime fake: it lacks pre-tool-hook");
+    expect(roleRefusal("worker", workerOnly("pre-tool-hook"), off)).toBe("worker cannot run on runtime fake: it lacks pre-tool-hook");
+  });
+
+  it("then a role the runtime does not run, naming those it does in their own order", () => {
+    for (const config of [configWith(), off]) {
+      for (const role of ["manager", "triage"] as const) expect(roleRefusal(role, workerOnly(), config)).toBe(`${role} cannot run on runtime fake: Made Up runs only worker sessions in Klyro`);
+    }
+    // A worker it does not run: its role is named before the sandbox setting.
+    expect(roleRefusal("worker", { ...workerOnly(), sessionRoles: ["triage", "manager"] }, off)).toBe("worker cannot run on runtime fake: Made Up runs only manager and triage sessions in Klyro");
+  });
+
+  it("then a worker with the sandbox setting off, only where the runtime needs its sandbox", () => {
+    expect(roleRefusal("worker", workerOnly(), off)).toBe("worker cannot run on runtime fake: it needs sessions.sandbox.enabled");
+    expect(roleRefusal("worker", { ...stub(), sessionRoles: ["worker"] }, off)).toBeUndefined();
+  });
+
+  it("gives nothing for a worker on a runtime with everything, nor for any role on one that names no roles", () => {
+    expect(roleRefusal("worker", workerOnly(), configWith())).toBeUndefined();
+    expect(roleRefusal("worker", workerOnly(), configWith(undefined, GUARD_ONLY))).toBeUndefined();
+    expect(stub().sessionRoles).toBeUndefined();
+    for (const role of ROLES) for (const config of [configWith(), off]) expect(roleRefusal(role, stub(), config)).toBeUndefined();
+    // The sandbox a runtime needs is a worker's: the others have none anywhere.
+    const needing = { ...workerOnly(), sessionRoles: ROLES };
+    for (const role of ["manager", "triage"] as const) expect(roleRefusal(role, needing, off)).toBeUndefined();
   });
 });
 
@@ -209,11 +247,13 @@ describe("role settings the runtime cannot honour", () => {
 
 describe("the gate at a restore", () => {
   /** A session started while its role's runtime was whole, then judged by a service whose `fake` runtime lacks `lacks`. */
-  async function startedThenBound(role: "worker" | "manager", raw: Raw, ...lacks: RuntimeCapability[]) {
+  const startedThenBound = (role: "worker" | "manager", raw: Raw, ...lacks: RuntimeCapability[]) => startedThenOn(stub(...lacks), role, raw);
+
+  /** A session started on Claude Code, then judged by a service whose `fake` runtime is `runtime`, under the config `now`. */
+  async function startedThenOn(runtime: KnownRuntime, role: "worker" | "manager", raw: Raw, now: Raw = raw) {
     const w = await world(configWith(undefined, raw), stub());
     const { record }: { record: SessionRecord } = role === "worker" ? await w.svc.startWorker(TICKET, { track: TRACK }) : await w.svc.startManager(TRACK);
-    const runtime = stub(...lacks);
-    const deps = { ...w.deps, config: configWith(role, raw), resolveRuntime: (c: KlyroConfig, id: string) => (id === "fake" ? runtime : resolveRuntime(c, id)) };
+    const deps = { ...w.deps, config: configWith(role, now), resolveRuntime: (c: KlyroConfig, id: string) => (id === "fake" ? runtime : resolveRuntime(c, id)) };
     const svc = new SessionService(deps);
     w.tmux.newSession.mockClear();
     w.host.support.mockClear();
@@ -252,6 +292,19 @@ describe("the gate at a restore", () => {
     expect(report.restored).toEqual([]);
     expect(report.failed).toEqual([{ session: w.record.name, ref: "o/r#12", reason: "worker cannot run on runtime fake: it lacks os-sandbox" }]);
     expect(w.sandboxSupport).not.toHaveBeenCalled();
+    expect(w.host.support).not.toHaveBeenCalled();
+    expect(w.tmux.newSession).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["a manager on a runtime that runs workers alone", "manager", {}, "manager cannot run on runtime fake: Made Up runs only worker sessions in Klyro"],
+    ["a worker started before the sandbox setting was turned off", "worker", SANDBOX_OFF, "worker cannot run on runtime fake: it needs sessions.sandbox.enabled"],
+  ] as const)("fails the restore of %s, and starts nothing", async (_what, role, now, reason) => {
+    const w = await startedThenOn(workerOnly(), role, {}, now);
+    w.live.clear();
+    const report = await w.restore.run({ dryRun: false });
+    expect(report.restored).toEqual([]);
+    expect(report.failed).toEqual([{ session: w.record.name, ref: role === "manager" ? "o/r#1" : "o/r#12", reason }]);
     expect(w.host.support).not.toHaveBeenCalled();
     expect(w.tmux.newSession).not.toHaveBeenCalled();
   });

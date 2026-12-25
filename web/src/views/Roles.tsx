@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
-import { DEFAULT_RUNTIME_ID } from "../../../src/runtimes/choices";
+import { DEFAULT_RUNTIME_ID, rolesText, SESSION_ROLES } from "../../../src/runtimes/choices";
 import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
@@ -90,7 +90,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
       <h3>Sessions</h3>
       {view !== undefined && (
         <div className="setting-list">
-          <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />
+          <DefaultRuntimeRow saved={runtimes.default} ids={runtimes.sessionIds} roleIds={runtimes.roleIds} save={(key, value) => changeRuntime(key, value, view.passkey)} />
         </div>
       )}
       {(["manager", "worker", "triage"] as const).map((name) => {
@@ -108,7 +108,8 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                   setting={`sessions.${name}.runtime`}
                   configured={sessionValues[name].runtime}
                   fallbackText={name === "triage" ? `The manager's (${settings.manager.choices.runtime})` : `Default (${runtimes.default})`}
-                  ids={runtimes.sessionIds}
+                  ids={runtimes.roleIds[name]}
+                  role={name}
                   save={(key, value) => changeRuntime(key, value, view.passkey)}
                 />
               )}
@@ -177,11 +178,13 @@ function RoleSummary({ name, says, edited }: { name: string; says: readonly stri
  * A session role's or a read-only helper's runtime, or the blind pick's: the empty option is the fallback and
  * sends "null". The key is signed, so the save goes through saveConfig, which signs
  * with the passkey and refuses before one exists; DraftRow asks the catalogue's
- * confirm first. The Tailscale page only shows it.
+ * confirm first. The Tailscale page only shows it. The config also takes a runtime that cannot run the session role
+ * `role`: such a saved value stays an option, with what is wrong with it, until the owner picks another.
  */
-function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { setting: string; name?: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
+function RuntimeRow({ setting, name, configured, fallbackText, ids, role, save }: { setting: string; role?: string; name?: string; configured: string | null; fallbackText: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
   const staysOnMac = useStaysOnMac();
   if (staysOnMac(setting)) return <MacSettingRow setting={setting} name={name} value={configured ?? fallbackText} changed={configured !== null} />;
+  const refused = role !== undefined && configured !== null && !ids.includes(configured) ? [{ value: configured, label: `${configured} (cannot run ${role} sessions)` }] : [];
   return (
     <DraftRow
       setting={setting}
@@ -189,7 +192,7 @@ function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { se
       saved={sentValue(configured)}
       fallback="null"
       nullable
-      field={{ kind: "select", options: [{ value: "", label: fallbackText }, ...ids.map((id) => ({ value: id, label: id }))] }}
+      field={{ kind: "select", options: [{ value: "", label: fallbackText }, ...refused, ...ids.map((id) => ({ value: id, label: id }))] }}
       command={(value) => configCommand(setting, value)}
       save={(value) => save(setting, value)}
     />
@@ -197,21 +200,23 @@ function RuntimeRow({ setting, name, configured, fallbackText, ids, save }: { se
 }
 
 /**
- * The runtime of every role that names none. It offers only runtimes that run sessions. The config also takes one that
- * does not: such a saved value is shown with what is wrong with it, and stays until the owner picks another.
+ * The runtime of every role that names none. It offers only runtimes that run all three session roles. The config also
+ * takes one that runs some or none: such a saved value is shown with what is wrong with it, and stays until the owner picks another.
  */
-function DefaultRuntimeRow({ saved, ids, save }: { saved: string; ids: readonly string[]; save: (key: string, value: string) => Promise<Result> }) {
+function DefaultRuntimeRow({ saved, ids, roleIds, save }: { saved: string; ids: readonly string[]; roleIds: WebSettings["runtimes"]["roleIds"]; save: (key: string, value: string) => Promise<Result> }) {
   const setting = "defaultRuntime";
   const staysOnMac = useStaysOnMac();
   const runs = ids.includes(saved);
-  const note = runs ? undefined : `${saved} runs no sessions, so no session can start on it. Pick another runtime.`;
+  const some = rolesText(SESSION_ROLES.filter((role) => roleIds[role].includes(saved)));
+  const [what, blocked] = some === "" ? ["runs no sessions", "no session can"] : [`runs only ${some} sessions`, "the other roles cannot"];
+  const note = runs ? undefined : `${saved} ${what}, so ${blocked} start on it. Pick another runtime.`;
   if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={saved} changed={saved !== DEFAULT_RUNTIME_ID} note={note} />;
   return (
     <DraftRow
       setting={setting}
       saved={saved}
       fallback={DEFAULT_RUNTIME_ID}
-      field={{ kind: "select", options: [...(runs ? [] : [{ value: saved, label: `${saved} (runs no sessions)` }]), ...ids.map((id) => ({ value: id, label: id }))] }}
+      field={{ kind: "select", options: [...(runs ? [] : [{ value: saved, label: `${saved} (${what})` }]), ...ids.map((id) => ({ value: id, label: id }))] }}
       command={(value) => configCommand(setting, value)}
       note={note}
       save={(value) => save(setting, value)}

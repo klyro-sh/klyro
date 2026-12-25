@@ -5,8 +5,8 @@
  * shapes, written out here.
  */
 import { CLAUDE_CODE_CAPABILITIES, CLAUDE_CODE_CATALOG } from "./claude-code/index.js";
-import { CODEX_CAPABILITIES, CODEX_CATALOG } from "./codex/index.js";
-import type { RoleChoices } from "./choices.js";
+import { CODEX_CAPABILITIES, CODEX_CATALOG, CODEX_SESSION_ROLES } from "./codex/index.js";
+import { type RoleChoices, SESSION_ROLES, type SessionRole } from "./choices.js";
 import { LOCAL_PI_CAPABILITIES, LOCAL_PI_CATALOG } from "./local-pi/index.js";
 import { DEFAULT_RUNTIME_ID, type RuntimeCapability, type RuntimeCatalog, type RuntimeKind } from "./types.js";
 
@@ -24,10 +24,18 @@ export const RUNTIME_CAPABILITY_SETS: Readonly<Record<RuntimeKind, ReadonlySet<R
   "local-pi": LOCAL_PI_CAPABILITIES,
 };
 
+/** The session roles each runtime kind can run, as its runtime's `sessionRoles` says; all three for a kind whose runtime names none. */
+export const RUNTIME_SESSION_ROLES: Readonly<Record<RuntimeKind, readonly SessionRole[]>> = {
+  "claude-code": SESSION_ROLES,
+  codex: CODEX_SESSION_ROLES,
+  "local-pi": SESSION_ROLES,
+};
+
 /** What a catalog check needs to know of the runtime under an id. */
 export interface RuntimeTraits {
   readonly catalog: RuntimeCatalog;
   readonly capabilities: ReadonlySet<RuntimeCapability>;
+  readonly sessionRoles: readonly SessionRole[];
 }
 
 /** A runtime id's traits; called only with ids the config resolves. */
@@ -82,7 +90,7 @@ export interface CatalogInbox {
   readonly blindPickRuntime: string | null;
 }
 
-export type CatalogSessionRole = "manager" | "worker" | "triage";
+export type CatalogSessionRole = SessionRole;
 
 /** Each session role's built-in `autoCompactPercent` and `remoteControl`, which src/config.ts uses as the schema's defaults. */
 export const ROLE_CAPABILITY_DEFAULTS: Readonly<Record<CatalogSessionRole, { readonly autoCompactPercent: number | null; readonly remoteControl: "off" | "owner" }>> = {
@@ -90,8 +98,6 @@ export const ROLE_CAPABILITY_DEFAULTS: Readonly<Record<CatalogSessionRole, { rea
   worker: { autoCompactPercent: null, remoteControl: "off" },
   triage: { autoCompactPercent: null, remoteControl: "off" },
 };
-
-const SESSION_ROLES: readonly CatalogSessionRole[] = ["manager", "worker", "triage"];
 
 /** The runtime id a session role uses: its own, else `defaultRuntime`; the triage's null uses the manager's. */
 export function sessionRoleRuntime(config: { readonly defaultRuntime: string; readonly sessions: Pick<CatalogSessions, CatalogSessionRole> }, role: CatalogSessionRole): string {
@@ -290,7 +296,7 @@ export function configRuntimeOf(config: Pick<CapabilityConfig, "runtimes">): Run
   return (id) => {
     const kind = config.runtimes[id]?.kind ?? (id === DEFAULT_RUNTIME_ID ? "claude-code" : undefined);
     if (kind === undefined) throw new Error(`unknown runtime "${id}"`);
-    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind] };
+    return { catalog: RUNTIME_CATALOGS[kind], capabilities: RUNTIME_CAPABILITY_SETS[kind], sessionRoles: RUNTIME_SESSION_ROLES[kind] };
   };
 }
 
@@ -320,12 +326,22 @@ export function effectiveCapabilitySettings(
 }
 
 /**
- * Whether a session role may run on a runtime with these traits. Every role
- * needs the guard (src/runtimes/capabilities.ts), so one without
- * `pre-tool-hook` answers one-shot asks only.
+ * Whether the session role `role` may run on a runtime with these traits:
+ * the runtime names the role, and has the guard, which every role needs
+ * (src/runtimes/capabilities.ts). One without `pre-tool-hook` answers
+ * one-shot asks only.
  */
-export function runsSessions({ capabilities }: Pick<RuntimeTraits, "capabilities">): boolean {
-  return capabilities.has("pre-tool-hook");
+export function runsSessions(role: SessionRole, { capabilities, sessionRoles }: Pick<RuntimeTraits, "capabilities" | "sessionRoles">): boolean {
+  return capabilities.has("pre-tool-hook") && sessionRoles.includes(role);
+}
+
+/** Of `ids`, in their order: those each session role may run on, and those all three may, which the default runtime is picked from. */
+export function sessionRuntimeIds(ids: readonly string[], runtimeOf: RuntimeOf): { readonly sessionIds: string[]; readonly roleIds: Record<SessionRole, string[]> } {
+  const idsFor = (role: SessionRole) => ids.filter((id) => runsSessions(role, runtimeOf(id)));
+  return {
+    sessionIds: ids.filter((id) => SESSION_ROLES.every((role) => runsSessions(role, runtimeOf(id)))),
+    roleIds: { manager: idsFor("manager"), worker: idsFor("worker"), triage: idsFor("triage") },
+  };
 }
 
 /** What the pages may offer a session role, from its runtime. */

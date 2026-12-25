@@ -16,7 +16,7 @@ import type { ClerkState, Escalation, MergeHolds, StallEntry } from "../pipeline
 import { stallLine } from "../pipeline/watchdog.js";
 import type { RunnerWait } from "../pipeline/waits.js";
 import type { ShippedGitHub } from "../github/shipped-details.js";
-import { configRuntimeOf, missingHelperCapabilities, runsSessions, runtimeChoices, sessionRoleRuntime } from "../runtimes/catalog.js";
+import { configRuntimeOf, missingHelperCapabilities, runtimeChoices, sessionRoleRuntime, sessionRuntimeIds } from "../runtimes/catalog.js";
 import { shown } from "../shown.js";
 import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
@@ -442,7 +442,7 @@ export class WebViews {
     const ids = Object.keys(runtimeEntries(config));
     const runtimes = {
       ids,
-      sessionIds: ids.filter((id) => runsSessions(runtimeOf(id))),
+      ...sessionRuntimeIds(ids, runtimeOf),
       helperIds: ids.filter((id) => missingHelperCapabilities(runtimeOf(id).capabilities).length === 0),
       default: config.defaultRuntime,
       blindPick: config.inbox.blindPickRuntime,

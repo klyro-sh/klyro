@@ -476,7 +476,7 @@ export const settings = {
     manager: role,
     worker: { ...role, small: { model: "sonnet", effort: null } },
     triage: { ...role, model: null, effort: null },
-    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
+    runtimes: { ids: ["claude-code", "second", LOCAL_RUNTIME], sessionIds: ["claude-code", "second"], roleIds: { manager: ["claude-code", "second"], worker: ["claude-code", "second"], triage: ["claude-code", "second"] }, helperIds: ["claude-code", "second", LOCAL_RUNTIME], default: "claude-code", blindPick: "second" },
   },
   tracks: [
     { ref: LONG_REF, switches, looser: [] },

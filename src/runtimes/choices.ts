@@ -11,6 +11,15 @@ export type RuntimeKind = (typeof RUNTIME_KINDS)[number];
 /** The id that always resolves, with or without a `runtimes` entry of its own, and the default runtime. */
 export const DEFAULT_RUNTIME_ID = "claude-code";
 
+/** The session roles, in the order every text names them. */
+export const SESSION_ROLES = ["manager", "worker", "triage"] as const;
+export type SessionRole = (typeof SESSION_ROLES)[number];
+
+/** `roles` as a text names them, in the order of `SESSION_ROLES`, such as "manager and worker". */
+export function rolesText(roles: readonly SessionRole[]): string {
+  return SESSION_ROLES.filter((role) => roles.includes(role)).join(" and ");
+}
+
 /** What the pages offer a role, from the runtime it runs on (src/runtimes/catalog.ts builds it; src/web/shared.ts re-exports it for the pages). */
 export interface RoleChoices {
   /** The runtime id. */

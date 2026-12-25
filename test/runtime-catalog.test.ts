@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { parseConfig } from "../src/config.js";
-import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, helperAgentChoices, helperAgentModels, missingHelperCapabilities, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { type CatalogInput, capabilitySettings, catalogProblem, effectiveCapabilitySettings, helperAgentChoices, helperAgentModels, missingHelperCapabilities, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS, RUNTIME_SESSION_ROLES, type RuntimeOf } from "../src/runtimes/catalog.js";
+import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { CLAUDE_CODE_CATALOG } from "../src/runtimes/claude-code/index.js";
-import { resolveRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability } from "../src/runtimes/index.js";
+import { resolveRuntime, RUNTIME_CAPABILITIES, RUNTIME_KINDS, type RuntimeCapability } from "../src/runtimes/index.js";
 
 /** What a runtime without `helper-confinement` needs to run a manager's helper. */
 const HELPER_CAPABILITIES: readonly RuntimeCapability[] = ["tool-limits", "file-deny-rules", "pre-tool-hook"];
@@ -13,8 +14,8 @@ const config = (raw: Record<string, unknown> = {}) => parseConfig({ timeZone: "U
 const fakeRuntimeOf = (fakeCapabilities: readonly RuntimeCapability[] = []): RuntimeOf => {
   return (id) =>
     id === "fake"
-      ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set(fakeCapabilities) }
-      : { catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"] };
+      ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set(fakeCapabilities), sessionRoles: SESSION_ROLES }
+      : { catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"], sessionRoles: SESSION_ROLES };
 };
 
 type Sessions = CatalogInput["sessions"];
@@ -64,6 +65,13 @@ describe("runtime catalogs", () => {
     expect(resolveRuntime(config(), "claude-code").catalog).toBe(CLAUDE_CODE_CATALOG);
     expect(RUNTIME_CAPABILITY_SETS["claude-code"]).toEqual(resolveRuntime(config(), "claude-code").capabilities);
     expect([...RUNTIME_CAPABILITY_SETS["claude-code"]].sort()).toEqual(RUNTIME_CAPABILITIES.filter((c) => c !== "helper-confinement").sort());
+  });
+
+  it("gives each kind the session roles its runtime names, and all three when it names none", () => {
+    const local = { server: "rec", model: "flint" };
+    const runtimes = config({ runtimes: { codex: { kind: "codex" }, "local-pi": { kind: "local-pi", local } } });
+    for (const kind of RUNTIME_KINDS) expect(RUNTIME_SESSION_ROLES[kind], kind).toEqual(resolveRuntime(runtimes, kind).sessionRoles ?? SESSION_ROLES);
+    expect(RUNTIME_SESSION_ROLES).toEqual({ "claude-code": ["manager", "worker", "triage"], codex: ["worker"], "local-pi": ["manager", "worker", "triage"] });
   });
 
   it("finds no problem in the default config", () => {
@@ -155,7 +163,7 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
   });
 
   it("takes any model for a helper bound to a runtime that accepts other models, and offers that on the pages", () => {
-    const runtimeOf: RuntimeOf = (id) => ({ catalog: RUNTIME_CATALOGS[id === "cx" ? "codex" : "claude-code"], capabilities: RUNTIME_CAPABILITY_SETS[id === "cx" ? "codex" : "claude-code"] });
+    const runtimeOf: RuntimeOf = (id) => ({ catalog: RUNTIME_CATALOGS[id === "cx" ? "codex" : "claude-code"], capabilities: RUNTIME_CAPABILITY_SETS[id === "cx" ? "codex" : "claude-code"], sessionRoles: SESSION_ROLES });
     const agents = { "klyro-code-reviewer": "gpt-5.5" };
     const bound = { "klyro-code-reviewer": "cx" };
     expect(problem({ agentRuntimes: bound, agents }, runtimeOf)).toBeUndefined();
@@ -166,7 +174,7 @@ describe("catalogProblem on a runtime with one model, no effort levels and neith
   });
 
   it("takes any model for a helper bound to a second Claude Code runtime, as for a role on it", () => {
-    const runtimeOf: RuntimeOf = () => ({ catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"] });
+    const runtimeOf: RuntimeOf = () => ({ catalog: RUNTIME_CATALOGS["claude-code"], capabilities: RUNTIME_CAPABILITY_SETS["claude-code"], sessionRoles: SESSION_ROLES });
     const agents = { "klyro-code-reviewer": "claude-new-model" };
     const bound = { "klyro-code-reviewer": "claude-second" };
     expect(problem({ agentRuntimes: bound, agents }, runtimeOf)).toBeUndefined();

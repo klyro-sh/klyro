@@ -35,7 +35,7 @@ const settingsView: SettingsView = {
     manager: role,
     worker: { ...role, small: { model: null, effort: null } },
     triage: role,
-    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null },
+    runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },
   tracks: [{ ref: "o/r#1", switches: { ...SETTINGS_DEFAULTS.switches, autoMerge: false }, looser: [] }],
   log: [],

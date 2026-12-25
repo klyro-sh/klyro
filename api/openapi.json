@@ -7054,6 +7054,38 @@
               "type": "string"
             }
           },
+          "roleIds": {
+            "type": "object",
+            "properties": {
+              "manager": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "worker": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "triage": {
+                "readOnly": true,
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "manager",
+              "worker",
+              "triage"
+            ],
+            "additionalProperties": false
+          },
           "helperIds": {
             "readOnly": true,
             "type": "array",
@@ -7074,6 +7106,7 @@
         "required": [
           "ids",
           "sessionIds",
+          "roleIds",
           "helperIds",
           "default",
           "blindPick"

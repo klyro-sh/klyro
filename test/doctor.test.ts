@@ -21,10 +21,17 @@ import { appendBudget } from "../src/github/budget.js";
 import { EventBus } from "../src/events/bus.js";
 import { decidedDetail, unsignedAnswerDetail } from "../src/gates.js";
 import { recordCredentialFiles } from "../src/sessions/credential-files.js";
+import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 
 // The answers are scripted: a test's state folder is in a temp folder, where the real check always says no.
 vi.mock("../src/runtimes/codex/session-readiness.js", () => ({ sessionSandboxReadiness: vi.fn(async () => { throw new Error("a doctor test ran the Codex session check"); }) }));
+
+// The real Codex runtime; one test gives it the last capability it lacks.
+vi.mock("../src/runtimes/codex/index.js", async (original) => {
+  const real = await original<typeof import("../src/runtimes/codex/index.js")>();
+  return { ...real, codexRuntime: vi.fn(real.codexRuntime) };
+});
 
 const viewerBody = {
   data: { viewer: { login: "octo" }, rateLimit: { remaining: 4900, limit: 5000, resetAt: "2026-12-10T13:00:00Z" } },
@@ -100,6 +107,36 @@ describe("runDoctor", () => {
     const off = await rows(false);
     expect(off("runtime cx")).toMatchObject({ status: "fail", detail: expect.stringContaining("triage cannot run on runtime cx: it lacks pre-tool-hook") });
     expect(off("sandbox")).toMatchObject({ status: "warn", detail: expect.stringContaining("off (sessions.sandbox.enabled)") });
+  });
+
+  it("fails the sandbox row while its setting is off for a worker on Codex, and warns as before for one on Claude Code", async () => {
+    const d = await deps();
+    await mkdir(dirname(d.paths.configFile), { recursive: true });
+    const row = async (runtime: string) => {
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime }, sandbox: { enabled: false } } }));
+      return (await runDoctor(d)).find((r) => r.name === "sandbox");
+    };
+    const fixes = [expect.objectContaining({ setting: "sessions.sandbox.enabled", command: "klyro config set sessions.sandbox.enabled true" })];
+    expect(await row("cx")).toEqual({ name: "sandbox", status: "fail", detail: "off (sessions.sandbox.enabled): no worker starts on Codex CLI without it", fixes });
+    expect(await row("claude-code")).toEqual({ name: "sandbox", status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox", fixes });
+  });
+
+  it("names a manager on a runtime that has every capability and runs workers alone", async () => {
+    const made = vi.mocked(codexRuntime);
+    const real = made.getMockImplementation() ?? expect.fail("no real runtime");
+    made.mockImplementation((...args) => {
+      const runtime = real(...args);
+      return { ...runtime, displayName: "Made Up", capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
+    });
+    try {
+      const d = await deps();
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { manager: { runtime: "cx" }, triage: { runtime: "claude-code" } } }));
+      const row = (await runDoctor(d)).find((r) => r.name === "runtime cx");
+      expect(row).toMatchObject({ status: "fail", detail: expect.stringMatching(/\. manager cannot run on runtime cx: Made Up runs only worker sessions in Klyro$/) });
+    } finally {
+      made.mockImplementation(real);
+    }
   });
 
   it("shows Codex's own sandbox check for a worker bound to it, and that none starts on a no, guard-only or not", async () => {

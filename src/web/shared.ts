@@ -4,7 +4,7 @@
  * src/text.ts, so the browser bundle can use it as it is.
  */
 
-import type { RoleChoices } from "../runtimes/choices.js";
+import type { RoleChoices, SessionRole } from "../runtimes/choices.js";
 import { shellQuote } from "../text.js";
 import type { OwnerAction } from "./shared-actions.js";
 
@@ -290,8 +290,8 @@ export interface WebSettings {
   readonly worker: RoleValues & { readonly small: SmallWorkerValues };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
-  /** The configured runtime ids, `claude-code` first; `sessionIds`, those a session role may run on; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
-  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
+  /** The configured runtime ids, `claude-code` first; `sessionIds`, those all three session roles may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */
+  readonly runtimes: { readonly ids: readonly string[]; readonly sessionIds: readonly string[]; readonly roleIds: Readonly<Record<SessionRole, readonly string[]>>; readonly helperIds: readonly string[]; readonly default: string; readonly blindPick: string | null };
 }
 
 export interface SettingsLogEntry {

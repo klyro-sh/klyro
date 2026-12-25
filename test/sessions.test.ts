@@ -23,7 +23,7 @@ import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import type { KlyroPaths } from "../src/paths.js";
 import { CLAUDE_CODE_SCREEN, peekText } from "../src/runtimes/claude-code/screen.js";
 import type { ScreenReader, SessionPrepareInput } from "../src/runtimes/types.js";
-import type { KnownRuntime } from "../src/runtimes/index.js";
+import { type KnownRuntime, RUNTIME_CAPABILITIES } from "../src/runtimes/index.js";
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { launchRecordFile } from "../src/sessions/service.js";
 import { fakeRuntime } from "./fake-runtime.js";
@@ -311,6 +311,40 @@ describe("a first start on a runtime with sessionEnv and prepareSession", () => 
     expect(w.tmux.sessions.size).toBe(0);
     expect(existsSync(launchRecordFile(w.stateDir, W))).toBe(false);
     expect(await w.svc.list()).toEqual([]);
+  });
+});
+
+describe("a start on a runtime that runs workers alone", () => {
+  const boundTo = (enabled: boolean) => ({ runtimes: { made: { kind: "claude-code" } }, defaultRuntime: "made", sessions: { sandbox: { enabled } } });
+  const world = async (enabled: boolean) => {
+    const prepareSession = vi.fn(async () => ({ warnings: [] }));
+    const fake = fakeRuntime({ id: "made" });
+    const runtime: KnownRuntime = { ...fake, displayName: "Made Up", capabilities: new Set(RUNTIME_CAPABILITIES), sessionRoles: ["worker"], security: { ...fake.security, sandboxRequired: true }, prepareSession };
+    const w = await service(boundTo(enabled), { sandbox: { configDir: "/cfg", support: async () => ({ ok: true, detail: "ok" }) }, resolveRuntime: () => runtime });
+    return { ...w, prepareSession };
+  };
+  const track = parseTicketRef("o/r#1");
+
+  it.each<[string, string, boolean, string, (svc: SessionService) => Promise<unknown>]>([
+    ["a manager", M1, true, "manager cannot run on runtime made: Made Up runs only worker sessions in Klyro", (svc) => svc.startManager(track)],
+    ["the triage", TRIAGE_SESSION, true, "triage cannot run on runtime made: Made Up runs only worker sessions in Klyro", (svc) => svc.startTriage("go")],
+    ["a worker with the sandbox setting off", W, false, "worker cannot run on runtime made: it needs sessions.sandbox.enabled", (svc) => svc.startWorker(ticket)],
+  ])("refuses %s and leaves nothing", async (_who, name, enabled, message, start) => {
+    const w = await world(enabled);
+    await expect(start(w.svc)).rejects.toMatchObject({ name: "SessionError", message });
+    expect(existsSync(settingsFile(w.stateDir, name))).toBe(false);
+    expect(existsSync(launchRecordFile(w.stateDir, name))).toBe(false);
+    expect(w.workspaces.ensured).toEqual([]);
+    expect(await w.svc.list()).toEqual([]);
+    expect(w.tmux.sessions.size).toBe(0);
+    expect(w.prepareSession).not.toHaveBeenCalled();
+  });
+
+  it("starts a worker there with the sandbox setting on", async () => {
+    const w = await world(true);
+    await w.svc.startWorker(ticket);
+    expect(w.tmux.sessions.has(W)).toBe(true);
+    expect(w.prepareSession).toHaveBeenCalledTimes(1);
   });
 });
 

@@ -51,6 +51,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly id: string;
   readonly kind: RuntimeKind;
   readonly capabilities: ReadonlySet<RuntimeCapability>;
+  /** The session roles Klyro can confine on it, whatever its capabilities; without this member, all three. */
+  readonly sessionRoles?: readonly Role[];
   /** The CLI it runs: a name on PATH or an absolute path. */
   readonly command: string;
   /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */

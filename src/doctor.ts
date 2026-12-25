@@ -5,7 +5,7 @@ import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, 
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
-import { capabilityRefusal, missingCapabilities } from "./runtimes/capabilities.js";
+import { roleRefusal } from "./runtimes/capabilities.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -632,14 +632,21 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
     throw error;
   }
   const options = config.sessions.sandbox;
+  const workerRuntime = () => resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env });
   if (!options.enabled) {
-    return {
-      status: "warn",
-      detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox",
-      fixes: [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))],
-    };
+    const fixes = [settingLink("sessions.sandbox.enabled", configCommand("sessions.sandbox.enabled", "true"))];
+    let needing: KnownRuntime | undefined;
+    try {
+      needing = workerRuntime();
+    } catch {
+      // One that does not resolve is its own check's to report.
+    }
+    if (needing?.security.sandboxRequired === true) {
+      return { status: "fail", detail: `off (sessions.sandbox.enabled): no worker starts on ${needing.displayName} without it`, fixes };
+    }
+    return { status: "warn", detail: "off (sessions.sandbox.enabled): workers run without deny rules or the Bash sandbox", fixes };
   }
-  const runtime = resolveRuntime(config, roleRuntime(config, "worker"), { stateDir: deps.paths.stateDir, env: deps.env });
+  const runtime = workerRuntime();
   const support = await cachedReadiness(deps, runtime);
   if (!support.ok) {
     if (runtime.security.sandboxRequired === true) {
@@ -856,8 +863,7 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       if (!used.includes(id)) return { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
       const refusals = (["manager", "worker", "triage"] as const)
         .filter((role) => roleRuntime(config, role) === id)
-        .map((role) => ({ role, missing: missingCapabilities(role, runtime, config) }))
-        .flatMap(({ role, missing }) => (missing.length > 0 ? [capabilityRefusal(role, runtime, missing)] : []));
+        .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
       if (refusals.length > 0) {
         const links = result.fixes?.filter((fix) => fix.kind === "page") ?? [];
         return { status: "fail", detail: [result.detail, ...refusals].join(". "), ...(links.length > 0 ? { fixes: links } : {}) };
