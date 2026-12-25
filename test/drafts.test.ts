@@ -310,6 +310,14 @@ describe("DraftStore", () => {
     const refused = await w.store.revision(id).catch((error: unknown) => error);
     expect(refused).toBeInstanceOf(DraftVersionError);
     expect((refused as Error).message).toMatch(/revisions\/1\.json has version 2, and this Klyro reads version 1/);
+    expect((refused as Error).message).toMatch(/update Klyro/);
+    // No Klyro ever wrote these, so an update would not help.
+    for (const version of [0, -1, 0.5]) {
+      await editJson(w.revisionFile(id, 1), (r) => Object.assign(r, { version }));
+      const message = await messageOf(w.store.revision(id));
+      expect(message).toContain(`has version ${version}, and this Klyro reads version 1; no Klyro writes that version; restore the file from a copy`);
+      expect(message).not.toMatch(/update Klyro/);
+    }
     await editJson(w.draftFile(id), (d) => void (d.version = 2));
     await expect(w.store.get(id)).rejects.toThrow(DraftVersionError);
     await expect(w.store.get(id)).rejects.toThrow(/draft\.json has version 2, and this Klyro reads version 1/);
@@ -348,6 +356,15 @@ describe("DraftStore", () => {
     const before = await tree(join(w.dir, "dr-0000000a"));
     expect(await made(w)).toBe("dr-0000000b");
     expect(await tree(join(w.dir, "dr-0000000a"))).toEqual(before);
+  });
+
+  it("refuses an id source that gives no draft id, and makes no folder for it", async () => {
+    for (const id of ["../x", "", "none left"]) {
+      const w = await world(() => id);
+      await expect(made(w), id).rejects.toThrow(/not a draft id/);
+      expect(await readdir(w.stateDir)).toEqual(["drafts"]);
+      expect(await readdir(w.dir)).toEqual([]);
+    }
   });
 
   it("refuses what is no draft id, and an unknown one as not found, and makes no file or folder", async () => {

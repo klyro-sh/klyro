@@ -41,10 +41,11 @@ export class DraftNotFoundError extends DraftError {
   }
 }
 
-/** A file of a draft that a newer Klyro wrote. */
+/** A file of a draft in a version this Klyro does not know, most likely a newer one's. */
 export class DraftVersionError extends DraftError {
   constructor(file: string, version: number) {
-    super(`${file} has version ${version}, and this Klyro reads version ${DRAFT_VERSION}; update Klyro to read it`);
+    const next = version > DRAFT_VERSION ? "update Klyro to read it" : "no Klyro writes that version; restore the file from a copy";
+    super(`${file} has version ${version}, and this Klyro reads version ${DRAFT_VERSION}; ${next}`);
     this.name = "DraftVersionError";
   }
 }
@@ -235,6 +236,7 @@ export class DraftStore {
   private async freeId(): Promise<string> {
     for (;;) {
       const id = this.newId();
+      if (!DRAFT_ID.test(id)) throw new DraftError("the source of draft ids gave something that is not a draft id");
       try {
         await access(join(this.dir, id));
       } catch (error) {
