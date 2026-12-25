@@ -28,7 +28,7 @@ flowchart LR
     D["daily · hourly<br/>snapshot, triage, scorecard"]
     S["inbox serve · kept alive<br/>web app + API"]
   end
-  subgraph Sessions["Sessions on an AI runtime, today Claude Code,<br/>under tmux -L klyro"]
+  subgraph Sessions["Sessions on an AI runtime: Claude Code,<br/>or for a worker Codex CLI (preview),<br/>under tmux -L klyro"]
     M["manager · one per track"]
     W["worker · one per ticket<br/>own worktree, sandboxed"]
   end

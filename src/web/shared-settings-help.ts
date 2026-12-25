@@ -485,7 +485,7 @@ const CONFIG_HELP: SettingsHelp = {
   ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
-    what: "Starts every session with Klyro's own Claude Code settings: deny rules for credentials and Klyro's secrets, and for workers the Bash sandbox with a network allowlist.",
+    what: "Starts every session with Klyro's own security settings: deny rules for credentials and Klyro's secrets, and for workers the runtime's OS sandbox with a network allowlist.",
     when: "Leave it on. Turning it off lets sessions read your credentials and reach any host.",
     default: "true: sessions start sandboxed.",
     options: onOff("Deny rules for every session, and the Bash sandbox for workers.", "No deny rules and no sandbox: a session can read your credentials and reach any host."),
