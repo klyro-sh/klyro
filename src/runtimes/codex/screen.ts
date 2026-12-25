@@ -342,3 +342,6 @@ export const CODEX_SCREEN: ScreenReader = {
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };
+
+/** What owner texts call this kind: its runtime's `displayName`. */
+export const CODEX_NAME = "Codex CLI";

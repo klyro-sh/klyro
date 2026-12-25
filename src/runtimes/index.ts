@@ -1,6 +1,8 @@
 import { type KlyroConfig, type RuntimeEntry, runtimeEntries } from "../config.js";
 import { CLAUDE_CODE_INHERITED_ENV_PREFIXES, type ClaudeCodeRuntime, claudeCodeRuntime } from "./claude-code/index.js";
 import { CODEX_INHERITED_ENV_PREFIXES, type CodexDeps, type CodexRuntime, codexRuntime } from "./codex/index.js";
+import { CLAUDE_CODE_NAME, CLAUDE_CODE_SCREEN } from "./claude-code/screen.js";
+import { CODEX_NAME, CODEX_SCREEN } from "./codex/screen.js";
 import { boundHelperRuntimes, inboxBlindPickRuntime, sessionRoleRuntime } from "./catalog.js";
 import { type LocalPiDeps, type LocalPiRuntime, localPiRuntime } from "./local-pi/index.js";
 import type { Env } from "../paths.js";
@@ -107,6 +109,15 @@ export function runtimeScreenFor(config: KlyroConfig, role: "manager" | "worker"
   const runtime = resolveRuntime(config, roleRuntime(config, role));
   return { reader: runtime.screen, runtimeName: runtime.displayName, kind: runtime.kind };
 }
+
+/**
+ * The screen reader and display name of each kind with a screen of its own,
+ * whatever the config names: for a text about the kind.
+ */
+export const SESSION_SCREENS = {
+  "claude-code": { reader: CLAUDE_CODE_SCREEN, runtimeName: CLAUDE_CODE_NAME, kind: "claude-code" },
+  codex: { reader: CODEX_SCREEN, runtimeName: CODEX_NAME, kind: "codex" },
+} as const satisfies Partial<Record<RuntimeKind, RuntimeScreen>>;
 
 /** The session roles whose transcripts the cost reports read. */
 export type TranscriptRole = "manager" | "worker" | "triage";

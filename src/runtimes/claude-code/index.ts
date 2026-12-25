@@ -3,7 +3,7 @@ import { CLAUDE_INSTALL_HINT, CLAUDE_SIGN_IN_ARGS, claudeProbe } from "./probe.j
 import { claudeAsk, claudeLaunchArgs, claudeParseLaunchArgs, claudePromptArgs, claudeResumeArgs, claudeRunHelper } from "./argv.js";
 import { CLAUDE_CODE_CREDENTIAL_PATHS } from "./credentials.js";
 import { CLAUDE_CODE_HOOKS } from "./hooks.js";
-import { CLAUDE_CODE_SCREEN } from "./screen.js";
+import { CLAUDE_CODE_NAME, CLAUDE_CODE_SCREEN } from "./screen.js";
 import { CLAUDE_CODE_DELIVERY, CLAUDE_CODE_NO_PLUGIN_DELIVERY } from "./plugin.js";
 import { claudeTranscripts } from "./transcripts.js";
 import { claudeSandboxReadiness } from "./sandbox.js";
@@ -72,7 +72,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     // Hook events (klyro-sh/klyro#258), in src/runtimes/claude-code/hooks.ts.
     hooks: CLAUDE_CODE_HOOKS,
     // klyro-sh/klyro#257: the screen reader and the name owner texts use.
-    displayName: "Claude Code",
+    displayName: CLAUDE_CODE_NAME,
     screen: CLAUDE_CODE_SCREEN,
     // Delivery (klyro-sh/klyro#261), in src/runtimes/claude-code/plugin.ts: with `plugin: false` a session loads no plugin.
     delivery: settings.plugin ? CLAUDE_CODE_DELIVERY : CLAUDE_CODE_NO_PLUGIN_DELIVERY,

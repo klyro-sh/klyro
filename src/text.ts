@@ -86,3 +86,10 @@ export function shellQuote(word: string): string {
 export function singleQuoted(word: string): string {
   return `'${word.replaceAll("'", `'\\''`)}'`;
 }
+
+/** Names as a sentence lists them, such as "a, b or c"; `none` when there are none. */
+export function anyOf(names: readonly string[], none: string): string {
+  const last = names.at(-1);
+  if (last === undefined) return none;
+  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
+}

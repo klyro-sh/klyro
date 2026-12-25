@@ -8,7 +8,8 @@ import { digestOf, isRepoTrustDecision, postProblems } from "../src/decisions/mo
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { guardBash } from "../src/plugin/hooks.js";
-import { expiryReason, folderTrustApplies, REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, standingApproval } from "../src/pipeline/repo-trust.js";
+import { expiryReason, FOLDER_TRUST_KINDS, folderTrustApplies, folderTrustSource, REPO_TRUST_MS, repoTrustBase, repoTrustDecisionId, repoTrustQuestion, STANDING_EFFECT, type StandingApproval, standingApproval } from "../src/pipeline/repo-trust.js";
+import type { RuntimeKind } from "../src/runtimes/index.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
 import { parseTicketRef } from "../src/refs.js";
 import { FakeClock, tempPaths } from "./helpers.js";
@@ -17,9 +18,9 @@ import { SoftAuthenticator } from "./soft-authenticator.js";
 const ID = repoTrustDecisionId("o/r");
 const MIN = 60_000;
 
-/** The effect text of the option the owner signed in decision repo-level-folder-trust. */
-const SIGNED_EFFECT =
-  "One signed answer lets the clerk answer the prompt for this repo's new worker folders for 30 days, with no new question each time. Every folder still passes all of today's checks: Klyro's own worktree, a live worker record, the real prompt. A folder that holds project settings files still asks you. You can revoke it from the inbox or the CLI. Klyro writes no Claude Code file.";
+/** The effect text of the option that grants the approval. */
+const EFFECT =
+  "One signed answer lets the clerk answer the prompt for this repo's new worker folders for 30 days, with no new question each time. It holds for workers on Claude Code and on Codex CLI. Every folder still passes all of today's checks: Klyro's own worktree, a live worker record, the real prompt. The clerk does not trust a folder that holds project settings files of the worker's own runtime: on Claude Code it asks you, on Codex CLI you answer in the session's window. You can revoke it from the inbox or the CLI. Klyro writes neither Claude Code's nor your own Codex files for it.";
 
 async function world() {
   const paths = await tempPaths();
@@ -79,7 +80,7 @@ async function world() {
 }
 
 describe("klyro repo-trust ask", () => {
-  it("posts a signed-only loosen-access decision with the owner's signed effect text", async () => {
+  it("posts a signed-only loosen-access decision for both runtimes, with every text of it", async () => {
     const w = await world();
     const out = await w.klyro("repo-trust", "ask", "o/r");
     const [id, posted] = out.trim().split("\n");
@@ -91,12 +92,21 @@ describe("klyro repo-trust ask", () => {
       askFirst: "loosen-access",
       session: "clerk",
       track: "o/r#1",
-      repoTrust: { repo: "o/r", expiresAt: new Date(w.clock.now() + 30 * 24 * 60 * MIN).toISOString() },
+      repoTrust: { repo: "o/r", expiresAt: new Date(w.clock.now() + 30 * 24 * 60 * MIN).toISOString(), runtimes: ["claude-code", "codex"] },
     });
     expect(json.posted.ticket).toBeUndefined();
     expect(json.posted.options.map((o: { id: string }) => o.id)).toEqual(["standing", "ask-each-time"]);
-    expect(json.posted.options[0].effect).toBe(SIGNED_EFFECT);
-    expect(STANDING_EFFECT).toBe(SIGNED_EFFECT);
+    expect(json.posted.options[0].effect).toBe(EFFECT);
+    expect(STANDING_EFFECT).toBe(EFFECT);
+    const evidence = json.posted.evidence.map((e: { fact: string }) => e.fact).join("\n");
+    for (const text of [json.posted.why, evidence, json.posted.options[0].effect]) {
+      expect(text).toContain("Claude Code");
+      expect(text).toContain("Codex");
+    }
+    expect(evidence).toContain("On Claude Code, a folder holding .claude/settings.json, .claude/settings.local.json or .mcp.json still asks you.");
+    expect(evidence).toContain("On Codex CLI, which trusts the whole clone, the clerk looks in the folder and in Klyro's clone of the repo. While either holds .codex/config.toml, .codex/hooks.json, .codex/rules or .codex/agents, it");
+    expect(json.posted.options[0].example).toContain("the worktree of a worker on Claude Code whose branch adds .mcp.json asks you");
+    expect(json.posted.recommendedBecause).toMatch(/repo-level-folder-trust.*codex-folder-trust-approvals/);
     expect(json.posted.meanwhile).toBe(
       "The clerk asks you for each worker folder until you sign; from then on it uses this approval, and the 30 days run from when this was asked.",
     );
@@ -187,6 +197,9 @@ describe("posting one", () => {
     expect(postProblems({ ...bare, id: "repo-trust-x" })).toContain('repoTrust: a decision whose id starts with "repo-trust-" has repoTrust');
     expect(postProblems({ ...question, repoTrust: { ...question.repoTrust, repo: "o/.." } }).length).toBeGreaterThan(0);
     expect(postProblems({ ...question, repoTrust: { ...question.repoTrust, repo: "O/R" } }).length).toBeGreaterThan(0);
+    for (const runtimes of [[], ["gemini"], ["codex", "codex"]]) {
+      expect(postProblems({ ...question, repoTrust: { ...question.repoTrust, runtimes } }).length, JSON.stringify(runtimes)).toBeGreaterThan(0);
+    }
   });
 });
 
@@ -198,7 +211,7 @@ describe("standingApproval", () => {
     expect(await w.approval()).toEqual({ state: "open", id: ID });
     const signed = await w.sign(ID, "standing");
     const expiresAt = new Date(w.clock.now() + REPO_TRUST_MS).toISOString();
-    expect(await w.approval()).toEqual({ state: "active", id: ID, repo: "o/r", signedAt: signed.answer?.at, expiresAt });
+    expect(await w.approval()).toEqual({ state: "active", id: ID, repo: "o/r", signedAt: signed.answer?.at, expiresAt, runtimes: ["claude-code", "codex"] });
     expect(await w.approval("O/R")).toMatchObject({ state: "active" });
     expect(await w.approval("o/s")).toEqual({ state: "none" });
     w.clock.advance(MIN);
@@ -262,6 +275,67 @@ describe("standingApproval", () => {
     await (await w.inbox()).post({ ...question, id: ID }, { clerk: true });
     await w.sign(ID, "standing");
     expect(await w.approval()).toEqual({ state: "other-repo", id: ID, names: "o/s" });
+  });
+});
+
+describe("what an approval covers", () => {
+  /** An active approval of o/r as Klyro posted and signed it before `runtimes`. */
+  async function old() {
+    const w = await world();
+    const { repoTrust, ...question } = repoTrustQuestion("o/r", "o/r#1", w.clock.now());
+    await (await w.inbox()).post({ ...question, repoTrust: { repo: repoTrust.repo, expiresAt: repoTrust.expiresAt } }, { clerk: true });
+    await w.sign(ID, "standing");
+    return w;
+  }
+
+  it("is Claude Code alone without runtimes, and the field added by hand breaks the signature", async () => {
+    const w = await old();
+    const json = await w.readJson(ID);
+    expect(json.posted.repoTrust).not.toHaveProperty("runtimes");
+    expect((await (await w.inbox()).view(ID)).signature.state).toBe("signed");
+    expect(await w.approval()).toMatchObject({ state: "active", runtimes: ["claude-code"] });
+    json.posted.repoTrust.runtimes = ["claude-code", "codex"];
+    await w.writeJson(ID, json);
+    expect(await w.approval()).toMatchObject({ state: "not-signed" });
+    // Nor does it with the digest made to match.
+    await w.writeJson(ID, { ...json, digest: digestOf(json.posted) });
+    expect(await w.approval()).toMatchObject({ state: "not-signed" });
+  });
+
+  it("shows in list, and in what ask refuses with", async () => {
+    const both = await world();
+    await both.klyro("repo-trust", "ask", "o/r");
+    await both.sign(ID, "standing");
+    await both.list("o/r");
+    expect(await both.klyro("repo-trust", "list")).toMatch(/^o\/r  ACTIVE  .*, covers Claude Code and Codex CLI\n$/);
+    await expect(both.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(/ of o\/r until [\d-]+T[\d:.]+Z$/);
+
+    const one = await old();
+    expect(await one.klyro("repo-trust", "list")).toMatch(/^o\/r  ACTIVE  .*, covers Claude Code\n$/);
+    await one.list("o/r");
+    expect((await one.klyro("repo-trust", "list")).split("\n")[1]).toBe(
+      `gates.folderTrust lists o/r: it covers its workers on Codex CLI, which ${ID} does not; remove it from that list to stop it`,
+    );
+    await expect(one.klyro("repo-trust", "ask", "o/r")).rejects.toThrow(
+      "It covers Claude Code only: to ask for Claude Code and Codex CLI, run `klyro repo-trust revoke o/r` and then `klyro repo-trust ask o/r`; until the new one is signed, the clerk asks for each folder",
+    );
+  });
+
+  it("decides with the list, per runtime kind, what lets the clerk trust a folder", () => {
+    const at = "2026-12-01T00:00:00.000Z";
+    const active = (runtimes: readonly RuntimeKind[]) => ({ state: "active", id: ID, repo: "o/r", signedAt: at, expiresAt: at, runtimes }) as const;
+    const source = (listed: string[], approval: StandingApproval, kind: RuntimeKind) => folderTrustSource(listed, "o/r", approval, kind)?.kind;
+    for (const kind of FOLDER_TRUST_KINDS) {
+      expect(source(["o/r"], active(["claude-code", "codex"]), kind)).toBe("approval");
+      expect(source(["o/r"], { state: "none" }, kind)).toBe("gate");
+      expect(source(["o/r"], { state: "open", id: ID }, kind)).toBeUndefined();
+    }
+    expect(source([], active(["claude-code"]), "codex")).toBeUndefined();
+    expect(source(["o/r"], active(["claude-code"]), "codex")).toBe("gate");
+    expect(source(["o/r"], active(["claude-code"]), "claude-code")).toBe("approval");
+    // A kind the owner decided nothing about, even one an approval names.
+    expect(source(["o/r"], active(["local-pi"]), "local-pi")).toBeUndefined();
+    expect(source(["o/r"], { state: "none" }, "local-pi")).toBeUndefined();
   });
 });
 
@@ -331,7 +405,7 @@ describe("a revoked approval that only ran out", () => {
       { state: "not-signed", id, why: "" },
       { state: "ask-each-time", id, at },
       { state: "other-repo", id, names: "o/s" },
-      { state: "active", id, repo: "o/r", signedAt: at, expiresAt: at },
+      { state: "active", id, repo: "o/r", signedAt: at, expiresAt: at, runtimes: ["claude-code", "codex"] },
     ] as const;
     for (const state of applies) {
       expect(folderTrustApplies(["o/r"], "o/r", state), state.state).toBe(true);

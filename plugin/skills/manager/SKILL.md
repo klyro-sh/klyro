@@ -61,7 +61,7 @@ Never poll GitHub by hand: no check watch, and no command that reads GitHub in a
 | `result-accepted` | As `merged`: the owner, or Klyro under `gates.acceptResults`, accepted the result, and the clerk closed the ticket and moved it to done. |
 | `result-blocked` | A `ships: none` ticket in review cannot be asked about. Fix the cause the detail names: a missing result, a brief someone else last edited, or a linked PR. |
 | `ticket-closed` | Nothing to do; you or the owner closed a ticket with `klyro ticket close`, and the Shipped page shows it to the owner. |
-| `repo-trust-used` | Nothing to do; the clerk trusted a worker folder under the owner's standing approval. |
+| `repo-trust-used` | Nothing to do; the clerk trusted a worker folder, on Claude Code or Codex, under the owner's standing approval. |
 | `gate-skipped` | Nothing to do; a gate the owner loosened let Klyro go ahead without asking, and the PR or decision records it. It also covers a `ships: none` result accepted under `gates.acceptResults`, which a comment on the ticket records, and a `message-people` or `breaking-changes` item a manager decided without asking (`gates.messagePeople`, `gates.breakingChanges`): the detail names the session, the question and the option. It also covers a worker folder trusted under `gates.folderTrust`: the detail names the session, the folder and the ticket. |
 | `worktree-kept` | The janitor keeps a finished or idle ticket's worktree because it holds uncommitted or unpushed work, untouched for days. If a worker should push it, start one only if the owner asked; otherwise tell the owner once, with the path. |
 

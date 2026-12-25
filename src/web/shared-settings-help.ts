@@ -363,12 +363,12 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "gates.folderTrust": {
     title: "Repositories whose worker folders need no question",
-    what: "Repositories, as owner/repo in lower case, whose new worker folders the clerk trusts without asking you. Each folder is still checked: it must be Klyro's own worktree for a working ticket and hold no project settings files, or the clerk asks you. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
+    what: "Repositories, as owner/repo in lower case, whose new worker folders the clerk trusts without asking you, for workers on Claude Code and on Codex CLI. Each folder is still checked: it must be Klyro's own worktree for a working ticket, or the clerk asks you. The clerk does not trust a folder that holds project settings files of the worker's own runtime: on Claude Code it asks you, on Codex CLI you answer in the session's window. Each use is recorded as a gate-skipped event. A listed repository still asks after you chose ask-each-time or revoked its standing approval, or when a question about it is open or ran out unanswered.",
     when: "Add a repository when you always trust its new worker folders. To stop it, remove the repository from this list; klyro repo-trust revoke does not stop the list.",
     default: "[]: the clerk asks you for each new worker folder, unless you signed a standing approval for its repository.",
     risk: "high",
     confirm: {
-      text: "The clerk will trust new worker folders of every repository on this list without asking you and without your passkey, for as long as it is listed. A trusted folder lets Claude Code load the project settings and hooks in it. Klyro still checks each folder and records each use. Only removing a repository from the list stops it. Change the list?",
+      text: "The clerk will trust new worker folders of every repository on this list without asking you and without your passkey, for as long as it is listed. A trusted folder lets Claude Code or Codex load the project settings and hooks in it. Klyro still checks each folder and records each use. Only removing a repository from the list stops it. Change the list?",
     },
     takesEffect: "now",
     source: "src/pipeline/trust.ts",

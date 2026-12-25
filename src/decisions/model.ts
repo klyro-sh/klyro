@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isRepoName } from "../patterns.js";
 import { parseTicketRef } from "../refs.js";
+import { RUNTIME_KINDS } from "../runtimes/choices.js";
 
 /**
  * A question for the owner, posted by a session (or the clerk) instead of
@@ -60,6 +61,12 @@ export const repoTrustSchema = z.strictObject({
   /** `owner/repo` in lower case. */
   repo: z.string().refine((repo) => isRepoName(repo) && repo === repo.toLowerCase(), { message: "must be owner/repo in lower case" }),
   expiresAt: z.iso.datetime(),
+  /** The runtime kinds of the workers it covers. No default: without it the approval covers Claude Code alone, as the text its owner signed says. */
+  runtimes: z
+    .array(z.enum(RUNTIME_KINDS))
+    .min(1)
+    .refine((kinds) => new Set(kinds).size === kinds.length, "names a runtime twice")
+    .optional(),
 });
 export type RepoTrust = z.infer<typeof repoTrustSchema>;
 

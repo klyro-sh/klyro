@@ -1,7 +1,8 @@
+import { mkdirSync, writeFileSync } from "node:fs";
 import { access, mkdir, readdir, readFile, realpath, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { beforeAll, describe, expect, it } from "vitest";
-import { parseConfig } from "../src/config.js";
+import { type KlyroConfig, parseConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import type { Decision } from "../src/decisions/model.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -12,7 +13,7 @@ import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
 import { repoTrustDecisionId, repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
-import { anyOf, TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
+import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
@@ -21,7 +22,7 @@ import { parseGitHubRef } from "../src/github/refs.js";
 import { formatTicketRef, parseTicketRef, type TicketRef } from "../src/refs.js";
 import { TrackRegistry } from "../src/tracks/registry.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
-import { runtimeScreenFor } from "../src/runtimes/index.js";
+import { type RuntimeKind, type RuntimeScreen, SESSION_SCREENS } from "../src/runtimes/index.js";
 import { KEY_MAY_BE_SENT } from "../src/sessions/service.js";
 import { plainScreen } from "../src/sessions/screen-redact.js";
 import { trustScreen } from "./fixtures/codex/screens-0.180.0.js";
@@ -81,11 +82,21 @@ class FakeTmux implements TmuxHost {
   }
 }
 
-/** With `codex`, workers run on Codex CLI and managers on Claude Code. */
-async function world(options: { home?: string; folderTrust?: string[]; codex?: boolean } = {}) {
-  const config = parseConfig(options.codex === true ? { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } } : {});
+interface WorldOptions {
+  readonly home?: string;
+  readonly folderTrust?: string[];
+  /** The config the sessions run on; unset, the default one. */
+  readonly config?: KlyroConfig;
+  /** The state folder; unset, a new one. */
+  readonly stateDir?: string;
+  /** Each role's screen as the sessions read it, and as the clerk does; unset, Claude Code's. */
+  readonly screens?: { readonly service: (role: SessionRecord["role"]) => RuntimeScreen; readonly clerk: (role: SessionRecord["role"]) => RuntimeScreen };
+}
+
+async function world(options: WorldOptions = {}) {
+  const config = options.config ?? parseConfig({});
   const dir = await tempDir();
-  const stateDir = join(dir, "state");
+  const stateDir = options.stateDir ?? join(dir, "state");
   await mkdir(stateDir, { recursive: true });
   const projects = join(dir, "projects");
   const clock = new FakeClock();
@@ -100,6 +111,7 @@ async function world(options: { home?: string; folderTrust?: string[]; codex?: b
     clock,
     env: { CLAUDE_CONFIG_DIR: dirname(projects), KLYRO_STATE_DIR: stateDir },
     home: options.home ?? "/home/owner",
+    ...(options.screens === undefined ? {} : { screens: options.screens.service }),
   });
   const tracks = new TrackRegistry(join(dir, "tracks.json"));
   await tracks.add(parseTicketRef(TRACK), new Date(clock.now()));
@@ -204,7 +216,7 @@ async function world(options: { home?: string; folderTrust?: string[]; codex?: b
       clock,
       dryRun,
       inbox: inboxView,
-      ...(options.codex === true ? { screens: (role: SessionRecord["role"]) => runtimeScreenFor(config, role) } : {}),
+      ...(options.screens === undefined ? {} : { screens: options.screens.clerk }),
       ...(options.folderTrust === undefined ? {} : { gates: { ...parseConfig({}).gates, folderTrust: options.folderTrust } }),
     });
   const run = (dryRun = false): Promise<ClerkReport> => clerk(dryRun).run();
@@ -1734,24 +1746,40 @@ describe("gates.folderTrust", () => {
   });
 });
 
-describe("anyOf", () => {
-  it.each([
-    [[], "project settings"],
-    [[".a"], ".a"],
-    [[".a", ".b"], ".a or .b"],
-    [[".a", ".b", ".c"], ".a, .b or .c"],
-  ])("lists %j as a question reads it", (names, text) => {
-    expect(anyOf(names)).toBe(text);
-  });
-});
-
 describe("a worker on Codex CLI", () => {
   const clonePath = (w: World) => join(w.stateDir, "repos", "o", "r");
   const codexPrompt = async (w: World, folder: string) => plainScreen(trustScreen({ folder, clone: await realpath(clonePath(w)) }));
 
+  interface CodexOptions extends WorldOptions {
+    /** Put managers on Codex CLI too; unset, they run on Claude Code. */
+    readonly managers?: boolean;
+    /** The kind the clerk takes the worker's runtime for; unset, `codex`. */
+    readonly kind?: RuntimeKind;
+    /** Runs before the clerk's `n`th look for project settings files, from 1. */
+    readonly beforeLook?: (n: number) => void;
+  }
+  /** A world whose workers run on Codex CLI. */
+  function codexWorld({ managers = false, kind = "codex", beforeLook, ...options }: CodexOptions) {
+    const { codex } = SESSION_SCREENS;
+    const { trust } = codex.reader;
+    let looks = 0;
+    // The clerk reads `projectConfig` once at the start of each look.
+    const watched = {
+      ...trust,
+      get projectConfig() {
+        beforeLook?.(++looks);
+        return trust.projectConfig;
+      },
+    };
+    const ofWorker: RuntimeScreen = { ...codex, kind, reader: { ...codex.reader, trust: watched } };
+    const pick = (worker: RuntimeScreen) => (role: SessionRecord["role"]) => (role === "worker" ? worker : managers ? codex : SESSION_SCREENS["claude-code"]);
+    const config = parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } });
+    return world({ ...options, config, screens: { service: pick(codex), clerk: pick(ofWorker) } });
+  }
+
   /** A worker at Codex's prompt in its own worktree, with its ticket working. */
-  async function codexWorker(options: { folderTrust?: string[] } = {}) {
-    const w = await world({ codex: true, ...options });
+  async function codexWorker(options: CodexOptions = {}) {
+    const w = await codexWorld(options);
     await w.ticket(TICKET);
     await mkdir(clonePath(w), { recursive: true });
     const r = await w.workerFor(W, TICKET);
@@ -1962,20 +1990,282 @@ describe("a worker on Codex CLI", () => {
     expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
   });
 
-  it("is asked about, with no key and no event, whatever approval covers its repository", async () => {
-    for (const kind of ["approval", "gate"] as const) {
-      const { w, id } = await codexWorker(kind === "gate" ? { folderTrust: ["o/r"] } : {});
-      if (kind === "approval") await w.approve();
-      const report = await w.run();
-      await w.run();
-      expect(await trustQuestions(w), kind).toEqual([id]);
-      expect(w.tmux.keys).toEqual([]);
-      expect(w.appended).toEqual([]);
-      const state = await w.state.read();
-      expect(state.outbox).toEqual([]);
-      expect(Object.keys(state.trust)).toEqual([id]);
-      expect(report.notes.filter((n) => n.includes("gates.folderTrust") || n.includes("standing"))).toEqual([]);
+  const PRESS = `press "Trust and continue" in ${W}`;
+  /** What the clerk did about the repository's approval or list: its events, those not written yet included. */
+  const uses = async (w: World) => [...w.appended, ...(await w.state.read()).outbox.map((o) => o.event)];
+  /** A signed approval whose file has no `runtimes`, as Klyro wrote it before the field. */
+  async function approveOld(w: World) {
+    const { repoTrust, ...question } = repoTrustQuestion("o/r", TRACK, w.clock.now());
+    const { decision } = await w.inbox.post({ ...question, repoTrust: { repo: repoTrust.repo, expiresAt: repoTrust.expiresAt } }, { clerk: true });
+    await w.sign(decision.posted.id, "standing");
+    return decision.posted.id;
+  }
+
+  describe.each(["approval", "gate"] as const)("under the %s of its repository", (kind) => {
+    /** A worker at Codex's prompt whose repository has a new approval, or is on the list. */
+    async function covered(options: CodexOptions = {}) {
+      const made = await codexWorker({ ...options, ...(kind === "gate" ? { folderTrust: ["o/r"] } : {}) });
+      const approval = kind === "approval" ? (await made.w.approve()).id : "";
+      const how = kind === "approval" ? `standing approval ${approval} for o/r` : "gates.folderTrust for o/r";
+      return { ...made, approval, how, source: kind === "approval" ? `the ${how}` : how };
     }
+    const about = (report: ClerkReport) => report.notes.filter((n) => n.includes(W));
+
+    it("gets one Enter, no question and one event that names Codex CLI", async () => {
+      const { w, r, id, how, approval } = await covered();
+      const atKey: Awaited<ReturnType<ClerkStateStore["read"]>>[] = [];
+      w.tmux.beforeKey = async () => void atKey.push(await w.state.read());
+      expect((await w.run(true)).actions).toContain(`would ${PRESS} (${how})`);
+      expect(w.tmux.keys).toEqual([]);
+      const report = await w.run();
+      expect(report.actions).toContain(`${PRESS} (${how})`);
+      expect(about(report)).toEqual([]);
+      w.tmux.screens.set(W, "working\n");
+      await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+      expect(await trustQuestions(w)).toEqual([]);
+      expect(w.appended).toHaveLength(1);
+      const [event] = w.appended;
+      expect(event).toMatchObject({ track: TRACK, type: kind === "approval" ? "repo-trust-used" : "gate-skipped", ticket: TICKET, session: W });
+      expect(event?.detail).toContain(
+        kind === "approval"
+          ? `the clerk trusted \`${r.cwd}\` on Codex CLI for ${TICKET} under the owner's standing approval ${approval}`
+          : `the clerk went to answer the folder-trust prompt on Codex CLI for \`${r.cwd}\` for ${TICKET} without asking`,
+      );
+      if (kind === "gate") {
+        expect(atKey[0]?.outbox).toHaveLength(1);
+        expect(atKey[0]?.trust[`standing-${id}`]).toMatchObject({ sent: w.clock.now(), standing: "gates.folderTrust" });
+      }
+    });
+
+    it("gets one Enter with the state folder itself behind a link", async () => {
+      const stateDir = join(await tempDir(), "state");
+      await symlink(await tempDir(), stateDir);
+      const { w } = await covered({ stateDir });
+      await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+      expect(await trustQuestions(w)).toEqual([]);
+    });
+
+    const failing: Array<[string, string, (w: World, r: SessionRecord) => Promise<Partial<SessionRecord>>]> = [
+      [
+        "a clone of another repository",
+        "its clone ",
+        async (w, r) => {
+          const other = join(w.stateDir, "repos", "o", "other");
+          await mkdir(other, { recursive: true });
+          return { worktree: { path: r.cwd, branch: "klyro/2", repoDir: other } };
+        },
+      ],
+      [
+        "a clone that is a link to elsewhere",
+        "its clone's real path",
+        async (w) => {
+          await rm(clonePath(w), { recursive: true });
+          await symlink(await tempDir(), clonePath(w));
+          return {};
+        },
+      ],
+      [
+        "a clone below a link",
+        "its clone's real path",
+        async (w) => {
+          const elsewhere = await tempDir();
+          await mkdir(join(elsewhere, "r"));
+          await rm(join(w.stateDir, "repos", "o"), { recursive: true });
+          await symlink(elsewhere, join(w.stateDir, "repos", "o"));
+          return {};
+        },
+      ],
+      ["a ticket in review", "its ticket is not working", async (w) => (await w.ticket(TICKET, { status: "review" }), {})],
+      ["a folder that is not the ticket's", "it is not Klyro's worktree", async () => ({ cwd: await tempDir() })],
+      ["a worktree path that is not the ticket's", "it is not Klyro's worktree", async (w) => ({ worktree: { path: w.wt("o", "r", 3), branch: "klyro/2", repoDir: clonePath(w) } })],
+      [
+        "a worktree that leaves the state folder",
+        "its real path",
+        async (_w, r) => {
+          await rm(r.cwd, { recursive: true });
+          await symlink(await tempDir(), r.cwd);
+          return {};
+        },
+      ],
+    ];
+    it.each(failing)("gets no key, a note and a question for %s", async (_what, says, arrange) => {
+      const { w, r, source } = await covered();
+      const changed = { ...r, ...(await arrange(w, r)) };
+      await w.registry.put(changed);
+      w.tmux.screens.set(W, plainScreen(trustScreen({ folder: changed.cwd, clone: await realpath(changed.worktree?.repoDir ?? "") })));
+      const report = await w.run();
+      expect(w.tmux.keys).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([w.idOf(changed)]);
+      expect(await uses(w)).toEqual([]);
+      const notes = about(report);
+      expect(notes).toHaveLength(1);
+      expect(notes[0]).toContain(`${W}: ${source} does not cover ${changed.cwd}: ${says}`);
+      expect(notes[0]).toMatch(/; asking you$/);
+    });
+
+    it("gets no key, no event, no note and no question once its ticket is closed, as on Claude Code", async () => {
+      const { w } = await covered();
+      await w.ticket(TICKET, { closed: true });
+      expect(about(await w.run())).toEqual([]);
+      expect(w.tmux.keys).toEqual([]);
+      expect(await uses(w)).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([]);
+    });
+
+    /** No key, no question, and exactly one note that names `files` and sends the owner to the window. */
+    async function toTheWindow({ w, r, source }: Awaited<ReturnType<typeof covered>>, files: string) {
+      const report = await w.run();
+      expect(w.tmux.keys).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([]);
+      expect(about(report)).toEqual([
+        `${W}: ${source} does not cover ${r.cwd}; Klyro asks no question about its folder-trust prompt, since Codex CLI would load ${files}; answer the prompt in the session's window`,
+      ]);
+    }
+
+    it.each(places)("gets no key, no question and one note for hooks in %s", async (where, folderOf) => {
+      const made = await covered();
+      await codexConfig(folderOf(made.w, made.r));
+      await toTheWindow(made, `.codex/hooks.json in ${where}`);
+      expect(await uses(made.w)).toEqual([]);
+    });
+
+    it.each(places)("gets the same when hooks appear in %s between the check and the key", async (where, folderOf) => {
+      let folder = "";
+      const looks: number[] = [];
+      const made = await covered({
+        beforeLook: (n) => {
+          looks.push(n);
+          // The first look is the check, the second the one right before the key.
+          if (n !== 2) return;
+          mkdirSync(folder);
+          writeFileSync(join(folder, "hooks.json"), "{}");
+        },
+      });
+      folder = join(folderOf(made.w, made.r), ".codex");
+      await toTheWindow(made, `.codex/hooks.json in ${where}`);
+      expect(looks).toEqual([1, 2]);
+    });
+
+    it.each(places)("gets the same for settings that cannot be ruled out in %s", async (where, folderOf) => {
+      const made = await covered();
+      // A file in the folder's place: lstat below it fails with ENOTDIR.
+      await writeFile(join(folderOf(made.w, made.r), ".codex"), "");
+      await toTheWindow(made, ["config.toml", "hooks.json", "rules", "agents"].map((name) => `.codex/${name} in ${where}`).join(", "));
+    });
+
+    it("gives one note when another check fails too", async () => {
+      const { w, r, source } = await covered();
+      await w.ticket(TICKET, { status: "review" });
+      await codexConfig(r.cwd);
+      expect(about(await w.run())).toEqual([
+        `${W}: ${source} does not cover ${r.cwd}: its ticket is not working; Klyro asks no question about its folder-trust prompt, since Codex CLI would load .codex/hooks.json in its worktree; answer the prompt in the session's window`,
+      ]);
+      expect(await trustQuestions(w)).toEqual([]);
+    });
+
+    it("is not stopped by Claude Code's own settings", async () => {
+      const { w, r } = await covered();
+      await mkdir(join(r.cwd, ".claude"));
+      await writeFile(join(r.cwd, ".claude", "settings.json"), "{}");
+      await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+    });
+
+    it("counts a key press that threw as sent: the next run presses nothing and asks", async () => {
+      const { w, id } = await covered();
+      w.tmux.failKey = new Error("tmux timed out");
+      const report = await w.run();
+      expect(about(report).some((n) => n.includes(KEY_MAY_BE_SENT))).toBe(true);
+      expect((await w.state.read()).trust[`standing-${id}`]?.sent).toBe(w.clock.now());
+      expect(await trustQuestions(w)).toEqual([]);
+      w.tmux.failKey = undefined;
+      await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+      expect(await trustQuestions(w)).toEqual([id]);
+      expect(await uses(w)).toHaveLength(1);
+    });
+
+    it("restored, gets one more Enter and one more event, and never a second for one start", async () => {
+      const { w, r } = await covered();
+      for (let i = 0; i < 3; i++) await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+      expect(await uses(w)).toHaveLength(1);
+      w.clock.advance(MIN);
+      await w.registry.put({ ...r, startedAt: new Date(w.clock.now()).toISOString() });
+      for (let i = 0; i < 3; i++) await w.run();
+      expect(w.tmux.keysOf(W)).toEqual(["Enter", "Enter"]);
+      expect(await uses(w)).toHaveLength(2);
+    });
+
+    it("covers no manager on Codex", async () => {
+      const { w } = await covered({ managers: true });
+      w.tmux.sessions.delete(W);
+      await w.registry.remove(W);
+      const m = await w.manager();
+      w.tmux.screens.set(M, plainScreen(trustScreen({ folder: m.cwd })));
+      await w.run();
+      expect(w.tmux.keys).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([w.idOf(m)]);
+      expect((await w.store.get(w.idOf(m))).posted.why).toContain("Codex CLI stopped");
+    });
+
+    it("covers no worker on a kind outside FOLDER_TRUST_KINDS", async () => {
+      const { w, id } = await covered({ kind: "local-pi" });
+      await w.run();
+      expect(w.tmux.keys).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([id]);
+      expect(await uses(w)).toEqual([]);
+    });
+  });
+
+  it("is asked about under an approval without runtimes, with a note that names it and Codex CLI", async () => {
+    const { w, id } = await codexWorker();
+    const approval = await approveOld(w);
+    const report = await w.run();
+    await w.run();
+    expect(w.tmux.keys).toEqual([]);
+    expect(await trustQuestions(w)).toEqual([id]);
+    expect(await uses(w)).toEqual([]);
+    expect(report.notes.filter((n) => n.includes(W))).toEqual([`${W}: the standing approval ${approval} for o/r does not cover workers on Codex CLI; asking you`]);
+  });
+
+  it("gets one Enter from the list beside an approval without runtimes", async () => {
+    const { w } = await codexWorker({ folderTrust: ["o/r"] });
+    await approveOld(w);
+    const report = await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Enter"]);
+    expect(report.actions).toContain(`${PRESS} (gates.folderTrust for o/r)`);
+    expect((await uses(w)).map((e) => e.type)).toEqual(["gate-skipped"]);
+    expect(await trustQuestions(w)).toEqual([]);
+  });
+
+  it("leaves a worker on Claude Code covered by an approval without runtimes", async () => {
+    const w = await world();
+    await w.ticket(TICKET);
+    await approveOld(w);
+    await w.workerFor(W, TICKET);
+    await w.run();
+    expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
+    expect(w.appended[0]?.detail).not.toContain("Claude Code");
+  });
+
+  describe.each([[[]], [["o/r"]]])("with %j on the list", (folderTrust) => {
+    it.each<[string, (w: World, id: string) => Promise<unknown>]>([
+      ["open", async () => {}],
+      ["not validly signed", (w, id) => w.forge(id, { chosen: "standing" })],
+      ["answered ask-each-time", (w, id) => w.sign(id, "ask-each-time")],
+      ["revoked", async (w, id) => (await w.sign(id, "standing"), w.store.withdraw(id, "revoked"))],
+    ])("is asked about while the approval is %s", async (_what, arrange) => {
+      const { w, id } = await codexWorker({ folderTrust });
+      const { decision } = await w.inbox.post(repoTrustQuestion("o/r", TRACK, w.clock.now()), { clerk: true });
+      await arrange(w, decision.posted.id);
+      await w.run();
+      expect(w.tmux.keys).toEqual([]);
+      expect(await trustQuestions(w)).toEqual([id]);
+      expect(await uses(w)).toEqual([]);
+    });
   });
 
   it("lists on a dry run what it would press, and presses nothing", async () => {
