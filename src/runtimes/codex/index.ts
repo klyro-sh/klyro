@@ -12,7 +12,7 @@ import { codexProbe } from "./cli.js";
 import { CODEX_CREDENTIAL_PATHS } from "./credentials.js";
 import { CODEX_HOOKS } from "./hooks.js";
 import { CODEX_RULES_APPENDIX } from "./rules.js";
-import { CODEX_SCREEN } from "./screen.js";
+import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
@@ -68,7 +68,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
   return {
     id,
     kind: "codex",
-    displayName: "Codex CLI",
+    displayName: CODEX_NAME,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,

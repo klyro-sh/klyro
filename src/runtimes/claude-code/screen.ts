@@ -209,3 +209,6 @@ export const CLAUDE_CODE_SCREEN: ScreenReader = {
     keys: { toTrust: "Down", confirm: "Enter" },
   },
 };
+
+/** What owner texts call this kind: its runtime's `displayName`. */
+export const CLAUDE_CODE_NAME = "Claude Code";
