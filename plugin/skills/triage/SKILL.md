@@ -34,4 +34,4 @@ Handle owner-reported entries first: `klyro friction list` shows them with `(own
 
 ## Done
 
-When `klyro friction list --pending` is empty, report in a few lines: entries handled, PRs and issues opened with links, and anything that waits for the owner. Then stop; the next run starts when new entries wait, at most once a day, and an owner report can start it sooner.
+When `klyro friction list --pending` is empty, report in a few lines: entries handled, PRs and issues opened with links, and anything that waits for the owner. Then stop; the next run starts when new entries wait, at most once a day, and an owner report can start it sooner. Klyro ends this session when the next triage is due, so leave nothing that matters only on the screen: put it in the friction log, a PR, an issue or a decision.

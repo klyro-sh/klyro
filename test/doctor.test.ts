@@ -399,6 +399,70 @@ describe("runDoctor", () => {
     });
   });
 
+  describe("the triage check", () => {
+    const NOW = Date.UTC(2026, 11, 20, 12);
+    const HOUR = 60 * 60_000;
+    const iso = (at: number) => new Date(at).toISOString();
+    const STARTED = iso(NOW - 40 * HOUR);
+    const HOLD = { since: iso(NOW - 25 * HOUR), startedAt: STARTED, reason: "typed-text" };
+
+    /** The check at NOW: `pane` is tmux's answer on Klyro's own socket, "fails" when it cannot be asked; `runs` idle runs are recorded. */
+    async function triage(options: { hold?: unknown; pane?: "alive" | "ended" | "none" | "fails"; startedAt?: string; waiting?: number; runs?: number; stopAfter?: number }) {
+      const pane = options.pane ?? "alive";
+      const run = fakeRunner((program, args) => {
+        if (program !== "tmux" || args[0] === "-V") return allToolsWork(program, args);
+        // Any other socket has no such session.
+        if (args[0] !== "-L" || args[1] !== "klyro" || pane === "none") return { code: 1, stderr: "no server running" };
+        if (pane === "fails") return { code: 1, stderr: "secret failure" };
+        return args.includes("list-panes") ? { stdout: `klyro-triage|${pane === "ended" ? "1|0" : "0|"}|1\n` } : { code: 0 };
+      }).run;
+      const d = { ...(await deps({ run })), now: NOW };
+      const state = (file: string, text: string) => writeFile(join(d.paths.stateDir, file), text);
+      await mkdir(d.paths.configDir, { recursive: true });
+      await mkdir(d.paths.stateDir, { recursive: true });
+      await writeFile(d.paths.configFile, JSON.stringify({ timeZone: "UTC", selfImprovement: { triageStopAfter: options.stopAfter ?? 3 } }));
+      await state("sessions.json", JSON.stringify({ version: 1, sessions: [{ name: "klyro-triage", role: "triage", ref: "friction", cwd: "/t", startedAt: options.startedAt ?? STARTED }] }));
+      await state("friction.log", Array.from({ length: options.waiting ?? 2 }, (_, i) => `F-00000${i} | 2026-12-19 12:00:00 | w | x | - | - | open: -\n`).join(""));
+      await state("triage-runs.jsonl", Array.from({ length: options.runs ?? 1 }, (_, i) => `${JSON.stringify({ at: NOW - (50 - i) * HOUR, pending: 1 })}\n`).join(""));
+      if (options.hold !== undefined) await state("triage-held.json", typeof options.hold === "string" ? options.hold : JSON.stringify(options.hold));
+      return (await runDoctor(d)).find((r) => r.name === "triage");
+    }
+
+    it("warns when a session has held a due triage back for more than a day, with the command that ends it", async () => {
+      const check = await triage({ hold: { ...HOLD, note: "text of a session" } });
+      expect(check).toEqual({
+        name: "triage",
+        status: "warn",
+        detail: "held back since 2026-12-19 11:00 by the klyro-triage session started 2026-12-18 20:00: its input box holds text that was not sent; 2 friction entries wait",
+        fixes: [{ kind: "command", command: "klyro session stop klyro-triage", why: "ends that session, so look at it first; the next hourly run then starts a new triage" }],
+      });
+    });
+
+    it.each<[string, Parameters<typeof triage>[0]]>([
+      ["a hold of 23 hours", { hold: { ...HOLD, since: iso(NOW - 23 * HOUR) } }],
+      ["a session that has ended", { hold: HOLD, pane: "ended" }],
+      ["a session that is gone", { hold: HOLD, pane: "none" }],
+      ["a tmux that cannot be asked", { hold: HOLD, pane: "fails" }],
+      ["a newer session", { hold: HOLD, startedAt: iso(NOW - HOUR) }],
+      ["no waiting entry", { hold: HOLD, waiting: 0 }],
+      ["no hold", {}],
+      ["a file that is not JSON", { hold: "not json" }],
+      ["an unknown reason", { hold: { ...HOLD, reason: "run this command" } }],
+      ["a time that is no date-time", { hold: { ...HOLD, since: "yesterday" } }],
+      ["a hold that begins in the future", { hold: { ...HOLD, since: iso(NOW + 48 * HOUR) } }],
+    ])("does not warn for %s", async (_name, options) => {
+      expect(await triage(options)).toEqual({ name: "triage", status: "ok", detail: "1 run recorded" });
+    });
+
+    it("does not count a run at work as an idle one, and shows only the stop rule's warning when both hold", async () => {
+      expect(await triage({ runs: 1, stopAfter: 1 })).toMatchObject({ status: "ok" });
+      expect(await triage({ runs: 1, stopAfter: 1, pane: "ended" })).toMatchObject({ status: "warn", detail: expect.stringContaining("paused: the last 1 runs") });
+      const both = await triage({ runs: 2, stopAfter: 1, hold: HOLD });
+      expect(both).toMatchObject({ status: "warn", detail: expect.stringMatching(/^paused: the last 1 runs/) });
+      expect(both?.fixes).toHaveLength(1);
+    });
+  });
+
   it("warns on a tmux older than 3.2, which the web terminal needs", async () => {
     expect(["tmux 3.1c", "tmux 2.9", "tmux 1.0"].map(tmuxTooOld)).toEqual([true, true, true]);
     expect(["tmux 3.2", "tmux 3.8a", "tmux 4.0", "tmux master", "tmux next-3.6"].map(tmuxTooOld)).toEqual([false, false, false, false, false]);

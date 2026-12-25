@@ -135,7 +135,7 @@ export interface UsageLine {
 }
 
 /** Where a runtime keeps its transcripts, and how Klyro reads them. */
-export interface TranscriptSource {
+interface TranscriptReads {
   /** The folder, for messages. */
   readonly location: string;
   /** The project folders, or why they cannot be listed. */
@@ -150,17 +150,26 @@ export interface TranscriptSource {
   helperType(file: string): Promise<string | undefined>;
   /** When the session last did work, in its own transcript or its helpers'. */
   lastWorkAt(transcriptPath: string): Promise<number | undefined>;
-  /**
-   * How many background shells the session started at or after `since` that
-   * have not ended yet: the runtime resumes the turn when each ends. A runtime
-   * without background shells leaves it out.
-   */
-  backgroundShells?(transcriptPath: string, since: number): Promise<number>;
   /** Whether any transcript in the folders of `paths` changed after `since`. */
   writtenAfter(paths: readonly string[], since: number): Promise<boolean>;
   /** The id of the conversation in `path` that a session working in `cwd` may resume, or why not. */
   conversation(path: string, cwd: string): Promise<{ readonly fail: string } | { readonly id: string }>;
 }
+
+/** The counts of a session's background shells. */
+interface ShellCounts {
+  /**
+   * How many background shells the session started at or after `since` that
+   * have not ended yet: the runtime resumes the turn when each ends. 0 when
+   * that cannot be read.
+   */
+  backgroundShells(transcriptPath: string, since: number): Promise<number>;
+  /** The same count, or undefined when it cannot be read, for a caller that must not take that for none. */
+  openBackgroundShells(transcriptPath: string, since: number): Promise<number | undefined>;
+}
+
+/** A runtime's transcripts. One without background shells leaves out both counts; the type refuses one without the other. */
+export type TranscriptSource = TranscriptReads & (ShellCounts | { readonly [K in keyof ShellCounts]?: undefined });
 
 // Session security (klyro-sh/klyro#260): what a session may read, write, run and reach, in Klyro's own words.
 

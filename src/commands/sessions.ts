@@ -12,10 +12,8 @@ import { downloadOwnArtifact, savedArtifactIn } from "../sessions/own-artifact.j
 import { openFollowUp } from "../sessions/follow-up.js";
 import { reportResult } from "../sessions/report.js";
 import { workerSelf } from "../sessions/worker-self.js";
-import { withoutBrief } from "../tickets/brief.js";
-import type { TicketConversation } from "../tracker/tracker.js";
-import { markedLines, othersLines } from "../text.js";
-import { commentJson, commentLines, hiddenSays, othersNote, safePrinter } from "./comment-lines.js";
+import { safePrinter } from "./comment-lines.js";
+import { issueJson, issueLines } from "./issue-text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -369,45 +367,6 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     .action(async () => {
       print(await workerFetch(deps));
     });
-}
-
-const ISSUE_NOTE = othersNote("the tracker", "the title, the text and the comments");
-
-/** The plain listing of `klyro worker issue`. */
-function issueLines(ref: TicketRef, { title, body, closed, comments }: TicketConversation): string[] {
-  const name = formatTicketRef(ref);
-  const { briefLeftOut, text } = withoutBrief(body);
-  const marked = (others: string) => markedLines(others).map((line) => `    ${line}`);
-  const brief = {
-    no: [],
-    yes: [`  the brief is left out here: \`klyro brief show ${name}\` prints it`],
-    "no-end-marker": [`  the brief has no end marker, so all text from its start marker on is left out here: see \`klyro brief show ${name}\``],
-  }[briefLeftOut];
-  return [
-    `${name}  ${closed ? "closed" : "open"}  ${ticketUrl(ref)}`,
-    `  ${ISSUE_NOTE}`,
-    "  title:",
-    ...marked(title),
-    ...brief,
-    ...(text.trim() !== "" ? ["  text:", ...marked(text)] : [briefLeftOut === "no" ? "  no text" : "  no text besides the brief"]),
-    comments.length === 0 ? "  no comments" : `  comments: ${comments.length}`,
-    ...comments.flatMap((comment) => commentLines(comment, "comment", hiddenSays(comment.hidden))),
-  ];
-}
-
-/** The same for `--json`. */
-function issueJson(ref: TicketRef, { title, body, closed, comments }: TicketConversation): Record<string, unknown> {
-  const { briefLeftOut, text } = withoutBrief(body);
-  return {
-    ref: formatTicketRef(ref),
-    url: ticketUrl(ref),
-    closed,
-    note: ISSUE_NOTE,
-    briefLeftOut,
-    title,
-    text: text.trim() === "" ? [] : othersLines(text),
-    comments: comments.map((comment) => commentJson(comment, { hidden: comment.hidden })),
-  };
 }
 
 /**

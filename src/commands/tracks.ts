@@ -2,6 +2,8 @@ import { readFile, realpath } from "node:fs/promises";
 import { sep } from "node:path";
 import type { Command } from "commander";
 import { closeFixedDeps, createTrackService, settingsService, signInCodeHosts, trackRegistry, type ContextDeps } from "../context.js";
+import { safePrinter } from "./comment-lines.js";
+import { issueJson, issueLines } from "./issue-text.js";
 import type { BranchProtection } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { whyNotStartable } from "../tickets/model.js";
@@ -22,7 +24,7 @@ import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
-import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -162,6 +164,20 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
         print(`  blocked by: ${t.blockedBy.map((b) => `${formatTicketRef(b.ref)}${b.closed ? " (closed)" : ""}`).join(", ")}`);
       }
       print(`  startable: ${whyNotStartable(t) ?? "yes"}`);
+    });
+
+  ticket
+    .command("text <issue>")
+    .description("Print an issue's title, body without its brief, and all its comments, for a manager, the triage and the owner")
+    .option("--json", "print them as JSON")
+    .allowExcessArguments(false)
+    .action(async (text: string, options: { json?: boolean }) => {
+      refuseInSession(deps.env, TICKET_TEXT_MANAGER_ONLY, "manager", "triage");
+      const ref = parseTicketRef(text);
+      const issue = await (await service()).readConversation(ref);
+      const safe = safePrinter(io);
+      if (options.json === true) return safe.printJson(issueJson(ref, issue));
+      for (const line of issueLines(ref, issue)) safe.print(line);
     });
 
   ticket
