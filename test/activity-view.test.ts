@@ -33,7 +33,7 @@ describe("the Activity tab's answer", () => {
   async function threeClients() {
     const s = await setup();
     // Any stored device will do: the view reads only its id and label.
-    const file = (devices: ReadonlyArray<{ id: string; label: string }>) => ({ devices: async () => devices as never });
+    const file = (devices: ReadonlyArray<{ id: string; label: string }>) => ({ devices: async () => devices as never, appKeys: { list: async () => [] } });
     await s.log.append({ actor: { client: "local-browser", device: "mac-1" }, signed: true, action: "postSessionStop", subject: "klyro-worker-x", ok: true });
     s.clock.advance(1_000);
     await s.log.append({ actor: { client: "remote-browser", device: "phone-1" }, signed: false, action: "postAway", ok: false });
@@ -114,7 +114,7 @@ describe("the Activity tab's answer", () => {
   it("escapes a device's label, and over Tailscale cuts its local paths", async () => {
     const s = await setup();
     await s.write(line("local-browser", "d-1"));
-    const identity = { devices: async () => [{ id: "d-1", label: "Mac\u202e /Users/someone/x" }] as never };
+    const identity = { devices: async () => [{ id: "d-1", label: "Mac\u202e /Users/someone/x" }] as never, appKeys: { list: async () => [] } };
     const label = async (remote: boolean) => (await activityView({ log: s.log, identity, report: () => {} }, {}, remote)).devices[0]?.label;
     expect([await label(false), await label(true)]).toEqual(["Mac\\u202e /Users/someone/x", "Mac\\u202e <path>"]);
   });
@@ -135,6 +135,26 @@ describe("the Activity tab's answer", () => {
     await writeFile(join(s.stateDir, "identity", "devices.json"), "not json");
     expect(await s.view()).toMatchObject({ entries: [{ device: "d-1" }], devices: [{ id: "d-1" }], devicesUnread: true });
     expect(s.reported).toEqual([expect.stringContaining("The activity page shows no device names: ")]);
+  });
+
+  it("names a line of the mobile app by its client's key, escaped, whichever other file cannot be read", async () => {
+    const s = await setup();
+    await s.write(line("mobile", "client-1"), line("local-browser", "d-1"));
+    const broken = async () => Promise.reject(new Error("damaged"));
+    const devices = async () => [{ id: "d-1", label: "Mac" }] as never;
+    const list = async () => [{ client: "client-1", label: "Phone\u202e /Users/someone/x" }] as never;
+    const view = async (identity: Parameters<typeof activityView>[0]["identity"], remote = false) => {
+      const { devices: shown, devicesUnread } = await activityView({ log: s.log, identity, report: (l) => void s.reported.push(l) }, {}, remote);
+      return [Object.fromEntries(shown.map((d) => [d.id, d.label])), devicesUnread];
+    };
+    const phone = "Phone\\u202e /Users/someone/x";
+    expect(await view({ devices, appKeys: { list } })).toEqual([{ "client-1": phone, "d-1": "Mac" }, undefined]);
+    expect(await view({ devices, appKeys: { list } }, true)).toEqual([{ "client-1": "Phone\\u202e <path>", "d-1": "Mac" }, undefined]);
+    expect(await view({ devices, appKeys: { list: async () => [] } })).toEqual([{ "client-1": undefined, "d-1": "Mac" }, undefined]);
+    expect(s.reported).toEqual([]);
+    expect(await view({ devices, appKeys: { list: broken } })).toEqual([{ "client-1": undefined, "d-1": "Mac" }, undefined]);
+    expect(await view({ devices: broken, appKeys: { list } })).toEqual([{ "client-1": phone, "d-1": undefined }, true]);
+    expect(s.reported).toHaveLength(2);
   });
 
   it("fails with a text that names no path when the log cannot be read, and logs why", async () => {

@@ -22,7 +22,7 @@ import { RegistryError } from "../tracks/registry.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
-import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
+import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer } from "./oauth.js";
@@ -316,6 +316,13 @@ async function handle(req: IncomingMessage, res: ServerResponse, deps: LocalHand
   }
 }
 
+/** How the mobile app's access token let a request in. */
+export interface AppEntry {
+  readonly caller: AppCaller;
+  /** Makes the same checks once more: the caller, or the `HttpError` of what no longer holds. */
+  readonly again: () => Promise<AppCaller>;
+}
+
 /** What `dispatch` records a listener's changes with. */
 export function recordingOf(deps: Pick<InboxServerDeps, "identity" | "signInConfig" | "log"> & { readonly activity?: InboxServerDeps["activity"] | undefined }, page: SignInPage): Recording {
   return { log: deps.activity, page, identity: deps.identity, signInConfig: deps.signInConfig, report: deps.log ?? toStandardError };
@@ -328,8 +335,9 @@ export function recordingOf(deps: Pick<InboxServerDeps, "identity" | "signInConf
  * routes it does not serve (servesRoute) before anything else. It is the one
  * place that writes the web app's lines in the activity log (`recorded` in
  * activity.ts); those of terminal commands are written in terminal-activity.ts.
+ * `entry` is there only for a request the mobile app's access token let in.
  */
-export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide, recording: Recording): Promise<void> {
+export async function dispatch(req: IncomingMessage, res: ServerResponse, url: URL, handlers: Handlers, side: ServerSide, recording: Recording, entry?: AppEntry): Promise<void> {
   const method = req.method ?? "GET";
   const path = apiPath(url.pathname);
   const match = path === undefined ? ({ status: 404 } as const) : matchRoute(method, path);
@@ -341,12 +349,16 @@ export async function dispatch(req: IncomingMessage, res: ServerResponse, url: U
   const route = match.route;
   try {
     let body: unknown;
+    let app = entry?.caller;
     if (route.method === "POST") {
-      if (req.headers.origin === undefined) return send(res, 403, { error: "missing Origin" });
+      // The app is no page and has no Origin; its token, which no browser sends by itself, stands in for it.
+      if (entry === undefined && req.headers.origin === undefined) return send(res, 403, { error: "missing Origin" });
       if (!(req.headers["content-type"] ?? "").startsWith("application/json")) return send(res, 415, { error: "send JSON" });
       body = parse(route.body as z.ZodType, await readJson(req));
+      // The body can take long: asked again, and before a line is written for a request this stops.
+      if (entry !== undefined) app = await entry.again();
     }
-    const context = { req, res, params: match.params, query: url.searchParams, body };
+    const context: RouteContext = { req, res, params: match.params, query: url.searchParams, body, ...(app !== undefined ? { app } : {}) };
     // An error answered with a status below 500 is a refusal: nothing was changed.
     const result = await recorded(recording, route.id, context, () => handler(context), (error) => (errorAnswer(error)?.status ?? 500) < 500);
     if (result === STREAMED) return;

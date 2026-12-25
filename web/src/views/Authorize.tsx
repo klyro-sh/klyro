@@ -21,6 +21,8 @@ const START_AGAIN_IN_APP = "Start again in the app.";
 const SCOPES: Readonly<Record<OAuthScopeName, string>> = {
   read: "Read your tracks, your tickets with their briefs, and your decisions.",
   records: "Add findings and friction entries.",
+  answer:
+    "Answer and withdraw your decisions, which includes merging a pull request and trusting a folder. This works only once you registered the app's signing key in Settings > Access on Klyro's Mac. An answer that must be signed is signed with that key; one that needs no signature is taken with the app's access alone.",
 };
 /** What `read` gives the app: the API's read routes, which show more than the MCP tools. */
 const APP_SCOPES: Readonly<Record<OAuthScopeName, string>> = {
@@ -396,6 +398,7 @@ function standing({ client, scopes }: OAuthRequestView): string {
 function Asked({ request, children }: { request: OAuthRequestView; children: ReactNode }) {
   const { kind, client, redirectUri, redirectHost, loopback, scopes } = request;
   const app = kind === "app";
+  const answers = [...client.scopes, ...scopes].includes("answer");
   const name = shownName(client.name);
   const others = client.redirectUris.filter((uri) => uri !== redirectUri);
   const registered = new Date(client.registeredAt).toLocaleString(undefined, { dateStyle: "long", timeStyle: "short" });
@@ -426,7 +429,7 @@ function Asked({ request, children }: { request: OAuthRequestView; children: Rea
       <p>{standing(request)}</p>
       {client.scopes.length > 0 && <ScopeList label="It may already:" kind={kind} scopes={client.scopes} />}
       <ScopeList label="It asks now to:" kind={kind} scopes={scopes} />
-      <p>{app ? "None of this lets it answer a decision or change anything." : "None of this lets it answer a decision or change a setting."}</p>
+      <p>{answers ? "None of this lets it change a setting." : app ? "None of this lets it answer a decision or change anything." : "None of this lets it answer a decision or change a setting."}</p>
 
       <p>
         <strong>Approve only what you started yourself a moment ago.</strong> For anything else, close this page: that sends nothing.

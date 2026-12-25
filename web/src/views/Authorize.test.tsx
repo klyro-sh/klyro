@@ -645,6 +645,14 @@ describe("a client of the Klyro app's address", () => {
     routes["POST /api/oauth/answer"] = ({ approve }: { approve: boolean }) => ({ redirect: approve ? approved : denied });
   });
 
+  it("says what a request that holds answer lets it do, and on what that hangs", async () => {
+    await ready(app({ scopes: ["read", "answer"] }));
+    const [sentence = ""] = [...document.querySelectorAll(".authorize-scopes li")].map((li) => li.textContent ?? "").filter((words) => words.startsWith("Answer"));
+    for (const words of ["Answer and withdraw your decisions", "merging a pull request", "trusting a folder", "only once you registered the app's signing key in Settings > Access on Klyro's Mac", "An answer that must be signed is signed with that key", "one that needs no signature is taken with the app's access alone"]) expect(sentence).toContain(words);
+    expect(text()).not.toContain("None of this lets it answer a decision");
+    expect(text()).toContain("None of this lets it change a setting.");
+  });
+
   it("is shown by where its answer goes, in order, with no host", async () => {
     await ready(app());
     expect(heading().textContent).toBe("A client that uses the Klyro app's address asks for access to Klyro");

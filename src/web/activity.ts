@@ -129,7 +129,7 @@ export const UNRECORDED_ROUTES: readonly string[] = [
   "postPasskeyRegister",
 ];
 
-/** What one listener records with: its sign-in page names the client and reads the device. */
+/** What one listener records with: its sign-in page names the client and reads the device, but for the mobile app, which the request's context names. */
 export interface Recording {
   /** Absent, no line is written. */
   readonly log: Pick<ActivityLog, "append"> | undefined;
@@ -154,12 +154,12 @@ export async function recorded(recording: Recording, action: string, context: Ro
   const route = Object.hasOwn(RECORDED_ROUTES, action) ? RECORDED_ROUTES[action] : undefined;
   if (log === undefined || route === undefined || route.changes?.(context.body) === false) return run();
   // Before the handler: signing out everywhere, or revoking the caller's own device, ends its session.
-  const device = await callersDevice(recording, context.req);
+  const actor = context.app !== undefined ? ({ client: "mobile", device: context.app.id } as const) : { client: recording.page.kind, device: await callersDevice(recording, context.req) };
   return noticeSignature(async (signed) => {
     const write = async (ok: boolean): Promise<void> => {
       try {
         const subject = subjectOf(route, context);
-        await log.append({ actor: { client: recording.page.kind, device }, signed: signed(), action, ...(subject !== undefined ? { subject } : {}), ok });
+        await log.append({ actor, signed: signed(), action, ...(subject !== undefined ? { subject } : {}), ok });
       } catch (error) {
         recording.report(`The activity log has no line for one change made in the web app: ${(error as Error).message}`);
       }

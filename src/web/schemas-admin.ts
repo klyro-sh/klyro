@@ -351,7 +351,7 @@ export const devicesSchema = z
           kind: z.enum(["app", "mcp"]).describe("The mobile app, by its address, or an MCP client"),
           page: z.enum(["localhost", "tailscale"]).describe("The page it was approved on"),
           redirectUris: z.array(z.string()),
-          scopes: z.array(z.enum(["read", "records"])),
+          scopes: z.array(z.enum(["read", "records", "answer"])),
           approvedAt: iso,
           lastSeenAt: iso.optional().describe("Left out when it was never seen"),
         }),

@@ -378,6 +378,14 @@ describe("the checks before a call", () => {
 });
 
 describe("scopes", () => {
+  it("counts no scope of the app: a token that holds answer lists, calls and is told as one without it", async () => {
+    const w = await world();
+    const { token } = await w.granted(["read", "answer"]);
+    expect(await w.tools(token)).toEqual(READS);
+    const answer = await w.call(token, "finding_add", FINDING);
+    expect([answer.status, answer.headers["www-authenticate"]]).toEqual([403, refused(w, "read records", "insufficient_scope")]);
+  });
+
   it("decide which tools a token lists and calls", async () => {
     const list = vi.fn(async () => []);
     const w = await world({ registry: { list } });

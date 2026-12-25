@@ -712,6 +712,20 @@ describe("klyro identity clients", () => {
     for (const secret of [one.tokens.accessToken, one.tokens.refreshToken, ...((await r.text()).match(/[0-9a-f]{64}/g) ?? [])]) expect(out).not.toContain(secret);
   });
 
+  it("reads a file written before the scope answer as before, and writes and reads a client that has it, in the same version", async () => {
+    const r = await rig();
+    const at = new Date(r.clock.now()).toISOString();
+    const old = { id: "11111111-1111-4222-8333-444455556666", origin: LOCAL, redirectUris: URIS, registeredAt: at, approval: { at, scopes: ["read", "records"], credentialId: "key" } };
+    await mkdir(join(r.paths.stateDir, "identity"), { recursive: true });
+    await writeFile(r.store.file, JSON.stringify({ version: 1, clients: [old] }));
+    expect(await r.store.list()).toEqual([old]);
+    const app = await r.register(TAILSCALE, "Klyro", ["sh.klyro.app:/oauth/callback"]);
+    await r.store.confirm(app, { credentialId: "key", registered: async () => true, scopes: ["read", "answer"] });
+    const written = JSON.parse(await r.text());
+    expect([written.version, written.clients[0], written.clients[1].approval.scopes]).toEqual([1, old, ["read", "answer"]]);
+    expect((await r.store.list()).map((c) => c.approval?.scopes)).toEqual([["read", "records"], ["read", "answer"]]);
+  });
+
   it("names each client's kind by its address, whatever it calls itself", async () => {
     const r = await rig();
     const app = ["sh.klyro.app:/oauth/callback"];

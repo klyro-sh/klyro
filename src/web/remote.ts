@@ -2,27 +2,30 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import type { Duplex } from "node:stream";
 import type { z } from "zod";
 import type { Clock } from "../clock.js";
+import { appKeyOf, appMaySign } from "../decisions/device-answers.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, type SignedAction, SignatureError, Signer } from "../decisions/passkey.js";
 import { EnrollmentError, type EnrollmentStore, type RemoteKeyStore } from "../decisions/remote-keys.js";
+import type { DeviceKey } from "../identity/device-keys.js";
 import { serveOrigin } from "../remote/serve.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { checkAdditions } from "../roles.js";
 import { isTailnetAddress, type Peer } from "../remote/tailscale.js";
 import type { SettingsService } from "../settings.js";
 import type { UpdatesService } from "../updates.js";
-import { apiPath, appScopeOf, assertHandlers, type Handlers, META, openApiText, STREAMED } from "./api.js";
+import { apiPath, type AppCaller, appScopeOf, assertHandlers, type Handlers, META, openApiText, STREAMED } from "./api.js";
 import type { LiveFeed } from "./feed.js";
 import { type answerBody, type batchAnswerBody, type batchChallengeBody, type challengeBody, type passkeyOptionsBody, type registerBody, type settingsBody, settingsChange, type signChallengeBody, type updateRunBody } from "./schemas.js";
 import { type McpHttp, McpEndpoint } from "./mcp.js";
 import { AuthorizationServer, checkAppRequest, loggedAddress } from "./oauth.js";
 import { addBrowser, claimOf, claimWith, liveToken, openRoute, recordRegisteredBrowser, type SignInPage, signedIn, signInHandlers, signInNeeded, startBrowserSession } from "./signin.js";
-import { APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
+import { type AppEntry, APP_ROUTES, close, DEFAULT_UI_DIR, dispatch, HttpError, type InboxServerDeps, LOCAL_PAGE_CSP, listen, needListedKey, parse, phoneMaySign, recordingOf, redirect, refuseUpgrade, SECURITY_HEADERS, send, serveApp, shippedDetails, surviveReset, withdraw } from "./server.js";
 import { movedPage } from "./pages.js";
 import type { SessionTerminals } from "./terminal.js";
 import type { awayBody, ticketPriorityBody, withdrawBody } from "./schemas-actions.js";
 import type { AwayControl, TicketPriority } from "./actions.js";
+import type { AppScope } from "./shared.js";
 import { adminCommand, type ConfigView, deviceActionText, REMOTE_SIGN_IN_RECOVERY } from "./shared-admin.js";
 import { actionCommand } from "./shared-actions.js";
 import { SETTINGS_HELP } from "./shared-settings-help.js";
@@ -133,13 +136,14 @@ export interface RunningRemoteServer {
  * `identity.signIn` is on, every request but the page's files and the open
  * routes also needs a live session of this page, from the address it was
  * issued to (SPEC "Identity"); a signature never stands in for it. On the API
- * routes that declare an `appScope` the mobile app's access token does.
+ * routes that declare an `appScope` the mobile app's access token does, and it
+ * needs no Origin there; those that answer decisions also need the app's signing key.
  *
  * What each API route does here is API_ROUTES' `remote` policy: reads are
  * served, settings changes and updates need a remote passkey's signature
  * over exactly that action, as do, with `remote.full` on, the changes the
  * local passkey guards on the Mac (remoteMode in server.ts), and an answer that needs a signature is signed
- * with a passkey registered on this origin.
+ * with a passkey registered on this origin, or by the app with its own key.
  */
 export async function startRemoteServer(deps: RemoteServerDeps): Promise<RunningRemoteServer> {
   const origin = serveOrigin(deps.host, deps.httpsPort);
@@ -304,6 +308,23 @@ interface Handling {
   readonly mcpEndpoint: McpEndpoint;
 }
 
+/** The app's signing key for this page, or undefined when the client may not answer here. Throws when a file cannot be read. */
+async function answerKey({ clients, appKeys }: Pick<RemoteServerDeps["identity"], "clients" | "appKeys">, client: string, origin: string): Promise<DeviceKey | undefined> {
+  return (await appMaySign(clients, client, origin)) ? appKeyOf(await appKeys.list(), client, origin) : undefined;
+}
+
+/** What a client without a key is told. */
+const NO_ANSWER_KEY = "the app answers decisions here only with its own signing key: register it in Settings > Access on Klyro's Mac";
+
+/** Lets a request in by the mobile app's access token, or throws the `HttpError` that refuses it. Any other error is a file that cannot be read. */
+async function admitApp(req: IncomingMessage, scope: AppScope | undefined, h: Pick<Handling, "deps" | "page">): Promise<AppCaller & { readonly lastSeenAt?: string }> {
+  const app = await checkAppRequest(req, h.deps, h.page);
+  if (app === undefined) throw new HttpError(401, "sign in first");
+  if (scope === undefined || !app.scopes.includes(scope)) throw new HttpError(403, "the app's access token does not open this address");
+  if (scope === "answer" && (await answerKey(h.deps.identity, app.id, h.page.origin)) === undefined) throw new HttpError(403, NO_ANSWER_KEY);
+  return { id: app.id, scopes: app.scopes, ...(app.lastSeenAt !== undefined ? { lastSeenAt: app.lastSeenAt } : {}) };
+}
+
 async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): Promise<void> {
   const refused = await gate(req, h);
   if (refused !== undefined) return send(res, refused.status, { error: refused.error });
@@ -325,17 +346,18 @@ async function handle(req: IncomingMessage, res: ServerResponse, h: Handling): P
   if (req.headers["x-klyro"] !== "1") return send(res, 403, { error: "missing X-Klyro header" });
   const origin = req.headers.origin;
   if (origin !== undefined && origin !== h.origin) return send(res, 403, { error: "requests from other pages are refused" });
-  if ((await signInNeeded(h.deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, h.deps, h.page))) {
-    const app = await checkAppRequest(req, h.deps, h.page);
-    if (app === undefined) return send(res, 401, { error: "sign in first" });
-    const scope = appScopeOf(method, url.pathname);
-    if (scope === undefined || !app.scopes.includes(scope)) return send(res, 403, { error: "the app's access token does not open this address" });
-    // Not waited for: it needs the store's lock, and it never throws.
-    void h.deps.identity.clients.noteSeen(app.id, app.lastSeenAt);
-  }
   try {
-    return await dispatch(req, res, url, h.handlers, h.side, recordingOf(h.deps, h.page));
+    let entry: AppEntry | undefined;
+    if ((await signInNeeded(h.deps)) && !openRoute(method, url.pathname) && !(await signedIn(req, h.deps, h.page))) {
+      const again = () => admitApp(req, appScopeOf(method, url.pathname), h);
+      const caller = await again();
+      // Not waited for: it needs the store's lock, and it never throws.
+      void h.deps.identity.clients.noteSeen(caller.id, caller.lastSeenAt);
+      entry = { caller, again };
+    }
+    return await dispatch(req, res, url, h.handlers, h.side, recordingOf(h.deps, h.page), entry);
   } catch (error) {
+    if (error instanceof HttpError) return send(res, error.status, { error: error.message });
     if (error instanceof EnrollmentError) return send(res, 403, { error: error.message });
     throw error;
   }
@@ -349,6 +371,15 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
     if (body.assertion === undefined) throw new SignatureError(`over Tailscale, ${what} needs your passkey's signature`);
     return assertionOf(body.assertion);
   };
+  /** Whether the app that asks could answer a decision now; a file that cannot be read hides only that. */
+  const canAnswer = async (app: AppCaller): Promise<boolean> => app.scopes.includes("answer") && (await answerKey(deps.identity, app.id, page.origin).catch(() => undefined)) !== undefined;
+  /** A challenge's options, for the app with what its key needs to sign them. */
+  const optionsFor = async (app: AppCaller | undefined, options: object): Promise<object> => {
+    if (app === undefined) return options;
+    const key = await answerKey(deps.identity, app.id, page.origin);
+    if (key === undefined) throw new HttpError(403, NO_ANSWER_KEY);
+    return { ...options, device: { keyId: key.id, counter: key.counter } };
+  };
   return {
     getNow: async ({ query }) => deps.views.now({ refresh: query.get("refresh") === "1" }),
     getWaiting: async () => deps.views.waiting(),
@@ -361,14 +392,14 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       if (updates === undefined) throw new HttpError(404, "not found");
       return updates.view();
     },
-    getDecisions: async ({ query }) => {
+    getDecisions: async ({ query, app }) => {
       const all = query.get("all") === "1";
       const decisions = await deps.inbox.store.list();
       const shown = all ? decisions.slice(-100) : decisions.filter((d) => d.status === "open" || (d.status === "answered" && d.acted === undefined));
       const views = await deps.inbox.viewsOf(shown);
       const related = withDecisionRelated(views.reverse());
       // Without the full portal this page is served no Settings view to link to.
-      return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: await signer.registered(), remote: true, full: deps.full !== undefined };
+      return { decisions: deps.full === undefined ? related : withDecisionSettings(related), passkey: app === undefined ? await signer.registered() : await canAnswer(app), remote: true, full: deps.full !== undefined };
     },
     getSessions: async () => {
       const { rows, ...rest } = await deps.views.sessionRows();
@@ -389,29 +420,30 @@ function remoteHandlers(deps: RemoteServerDeps, signer: Signer, opened: Handlers
       if (deps.terminal === undefined) throw new HttpError(404, "not found");
       return deps.terminal.screen(params.name ?? "", query.get("ansi") === "1");
     },
-    postDecisionChallenge: async ({ params, body }) => {
+    postDecisionChallenge: async ({ params, body, app }) => {
       const input = body as z.infer<typeof challengeBody>;
-      return signer.answerOptions(await deps.inbox.store.get(params.id ?? ""), input.chosen, input.note.trim());
+      return optionsFor(app, await signer.answerOptions(await deps.inbox.store.get(params.id ?? ""), input.chosen, input.note.trim(), app?.id));
     },
-    postDecisionAnswer: async ({ params, body }) => {
+    postDecisionAnswer: async ({ params, body, app }) => {
       const input = body as z.infer<typeof answerBody>;
-      // An answer that needs a signature is checked against a passkey registered on this origin.
+      // An answer that needs a signature is checked against a passkey registered on this origin, or for the app against its own key.
       const result = await deps.inbox.answer(
         params.id ?? "",
         { chosen: input.chosen, note: input.note, digest: input.digest, by: "remote", ...(input.assertion !== undefined ? { assertion: input.assertion as never } : {}) },
         signer,
+        app?.id,
       );
       deps.onAnswered?.(result.view.decision);
       return { ...result.view, told: result.told, gateSkipped: result.gateSkipped };
     },
-    postDecisionBatchChallenge: async ({ body }) => {
+    postDecisionBatchChallenge: async ({ body, app }) => {
       const input = body as z.infer<typeof batchChallengeBody>;
-      return signer.batchOptions(await deps.inbox.batchDecisions(input.entries), input.chosen);
+      return optionsFor(app, await signer.batchOptions(await deps.inbox.batchDecisions(input.entries), input.chosen, app?.id));
     },
-    postDecisionBatchAnswer: async ({ body }) => {
+    postDecisionBatchAnswer: async ({ body, app }) => {
       const input = body as z.infer<typeof batchAnswerBody>;
-      // Signed with a passkey registered on this origin.
-      const result = await deps.inbox.answerBatch({ entries: input.entries, chosen: input.chosen, by: "remote", assertion: input.assertion as never }, signer);
+      // Signed with a passkey registered on this origin, or by the app with its own key.
+      const result = await deps.inbox.answerBatch({ entries: input.entries, chosen: input.chosen, by: "remote", assertion: input.assertion as never }, signer, app?.id);
       for (const view of result.views) deps.onAnswered?.(view.decision);
       return { decisions: result.views, told: result.told };
     },

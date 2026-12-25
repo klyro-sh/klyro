@@ -460,7 +460,7 @@ describe("reading an authorization request", () => {
       }
     }
     expect((await w.page("request", { query: "a".repeat(8001) })).status).toBe(400);
-    for (const [changes, scopes] of [[{ resource: w.resource }, ["read", "records"]], [{ scope: "records admin" }, ["records"]], [{ scope: "", state: undefined }, ["read", "records"]]] as const) {
+    for (const [changes, scopes] of [[{ resource: w.resource }, ["read", "records"]], [{ scope: "records admin" }, ["records"]], [{ scope: "read answer" }, ["read"]], [{ scope: "", state: undefined }, ["read", "records"]]] as const) {
       expect((await w.page("request", { query: w.query(id, changes) })).body.scopes).toEqual(scopes);
     }
   });
