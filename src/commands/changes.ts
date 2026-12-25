@@ -157,7 +157,9 @@ function printJobLog({ print, printJson }: ReturnType<typeof safePrinter>, ref: 
  * resolve its review threads. They run outside a worker's sandbox with the
  * owner's token, so each read takes one ref and `--json` (`threads` also
  * `--all`, `view` also `--body`, `checks` also `--log` and `--skip`), and a ref
- * is parsed before anything signs in; the seven writes take
+ * is parsed before anything signs in. `view --save-body` prints no body: it
+ * writes that of a worker's own open change to a new file in its worktree, by
+ * the rules in src/sessions/own-change.ts. The seven writes take
  * no ref, repo or branch, and their rules are in src/sessions/own-change.ts.
  * Text from the host goes through `safeText`, in `--json` too.
  */
@@ -178,7 +180,7 @@ export function registerChangeCommands(program: Command, deps: ContextDeps, io: 
     .command("view <change>")
     .description("Print a change's state, head, base branch, head checks and review decision")
     .option("--body", "print the change's body too")
-    .option("--save-body <file>", "only write the body of this worker's own open PR, without its quality section, to this new .md file in the worktree's top folder (worker sessions only)")
+    .option("--save-body <file>", "only write the body of this worker's own open PR, without its quality section, to this new file in the worktree's top folder, such as pr-body.md (worker sessions only)")
     .option("--json", "print it as JSON")
     .allowExcessArguments(false)
     .action(async (text: string, options: JsonOption & { readonly body?: boolean; readonly saveBody?: string }) => {
