@@ -547,6 +547,8 @@ describe("acting on a trust answer", () => {
     expect(actedAtKey).toEqual([true, true]);
     expect(w.tmux.keysOf(W)).toEqual(["Down", "Enter"]);
     expect(report.actions).toContain(`press "Yes, I trust this folder" in ${W} (${id})`);
+    // The screen still shows the prompt, its cursor on the trust option: no note says that nobody is asked.
+    expect(report.notes.filter((n) => n.includes(W))).toEqual([]);
     expect((await w.state.read()).trust[id]?.sent).toBe(w.clock.now());
     expect(writesWithSent).toBe(2);
     w.tmux.screens.set(W, w.prompt(r.cwd));

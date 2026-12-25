@@ -57,6 +57,14 @@ export const CURSOR_MOVED = "the cursor may now be on the trust option; check it
 /** Said by `answerTrust` when the confirm key was pressed with the cursor on the trust option and tmux failed: the key may have arrived. */
 export const KEY_MAY_BE_SENT = "the key that trusts the folder may have been sent";
 
+/** An `answerTrust` failure after a key went out: the prompt may be answered, so no second key may follow. */
+export class TrustKeySentError extends SessionError {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = "TrustKeySentError";
+  }
+}
+
 /** How long after `Down` `answerTrust` waits for the cursor to reach the trust option, and how often it looks. */
 const TRUST_POLL_MS = 2_000;
 const TRUST_POLL_EVERY_MS = 100;
@@ -661,7 +669,7 @@ export class SessionService {
           try {
             await sendNamedKey(name, trust.keys.confirm);
           } catch (error) {
-            throw new SessionError(`${name}'s folder-trust prompt may still be open: ${(error as Error).message}; ${KEY_MAY_BE_SENT}`, { cause: error });
+            throw new TrustKeySentError(`${name}'s folder-trust prompt may still be open: ${(error as Error).message}; ${KEY_MAY_BE_SENT}`, { cause: error });
           }
           return;
         }
@@ -671,7 +679,7 @@ export class SessionService {
         for (;;) {
           if (!first) {
             if (clock.now() + TRUST_POLL_EVERY_MS > deadline) {
-              throw new SessionError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${trust.option}" in time; ${CURSOR_MOVED}`);
+              throw new TrustKeySentError(`${name}'s folder-trust prompt is not answered: (g) the cursor did not reach "${trust.option}" in time; ${CURSOR_MOVED}`);
             }
             await clock.sleep(TRUST_POLL_EVERY_MS);
           }
@@ -683,7 +691,7 @@ export class SessionService {
             return;
           }
           if (after.length === 1 && after[0]?.cursorStillOnNo === true) continue;
-          throw new SessionError(`${name}'s folder-trust prompt is not answered: ${after.map((p) => p.text).join("; ")}; ${CURSOR_MOVED}`);
+          throw new TrustKeySentError(`${name}'s folder-trust prompt is not answered: ${after.map((p) => p.text).join("; ")}; ${CURSOR_MOVED}`);
         }
       });
     } catch (error) {

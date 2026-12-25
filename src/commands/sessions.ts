@@ -54,6 +54,8 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
         ...(options.prompt !== undefined ? { prompt: options.prompt } : {}),
         ...(options.track !== undefined ? { track: parseTicketRef(options.track) } : {}),
       };
+      // Before the start: a config that fails to load must not make a started session look failed.
+      const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
       let started: SessionView;
       if ((role as Role) === "worker") {
         const hand = await startWorkerByHand(deps, ref, start);
@@ -64,7 +66,6 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
       }
       print(`Started ${started.record.name} in ${started.record.cwd}.`);
       print(`Watch it with \`klyro session attach ${started.record.name}\`; detach with Ctrl-b d.`);
-      const { runtimeName } = runtimeScreenFor((await loadConfig(deps.paths.configFile)).config, role);
       print(`The first session in a repo stops at ${runtimeName}'s folder-trust prompt until you answer it there; \`klyro session list\` shows needs-trust.`);
     });
 

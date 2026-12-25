@@ -12,7 +12,7 @@ import { worktreePathIn } from "../sessions/git.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
 import type { RuntimeScreen, TrustProblem } from "../runtimes/types.js";
 import type { Role } from "../sessions/registry.js";
-import { CURSOR_MOVED, KEY_MAY_BE_SENT, type SessionService, type SessionView, type TrustPromptTarget } from "../sessions/service.js";
+import { type SessionService, type SessionView, TrustKeySentError, type TrustPromptTarget } from "../sessions/service.js";
 import { formatTicketRef, parseTicketRef, type TicketRef, ticketIdentity, ticketPathSegments, ticketRepoKey } from "../refs.js";
 import type { TrackService } from "../tracks/service.js";
 import { isNotFound } from "../fsutil.js";
@@ -68,11 +68,6 @@ async function blockingConfig(runtime: RuntimeScreen, record: SessionView["recor
  */
 function repoApprovalsCover(runtime: RuntimeScreen): boolean {
   return runtime.kind === "claude-code";
-}
-
-/** Whether an `answerTrust` error says that a key went out, so no second one may follow. */
-function keyMayBeSent(message: string): boolean {
-  return message.includes(CURSOR_MOVED) || message.includes(KEY_MAY_BE_SENT);
 }
 
 /**
@@ -159,7 +154,7 @@ export async function watchTrust(
 class TrustWatch {
   /** Decision ids acted on, withdrawn or whose marking failed in this run, and the bases they were posted under. */
   private readonly touched = new Set<string>();
-  /** The session instances a note of this run already speaks of (`instanceKey`). */
+  /** The session instances a note of this run already speaks of, or whose prompt it answered (`instanceKey`). */
   private readonly noted = new Set<string>();
 
   constructor(
@@ -437,10 +432,12 @@ class TrustWatch {
       await this.deps.sessions.answerTrust(trust.session, this.expected(trust));
       sent = true;
       this.actPress(trust, id);
+      // The screen may still show the answered prompt, which is no reason to say that nobody is asked.
+      this.noted.add(instanceKey(trust.session, trust.startedAt));
     } catch (error) {
       const message = (error as Error).message;
       // The cursor may be on the trust option, or the prompt answered, so never press again.
-      if (keyMayBeSent(message)) sent = true;
+      if (error instanceof TrustKeySentError) sent = true;
       this.note(`${id}: the folder-trust prompt was not answered (${message})`);
     }
     const entry = this.state.trust[id];
@@ -619,7 +616,7 @@ class TrustWatch {
   /**
    * Checks the project settings files once more, then presses: no other await
    * between them, since a branch may have added project settings since.
-   * `sent` is true when a key went out (success, or `keyMayBeSent`).
+   * `sent` is true when a key went out (success, or a `TrustKeySentError`).
    */
   private async pressStanding(use: StandingUse, real: string): Promise<{ readonly config: string[] } | { readonly sent: boolean; readonly message: string }> {
     const config = await projectConfigIn(real, use.runtime.reader.trust.projectConfig);
@@ -629,7 +626,7 @@ class TrustWatch {
       return { sent: true, message: "" };
     } catch (error) {
       const message = (error as Error).message;
-      return { sent: keyMayBeSent(message), message };
+      return { sent: error instanceof TrustKeySentError, message };
     }
   }
 
@@ -842,7 +839,7 @@ export function trustQuestion(
       : { fact: `\`${folder}\` has no ${names}.`, source: `files in ${folder}` };
   const kept = {
     fact: `${runtimeName} keeps the trust in this session's own settings, for the path of ${worker ? clone : "this folder"}, until the session starts again.`,
-    source: "docs/runtimes/codex.md",
+    source: `docs/runtimes/${runtime.kind}.md`,
   };
   return {
     id,

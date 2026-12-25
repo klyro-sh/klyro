@@ -8,7 +8,7 @@ import { activityFile } from "../src/sessions/activity.js";
 import { CLAUDE_CODE_SCREEN } from "../src/runtimes/claude-code/screen.js";
 import type { RuntimeScreen, ScreenReader } from "../src/runtimes/types.js";
 import { type Role, SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
-import { CURSOR_MOVED, KEY_MAY_BE_SENT, SessionError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
+import { CURSOR_MOVED, KEY_MAY_BE_SENT, SessionError, TrustKeySentError, SessionService, type TmuxHost, type TrustPromptTarget } from "../src/sessions/service.js";
 import { type NamedKey, Tmux, type NewSessionOptions, type TmuxSession } from "../src/sessions/tmux.js";
 import { projectFolderName } from "../src/runtimes/claude-code/transcripts.js";
 import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
@@ -123,7 +123,7 @@ describe("answerTrust", () => {
     const w = await setup();
     w.tmux.screens = [w.prompt];
     const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(SessionError);
+    expect(error).toBeInstanceOf(TrustKeySentError);
     expect((error as Error).message).toMatch(/\(g\)/);
     expect((error as Error).message).toContain(CURSOR_MOVED);
     expect(w.clock.sleeps).toEqual(Array(20).fill(100));
@@ -358,6 +358,7 @@ describe("answerTrust on Codex's reader", () => {
     await arrange(w);
     const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SessionError);
+    expect(error).not.toBeInstanceOf(TrustKeySentError);
     expect((error as Error).message).toContain(check);
     for (const text of [CURSOR_MOVED, KEY_MAY_BE_SENT]) expect((error as Error).message).not.toContain(text);
     expect(w.tmux.calls).toEqual(["capture"]);
@@ -372,6 +373,7 @@ describe("answerTrust on Codex's reader", () => {
     };
     const error = await w.svc.answerTrust(NAME, w.expected).catch((e: unknown) => e);
     expect(error).toBeInstanceOf(SessionError);
+    expect(error).toBeInstanceOf(TrustKeySentError);
     expect((error as Error).message).toContain(KEY_MAY_BE_SENT);
     expect((error as Error).message).toContain("tmux timed out");
     expect(presses).toBe(1);
