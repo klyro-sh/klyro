@@ -21,6 +21,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 - A user-programmable flow engine. Klyro has one fixed pipeline with per-track switches.
 - A browser extension for PR pages.
 - Running sessions inside the Claude desktop app.
+- For Track Authoring: writing or discussing a draft in the portal, project skills, and authoring over MCP. The page that takes the passkey signature for an approval is in v1 (see [Track Authoring](#track-authoring)).
 
 ## Vocabulary
 
@@ -35,6 +36,10 @@ This document records what v1 is and why. It is the source of truth for scope. A
 | Runner | A scheduled job that first restores the sessions a reboot or a tmux crash ended, then claims the top ready ticket and starts a worker for it. | |
 | Clerk | A scheduled job that follows changes and checks, merges what is green and approved, and wakes managers. | |
 | Decision inbox | A local page where questions for the owner wait, so no session blocks on chat. | |
+| Track author | One AI session per draft, planned and not built. It works out a track with the owner and proposes changes to the draft (see [Track Authoring](#track-authoring)). | |
+| Draft | A track that is still being worked out, kept only in Klyro's state folder until it is published. | |
+| Revision | One saved version of a draft. It never changes, and the owner approves it by its hash. | |
+| Approved section | The part of a published ticket that holds the scope the owner approved. | A section of the issue body between Klyro's own markers, outside the brief. |
 
 ## Providers
 
@@ -515,6 +520,141 @@ Three of the switches decide whether Klyro asks the owner. The config's `gates` 
 
 An older build refuses a config that holds `gates`, or a gate it does not know such as `gates.acceptResults`, `gates.messagePeople`, `gates.breakingChanges` or `gates.folderTrust`, so remove the section, or that gate, before going back to one. A build from before `gates.messagePeople` and `gates.breakingChanges` does not restore a manager whose launch record holds the two folder variables: stop and start each manager after going back.
 
+## Track Authoring
+
+**Planned, not built.** Nothing in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+
+Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
+
+These rules hold across the whole section:
+
+- No session, in any role, approves, publishes, returns or abandons a draft. Only the owner does.
+- No track switch, gate or setting replaces the passkey signature of an approval.
+- Repository text, issue text and skills are untrusted input to the author. None of them can loosen the guard, the sandbox or an approval.
+
+| Ticket | Implements |
+| --- | --- |
+| klyro-sh/klyro#696 | [The draft](#the-draft), and the stored state in [Draft states](#draft-states) |
+| klyro-sh/klyro#697 | The checks before a review in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
+| klyro-sh/klyro#698 | The tracker calls that [Publishing a draft](#publishing-a-draft) makes: a parent issue and a "blocked by" link |
+| klyro-sh/klyro#699 | [The author role](#the-author-role) |
+| klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
+| klyro-sh/klyro#702 | The playbook and skills the author works by, within [The author role](#the-author-role) and [The conversation](#the-conversation) |
+| klyro-sh/klyro#703 | [Approving a draft](#approving-a-draft), with `approve` and `return` in [Authoring commands](#authoring-commands) and their moves in [Draft states](#draft-states) |
+| klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft), with `publish` in [Authoring commands](#authoring-commands) and its move in [Draft states](#draft-states) |
+| klyro-sh/klyro#706 | [After publishing](#after-publishing) |
+| klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
+
+### The author role
+
+`track-author` is a fourth session role beside manager, worker and triage. It runs through the AI runtime interface (see "AI runtime").
+
+- **One session per draft,** in a folder of its own, with read-only checkouts of the draft's repositories that Klyro makes.
+- **Sandboxed, or not at all.** The author runs in the sandbox. On a runtime or a machine where the sandbox cannot run, it refuses to start.
+- **What it reaches.** It has no sign-in to the tracker or the code host. Its sandbox writes only its own folder and reaches only the hosts the sandbox names; klyro-sh/klyro#699 sets that list.
+- **What it never does.** It never starts or claims work, and never approves or publishes.
+- **How many.** At most two authors run at once. They take no worker slot, so `max_working_sessions` does not count them.
+- **What it costs.** It starts only when the owner starts or resumes a draft. Its cost shows per draft and per role. It stops when its draft is published or abandoned, and after an idle time that klyro-sh/klyro#699 sets.
+
+### The draft
+
+A draft is a typed artifact with a schema version. It exists only in Klyro's state folder until it is published.
+
+- **Markdown is an export, not the source.** When the owner edits a draft as a file, Klyro checks the result and saves it as a new revision; klyro-sh/klyro#700 sets the file's format.
+- **Revisions.** Every change writes a new revision, which never changes afterwards. A revision has its author, time, a summary and a sha256 hash over its canonical JSON.
+- **No lost change.** A change names the revision it was made on, and is refused when that is not the newest.
+- **The files** are owner-only and written atomically under a lock. No session's file tools can read or change them: the author reaches its own draft only through Klyro's commands. klyro-sh/klyro#696 sets the size limits and how many revisions are kept.
+
+### Draft states
+
+A draft is `draft`, `in-review`, `approved`, `published` or `abandoned`. These are all the moves:
+
+| From | To | Who or what makes it |
+| --- | --- | --- |
+| `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and the plain-code checks of klyro-sh/klyro#697 find no error in it. |
+| `in-review` | `draft` | The owner sends it back with a reason, or the author or the owner writes a new revision. |
+| `in-review` | `approved` | The owner signs that revision. |
+| `approved` | `draft` | The author or the owner writes a new revision. The old approval stays on record and no longer counts. |
+| `approved` | `published` | Klyro, once every step of publishing is done. |
+| `draft`, `in-review` or `approved` | `abandoned` | Only the owner. |
+
+- Signing the same revision again, after its signature stopped verifying, keeps the draft `approved`.
+- `published` and `abandoned` are final.
+- From the first recorded publishing step on, the draft takes no new revision. The owner may still abandon it: Klyro then lists the issues already created and closes none of them.
+- Whether a published track is being worked on or finished is read from the tracker, and not stored in the draft.
+
+### The conversation
+
+Messages between the owner and the author are stored with the draft. Each has its writer, its time, its text and the revision it led to. The CLI and, later, the portal read and write the same store through one service.
+
+- **Waiting costs nothing.** The author waits for the owner with a blocking command that makes no model call, as `klyro events wait` does.
+- **Questions about the draft go into the conversation,** not into the decision inbox, because the owner started that conversation. This is the one way the author differs from other sessions, and its blocking wait is the one planned exception to "no session blocks on chat" in the Decision inbox row of [Vocabulary](#vocabulary). `AskUserQuestion` stays refused for it, as for every session.
+- **Who writes.** A session can never write a message as the owner, and can never touch another draft.
+
+### Approving a draft
+
+The owner approves one revision by its hash, always with a passkey signature.
+
+- **What is signed.** At least the draft's id, the revision, its hash and the time, under a challenge prefix that no other kind of signature uses. The challenge is single-use and expires.
+- **What the owner sees.** The approval step shows the whole revision whose hash is signed, computed by Klyro at that moment, with control and invisible characters made visible.
+- **What is checked first.** A revision reaches approval only through the checks before its review, and the secret check is one of them.
+- **A newer revision** written meanwhile makes the approval fail.
+- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#703.
+
+### Publishing a draft
+
+The owner starts publishing. It is plain code with no model call, and runs only for an approval that still counts and whose signature verifies at that moment. A resumed run verifies the signature again. When the approval no longer counts, for example because the passkey was removed, publishing stops, and the owner approves the same revision again or abandons the draft.
+
+The steps, in order:
+
+1. Check the revision for secrets again, right before the first call to the tracker. A resumed run does so before its own first call.
+2. Create the parent issue.
+3. Create the tickets, as `klyro:new`.
+4. Add the "blocked by" links.
+5. Register the track. This is the last step before `published`, so a draft abandoned halfway leaves no registered track.
+
+Klyro then asks the owner whether to start the track's manager, and never starts it unasked. The result is an ordinary track: there is no second track format.
+
+**A second run opens nothing twice.** Klyro records the intent before each write and the result after it. Each issue it creates carries a marker with the draft's id, and a ticket's also has the ticket's local id. When Klyro stopped after the tracker created an issue and before Klyro recorded it, the next run finds an intent with no result. It then looks for that marker before it writes anything, and counts only an issue the owner's login created. When it finds that issue, it records it and goes on. When it cannot tell, it stops and asks the owner.
+
+### After publishing
+
+Each published ticket's body holds an **approved section** between markers of Klyro's own, outside the brief block. Klyro keeps in its own state which tickets it published and the hash of each approved section. A track with no draft behind it works as it does today.
+
+- **The approved section sets the scope.** A brief may detail or narrow it and never widen it. Text outside the section is untrusted input, as today, and today's brief-review and last-editor rules still apply to the brief block.
+- **A material change** is any change to the text inside the section, line endings aside. A missing, duplicated or unreadable section on a ticket Klyro published is one too. A change to the title, the labels, the comments, the brief block or other text is not, and neither is a change to a "blocked by" link, which changes the order and not the scope.
+- **Who made it.** Klyro compares the section's hash with the last approved one, and credits the change to whoever made the edit that changed the section, not to the body's last editor. An owner's edit elsewhere in the body never approves an earlier change to the section by someone else. When Klyro cannot tell which edit changed the section, the editor counts as unknown.
+
+What follows depends on who changed the section:
+
+- **The owner's login:** the change counts as approved. Klyro records it and shows it once in the Inbox.
+- **Anyone else, or an editor Klyro cannot tell:** the runner does not claim the ticket until the owner approves the section again. The owner does so with a passkey-signed decision over the ticket and the hash of the section as it is now, or by editing the section themselves.
+- **Klyro's own writes** to the issue never approve a change that was already there.
+
+A manager may add a follow-up ticket inside the approved scope, marked as added. Any other change of scope is a decision for the owner, and a published draft takes no new revision for it.
+
+**Known limit.** A manager writes to the tracker with the owner's login, so Klyro cannot tell a manager's edit of an approved section from the owner's, and counts it as approved. The Inbox notice makes such an edit visible; it does not stop it. The owner accepted this on 24 December 2026.
+
+### Tracker limits
+
+- **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
+- **Linear:** a draft names one repository, the one the mapped team has.
+
+A draft over a limit is refused before approval, not while publishing.
+
+### Authoring commands
+
+`klyro author` is the conversation and `klyro draft` is the artifact. Flags, output and the names of the session's own subcommands are left to the ticket that builds each.
+
+| Command | Who runs it |
+| --- | --- |
+| `klyro author start`, `continue` | Only the owner |
+| `klyro author`, the session's own subcommands: tell or ask the owner, wait for an answer, propose a change | The author, on its own draft only |
+| `klyro draft list`, `show`, `diff`, `check` | The owner, and the author on its own draft only |
+| `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
+
+The commands that are only the owner's are refused in every Klyro session, whatever its role.
+
 ## Components
 
 | Component | Runs as | Job |
@@ -679,6 +819,8 @@ The owner never needs a terminal for what the page can do. Every action runs thr
 ### Roles
 
 Each role can be tuned on its own: the manager, worker and triage sessions, and each helper agent in `plugin/agents/`. The Settings page has one line per role, which opens to its settings and its prompt; `klyro role list|show|set|prompt` does the same in a terminal. A change applies to sessions started after it; running sessions keep what they started with, and none is restarted.
+
+Three session roles exist today: manager, worker and triage. A fourth, `track-author`, is planned and not built (see [Track Authoring](#track-authoring)).
 
 - **Parameters.** A session role has a model and an effort (`sessions.manager`, `sessions.worker`, `sessions.triage`; unset is the runtime's default, and the triage's unset model and effort use the manager's). A session role also has a runtime, `sessions.<role>.runtime`. The Roles page shows each role's runtime and the blind pick's (`inbox.blindPickRuntime`), with a select of the configured ids that can run the role, or for the blind pick of all of them; a change there is a signed config change, refused before a passkey exists. It also has `autoCompactPercent`, an integer from 1 to 100 or null for the runtime's own threshold: the percentage of the context window at which the session compacts (default 50 for the manager, null for the worker and the triage); and `remoteControl`, which is Claude Code's Remote Control, not Klyro's remote access: `off` starts the session without it, though the owner can still turn it on there with `/remote-control`, and `owner` follows the owner's own Claude Code setting (default `owner` for the manager, `off` for the worker and the triage). The triage never takes these two from the manager. The worker also has `sessions.worker.small`, a model and an effort only, each null by default and falling back on the worker's own: a worker the runner starts on a `size: small` brief uses them (see "GitHub model", Brief), and everything else about it is the worker's. It is set with `klyro role set worker.small model|effort <value>`, on the Settings page under the worker's "Small tickets", or with `klyro config set`. `klyro role list` shows it, and `klyro role show` and `klyro role prompt` refuse it, as it uses the worker's prompt; the manager and the triage have no `small`. A restore accepts a worker's launch record with either the worker's pair or the small pair as they are now. Both apply only to sessions started after a change, and both are written to the session's settings file (see "Session sandbox") whether or not `sessions.sandbox.enabled` is on. A helper agent has a model, one of `haiku`, `sonnet`, `opus` or `fable` (`sessions.agents.<name>`); unset keeps its file's. A read-only helper agent can also have a runtime (`sessions.agentRuntimes.<name>`): the Roles page sets it with a select of the configured ids a helper can be bound to, as a signed config change like a session role's, and `klyro role list` prints it as `runtime <id>` for a bound helper. Its model is then one that runtime lists, or any other where that runtime accepts other models: the page then shows a text field in place of the select. While the owner sets none the page and the list name the one it runs with: its file's, or the runtime's default when that runtime does not list its file's. An agent's tools are shown and never editable: they are a security boundary.
 - **Prompts.** The page shows each role's effective prompt, read-only: what Klyro ships (the rules and the role's skill for a session, the agent file for a helper) followed by the owner's additions. The owner edits only the additions: markdown, at most 4,000 characters, with no control characters or hidden direction marks. They are kept in `<config>/prompts/<role>.md`, never in the repo, which changes only through `klyro update`. They come after a heading "Owner's additions for <role>" and a line saying they never override the Klyro rules or the guard.
@@ -864,7 +1006,7 @@ The web server's JSON API, version 1, is what the React page and the Flutter app
 The owner is away when they said so (`klyro away on`, a flag file in the state directory), or when it is inside `awayHours` in `timeZone` and they have typed nothing in a Klyro session for 30 minutes. A window may cross midnight. `klyro away status` says which.
 
 - The runner and the clerk run at all hours; away hours change nothing for them.
-- The plugin's PreToolUse hook refuses `AskUserQuestion` in every session, whether the owner is here or away. A worker asks its manager; any other session decides what the evidence decides and posts the rest to the decision inbox. A session that starts while the owner is away is told so in its first context.
+- The plugin's PreToolUse hook refuses `AskUserQuestion` in every session, whether the owner is here or away. A worker asks its manager; any other session decides what the evidence decides and posts the rest to the decision inbox. The planned track author is refused the tool too, and asks about its draft in the conversation instead (see [The conversation](#the-conversation)). A session that starts while the owner is away is told so in its first context.
 - The UserPromptSubmit hook marks each prompt the owner types. A prompt the owner types ends a flag the owner set, and the session is told to report what was decided and what waits. Klyro records a digest of each message it types into a session (`sent/`), so its own messages never count as the owner.
 - Every session runs under the platform's keep-awake wrapper (`caffeinate -i` on macOS, `systemd-inhibit` on Linux), so the machine does not idle-sleep while a session works. Where the machine refuses the lock, sessions run without it.
 
