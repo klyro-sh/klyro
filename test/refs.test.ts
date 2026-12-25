@@ -163,6 +163,6 @@ describe("parseRepoText", () => {
     for (const text of ["", "o", "o/", "/r", "o/r/x", "o/r#2", "o/r\nx", "o.x/r", "o/\u212a", "https://github.com/o/r"]) {
       expect(() => parseRepoText(text), JSON.stringify(text)).toThrow("is not a repository: use owner/repo");
     }
-    expect(() => parseRepoText("o/\u001b[31m")).toThrow(/^[^\u001b]*$/);
+    expect(() => parseRepoText("o/\u001b[31m")).toThrow(new Error('"o/\\u001b[31m" is not a repository: use owner/repo'));
   });
 });
