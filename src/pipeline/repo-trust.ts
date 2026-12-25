@@ -70,11 +70,11 @@ export function repoTrustQuestion(repo: string, track: string, now: number) {
     evidence: [
       { fact: `Worker folders of \`${name}\` are \`<state>/worktrees/${owner}/${short}/<n>\`, one per ticket.`, source: "Workspaces.worktreePath (src/sessions/git.ts)" },
       {
-        fact: `On ${claude.runtimeName}, a folder holding ${anyOf(claudeFiles)} still asks you.`,
+        fact: `On ${claude.runtimeName}, a folder holding ${anyOf(claudeFiles, "project settings")} still asks you.`,
         source: "the clerk's checks (src/pipeline/trust.ts, klyro-sh/klyro#110)",
       },
       {
-        fact: `On ${codex.runtimeName}, which trusts the whole clone, the clerk looks in the folder and in Klyro's clone of the repo. While either holds ${anyOf(codex.reader.trust.projectConfig)}, it presses nothing and you answer in the session's window.`,
+        fact: `On ${codex.runtimeName}, which trusts the whole clone, the clerk looks in the folder and in Klyro's clone of the repo. While either holds ${anyOf(codex.reader.trust.projectConfig, "project settings")}, it presses nothing and you answer in the session's window.`,
         source: "the clerk's checks (src/pipeline/trust.ts, klyro-sh/klyro#782)",
       },
       { fact: `The approval ends at ${expiresAt}, or when you revoke it.`, source: "the decision's repoTrust.expiresAt" },

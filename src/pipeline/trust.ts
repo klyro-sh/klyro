@@ -6,7 +6,7 @@ import type { KlyroConfig } from "../config.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isRepoTrustDecision, isTrustDecision, REPO_TRUST_ASK_EACH_TIME, type TrustTarget } from "../decisions/model.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
-import { FOLDER_TRUST_GATE, folderTrustDetail } from "../gates.js";
+import { FOLDER_TRUST_GATE, folderTrustDetail, onRuntime } from "../gates.js";
 import { StatusConflictError } from "../tracker/tracker.js";
 import { worktreePathIn } from "../sessions/git.js";
 import { DEFAULT_RUNTIME_SCREEN } from "../runtimes/default-screen.js";
@@ -540,7 +540,7 @@ class TrustWatch {
   private async underGate(use: StandingUse, track: string, real: string): Promise<true | NotUsed> {
     const { record, key, entry } = use;
     const ticket = formatTicketRef(use.ticket);
-    const detail = folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo, on: onRuntime(use.runtime) });
+    const detail = folderTrustDetail({ session: record.name, folder: use.folder, ticket, repo: use.repo, runtime: use.runtime });
     const item = { track, event: { type: "gate-skipped", ticket, session: record.name, detail } satisfies NewEvent };
     this.state.trust[key] = { at: this.now, session: record.name, startedAt: record.startedAt, sent: this.now, standing: FOLDER_TRUST_GATE };
     this.state.outbox.push(item);
@@ -762,11 +762,6 @@ function standingHow(use: Pick<StandingUse, "source" | "repo">): string {
   return `${use.source.kind === "approval" ? `standing approval ${use.source.approval.id}` : FOLDER_TRUST_GATE} for ${use.repo}`;
 }
 
-/** Where a use happened, for its record; empty for Claude Code, whose records name no runtime. */
-function onRuntime(runtime: RuntimeScreen): string {
-  return runtime.kind === "claude-code" ? "" : ` on ${runtime.runtimeName}`;
-}
-
 /** The approval or the list does not cover the folder. On Claude Code the owner is asked whatever files it holds; on another runtime they answer in the window. */
 function notCovered(use: StandingUse, problem: FolderProblem): NotUsed {
   const source = use.source.kind === "approval" ? `the ${standingHow(use)}` : standingHow(use);
@@ -858,7 +853,7 @@ export function trustQuestion(
   const { runtimeName } = runtime;
   const { option, projectConfig } = runtime.reader.trust;
   const clone = `the clone ${relative(stateDir, record.worktree?.repoDir ?? "")}`;
-  const names = anyOf(projectConfig);
+  const names = anyOf(projectConfig, "project settings");
   const session = record.name;
   const worker = trust.role === "worker";
   const ticket = record.ref;

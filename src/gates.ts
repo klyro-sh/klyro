@@ -1,4 +1,5 @@
 import { ASK_FIRST_GATES, type DecidableAskFirst } from "./config.js";
+import type { RuntimeScreen } from "./runtimes/types.js";
 import { cut, safeText } from "./text.js";
 import type { GateSource } from "./tracks/registry.js";
 
@@ -62,9 +63,14 @@ export function resultRecordDetail(t: string, resultId: number): string {
 /** What a trust entry in clerk.json holds as `standing`, and what every text calls it, when the clerk trusted a folder because the owner listed its repository. */
 export const FOLDER_TRUST_GATE = "gates.folderTrust";
 
-/** The `gate-skipped` event's detail for a worker folder trusted under `gates.folderTrust`. It is saved before the key, so it says what the clerk set out to do. `on` names the runtime, such as " on Codex CLI", and is empty for Claude Code. */
-export function folderTrustDetail(input: { session: string; folder: string; ticket: string; repo: string; on: string }): string {
-  return `${input.session}: the clerk went to answer the folder-trust prompt${input.on} for \`${input.folder}\` for ${input.ticket} without asking: \`${FOLDER_TRUST_GATE}\` lists ${input.repo}. If the prompt is still open, the next clerk run asks the owner.`;
+/** Where a use happened, for its record; empty for Claude Code, whose records name no runtime. */
+export function onRuntime(runtime: RuntimeScreen): string {
+  return runtime.kind === "claude-code" ? "" : ` on ${runtime.runtimeName}`;
+}
+
+/** The `gate-skipped` event's detail for a worker folder trusted under `gates.folderTrust`. It is saved before the key, so it says what the clerk set out to do. */
+export function folderTrustDetail(input: { session: string; folder: string; ticket: string; repo: string; runtime: RuntimeScreen }): string {
+  return `${input.session}: the clerk went to answer the folder-trust prompt${onRuntime(input.runtime)} for \`${input.folder}\` for ${input.ticket} without asking: \`${FOLDER_TRUST_GATE}\` lists ${input.repo}. If the prompt is still open, the next clerk run asks the owner.`;
 }
 
 /** What the detail of every decision a manager made without asking says; `klyro doctor` counts the events that hold it. */

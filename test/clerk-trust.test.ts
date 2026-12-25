@@ -1749,12 +1749,12 @@ describe("gates.folderTrust", () => {
 
 describe("anyOf", () => {
   it.each([
-    [[], "project settings"],
+    [[], "nothing"],
     [[".a"], ".a"],
     [[".a", ".b"], ".a or .b"],
     [[".a", ".b", ".c"], ".a, .b or .c"],
   ])("lists %j as a question reads it", (names, text) => {
-    expect(anyOf(names)).toBe(text);
+    expect(anyOf(names, "nothing")).toBe(text);
   });
 });
 
