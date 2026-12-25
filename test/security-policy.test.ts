@@ -132,6 +132,10 @@ const withCodexHome = (text: string): string =>
     .replace(CLERK_RULE, (rule) => rule + rule.replace("/clerk.json", "/codex-home/auth.json"))
     .replace(RECEIPT_RULES, (rules) => rules + rules.replaceAll("/cache/linear-reviews/**", "/codex-home/**"));
 
+/** The deny rules of the folder of drafts, added since that commit after the sign-in store's, by each name of the state folder. */
+const IDENTITY_RULES = / {6}"(Read|Edit)\(\/\/[^"]*\/identity\/\*\*\)",\n/g;
+const withDrafts = (text: string): string => text.replace(IDENTITY_RULES, (rule) => rule + rule.replace("/identity/**", "/drafts/**"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -147,9 +151,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule and the Codex home folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's and the drafts folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withCodexHome(withReceipts(fixture)));
+  let text = withDeniedMcp(withDrafts(withCodexHome(withReceipts(fixture))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
