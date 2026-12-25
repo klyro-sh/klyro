@@ -748,6 +748,8 @@ export const TEXT_COMMANDS: readonly string[] = [
   "finding add", // stores its text as a finding
   "worker ask", // sends its text to the ticket's manager as a question
   "session send", // sends its text to another session as a message
+  "ticket add", // stores its text as the title of a new ticket's issue
+  "ticket issue", // stores its text as the title of a new issue on no track
 ];
 const TEXT_COMMAND_FIRST = new RegExp(`^klyro (?:${TEXT_COMMANDS.join("|")}) `);
 const SESSION_SEND = "klyro session send ";
