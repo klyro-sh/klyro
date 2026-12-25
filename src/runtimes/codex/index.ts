@@ -16,6 +16,7 @@ import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
+import { closedFolders } from "./session-profile.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
 import { codexSessionSignIn } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
@@ -91,6 +92,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: renderCodexSessionSettings,
       sandboxRequired: true,
+      closedFolders,
       sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",

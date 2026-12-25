@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
-import { bothNames, PATTERN_CHARACTERS } from "../../sessions/credential-files.js";
+import { bothNames, PATTERN_CHARACTERS, realName } from "../../sessions/credential-files.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import { safeText } from "../../text.js";
@@ -141,6 +141,21 @@ function writableFolders(writable: readonly string[], closed: Entries, place: Se
     else leftOut.push(folder);
   }
   return { open, leftOut };
+}
+
+/**
+ * The folders of `writable`, as written, that a profile leaves out since a link
+ * is on the way to them. `home` is made real first, as a session's start does,
+ * so a home folder behind a link closes nothing. One that is no plain path is
+ * skipped: `writableFolders` refuses the start for it.
+ */
+export function closedFolders(writable: readonly string[], home: string): readonly string[] {
+  const realpath = (path: string) => realpathSync(path);
+  const realHome = realName(home, realpath);
+  return writable.filter((folder) => {
+    const path = plainPath(folder, realHome);
+    return path !== undefined && !isItsRealPath(path, realpath);
+  });
 }
 
 /** Whether no link is on the way to `path`, or to what is there of it. False when that cannot be told, as for a link to itself. */

@@ -232,6 +232,12 @@ export interface RuntimeSecurity {
   render(policy: SecurityPolicy): Record<string, unknown>;
   /** Set where the sandbox holds the deny rules too: no worker starts without it, whatever `sessions.sandbox.whenUnavailable` says. */
   readonly sandboxRequired?: boolean;
+  /**
+   * The folders of `writable`, as written, that a session here cannot write to
+   * although the policy opens them; `home` is what `~/` means. Left out where
+   * the sandbox opens every one.
+   */
+  closedFolders?(writable: readonly string[], home: string): readonly string[];
   /** Whether this runtime can get the OS sandbox here. */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }

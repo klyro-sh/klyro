@@ -274,6 +274,70 @@ describe("runDoctor", () => {
     expect(readiness).not.toHaveBeenCalled();
   });
 
+  describe("the writable folders a worker on Codex cannot write to", () => {
+    const HELD = "it held";
+    const readiness = vi.mocked(sessionSandboxReadiness);
+    /** A home of real folders, and doctor's sandbox row for a worker on `runtime`. */
+    async function setUp({ held = true, writable = [] as string[] } = {}) {
+      readiness.mockReset();
+      readiness.mockResolvedValue({ ok: held, detail: held ? HELD : "it did not hold" });
+      const base = await realpath(await tempDir());
+      const home = join(base, "home");
+      const elsewhere = join(base, "elsewhere");
+      for (const folder of [home, elsewhere]) await mkdir(folder);
+      const d = await deps({ now: Date.UTC(2026, 11, 10, 12) });
+      await mkdir(dirname(d.paths.configFile), { recursive: true });
+      const row = async ({ runtime = "cx", at = home } = {}) => {
+        await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime }, sandbox: { writable } } }));
+        return (await runDoctor({ ...d, home: at })).find((r) => r.name === "sandbox");
+      };
+      return { base, home, elsewhere, row };
+    }
+
+    it("warns with the name of a linked folder and of a package cache below a link, and not for a worker on Claude Code", async () => {
+      const { home, elsewhere, row } = await setUp({ writable: ["~/linked", "~/plain"] });
+      await mkdir(join(home, "plain"));
+      await symlink(elsewhere, join(home, "linked"));
+      await symlink(elsewhere, join(home, ".cargo"));
+      expect(await row()).toEqual({
+        name: "sandbox",
+        status: "warn",
+        detail: `${HELD}; ~/.cargo/registry, ~/linked are links or below one, so a worker on Codex CLI cannot write to them`,
+      });
+      const other = await row({ runtime: "claude-code" });
+      expect(other?.status).toBe("ok");
+      expect(other?.detail).not.toMatch(/linked|cargo/);
+    });
+
+    it("stays a fail when the sandbox check failed", async () => {
+      const { home, elsewhere, row } = await setUp({ held: false, writable: ["~/linked"] });
+      await symlink(elsewhere, join(home, "linked"));
+      expect(await row()).toEqual({ name: "sandbox", status: "fail", detail: "it did not hold; no worker starts without it, whatever sessions.sandbox.whenUnavailable says" });
+    });
+
+    it("names a link made after a first run, though the sandbox check's answer was kept", async () => {
+      const { home, elsewhere, row } = await setUp({ writable: ["~/later"] });
+      expect(await row()).toEqual({ name: "sandbox", status: "ok", detail: HELD });
+      await symlink(elsewhere, join(home, "later"));
+      expect(await row()).toEqual({ name: "sandbox", status: "warn", detail: `${HELD}; ~/later is a link or below one, so a worker on Codex CLI cannot write to it` });
+      expect(readiness).toHaveBeenCalledTimes(1);
+    });
+
+    it("stays ok with a home folder that is itself a link, and no other one", async () => {
+      const { base, home, row } = await setUp({ writable: ["~/plain"] });
+      const alias = join(base, "alias");
+      await symlink(home, alias);
+      expect(await row({ at: alias })).toEqual({ name: "sandbox", status: "ok", detail: HELD });
+    });
+
+    it("skips a folder that is no plain path, which the start refuses, and escapes a name", async () => {
+      const { home, elsewhere, row } = await setUp({ writable: ["~/a/../linked", "~/odd\u009b"] });
+      await symlink(elsewhere, join(home, "linked"));
+      await symlink(elsewhere, join(home, "odd\u009b"));
+      expect((await row())?.detail).toBe(`${HELD}; ~/odd\\u009b is a link or below one, so a worker on Codex CLI cannot write to it`);
+    });
+  });
+
   it("passes every check on a healthy setup", async () => {
     const d = await deps();
     await signedInOnce(d);

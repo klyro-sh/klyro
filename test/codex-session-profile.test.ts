@@ -132,8 +132,8 @@ describe("the text", () => {
     expect([...readToml(text).keys()]).toEqual(["", "features", `permissions.${NAME}`, `permissions.${NAME}.filesystem`, `permissions.${NAME}.network`, `permissions.${NAME}.network.domains`]);
   });
 
-  it("comes from a module that exports nothing else", () => {
-    expect(Object.keys(profileModule)).toEqual(["sessionProfile"]);
+  it("comes from a module that exports only it and the check doctor makes", () => {
+    expect(Object.keys(profileModule)).toEqual(["closedFolders", "sessionProfile"]);
   });
 
   it("reads a real disk when no test gives one", async () => {

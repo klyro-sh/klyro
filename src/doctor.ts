@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 import { lstat, readFile, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { homedir } from "node:os";
 import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
@@ -15,7 +16,7 @@ import { type BranchProtection, SignInTimeoutError } from "./codehost/codehost.j
 import { createCodeHosts } from "./codehost/registry.js";
 import { traitsFor } from "./tracker/traits.js";
 import { createReadCache } from "./tracker/registry.js";
-import type { SandboxSupport } from "./sessions/sandbox.js";
+import { DEFAULT_WRITABLE, type SandboxSupport } from "./sessions/sandbox.js";
 import type { TrackJson } from "./github/ref-json.js";
 import { looserGates, trackRegistry } from "./tracks/registry.js";
 import { trackKey } from "./tracks/service.js";
@@ -669,7 +670,7 @@ function checkProviders(config: KlyroConfig | undefined, inUse: readonly Tracker
   return { status: "ok", detail: `tracker ${tracker}, code host ${codeHost}${repos}; in use: ${ids}` };
 }
 
-/** Whether workers get their runtime's sandbox here, as the runtime's own check says. */
+/** Whether workers get their runtime's sandbox here, as the runtime's own check says, and which writable folders stay closed to them there. */
 async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
   try {
@@ -703,7 +704,14 @@ async function checkSandbox(deps: DoctorDeps): Promise<Omit<CheckResult, "name">
       ? { status: "fail", detail: `${support.detail}; no worker starts until it is fixed (or set sessions.sandbox.whenUnavailable to "guard-only")` }
       : { status: "warn", detail: `${support.detail}; workers run with the guard and deny rules only (sessions.sandbox.whenUnavailable is "guard-only")` };
   }
-  return { status: "ok", detail: support.detail };
+  // Looked at on every run, since a link can come after the kept answer.
+  const closed = runtime.security.closedFolders?.([...new Set([...DEFAULT_WRITABLE, ...options.writable])], deps.home ?? homedir()) ?? [];
+  if (closed.length === 0) return { status: "ok", detail: support.detail };
+  const [what, them] = closed.length === 1 ? ["is a link or below one", "it"] : ["are links or below one", "them"];
+  return {
+    status: "warn",
+    detail: `${support.detail}; ${closed.map(safeText).join(", ")} ${what}, so a worker on ${runtime.displayName} cannot write to ${them}`,
+  };
 }
 
 /**
