@@ -52,7 +52,7 @@ export interface OwnArtifactDeps extends OwnChangeDeps<ArtifactHost> {
 
 function checkRunId(text: string): number {
   const id = /^[1-9][0-9]*$/.test(text) ? Number(text) : Number.NaN;
-  if (!Number.isSafeInteger(id)) throw new Refusal("<run> is not a run id; pass its number in plain digits, as gh run list shows it");
+  if (!Number.isSafeInteger(id)) throw new Refusal("<run> is not a run id; pass its number in plain digits, as it stands after /runs/ in the link klyro change checks prints for the check");
   return id;
 }
 

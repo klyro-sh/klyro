@@ -7,6 +7,7 @@ import {
   buildSecurityPolicy,
   DEFAULT_ALLOWED_DOMAINS,
   EXCLUDED_COMMANDS,
+  FORMER_OUTSIDE_COMMANDS,
   ownMcpAddresses,
   type SessionSettingsInput,
   type BaseSettingsInput,
@@ -299,14 +300,23 @@ describe("buildSessionSettings", () => {
         return new RegExp(`^${body}$`, "s").test(command) || (pattern.endsWith(" *") && command === pattern.slice(0, -2));
       });
     for (const command of [
-      "gh api repos/o/r/pulls/2/reviews --paginate",
-      "gh api --paginate repos/o/r/pulls/2/reviews",
-      "gh api repos/o/r/pulls/2/comments/5/replies -F body=@reply.md",
-      "gh api graphql -F query=@q.graphql",
-      "gh issue create --repo o/r --title x --body-file issue.md",
+      "gh pr view 5 --json body",
+      "gh run view --job 7 --log-failed",
     ]) {
       expect(outside(command), command).toBe(true);
     }
+    expect(EXCLUDED_COMMANDS.filter((c) => c.startsWith("gh "))).toEqual(["gh pr view *", "gh run view *"]);
+    // One call of each form a Klyro command took the place of.
+    const former = [
+      "gh pr list --repo o/r", "gh pr create --head klyro/2 --title x --body-file b.md", "gh pr edit 5 --body-file b.md", "gh pr ready 5", "gh pr checks 5", "gh pr comment 5 --body-file b.md", "gh pr diff 5", "gh pr status",
+      "gh issue view 2 --comments", "gh issue list", "gh issue create --repo o/r --title x --body-file issue.md",
+      "gh run list", "gh run rerun 7 --failed", "gh run watch 7 --interval 60", "gh repo view o/r",
+      "gh api graphql -F query=@q.graphql", "gh api repos/o/r/pulls/2/reviews --paginate", "gh api --paginate repos/o/r/pulls/2/reviews", "gh api /repos/o/r/pulls",
+    ];
+    expect(former).toHaveLength(FORMER_OUTSIDE_COMMANDS.length);
+    FORMER_OUTSIDE_COMMANDS.forEach((entry, i) => expect(`${former[i]} `.startsWith(entry.slice(0, -1)), entry).toBe(true));
+    for (const command of former) expect(outside(command), command).toBe(false);
+    expect(FORMER_OUTSIDE_COMMANDS.filter((c) => EXCLUDED_COMMANDS.includes(c))).toEqual([]);
     for (const command of [
       "gh event listen",
       "gh run download 1 --dir out",

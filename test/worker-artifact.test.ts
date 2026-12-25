@@ -189,6 +189,9 @@ describe("klyro worker artifact", () => {
     it.each(["0", "-1", "+42", "4.2", "1e3", "0x2a", " 42", "042", "", "four", "٤٢", "9007199254740992"])("refuses the run %j", async (run) => {
       const w = await world();
       await refused(w, "<run> is not a run id", [run, "webshots"]);
+      const error = await failure(w.artifact(run, "webshots"));
+      expect(error.message).toContain("klyro change checks");
+      expect(error.message).not.toMatch(/\bgh\b/);
       expect(w.gh.requests).toEqual([]);
     });
 

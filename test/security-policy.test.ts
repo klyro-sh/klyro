@@ -35,8 +35,6 @@ const BASE_COMMIT_SHA256: Readonly<Record<string, string>> = {
  * fails here until it is listed, and each one needs a security review.
  */
 const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
-  ["gh issue list *", "gh issue create *"],
-  ["gh api repos/*", "gh api --paginate repos/*"],
   ["klyro forget *", "klyro helper *"],
   ["klyro track list", "klyro change view *"],
   ["klyro change view *", "klyro change checks *"],
@@ -51,6 +49,27 @@ const ADDED_EXCLUDED: ReadonlyArray<readonly [after: string, added: string]> = [
   ["klyro change reply *", "klyro change resolve *"],
   ["klyro change resolve *", "klyro change reviews *"],
   ["klyro change reviews *", "klyro change comments *"],
+];
+
+/** Every `excludedCommands` entry of that commit removed since, kept apart from the fixtures as ADDED_EXCLUDED is. */
+const REMOVED_EXCLUDED: readonly string[] = [
+  "gh pr list *",
+  "gh pr create *",
+  "gh pr edit *",
+  "gh pr ready *",
+  "gh pr checks *",
+  "gh pr comment *",
+  "gh pr diff *",
+  "gh pr status *",
+  "gh issue view *",
+  "gh issue list *",
+  "gh run list *",
+  "gh run rerun *",
+  "gh run watch *",
+  "gh repo view *",
+  "gh api graphql *",
+  "gh api repos/*",
+  "gh api /repos/*",
 ];
 
 /**
@@ -119,11 +138,21 @@ function putAfter(text: string, after: string, added: string): string {
   return parts.join(`${line}      "${added}",\n`);
 }
 
-/** The fixture with DENIED_MCP, the receipt rule and the Codex home folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** `text` without the entry `removed`, which it must hold once. */
+function takeOut(text: string, removed: string): string {
+  const parts = text.split(`      "${removed}",\n`);
+  expect(parts, `"${removed}" in the fixture`).toHaveLength(2);
+  return parts.join("");
+}
+
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule and the Codex home folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
   let text = withDeniedMcp(withCodexHome(withReceipts(fixture)));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
-  if (fixture.includes('"excludedCommands"')) for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
+  if (fixture.includes('"excludedCommands"')) {
+    for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);
+    for (const removed of REMOVED_EXCLUDED) text = takeOut(text, removed);
+  }
   if (!fixture.includes('"deny"')) return text;
   for (const [after, added] of ADDED_CREDENTIALS) {
     for (const tool of ["Read", "Edit"]) {
@@ -134,7 +163,7 @@ function withAdded(fixture: string): string {
   return text;
 }
 
-/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it plus `withAdded`'s entries. */
+/** Fails when the fixture is not the base commit's own, then with the JSON diff when the bytes differ from it with `withAdded`'s changes. */
 function matchesBaseCommit(name: string, settings: Record<string, unknown>): void {
   // The fixture is the base commit's own output: its hash is the literal.
   expect(sha256(expected(name)), `${name} fixture`).toBe(BASE_COMMIT_SHA256[name]);

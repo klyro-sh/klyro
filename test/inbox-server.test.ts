@@ -324,7 +324,11 @@ describe("held-finding questions on the page", () => {
     await store.post(heldFindingQuestion());
     const result = await withdraw({ store }, HELD_ID, "x");
     expect(result.command).not.toContain("klyro decision withdraw");
+    expect(result.command).toContain("Withdraw in the Inbox (no CLI command");
     expect((await store.get(HELD_ID)).status).toBe("withdrawn");
+
+    await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
+    expect((await withdraw({ store }, "close-track-1-x", "x")).command).toBe("Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)");
   });
 });
 
@@ -638,7 +642,7 @@ describe("trust-folder decisions from the terminal", () => {
     await store.post({ ...heldFindingQuestion(), id: "finding-x-0123456789" });
     await store.answer("finding-x-0123456789", { chosen: "accept", by: "page" });
     await expect(klyro("decision", "acted", "finding-x-0123456789", "accept")).rejects.toThrow("only Klyro's clerk acts on it");
-    await expect(klyro("decision", "withdraw", "finding-x-0123456789", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    await expect(klyro("decision", "withdraw", "finding-x-0123456789", "--reason", "x")).rejects.toThrow("only the owner in the Inbox, or Klyro's clerk, withdraws it");
     const after = await store.get("finding-x-0123456789");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
@@ -650,7 +654,7 @@ describe("trust-folder decisions from the terminal", () => {
     const chosen = (await store.get("close-track-1-x")).posted.options[0]?.id ?? "";
     await store.answer("close-track-1-x", { chosen, by: "page" });
     await expect(klyro("decision", "acted", "close-track-1-x", chosen)).rejects.toThrow("only Klyro's clerk acts on it");
-    await expect(klyro("decision", "withdraw", "close-track-1-x", "--reason", "x")).rejects.toThrow("only the owner on the Decisions page, or Klyro's clerk, withdraws it");
+    await expect(klyro("decision", "withdraw", "close-track-1-x", "--reason", "x")).rejects.toThrow("only the owner in the Inbox, or Klyro's clerk, withdraws it");
     const after = await store.get("close-track-1-x");
     expect(after.acted).toBeUndefined();
     expect(after.status).toBe("answered");
