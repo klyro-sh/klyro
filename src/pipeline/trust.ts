@@ -61,6 +61,13 @@ async function blockingConfig(runtime: RuntimeScreen, record: SessionView["recor
   return found;
 }
 
+/** The names of a runtime's `projectConfig` as a question lists them after "has no"; with none, what they are. */
+export function anyOf(names: readonly string[]): string {
+  const last = names.at(-1);
+  if (last === undefined) return "project settings";
+  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
+}
+
 /**
  * Whether the owner's approvals for a whole repository (a standing approval,
  * `gates.folderTrust`) cover a worker on this runtime. They speak of Claude
@@ -821,7 +828,7 @@ export function trustQuestion(
   const { runtimeName } = runtime;
   const { option, projectConfig } = runtime.reader.trust;
   const clone = `the clone ${relative(stateDir, record.worktree?.repoDir ?? "")}`;
-  const names = `${projectConfig.slice(0, -1).join(", ")} or ${projectConfig.at(-1) ?? ""}`;
+  const names = anyOf(projectConfig);
   const session = record.name;
   const worker = trust.role === "worker";
   const ticket = record.ref;

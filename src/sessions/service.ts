@@ -601,10 +601,10 @@ export class SessionService {
   /**
    * Checks (a) to (g): whether the session `name` shows the real folder-trust
    * prompt for exactly `expected`, with the cursor on `cursorOn`, by default
-   * the option the role's runtime starts on. The files are read first and the
+   * the option the prompt of the session's runtime starts on. The files are read first and the
    * screen last, once. Returns the failed checks; sends no key.
    */
-  async trustProblems(name: string, expected: TrustPromptTarget, cursorOn: "no" | "trust" = this.screenOf(expected.role).trust.startsOn): Promise<TrustProblem[]> {
+  async trustProblems(name: string, expected: TrustPromptTarget, cursorOn?: "no" | "trust"): Promise<TrustProblem[]> {
     const problems: TrustProblem[] = [];
     const add = (check: TrustProblem["check"], text: string) => problems.push({ check, text: `(${check}) ${text}` });
     const [record, live] = await Promise.all([this.deps.registry.get(name), this.deps.tmux.list()]);
@@ -620,6 +620,7 @@ export class SessionService {
     if (realCwd === undefined) add("b", `${name}'s folder ${record.cwd} cannot be resolved`);
     else if (expected.folder !== record.cwd && expected.folder !== realCwd) add("b", `${expected.folder} is not ${name}'s folder`);
     const { reader, kind } = this.runtimeScreenOf(record.role);
+    const cursor = cursorOn ?? reader.trust.startsOn;
     // The names of its clone the prompt may show, the real one last. Claude Code's prompt names no clone, so none is looked at there.
     const clones: Array<string | undefined> = [];
     if (record.worktree !== undefined && kind !== "claude-code") {
@@ -638,7 +639,7 @@ export class SessionService {
       return problems;
     }
     if (reader.state(screen) !== "needs-trust") add("c", `${name} does not show the folder-trust prompt`);
-    const read = clones.map((clone) => reader.trust.read(screen, expected.folder, this.deps.home ?? homedir(), cursorOn, clone));
+    const read = clones.map((clone) => reader.trust.read(screen, expected.folder, this.deps.home ?? homedir(), cursor, clone));
     return read.some((found) => found.length === 0) ? problems : [...problems, ...(read.at(-1) ?? [])];
   }
 

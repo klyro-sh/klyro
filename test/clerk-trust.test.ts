@@ -12,7 +12,7 @@ import { JOBS } from "../src/install.js";
 import { Clerk, type ClerkReport } from "../src/pipeline/clerk.js";
 import { repoTrustDecisionId, repoTrustQuestion, standingApproval } from "../src/pipeline/repo-trust.js";
 import { ClerkStateStore } from "../src/pipeline/state.js";
-import { TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
+import { anyOf, TRUST_RETRY_MS, trustDecisionId } from "../src/pipeline/trust.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { SessionService, type TmuxHost } from "../src/sessions/service.js";
@@ -1731,6 +1731,17 @@ describe("gates.folderTrust", () => {
     const skill = await readFile(join(root, "plugin", "skills", "manager", "SKILL.md"), "utf8");
     expect(skill.split("gates.folderTrust")).toHaveLength(3);
     expect(skill.split("\n").find((l) => l.startsWith("| `gate-skipped`"))).toContain("`gates.folderTrust`");
+  });
+});
+
+describe("anyOf", () => {
+  it.each([
+    [[], "project settings"],
+    [[".a"], ".a"],
+    [[".a", ".b"], ".a or .b"],
+    [[".a", ".b", ".c"], ".a, .b or .c"],
+  ])("lists %j as a question reads it", (names, text) => {
+    expect(anyOf(names)).toBe(text);
   });
 });
 
