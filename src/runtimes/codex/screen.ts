@@ -11,6 +11,7 @@
 
 import { INPUT_BOX, plainScreen, printable, styledText } from "../../sessions/screen-redact.js";
 import type { ScreenReader, ScreenState, TrustProblem } from "../types.js";
+import { CODEX_PROJECT_CONFIG } from "./project-config.js";
 
 /** What Codex shows, dim, in an input box that holds no text. */
 const PLACEHOLDER = "Ask Codex to do anything";
@@ -44,8 +45,6 @@ const TRUST_TEXT =
 const TRUST_KEYS = ["enter continue \u00b7 esc back", "enter continue \u00b7 esc back \u00b7 \u2303c quit"];
 /** The trust prompt's two option rows, in order and without the cursor. */
 const TRUST_ROWS = [`1. ${TRUST_OPTION}`, `2. ${NO_TRUST_OPTION}`];
-/** What Codex loads from a repository, and would merge into Klyro's settings or run outside the sandbox. */
-export const CODEX_PROJECT_CONFIG = [".codex/config.toml", ".codex/hooks.json", ".codex/rules", ".codex/agents"] as const;
 /** The first options of the folder-access screens: trust it, open it without trust, open a task that was trusted before. */
 const TRUST_OPTIONS = [TRUST_OPTION, "Open restricted", "Open existing task"];
 
