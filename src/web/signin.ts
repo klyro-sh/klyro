@@ -9,6 +9,7 @@ import type { OpenSessions } from "./open-sessions.js";
 import type { signInBody } from "./schemas.js";
 import type { InboxServerDeps } from "./server.js";
 import { NEEDS_CODE } from "./shared-admin.js";
+import { toStandardError } from "./stderr.js";
 
 /** What the server asks the config on each request (`signInConfig` in src/context.ts). */
 export interface SignInConfig {
@@ -45,10 +46,6 @@ export interface SignInDeps {
   readonly signer: Pick<Signer, "registered" | "signInOptions" | "verifySignIn">;
   /** Klyro's log; standard error when absent. */
   readonly log?: ((line: string) => void) | undefined;
-}
-
-export function toStandardError(line: string): void {
-  process.stderr.write(`${line}\n`);
 }
 
 /** Fails closed: when nobody can say whether sign-in is on, the page needs it. */

@@ -84,7 +84,7 @@ export interface AdminDeps {
   readonly triage: () => Promise<{ readonly runs: readonly TriageRun[]; readonly paused: boolean; readonly idleRuns: number }>;
   readonly remote: RemoteAdminDeps;
   readonly remoteKeys: Pick<RemoteKeyStore, "list" | "remove">;
-  /** Forgets the sign-in devices of a removed remote passkey. */
+  /** Removes what a removed remote passkey leaves: the devices it signed in, the clients it approved and their app signing keys; the two stores say what remains when a step fails. */
   readonly identity: Pick<IdentityStore, "removeForCredential" | "clients" | "appKeys">;
   readonly enrollment: Pick<EnrollmentStore, "issue">;
   readonly passkeys: Pick<PasskeyStore, "read">;
