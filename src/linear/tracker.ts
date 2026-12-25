@@ -413,12 +413,12 @@ export class LinearTracker implements Tracker {
     if (id === blockerId) throw blocksItself(ticket);
     const fromBlocker = async () => {
       const relations = await readPages(async (after) => (await this.api(operations.relationsTo, { id, after })).issue.inverseRelations);
-      return relations.filter(({ other }) => other.id === blockerId).map(({ type }) => type);
+      return relations.filter(({ issue }) => issue.id === blockerId).map(({ type }) => type);
     };
     const incoming = await fromBlocker();
     if (incoming.includes("blocks")) return false;
     const relations = await readPages(async (after) => (await this.api(operations.relationsFrom, { id, after })).issue.relations);
-    const outgoing = relations.filter(({ other }) => other.id === blockerId).map(({ type }) => type);
+    const outgoing = relations.filter(({ relatedIssue }) => relatedIssue.id === blockerId).map(({ type }) => type);
     if (outgoing.includes("blocks")) throw blockedTheOtherWay(ticket, blocker);
     const kept = [...incoming, ...outgoing].find((type) => !REPLACEABLE_RELATIONS.has(type));
     if (kept !== undefined) {

@@ -46,9 +46,6 @@ const viewerSchema = z.object({ organization: z.object({ urlKey: z.string() }) }
 const issueNameSchema = z.object({ identifier: z.string(), team: z.object({ id: z.string() }) });
 const attachmentSchema = z.object({ url: z.string(), sourceType: z.string().nullable() });
 
-/** One end of the relations between two issues: its type, and the issue at the other end. */
-const relationEndSchema = z.object({ type: nonEmpty, other: withId });
-
 /** An issue with the fields every answer about one holds. */
 export type LinearIssue = z.infer<typeof issueSchema>;
 /** An issue with what its ticket's status and blockers are read from. */
@@ -117,16 +114,16 @@ export const operations = {
   ),
   /** What this issue does to others: it blocks them, or is a duplicate of them. */
   relationsFrom: operation<PageById>()(
-    z.object({ issue: z.object({ relations: pageOf(relationEndSchema) }) }),
+    z.object({ issue: z.object({ relations: pageOf(z.object({ type: nonEmpty, relatedIssue: withId })) }) }),
     `query RelationsFrom($id: String!, $after: String) {
-      issue(id: $id) { relations(first: 50, after: $after) { nodes { type other: relatedIssue { id } } ${PAGE_INFO} } }
+      issue(id: $id) { relations(first: 50, after: $after) { nodes { type relatedIssue { id } } ${PAGE_INFO} } }
     }`,
   ),
   /** What others do to this issue: they block it, or are duplicates of it. */
   relationsTo: operation<PageById>()(
-    z.object({ issue: z.object({ inverseRelations: pageOf(relationEndSchema) }) }),
+    z.object({ issue: z.object({ inverseRelations: pageOf(z.object({ type: nonEmpty, issue: withId })) }) }),
     `query RelationsTo($id: String!, $after: String) {
-      issue(id: $id) { inverseRelations(first: 50, after: $after) { nodes { type other: issue { id } } ${PAGE_INFO} } }
+      issue(id: $id) { inverseRelations(first: 50, after: $after) { nodes { type issue { id } } ${PAGE_INFO} } }
     }`,
   ),
   /** With the type `blocks`, `issueId` blocks `relatedIssueId`. Linear replaces a conflicting relation between the two. */

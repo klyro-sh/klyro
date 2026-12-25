@@ -106,9 +106,9 @@ async function world() {
         return ok({ issueCreate: { success: true, issue: created } });
       }
       case operations.relationsTo.query:
-        return ok({ issue: { inverseRelations: single(row.inverseRelations.nodes.map((r) => ({ type: r.type, other: { id: r.issue.identifier } })), after) } });
+        return ok({ issue: { inverseRelations: single(row.inverseRelations.nodes.map((r) => ({ type: r.type, issue: { id: r.issue.identifier } })), after) } });
       case operations.relationsFrom.query: {
-        const from = [...issues.values()].flatMap((i) => i.inverseRelations.nodes.filter((r) => r.issue.identifier === id).map((r) => ({ type: r.type, other: { id: i.id } })));
+        const from = [...issues.values()].flatMap((i) => i.inverseRelations.nodes.filter((r) => r.issue.identifier === id).map((r) => ({ type: r.type, relatedIssue: { id: i.id } })));
         return ok({ issue: { relations: single(from, after) } });
       }
       case operations.createRelation.query:
