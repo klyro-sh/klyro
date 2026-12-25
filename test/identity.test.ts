@@ -724,6 +724,7 @@ describe("klyro identity clients", () => {
     const written = JSON.parse(await r.text());
     expect([written.version, written.clients[0], written.clients[1].approval.scopes]).toEqual([1, old, ["read", "answer"]]);
     expect((await r.store.list()).map((c) => c.approval?.scopes)).toEqual([["read", "records"], ["read", "answer"]]);
+    expect(await r.run()).toContain(`  ${app.id}  "Klyro"  mobile app  ${TAILSCALE}  read answer  approved ${at}`);
   });
 
   it("names each client's kind by its address, whatever it calls itself", async () => {

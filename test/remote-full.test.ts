@@ -1891,13 +1891,14 @@ describe("the MCP endpoint over Tailscale", () => {
     const listed = await r.mcp(token, "tools/list");
     expect([listed.status, listed.json().result.tools.length]).toEqual([200, 7]);
     const metadata = await r.call("/.well-known/oauth-protected-resource/mcp", { headers: { "X-Klyro": undefined } });
-    expect(metadata.json()).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN] });
+    expect(metadata.json()).toMatchObject({ resource: `${ORIGIN}/mcp`, authorization_servers: [ORIGIN], scopes_supported: ["read", "records"] });
     expect((await r.mcp(token, "tools/list", {}, { "Tailscale-User-Login": "other@example.com" })).status).toBe(403);
     expect((await r.mcp(token, "tools/list", {}, { "X-Forwarded-For": undefined })).status).toBe(403);
     expect((await r.mcp(token, "tools/list", {}, { Host: "evil.example" })).status).toBe(421);
     expect((await r.mcp(token, "tools/list", {}, { Origin: "https://evil.example" })).status).toBe(403);
     const elsewhere = await r.mcp(await r.approved(`http://localhost:${r.local.port}`), "tools/list");
     expect([elsewhere.status, elsewhere.headers["www-authenticate"]]).toEqual([401, expect.stringContaining(`resource_metadata="${ORIGIN}/`)]);
+    expect(elsewhere.headers["www-authenticate"]).toContain('scope="read records"');
   });
 
   it("keeps a client's count of writes when the listener starts anew", async () => {
@@ -2191,13 +2192,61 @@ describe("the mobile app over Tailscale: signing in", () => {
     }
   });
 
-  it("gets read alone, however much it asks for, and is refused when it does not ask for it", async () => {
+  it("gets read and answer at most, answer only when it names it, and is refused when it does not ask for read", async () => {
     const r = await appRig();
-    expect(await r.granted({ scope: "read answer act" })).toMatchObject({ scope: "read" });
+    expect(await r.granted({ scope: "read answer act" })).toMatchObject({ scope: "read answer" });
+    expect(await r.granted({ scope: undefined })).toMatchObject({ scope: "read" });
     const id = await r.appClient();
-    for (const scope of ["records", "answer act", "answer", "admin"]) expect((await r.page("request", { query: r.appQuery(id, { scope }) })).status, scope).toBe(400);
-    expect((await r.page("request", { query: r.appQuery(id, { scope: "read records" }) })).json().scopes).toEqual(["read"]);
-    expect((await r.approvals()).map((a) => a?.[0])).toEqual([["read"], undefined]);
+    for (const scope of ["records", "answer act", "answer", "admin"]) {
+      const refused = await r.page("request", { query: r.appQuery(id, { scope }) });
+      expect([refused.status, refused.json().error], scope).toEqual([400, expect.stringContaining("the app must ask for the scope read too")]);
+    }
+    for (const [scope, scopes] of [["read records", ["read"]], ["answer read", ["read", "answer"]], ["", ["read"]]] as const) {
+      expect((await r.page("request", { query: r.appQuery(id, { scope }) })).json().scopes, scope).toEqual(scopes);
+    }
+    expect((await r.approvals()).map((a) => a?.[0])).toEqual([["read", "answer"], ["read"], undefined]);
+  });
+
+  it("gets answer only with a signature over a request for it, also when it is approved for read already", async () => {
+    const r = await appRig();
+    const id = await r.appClient();
+    const [narrow, wide] = [r.appQuery(id), r.appQuery(id, { scope: "read answer" })];
+    expect((await r.page("answer", { query: wide, approve: true })).status).toBe(403);
+    expect((await r.page("answer", { query: wide, approve: true, assertion: await r.assertion(r.first, narrow) })).status).toBe(403);
+    expect(await r.approvals()).toEqual([undefined]);
+
+    const first = (await r.exchange(id, r.codeOf(await r.approve(r.first, narrow)).code)).json();
+    expect((await r.page("request", { query: wide })).json()).toMatchObject({ client: { scopes: ["read"] }, scopes: ["read", "answer"], needsSignature: true });
+    expect((await r.page("answer", { query: wide, approve: true })).status).toBe(403);
+    expect((await r.approvals()).map((a) => a?.[0])).toEqual([["read"]]);
+
+    // Approved for more, its tokens from before stay what they were, refreshed ones too.
+    await addKey(r.identity, id);
+    const { code } = r.codeOf(await r.approve(r.first, wide));
+    expect((await r.approvals()).map((a) => a?.[0])).toEqual([["read", "answer"]]);
+    const wider = await r.refresh(id, first.refresh_token, { scope: "read answer" });
+    expect([wider.status, wider.json().error]).toEqual([400, "invalid_scope"]);
+    const next = (await r.refresh(id, first.refresh_token)).json();
+    expect(next.scope).toBe("read");
+    for (const token of [first.access_token, next.access_token]) {
+      expect((await r.read("/api/v1/now", token)).status).toBe(200);
+      for (const route of API_ROUTES.filter((x) => APP_ANSWERS.includes(x.id))) {
+        const { path, method, body } = callFor(route);
+        const refused = await r.call(path, { method, body, headers: r.bearer(token) });
+        expect([refused.status, refused.json()], route.id).toEqual([403, NOT_FOR_APP]);
+      }
+    }
+    expect((await r.exchange(id, code)).json().scope).toBe("read answer");
+    await r.identity.clients.idle();
+  });
+
+  it("is told of the scope answer in the authorization server's metadata, and an MCP client never gets it", async () => {
+    const r = await appRig();
+    const metadata = await r.call("/.well-known/oauth-authorization-server", { headers: { "X-Klyro": undefined } });
+    expect(metadata.json().scopes_supported).toEqual(["read", "records", "answer"]);
+    const id = await r.client();
+    expect((await r.page("request", { query: r.query(id, "read answer") })).json()).toMatchObject({ kind: "mcp", scopes: ["read"] });
+    expect((await r.page("request", { query: r.query(id, "answer") })).status).toBe(400);
   });
 
   it("is approved only by a signature made for this client, address and request", async () => {
@@ -2457,6 +2506,24 @@ describe("the mobile app over Tailscale: answering decisions", () => {
     };
     return { ...r, app, post, signed, decision, trust, challenge, body, statusOf, lines, requireSignature, damageKeys, five, halfSent };
   }
+
+  it("signs in for read answer with the page's passkey, and signs an answer once its key is registered, after a refresh too", async () => {
+    const r = await answerRig();
+    const { id, access, refresh, scope } = await r.granted({ scope: "read answer" });
+    expect(scope).toBe("read answer");
+    const app: App = { id, access, device: new SoftDevice() };
+    for (const decision of ["deploy", "again"]) await r.decision(decision, { askFirst: "production" });
+    const early = await r.post(app, "/decisions/deploy/challenge", { chosen: "disk", note: "" });
+    expect([early.status, early.json()]).toEqual([403, NO_KEY]);
+    await addKey(r.identity, id, { device: app.device });
+    const answer = async (from: App, decision: string, counter: number) => r.post(from, `/decisions/${decision}/answer`, await r.body(decision, r.signed(from, await r.challenge(from, decision), counter)));
+    const first = await answer(app, "deploy", 2);
+    expect([first.status, first.json().settled], first.body).toEqual([200, true]);
+    const next = (await r.refresh(id, refresh)).json();
+    expect(next.scope).toBe("read answer");
+    const second = await answer({ ...app, access: next.access_token }, "again", 3);
+    expect([second.status, second.json().settled], second.body).toEqual([200, true]);
+  });
 
   it.each([false, true])("signs an answer and a trust batch with its own key and no Origin (remote.full %s)", async (full) => {
     const r = await answerRig({ full });
@@ -2732,14 +2799,14 @@ describe("the signed-in devices over Tailscale", () => {
 
   it("lists the approved clients on a phone and revokes one of either page with the phone's own signature, never the Mac's", async () => {
     const r = await appRig({ full: true });
-    const app = await r.granted();
+    const app = await r.granted({ scope: "read answer" });
     await r.stored(`http://localhost:${r.local.port}`, ["http://127.0.0.1:4567/callback"], `http://localhost:${r.local.port}/mcp`);
     const mac = await r.registerLocal();
     const auth = r.bearer(r.session);
     const list = await r.call(DEVICES, { headers: auth });
     expect(list.status, list.body).toBe(200);
-    const clients = list.json().clients as Array<{ id: string; kind: string; page: string }>;
-    expect(clients.map((c) => [c.kind, c.page])).toEqual([["app", "tailscale"], ["mcp", "localhost"]]);
+    const clients = list.json().clients as Array<{ id: string; kind: string; page: string; scopes: string[] }>;
+    expect(clients.map((c) => [c.kind, c.page, c.scopes])).toEqual([["app", "tailscale", ["read", "answer"]], ["mcp", "localhost", ["read"]]]);
     expect(clients[0]?.id).toBe(app.id);
     expect((await r.read("/api/v1/now", app.access)).status).toBe(200);
     await r.identity.clients.idle();
@@ -3085,11 +3152,11 @@ describe("the activity log", () => {
       for (const action of [good, actionOf(taken.client)]) expect((await r.phone("/admin/devices", { action })).status).toBe(409);
     });
 
-    it("is opened by no token of the app, whose sign-in still gets read only", async () => {
+    it("is opened by no token of the app, whatever it was granted", async () => {
       const r = await appRig({ full: true });
       await r.registerLocal();
-      const app = await r.granted();
-      expect(app.scope).toBe("read");
+      const app = await r.granted({ scope: "read answer" });
+      expect(app.scope).toBe("read answer");
       const action = actionOf(app.id);
       const headers = r.bearer(app.access);
       expect((await r.call("/api/v1/admin/devices", { headers, body: { action } })).status).toBe(403);

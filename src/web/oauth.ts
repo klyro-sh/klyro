@@ -21,8 +21,8 @@ import { bearerToken, type SignInConfig, type SignInPage, signedIn, signInNeeded
  */
 const MAX_OAUTH_BODY = 16 * 1024;
 
-/** The most a client of each kind gets. */
-const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read"], mcp: MCP_SCOPES };
+/** The most a client of each kind gets. The app's request is held to more (`grantedScopes`). */
+const KIND_SCOPES: { readonly app: readonly AppScope[]; readonly mcp: readonly OAuthScope[] } = { app: ["read", "answer"], mcp: MCP_SCOPES };
 
 /** How long a used code is remembered, so that a second use ends the tokens it gave. */
 const USED_CODE_MS = 60 * 60_000;
@@ -290,9 +290,8 @@ export class AuthorizationServer {
     if (state !== undefined && state.length > MAX_STATE) throw refuse(`its state is longer than ${MAX_STATE} characters`);
     const resource = resourceOf(kind, this.origin);
     if ((parameters.get("resource") ?? resource) !== resource) throw refuse(`its resource must be ${resource}`);
-    const asked = scopeList(parameters.get("scope"));
-    const scopes = KIND_SCOPES[kind].filter((s) => asked === undefined || asked.includes(s));
-    if (scopes.length === 0) throw refuse(`it asks for none of the scopes a client can have: ${KIND_SCOPES[kind].join(", ")}`);
+    const scopes = grantedScopes(kind, scopeList(parameters.get("scope")));
+    if (typeof scopes === "string") throw refuse(scopes);
     return { query, client, redirectUri, challenge, resource, state, scopes };
   }
 
@@ -336,7 +335,7 @@ export class AuthorizationServer {
       code_challenge_methods_supported: ["S256"],
       token_endpoint_auth_methods_supported: ["none"],
       revocation_endpoint_auth_methods_supported: ["none"],
-      scopes_supported: [...MCP_SCOPES],
+      scopes_supported: [...(takesApp(this.page) ? CLIENT_SCOPES : MCP_SCOPES)],
       authorization_response_iss_parameter_supported: true,
     };
   }
@@ -482,6 +481,20 @@ function heldScopes(request: AuthorizationRequest): OAuthScope[] {
 
 function needsSignature(request: AuthorizationRequest): boolean {
   return !request.scopes.every((s) => request.client.approval?.scopes.includes(s) === true);
+}
+
+/**
+ * What a request that asks for `asked` gets once approved, or why it is
+ * refused. A scope the kind cannot have is left out. The app gets `answer` only
+ * when it names it, and never without `read`.
+ */
+function grantedScopes(kind: OAuthClientKind, asked: readonly string[] | undefined): readonly OAuthScope[] | string {
+  if (kind === "app") {
+    if (asked === undefined) return ["read"];
+    if (!asked.includes("read")) return "the app must ask for the scope read too, whatever else it asks for";
+  }
+  const scopes = KIND_SCOPES[kind].filter((s) => asked === undefined || asked.includes(s));
+  return scopes.length > 0 ? scopes : `it asks for none of the scopes a client can have: ${KIND_SCOPES[kind].join(", ")}`;
 }
 
 /** The scopes a parameter names, or undefined when it names none. */

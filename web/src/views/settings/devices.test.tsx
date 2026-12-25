@@ -254,7 +254,7 @@ describe("the signed-in devices", () => {
 describe("the approved clients", () => {
   const client = (id: string, more: Partial<ClientRow> = {}): ClientRow => ({ id: `${id}-1111-4222-8333-444455556666`, kind: "mcp", page: "localhost", redirectUris: ["http://127.0.0.1:4567/callback"], scopes: ["read", "records"], approvedAt: at0, ...more });
   const MCP = client("aaaaaaaa", { name: "Editor", lastSeenAt: at0 });
-  const APP = client("bbbbbbbb", { name: "Klyro", kind: "app", page: "tailscale", scopes: ["read"], redirectUris: ["sh.klyro.app:/oauth/callback"] });
+  const APP = client("bbbbbbbb", { name: "Klyro", kind: "app", page: "tailscale", scopes: ["read", "answer"], redirectUris: ["sh.klyro.app:/oauth/callback"] });
   const both = { devices: [MINE, PHONE], clients: [MCP, APP], keys: [] };
   const REVOKE = { id: "client-revoke", client: MCP.id };
   const section = () => screen.getByRole("heading", { level: 2, name: "Approved clients" }).closest("section") as HTMLElement;
@@ -271,7 +271,7 @@ describe("the approved clients", () => {
     await openWith(both.clients);
     const [mcp, app] = clients().map((c) => c.textContent);
     expect(mcp).toMatch(/^Editor MCP client.*The page on Klyro's Mac · read, records · approved .* ago · last seen .* ago/);
-    expect(app).toMatch(/^Klyro Mobile app.*The page over Tailscale · read · approved .* ago · never seen/);
+    expect(app).toMatch(/^Klyro Mobile app.*The page over Tailscale · read, answer · approved .* ago · never seen/);
     const more = clients()[0]?.querySelector(".setting-about");
     for (const text of [MCP.id, "http://127.0.0.1:4567/callback", "The client chose its name. Klyro did not check it."]) expect(more?.textContent).toContain(text);
     expect(section().querySelector("a")).toBeNull();
@@ -426,7 +426,8 @@ describe("the app's signing keys", () => {
   it("shows the client's name and the key's fingerprint before anything is sent, then signs and sends exactly that action", async () => {
     routes[`POST ${DEVICES}`] = () => (order.push("action"), { devices: [MINE], clients: [MCP, APP], keys: [KEY] });
     await compare();
-    for (const text of [keyFingerprint(FIRST.id), "Label: My phone", "Client: Klyro", "Klyro did not check it", "the phone's own screen", "your own phone"]) expect(question().textContent).toContain(text);
+    for (const text of [keyFingerprint(FIRST.id), "Label: My phone", "Client: Klyro", "Klyro did not check it", "the phone's own screen", "your own phone", "The key signs your answers in the app", "it ends when you revoke the client"]) expect(question().textContent).toContain(text);
+    expect(question().textContent).not.toContain("signs nothing");
     expect(sent()).toEqual([]);
     await press(YES);
     await flush();

@@ -10,8 +10,8 @@ import { createHash, createPublicKey, type KeyObject, verify } from "node:crypto
  * `src/web/signing-keys.ts`, and the check of a decision answer,
  * `src/decisions/passkey.ts`, call it. A registered key signs decision answers
  * and nothing else. The Tailscale page's decision routes take one with the app's
- * access token and the scope `answer`, which no client can be granted until
- * klyro-sh/klyro#779.
+ * access token and the scope `answer`, which the owner grants on the approval
+ * page.
  */
 
 /**

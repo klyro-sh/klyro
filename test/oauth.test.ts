@@ -452,6 +452,7 @@ describe("reading an authorization request", () => {
       ["a state that does not decode", `${w.query(id, { state: undefined })}&state=%FF`],
       ["another resource", w.query(id, { resource: `${w.origin}/api/v1` })],
       ["no scope a client can have", w.query(id, { scope: "admin act" })],
+      ["only the scope of the app", w.query(id, { scope: "answer" })],
     ];
     for (const [what, query] of bad) {
       for (const [path, body] of [["request", { query }], ["challenge", { query }], ["answer", { query, approve: false }]] as const) {
