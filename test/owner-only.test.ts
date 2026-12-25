@@ -342,7 +342,7 @@ describe("guard: a text command that names an owner's command", () => {
   const roles = ["manager", "triage", "worker", undefined] as const;
   type Role = (typeof roles)[number];
   const RESERVED = "klyro track set o/r#1 paused true";
-  /** Each of the six commands up to its text, with a role that may run it. */
+  /** Each of the eight commands up to its text, with a role that may run it. */
   const TEXT_CALLS: ReadonlyArray<readonly [string, Role]> = [
     ["klyro recall o/r", "worker"],
     ["klyro friction add --what", "worker"],
@@ -350,13 +350,15 @@ describe("guard: a text command that names an owner's command", () => {
     ["klyro finding add o/r", "worker"],
     ["klyro worker ask", "worker"],
     ["klyro session send o/r#1", "manager"],
+    ["klyro ticket add o/r#1 --title", "manager"],
+    ["klyro ticket issue --title", "triage"],
   ];
   const refusedForAll = (command: string) => {
     for (const role of roles) expect(guardBash(command, role), role + " " + command).toBeDefined();
   };
 
-  it("lists exactly the six commands, and SPEC.md names each", async () => {
-    expect(TEXT_COMMANDS).toEqual(["recall", "friction add", "remember", "finding add", "worker ask", "session send"]);
+  it("lists exactly the eight commands, and SPEC.md names each", async () => {
+    expect(TEXT_COMMANDS).toEqual(["recall", "friction add", "remember", "finding add", "worker ask", "session send", "ticket add", "ticket issue"]);
     expect(TEXT_CALLS.map(([call]) => TEXT_COMMANDS.find((c) => call.startsWith("klyro " + c)))).toEqual(TEXT_COMMANDS);
     const spec = await readFile(new URL("../SPEC.md", import.meta.url), "utf8");
     const item = spec.split("\n").find((line) => line.startsWith("- **Owner-only commands, every session.**")) ?? "";
@@ -371,6 +373,9 @@ describe("guard: a text command that names an owner's command", () => {
     ["klyro worker ask 'Does klyro track set need a restart?'", ["worker"]],
     ["klyro session send o/r#1 'the owner runs klyro identity code'", ["manager"]],
     ["klyro session send klyro-worker-o-r-1-ab12 'klyro track set is the owner'\\''s'", ["manager"]],
+    ["klyro ticket add o/r#1 --title 'klyro identity prints no hint' --body-file f.md", ["manager"]],
+    ["klyro ticket add o/r#1 --title 'klyro track set is the owner'\\''s' --body-file f.md", ["manager"]],
+    ["klyro ticket issue --title 'klyro identity prints no hint' --body-file f.md", ["triage"]],
     ["klyro recall o/r 'cat <<EOF\nklyro track set\nEOF\nthen; klyro identity'", roles],
     ["klyro session send o/r#1 'First line\n\tthen klyro track set'", ["manager"]],
   ])("allows %s", (command, allowed) => {
@@ -405,6 +410,25 @@ describe("guard: a text command that names an owner's command", () => {
       call + " '" + RESERVED + " `true`'",
     ];
     for (const form of forms) refusedForAll(form);
+  });
+
+  it.each([
+    "klyro ticket approve-merge o/r#1",
+    "klyro ticket priority o/r#1 on",
+    "klyro ticket add o/r#1 --title 'x' --body-file f.md && klyro identity code",
+    "klyro ticket close o/r#1 --body-file 'klyro identity'",
+    "klyro ticket add o/r#1 --title 'it's; klyro identity code' --body-file f.md",
+  ])("still refuses %s, for every role", (command) => {
+    refusedForAll(command);
+  });
+
+  it.each<[string, Role]>([
+    ["klyro ticket add o/r#1", "manager"],
+    ["klyro ticket issue", "triage"],
+  ])("refuses a title in double quotes that names an owner's command in %s, and says to use single quotes", (call, role) => {
+    const reason = guardBash(call + ' --title "klyro identity prints no hint" --body-file f.md', role) ?? "";
+    expect(reason.endsWith(TEXT_COMMAND_HINT)).toBe(true);
+    expect(TEXT_COMMAND_HINT).toContain("single quotes");
   });
 
   it("refuses a session message with a mention that is not in the allowed form", () => {
@@ -520,6 +544,8 @@ describe("guard: klyro decision post runs on its own", () => {
     ["klyro finding add o/r", "worker"],
     ["klyro worker ask", "worker"],
     ["klyro session send o/r#1", "manager"],
+    ["klyro ticket add o/r#1 --title", "manager"],
+    ["klyro ticket issue --title", "triage"],
   ])("allows a mention in single quotes in %s", (call, role) => {
     expect(guardBash(`${call} 'the ${POST} call'`, role)).toBeUndefined();
   });

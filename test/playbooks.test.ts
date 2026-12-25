@@ -3588,7 +3588,9 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
 
   it("open the triage's issues, and leave the owner's other repos to a manager or the owner", async () => {
     const triage = await text("skills", "triage", "SKILL.md");
-    for (const part of ["- **Issues:**", "- **Cannot fix**"]) expect(lineWith(triage, part), part).toContain('`klyro ticket issue --title "<what is wrong>" --body-file <file>`');
+    for (const part of ["- **Issues:**", "- **Cannot fix**"]) expect(lineWith(triage, part), part).toContain("`klyro ticket issue --title '<what is wrong>' --body-file <file>`");
+    expect(lineWith(triage, "- **Issues:**")).toContain("Write a `'` inside the title as `'\\''`, and leave out backticks and `$(`.");
+    expect(lineWith(triage, "- **Tickets on a track:**")).toContain("`klyro ticket add <track> --repo <repo> --title '<what is wrong>' --body-file <file>`");
     const other = lineWith(triage, "- **A track or repo of the owner's**");
     expect(other).toContain("`klyro session send <track>");
     expect(other).toContain("when the repo has no track here, post the cause to the decision inbox");
