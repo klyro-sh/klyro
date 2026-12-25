@@ -744,11 +744,8 @@ class Watchdog {
         this.report.notes.push(`${name}: it is no longer stalled on that run of failures; not restarted`);
         return;
       case "kill-failed":
-        this.report.notes.push(`${name}: Klyro could not stop it to restart it (${outcome.message})`);
-        this.raiseApiError(entry, session, activity, head, what, undefined);
-        return;
       case "prepare-failed":
-        this.report.notes.push(`${name}: Klyro could not prepare it for a restart (${outcome.message})`);
+        this.report.notes.push(`${name}: Klyro could not ${outcome.kind === "kill-failed" ? "stop it to restart it" : "prepare it for a restart"} (${outcome.message})`);
         this.raiseApiError(entry, session, activity, head, what, undefined);
         return;
       case "tmux-failed":
