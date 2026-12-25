@@ -810,18 +810,22 @@ export class SessionService {
     });
   }
 
-  /** Why the triage session does not count as finished, or undefined when it does. The screen is read last, right before the stop. */
+  /**
+   * Why the triage session does not count as finished, or undefined when it
+   * does. The screen is read right before the stop, and the activity once
+   * more after it: a message sent since the first look leaves the input box
+   * empty again, and only the activity shows its turn.
+   */
   private async triageHold({ record, activity }: SessionView): Promise<HoldReason | undefined> {
     if (activity === undefined) return "activity-unreadable";
     if (activity.state !== "idle") return activity.state;
-    const path = (await readActivity(this.deps.stateDir, record.name).catch(() => undefined))?.transcriptPath;
     const source = this.transcriptsFor(record.role);
-    if (path === undefined || source === undefined || (await source.lastWorkAt(path).catch(() => undefined)) === undefined) return "activity-unreadable";
-    // Written so that a time that is no number holds too.
-    if (!(this.deps.clock.now() - activity.since >= TRIAGE_FINISHED_MS)) return "idle-recently";
+    if (source === undefined) return "activity-unreadable";
+    const look = await this.idleLongEnough(record, source);
+    if (typeof look === "string") return look;
     // Every shell of this run, however old: `list` stops counting one after BACKGROUND_SHELL_MAX_MS.
     if (source.openBackgroundShells !== undefined) {
-      const open = await source.openBackgroundShells(path, Date.parse(record.startedAt)).catch(() => undefined);
+      const open = await source.openBackgroundShells(look.transcriptPath, Date.parse(record.startedAt)).catch(() => undefined);
       if (open === undefined) return "shells-unreadable";
       if (open > 0) return "background-shell";
     }
@@ -836,8 +840,24 @@ export class SessionService {
       case "typed":
         return "typed-text";
       case "empty":
-        return undefined;
+        break;
     }
+    const again = await this.idleLongEnough(record, source);
+    return typeof again === "string" ? again : undefined;
+  }
+
+  /** The transcript of a session whose activity, read now, has been idle for TRIAGE_FINISHED_MS, or why it does not count as that. */
+  private async idleLongEnough(record: SessionRecord, source: TranscriptSource): Promise<HoldReason | { readonly transcriptPath: string }> {
+    const last = await readActivity(this.deps.stateDir, record.name).catch(() => undefined);
+    const transcriptPath = last?.transcriptPath;
+    if (last === undefined || transcriptPath === undefined) return "activity-unreadable";
+    const transcriptAt = await source.lastWorkAt(transcriptPath).catch(() => undefined);
+    if (transcriptAt === undefined) return "activity-unreadable";
+    const now = this.deps.clock.now();
+    const { state, since } = deriveActivity({ tmux: "running", record: last, transcriptAt, startedAt: Date.parse(record.startedAt), now });
+    if (state !== "idle") return state;
+    // Written so that a time that is no number holds too.
+    return now - since >= TRIAGE_FINISHED_MS ? { transcriptPath } : "idle-recently";
   }
 
   /**

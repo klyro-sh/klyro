@@ -87,25 +87,25 @@ async function ownerForcesStart(stateDir: string, pending: readonly FrictionEntr
 export async function triageIfDue(deps: ContextDeps, ifDue: boolean): Promise<string> {
   const { config } = await loadConfig(deps.paths.configFile);
   const { stateDir } = deps.paths;
-  if (!config.selfImprovement.enabled) return `triage: selfImprovement.enabled is off${await clearTriageHold(stateDir)}`;
-  const pending = await friction(deps).pending();
-  if (pending.length === 0) return `triage: nothing waits in the friction log${await clearTriageHold(stateDir)}`;
   const clock = deps.clock ?? systemClock;
+  if (!config.selfImprovement.enabled) return `triage: selfImprovement.enabled is off${await clearTriageHold(stateDir, clock)}`;
+  const pending = await friction(deps).pending();
+  if (pending.length === 0) return `triage: nothing waits in the friction log${await clearTriageHold(stateDir, clock)}`;
   const today = localDate(clock.now(), config.timeZone);
   const stamp = join(deps.paths.stateDir, "triage.last");
   const ranToday = ifDue && (await readFile(stamp, "utf8").catch(() => "")).trim() === today;
   const forced = ranToday && (await ownerForcesStart(deps.paths.stateDir, pending, clock.now(), config.timeZone));
-  if (ranToday && !forced) return `triage: already ran today${await clearTriageHold(stateDir)}`;
+  if (ranToday && !forced) return `triage: already ran today${await clearTriageHold(stateDir, clock)}`;
   const sessions = await createSessionService(deps);
   const old = await sessions.stopFinishedTriage();
   if (old.kind === "held" || old.kind === "stop-failed") {
-    const unrecorded = await recordTriageHold(stateDir, old, clock.now());
+    const unrecorded = await recordTriageHold(stateDir, old, clock);
     const stop = `\`klyro session stop ${TRIAGE_SESSION}\``;
     if (old.kind === "held") return `triage: ${TRIAGE_SESSION} is still running: ${HOLD_WORDS[old.reason]}. Look at it first; ${stop} ends it${unrecorded}`;
     return `triage: the finished ${TRIAGE_SESSION} could not be stopped: ${safeText(old.error)}. The next run tries again, or run ${stop}${unrecorded}`;
   }
   // Before the start, so that a start that fails leaves no hold of a session that is no longer there.
-  const holdNote = await clearTriageHold(stateDir);
+  const holdNote = await clearTriageHold(stateDir, clock);
   const stopped = old.kind === "stopped";
   const recordNote = old.kind === "stopped" && old.recordLeft ? "; the record of the stopped session could not be removed" : "";
   const state = await triageState(deps, config.selfImprovement.triageStopAfter);

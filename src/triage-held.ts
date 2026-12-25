@@ -1,7 +1,9 @@
 import { readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
+import type { Clock } from "./clock.js";
 import { writeFileAtomic } from "./fsutil.js";
+import { LockTimeoutError, withLock } from "./lock.js";
 import { HOLD_REASONS, type HoldReason } from "./sessions/triage-hold-reasons.js";
 
 /**
@@ -58,23 +60,31 @@ export async function readTriageHold(stateDir: string, now: number): Promise<Tri
 }
 
 /** Records a hold, keeping the time it began while the same session holds. Never throws: returns what the daily line adds, empty when written. */
-export async function recordTriageHold(stateDir: string, held: { readonly startedAt: string; readonly reason: HoldReason }, now: number): Promise<string> {
-  const before = await readTriageHold(stateDir, now);
-  const since = before?.startedAt === held.startedAt ? before.since : new Date(now).toISOString();
-  const hold: TriageHold = { since, startedAt: held.startedAt, reason: held.reason };
-  return noted("written", () => writeFileAtomic(triageHeldFile(stateDir), `${JSON.stringify(hold)}\n`));
+export async function recordTriageHold(stateDir: string, held: { readonly startedAt: string; readonly reason: HoldReason }, clock: Clock): Promise<string> {
+  return change(stateDir, clock, "written", async () => {
+    const now = clock.now();
+    const before = await readTriageHold(stateDir, now);
+    const since = before?.startedAt === held.startedAt ? before.since : new Date(now).toISOString();
+    const hold: TriageHold = { since, startedAt: held.startedAt, reason: held.reason };
+    await writeFileAtomic(triageHeldFile(stateDir), `${JSON.stringify(hold)}\n`);
+  });
 }
 
 /** Removes the recorded hold. Never throws: returns what the daily line adds, empty when there is none left. */
-export async function clearTriageHold(stateDir: string): Promise<string> {
-  return noted("removed", () => rm(triageHeldFile(stateDir), { force: true }));
+export async function clearTriageHold(stateDir: string, clock: Clock): Promise<string> {
+  return change(stateDir, clock, "removed", () => rm(triageHeldFile(stateDir), { force: true }));
 }
 
-async function noted(done: string, change: () => Promise<void>): Promise<string> {
+/** How long a change waits for another run's, which only reads and writes one small file. */
+const LOCK_WAIT_MS = 10_000;
+
+/** Changes the file under its own lock: the hourly job, `klyro triage` and the Health page may run at once. */
+async function change(stateDir: string, clock: Clock, done: string, fn: () => Promise<void>): Promise<string> {
   try {
-    await change();
+    await withLock(join(stateDir, "triage-held.lock"), { clock, waitMs: LOCK_WAIT_MS, retryMs: 50 }, fn);
     return "";
   } catch (error) {
-    return `; triage-held.json could not be ${done} (${(error as NodeJS.ErrnoException).code ?? "unknown error"})`;
+    const why = error instanceof LockTimeoutError ? "another klyro holds its lock" : ((error as NodeJS.ErrnoException).code ?? "unknown error");
+    return `; triage-held.json could not be ${done} (${why})`;
   }
 }

@@ -1,3 +1,4 @@
+import { appendFileSync, writeFileSync } from "node:fs";
 import { mkdir, readdir, readFile, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
@@ -518,8 +519,9 @@ describe("owner-reported friction", () => {
     /**
      * `screen` is what `list` captures and `styled` what the read right before a stop does ("fails": tmux refuses).
      * After a kill tmux lists the session for `lingers` more looks; `startFails` makes the next start fail.
+     * `atSecondLook` runs at the read right before a stop, after what it captures was drawn.
      */
-    const tmux = { live: false, starts: 0, kills: 0, screen: "", styled: "" as string, killError: "", lingers: 0, listFailsAfterKill: false, startFails: false, killed: false };
+    const tmux = { live: false, starts: 0, kills: 0, screen: "", styled: "" as string, killError: "", lingers: 0, listFailsAfterKill: false, startFails: false, killed: false, atSecondLook: () => {} };
     /** What GitHub says of the owner's push access to selfImprovement.repo. */
     const github: { push: boolean | "fails" } = { push: true };
     const runner = fakeRunner((program, args) => {
@@ -537,6 +539,7 @@ describe("owner-reported friction", () => {
         tmux.killed = true;
       }
       if (args.includes("capture-pane")) {
+        if (args.includes("-e")) tmux.atSecondLook();
         const screen = args.includes("-e") ? tmux.styled : tmux.screen;
         return screen === "fails" ? { code: 1, stderr: "secret pane text" } : { stdout: screen };
       }
@@ -927,6 +930,19 @@ describe("owner-reported friction", () => {
       expect(await held(k)).toEqual({ since: new Date(k.clock.now()).toISOString(), startedAt, reason });
     });
 
+    it.each<[string, string, (k: Kit, now: string) => void]>([
+      ["a message starts a turn", "it is working", (k, now) =>
+        writeFileSync(activityFile(k.paths.stateDir, "klyro-triage"), JSON.stringify({ event: "prompt", at: now, transcriptPath: main(k) }))],
+      ["a turn starts and ends", "its turn ended less than 60 minutes ago", (k, now) =>
+        writeFileSync(activityFile(k.paths.stateDir, "klyro-triage"), JSON.stringify({ event: "stop", at: now, transcriptPath: main(k) }))],
+      ["its transcript records work", "it is working", (k, now) => appendFileSync(main(k), `${work(Date.parse(now))}\n`)],
+    ])("holds when %s after the first look, with the input box empty again", async (_name, words, change) => {
+      const k = await nextDay();
+      k.tmux.atSecondLook = () => change(k, new Date(k.clock.now()).toISOString());
+      expect(await k.daily()).toBe(`triage: klyro-triage is still running: ${words}. Look at it first; ${STOP} ends it`);
+      expect(k.tmux).toMatchObject({ kills: 0, starts: 1 });
+    });
+
     it("is never stopped under a role other than triage", async () => {
       const k = await nextDay();
       const kept = await registry(k).get("klyro-triage");
@@ -1024,6 +1040,25 @@ describe("owner-reported friction", () => {
       await hold();
       for (const e of await k.log.pending()) await k.log.handle(e.id, "fixed", "done", "klyro-triage");
       expect(await k.daily()).toBe("triage: nothing waits in the friction log");
+      expect(await held(k)).toBeNull();
+    });
+
+    it("says when another run keeps the hold's lock, changes nothing without it, and starts all the same", async () => {
+      const k = await nextDay();
+      k.tmux.styled = TYPED_SCREEN;
+      await k.daily();
+      const before = await held(k);
+      const lock = join(k.paths.stateDir, "triage-held.lock");
+      // Held by a live process: this one.
+      await writeFile(lock, `${process.pid}\n`);
+      k.tmux.styled = PERMISSION;
+      expect(await k.daily()).toMatch(/ends it; triage-held\.json could not be written \(another klyro holds its lock\)$/);
+      expect(await held(k)).toEqual(before);
+      k.tmux.styled = EMPTY_SCREEN;
+      expect(await k.daily()).toMatch(/^triage: started .*; triage-held\.json could not be removed \(another klyro holds its lock\)$/);
+      expect(await held(k)).toEqual(before);
+      await rm(lock);
+      expect(await k.daily()).toBe("triage: already ran today");
       expect(await held(k)).toBeNull();
     });
 
