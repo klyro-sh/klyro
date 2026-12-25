@@ -144,8 +144,8 @@ export interface Tracker {
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   /**
    * Opens a ticket on no track and without any mark of Klyro's, for
-   * `klyro worker follow-up`, with one request that is never repeated after a
-   * failure. Throws a TicketWriteUnconfirmedError when the tracker does not say
+   * `klyro worker follow-up` and `klyro ticket issue`, with one request that is
+   * never repeated after a failure. Throws a TicketWriteUnconfirmedError when the tracker does not say
    * whether the ticket was opened, and the tracker's own error when it refused.
    */
   createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
