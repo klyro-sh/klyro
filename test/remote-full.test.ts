@@ -444,7 +444,7 @@ describe("the form of the app's signing key, which no route takes", () => {
     const cases = [
       ["/api/v1/decisions/deploy/challenge", { chosen: "disk", note: "" }, "/api/v1/decisions/deploy/answer", { chosen: "disk", note: "", digest: r.decision.digest }],
       ["/api/v1/decision-batch/challenge", { entries: r.entries, chosen: "trust" }, "/api/v1/decision-batch/answer", { entries: r.entries, chosen: "trust" }],
-      ["/api/v1/admin/sign", { action: { kind: "settings", change: off } }, "/api/v1/settings", off],
+      ["/api/v1/admin/sign", { action: off }, "/api/v1/settings", off],
     ] as const;
     const port = r.local.port;
     for (const [ask, about, path, body] of cases) {

@@ -478,7 +478,7 @@ const COUNTER_REFUSED: Record<Exclude<CounterUse, "saved">, string> = {
   used: "the app's counter was used already; sign the answer again",
 };
 
-/** The request being answered, and whether a passkey signed what it asks for. */
+/** The request being answered, and whether a passkey, or for a decision answer the app's key, signed what it asks for. */
 const signedRequest = new AsyncLocalStorage<{ signed: boolean }>();
 
 /** Marks the running request as signed. */
