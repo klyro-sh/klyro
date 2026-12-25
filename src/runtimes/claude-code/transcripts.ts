@@ -155,18 +155,18 @@ const shellReads = new Map<string, { readonly ino: number; readonly size: number
  * that says that id ended (`endedShell`). Reads at most
  * TRANSCRIPT_SCAN_BYTES from the file's end; a shell started before that
  * counts as ended. The file is read again only once it changed. Only a count
- * leaves it. 0 when the file cannot be read or is not a regular file.
+ * leaves it. Undefined when the file cannot be read or is not a regular file.
  */
-export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = NODE_FILES): Promise<number> {
+export async function openBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = NODE_FILES): Promise<number | undefined> {
   let handle: TranscriptFileHandle;
   try {
     handle = await fs.open(file, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0));
   } catch {
-    return 0;
+    return undefined;
   }
   try {
     const info = await handle.stat();
-    if (!info.isFile()) return 0;
+    if (!info.isFile()) return undefined;
     const count = (startedAt: readonly number[]) => startedAt.filter((at) => at >= since).length;
     const kept = shellReads.get(file);
     if (kept !== undefined && kept.ino === info.ino && kept.size === info.size) return count(kept.startedAt);
@@ -199,10 +199,15 @@ export async function runningBackgroundShells(file: string, since: number, fs: T
     shellReads.set(file, { ino: info.ino, size: info.size, startedAt });
     return count(startedAt);
   } catch {
-    return 0;
+    return undefined;
   } finally {
     await handle.close().catch(() => undefined);
   }
+}
+
+/** `openBackgroundShells`, with 0 for a file that cannot be read. */
+export async function runningBackgroundShells(file: string, since: number, fs: TranscriptFileSystem = NODE_FILES): Promise<number> {
+  return (await openBackgroundShells(file, since, fs)) ?? 0;
 }
 
 /** Where Claude Code keeps its transcripts: `$CLAUDE_CONFIG_DIR/projects`, else `~/.claude/projects`. */
@@ -352,6 +357,7 @@ export function claudeTranscripts(env: Env, home: string): TranscriptSource {
     helperType,
     lastWorkAt: (path) => transcriptWrittenAt(path),
     backgroundShells: (path, since) => runningBackgroundShells(path, since),
+    openBackgroundShells: (path, since) => openBackgroundShells(path, since),
     async writtenAfter(paths, since) {
       for (const folder of new Set(paths.map(projectFolderName))) {
         for (const transcript of await listTranscripts(join(location, folder))) {
