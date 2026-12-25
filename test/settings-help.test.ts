@@ -364,6 +364,12 @@ describe("settings help catalogue", () => {
     for (const role of ["manager", "triage"]) expect(JSON.stringify(SETTINGS_HELP[`sessions.${role}.runtime`])).not.toContain("Codex");
   });
 
+  it.each(["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable"])("names no single runtime's sandbox in the texts of %s", (key) => {
+    const help = JSON.stringify(SETTINGS_HELP[key]);
+    expect(help).toContain("OS sandbox");
+    expect(help).not.toContain("Bash sandbox");
+  });
+
   it.each([
     ["gates.messagePeople", "gates.breakingChanges"],
     ["gates.breakingChanges", "gates.messagePeople"],
