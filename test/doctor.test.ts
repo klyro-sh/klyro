@@ -13,7 +13,7 @@ import { parseTicketRef } from "../src/refs.js";
 import { parseGitHubRef } from "../src/github/refs.js";
 import { trackKey } from "../src/tracks/service.js";
 import { createGitHubClient, fetchViewer } from "../src/github/client.js";
-import { NoTokenError, resolveToken } from "../src/github/token.js";
+import { NoTokenError, resolveToken, tokenVariable } from "../src/github/token.js";
 import type { KeyExchange } from "../src/remote/key-exchange.js";
 import { FakeClock, fakeGraphQlFetch, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 import { type ClerkState, ClerkStateStore, emptyState } from "../src/pipeline/state.js";
@@ -1623,6 +1623,14 @@ describe("the session sign-in check", () => {
       detail: `${name} does not reach sessions, and gh has no sign-in of its own`,
       fixes: [loginFix],
     });
+  });
+
+  it("names the variable that resolveToken takes, for every mix of the four, set, blank or unset", async () => {
+    const gh = fakeRunner(() => ({ code: 0, stdout: PRINTED }));
+    const values = [undefined, "", "  ", VARIABLE];
+    const mixes = FOUR.reduce<Array<Record<string, string | undefined>>>((envs, name) => envs.flatMap((env) => values.map((value) => ({ ...env, [name]: value }))), [{}]);
+    expect(mixes).toHaveLength(256);
+    for (const env of mixes) expect(tokenVariable(env) ?? "gh auth token", JSON.stringify(env)).toBe((await resolveToken(env, gh.run)).source);
   });
 
   it("warns with the sign-in command on an empty answer", async () => {
