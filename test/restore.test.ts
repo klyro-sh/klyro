@@ -433,9 +433,9 @@ describe("restore: reported reasons", () => {
     const w = await world({}, { sandbox: ok });
     const { name } = await w.gone("worker");
     const refused = new SessionService({ ...w.deps, sandbox: { configDir: "/cfg/klyro", support: async () => ({ ok: false, detail: "bubblewrap missing" }) } });
-    await expectFailed(w, name, "the Bash sandbox cannot run here: bubblewrap missing", await w.restore(refused).run({ dryRun: false }));
+    await expectFailed(w, name, "its sandbox cannot run here: bubblewrap missing", await w.restore(refused).run({ dryRun: false }));
     const { sandbox: _s, ...without } = w.deps;
-    await expectFailed(w, name, "the Bash sandbox cannot run here: no sandbox check", await w.restore(new SessionService(without)).run({ dryRun: false }));
+    await expectFailed(w, name, "its sandbox cannot run here: no sandbox check", await w.restore(new SessionService(without)).run({ dryRun: false }));
   });
 
   it("reports a settings file with one byte changed, and a looser permission mode", async () => {
@@ -606,6 +606,16 @@ describe("restore: reported reasons", () => {
     expect(await w.registry.get(name)).toEqual(record);
   });
 
+  it("reports the runtime's own text, and no word of tmux, when it could not prepare the session", async () => {
+    const w = await world();
+    const { name } = await w.gone("worker");
+    const reason = "trust its hooks first";
+    const sessions = w.sessionsWith({ resume: async () => ({ kind: "prepare-failed", message: reason }) });
+    const failed = [{ session: name, ref: "o/r#12", reason }];
+    expect((await w.restore(sessions).run({ dryRun: false })).failed).toEqual(failed);
+    expect(JSON.parse(await readFile(restoreFile(w.stateDir), "utf8"))).toMatchObject({ failed });
+  });
+
   it("reports a record that could not be updated after tmux started it, once", async () => {
     const w = await world();
     const { name } = await w.gone("worker");
@@ -618,12 +628,12 @@ describe("restore: reported reasons", () => {
 });
 
 describe("resume of a runtime the config no longer has", () => {
-  it("returns tmux-failed naming the runtime and what to do, and starts nothing", async () => {
+  it("returns prepare-failed naming the runtime and what to do, and starts nothing", async () => {
     const w = await world();
     const { name, record } = await w.gone("worker");
     const start = { runtime: "gone", argv: ["claude", "--resume", "1"], launchArgv: ["claude"], settingsSha256: "a".repeat(64), cwd: record.cwd, env: {}, prompt: "Klyro: restarted" };
     expect(await w.svc.resume(name, record.startedAt, start)).toEqual({
-      kind: "tmux-failed",
+      kind: "prepare-failed",
       message: "its runtime gone is no longer in the config; add runtimes.gone back, or start the session again",
     });
     expect(w.tmux.started).toEqual([]);

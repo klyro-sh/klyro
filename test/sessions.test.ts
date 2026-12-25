@@ -12,7 +12,7 @@ import { sessionRuntimesFile } from "../src/session-runtimes.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { activityFile } from "../src/sessions/activity.js";
-import { SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
+import { SessionError, SessionService, type SessionServiceDeps, TRIAGE_SESSION, type TmuxHost, type WorkspaceHost } from "../src/sessions/service.js";
 import { workerFetch, workerPush } from "../src/commands/sessions.js";
 import { EXCLUDED_COMMANDS } from "../src/sessions/sandbox.js";
 import { wasSentByKlyro } from "../src/away.js";
@@ -27,7 +27,10 @@ import { type KnownRuntime, RUNTIME_CAPABILITIES } from "../src/runtimes/index.j
 import { settingsFile } from "../src/sessions/sandbox.js";
 import { launchRecordFile } from "../src/sessions/service.js";
 import { fakeRuntime } from "./fake-runtime.js";
-import { DIM_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
+import { DIM_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
+import { CODEX_SCREEN } from "../src/runtimes/codex/screen.js";
+import { recordActivity } from "../src/sessions/activity.js";
+import * as codex from "./fixtures/codex/screens-0.180.0.js";
 
 describe("Tmux", () => {
   it("starts a detached session on Klyro's own server, running the command without a shell", async () => {
@@ -718,6 +721,63 @@ describe("SessionService", () => {
     await svc.startWorker(ticket);
     tmux.screens.set(W, " Do you want to proceed?\n ❯ 1. Yes\n   2. No\n");
     await expect(svc.send(W, "hi")).rejects.toThrow(`${W} shows a Other AI menu waiting for a choice`);
+  });
+
+  describe("messages on a runtime with Codex's reader", () => {
+    const started = async (screen: string) => {
+      const s = await service({}, { screens: () => ({ reader: CODEX_SCREEN, runtimeName: "Codex CLI", kind: "codex" }) });
+      await s.svc.startWorker(ticket);
+      s.tmux.screens.set(W, screen);
+      return s;
+    };
+
+    it.each(["!ls", " /compact", "see \x1b[201~"])("refuses %j with the reader's text, before anything is recorded or typed", async (text) => {
+      const { svc, tmux, stateDir } = await started(codex.EMPTY);
+      const problem = CODEX_SCREEN.messageProblem?.(text);
+      expect(problem).toBeDefined();
+      const error = await svc.send(W, text).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(SessionError);
+      expect((error as Error).message).toBe(problem);
+      expect(tmux.sent).toEqual([]);
+      expect(await wasSentByKlyro(stateDir, W, text)).toBe(false);
+    });
+
+    it.each([
+      ["in shell mode", codex.SHELL],
+      ["with typed text", codex.TYPED],
+    ])("types nothing into a box %s, without emptyBox too", async (_name, screen) => {
+      const { svc, tmux, stateDir } = await started(screen);
+      await expect(svc.send(W, "go on")).rejects.toThrow(/has text typed in its input box/);
+      expect(tmux.sent).toEqual([]);
+      expect(await wasSentByKlyro(stateDir, W, "go on")).toBe(false);
+    });
+
+    it.each([
+      ["idle", codex.EMPTY],
+      ["with a turn running", codex.BUSY],
+    ])("types into an empty box, %s", async (_name, screen) => {
+      const { svc, tmux } = await started(screen);
+      await svc.send(W, "go on");
+      expect(tmux.sent).toEqual([{ name: W, text: "go on" }]);
+    });
+
+    it("still types /compact for compact", async () => {
+      const { svc, tmux, stateDir, clock } = await started(codex.EMPTY);
+      await recordActivity(stateDir, W, { event: "stop" }, clock.now());
+      await svc.compact(W);
+      expect(tmux.sent).toEqual([{ name: W, text: "/compact" }]);
+    });
+  });
+
+  it("types a message that starts with ! or / on Claude Code, and does not read the box without emptyBox", async () => {
+    const { svc, tmux } = await service();
+    await svc.startWorker(ticket);
+    tmux.screens.set(W, TYPED_SCREEN);
+    const capture = vi.spyOn(tmux, "capture");
+    for (const text of ["!ls", "/compact"]) await svc.send(W, text);
+    expect(tmux.sent.map(({ text }) => text)).toEqual(["!ls", "/compact"]);
+    // Only the reads of `find`, which take no styles.
+    for (const call of capture.mock.calls as unknown[][]) expect(call[2]).toBeUndefined();
   });
 
   it("looks up a session's screen reader as find looks up the session, and refuses where find refuses", async () => {

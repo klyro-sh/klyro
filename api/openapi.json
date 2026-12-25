@@ -8536,6 +8536,7 @@
               "owner-error",
               "api-error",
               "usage-limit",
+              "runtime-login",
               "gh-login",
               "passkey",
               "unsent-prompt",

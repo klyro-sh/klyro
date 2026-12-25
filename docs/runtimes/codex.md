@@ -141,3 +141,9 @@ The sign-in there, `codex-home/auth.json`, will be its own, made once with `code
 It does not try whether Codex refuses a host that is not on the list.
 
 The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. It accepts Codex's folder-trust prompt only when every part of it is what Klyro expects, both paths included.
+
+**Messages, failed turns and failed starts.** Written from Codex's source at 0.180.0 too, for the sessions to come:
+
+- Codex takes a message that starts with `!` or `/` as a command. Klyro refuses to send one, also one that starts with a path such as `/Users/x`: start the message with a word. It refuses control characters too, and types only into an empty input box.
+- Codex tells Klyro nothing when a turn fails. The stall watchdog reads the screen instead: when a worker stopped at the usage limit or lost its sign-in, you get an Inbox item. Until then the session shows as working for up to 10 minutes. Klyro does not restart it and sends it nothing: open its terminal and tell it to carry on. Any other error, such as a lost network, shows as a quiet session.
+- When Klyro cannot prepare a session to start again, for example because its runtime is gone from the config, the restore and the watchdog give that reason, and nothing was stopped.

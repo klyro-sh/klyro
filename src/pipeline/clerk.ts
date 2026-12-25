@@ -26,7 +26,7 @@ import { hasRollbackSection } from "../quality/pr-body.js";
 import { scenarioDigest, scenarioGap } from "../quality/scenario.js";
 import { watchTrust } from "./trust.js";
 import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
-import { type TrackFacts, type WatchdogDeps, watchStalls } from "./watchdog.js";
+import { type TrackFacts, endedTurnOn, type WatchdogDeps, watchStalls } from "./watchdog.js";
 import type { KlyroConfig } from "../config.js";
 import { Acceptance } from "./acceptance.js";
 import { blockerEvents, type FreshTrack } from "./blocker-events.js";
@@ -681,11 +681,15 @@ export class Clerk {
     return this.nudgeIdle(state, report, worker, activity, info);
   }
 
-  /** Whether the worker's screen can be read and shows no typed line; read right before anything is written. */
+  /**
+   * Whether the worker's screen can be read, shows no typed line and does not say that its last
+   * turn ended at the usage limit or on a lost sign-in, which only the owner can help; read right
+   * before anything is written.
+   */
   private async screenClear(name: string): Promise<boolean> {
     const screen = await this.deps.sessions.readScreen(name, { styles: true });
     const reader = this.deps.screens?.("worker").reader ?? DEFAULT_SCREEN_READER;
-    return screen !== undefined && reader.typedText(screen) === undefined;
+    return screen !== undefined && reader.typedText(screen) === undefined && endedTurnOn(reader, screen) === undefined;
   }
 
   /**

@@ -237,7 +237,7 @@ describe("Claude Code, which has neither member", () => {
     const at = await s.startedAt();
     expect(await stepsOf(s.w, async () => {
       expect(await s.svc.restart(W, at, RUN, start)).toEqual({
-        kind: "kill-failed",
+        kind: "prepare-failed",
         message: "its runtime gone is no longer in the config; add runtimes.gone back, or start the session again",
       });
     })).not.toContain("tmux kill");
@@ -329,7 +329,7 @@ describe("a runtime with sessionEnv and prepareSession", () => {
     const sent = await readFile(sentFile(s.stateDir, W), "utf8");
     const record = await s.registry.get(W);
     await fail(s);
-    expect(await s.svc.resume(W, await s.startedAt(), start)).toEqual({ kind: "tmux-failed", message });
+    expect(await s.svc.resume(W, await s.startedAt(), start)).toEqual({ kind: "prepare-failed", message });
     expect(s.inputs).toHaveLength(called);
     expect(s.tmux.started).toEqual([]);
     expect(await exists(exitedFile(s.stateDir, W))).toBe(true);
@@ -343,10 +343,18 @@ describe("a runtime with sessionEnv and prepareSession", () => {
     const start = await s.resumeStart();
     await fail(s);
     s.steps.length = 0;
-    expect(await s.svc.restart(W, await s.startedAt(), RUN, start)).toEqual({ kind: "kill-failed", message });
+    expect(await s.svc.restart(W, await s.startedAt(), RUN, start)).toEqual({ kind: "prepare-failed", message });
     expect(s.inputs).toHaveLength(called);
     expect(s.steps).not.toContain("tmux kill");
     expect(s.tmux.sessions.has(W)).toBe(true);
+  });
+
+  it("gives kill-failed, not prepare-failed, when the check after the preparation or the kill fails", async () => {
+    const s = await started();
+    const start = await s.resumeStart();
+    vi.spyOn(s.tmux, "kill").mockRejectedValueOnce(new Error("no server running"));
+    expect(await s.svc.restart(W, await s.startedAt(), RUN, start)).toEqual({ kind: "kill-failed", message: "no server running" });
+    expect(s.tmux.started).toHaveLength(1);
   });
 
   it("prepares nothing on a restart that is not-gone or not-stalled", async () => {
