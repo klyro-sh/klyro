@@ -89,6 +89,7 @@ const SAMPLES: readonly Sample[] = [
   onTicket("track name", M),
   { argv: ["track", "set", URL_OF(1), "autoMerge", M], subject: "O/r#1 autoMerge", failed: "O/r#1" },
   onTicket("ticket add", "--title", M, "--body-file", M, "--repo", M),
+  bare("ticket issue", "--title", M, "--body-file", M),
   onTicket("ticket close", "--body-file", M),
   onTicket("ticket priority", M),
   onTicket("ticket status", M),

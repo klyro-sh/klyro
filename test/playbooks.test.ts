@@ -3513,7 +3513,6 @@ describe("the gh calls the plugin's texts still name", () => {
     ["skills/brief/SKILL.md", "git has no sign-in here, only `gh` has", "the reason the checkout uses it"],
     ["skills/brief/SKILL.md", "`gh repo clone <owner/repo> <folder> -- --depth 1`", "a fresh checkout needs the sign-in git lacks, and no Klyro command makes one"],
     ["skills/brief/SKILL.md", "`gh repo clone` refuses a folder", "says when that checkout fails"],
-    ["skills/triage/SKILL.md", "`gh issue create --repo <repo> --title \"<what is wrong>\" --body-file <file>`", "klyro ticket add needs a track, and the triage has none by default"],
     ["rules/KLYRO-RULES.md", "(`gh auth token`). `gh` and `git` read their own sign-in", "no session prints the sign-in"],
     ["rules/KLYRO-RULES.md", "`gh pr view` (a PR's body)", "no Klyro command prints a PR's body"],
     ["rules/KLYRO-RULES.md", "`gh run view` (a job's log)", "no Klyro command prints a job's log"],

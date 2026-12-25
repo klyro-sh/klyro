@@ -16,12 +16,13 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { loadConfig } from "../config.js";
 import { safeText } from "../text.js";
 import { setTicketStatus } from "../pipeline/actions.js";
+import { openTriageIssue } from "../sessions/triage-issue.js";
 import { closeFixed } from "../tracks/close-fixed.js";
 import { waitingCounts } from "../tracks/claim-order.js";
 import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
-import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 
 export interface CommandIo {
   readonly out: (text: string) => void;
@@ -200,6 +201,21 @@ export function registerTrackCommands(program: Command, deps: ContextDeps, io: C
       const body = await readFile(await bodyFileHere(options.bodyFile, deps.cwd ?? process.cwd()), "utf8");
       const ref = await (await service()).addTicket(parent, options.title, body, repo);
       print(`${formatTicketRef(ref)} is a new ticket on ${formatTicketRef(parent)}.`);
+    });
+
+  ticket
+    .command("issue")
+    .description("Open an issue on no track in the repo Klyro's fixes go to (selfImprovement.repo), for the triage session and the owner; the same command run again opens no second one")
+    .requiredOption("--title <title>", "the issue's title, one plain line")
+    .requiredOption("--body-file <file>", "a file with the issue's text, in the folder this runs in")
+    .allowExcessArguments(false)
+    .action(async (options: { title: string; bodyFile: string }) => {
+      refuseInSession(deps.env, TICKET_ISSUE_TRIAGE_ONLY, "triage");
+      const { stateDir, configDir, configFile } = deps.paths;
+      const { repo } = (await loadConfig(configFile)).config.selfImprovement;
+      const clock = deps.clock ?? systemClock;
+      const home = deps.home !== undefined ? { home: deps.home } : {};
+      print(await openTriageIssue({ env: deps.env, stateDir, configDir, ...home, cwd: deps.cwd ?? process.cwd(), repo, clock, tracks: service }, options));
     });
 
   ticket
