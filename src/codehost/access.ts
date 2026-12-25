@@ -27,6 +27,11 @@ export interface RepoAccess {
   commitUrl(owner: string, repo: string, sha: string): string;
   /** Clones `owner/repo` into `dir` with the host's CLI. */
   clone(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
+  /**
+   * Makes a shallow checkout of the default branch of `owner/repo` in `dir`, an empty folder, to read: git over HTTPS
+   * with `gitCredentials`, and no symlink, hook, template, submodule, tag or LFS file.
+   */
+  checkout(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
   /** Whether the owner's sign-in may push to `repo` (`owner/repo`); false when the CLI cannot say. */
   canPush(run: Runner, repo: string): Promise<boolean>;
   /** Whether the host's CLI is signed in. */

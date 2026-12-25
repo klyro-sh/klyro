@@ -5,8 +5,9 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { repoAccess } from "../src/codehost/access.js";
+import { repoAccessFor } from "../src/codehost/registry.js";
 import { printableOrigin } from "../src/github/repo-access.js";
-import { changeUrl, parseChangeRef } from "../src/refs.js";
+import { changeUrl, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { Runner, RunOptions } from "../src/exec.js";
 
 const github = repoAccess.github;
@@ -32,6 +33,12 @@ describe("repoAccess.github values", () => {
     expect(github.gitCredentials).toEqual(["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"]);
     expect(github.remoteUrl("o", "r")).toBe("https://github.com/o/r.git");
     expect(github.cli).toEqual({ program: "gh", versionArg: "--version", brew: "gh", installHint: "install the GitHub CLI: https://cli.github.com" });
+  });
+});
+
+describe("repoAccessFor", () => {
+  it("is the access of the code host that holds the ref's changes, GitHub for a Linear ticket too", () => {
+    for (const ref of [parseTicketRef("o/r#7"), parseTicketRef("linear:acme:o/r:APP-123"), parseChangeRef("o/r#9")]) expect(repoAccessFor(ref)).toBe(github);
   });
 });
 
@@ -187,6 +194,18 @@ describe("repoAccess.github processes", () => {
     expect(calls.map((c) => ({ program: c.program, args: c.args, timeoutMs: c.options?.timeoutMs }))).toEqual([
       { program: "gh", args: ["repo", "clone", "o/r", "/state/repos/o/r"], timeoutMs: 600_000 },
     ]);
+  });
+
+  it.each([
+    ["-o", "r"],
+    ["..", "r"],
+    ["o", "r/x"],
+    ["", "r"],
+    ["o", ""],
+  ])("makes no checkout of the repo %j/%j, and starts no git", async (owner, repo) => {
+    const { run, calls } = recorder();
+    await expect(github.checkout(run, owner, repo, "/d")).rejects.toThrow("is not a repository");
+    expect(calls).toEqual([]);
   });
 
   it("asks gh api for push access, and says yes only for code 0 and true", async () => {

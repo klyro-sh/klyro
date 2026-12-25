@@ -15,6 +15,9 @@ import { DEFAULT_HOOK_KIND, failsClosed, hookAdapter } from "../runtimes/hook-ad
 import type { HookAdapter, HookEvent } from "../runtimes/types.js";
 import { GUARD_HOOKS, NO_HOOK_KIND } from "../plugin/hook-arguments.js";
 import { CHECK_FAILED_REASON, runGuardHook } from "../plugin/guard-hook.js";
+import { BRIEF_CHECKOUT_MANAGER_ONLY, refuseInSession } from "../owner-only.js";
+import { checkoutForBrief } from "../sessions/brief-checkout.js";
+import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketPathSegments } from "../refs.js";
 import { removeHandoff, SESSION_NAME, writeHandoff } from "../sessions/handoff.js";
 import type { SessionRecord } from "../sessions/registry.js";
@@ -133,6 +136,15 @@ export function registerBriefCommands(program: Command, deps: ContextDeps, io: B
         for (const line of lines.slice(1)) print(line);
       }
       if (failed) io.fail();
+    });
+
+  brief
+    .command("checkout <ticket>")
+    .description("Make a fresh shallow checkout of the default branch of the ticket's repo in a new folder code-<id>, to check a brief's facts against (the owner or a track's manager)")
+    .action(async (ticket: string) => {
+      refuseInSession(deps.env, BRIEF_CHECKOUT_MANAGER_ONLY, "manager");
+      const made = await checkoutForBrief(deps.run, deps.env, deps.cwd ?? process.cwd(), parseTicketRef(ticket));
+      print(safeText(`Checked out ${made.branch} at ${made.commit} in ${made.path}`));
     });
 
   brief

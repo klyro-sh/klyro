@@ -13,6 +13,7 @@ export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager cl
 export const TICKET_ISSUE_TRIAGE_ONLY =
   "Only the owner or the triage opens an issue on no track; no other Klyro session does. A manager opens a ticket with `klyro ticket add`, and a worker an issue with `klyro worker follow-up`.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
+export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */
 export function inSession(env: Env): boolean {
