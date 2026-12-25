@@ -518,7 +518,7 @@ describe("a draft's content", () => {
     expect(problems(make(limit))).toEqual([]);
     const refused = problems(make(limit + 1));
     expect(refused).toHaveLength(1);
-    expect(refused[0]).toMatch(new RegExp(`^${path.replaceAll(".", "\\.")}: `));
+    expect(refused[0]?.startsWith(`${path}: `), refused[0]).toBe(true);
   });
 
   it("refuses an empty text where one is needed", () => {
