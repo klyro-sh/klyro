@@ -43,7 +43,7 @@ function realStateDir(stateDir: string): string {
   }
 }
 
-/** What is at the path itself, undefined when nothing is, or the code of the error. */
+/** What is at the path itself, undefined only when nothing is, or the code of the error: `codeOf` gives "error" for one without a code. */
 async function look(path: string): Promise<Stats | string | undefined> {
   try {
     return await lstat(path);

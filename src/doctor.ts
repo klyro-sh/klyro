@@ -7,7 +7,7 @@ import { boundHelperRuntimes } from "./runtimes/catalog.js";
 import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
 import { roleRefusal } from "./runtimes/capabilities.js";
 import { SESSION_ROLES } from "./runtimes/choices.js";
-import { judgedProbe, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
+import { judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
 import { repoAccess } from "./codehost/access.js";
@@ -868,31 +868,31 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
         .filter((role) => roleRuntime(config, role) === id)
         .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
       const sessions = needs.sessionCheck ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
-      // The runtime's own "too old" says nothing more when only sessions use it and their minimum is not met either.
-      const own = needs.ownSignInLeftOut && tooOldForSessions(runtime, probe.value) !== undefined && probe.value.versionOk === false ? [] : [result];
+      const own = ownTooOldLeftOut(runtime, probe.value, needs) ? [] : [result];
       if (refusals.length > 0) {
         const links = result.fixes?.filter((fix) => fix.kind === "page") ?? [];
-        return joined([...own.map(({ status, detail }) => ({ status, detail, fixes: links })), ...refusals.map((detail) => ({ status: "fail" as const, detail })), ...sessions]);
+        return joined([...own.map(({ status, detail }) => ({ status, detail, fixes: links })), ...refusals.map((detail) => ({ status: "fail" as const, detail }))], sessions);
       }
-      if (result.status !== "ok") return joined([...own, ...sessions]);
+      if (result.status !== "ok") return joined(own, sessions);
       // Each check only for what uses the runtime: the blind pick's asks, a bound helper's runs.
       const checks = [
         ...(blindPickRuntime(config) === id ? [runtime.askIsolation?.(deps.run, deps.env, deps.paths)] : []),
         ...(boundHelperRuntimes(config).includes(id) ? [runtime.helperIsolation?.(deps.run, deps.env, deps.paths)] : []),
       ];
       const isolations = (await Promise.all(checks)).filter((isolation) => isolation !== undefined);
-      return joined([result, ...isolations, ...sessions]);
+      return joined([result, ...isolations], sessions);
     }),
   );
 }
 
 type Result = Omit<CheckResult, "name">;
 
-/** Several results as one: the worst status, every text and every fix. */
-function joined(results: readonly Result[]): Result {
+/** Several results as one: the worst status, every text and every fix. What the sessions need goes on in the same sentence, since some of it starts in lower case. */
+function joined(runtime: readonly Result[], sessions: readonly Result[]): Result {
+  const results = [...runtime, ...sessions];
   const status = (["fail", "warn"] as const).find((worse) => results.some((result) => result.status === worse)) ?? "ok";
   const fixes = results.flatMap((result) => result.fixes ?? []);
-  return { status, detail: results.map((result) => result.detail).join(". "), ...(fixes.length > 0 ? { fixes } : {}) };
+  return { status, detail: [...(runtime.length > 0 ? [runtime.map((result) => result.detail).join(". ")] : []), ...sessions.map((result) => result.detail)].join("; "), ...(fixes.length > 0 ? { fixes } : {}) };
 }
 
 /** What a runtime's sessions need of their own: a new enough version, and their sign-in, looked at on every run. */

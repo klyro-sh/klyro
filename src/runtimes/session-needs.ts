@@ -49,6 +49,13 @@ export function tooOldForSessions(runtime: Pick<AgentRuntime, "displayName" | "m
   return `${displayName} ${version} is too old for sessions: Klyro needs ${minSessionVersion} or newer`;
 }
 
+/**
+ * Whether the runtime's own "too old" is left unsaid: only sessions use the
+ * runtime, and `tooOldForSessions` already says that they need a newer one still.
+ */
+export const ownTooOldLeftOut = (runtime: Pick<AgentRuntime, "displayName" | "minSessionVersion">, probe: RuntimeProbe, { ownSignInLeftOut }: Pick<SessionNeeds, "ownSignInLeftOut">): boolean =>
+  ownSignInLeftOut && probe.versionOk === false && tooOldForSessions(runtime, probe) !== undefined;
+
 export const sessionsSignedOutText = ({ displayName }: Pick<AgentRuntime, "displayName">): string => `Klyro's ${displayName} sessions are not signed in`;
 
 export const sessionsUnknownText = ({ displayName }: Pick<AgentRuntime, "displayName">, code: string): string =>

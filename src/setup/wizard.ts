@@ -1,7 +1,7 @@
 import { repoAccess } from "../codehost/access.js";
 import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { type KnownRuntime, requirementText, type RuntimeProbe, runtimeVerdict, versionText } from "../runtimes/index.js";
-import { judgedProbe, type RuntimeInUse, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "../runtimes/session-needs.js";
+import { judgedProbe, ownTooOldLeftOut, type RuntimeInUse, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "../runtimes/session-needs.js";
 import { shellQuote } from "../text.js";
 
 /**
@@ -217,8 +217,7 @@ async function runtimeProblems(deps: WizardDeps, runtime: KnownRuntime, ownSignI
   const read = async () => judgedProbe(await runtime.probe(deps.run), { ownSignInLeftOut });
   let probe = await read();
   if (await offerSignIn(deps, runtime, probe)) probe = await read();
-  // `sessionProblems` says it alone then: only sessions use the runtime, and they need a newer one still.
-  if (ownSignInLeftOut && probe.versionOk === false && tooOldForSessions(runtime, probe) !== undefined) return { probe, problems: [] };
+  if (ownTooOldLeftOut(runtime, probe, { ownSignInLeftOut })) return { probe, problems: [] };
   return { probe, problems: verdictProblems(deps, runtime, probe) };
 }
 

@@ -12,6 +12,17 @@ import { codexSessionSignIn } from "../src/runtimes/codex/session-sign-in.js";
 import { RUNTIMES } from "../src/runtimes/index.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
+/** A path whose look-up fails with an error that has no code. */
+const odd = vi.hoisted(() => ({ path: "" }));
+vi.mock("node:fs/promises", async (importOriginal) => {
+  const real = await importOriginal<typeof import("node:fs/promises")>();
+  const mocked = { ...real, lstat: async (...args: Parameters<typeof real.lstat>) => {
+    if (String(args[0]) === odd.path) throw new Error("made up");
+    return real.lstat(...args);
+  } };
+  return { ...mocked, default: mocked };
+});
+
 /** Whether Klyro's own Codex sessions are signed in (klyro-sh/klyro#759). Codex is not installed: the one that runs here is made up. */
 
 const run = promisify(execFile);
@@ -72,6 +83,16 @@ describe("the answer", () => {
       await chmod(closed(), 0o700);
     }
   });
+});
+
+it("cannot tell, and never says signed out, for an error without a code", async () => {
+  await mkdir(home, { recursive: true });
+  await writeFile(auth, "made up");
+  try {
+    for (odd.path of [home, auth]) expect(await codexSessionSignIn("codex", state)).toMatchObject({ signedIn: null, code: "error" });
+  } finally {
+    odd.path = "";
+  }
 });
 
 describe("the command", () => {

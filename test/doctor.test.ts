@@ -181,27 +181,27 @@ describe("runDoctor", () => {
     it("fails while they are signed out, though the owner's own home is signed in", async () => {
       const { row, command } = await setUp(WORKER, { own: "Logged in using ChatGPT" });
       const result = await row();
-      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.180.0. ${OUT}` });
+      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.180.0; ${OUT}` });
       expect(signIns(result)).toEqual([command]);
     });
 
     it.each(["Not logged in", "something else"])("is ok while they are signed in and only the worker uses it, whatever the owner's home says: %s", async (own) => {
       const { row } = await setUp(WORKER, { own, sessions: true });
-      expect(await row()).toEqual({ name: "runtime cx", status: "ok", detail: `Codex CLI 0.180.0. ${IN}` });
+      expect(await row()).toEqual({ name: "runtime cx", status: "ok", detail: `Codex CLI 0.180.0; ${IN}` });
     });
 
     it.each([["the blind pick", PICK], ["a helper", HELPER]])("keeps the owner's own sign-in while %s uses it", async (_name, config) => {
       const out = await (await setUp(config, { sessions: true })).row();
-      expect(out).toMatchObject({ status: "fail", detail: `Codex CLI (codex) 0.180.0 is not signed in. ${IN}` });
+      expect(out).toMatchObject({ status: "fail", detail: `Codex CLI (codex) 0.180.0 is not signed in; ${IN}` });
       expect(signIns(out)).toEqual(["codex login"]);
       const unknown = await (await setUp(config, { own: "something else", sessions: true })).row();
-      expect(unknown).toMatchObject({ status: "warn", detail: `Codex CLI 0.180.0; could not tell whether it is signed in. ${IN}` });
+      expect(unknown).toMatchObject({ status: "warn", detail: `Codex CLI 0.180.0; could not tell whether it is signed in; ${IN}` });
     });
 
     it("warns when it cannot tell, with the code", async () => {
       const { row, auth } = await setUp(WORKER);
       await mkdir(auth);
-      expect(await row()).toEqual({ name: "runtime cx", status: "warn", detail: "Codex CLI 0.180.0. could not tell whether Klyro's Codex CLI sessions are signed in (not a file)" });
+      expect(await row()).toEqual({ name: "runtime cx", status: "warn", detail: "Codex CLI 0.180.0; could not tell whether Klyro's Codex CLI sessions are signed in (not a file)" });
     });
 
     it.each(["0.146.0", "0.179.9", "0.180.0-alpha.1"])("fails version %s, which is too old for sessions", async (version) => {
@@ -212,20 +212,20 @@ describe("runDoctor", () => {
 
     it("says only what the sessions need below both minimums, and both while the blind pick uses it", async () => {
       const old = { version: "0.146.0", sessions: true };
-      expect((await (await setUp(WORKER, old)).row())?.detail).toBe(`${tooOld("0.146.0")}. ${IN}`);
+      expect((await (await setUp(WORKER, old)).row())?.detail).toBe(`${tooOld("0.146.0")}; ${IN}`);
       const both = await (await setUp(PICK, { ...old, own: "Logged in using ChatGPT" })).row();
-      expect(both).toMatchObject({ status: "fail", detail: `Codex CLI 0.146.0 is too old: Klyro needs 0.147.0 or newer. ${tooOld("0.146.0")}. ${IN}` });
+      expect(both).toMatchObject({ status: "fail", detail: `Codex CLI 0.146.0 is too old: Klyro needs 0.147.0 or newer; ${tooOld("0.146.0")}; ${IN}` });
     });
 
     it("gives only today's warning for a version it cannot read", async () => {
       const result = await (await setUp(WORKER, { version: "soon", sessions: true })).row();
-      expect(result).toEqual({ name: "runtime cx", status: "warn", detail: `Codex CLI (version unknown); could not read its version, so could not tell whether it is 0.147.0 or newer. ${IN}` });
+      expect(result).toEqual({ name: "runtime cx", status: "warn", detail: `Codex CLI (version unknown); could not read its version, so could not tell whether it is 0.147.0 or newer; ${IN}` });
     });
 
     it("says both when they are signed out and it is too old", async () => {
       const { row, command } = await setUp(WORKER, { version: "0.179.9" });
       const result = await row();
-      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.179.9. ${tooOld("0.179.9")}. ${OUT}` });
+      expect(result).toMatchObject({ status: "fail", detail: `Codex CLI 0.179.9; ${tooOld("0.179.9")}; ${OUT}` });
       expect(signIns(result)).toEqual([command]);
     });
 
