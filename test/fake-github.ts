@@ -235,6 +235,8 @@ export interface FakeJob {
   status: string;
   conclusion: string | null;
   steps: Array<{ number: number; name: string; conclusion: string | null; started_at?: string | null; completed_at?: string | null }>;
+  /** Null for a job GitHub gives no `html_url` for. */
+  htmlUrl?: null;
   location?: string;
   log?: () => Response;
 }
@@ -1137,7 +1139,7 @@ export class FakeGitHub {
       if (job === undefined) return json(404, { message: "Not Found" });
       if (m[4] !== undefined) return job.log?.() ?? new Response(null, { status: 302, headers: { location: job.location ?? `https://logs.example/${job.id}?sig=SIGNATURE` } });
       const { id, name, status, conclusion, steps } = job;
-      return json(200, { id, name, status, conclusion, steps, head_sha: job.headSha, html_url: `https://github.com/${job.repo}/actions/runs/1/job/${id}` });
+      return json(200, { id, name, status, conclusion, steps, run_id: 1, head_sha: job.headSha, html_url: job.htmlUrl === null ? null : `https://github.com/${job.repo}/actions/runs/1/job/${id}` });
     }
     m = /^\/repos\/([^/]+)\/([^/]+)\/actions\/runs\/(\d+)\/jobs$/.exec(path);
     if (m && method === "GET") {

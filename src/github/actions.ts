@@ -98,7 +98,7 @@ export async function readJob(client: GitHubClient, change: ChangeRef, jobId: nu
       status: data.status,
       conclusion: data.conclusion ?? null,
       headSha: data.head_sha,
-      url: data.html_url ?? "",
+      url: data.html_url ?? `https://github.com/${changeRepo(change)}/actions/runs/${data.run_id}/job/${data.id}`,
       steps: (data.steps ?? []).map((step) => ({
         number: step.number,
         name: step.name,

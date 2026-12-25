@@ -220,6 +220,10 @@ describe("klyro change checks --log", () => {
     expect(w.requests.sort()).toEqual(["/repos/o/r/actions/jobs/4201", "/repos/o/r/actions/jobs/4201/logs", "/repos/o/r/pulls/10"]);
   });
 
+  it("prints the job's link also when GitHub gives none", async () => {
+    expect((await world({ job: { htmlUrl: null } }).checks("--log", "4201")).split("\n")[2]).toBe(`  ${URL_OF_JOB}`);
+  });
+
   it("gives the same as JSON", async () => {
     expect(JSON.parse(await world().checks("--log", "4201", "--json"))).toEqual({
       ref: "o/r#10",
