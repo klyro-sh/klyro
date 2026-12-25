@@ -1,4 +1,5 @@
 import { readFile, writeFile } from "node:fs/promises";
+import { configRuntimeOf, type RuntimeOf, sessionRuntimeIds } from "../src/runtimes/catalog.js";
 import { GITHUB_BUDGET_CHECK } from "../src/github/budget.js";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -804,13 +805,30 @@ describe("Settings view: runtimes", () => {
   it("gives each role its configured runtime, null by default, and the configured ids", async () => {
     const view = (await (await world()).views.settings()).settings;
     expect([view.manager.runtime, view.worker.runtime, view.triage.runtime]).toEqual([null, null, null]);
-    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null });
+    expect(view.runtimes).toEqual({ ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null });
   });
 
   it("offers a one-shot runtime to the blind pick and to no session role", async () => {
     const w = await world({ config: { runtimes: { desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
     const { runtimes } = (await w.views.settings()).settings;
     expect(runtimes).toMatchObject({ ids: ["claude-code", "desk"], sessionIds: ["claude-code"] });
+  });
+
+  it("offers every session role the Claude Code runtimes alone, beside a codex and a local one", async () => {
+    const w = await world({ config: { runtimes: { second: { kind: "claude-code" }, cx: { kind: "codex" }, desk: { kind: "local-pi", local: { server: "rec", model: "flint" } } } } });
+    const { sessionIds, roleIds } = (await w.views.settings()).settings.runtimes;
+    const both = ["claude-code", "second"];
+    expect({ sessionIds, roleIds }).toEqual({ sessionIds: both, roleIds: { manager: both, worker: both, triage: both } });
+  });
+
+  it("offers a runtime that runs workers alone to the worker only", () => {
+    const real = configRuntimeOf(parseConfig({ runtimes: { cx: { kind: "codex" } } }));
+    // Codex's own traits, with the last capability it lacks.
+    const runtimeOf: RuntimeOf = (id) => ({ ...real(id), capabilities: new Set([...real(id).capabilities, "pre-tool-hook"]) });
+    expect(sessionRuntimeIds(["claude-code", "cx"], runtimeOf)).toEqual({
+      sessionIds: ["claude-code"],
+      roleIds: { manager: ["claude-code"], worker: ["claude-code", "cx"], triage: ["claude-code"] },
+    });
   });
 
   it("offers a read-only helper exactly the configured runtimes a config that binds it loads with", async () => {

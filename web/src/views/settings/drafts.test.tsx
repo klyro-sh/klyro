@@ -25,7 +25,7 @@ const HOSTS = "sessions.network.allow";
 const { settings } = NO_TRACK;
 const VIEW: SettingsView = {
   ...NO_TRACK,
-  settings: { ...settings, runtimes: { ...settings.runtimes, ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"] } },
+  settings: { ...settings, runtimes: { ...settings.runtimes, ids: ["claude-code", "second"], sessionIds: ["claude-code", "second"], roleIds: { manager: ["claude-code", "second"], worker: ["claude-code", "second"], triage: ["claude-code", "second"] } } },
   tracks: [{ ref: "o/r#1", switches: SETTINGS_DEFAULTS.switches, looser: [] }],
 };
 const ROLES: RolesView = { roles: helperRoles(), maxAdditions: 4000, passkey: true };

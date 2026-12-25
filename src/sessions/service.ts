@@ -23,7 +23,7 @@ import {
 } from "./activity.js";
 import type { Workspaces } from "./git.js";
 import { DEFAULT_RUNTIME_ID, type DeliveryInput, type KnownRuntime, resolveRuntime, roleRuntime, runtimeScreenFor, type SecurityPolicy, type TranscriptRole } from "../runtimes/index.js";
-import { capabilityRefusal, missingCapabilities } from "../runtimes/capabilities.js";
+import { roleRefusal } from "../runtimes/capabilities.js";
 import { capabilitySettings } from "../runtimes/catalog.js";
 import type { RuntimeScreen, ScreenReader, ScreenState, TranscriptSource, TrustProblem } from "../runtimes/types.js";
 import type { Env } from "../paths.js";
@@ -910,9 +910,7 @@ export class SessionService {
 
   /** Why the runtime a role is bound to now may not run it, or undefined when it may (src/runtimes/capabilities.ts). */
   capabilityRefusalFor(role: Role): string | undefined {
-    const runtime = this.runtimeOf(roleRuntime(this.deps.config, role));
-    const missing = missingCapabilities(role, runtime, this.deps.config);
-    return missing.length > 0 ? capabilityRefusal(role, runtime, missing) : undefined;
+    return roleRefusal(role, this.runtimeOf(roleRuntime(this.deps.config, role)), this.deps.config);
   }
 
   /** Whether the Bash sandbox can run here, or undefined when the service has no sandbox host. */
@@ -1146,13 +1144,13 @@ function runtimeFrom(deps: SessionServiceDeps, id: string): KnownRuntime {
  * run is refused, unless `sessions.sandbox.whenUnavailable` is "guard-only"
  * and the runtime's deny rules hold without the sandbox (`sandboxRequired`).
  *
- * @param runtime The runtime the session is launched on. One that lacks a
- *   capability the role needs is refused before any other work.
+ * @param runtime The runtime the session is launched on. One that may not run
+ *   the role (`roleRefusal`) is refused before any other work.
  */
 export async function sessionSecurityPolicy(deps: SessionServiceDeps, role: Role, runtime: KnownRuntime): Promise<SecurityPolicy> {
   const { sandbox: host, config, stateDir } = deps;
-  const missing = missingCapabilities(role, runtime, config);
-  if (missing.length > 0) throw new SessionError(capabilityRefusal(role, runtime, missing));
+  const refusal = roleRefusal(role, runtime, config);
+  if (refusal !== undefined) throw new SessionError(refusal);
   const options = config.sessions.sandbox;
   const { autoCompactPercent, remoteControl } = capabilitySettings(config.sessions[role], runtime.capabilities);
   const base = { autoCompactPercent, remoteControl, ownMcpAddresses: ownMcpAddresses(config.inbox.port) };

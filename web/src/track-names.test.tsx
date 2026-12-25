@@ -64,7 +64,7 @@ const decisions: DecisionsResponse = {
 const CHOICES = { runtime: "claude-code", models: ["opus"], acceptsOtherModels: true, effortLevels: ["high"], autoCompact: true, remoteControl: true };
 const ROLE = { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES } as const;
 const settings: SettingsView = {
-  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], helperIds: ["claude-code"], default: "claude-code", blindPick: null } },
+  settings: { maxWorkingSessions: 3, timeZone: "UTC", awayHours: null, manager: ROLE, worker: { ...ROLE, small: { model: null, effort: null } }, triage: ROLE, runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null } },
   tracks: [{ ref: REF, switches: SETTINGS_DEFAULTS.switches, looser: [] }],
   log: [],
   defaults: SETTINGS_DEFAULTS,

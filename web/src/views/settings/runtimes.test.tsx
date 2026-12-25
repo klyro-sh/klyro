@@ -25,6 +25,8 @@ const NAMES = ["sessions.manager.runtime", "sessions.worker.runtime", "sessions.
 
 let entries: Record<string, Entry>;
 let names: Record<string, string | null>;
+/** The id of a runtime that runs workers alone, if there is one. */
+let workerOnly: string | undefined;
 let passkey: boolean;
 let calls: Call[];
 let routes: Record<string, unknown>;
@@ -53,7 +55,10 @@ function settings(): SettingsView {
   const { settings: base } = SETTINGS_VIEW;
   const ids = ["claude-code", ...Object.keys(entries)];
   const sessionIds = ids.filter((id) => (entries[id]?.kind ?? "claude-code") === "claude-code");
-  return { ...SETTINGS_VIEW, settings: { ...base, runtimes: { ids, sessionIds, helperIds: ids, default: names.defaultRuntime ?? "claude-code", blindPick: names["inbox.blindPickRuntime"] ?? null } } };
+  const roleIds = { manager: sessionIds, worker: ids.filter((id) => sessionIds.includes(id) || id === workerOnly), triage: sessionIds };
+  const own = (role: "manager" | "worker" | "triage") => ({ ...base[role], runtime: names[`sessions.${role}.runtime`] ?? null });
+  const roles = { manager: own("manager"), worker: { ...base.worker, ...own("worker") }, triage: own("triage") };
+  return { ...SETTINGS_VIEW, settings: { ...base, ...roles, runtimes: { ids, sessionIds, roleIds, helperIds: ids, default: names.defaultRuntime ?? "claude-code", blindPick: names["inbox.blindPickRuntime"] ?? null } } };
 }
 const roles = (): RolesView => ({ passkey, maxAdditions: 100, roles: helperRoles() });
 
@@ -76,6 +81,7 @@ function store(key: string, value: string): void {
 beforeEach(() => {
   entries = { ...FOUR };
   names = { defaultRuntime: "claude-code", ...Object.fromEntries(NAMES.map((key) => [key, null])) };
+  workerOnly = undefined;
   model = null;
   passkey = true;
   calls = [];
@@ -138,6 +144,8 @@ const addButton = () => within(form()).getByRole("button", { name: "Add runtime"
 const formStatus = () => form().querySelector('[role="status"]')?.textContent;
 const removeOf = (id: string) => within(cardOf(id)).queryByRole("button", { name: `Remove the runtime ${id}`, hidden: true }) as HTMLButtonElement | null;
 const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
+
+const labels = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent);
 
 async function open(path = "/settings?section=safety") {
   at(path);
@@ -428,6 +436,15 @@ describe("the default runtime", () => {
     expect(bodies()).toEqual([]);
   });
 
+  it("shows and explains a saved one that runs workers alone", async () => {
+    workerOnly = "cx";
+    names[KEY] = "cx";
+    await open("/settings?section=roles");
+    expect(input(KEY).value).toBe("cx");
+    expect(labels("Default runtime")).toEqual(["cx (runs only worker sessions)", "claude-code", "second"]);
+    expect(within(rowOf(KEY)).getByText("cx runs only worker sessions, so the other roles cannot start on it. Pick another runtime.")).toBeTruthy();
+  });
+
   it("shows the server's refusal and keeps the draft", async () => {
     await open("/settings?section=roles");
     routes["POST /api/admin/config"] = fail(400, "second is gone");
@@ -435,6 +452,26 @@ describe("the default runtime", () => {
     await press(KEY);
     expect(resultOf(KEY)).toBe("Not changed: second is gone");
     expect(input(KEY).value).toBe("second");
+  });
+});
+
+describe("a session role's runtime", () => {
+  it("offers one that runs workers alone to the worker, and not to the manager, the triage or as the default", async () => {
+    workerOnly = "cx";
+    await open("/settings?section=roles");
+    expect(options("Worker runtime")).toEqual(["", "claude-code", "second", "cx"]);
+    for (const label of ["Manager runtime", "Triage runtime"]) expect(options(label)).toEqual(["", "claude-code", "second"]);
+    expect(options("Default runtime")).toEqual(["claude-code", "second"]);
+  });
+
+  it("keeps a saved one that cannot run the role selected, and says so", async () => {
+    workerOnly = "cx";
+    names["sessions.manager.runtime"] = "cx";
+    await open("/settings?section=roles");
+    expect(labels("Manager runtime")).toEqual(["Default (claude-code)", "cx (cannot run manager sessions)", "claude-code", "second"]);
+    expect(input("sessions.manager.runtime").value).toBe("cx");
+    expect(saveOf("sessions.manager.runtime")).toBeNull();
+    expect(bodies()).toEqual([]);
   });
 });
 

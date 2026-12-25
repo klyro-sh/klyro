@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { mkdir, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { SESSION_ROLES } from "../src/runtimes/choices.js";
 import { loadConfig, parseConfig, PERMISSION_MODES, type RawConfig } from "../src/config.js";
 import { Inbox } from "../src/decisions/inbox.js";
 import { ownerKeyFile, PasskeyStore, Signer } from "../src/decisions/passkey.js";
@@ -458,8 +459,8 @@ describe("the config keys", () => {
     // A runtime that takes only listed models makes each of its models a select too; claude-code keeps the effort levels.
     const fake = configFields(parseConfig({ timeZone: "UTC" }), { timeZone: "UTC" }, (id) =>
       id === "claude-code"
-        ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set() }
-        : { catalog: { models: [], acceptsOtherModels: true, effortLevels: [] }, capabilities: new Set() },
+        ? { catalog: { models: ["m1"], acceptsOtherModels: false, effortLevels: [] }, capabilities: new Set(), sessionRoles: SESSION_ROLES }
+        : { catalog: { models: [], acceptsOtherModels: true, effortLevels: [] }, capabilities: new Set(), sessionRoles: SESSION_ROLES },
     );
     const fakeKey = new Map(fake.map((f) => [f.key, f]));
     for (const key of ["sessions.manager.model", "sessions.worker.small.model", "inbox.blindPickModel"]) expect(fakeKey.get(key), key).toMatchObject({ type: "enum", choices: ["m1"] });

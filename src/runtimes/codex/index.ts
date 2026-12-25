@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Runner } from "../../exec.js";
 import { type Env, type KlyroPaths, resolvePaths } from "../../paths.js";
 import { unrecordedCredentialFiles } from "../../sessions/credential-files.js";
+import type { SessionRole } from "../choices.js";
 import type { AgentRuntime, AskInput, AskIsolation, AskResult, HelperInput, RuntimeCapability } from "../types.js";
 import { codexLaunchArgs, codexParseLaunchArgs, codexPromptArgs, codexResumeArgs } from "./argv.js";
 import { codexProbe } from "./cli.js";
@@ -29,6 +30,9 @@ export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevel
  * fails when it is declared here while a launch throws or passes no `--profile`.
  */
 export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+
+/** The session roles Klyro can hold on Codex: its rules there rest on a worker's sandbox, which a manager and the triage do not have. */
+export const CODEX_SESSION_ROLES: readonly SessionRole[] = ["worker"];
 
 export interface CodexRuntime extends AgentRuntime {
   readonly kind: "codex";
@@ -68,6 +72,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     command,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
+    sessionRoles: CODEX_SESSION_ROLES,
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).

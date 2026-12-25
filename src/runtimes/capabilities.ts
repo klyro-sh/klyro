@@ -1,8 +1,9 @@
 /**
- * The capability gate (SPEC "AI runtime"): which capabilities a session role
- * needs under this config, and the refusal when its runtime lacks one.
+ * The gate before every session (SPEC "AI runtime"): which capabilities a
+ * session role needs under this config, and why its runtime may not run it.
  */
 import type { KlyroConfig } from "../config.js";
+import { rolesText } from "./choices.js";
 import { type AgentRuntime, RUNTIME_CAPABILITIES, type RuntimeCapability, type SecurityPolicy } from "./types.js";
 
 type Role = SecurityPolicy["role"];
@@ -24,4 +25,26 @@ export function missingCapabilities(role: Role, runtime: Pick<AgentRuntime, "cap
 /** Why a role does not start on a runtime that lacks `missing`. */
 export function capabilityRefusal(role: Role, runtime: Pick<AgentRuntime, "id">, missing: readonly RuntimeCapability[]): string {
   return `${role} cannot run on runtime ${runtime.id}: it lacks ${missing.join(", ")}`;
+}
+
+/** What the gate reads of a runtime. */
+type GatedRuntime = Pick<AgentRuntime, "id" | "displayName" | "capabilities" | "sessionRoles"> & { readonly security: Pick<AgentRuntime["security"], "sandboxRequired"> };
+
+/**
+ * Why `role` may not run on `runtime` under this config, or undefined when it
+ * may. The first that applies: a missing capability; a role the runtime does
+ * not run; a worker with the sandbox setting off, where the sandbox is what
+ * holds the runtime's deny rules. No setting lifts it.
+ */
+export function roleRefusal(role: Role, runtime: GatedRuntime, config: KlyroConfig): string | undefined {
+  const missing = missingCapabilities(role, runtime, config);
+  if (missing.length > 0) return capabilityRefusal(role, runtime, missing);
+  const { sessionRoles } = runtime;
+  if (sessionRoles !== undefined && !sessionRoles.includes(role)) {
+    return `${role} cannot run on runtime ${runtime.id}: ${runtime.displayName} runs only ${rolesText(sessionRoles)} sessions in Klyro`;
+  }
+  if (role === "worker" && runtime.security.sandboxRequired === true && !config.sessions.sandbox.enabled) {
+    return `worker cannot run on runtime ${runtime.id}: it needs sessions.sandbox.enabled`;
+  }
+  return undefined;
 }

@@ -158,7 +158,7 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     [`${key}.runtime`]: {
       title: `${who} runtime`,
       what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
-      when: "Set it to run these sessions on another configured runtime, such as a second Claude Code install.",
+      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? " or Codex CLI. No worker starts on Codex CLI yet" : ""}.`,
       default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
       risk: "high",
       confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings. Change it?` },
