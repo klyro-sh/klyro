@@ -784,3 +784,104 @@ export function terminalFrame(state: "rest" | "typing"): Problem[] {
   } else if (style.outlineStyle !== "none") out.push({ selector, detail: `outline is ${outline}, not none, at rest` });
   return out;
 }
+
+/**
+ * `tabs`: how the page's tabs look, each in the state it is in, and how they stand. `states` are selectors that must
+ * each find a tab, so that a state such as the pointer's is there to be read. Each detail starts with the rule it breaks.
+ */
+export function tabProblems(states: readonly string[] = []): Problem[] {
+  const name = (el: Element): string => {
+    if (el.id !== "") return `#${el.id}`;
+    const classes = [...el.classList].map((c) => `.${c}`).join("");
+    const text = (el.textContent ?? "").replace(/\s+/g, " ").trim().slice(0, 40);
+    return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
+  };
+  const px = (value: string) => Number.parseFloat(value) || 0;
+  const round = (n: number) => Math.round(n * 100) / 100;
+  const out: Problem[] = [];
+  const add = (selector: string, rule: string, detail: string) => void out.push({ selector, detail: `${rule}: ${detail}` });
+
+  // The colours as this browser writes them, read from an element that has them.
+  const probe = document.createElement("span");
+  document.body.append(probe);
+  const read = (value: string): string => {
+    probe.style.backgroundColor = value;
+    return getComputedStyle(probe).backgroundColor;
+  };
+  const token = (property: string): string => {
+    if (getComputedStyle(document.documentElement).getPropertyValue(property).trim() === "") add(":root", "token", `no ${property}`);
+    return read(`var(${property})`);
+  };
+  const accent = token("--accent");
+  const accentText = token("--accent-text");
+  const accentSoft = token("--accent-soft");
+  const text = token("--text");
+  const muted = token("--muted");
+  const transparent = read("transparent");
+  probe.remove();
+
+  const lists = [...document.querySelectorAll('[role="tablist"]')]
+    .map((list) => ({
+      list,
+      tabs: [...list.querySelectorAll('[role="tab"]')].map((el) => ({ el, r: el.getBoundingClientRect() })).filter(({ r }) => r.width > 0 && r.height > 0),
+    }))
+    .filter(({ tabs }) => tabs.length > 0);
+  if (lists.length === 0) add('[role="tablist"]', "count", "no tab shows");
+  for (const state of states) if (!lists.some(({ tabs }) => tabs.some(({ el }) => el.matches(state)))) add(state, "state", "finds no tab");
+
+  for (const { list, tabs } of lists) {
+    const label = `tablist "${list.getAttribute("aria-label") ?? ""}"`;
+    const selectedTabs = tabs.filter(({ el }) => el.getAttribute("aria-selected") === "true").length;
+    if (tabs.length < 2) add(label, "count", `${tabs.length} tab shows, not two or more`);
+    if (selectedTabs !== 1) add(label, "count", `${selectedTabs} tabs are selected, not one`);
+
+    for (const { el, r } of tabs) {
+      const style = getComputedStyle(el);
+      const selected = el.getAttribute("aria-selected") === "true";
+      const hovered = el.matches(":hover") || el.closest(".k-demo-hover") !== null;
+      const focused = el.matches(":focus-visible") || el.closest(".k-demo-focus") !== null;
+      const [rule, background, color] = selected ? ["selected", accent, accentText] : hovered ? ["hover", accentSoft, text] : ["rest", transparent, muted];
+      if (style.backgroundColor !== background || style.color !== color) {
+        add(name(el), rule, `${style.color} on ${style.backgroundColor}, not ${color} on ${background}`);
+      }
+      const borders = [style.borderTopWidth, style.borderRightWidth, style.borderBottomWidth, style.borderLeftWidth];
+      if (borders.some((width) => px(width) > 0)) add(name(el), "border", `has one of ${borders.join(" ")}`);
+      const outline = `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor} at ${style.outlineOffset}`;
+      const wanted = `2px solid ${accent} at 2px`;
+      if (focused && outline !== wanted) add(name(el), "focus", `the outline is ${outline}, not ${wanted}`);
+      if (r.left < -1 || r.right > document.documentElement.clientWidth + 1) {
+        add(name(el), "inside", `left ${round(r.left)} right ${round(r.right)} outside 0..${document.documentElement.clientWidth}`);
+      }
+    }
+
+    tabs.forEach((a, i) => {
+      for (const b of tabs.slice(i + 1)) {
+        const x = Math.min(a.r.right, b.r.right) - Math.max(a.r.left, b.r.left);
+        const y = Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top);
+        // Two that share some height stand in one row; the others are in two, and `y` is how far apart, below 0.
+        if (y > 0 && x > 0) add(name(a.el), "crossing", `overlaps ${name(b.el)} by ${round(x)}x${round(y)}px`);
+        else if (y <= 0 && round(-y) < 6) add(name(a.el), "rows", `${round(-y)}px from the row of ${name(b.el)}, under 6px`);
+      }
+    });
+    const line = list.getBoundingClientRect().bottom - px(getComputedStyle(list).borderBottomWidth);
+    const room = round(line - Math.max(...tabs.map(({ r }) => r.bottom)));
+    if (room < 6) add(label, "line", `the last row ends ${room}px above the line, under 6px`);
+  }
+  return out;
+}
+
+/** Where one tab stands on the page: its name, its left and top edges and its width, in px. */
+export interface TabBox {
+  readonly name: string;
+  readonly left: number;
+  readonly top: number;
+  readonly width: number;
+}
+
+/** `tabs`: where each tab of the page stands, in their order. */
+export function tabBoxes(): TabBox[] {
+  return [...document.querySelectorAll('[role="tab"]')].map((el) => {
+    const r = el.getBoundingClientRect();
+    return { name: (el.textContent ?? "").trim(), left: r.left + scrollX, top: r.top + scrollY, width: r.width };
+  });
+}

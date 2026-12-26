@@ -284,6 +284,29 @@ describe("the literal rule", () => {
     ]);
   });
 
+  it("refuses a system colour outside @media (forced-colors: active), and allows it inside", () => {
+    const css = [
+      ".a { color: Highlight; }",
+      ".b { border: 1px solid buttontext }",
+      "@media (forced-colors: active) { .ok { outline: 2px solid Highlight } .ok { color: CanvasText; } }",
+      ".c { background: Canvas; }",
+      "@media (forced-colors: none) { .d { color: LinkText; } }",
+      "@media (max-width: 720px) { @media (forced-colors: active) { .ok { color: Mark; } } .e { color: Mark; } }",
+      ".ok { color: var(--highlight); animation-name: field-in; }",
+      ".ok { grid-area: field; animation-name: highlight; view-transition-name: mark; background: url(canvas.png); }",
+      ".f { box-shadow: 0 0 0 1px ButtonBorder; }",
+    ].join("\n");
+    expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual([
+      "1 color: system colour Highlight outside @media (forced-colors: active)",
+      "2 border: system colour buttontext outside @media (forced-colors: active)",
+      "4 background: system colour Canvas outside @media (forced-colors: active)",
+      "5 color: system colour LinkText outside @media (forced-colors: active)",
+      "6 color: system colour Mark outside @media (forced-colors: active)",
+      "9 box-shadow: system colour ButtonBorder outside @media (forced-colors: active)",
+      "9 box-shadow: not a token: 1px ButtonBorder",
+    ]);
+  });
+
   it("knows the named colours but not the allowed keywords", () => {
     expect(CSS_NAMED_COLOURS).toContain("rebeccapurple");
     expect(CSS_NAMED_COLOURS).toHaveLength(148);
@@ -788,6 +811,15 @@ describe("the components", async () => {
       }
     }
     expect(off).toEqual([]);
+  });
+
+  it("mark the selected tab with an outline where forced colours take its fill away, before the focus rule, which wins", () => {
+    const query = "forced-colors: active";
+    const body = mediaBody(css, query);
+    expect(rules(body)).toEqual([{ selectors: ['.k-tab[aria-selected="true"]'], decls: { outline: "2px solid Highlight", "outline-offset": "-2px" } }]);
+    const focus = css.search(/\.k-tab:focus-visible[^{}]*\{/);
+    expect(focus, "the focus rule of .k-tab").toBeGreaterThan(-1);
+    expect(focus, "the focus rule stands after the forced-colours block").toBeGreaterThan(css.indexOf(`@media (${query}) {`) + body.length);
   });
 
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {

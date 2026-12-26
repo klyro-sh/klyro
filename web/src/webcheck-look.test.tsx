@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, tabBoxes, tabProblems, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -125,6 +125,96 @@ describe("controlHeightToken", () => {
     } finally {
       document.documentElement.removeAttribute("style");
     }
+  });
+});
+
+describe("tabProblems", () => {
+  const TOKENS = { "--accent": "#151515", "--accent-text": "#ffffff", "--accent-soft": "#fff1bd", "--text": "#222222", "--muted": "#5b5b5b" };
+  const REST = "background-color: transparent; color: #5b5b5b";
+  const HOVER = "background-color: #fff1bd; color: #222222";
+  const FILLED = "background-color: #151515; color: #ffffff";
+  const RING = "outline: 2px solid #151515; outline-offset: 2px";
+  interface TabSpec {
+    readonly box: string;
+    readonly style?: string;
+    readonly selected?: boolean;
+  }
+  const tab = ({ box, style = REST, selected = false }: TabSpec, i: number) =>
+    `<button id="t${i}" role="tab" aria-selected="${selected}" style="border: none; ${style}" data-box="${box}">t${i}</button>`;
+  /** A tablist whose line, 1px high, ends at `bottom`, inside a box with the class `demo`. */
+  const page = (tabs: readonly TabSpec[], bottom = 37, demo = "") =>
+    layOut(`<div class="${demo}"><div role="tablist" aria-label="L" style="border-bottom: 1px solid #000000" data-box="0,0,360,${bottom}">${tabs.map(tab).join("")}</div></div>`);
+  const found = (states: readonly string[] = []) => tabProblems(states).map((p) => `${p.selector} ${p.detail.split(":")[0]}`);
+  const chosen: TabSpec = { box: "0,0,80,30", style: FILLED, selected: true };
+  const other: TabSpec = { box: "86,0,80,30" };
+
+  beforeEach(() => {
+    for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(name, value);
+    vi.spyOn(document.documentElement, "clientWidth", "get").mockReturnValue(360);
+  });
+  afterEach(() => document.documentElement.removeAttribute("style"));
+
+  it("passes a filled tab beside a plain one, in one row or in two, and leaves the page as it was", () => {
+    page([chosen, other]);
+    const before = document.body.innerHTML;
+    expect(tabProblems()).toEqual([]);
+    expect(document.body.innerHTML).toBe(before);
+    page([chosen, { box: "0,36,80,30" }], 73);
+    expect(tabProblems()).toEqual([]);
+  });
+
+  it("names a selected tab with no fill, a plain one with a fill, and a border on any side", () => {
+    page([{ ...chosen, style: REST }, { ...other, style: FILLED }]);
+    expect(found()).toEqual(["#t0 selected", "#t1 rest"]);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      page([{ ...chosen, style: `${FILLED}; border-${side}: 2px solid #151515` }, other]);
+      expect(found(), side).toEqual(["#t0 border"]);
+    }
+  });
+
+  it("wants the soft fill in the hover demo, but not on the selected tab", () => {
+    page([chosen, { ...other, style: HOVER }], 37, "k-demo-hover");
+    expect(tabProblems([".k-demo-hover *"])).toEqual([]);
+    page([{ ...chosen, style: HOVER }, other], 37, "k-demo-hover");
+    expect(found()).toEqual(["#t0 selected", "#t1 hover"]);
+  });
+
+  it("wants the outline on every tab in the focus demo", () => {
+    page([{ ...chosen, style: `${FILLED}; ${RING}` }, { ...other, style: `${REST}; ${RING}` }], 37, "k-demo-focus");
+    expect(tabProblems([".k-demo-focus *"])).toEqual([]);
+    page([{ ...chosen, style: `${FILLED}; ${RING}` }, { ...other, style: `${REST}; ${RING}; outline-offset: -2px` }], 37, "k-demo-focus");
+    expect(found()).toEqual(["#t1 focus"]);
+  });
+
+  it("names a page with no tabs, one tab, none selected, no token, and a state no tab is in", () => {
+    layOut("");
+    expect(found()).toEqual(['[role="tablist"] count']);
+    page([chosen]);
+    expect(found()).toEqual(['tablist "L" count']);
+    page([{ ...chosen, style: REST, selected: false }, other]);
+    expect(found([".k-demo-hover *"])).toEqual([".k-demo-hover * state", 'tablist "L" count']);
+    document.documentElement.style.removeProperty("--accent-soft");
+    page([chosen, other]);
+    expect(found()).toEqual([":root token"]);
+  });
+
+  it("names a tab past the page's edge, two that cross, rows too close and a line too close", () => {
+    page([chosen, { box: "290,0,80,30" }]);
+    expect(found()).toEqual(["#t1 inside"]);
+    page([chosen, { box: "70,0,80,30" }]);
+    expect(found()).toEqual(["#t0 crossing"]);
+    page([chosen, { box: "0,35,80,30" }], 72);
+    expect(found()).toEqual(["#t0 rows"]);
+    page([chosen, other], 36);
+    expect(found()).toEqual(['tablist "L" line']);
+  });
+
+  it("reads where each tab stands", () => {
+    page([chosen, other]);
+    expect(tabBoxes()).toEqual([
+      { name: "t0", left: 0, top: 0, width: 80 },
+      { name: "t1", left: 86, top: 0, width: 80 },
+    ]);
   });
 });
 

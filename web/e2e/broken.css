@@ -82,3 +82,29 @@
 #fine-field {
   font-size: 16px;
 }
+
+/* tabs: the colours a tab should have, which none here does. */
+:root {
+  --accent: #151515;
+  --accent-text: #ffffff;
+  --accent-soft: #fff1bd;
+  --text: #151515;
+  --muted: #5b5b5b;
+}
+
+.broken-tabs {
+  border-bottom: 1px solid #151515;
+}
+
+.broken-tabs button {
+  display: block;
+  margin: 0;
+}
+
+#tab-out {
+  margin-left: -20px;
+}
+
+#tab-under {
+  margin-top: -10px;
+}
