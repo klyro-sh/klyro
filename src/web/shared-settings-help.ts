@@ -948,14 +948,14 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Janitor ----
   "janitor.enabled": {
     title: "Janitor",
-    what: "Cleans up after workers: worktrees, klyro/* branches of merged or closed tickets, per-session files and Docker resources. Uncommitted or unpushed work is never removed, only reported.",
+    what: "Cleans up after workers: worktrees, klyro/* branches of merged or closed tickets, per-session files and Docker resources. Uncommitted or unpushed work is never removed, only reported. It also closes old findings.",
     when: "Turn it off only to keep everything for a while.",
     default: "true: the clerk runs it.",
     options: onOff("The clerk sweeps after its run.", "Nothing is swept; klyro janitor run still works."),
     risk: "low",
     takesEffect: "now",
     source: "src/pipeline/actions.ts",
-    related: ["janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored"],
+    related: ["janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.findingDays"],
   },
   "janitor.intervalMinutes": {
     title: "Janitor interval",
@@ -1003,6 +1003,18 @@ const CONFIG_HELP: SettingsHelp = {
     takesEffect: "now",
     source: "src/doctor.ts",
     related: ["janitor.reportKeptAfterDays"],
+  },
+  "janitor.findingDays": {
+    title: "Close old findings after",
+    what: "An open finding that only one session saw is closed once no session has reported it again for this many days; 0 never closes one. It is kept: klyro finding list --all shows it, and a new report opens it again.",
+    when: "Raise it to keep findings open longer, or set 0 to close them only by hand.",
+    default: "30 days.",
+    units: "days",
+    range: { min: 0, max: 365 },
+    risk: "low",
+    takesEffect: "now",
+    source: "src/janitor/janitor.ts",
+    related: ["janitor.enabled"],
   },
   "janitor.disposableIgnored": {
     title: "Disposable ignored files",

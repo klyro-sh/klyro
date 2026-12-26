@@ -120,7 +120,7 @@ flowchart LR
 | Manager | An AI session under tmux, one per track | Writes each ticket's brief, has it fact-checked and reviewed, answers its workers, asks you through the inbox. |
 | Worker | An AI session under tmux, one per ticket | Delivers the ticket as one change in its own git worktree, inside a sandbox, and works through review findings. |
 | Decision inbox and web app | kept running (`klyro inbox serve`) | The local web app, on `http://localhost:6767`: the Inbox, where decisions wait, and the Board, Sessions, Shipped, Memory, System and Settings. |
-| Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. |
+| Janitor | after a clerk run, at most hourly | Removes what workers leave behind: worktrees, finished branches, session files and Klyro's own Docker resources. Closes old findings that only one session saw. |
 | Session plugin | inside every session | Klyro's rules, skills, helper agents and the guard hooks. |
 
 ## Features

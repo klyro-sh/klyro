@@ -50,7 +50,7 @@ describe("settings areas", () => {
     for (const key of safety) expect(settingHref(key)).toBe(`/settings?setting=${key}`);
   });
 
-  it("holds exactly the twenty-four keys of Housekeeping, the daily triage's last, five of them signed", () => {
+  it("holds exactly the twenty-five keys of Housekeeping, the daily triage's last, five of them signed", () => {
     const keysOf = (id: string): readonly string[] => AREAS.find((area) => area.id === id)?.keys ?? [];
     expect(keysOf("housekeeping")).toEqual([
       "janitor.enabled",
@@ -59,6 +59,7 @@ describe("settings areas", () => {
       "janitor.disposableIgnored",
       "janitor.reportKeptAfterDays",
       "janitor.warnGb",
+      "janitor.findingDays",
       "memoryDigest.enabled",
       "memoryDigest.at",
       "memoryDigest.minActivity",

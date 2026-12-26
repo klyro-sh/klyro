@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import type { Clock } from "./clock.js";
-import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile } from "./findings.js";
+import { FINDING_ID, FINDINGS_LOCK, type FindingStore, type LoggedFinding, promoteLockFile, refuseExpired } from "./findings.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { dropUnsafe, hasUnsafeChar } from "./text.js";
 import type { TrackRegistry } from "./tracks/registry.js";
@@ -101,6 +101,7 @@ export async function promoteFinding(deps: PromoteDeps, id: string, trackText: s
   // Step 1, no lock held: the track.
   const known = await deps.store.get(id);
   if (known === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
+  refuseExpired(known);
   const pending = known.promoted?.at === undefined && known.promoted?.issue !== undefined && sameTicket(parseTicketRef(known.promoted.track), track) ? known.promoted.issue : undefined;
   const entry = await deps.registry.get(track);
   const ofRepo = (ref: TicketRef) => ticketRepoKey(ref) === known.repo;
@@ -151,6 +152,8 @@ async function promoteLocked(
     if (finding === undefined) throw new Error(`${id} is not a finding; see klyro finding list`);
     if (finding.dismissed !== undefined) throw new Error(`${id} is dismissed: ${finding.dismissed.reason}`);
     if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
+    // Again, under the lock: the janitor may have closed it since the read above.
+    refuseExpired(finding);
     if (hasUnsafeChar(finding.what) || hasUnsafeChar(finding.file)) {
       throw new Error(`${id}'s text holds a control or hidden character, so it cannot be promoted; dismiss it with klyro finding dismiss ${id} --reason '…' and open the ticket by hand`);
     }

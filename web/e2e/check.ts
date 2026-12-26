@@ -6,7 +6,7 @@
  * escapes the page or is clipped, interactive elements that overlap, an axe
  * WCAG A/AA violation (colour contrast included), or an error the page logs.
  * It also fails on what the look sets that only a browser can tell
- * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the
+ * (`lookProblems`): the sidebar and the phone's bar, the font, control heights, the tabs, the
  * underline of a link in a text, how a list and its open item share the
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
@@ -90,6 +90,9 @@ import {
   terminalCutOff,
   terminalFrame,
   terminalSpace,
+  type TabBox,
+  tabBoxes,
+  tabProblems,
 } from "./page-checks.ts";
 import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
@@ -596,6 +599,54 @@ const LIST_DETAIL_EXPECTS = [
   'ListDetail "panel closed" after Escape: the item is still open',
 ] as const;
 
+/** `tabs`: each tab that is not where it was, or not as wide, by more than 1px, once another was chosen. */
+export function movedTabs(before: readonly TabBox[], after: readonly TabBox[]): Problem[] {
+  if (before.length !== after.length) return [{ selector: "tabs", detail: `moved: ${after.length} tabs, not the ${before.length} of before` }];
+  return before.flatMap((was, i) => {
+    const is = after[i];
+    if (is === undefined) return [];
+    return (["left", "top", "width"] as const)
+      .filter((side) => Math.abs(is[side] - was[side]) > 1)
+      .map((side) => ({ selector: `tab "${was.name}"`, detail: `moved: ${side} ${is[side]}px, not ${was[side]}px` }));
+  });
+}
+
+const SELECTED_TAB = '[role="tab"][aria-selected="true"]';
+const OTHER_TAB = '[role="tab"][aria-selected="false"]';
+/** The most presses of Tab it may take to reach the selected tab. */
+const MOST_TABS = 60;
+
+/** `tabs`: the tabs under the pointer, the selected one among them, and the selected one reached with Tab. */
+async function tabStateProblems(page: Page): Promise<Problem[]> {
+  const out: Problem[] = [];
+  for (const tab of [OTHER_TAB, SELECTED_TAB]) {
+    await page.locator(tab).first().hover({ timeout: STEP_MS });
+    out.push(...(await page.evaluate(tabProblems, [`${tab}:hover`])));
+  }
+  await page.mouse.move(0, 0);
+  const reached = `${SELECTED_TAB}:focus-visible:not(:hover)`;
+  for (let i = 0; i < MOST_TABS && (await page.locator(reached).count()) === 0; i++) await page.keyboard.press("Tab");
+  return [...out, ...(await page.evaluate(tabProblems, [reached]))];
+}
+
+/** `tabs`: whether a click on another tab selects it and leaves every tab where it was. */
+async function tabClickProblems(page: Page): Promise<Problem[]> {
+  const before = await page.evaluate(tabBoxes);
+  const other = page.locator(OTHER_TAB).first();
+  const label = ((await other.textContent({ timeout: STEP_MS })) ?? "").trim();
+  await other.click({ timeout: STEP_MS });
+  try {
+    await page.locator(SELECTED_TAB, { hasText: label }).waitFor({ timeout: STEP_MS });
+  } catch {
+    return [{ selector: `tab "${label}"`, detail: "moved: a click does not select it" }];
+  }
+  await settle(page);
+  return movedTabs(before, await page.evaluate(tabBoxes));
+}
+
+/** The rules of `tabs` the self-test page must break. */
+const TAB_RULES = ["count", "state", "selected", "rest", "hover", "focus", "border", "inside", "crossing", "rows", "line"] as const;
+
 /** One check of the look: its name, where it runs, and what it finds. */
 interface LookCheck {
   readonly name: string;
@@ -613,7 +664,7 @@ const SIZED_KINDS: ReadonlyArray<ControlHeight["kind"]> = ["button", "field", "s
 
 /**
  * The look docs/design.md sets, where only a browser can tell: the navigation is a sidebar or a phone's bar, the font loads under each page
- * policy, controls have their heights, a link in a text is
+ * policy, controls have their heights, the selected tab is a filled shape and no tab moves, a link in a text is
  * underlined, a setting's control stands beside its name, a list and its open item share the screen, and the page holds together in the fallback font. Not in CHECKS, so
  * known-issues.json cannot allowlist one.
  */
@@ -640,6 +691,22 @@ async function lookProblems(browser: Browser): Promise<string[]> {
         for (const c of controls) seen.add(c.kind);
         return sizeProblems(controls, await page.evaluate(controlHeightToken));
       });
+    }
+  }
+  for (const theme of THEMES) {
+    for (const width of WIDTHS) {
+      add("tabs", "/design", theme, width, (page) => page.evaluate(tabProblems, [".k-demo-hover *", ".k-demo-focus *"]));
+      for (const path of ["/system", "/settings"]) {
+        // Up to 720px wide Settings is a list of its sections, with no tabs.
+        if (path === "/settings" && width <= 720) continue;
+        add("tabs", path, theme, width, async (page) => {
+          const out = await page.evaluate(tabProblems, []);
+          // The steps below need two tabs, one of them selected.
+          if (width !== 1280 || out.some((p) => p.detail.startsWith("count:"))) return out;
+          if (path === "/system") out.push(...(await tabStateProblems(page)));
+          return [...out, ...(await tabClickProblems(page))];
+        });
+      }
     }
   }
   add("control-beside", SECTION_VIEW, "light", 1280, (page) => page.evaluate(controlBeside, "timeZone"));
@@ -1717,6 +1784,8 @@ async function selfTest(browser: Browser): Promise<string[]> {
     "action-dialog": await page.evaluate(dialogProblems),
   }));
   for (const [name, found] of Object.entries(look)) if (found.length === 0) missed.push(`webcheck self-test: ${name} did not fire`);
+  const tabs = await readPage(browser, "/__webcheck/broken", "light", 360, (page) => page.evaluate(tabProblems, [".k-demo-none *"]));
+  for (const rule of TAB_RULES) if (!tabs.some((p) => p.detail.startsWith(`${rule}:`))) missed.push(`webcheck self-test: tabs ${rule} did not fire`);
   // Nor has it the code reviewer's runtime select.
   if (!(await helperRuntimeAt(browser, "/__webcheck/broken", 360)).some((l) => l.includes(" helper-runtime "))) missed.push("webcheck self-test: helper-runtime did not fire");
   const lists: string[] = [];

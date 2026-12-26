@@ -8,6 +8,7 @@ For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key tha
 
 - Tag a commit that is on `main` on GitHub, whose checks passed, and that is later than the last release's commit. A tag on another branch, or on a commit that does not follow the installed one, is refused.
 - The version is `vX.Y.Z`: three numbers, no leading zeros, nothing after them. `v1.0.0-rc.1` is not a release.
+- The commit you tag has the new version, without the `v`, in its `package.json`: the pull request that sets it merges first. The release's SBOM and CBOM carry that version, and the check of a pushed tag (`./zuke releaseCheck`) refuses a tag whose commit has another.
 - Always take a new number, higher than every release cut before, deleted ones included. An install looks at the highest version only, and a release with a lower number than one it already has brings nothing.
 
 ```bash

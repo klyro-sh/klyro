@@ -92,6 +92,7 @@ export const HOUSEKEEPING_FIELDS: readonly ConfigField[] = [
   signed("janitor.disposableIgnored", "list", DISPOSABLE),
   unsigned("janitor.reportKeptAfterDays", "integer", "7", { min: 1, max: 365 }),
   unsigned("janitor.warnGb", "number", "20", { min: 1, max: 10000 }),
+  unsigned("janitor.findingDays", "integer", "30", { min: 0, max: 365 }),
   unsigned("memoryDigest.enabled", "boolean", "true"),
   unsigned("memoryDigest.at", "string", '"09:00"'),
   unsigned("memoryDigest.minActivity", "integer", "3", { min: 1, max: 1000 }),

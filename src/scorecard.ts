@@ -136,7 +136,7 @@ export async function findingsLine(findings: Pick<FindingStore, "list">, from: n
     }).length;
   const both = (at: (f: LoggedFinding) => string | undefined) => `${count(at, from, now, true)} (before: ${count(at, before, from, false)})`;
   const open = all.filter((f) => !isClosed(f)).length;
-  return `- Added: ${both((f) => f.seen[0]?.at)}; promoted: ${both((f) => f.promoted?.at)}; dismissed: ${both((f) => f.dismissed?.at)}; open now: ${open}.`;
+  return `- Added: ${both((f) => f.seen[0]?.at)}; promoted: ${both((f) => f.promoted?.at)}; dismissed: ${both((f) => f.dismissed?.at)}; expired: ${both((f) => f.expired?.at)}; open now: ${open}.`;
 }
 
 /** `<state>/reports`: the weekly scorecards. */

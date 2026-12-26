@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
 import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
-import { findingState, type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
+import { findingState, type LoggedFinding, parsePriority, parseWhere, type ReportedFinding } from "../findings.js";
 import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { briefFiles } from "../pipeline/overlaps.js";
@@ -25,6 +25,7 @@ function findingLine(f: LoggedFinding): string {
 
 function findingNote(f: LoggedFinding): string {
   if (f.dismissed !== undefined) return `  [dismissed: ${f.dismissed.reason}]`;
+  if (f.expired !== undefined) return `  [expired: seen once in ${f.expired.days} day${f.expired.days === 1 ? "" : "s"}]`;
   if (f.promoted === undefined) return "";
   if (f.promoted.at !== undefined) return `  [promoted: ${f.promoted.issue ?? f.promoted.track}]`;
   return `  [promotion unfinished: run ${actionCommand({ kind: "finding-promote", id: f.id, track: f.promoted.track })}]`;
@@ -89,7 +90,7 @@ export interface FindingInput {
  * and the MCP server's `finding_add` both run it. An input the parsers refuse is an
  * `InvalidRequest` with their message.
  */
-export async function addFinding(deps: ContextDeps, input: FindingInput, session: string, ticket?: string): Promise<{ finding: LoggedFinding; repeat: boolean }> {
+export async function addFinding(deps: ContextDeps, input: FindingInput, session: string, ticket?: string): Promise<{ finding: ReportedFinding; repeat: boolean }> {
   let parsed: { repo: string; priority: ReturnType<typeof parsePriority>; file: string; line?: number };
   try {
     parsed = { repo: parseRepoName(input.repo), priority: parsePriority(input.priority), ...parseWhere(input.where) };
@@ -126,7 +127,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
   finding
     .command("list [repo]")
     .description("Print open findings, of every repo or the one named")
-    .option("--all", "dismissed and promoted findings too")
+    .option("--all", "dismissed, promoted and expired findings too")
     .option("--json", "print the stored findings as JSON")
     .option("--brief <file.md>", "only open findings on the files this draft brief names")
     .action(async (repo: string | undefined, options: { all?: boolean; json?: boolean; brief?: string }) => {

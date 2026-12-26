@@ -202,6 +202,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "local-ask",
   // The servers and the terminal hand-over.
   "inbox serve",
+  "egress serve",
   "mcp",
   "session attach",
 ];

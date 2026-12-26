@@ -65,6 +65,17 @@
         <input id="small-field" class="high" aria-label="Text of 14px" />
         <input id="fine-field" class="high" aria-label="Text of 16px" />
       </section>
+      <!-- tabs: the browser's own buttons, one past the left edge, two that cross, a row right under them and the line right under that. -->
+      <div class="broken-tabs" role="tablist" aria-label="Broken">
+        <button id="tab-out" type="button" role="tab" aria-selected="false">Out</button>
+        <button id="tab-over" type="button" role="tab" aria-selected="true">Over</button>
+        <button id="tab-under" type="button" role="tab" aria-selected="false">Under</button>
+      </div>
+      <!-- None selected, and shown as under the pointer and with the focus. -->
+      <div class="broken-tabs k-demo-hover k-demo-focus" role="tablist" aria-label="Broken states">
+        <button type="button" role="tab" aria-selected="false">One</button>
+        <button type="button" role="tab" aria-selected="false">Two</button>
+      </div>
     </main>
   </body>
 </html>

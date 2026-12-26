@@ -1,13 +1,14 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sentFile } from "../src/away.js";
 import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
 import { type Runner, runProcess } from "../src/exec.js";
+import { findingsFile, FindingStore } from "../src/findings.js";
 import { janitorStatusLines } from "../src/commands/janitor.js";
-import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures, withoutFinishedRebases } from "../src/janitor/janitor.js";
+import { cleanEndedSession, formatBytes, formatJanitorReport, Janitor, type JanitorDeps, readJanitorState, trackClosures, withoutFinishedRebases } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
@@ -248,6 +249,7 @@ async function setup(options: SetupOptions = {}) {
       },
       read: async () => options.events ?? [],
     },
+    findings: new FindingStore({ stateDir, clock }),
   };
   return { stateDir, world, clock, registry, events, clerk, janitor: new Janitor(deps), deps, setLive: (names: string[]) => (live = new Set(names)) };
 }
@@ -617,6 +619,133 @@ describe("Janitor: session files", () => {
   });
 });
 
+describe("Janitor: old findings", () => {
+  const WHAT = "a secret-looking text";
+  /** One finding seen once 31 days ago, one 3 days ago; and a session folder, so the rest of the sweep has something to count. */
+  async function withFindings(options: SetupOptions = {}) {
+    const s = await setup(options);
+    const store = new FindingStore({ stateDir: s.stateDir, clock: s.clock });
+    const add = async (file: string) => (await store.add({ repo: "o/r", priority: "low", file, what: WHAT, session: "w1" })).finding.id;
+    const old = await add("src/hidden-path.ts");
+    s.clock.advance(28 * DAY);
+    const fresh = await add("src/other-path.ts");
+    s.clock.advance(3 * DAY);
+    await mkdir(join(s.stateDir, "sessions", name("o/r#9")), { recursive: true });
+    const text = () => readFile(findingsFile(s.stateDir), "utf8");
+    return { ...s, store, old, fresh, text };
+  }
+
+  it("closes the due ones, reports them and adds them up, without their text or path", async () => {
+    const { janitor, stateDir, store, old, fresh, clock } = await withFindings();
+    const report = await janitor.sweep();
+    expect(report.actions).toContain(`closed finding ${old}: seen once, 31 days ago`);
+    expect(report.counts).toMatchObject({ findings: 1, sessionFiles: 1 });
+    expect((await store.list()).map((f) => f.id)).toEqual([fresh]);
+    const lines = formatJanitorReport(report, false);
+    expect(lines.at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B removed; 1 finding closed.");
+    const log = await readFile(join(stateDir, "janitor.log"), "utf8");
+    expect(log).toContain(`closed finding ${old}`);
+    for (const shown of [log, lines.join("\n")]) {
+      expect(shown).not.toContain(WHAT);
+      expect(shown).not.toContain("path.ts");
+    }
+    clock.advance(28 * DAY);
+    await janitor.sweep();
+    clock.advance(DAY);
+    await janitor.sweep();
+    const state = await readJanitorState(stateDir);
+    expect([state.last.findings, state.total.findings]).toEqual([0, 2]);
+    expect(janitorStatusLines(state)).toContain("Findings closed then: 0. Since the first sweep: 2.");
+  });
+
+  it("only lists them in a dry run", async () => {
+    const { janitor, old, text } = await withFindings();
+    const before = await text();
+    const report = await janitor.sweep({ dryRun: true });
+    expect(report.actions).toContain(`would close finding ${old}: seen once, 31 days ago`);
+    expect(formatJanitorReport(report, true).at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B would be removed; 1 finding would be closed.");
+    expect(await text()).toBe(before);
+  });
+
+  it("says 1 day for one", async () => {
+    const { janitor, clock, store, old, fresh } = await withFindings({ config: { findingDays: 1 } });
+    await store.dismiss(old, "x", "owner");
+    clock.advance(-2 * DAY);
+    expect((await janitor.sweep()).actions).toContain(`closed finding ${fresh}: seen once, 1 day ago`);
+  });
+
+  it("does not write findings.json when nothing is due, or when janitor.findingDays is 0", async () => {
+    for (const findingDays of [32, 0]) {
+      const { janitor, clock, stateDir, text } = await withFindings({ config: { findingDays } });
+      if (findingDays === 0) clock.advance(3650 * DAY);
+      const before = await text();
+      const { ino } = await stat(findingsFile(stateDir));
+      expect((await janitor.sweep()).counts.findings).toBe(0);
+      expect(await text()).toBe(before);
+      // An atomic write would have put a new file in its place.
+      expect((await stat(findingsFile(stateDir))).ino).toBe(ino);
+    }
+  });
+
+  it("notes a findings.json it cannot read, leaves it, and counts the rest", async () => {
+    const { janitor, stateDir, text } = await withFindings();
+    await writeFile(findingsFile(stateDir), "{ broken");
+    const report = await janitor.sweep();
+    expect(report.notes).toContain("findings.json could not be read; klyro finding list says why");
+    expect(await text()).toBe("{ broken");
+    expect((await readJanitorState(stateDir)).last).toMatchObject({ findings: 0, sessionFiles: 1 });
+  });
+
+  it("notes a lock that is not free within 60 seconds, leaves the file, and counts the rest", async () => {
+    const { janitor, stateDir, clock, text } = await withFindings();
+    const before = await text();
+    await writeFile(join(stateDir, "findings.lock"), `${process.pid}\n`);
+    const start = clock.now();
+    const report = await janitor.sweep();
+    expect(clock.now() - start).toBe(60_000);
+    expect(report.notes).toContain("another klyro held the findings; the next sweep closes the old ones");
+    expect(await text()).toBe(before);
+    expect((await readJanitorState(stateDir)).last).toMatchObject({ findings: 0, sessionFiles: 1 });
+  });
+
+  it.each([
+    [Object.assign(new Error("ENOSPC: no space left on device, open '/state/findings.json'"), { code: "ENOSPC" }), "ENOSPC"],
+    [new TypeError("cannot read /state/findings.json"), "TypeError"],
+    [Object.assign(new Error("x"), { code: "/state/findings.json" }), "Error"],
+  ])("names an unexpected failure without its text or path, and counts the rest (%#)", async (error, why) => {
+    const { janitor, stateDir } = await withFindings();
+    const expire = vi.spyOn(FindingStore.prototype, "expire").mockRejectedValueOnce(error);
+    try {
+      const report = await janitor.sweep();
+      expect(report.notes).toContain(`the old findings could not be closed (${why}); the next sweep tries again`);
+      expect(formatJanitorReport(report, false).join("\n")).not.toContain("/state/");
+      expect((await readJanitorState(stateDir)).last).toMatchObject({ findings: 0, sessionFiles: 1 });
+    } finally {
+      expire.mockRestore();
+    }
+  });
+
+  it("closes them although the tracks cannot be read", async () => {
+    const { janitor, old, stateDir } = await withFindings({
+      tracks: async () => {
+        throw new Error("tracks.json: bad JSON");
+      },
+    });
+    const report = await janitor.sweep();
+    expect(report.actions).toContain(`closed finding ${old}: seen once, 31 days ago`);
+    expect((await readJanitorState(stateDir)).last.findings).toBe(1);
+  });
+
+  it("reads a janitor.json from before findings were counted, with its totals", async () => {
+    const { stateDir, janitor } = await setup();
+    const counts = { worktrees: 3, branches: 2, sessionFiles: 1, docker: 4, bytes: 5 };
+    await writeFile(join(stateDir, "janitor.json"), JSON.stringify({ version: 1, lastRun: 1, last: counts, total: counts }));
+    expect((await readJanitorState(stateDir)).total).toEqual({ ...counts, findings: 0 });
+    await janitor.sweep();
+    expect((await readJanitorState(stateDir)).total).toEqual({ ...counts, findings: 0 });
+  });
+});
+
 describe("Janitor: Docker", () => {
   const gone = name("o/r#1");
   const active = name("o/r#2");
@@ -811,6 +940,7 @@ describe("Janitor against real git", () => {
       registry: new SessionRegistry(join(stateDir, "sessions.json")),
       clerkState: async () => clerk,
       tracks: async () => new Map([["o/r#100", false]]),
+      findings: new FindingStore({ stateDir, clock: new FakeClock() }),
     });
   }
 

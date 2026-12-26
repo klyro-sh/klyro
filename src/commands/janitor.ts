@@ -7,12 +7,12 @@ import type { CommandIo } from "./tracks.js";
 /** `klyro janitor run|status`. */
 export function registerJanitorCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
-  const janitor = program.command("janitor").description("Clean up what workers left: worktrees, finished klyro/* branches, session files, Docker resources");
+  const janitor = program.command("janitor").description("Clean up what workers left: worktrees, finished klyro/* branches, session files, Docker resources; and close old findings");
 
   janitor
     .command("run")
-    .description("Sweep now; uncommitted or unpushed work is kept and listed, never removed")
-    .option("--dry-run", "list what would be removed and the space it frees; change nothing")
+    .description("Sweep now; uncommitted or unpushed work is kept and listed, never removed, and an old finding is closed, never removed")
+    .option("--dry-run", "list what would be removed, the space it frees and the findings it would close; change nothing")
     .option("--json", "print as JSON")
     .action(async (options: { dryRun?: boolean; json?: boolean }) => {
       const result = await janitorRun(deps, options.dryRun === true);
@@ -22,7 +22,7 @@ export function registerJanitorCommands(program: Command, deps: ContextDeps, io:
 
   janitor
     .command("status")
-    .description("Show what the last sweep found and removed")
+    .description("Show what the last sweep found, removed and closed")
     .option("--json", "print as JSON")
     .action(async (options: { json?: boolean }) => {
       const state = await readJanitorState(deps.paths.stateDir);
@@ -37,6 +37,7 @@ export function janitorStatusLines(state: JanitorState): string[] {
   const lines = [
     `Last sweep ${new Date(state.lastRun).toISOString()}: ${state.worktrees.count} worktrees left; those not in use hold ${formatBytes(state.worktrees.bytes)}.`,
     `Removed then: ${janitorCounts(state.last)}. Since the first sweep: ${janitorCounts(state.total)}.`,
+    `Findings closed then: ${state.last.findings}. Since the first sweep: ${state.total.findings}.`,
   ];
   if (state.tracks !== undefined) lines.splice(1, 0, `Worktrees and Docker skipped: ${state.tracks}.`);
   if (state.docker !== undefined) lines.push(`Docker skipped: ${state.docker}.`);

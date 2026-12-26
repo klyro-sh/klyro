@@ -333,6 +333,25 @@ describe("Improve: findings", () => {
     for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
+  it("counts the findings that expired in the last 30 days, and lists none of them", async () => {
+    const s = await serve();
+    const expired = (id: string, daysAgo: number) =>
+      finding(id, { seen: [{ at: "2026-10-01T12:00:00.000Z", session: "w1" }], expired: { at: new Date(new FakeClock().now() - daysAgo * 24 * 60 * 60_000).toISOString(), days: 30 } });
+    const view = async (findings: LoggedFinding[]) => {
+      await store(s.stateDir, findings);
+      return improveSchema.parse((await s.api("/api/improve")).body);
+    };
+    expect(await view([finding("N-aaaaaa"), expired("N-bbbbbb", 31)])).not.toHaveProperty("expired");
+    expect((await view([expired("N-bbbbbb", 30)])).expired).toEqual({ count: 1 });
+    const several = await view([finding("N-aaaaaa"), expired("N-bbbbbb", 1), expired("N-cccccc", 2)]);
+    expect(several.expired).toEqual({ count: 2 });
+    expect(several.findings.map((f) => f.id)).toEqual(["N-aaaaaa"]);
+    await writeFile(findingsFile(s.stateDir), "{ broken");
+    const broken = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(broken.findingsError).toBeDefined();
+    expect(broken).not.toHaveProperty("expired");
+  });
+
   it("writes a hidden or bidi character in a finding as its escape", async () => {
     const s = await serve();
     await store(s.stateDir, [finding("N-aaaaaa", { what: "safe \u202e txt.exe" })]);
