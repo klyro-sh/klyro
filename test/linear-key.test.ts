@@ -116,11 +116,11 @@ describe("klyro linear key", () => {
     ]);
   });
 
-  it("tells a missing key from a file it cannot use, whose problem it prints", async () => {
+  it("tells a missing key from a file it cannot use, whose problem goes to standard error", async () => {
     const w = await world();
     await writeFile(w.file, "   \n", { mode: 0o600 });
     expect(await w.key("status")).toMatchObject({ code: 0, out: expect.stringContaining("No Linear API key is set") });
-    const problem = async (text: string) => expect(await w.key("status")).toMatchObject({ code: 1, out: expect.stringContaining(text), err: "" });
+    const problem = async (text: string) => expect(await w.key("status")).toMatchObject({ code: 1, out: "", err: expect.stringContaining(text) });
     await writeFile(w.file, `${FIRST}\n${SECOND}\n`);
     await problem("on one line");
     await writeFile(w.file, FIRST);
@@ -128,7 +128,7 @@ describe("klyro linear key", () => {
     await problem("only you can read");
     const linked = await world();
     await symlink(w.file, linked.file);
-    expect(await linked.key("status")).toMatchObject({ code: 1, out: expect.stringContaining("must be a regular file") });
+    expect(await linked.key("status")).toMatchObject({ code: 1, out: "", err: expect.stringContaining("must be a regular file") });
     expect([...w.all, ...linked.all].join("")).not.toMatch(/fixture/);
   });
 

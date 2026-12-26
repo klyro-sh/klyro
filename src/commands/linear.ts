@@ -8,7 +8,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 
 export interface LinearIo {
   readonly out: (text: string) => void;
-  /** Writes to standard error: the prompts and warnings go there. */
+  /** Writes to standard error: the prompts, the warnings and a problem with the key file go there. */
   readonly err: (text: string) => void;
   readonly fail: () => void;
   /** Reads at most `maxBytes` of standard input. */
@@ -47,7 +47,7 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
       const status = linearKeyService(deps).status();
       if (status.state === "set") return print("A Linear API key is set.");
       if (status.state === "none") return print("No Linear API key is set. `klyro linear key set` sets one.");
-      print(status.message);
+      io.err(`${status.message}\n`);
       io.fail();
     });
 

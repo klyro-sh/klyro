@@ -1,13 +1,12 @@
 import { lstatSync, type Stats } from "node:fs";
 import { rm } from "node:fs/promises";
-import { join } from "node:path";
 import { loadConfig } from "../config.js";
 import { writeFileAtomic } from "../fsutil.js";
 import type { KlyroPaths } from "../paths.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
-import { linearKey } from "./config.js";
+import { linearKey, linearKeyFile } from "./config.js";
 
 export interface LinearKeyDeps {
   readonly paths: Pick<KlyroPaths, "configDir" | "configFile">;
@@ -38,7 +37,7 @@ export class LinearKey {
   private readonly file: string;
 
   constructor(private readonly deps: LinearKeyDeps) {
-    this.file = join(deps.paths.configDir, "linear.key");
+    this.file = linearKeyFile(deps.paths.configDir);
   }
 
   status(): LinearKeyStatus {
