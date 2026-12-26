@@ -160,6 +160,27 @@ describe.each(TRACKERS)("a finding in a $name ticket", ({ name, track, ticket: T
     await k.isFixed(second, other);
   });
 
+  it("is fixed in the second ticket one pull request closed, also when only a later run can settle it", async () => {
+    const k = await world();
+    k.board.set(other, { mark: "review", closed: false });
+    const second = await k.add(2);
+    await k.take(other, second);
+    await k.seen();
+    k.w.pulls = [pull("merged")];
+    k.close();
+    k.close(other);
+    const file = findingsFile(k.dir);
+    const good = await readFile(file, "utf8");
+    await writeFile(file, "{");
+    expect((await k.run()).notes).toContain(NOTE);
+    await writeFile(file, good);
+    await k.run();
+    await k.isFixed();
+    await k.isFixed(second, other);
+    await k.run();
+    expect((await k.events.read(parseTicketRef(track))).filter((e) => e.type === "merged").map((e) => e.ticket)).toEqual([T, other]);
+  });
+
   it("is open again when its ticket was closed by hand while ready", async () => {
     const k = await world();
     k.row(T).mark = "ready";

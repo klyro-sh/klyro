@@ -2126,7 +2126,15 @@ export class TrackRun {
     this.merged.set(t.toLowerCase(), pr);
     const key = await mergedEventKey(ticket, pr, () => this.deps.events.read(this.track));
     if (key === undefined) return;
-    this.emit(key, { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` });
+    const event: NewEvent = { type: "merged", ticket: t, pr, detail: `${pr} merged; ${t} is done` };
+    // A pull request merged by hand can close several tickets: when another one took the key, this one still gets its event.
+    if (!this.emit(key, event) && !(await this.mergeTold(t, pr))) this.emit(`${key}:${t.toLowerCase()}`, event);
+  }
+
+  /** Whether the `merged` event of `pr` for this ticket is queued, in the outbox or in the track's log. */
+  private async mergeTold(t: string, pr: string): Promise<boolean> {
+    const tells = (e: { readonly type?: unknown; readonly ticket?: unknown; readonly pr?: unknown }) => e.type === "merged" && e.ticket === t && e.pr === pr;
+    return this.pending.some((p) => tells(p.event)) || this.state.outbox.some((o) => tells(o.event)) || (await this.deps.events.read(this.track)).some(tells);
   }
 
   private workerSeen(t: string): void {
