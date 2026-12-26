@@ -17,12 +17,16 @@ import { UpdatesService } from "../src/updates.js";
 import { portalActions } from "../src/web/actions.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
-/** While set, a write of job-failures.json fails, and nothing else does. */
-const disk = vi.hoisted(() => ({ full: false }));
+/** `full`: a write of job-failures.json fails, and nothing else does. `sealed`: no lock can be made in the state folder. */
+const disk = vi.hoisted(() => ({ full: false, sealed: false }));
 vi.mock("../src/fsutil.js", async (importOriginal) => {
   const real = await importOriginal<typeof import("../src/fsutil.js")>();
   return {
     ...real,
+    ensurePrivateDir: async (dir: string) => {
+      if (disk.sealed) throw Object.assign(new Error("not writable"), { code: "EACCES" });
+      return real.ensurePrivateDir(dir);
+    },
     writeFileAtomic: async (...args: Parameters<typeof real.writeFileAtomic>) => {
       if (disk.full && args[0].endsWith("job-failures.json")) throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
       return real.writeFileAtomic(...args);
@@ -33,7 +37,7 @@ vi.mock("../src/fsutil.js", async (importOriginal) => {
 vi.mock("node:os", async (importOriginal) => ({ ...(await importOriginal<typeof import("node:os")>()), uptime: () => 30 * 24 * 3600 }));
 
 afterEach(() => {
-  disk.full = false;
+  Object.assign(disk, { full: false, sealed: false });
   vi.restoreAllMocks();
 });
 
@@ -390,18 +394,22 @@ describe("klyro daily", () => {
     expect(Object.keys(records).sort()).toEqual(["daily/snapshot", "daily/updates"]);
   });
 
-  it("adds one line, after one wait, when all five steps fail and the lock is held", async () => {
+  it.each<[string, (k: Awaited<ReturnType<typeof commands>>) => unknown, string, number]>([
+    ["the lock is held", (k) => k.holdLock(), LOCKED, 10_000],
+    ["the file cannot be written", () => (disk.full = true), LOCKED.replace("another klyro holds its lock", "ENOSPC"), 0],
+    ["the folder cannot be written", () => (disk.sealed = true), LOCKED.replace("another klyro holds its lock", "EACCES"), 0],
+  ])("adds one line, after at most one wait, when all five steps fail and %s", async (_name, breakIt, line, waited) => {
     const k = await commands();
     k.mocks.updates.mockRejectedValue(new Error("no git"));
     await k.configure("{");
-    await k.holdLock();
+    await breakIt(k);
     const { out, failed } = await k.klyro("daily");
     const lines = out.trim().split("\n");
     expect(failed).toBe(true);
     expect(lines).toHaveLength(6);
     expect(lines.slice(0, 5).every((line) => line.startsWith("failed: "))).toBe(true);
-    expect(lines[5]).toBe(LOCKED);
-    expect(k.clock.time - START).toBe(10_000);
+    expect(lines[5]).toBe(line);
+    expect(k.clock.time - START).toBe(waited);
   });
 });
 
