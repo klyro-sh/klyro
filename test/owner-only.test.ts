@@ -2,7 +2,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../src/owner-only.js";
 import { DECISION_POST_ALONE_REASON, guardBash, LENGTH_REASON, MENTION_HINT, TEXT_COMMAND_HINT, TEXT_COMMANDS } from "../src/plugin/hooks.js";
 import { Refusal } from "../src/refusal.js";
 import { WORKER_DENY } from "../src/sessions/sandbox.js";
@@ -30,6 +30,9 @@ const COMMANDS: ReadonlyArray<readonly [string, string]> = [
   ["config set gates.messagePeople decide", GATE_OWNER_ONLY],
   ["config set gates.breakingChanges decide", GATE_OWNER_ONLY],
   ['config set gates.folderTrust ["o/r"]', GATE_OWNER_ONLY],
+  ["config set sessions.worker.allowPreviewRuntime true", PREVIEW_RUNTIME_OWNER_ONLY],
+  ['config set sessions.worker {"allowPreviewRuntime":true}', PREVIEW_RUNTIME_OWNER_ONLY],
+  ['config set sessions {"worker":{"allowPreviewRuntime":true}}', PREVIEW_RUNTIME_OWNER_ONLY],
 ];
 
 /**
@@ -227,6 +230,21 @@ describe("guard", () => {
     for (const call of ["klyro config set maxWorkingSessions 4", "klyro config set gatesx 1", "klyro config get gates"]) expect(guardBash(call, "manager"), call).toBeUndefined();
   });
 
+  it("refuses the preview switch and its parents for every role, also without the session's variables, and leaves the other keys below them alone", () => {
+    for (const key of ["sessions.worker.allowPreviewRuntime", "sessions.worker", "sessions"]) {
+      const forms = [key, `"${key}"`, `'${key}'`, `-- ${key}`, key.replaceAll(".", '"."'), key.replaceAll(".", "\\.")];
+      for (const form of forms) {
+        const call = `klyro config set ${form} x`;
+        for (const command of [call, `env -u KLYRO_ROLE -u KLYRO_SESSION ${call}`]) for (const role of roles) expect(guardBash(command, role), `${role} ${command}`).toBe(PREVIEW_RUNTIME_OWNER_ONLY);
+      }
+      for (const role of roles) expect(guardBash(`sh -c "env -u KLYRO_ROLE -u KLYRO_SESSION klyro config set ${key} x"`, role), `${role} ${key}`).toBeDefined();
+    }
+    for (const key of ["sessions.worker.model", 'sessions."worker".model', "sessions.manager", "sessions.workers", "sessionsx", "sessions.worker.allowPreviewRuntimes"]) {
+      expect(guardBash(`klyro config set ${key} x`, "manager"), key).toBeUndefined();
+    }
+    expect(guardBash("klyro config get sessions.worker.allowPreviewRuntime", "manager")).toBeUndefined();
+  });
+
   it("refuses every POST route of the page but the update check, for every role", () => {
     const calls = API_ROUTES.filter((r) => r.method === "POST").map((r) => [r.path, `curl -X POST http://localhost:6767/api/v1${r.path.replace(/\{\w+\}/g, "d1")}`] as const);
     expect(calls.length).toBeGreaterThan(30);
@@ -316,6 +334,7 @@ describe("guard", () => {
     ["repeats of klyro", "klyro ".repeat(20_000)],
     ["options after klyro track", `klyro track${" -x".repeat(20_000)}`],
     ["options after klyro config set", `klyro config set${" -x".repeat(20_000)}`],
+    ["quotes in a key after klyro config set", `klyro config set sessions${`"'`.repeat(20_000)}`],
     ["separators after klyro change", `klyro change${" ".repeat(20_000)}`],
     ["repeats of klyro change", "klyro change ".repeat(20_000)],
     ["separators around klyro worker", `klyro${" ".repeat(20_000)}worker${" ".repeat(20_000)}`],
