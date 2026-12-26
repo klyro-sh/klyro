@@ -498,6 +498,9 @@ export class FakeCodeHost implements CodeHost {
         .filter((r) => !sameLogin(r.by, change.author))
         .map((r) => ({ id: r.id, state: r.state, author: r.by, commit: r.commit, ...(Number.isNaN(Date.parse(r.at)) ? {} : { submittedAt: r.at }) })),
       ...(newest !== undefined ? { authorCommentedAt: newest } : {}),
+      reviewerComments: change.comments
+        .filter((c) => change.history.some((r) => (r.writer ?? true) && (r.bot ?? false) === c.bot && sameLogin(r.by, c.author) && !sameLogin(r.by, change.author)))
+        .map((c) => ({ id: c.id, author: c.author, at: c.edited?.at ?? c.at })),
     };
   }
 

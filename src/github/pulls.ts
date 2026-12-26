@@ -872,8 +872,8 @@ query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
       state headRefOid reviewDecision
       author { login }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-      reviews(last: 50) { nodes { id state submittedAt author { login } commit { oid } } }
-      comments(last: 50) { nodes { createdAt author { login } } }
+      reviews(last: 50) { nodes { id state submittedAt authorCanPushToRepository author { __typename login } commit { oid } } }
+      comments(last: 50) { nodes { id createdAt lastEditedAt author { __typename login } } }
     }
   }
 }`;
@@ -886,13 +886,13 @@ interface GqlWait {
       reviewDecision: string | null;
       author: { login: string } | null;
       commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
-      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
-      comments: { nodes: Array<{ createdAt: string; author: { login: string } | null } | null> | null };
+      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; authorCanPushToRepository: boolean; author: GqlAuthor; commit: { oid: string } | null } | null> | null };
+      comments: { nodes: Array<{ id: string; createdAt: string; lastEditedAt: string | null; author: GqlAuthor } | null> | null };
     } | null;
   } | null;
 }
 
-/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, and when its author last commented. */
+/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, when its author last commented, and its reviewers' comments. */
 export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
   const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
   const pull = data.repository?.pullRequest;
@@ -902,6 +902,13 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
   // A PR or a comment without an author matches nobody.
   const authorCommentedAt = newestTime(
     (pull.comments.nodes ?? []).filter((c) => author !== "" && c?.author?.login.toLowerCase() === author).map((c) => c?.createdAt),
+  );
+  // A person can hold a bot's login, so an account is its type and its login.
+  const account = (a: NonNullable<GqlAuthor>) => `${a.__typename}:${a.login.toLowerCase()}`;
+  const reviewers = new Set(
+    (pull.reviews.nodes ?? []).flatMap((r) =>
+      r !== null && r.author !== null && r.authorCanPushToRepository === true && r.author.login.toLowerCase() !== author ? [account(r.author)] : [],
+    ),
   );
   return {
     state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
@@ -916,6 +923,10 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
         return { id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "", ...(submittedAt !== undefined ? { submittedAt } : {}) };
       }),
     ...(authorCommentedAt !== undefined ? { authorCommentedAt } : {}),
+    reviewerComments: (pull.comments.nodes ?? []).flatMap((c) => {
+      const at = newestTime([c?.createdAt, c?.lastEditedAt]);
+      return c !== null && c.author !== null && at !== undefined && reviewers.has(account(c.author)) ? [{ id: c.id, author: c.author.login, at }] : [];
+    }),
   };
 }
 
