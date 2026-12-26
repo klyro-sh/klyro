@@ -173,6 +173,14 @@ export const CRYPTO_INVENTORY = [
     quantumSafe: true,
     usedIn: ["src/remote/key-exchange.ts"],
   },
+  {
+    // npm's lockfile integrity is SHA-512; `klyro verify` compares tarballs with it.
+    name: "sha512",
+    primitive: "hash",
+    oid: "2.16.840.1.101.3.4.2.3",
+    quantumSafe: true,
+    usedIn: ["src/verify.ts"],
+  },
 ] as const satisfies readonly CryptoAlgorithm[];
 
 /**

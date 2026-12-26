@@ -1,0 +1,442 @@
+import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
+import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { Command } from "commander";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { registerVerifyCommands } from "../src/commands/verify.js";
+import { type Runner, type RunOptions, type RunResult, runProcess } from "../src/exec.js";
+import { resolvePaths } from "../src/paths.js";
+import { packTarballs, type VerifyDeps } from "../src/verify.js";
+
+const REGISTRY = "https://registry.npmjs.org/";
+const NOW = Date.UTC(2026, 11, 26, 9, 30);
+const VERIFIED = "249 packages have verified registry signatures";
+const OK: RunResult = { code: 0, stdout: "", stderr: "" };
+
+type Entry = Record<string, unknown>;
+type Files = Record<string, string>;
+
+let work: string;
+/** The fixture clone. */
+let root: string;
+let stateDir: string;
+/** Where the tests point TMPDIR. */
+let temp: string;
+let lock: Record<string, Entry>;
+/** The tarball each URL serves. */
+let served: Map<string, string>;
+
+const at = (path: string) => join(root, path);
+
+function put(path: string, content = ""): void {
+  mkdirSync(dirname(path), { recursive: true });
+  writeFileSync(path, content);
+}
+
+const integrityOf = (file: string) => `sha512-${createHash("sha512").update(readFileSync(file)).digest("base64")}`;
+const urlOf = (name: string) => `${REGISTRY}${name}/-/${name.replace(/^@.*\//, "")}-1.0.0.tgz`;
+
+/** Packs `files` as npm does, with whatever `extra` adds to the package folder. */
+function pack(files: Files, extra: (dir: string) => void = () => undefined): string {
+  const dir = mkdtempSync(join(work, "pack-"));
+  for (const [path, content] of Object.entries(files)) put(join(dir, "package", path), content);
+  extra(join(dir, "package"));
+  const file = join(dir, "packed.tgz");
+  execFileSync("tar", ["-czf", file, "-C", dir, "package"]);
+  return file;
+}
+
+function serve(url: string, tarball: string): Entry {
+  served.set(url, tarball);
+  return { version: "1.0.0", resolved: url, integrity: integrityOf(tarball) };
+}
+
+/** Installs a package at `key` and names it in the lock. */
+function install(key: string, files: Files, fields: Entry = {}, tarball = pack(files)): void {
+  for (const [path, content] of Object.entries(files)) put(at(`${key}/${path}`), content);
+  lock[key] = { ...serve(urlOf(key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length)), tarball), ...fields };
+}
+
+const A_FILES: Files = { "index.js": "module.exports = 1;\n", "other.js": "module.exports = 2;\n", "lib/deep.js": "deep\n", "package.json": "{}\n" };
+
+/** Copies `path` aside and puts a symlink to the copy in its place. */
+function linkToCopy(path: string): void {
+  const copy = join(mkdtempSync(join(work, "copy-")), "copy");
+  cpSync(at(path), copy, { recursive: true, verbatimSymlinks: true });
+  rmSync(at(path), { recursive: true });
+  symlinkSync(copy, at(path));
+}
+
+beforeEach(() => {
+  work = realpathSync(mkdtempSync(join(tmpdir(), "verify-test-")));
+  [root, stateDir, temp] = [join(work, "clone"), join(work, "state"), join(work, "tmp")];
+  mkdirSync(join(root, "node_modules"), { recursive: true });
+  mkdirSync(temp);
+  vi.stubEnv("TMPDIR", temp);
+  lock = {};
+  served = new Map();
+  install("node_modules/a", A_FILES, { bin: { a: "index.js" } });
+  install("node_modules/@s/x", { "x.js": "x\n" });
+  install("node_modules/a/node_modules/b", { "b.js": "b\n" });
+  lock["node_modules/opt"] = { ...serve(urlOf("opt"), pack({ "opt.js": "opt\n" })), optional: true };
+});
+
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(work, { recursive: true, force: true });
+});
+
+interface Options {
+  readonly args?: readonly string[];
+  /** What `npm audit signatures` answers. */
+  readonly audit?: Partial<RunResult>;
+  readonly fetchTarballs?: VerifyDeps["fetchTarballs"];
+  /** The text of package-lock.json; null for no file. */
+  readonly lockText?: string | null;
+}
+
+interface Call {
+  readonly program: string;
+  readonly args: readonly string[];
+  readonly options: RunOptions | undefined;
+}
+
+async function verify(options: Options = {}) {
+  const calls: Call[] = [];
+  const tarErrors: string[] = [];
+  const run: Runner = async (program, args, runOptions) => {
+    calls.push({ program, args, options: runOptions });
+    if (program === "npm" && args[0] === "audit") return { ...OK, stdout: `audited 3 packages\n\n${VERIFIED}\n`, ...options.audit };
+    if (program !== "tar") throw new Error(`unexpected program ${program}`);
+    const result = await runProcess(program, args, runOptions);
+    if (result.code !== 0) tarErrors.push(result.stderr);
+    return result;
+  };
+  const fetches: (readonly string[])[] = [];
+  const fetchTarballs: VerifyDeps["fetchTarballs"] = async (urls, dir) => {
+    fetches.push(urls);
+    if (options.fetchTarballs !== undefined) return options.fetchTarballs(urls, dir);
+    return serveAll(urls, dir);
+  };
+  const lockText = options.lockText === undefined ? JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "clone" }, ...lock } }) : options.lockText;
+  if (lockText !== null) writeFileSync(at("package-lock.json"), lockText);
+  let out = "";
+  const fail = vi.fn();
+  const env = { HOME: work };
+  const program = new Command();
+  registerVerifyCommands(
+    program,
+    { env, paths: resolvePaths(env, work), run: async () => { throw new Error("the override was not used"); } },
+    { out: (text) => (out += text), fail },
+    { run, root, stateDir, clock: { now: () => NOW, sleep: async () => undefined }, fetchTarballs },
+  );
+  await program.parseAsync(["node", "klyro", "verify", ...(options.args ?? [])]);
+  const lines = out.split("\n").slice(0, -1);
+  return { lines, out, fails: fail.mock.calls.length, calls, fetches, tarErrors, dependencies: lines[0] ?? "", signatures: lines[1] ?? "" };
+}
+
+/** Serves the tarballs under names that say nothing about them. */
+async function serveAll(urls: readonly string[], dir: string): Promise<RunResult> {
+  urls.forEach((url, i) => copyFileSync(served.get(url) ?? "", join(dir, `file-${i}`)));
+  return OK;
+}
+
+async function expectProblem(text: string): Promise<void> {
+  const result = await verify();
+  expect(result.dependencies).toMatch(/^fail dependencies: /);
+  expect(result.dependencies).toContain(text);
+  expect(result.fails).toBe(1);
+}
+
+describe("klyro verify: dependencies", () => {
+  it("passes a clean install and counts the optional package that is not there", async () => {
+    const result = await verify();
+    expect(result.lines).toEqual(["pass dependencies: 3 packages match package-lock.json (1 optional not installed)", `pass signatures: ${VERIFIED}`]);
+    expect(result.fails).toBe(0);
+  });
+
+  it.each<[string, string, () => void]>([
+    ["a changed byte", "node_modules/a: changed file index.js", () => put(at("node_modules/a/index.js"), "module.exports = 3;\n")],
+    ["a changed file in a subfolder", "node_modules/a: changed file lib/deep.js", () => put(at("node_modules/a/lib/deep.js"), "deeq\n")],
+    ["an added file", "node_modules/a: extra file new.js", () => put(at("node_modules/a/new.js"))],
+    ["a deleted file", "node_modules/a: missing file other.js", () => rmSync(at("node_modules/a/other.js"))],
+    ["a removed package", "node_modules/@s/x: missing", () => rmSync(at("node_modules/@s/x"), { recursive: true })],
+    ["a symlink inside a package", "node_modules/a: unexpected symlink link.js", () => symlinkSync("index.js", at("node_modules/a/link.js"))],
+    ["a package the lock does not have", "node_modules/evil: not in package-lock.json", () => mkdirSync(at("node_modules/evil"))],
+    ["one nested in a package", "node_modules/a/node_modules/evil: not in package-lock.json", () => mkdirSync(at("node_modules/a/node_modules/evil"))],
+    ["one in a package with no nested ones", "node_modules/@s/x/node_modules/evil: not in package-lock.json", () => mkdirSync(at("node_modules/@s/x/node_modules/evil"), { recursive: true })],
+    ["one in a scope", "node_modules/@s/evil: not in package-lock.json", () => mkdirSync(at("node_modules/@s/evil"))],
+    ["one in a scope the lock does not have", "node_modules/@t/y: not in package-lock.json", () => mkdirSync(at("node_modules/@t/y"), { recursive: true })],
+    ["a file in node_modules", "node_modules/a.js: unexpected file", () => put(at("node_modules/a.js"))],
+    ["a symlink in node_modules", "node_modules/z: unexpected symlink", () => symlinkSync("a", at("node_modules/z"))],
+    ["a symlink in place of a package", "node_modules/a: unexpected symlink", () => linkToCopy("node_modules/a")],
+    ["a symlink in place of a scope", "node_modules/@s: unexpected symlink", () => linkToCopy("node_modules/@s")],
+    ["a symlink in place of a nested node_modules", "node_modules/a/node_modules: unexpected symlink", () => linkToCopy("node_modules/a/node_modules")],
+  ])("fails on %s", async (_what, text, change) => {
+    change();
+    await expectProblem(text);
+  });
+
+  it("fails without node_modules, or with a symlink in its place, and fetches nothing", async () => {
+    linkToCopy("node_modules");
+    const linked = await verify();
+    expect(linked.dependencies).toBe("fail dependencies: node_modules: unexpected symlink");
+    rmSync(at("node_modules"));
+    const missing = await verify();
+    expect(missing.dependencies).toBe("fail dependencies: node_modules: missing");
+    expect([...linked.fetches, ...missing.fetches]).toEqual([]);
+  });
+
+  it("requests a tarball two entries share once, and compares both", async () => {
+    install("node_modules/b", { "b.js": "b\n" }, {}, served.get(urlOf("b")));
+    const result = await verify();
+    expect(result.dependencies).toBe("pass dependencies: 4 packages match package-lock.json (1 optional not installed)");
+    expect(result.fetches).toEqual([[urlOf("a"), urlOf("@s/x"), urlOf("b")]]);
+  });
+
+  it.each<[string, VerifyDeps["fetchTarballs"]]>([
+    ["has other bytes", async (urls, dir) => {
+      served.set(urlOf("a"), pack({ ...A_FILES, "index.js": "changed\n" }));
+      return serveAll(urls, dir);
+    }],
+    ["is left out", async (urls, dir) => serveAll(urls.filter((url) => url !== urlOf("a")), dir)],
+  ])("extracts nothing for an entry whose tarball %s", async (_what, fetchTarballs) => {
+    const result = await verify({ fetchTarballs });
+    expect(result.dependencies).toBe("fail dependencies: node_modules/a: no tarball matches package-lock.json");
+    // One each for @s/x and b.
+    expect(result.calls.filter((call) => call.program === "tar")).toHaveLength(2);
+  });
+
+  it("calls an entry it cannot anchor not checkable", async () => {
+    const entry = lock["node_modules/a"];
+    for (const [i, fields] of [{ resolved: "git+https://example.com/a.git" }, { integrity: undefined }, { integrity: "sha1-abc" }, { link: true }, { inBundle: true }].entries()) {
+      lock[`node_modules/n${i}`] = { ...entry, ...fields };
+      const result = await verify();
+      expect(result.dependencies, JSON.stringify(fields)).toBe(`fail dependencies: node_modules/n${i}: not checkable`);
+      delete lock[`node_modules/n${i}`];
+    }
+  });
+
+  it.each(["node_modules/../x", "node_modules/./x", "node_modules//x", "../x", "node_modules/a/../../../x"])("calls the key %s not checkable", async (key) => {
+    lock[key] = { ...lock["node_modules/a"] };
+    expect((await verify()).dependencies).toBe(`fail dependencies: ${key}: not checkable`);
+  });
+
+  it("gives npm's reason for a failed fetch", async () => {
+    const failed = (stderr: string) => verify({ fetchTarballs: async () => ({ code: 1, stdout: "", stderr }) });
+    expect((await failed("npm error code E404\nnpm error 404 Not Found\n")).dependencies).toBe("fail dependencies: could not fetch tarballs: npm error 404 Not Found");
+    expect((await failed("")).dependencies).toBe("fail dependencies: could not fetch tarballs: exit 1");
+    mkdirSync(at("node_modules/evil"));
+    expect((await failed("")).dependencies).toBe("fail dependencies: could not fetch tarballs: exit 1; node_modules/evil: not in package-lock.json");
+  });
+
+  it("fails on a tarball tar cannot read", async () => {
+    const plain = join(work, "plain.tgz");
+    writeFileSync(plain, "not gzip\n");
+    lock["node_modules/@s/x"] = serve(urlOf("@s/x"), plain);
+    const result = await verify();
+    const first = result.tarErrors[0]?.split("\n")[0] ?? "";
+    expect(first).not.toBe("");
+    expect(result.dependencies).toBe(`fail dependencies: node_modules/@s/x: could not extract: ${first}`);
+  });
+
+  it("skips a tarball's link out of its folder, which npm does not install", async () => {
+    const outside = join(work, "outside");
+    put(join(outside, "secret.txt"), "fake-test-token\n");
+    const tarball = pack(A_FILES, (dir) => symlinkSync(outside, join(dir, "out")));
+    lock["node_modules/a"] = { ...serve(urlOf("a"), tarball), bin: { a: "index.js" } };
+    const result = await verify();
+    expect(result.dependencies).toBe("pass dependencies: 3 packages match package-lock.json (1 optional not installed)");
+    expect(result.out).not.toContain("secret.txt");
+  });
+
+  it("fails on a named pipe in a tarball", async () => {
+    lock["node_modules/a"] = serve(urlOf("a"), pack(A_FILES, (dir) => execFileSync("mkfifo", [join(dir, "pipe")])));
+    await expectProblem("node_modules/a: unexpected other in tarball pipe");
+  });
+
+  it("allows what npm and the build tools write into the top node_modules, and nothing else with a dot", async () => {
+    put(at("node_modules/.package-lock.json"));
+    put(at("node_modules/.zuke-installed"));
+    for (const name of [".vite", ".vite-temp", ".vitest-cache"]) put(at(`node_modules/${name}/x`));
+    expect((await verify()).fails).toBe(0);
+    mkdirSync(at("node_modules/.evil"));
+    mkdirSync(at("node_modules/a/node_modules/.vite"));
+    put(at("node_modules/@s/.x"));
+    const { dependencies } = await verify();
+    for (const text of ["node_modules/.evil: unexpected folder", "node_modules/a/node_modules/.vite: unexpected folder", "node_modules/@s/.x: unexpected file"]) {
+      expect(dependencies).toContain(text);
+    }
+  });
+
+  it("allows a .bin link its package declares", async () => {
+    mkdirSync(at("node_modules/.bin"));
+    symlinkSync("../a/index.js", at("node_modules/.bin/a"));
+    expect((await verify()).dependencies).toMatch(/^pass /);
+  });
+
+  it.each([
+    ["a", "../../evil.sh"],
+    ["a", "../a/other.js"],
+    ["b", "../a/index.js"],
+  ])("refuses the .bin link %s to %s", async (name, target) => {
+    mkdirSync(at("node_modules/.bin"));
+    symlinkSync(target, at(`node_modules/.bin/${name}`));
+    await expectProblem(`node_modules/.bin/${name}: unexpected bin`);
+  });
+
+  it("refuses a .bin link in another node_modules than its package's", async () => {
+    mkdirSync(at("node_modules/a/node_modules/.bin"));
+    symlinkSync("../../index.js", at("node_modules/a/node_modules/.bin/a"));
+    await expectProblem("node_modules/a/node_modules/.bin/a: unexpected bin");
+  });
+
+  it("refuses a file in .bin, and a file in its place", async () => {
+    put(at("node_modules/.bin/c"));
+    await expectProblem("node_modules/.bin/c: unexpected bin");
+    rmSync(at("node_modules/.bin"), { recursive: true });
+    put(at("node_modules/.bin"));
+    await expectProblem("node_modules/.bin: unexpected file");
+  });
+
+  it("fails when there was nothing to compare", async () => {
+    lock = { "node_modules/opt": lock["node_modules/opt"] ?? {} };
+    rmSync(at("node_modules"), { recursive: true });
+    mkdirSync(at("node_modules"));
+    const result = await verify();
+    expect(result.dependencies).toBe("fail dependencies: no packages to check");
+    expect(result.fetches).toEqual([]);
+  });
+
+  it("fails without a lock it can read", async () => {
+    expect((await verify({ lockText: null })).dependencies).toBe("fail dependencies: cannot read package-lock.json: not found");
+    for (const lockText of ["{", '{"lockfileVersion":3}', '{"packages":[]}', "null"]) {
+      expect((await verify({ lockText })).dependencies).toBe("fail dependencies: cannot read package-lock.json: no packages");
+    }
+  });
+
+  it("lists five problems and counts the rest, with control characters escaped", async () => {
+    for (let i = 0; i < 7; i++) put(at(`node_modules/a/new-${i}\u001b.js`));
+    const { dependencies } = await verify();
+    expect(dependencies.split("; ")).toHaveLength(6);
+    expect(dependencies).toMatch(/; and 2 more$/);
+    expect(dependencies).toContain("extra file new-0\\u001b.js");
+    expect(dependencies).not.toContain("\u001b");
+  });
+
+  it("lists five of seven changed files", async () => {
+    const files = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`f${i}.js`, "before\n"]));
+    install("node_modules/@s/x", { "x.js": "x\n", ...files });
+    for (const name of Object.keys(files)) put(at(`node_modules/@s/x/${name}`), "after\n");
+    expect((await verify()).dependencies).toBe(
+      `fail dependencies: ${[0, 1, 2, 3, 4].map((i) => `node_modules/@s/x: changed file f${i}.js`).join("; ")}; and 2 more`,
+    );
+  });
+});
+
+describe("klyro verify: signatures", () => {
+  it.each<[string, Partial<RunResult>, string]>([
+    ["one verified package", { stdout: "audited 1 package\n\n1 package has a verified registry signature\n" }, "pass signatures: 1 package has a verified registry signature"],
+    ["several verified packages", { stdout: `${VERIFIED}\n` }, `pass signatures: ${VERIFIED}`],
+    ["success with other output", { stdout: "audited 3 packages\n" }, "fail signatures: npm reported no verified registry signatures"],
+    ["success with no output", { stdout: "" }, "fail signatures: npm reported no verified registry signatures"],
+    [
+      "a missing signature",
+      { code: 1, stdout: "audited 3 packages\n\n1 package has a missing registry signature but the registry is providing signing keys:\n\na@1.0.0\n", stderr: "Command failed: npm audit signatures" },
+      "fail signatures: 1 package has a missing registry signature but the registry is providing signing keys:",
+    ],
+    ["an invalid signature", { code: 1, stdout: "1 package has an invalid registry signature:\n", stderr: "Command failed: npm audit signatures" }, "fail signatures: 1 package has an invalid registry signature:"],
+    ["no network", { code: 1, stdout: "", stderr: "npm error code ENOTFOUND\nnpm error network down\n" }, "fail signatures: npm error network down"],
+    ["no npm", { code: 127, stdout: "", stderr: "npm: not found" }, "fail signatures: npm not found"],
+    ["a failure with no output", { code: 1, stdout: "", stderr: "" }, "fail signatures: exit 1"],
+  ])("reads %s", async (_what, audit, line) => {
+    const result = await verify({ audit });
+    expect(result.signatures).toBe(line);
+    expect(result.fails).toBe(line.startsWith("pass") ? 0 : 1);
+  });
+
+  it("runs npm in the clone with options that keep the owner's npm config from changing the text", async () => {
+    const { calls } = await verify();
+    expect(calls.filter((call) => call.program === "npm")).toEqual([
+      { program: "npm", args: ["audit", "signatures", "--no-json", "--no-color", "--loglevel=error", `--registry=${REGISTRY}`], options: { cwd: root, timeoutMs: 300_000 } },
+    ]);
+  });
+});
+
+it("packTarballs runs npm pack on the URLs, in the folder", async () => {
+  const run = vi.fn<Runner>(async () => OK);
+  await expect(packTarballs(run)([urlOf("a"), urlOf("b")], "/fetched")).resolves.toEqual(OK);
+  expect(run.mock.calls).toEqual([
+    [
+      "npm",
+      ["pack", "--loglevel=error", "--prefer-offline", "--ignore-scripts", "--allow-remote=all", `--registry=${REGISTRY}`, "--pack-destination", "/fetched", urlOf("a"), urlOf("b")],
+      { cwd: "/fetched", timeoutMs: 600_000 },
+    ],
+  ]);
+});
+
+describe("klyro verify: the result", () => {
+  it("prints JSON and keeps the same object in verify.json, owner-only", async () => {
+    const { lines, fails } = await verify({ args: ["--json"] });
+    expect(lines).toHaveLength(1);
+    const printed: unknown = JSON.parse(lines[0] ?? "");
+    expect(printed).toEqual({
+      at: new Date(NOW).toISOString(),
+      root,
+      checks: [
+        { name: "dependencies", status: "pass", detail: "3 packages match package-lock.json (1 optional not installed)" },
+        { name: "signatures", status: "pass", detail: VERIFIED },
+      ],
+    });
+    expect(fails).toBe(0);
+    const file = join(stateDir, "verify.json");
+    expect(JSON.parse(readFileSync(file, "utf8"))).toEqual(printed);
+    expect(statSync(file).mode & 0o777).toBe(0o600);
+  });
+
+  it("fails once with --json, and once when both checks fail", async () => {
+    put(at("node_modules/a/index.js"), "changed\n");
+    expect((await verify({ args: ["--json"] })).fails).toBe(1);
+    expect((await verify({ audit: { code: 1, stdout: "" } })).fails).toBe(1);
+  });
+
+  it.each([[[]], [["--json"]]])("warns when the result cannot be kept, with the exit code of the checks (%j)", async (args: string[]) => {
+    writeFileSync(stateDir, "");
+    const clean = await verify({ args });
+    expect(clean.lines.at(-1)).toMatch(/^warning: could not record the result: ./);
+    expect(clean.fails).toBe(0);
+    if (args.length > 0) expect(JSON.parse(clean.lines[0] ?? "")).toMatchObject({ root });
+    put(at("node_modules/a/index.js"), "changed\n");
+    const changed = await verify({ args });
+    expect(changed.lines.at(-1)).toMatch(/^warning: /);
+    expect(changed.fails).toBe(1);
+  });
+
+  it("leaves no temp folder after a pass, a fail or an error, and an error stops neither the other check nor the record", async () => {
+    const left = () => readdirSync(temp).filter((name) => name.startsWith("klyro-verify-"));
+    let during: string[] = [];
+    await verify({
+      fetchTarballs: async (urls, dir) => {
+        during = left();
+        return serveAll(urls, dir);
+      },
+    });
+    expect(during).toHaveLength(1);
+    expect(left()).toEqual([]);
+    renameSync(at("node_modules/a/index.js"), at("node_modules/a/moved.js"));
+    expect((await verify()).fails).toBe(1);
+    expect(left()).toEqual([]);
+    rmSync(join(stateDir, "verify.json"));
+    const thrown = await verify({
+      fetchTarballs: async () => {
+        throw new Error("boom");
+      },
+    });
+    expect(thrown.lines).toEqual(["fail dependencies: error: boom", `pass signatures: ${VERIFIED}`]);
+    expect(thrown.fails).toBe(1);
+    expect(left()).toEqual([]);
+    expect(existsSync(join(stateDir, "verify.json"))).toBe(true);
+  });
+});
