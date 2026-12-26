@@ -129,3 +129,39 @@ Klyro has its own small component library in [`web/src/components/`](../web/src/
 9. **Native elements and keyboard.** Every interactive component renders a native `button`, `input` or `select`, so keyboard use comes from the browser. A link row is a native `a`. No component puts `onClick` on a `div` or `span`, or sets a negative `tabIndex`. One exception: `Tabs` computes a `tabIndex` of -1 for its roving tabindex (`tabIndex={selected ? 0 : -1}`), only in `tabs.tsx` and never as a literal.
 10. **360px.** No `width`, `min-width` or `flex-basis` in `components.css` is above `20rem` or `300px`, and no unit but those two and `%` is used. Fields are `width: 100%` of their container, and a table scrolls inside `k-table-wrap`.
 11. **Safe rendering.** Views feed GitHub text into these components. No component uses `style={{`, `setAttribute("style"`, a `.style` write other than `Menu`'s `element.style.setProperty("top" | "left", px)` for the coordinates `placePopover` computes (a `.test.tsx` beside it may read an inline style), `dangerouslySetInnerHTML`, or an `href` or `src` attribute, and text renders only as React children, which React escapes. One exception: `link-row.tsx` has `href={target.href}`, in that form only, with the address `linkTarget` checked. The prop is `to`, so the rule holds everywhere else.
+
+## Track Studio (planned, not built)
+
+Nothing of this is built; klyro-sh/klyro#689 builds it. [SPEC.md](../SPEC.md#track-studio-planned-not-built) says what the Studio does, at which addresses, and which ticket builds each part.
+
+- The Studio is a new kind of screen: a conversation beside an editable plan. It keeps the design rules: the title says which draft, and the line under it says what is true now. Each screen has one primary button, as this table says:
+
+  | State | Primary button |
+  | --- | --- |
+  | The list of drafts | New track |
+  | New track | Start the author |
+  | `published`, and its manager does not run | Start its manager |
+  | `published` | none |
+  | `abandoned` | none |
+  | Publishing runs | none |
+  | An edit is unsaved, and publishing has not begun | Save as revision N |
+  | The approval step, and the revision shown is not the newest | Show revision N |
+  | The approval step, and the draft can be signed | Sign and approve revision N |
+  | `approved`, and the approval no longer counts, whether publishing began or not | Review and approve |
+  | Publishing stopped | Continue publishing |
+  | `approved` | Publish |
+  | `in-review` | Review and approve |
+  | `draft`, a question waits for the owner | Send answer; when the author stopped, Send and resume, or Resume with nothing typed |
+  | `draft`, a message is typed | Send, or Send and resume when the author stopped |
+  | `draft`, with tickets, the checks of the newest revision have answered with no error and none that could not run, and the author is not writing | Ask for a review |
+  | `draft`, the author stopped | Resume |
+  | `draft`, anything else | Send |
+
+  The first row that fits from the top wins. Every other button on the screen is secondary, and "Review and approve" is off while an edit is unsaved.
+- The list of drafts and New track are ordinary screens, with no conversation: the list's title is Studio, with its count of drafts under it, and New track's title is the question "What should be built?".
+- The one departure from "List and detail": on a wide screen an open ticket takes the place of the plan and not a place beside the ticket list, because the conversation stays in view. The owner chose it on 26 December 2026.
+- On a phone: the Studio is reached through More; in a draft, the tabs Talk, Plan, Order and History stand in one row, one shown at a time. On a wide screen: Plan, Order and History, beside the conversation.
+- In New track each repository is a `Checkbox`; one that is picked has a `Select` beside it, "Change it" or "Only read it".
+- What is reused: `Button`, `TextField`, `Select`, `Checkbox`, `Tabs`, `ListRow`, `LinkRow` (the row in More), `ListField`, `SaveBar`, `FactList`, `ListDetail` (History), `Menu`, `EmptyState`, `ErrorState`, `useChosen`.
+- What is new in `web/src/components/`, each with the ticket that adds it: `Message` (klyro-sh/klyro#712; who, when, the text and the revision it led to; a question that waits has a `--warn-edge` border), `CheckNote` (klyro-sh/klyro#715; an error and a check that could not run on `--bad-soft`, a warning on `--warn-soft`, each starting with its word), and an Edit action per item in `ListField` (klyro-sh/klyro#713).
+- The page's own layout rules go into `web/src/views/studio/studio.css`, with classes that start with `studio-`. No new token is needed.

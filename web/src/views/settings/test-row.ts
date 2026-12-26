@@ -11,7 +11,7 @@ export const APPLIES = {
   now: "Takes effect at once.",
   "next-session": "Applies to sessions started after the change.",
   restart: "Applies after klyro inbox serve restarts.",
-  "remote-setup": "Applies the next time remote access is set up; if it is on, turn it off first.",
+  "remote-setup": "Applies the next time remote access is set up.",
 } as const satisfies Record<SettingHelp["takesEffect"], string>;
 
 export const moreOf = (row: HTMLElement): HTMLDetailsElement => {

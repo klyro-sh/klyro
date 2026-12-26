@@ -4,7 +4,7 @@ import { z } from "zod";
 import { type Clock, systemClock } from "../clock.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
-import type { CodeHost, HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
+import type { CodeHost, HeadChecks, ReviewerComment, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 import { readBudget } from "../github/budget.js";
 import { budgetLow, guardLogLine, noteOnce, resetTime } from "../github/budget-guard.js";
 import { getLinked } from "../github/linked-cache.js";
@@ -13,7 +13,7 @@ import { Refusal } from "../refusal.js";
 import { sessionDir } from "./activity.js";
 import { SessionRegistry } from "./registry.js";
 
-export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
+export type { HeadChecks, ReviewerComment, ReviewSnapshot, SeenReview } from "../codehost/codehost.js";
 
 /**
  * `klyro worker wait-review`: a worker waits, in code, for the review of its
@@ -24,8 +24,9 @@ export type { HeadChecks, ReviewSnapshot, SeenReview } from "../codehost/codehos
  * Claude Code wakes the session when it exits. While it waits it makes one
  * small GraphQL read per poll: every minute for its first 10 minutes, then
  * every 2 minutes, since every Klyro job shares the owner's one API budget.
- * It stops when a review lands or an approval stands and the head's checks
- * are done, when the PR is merged or closed, or at its timeout.
+ * It stops when a review lands, an approval stands or a reviewer posts only a
+ * comment and the head's checks are done, when the PR is merged or closed, or
+ * at its timeout.
  */
 
 /** Time between reads of the PR, for the first WAIT_SLOW_AFTER_MS of a wait. */
@@ -38,7 +39,7 @@ export const WAIT_SLOW_AFTER_MS = 10 * 60_000;
 export const WAIT_TIMEOUT_MS = 30 * 60_000;
 /** The longest wait a worker may ask for: a background shell should not outlive the review by hours. */
 export const WAIT_TIMEOUT_MAX_MS = 120 * 60_000;
-/** Once a review landed or an approval showed on the head, how long to wait more for the head's checks before saying they still run. */
+/** Once a review or a reviewer's comment landed, or an approval showed on the head, how long to wait more for the head's checks before saying they still run. */
 export const CHECKS_GRACE_MS = 10 * 60_000;
 /** Failed reads in a row a wait rides out (a 502, a rate-limit answer) before it gives up. */
 export const MAX_READ_FAILURES = 5;
@@ -46,6 +47,8 @@ export const MAX_READ_FAILURES = 5;
 export type WaitOutcome =
   | { readonly kind: "reviewed"; readonly snapshot: ReviewSnapshot; readonly fresh: readonly SeenReview[] }
   | { readonly kind: "approved"; readonly snapshot: ReviewSnapshot }
+  /** A reviewer posted a comment and no review; never an approval. */
+  | { readonly kind: "commented"; readonly snapshot: ReviewSnapshot; readonly comments: readonly ReviewerComment[] }
   | { readonly kind: "merged" | "closed"; readonly snapshot: ReviewSnapshot }
   | { readonly kind: "timeout"; readonly snapshot: ReviewSnapshot };
 
@@ -69,6 +72,7 @@ export interface WaitDeps {
    * The wait follows a review request with nothing to push: a changes-requested
    * review already on the head counts as new only when it was submitted at or
    * after the PR author's newest comment, which is that request or came after it.
+   * A reviewer's comment newer than that one counts as new too.
    */
   readonly afterRequest?: boolean;
 }
@@ -114,6 +118,11 @@ export function waitBudget(stateDir: string, clock: Clock, percent: number, writ
  * An approval that is not a new review ends the wait only once the head's
  * checks are settled, since GitHub moves an approval to a new head while that
  * head's own review still runs. A new review goes before it.
+ *
+ * A reviewer that keeps an open finding and has nothing new to say on a line
+ * posts only its summary comment, and no review. Such a comment ends the wait
+ * too, under the rules of CommentHold, when there is no new review and no
+ * approval on the head.
  */
 export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   const timeoutMs = deps.timeoutMs ?? WAIT_TIMEOUT_MS;
@@ -138,6 +147,11 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
   let landedAt: number | undefined = first.length > 0 ? start : undefined;
   let failures = 0;
   const approval = new ApprovalHold();
+  const comments = new CommentHold(
+    snapshot,
+    start,
+    (c) => deps.afterRequest === true && !approvedAtStart && Date.parse(c.at) > Date.parse(requestedAt ?? ""),
+  );
   if (approvedAtStart && approval.settled(snapshot, deps.clock.now())) return { kind: "approved", snapshot };
   // At the timeout an approval on the head ends the wait as approved, unless a new review goes before it.
   const atTimeout = (): WaitOutcome => ({ kind: approvedOnHead(snapshot) && freshOnHead(snapshot, before).length === 0 ? "approved" : "timeout", snapshot });
@@ -159,9 +173,11 @@ export async function waitForReview(deps: WaitDeps): Promise<WaitOutcome> {
     }
     if (snapshot.state !== "open") return { kind: snapshot.state, snapshot };
     const approvalSettled = approval.settled(snapshot, deps.clock.now());
+    const commented = comments.settled(snapshot, deps.clock.now());
     const fresh = freshOnHead(snapshot, before);
     if (fresh.length === 0) {
       if (approvalSettled) return { kind: "approved", snapshot };
+      if (commented.length > 0) return { kind: "commented", snapshot, comments: commented };
       previous = undefined;
       landedAt = undefined;
       continue;
@@ -213,6 +229,50 @@ class ApprovalHold {
     const left = this.held.since + CHECKS_GRACE_MS - now;
     return left > 0 ? left : Infinity;
   }
+}
+
+/**
+ * Follows the comments of the PR's reviewers from read to read, until one that
+ * is new may end the wait. New is a comment the first read did not show, or one
+ * edited since. A comment names no commit, so a new head drops every comment
+ * up to the read that shows it: those may be about the head before.
+ */
+class CommentHold {
+  private head: string;
+  private before: ReadonlySet<string>;
+  private held: { readonly key: string; readonly since: number } | undefined;
+
+  /** `answers` says which comments of the first read count as new all the same. */
+  constructor(first: ReviewSnapshot, now: number, answers: (comment: ReviewerComment) => boolean) {
+    this.head = first.headSha;
+    this.before = new Set(first.reviewerComments.filter((c) => !answers(c)).map(commentKey));
+    // The first read counts as the first of the two reads that settle a comment.
+    this.settled(first, now);
+  }
+
+  /** Takes one read; gives the new comments once two reads in a row show the same ones and the head's checks are done or out of grace. */
+  settled(snapshot: ReviewSnapshot, now: number): readonly ReviewerComment[] {
+    if (snapshot.headSha !== this.head) {
+      this.head = snapshot.headSha;
+      this.before = new Set(snapshot.reviewerComments.map(commentKey));
+    }
+    const fresh = snapshot.reviewerComments.filter((c) => !this.before.has(commentKey(c)));
+    // An approval on the head ends the wait by its own rule.
+    if (fresh.length === 0 || approvedOnHead(snapshot)) {
+      this.held = undefined;
+      return [];
+    }
+    const key = fresh.map(commentKey).join(",");
+    const last = this.held;
+    this.held = { key, since: last?.key === key ? last.since : now };
+    if (last?.key !== key) return [];
+    return snapshot.checks === "pending" && now - this.held.since < CHECKS_GRACE_MS ? [] : fresh;
+  }
+}
+
+/** A comment as last edited: an edit makes it a new one. */
+function commentKey(comment: ReviewerComment): string {
+  return `${comment.id}@${comment.at}`;
 }
 
 /** Whether a review is older than the author's request. A missing or invalid time is never older: the comparison with NaN is false. */
@@ -281,6 +341,10 @@ export function waitOutcomeText(pr: ChangeRef, outcome: WaitOutcome): string {
       return `${name} is closed. Tell your manager with \`klyro worker ask\` if that is not expected.`;
     case "approved":
       return `${where} is approved on its head (checks: ${snapshot.checks}). ${approvedNext(snapshot)}`;
+    case "commented": {
+      const authors = [...new Set(outcome.comments.map((c) => safeIdentifier(c.author)))].join(", ");
+      return `The reviewer posted a summary comment and no review on ${where}: ${authors}. The comment is not an approval (review decision: ${snapshot.decision}, checks: ${snapshot.checks}). Read it with \`klyro change comments ${name}\` and the threads with \`klyro change threads ${name}\`, and settle every finding it still lists now.`;
+    }
     case "timeout":
       return `No new review landed on ${where} before the wait ended (review decision: ${snapshot.decision}, checks: ${snapshot.checks}). Do not wait again: end your turn. Klyro's clerk and stall watchdog tell you when the review lands.`;
     case "reviewed": {

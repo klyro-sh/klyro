@@ -128,6 +128,8 @@ export interface FakeReview {
   oid: string;
   by: string;
   type?: "User" | "Bot";
+  /** Its author can push to the repo; true when missing. */
+  writer?: boolean;
   at: string;
   /** Its text; empty when missing. */
   body?: string;
@@ -644,7 +646,7 @@ export class FakeGitHub {
   /** The PR's reviews of these states, or of any, as the query's `last` cuts them, oldest first. */
   private historyFields(p: FakePull, query: string, state?: string): Array<Record<string, unknown>> {
     return (p.reviewHistory ?? [])
-      .map((r, i) => ({ id: `PRR_${p.number}_${i}`, state: r.state, submittedAt: r.at, author: { __typename: r.type ?? "User", login: r.by }, commit: { oid: r.oid } }))
+      .map((r, i) => ({ id: `PRR_${p.number}_${i}`, state: r.state, submittedAt: r.at, authorCanPushToRepository: r.writer !== false, author: { __typename: r.type ?? "User", login: r.by }, commit: { oid: r.oid } }))
       .filter((r) => state === undefined || r.state === state)
       .slice(-lastOf(query, "reviews"));
   }
@@ -663,7 +665,14 @@ export class FakeGitHub {
       author: { login: p.author },
       commits: { nodes: [{ commit }] },
       reviews: { nodes: this.historyFields(p, query) },
-      comments: { nodes: this.conversation(p, query).map((c) => ({ createdAt: c.at ?? this.now, author: { login: c.author } })) },
+      comments: {
+        nodes: this.conversation(p, query).map((c) => ({
+          id: `IC_${c.id}`,
+          createdAt: c.at ?? this.now,
+          lastEditedAt: c.editedBy === undefined ? null : (c.editedAt ?? "2026-12-10T10:00:00Z"),
+          author: c.author === null ? null : { __typename: c.type ?? "User", login: c.author },
+        })),
+      },
     };
   }
 
@@ -1509,7 +1518,7 @@ const CHANGE_VERDICTS_NAMES = new Set([
 const WAIT_REVIEW_NAMES = new Set([
   "query", "KlyroWaitReview", "owner", "repo", "number", "String", "Int", "name",
   "repository", "pullRequest", "state", "headRefOid", "reviewDecision", "author", "login", "commits", "last", "nodes", "commit", "oid",
-  "statusCheckRollup", "reviews", "id", "submittedAt", "comments", "createdAt",
+  "statusCheckRollup", "reviews", "id", "submittedAt", "authorCanPushToRepository", "__typename", "comments", "createdAt", "lastEditedAt",
 ]);
 
 /** The names a KlyroFindingThreads query may use, as GitHub's PullRequest, PullRequestReviewThread and IssueComment types have them. */

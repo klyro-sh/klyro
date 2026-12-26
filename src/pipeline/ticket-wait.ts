@@ -1,4 +1,3 @@
-import { readWait, waitedTicket } from "../sessions/wait.js";
 import type { ClerkState } from "./state.js";
 
 /** The clerk's record of one ticket, as last read from GitHub. */
@@ -24,24 +23,3 @@ export function isUnderWay(info: TicketInfo): boolean {
  * as one on a ticket its manager parked or whose track was removed.
  */
 export const TICKET_SLEEP_MS = 4 * 60 * 60_000;
-
-/** Which tracks this clerk run read from the tracker, by lowercased name. */
-export type TracksRead = Pick<ReadonlyMap<string, unknown>, "has">;
-
-/**
- * Whether a worker sleeps until another ticket ends (`klyro worker waiting
- * ticket`), so its idle turn is nothing to report. False once that ticket is
- * over or back in the queue, after TICKET_SLEEP_MS, and for a wait that
- * cannot be read. `klyro worker waiting ticket` may have read the ticket after
- * the clerk last did, so a record that says it is in the queue, or none at all,
- * counts only once this run read its track (without a record: every one of
- * `tracks`).
- */
-export async function sleepsOnTicket(stateDir: string, tickets: ClerkState["tickets"], session: string, now: number, tracks: readonly string[], read: TracksRead): Promise<boolean> {
-  const wait = await readWait(stateDir, session).catch(() => undefined);
-  const ticket = waitedTicket(wait);
-  if (ticket === undefined || wait?.stoppedAt === undefined || now - wait.stoppedAt >= TICKET_SLEEP_MS) return false;
-  const other = tickets[ticket.toLowerCase()];
-  if (other !== undefined && (isOver(other) || isUnderWay(other))) return isUnderWay(other);
-  return !(other !== undefined ? [other.track] : tracks).every((track) => read.has(track.toLowerCase()));
-}
