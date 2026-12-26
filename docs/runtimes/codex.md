@@ -99,7 +99,8 @@ Good to know:
 
 - A permission profile holds the worker's commands. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on Klyro's list.
 - Klyro's hooks check every tool call Codex has a hook for, as on Claude Code, and refuse every tool Klyro does not know, such as Codex's own tools for threads and worktrees. When a check fails or takes over 30 seconds, Codex is told to refuse the call.
-- Neither the list of allowed hosts nor the hooks were tried on a real Codex. Doctor's check tries the profile's file rules and a local connection, not a host that is off the list. When a hook does not run, the permission profile is what holds the commands.
+- Neither the list of allowed hosts nor the hooks were tried on a real Codex while this was built. The list is tried on yours: doctor's check, which also runs before a worker starts, tries the profile's file rules and a local connection, and asks Codex's proxy for a host that is off the list. When the proxy does not refuse that host because of the list, no worker starts.
+- Nothing tries the hooks, on your Codex either. When a hook does not run, the permission profile is what holds the commands.
 - Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The profile still holds the commands.
 
 **What a worker cannot do there**
@@ -124,7 +125,7 @@ Good to know:
 
 **What doctor's `sandbox` check says**
 
-- `Codex's sandbox for sessions was verified`: the profile held on disposable files.
+- `Codex's sandbox for sessions was verified`: the profile held on disposable files, and Codex's proxy refused a host off the list.
 - `… did not pass Klyro's check`: update Codex CLI. No worker starts.
 - `Klyro could not set up the check …`: Codex was not started, so this says nothing about its sandbox. Free disk space, run `klyro doctor` outside a sandbox, which may refuse a local port, and check that the Codex command is there. Doctor keeps an answer for an hour; delete `cache/sandbox.json` in Klyro's state folder to try again at once.
 - `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
@@ -162,7 +163,7 @@ The sign-in there, `codex-home/auth.json`, is no copy of yours: two folders that
 
 **The hooks and the server.** Codex runs a hook only when it is trusted. The settings file gives that trust to Klyro's five hooks, by a hash of each, and to no other. The commands a worker runs with your sign-in, such as `klyro change view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
 
-**The check of the profile.** While the worker role is bound to a Codex runtime, the `sandbox` check of `klyro doctor` tries such a profile with `codex sandbox`, on files made for it in Klyro's state folder and removed afterwards. A program must be able to write where a worker may, and must be refused a denied file, the protected files of the clone, the other worktree, the profile itself and a direct connection to a local port. Klyro then looks at the files and the connections itself.
+**The check of the profile.** While the worker role is bound to a Codex runtime, the `sandbox` check of `klyro doctor` tries such a profile with `codex sandbox`, on files made for it in Klyro's state folder and removed afterwards. A program must be able to write where a worker may, and must be refused a denied file, the protected files of the clone, the other worktree, the profile itself and a direct connection to a local port. It also asks the proxy Codex starts for the command to reach `klyro-check.invalid`, a name that does not exist and is not on the profile's list, and only the proxy's refusal because of the list passes. Without a proxy, an answer or that reason the check fails. Klyro then looks at the files and the connections itself.
 
 **The session files.** `src/runtimes/codex/transcripts.ts` opens only files under `sessions` in the folder above, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so their token use stays unknown.
 

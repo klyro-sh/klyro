@@ -291,7 +291,7 @@ describe("runDoctor", () => {
         await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime }, sandbox: { writable } } }));
         return (await runDoctor({ ...d, home: at })).find((r) => r.name === "sandbox");
       };
-      return { base, home, elsewhere, row };
+      return { base, home, elsewhere, row, d };
     }
 
     it("warns with the name of a linked folder and of a package cache below a link, and not for a worker on Claude Code", async () => {
@@ -321,6 +321,20 @@ describe("runDoctor", () => {
       await symlink(elsewhere, join(home, "later"));
       expect(await row()).toEqual({ name: "sandbox", status: "warn", detail: `${HELD}; ~/later is a link or below one, so a worker on Codex CLI cannot write to it` });
       expect(readiness).toHaveBeenCalledTimes(1);
+    });
+
+    it("does not use an answer kept by the check that asked Codex's proxy for no host", async () => {
+      const { row, d } = await setUp({ held: false });
+      expect((await row())?.status).toBe("fail");
+      const file = join(d.paths.cacheDir, "sandbox.json");
+      const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
+      expect(check).toBe(2);
+      for (const kept of [older, { ...older, check: 1 }]) {
+        readiness.mockClear();
+        await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
+        expect((await row())?.detail).toContain("it did not hold");
+        expect(readiness).toHaveBeenCalledTimes(1);
+      }
     });
 
     it("stays ok with a home folder that is itself a link, and no other one", async () => {

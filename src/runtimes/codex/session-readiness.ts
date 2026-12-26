@@ -8,7 +8,7 @@ import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import type { SecurityPolicy } from "../types.js";
-import { checkLayout, SESSION_HELD, WRITTEN } from "./session-check.js";
+import { checkLayout, HOST_ON_LIST, SESSION_HELD, WRITTEN } from "./session-check.js";
 import { sessionProfile } from "./session-profile.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 
@@ -17,7 +17,8 @@ import { renderCodexSessionSettings } from "./session-settings.js";
  * permission profile Klyro writes for it. `codex sandbox` runs
  * src/runtimes/codex/session-check.ts under such a profile, made by the same
  * `sessionProfile`, on disposable files. Klyro takes neither its word nor the
- * exit code alone: it looks at the files and at who connected.
+ * exit code alone: it looks at the files and at who connected. Only the
+ * program sees what Codex's proxy answers for a host off the list.
  */
 
 export const SESSIONS_HELD = "Codex's sandbox for sessions was verified";
@@ -104,7 +105,7 @@ const checkPolicy = (stateDir: string): SecurityPolicy => ({
   remoteControl: "owner",
   ownMcpAddresses: [],
   rules: [{ kind: "read", path: "~/secret" }, ...CLONE_PROTECTED.map((path) => ({ kind: "edit", path: `${stateDir}/repos/*/*/.git/${path}` }) as const)],
-  sandbox: { writable: ["~/cache"], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true },
+  sandbox: { writable: ["~/cache"], allowedHosts: [HOST_ON_LIST], outsideCommands: [], failIfUnavailable: true },
 });
 
 /** One run in the disposable folder `root`, a real path. */

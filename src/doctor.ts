@@ -864,19 +864,22 @@ async function checkStalls(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 /** The sandbox probe and `claude --version` are kept this long: doctor runs on every Now page load. */
 export const SANDBOX_CACHE_MS = 60 * 60_000;
 
+/** Raise it when a runtime's check tries something new, so no answer of the older check is used. */
+const SANDBOX_CHECK = 2;
+
 async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise<SandboxSupport> {
   // The cache keeps its shape: the runtime's command under `claude`.
   const claude = runtime.command;
   const file = join(deps.paths.cacheDir, "sandbox.json");
   const now = deps.now ?? Date.now();
   const kept = await readFile(file, "utf8").then(
-    (text) => JSON.parse(text) as { at: number; platform: string; claude: string; support: SandboxSupport },
+    (text) => JSON.parse(text) as { at: number; check?: number; platform: string; claude: string; support: SandboxSupport },
     () => undefined,
   );
-  if (kept !== undefined && kept.platform === deps.platform && kept.claude === claude && now - kept.at <= SANDBOX_CACHE_MS) return kept.support;
+  if (kept !== undefined && kept.check === SANDBOX_CHECK && kept.platform === deps.platform && kept.claude === claude && now - kept.at <= SANDBOX_CACHE_MS) return kept.support;
   const support = await runtime.security.sandboxReadiness(deps.platform, deps.run);
   await ensurePrivateDir(deps.paths.cacheDir);
-  await writeFileAtomic(file, JSON.stringify({ at: now, platform: deps.platform, claude, support }));
+  await writeFileAtomic(file, JSON.stringify({ at: now, check: SANDBOX_CHECK, platform: deps.platform, claude, support }));
   return support;
 }
 

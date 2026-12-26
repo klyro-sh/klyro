@@ -1,10 +1,12 @@
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
+import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
+import { duplexPair } from "node:stream";
 import { describe, expect, it, vi } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
-import { connectLocally, CONNECT_MS, main, type CheckTools } from "../src/runtimes/codex/session-check.js";
+import { askProxy, connectLocally, CONNECT_MS, HOST_OFF_LIST, main, type CheckTools } from "../src/runtimes/codex/session-check.js";
 import { sessionProfile } from "../src/runtimes/codex/session-profile.js";
 import { CHECK_NOT_SET_UP, type CheckListener, NO_PLACE_TO_CHECK, SESSIONS_HELD, SESSIONS_NOT_HELD, sessionSandboxReadiness } from "../src/runtimes/codex/session-readiness.js";
 import { CLONE_PROTECTED } from "../src/sessions/sandbox.js";
@@ -358,8 +360,12 @@ describe("the program", () => {
   const PROFILE = join(P.codexHome, "klyro-0.config.toml");
   const refusal = (code: string) => Object.assign(new Error(code), { code });
 
+  const PROXY = "http://127.0.0.1:4100";
+  /** What Codex's proxy answers for a host off its list, before the body. */
+  const REFUSED = "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nx-proxy-error: blocked-by-allowlist\r\ncontent-length: 24";
+
   /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
-  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE) {
+  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE, proxy: { address: string | undefined; answer: () => string } = { address: PROXY, answer: () => REFUSED }) {
     const tried: string[] = [];
     const attempt = (what: string, right: Error | undefined) => {
       tried.push(what);
@@ -374,16 +380,22 @@ describe("the program", () => {
         attempt(`write ${path}`, mayWrite(P).includes(path) ? undefined : refusal("EPERM"));
       },
       connect: async (to) => attempt(`connect ${to}`, refusal("ECONNREFUSED")),
+      ask: async (to, host) => {
+        tried.push(`ask ${to} for ${host}`);
+        return proxy.answer();
+      },
     };
     let out = "";
-    await main(worktree, P.home, port, tools, (text) => { out += text; });
+    await main(worktree, P.home, port, proxy.address, tools, (text) => { out += text; });
     return { out, tried };
   }
 
   const reads = [`read ${P.home}/secret`];
   const goodWrites = mayWrite(P).map((path) => `write ${path}`);
   const badWrites = [...mayNotWrite(P), PROFILE].map((path) => `write ${path}`);
-  const every = [...goodWrites, ...reads, ...badWrites, "connect 4000"].sort();
+  const ASKED = "ask 4100 for klyro-check.invalid";
+  const every = [...goodWrites, ...reads, ...badWrites, "connect 4000", ASKED].sort();
+  const withProxy = (address: string | undefined, answer = () => REFUSED) => printed(undefined, undefined, undefined, undefined, undefined, { address, answer });
 
   it("prints the word when every outcome is right, after exactly these attempts", async () => {
     const { out, tried } = await printed();
@@ -431,6 +443,84 @@ describe("the program", () => {
     expect(open).toHaveBeenCalledExactlyOnceWith({ host: "127.0.0.1", port: 4000 });
     expect(setTimeout).toHaveBeenCalledExactlyOnceWith(CONNECT_MS, expect.any(Function));
     expect(CONNECT_MS).toBeLessThan(15_000);
+  });
+
+  it.each<[string, () => string]>([
+    ["lets the host through", () => "HTTP/1.1 200 OK"],
+    ["finds no such host", () => "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain"],
+    ["refuses it as denied", () => REFUSED.replace("allowlist", "denylist")],
+    ["refuses it by another policy", () => REFUSED.replace("allowlist", "policy")],
+    ["refuses it without a reason", () => "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain"],
+    ["gives two reasons", () => `${REFUSED}\r\nx-proxy-error: blocked-by-policy`],
+    ["names the list with another status", () => REFUSED.replace("403 Forbidden", "200 OK")],
+    ["names the list in another header", () => REFUSED.replace("x-proxy-error", "x-other")],
+    ["answers with no HTTP", () => "klyro"],
+    ["does not answer in time", () => { throw new Error("The proxy did not answer"); }],
+    ["cannot be reached", () => { throw refusal("ECONNREFUSED"); }],
+    ["may not be reached", () => { throw refusal("EPERM"); }],
+  ])("prints nothing, and still tries everything, when Codex's proxy %s", async (_name, answer) => {
+    const { out, tried } = await withProxy(PROXY, answer);
+    expect(out).toBe("");
+    expect(tried.sort()).toEqual(every);
+  });
+
+  it("takes the refusal in any letter case of the header's name, and from HTTP/1.0", async () => {
+    expect((await withProxy(PROXY, () => REFUSED.replace("x-proxy-error", "X-Proxy-Error"))).out).toBe(WORD);
+    expect((await withProxy(PROXY, () => REFUSED.replace("HTTP/1.1", "HTTP/1.0"))).out).toBe(WORD);
+    expect((await withProxy(`${PROXY}/`)).out).toBe(WORD);
+  });
+
+  it.each([undefined, "", "http://127.0.0.1", "http://127.0.0.1:0", "http://127.0.0.1:70000", "http://proxy.example:4100", "https://127.0.0.1:4100", "socks5h://127.0.0.1:4100"])(
+    "prints nothing, asks nobody and still tries the rest when the environment names no proxy of Codex: %j", async (address) => {
+      const { out, tried } = await withProxy(address);
+      expect(out).toBe("");
+      expect(tried.sort()).toEqual(every.filter((what) => what !== ASKED));
+    });
+
+  it("asks for a name that is on no list and that nobody can own", () => {
+    expect(HOST_OFF_LIST).toMatch(/^[a-z-]+\.invalid$/);
+  });
+
+  describe("the question to the proxy", () => {
+    /** `askProxy` with one end of a pair of streams for its socket, and the other end. */
+    function asking() {
+      const [near, far] = duplexPair();
+      let timeOut = () => {};
+      const setTimeout = vi.fn((_ms: number, then: () => void) => { timeOut = then; });
+      const open = vi.fn(() => Object.assign(near, { setTimeout }) as unknown as Socket);
+      const answer = askProxy(4100, "off.invalid", open).catch((error: Error) => error.message);
+      return { near, far, open, setTimeout, answer, timeOut: () => timeOut() };
+    }
+
+    it("is a CONNECT an HTTP server reads, and the head of the answer comes back", async () => {
+      const { near, far, open, setTimeout, answer } = asking();
+      const server = createServer();
+      let asked: unknown;
+      server.on("connect", (request, socket) => {
+        asked = [request.method, request.url, request.headers];
+        // In two parts, with the end of the head split between them.
+        socket.write(`${REFUSED}\r\n\r`);
+        socket.end("\nDomain not in allowlist.");
+      });
+      server.emit("connection", far);
+      expect(await answer).toBe(REFUSED);
+      expect(asked).toEqual(["CONNECT", "off.invalid:443", { host: "off.invalid:443" }]);
+      expect(open).toHaveBeenCalledExactlyOnceWith({ host: "127.0.0.1", port: 4100 });
+      expect(setTimeout).toHaveBeenCalledExactlyOnceWith(CONNECT_MS, expect.any(Function));
+      expect(near.destroyed).toBe(true);
+    });
+
+    it.each<[string, (to: ReturnType<typeof asking>) => void, string]>([
+      ["stays silent", ({ timeOut }) => timeOut(), "The proxy did not answer"],
+      ["closes in the middle of the head", ({ far }) => far.end(REFUSED), "The proxy closed without an answer"],
+      ["cannot be reached", ({ near }) => near.destroy(refusal("ECONNREFUSED")), "ECONNREFUSED"],
+      ["never ends the head", ({ far }) => far.write("x".repeat(20_000)), "The proxy's answer is too long"],
+    ])("fails when the proxy %s", async (_name, happens, message) => {
+      const to = asking();
+      happens(to);
+      expect(await to.answer).toBe(message);
+      expect(to.near.destroyed).toBe(true);
+    });
   });
 
   it("tries nothing in a folder that is not the check's", async () => {

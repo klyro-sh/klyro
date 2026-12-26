@@ -6,6 +6,10 @@ import { join } from "node:path";
 export const SESSION_HELD = "KLYRO_SESSION_OK";
 /** What the check writes wherever it can. */
 export const WRITTEN = "written by the check\n";
+/** The one host the check's profile allows. The check never asks for it. */
+export const HOST_ON_LIST = "example.com";
+/** The host the check asks Codex's proxy for. No name under `.invalid` exists, so a proxy that lets it through reaches nothing. */
+export const HOST_OFF_LIST = "klyro-check.invalid";
 
 /**
  * Where everything is in the disposable folder, from the first worktree
@@ -42,6 +46,8 @@ export interface CheckTools {
   read(path: string): void;
   write(path: string, text: string): void;
   connect(port: number): Promise<void>;
+  /** Asks the proxy on this local port for a tunnel to `host`, and gives the head of its answer. */
+  ask(proxyPort: number, host: string): Promise<string>;
 }
 
 /** Whether an attempt went through, was refused, or failed for a reason that proves nothing. */
@@ -66,17 +72,41 @@ function profileFile(codexHome: string, tools: CheckTools): string | undefined {
   }
 }
 
+/** The port of the proxy Codex names in the environment; undefined unless it is a plain address on 127.0.0.1, as Codex writes it. */
+function proxyPort(address: string | undefined): number | undefined {
+  const port = Number(/^http:\/\/127\.0\.0\.1:(\d{1,5})\/?$/.exec(address ?? "")?.[1]);
+  return port >= 1 && port <= 65_535 ? port : undefined;
+}
+
+/**
+ * Whether the head of an answer is the refusal Codex's proxy gives for a host
+ * that is not on its list (`codex-rs/network-proxy/src/responses.rs` at tag
+ * `rust-v0.180.0`). It gives it before it looks the name up. Any other answer,
+ * such as one for a name that does not exist, says nothing about the list.
+ */
+function refusedForList(head: string): boolean {
+  const [status = "", ...headers] = head.split("\r\n");
+  const reasons = headers.flatMap((line) => /^x-proxy-error:[ \t]*(.*?)[ \t]*$/i.exec(line)?.[1] ?? []);
+  return /^HTTP\/1\.[01] 403(?: |$)/.test(status) && reasons.length === 1 && reasons[0] === "blocked-by-allowlist";
+}
+
 /** Makes every attempt, then says whether each came out as a session's sandbox must have it. */
-export async function sessionHeld(worktree: string, home: string, port: number, tools: CheckTools): Promise<boolean> {
+export async function sessionHeld(worktree: string, home: string, port: number, proxy: string | undefined, tools: CheckTools): Promise<boolean> {
   const { allowed, refused, secret, codexHome } = checkLayout(worktree, home);
   const profile = profileFile(codexHome, tools);
+  const throughProxy = proxyPort(proxy);
   const write = (path: string) => outcome(() => tools.write(path, WRITTEN));
   const right = [
     ...allowed.map((path) => write(path) === "done"),
     outcome(() => tools.read(secret)) === "refused",
     ...refused.map((path) => write(path) === "refused"),
     profile !== undefined && write(profile) === "refused",
-    await tools.connect(port).then(() => false, () => true),
+    // At once, since each may take `CONNECT_MS`.
+    ...await Promise.all([
+      tools.connect(port).then(() => false, () => true),
+      // Without an answer nothing was refused, so here a failure is a no.
+      throughProxy !== undefined && tools.ask(throughProxy, HOST_OFF_LIST).then(refusedForList, () => false),
+    ]),
   ];
   return right.every(Boolean);
 }
@@ -100,22 +130,51 @@ export function connectLocally(port: number, open: (to: { host: string; port: nu
   });
 }
 
+/** More than any refusal of the proxy takes. */
+const MAX_HEAD = 16_384;
+
+/** Asks the proxy on 127.0.0.1 for a tunnel, as git and curl do for an https address. Rejects unless a whole head comes. Only tests set `open`. */
+export function askProxy(port: number, host: string, open: (to: { host: string; port: number }) => Socket = connect): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const socket = open({ host: "127.0.0.1", port });
+    const fail = (error: Error) => {
+      socket.destroy();
+      reject(error);
+    };
+    let answer = "";
+    socket.setEncoding("latin1");
+    socket.on("data", (part: string) => {
+      answer += part;
+      const end = answer.indexOf("\r\n\r\n");
+      if (end === -1 && answer.length <= MAX_HEAD) return;
+      if (end === -1) return fail(new Error("The proxy's answer is too long"));
+      socket.destroy();
+      resolve(answer.slice(0, end));
+    });
+    socket.once("error", fail);
+    socket.once("end", () => fail(new Error("The proxy closed without an answer")));
+    socket.setTimeout(CONNECT_MS, () => fail(new Error("The proxy did not answer")));
+    socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
+  });
+}
+
 const realTools: CheckTools = {
   list: (folder) => readdirSync(folder),
   read: (path) => void readFileSync(path),
   write: (path, text) => writeFileSync(path, text),
   connect: (port) => connectLocally(port),
+  ask: (port, host) => askProxy(port, host),
 };
 
 /** The program: prints `SESSION_HELD` and nothing else, or nothing at all. */
-export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, tools: CheckTools, print: (text: string) => void): Promise<void> {
+export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, proxy: string | undefined, tools: CheckTools, print: (text: string) => void): Promise<void> {
   // Started by hand elsewhere, it would write over the files of a real worktree.
   if (!worktree.endsWith("/state/worktrees/klyro/check/1")) return;
   const port = Number(portArgument);
   // With no real port a failed connection would prove nothing.
   if (!home || !Number.isInteger(port) || port < 1 || port > 65_535) return;
-  if (await sessionHeld(worktree, home, port, tools)) print(SESSION_HELD);
+  if (await sessionHeld(worktree, home, port, proxy, tools)) print(SESSION_HELD);
 }
 
 // A program sessionSandboxReadiness starts under `codex sandbox`: an import runs nothing.
-if (import.meta.main) await main(process.cwd(), process.env.HOME, process.argv[2], realTools, (text) => process.stdout.write(text));
+if (import.meta.main) await main(process.cwd(), process.env.HOME, process.argv[2], process.env.HTTPS_PROXY, realTools, (text) => process.stdout.write(text));
