@@ -409,6 +409,15 @@ describe("waitForReview when the reviewer posts only a comment", () => {
     expect(stuck.clock.sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(CHECKS_GRACE_MS);
   });
 
+  it("starts the grace period again when another comment comes", async () => {
+    const one = snap({ checks: "pending", reviewerComments: [said("a")] });
+    const two = snap({ checks: "pending", reviewerComments: [said("a"), said("b", T3)] });
+    const { outcome, clock } = await wait([snap(), one, one, two], { timeoutMs: WAIT_TIMEOUT_MS });
+    expect(ids(outcome)).toEqual(["a", "b"]);
+    // The second comment first shows in the fourth read, after three sleeps.
+    expect(clock.sleeps.slice(3).reduce((x, y) => x + y, 0)).toBeGreaterThanOrEqual(CHECKS_GRACE_MS);
+  });
+
   it("drops the comments up to the read that shows a new head, and counts later ones", async () => {
     const before = snap({ reviewerComments: [said("c1")] });
     const pushed = snap({ headSha: NEXT, reviewerComments: [said("c1"), said("c2")] });

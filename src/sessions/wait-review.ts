@@ -264,7 +264,7 @@ class CommentHold {
     }
     const key = fresh.map(commentKey).join(",");
     const last = this.held;
-    this.held = { key, since: last?.since ?? now };
+    this.held = { key, since: last?.key === key ? last.since : now };
     if (last?.key !== key) return [];
     return snapshot.checks === "pending" && now - this.held.since < CHECKS_GRACE_MS ? [] : fresh;
   }
