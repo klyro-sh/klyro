@@ -11,7 +11,6 @@ import { usePoll } from "../usePoll";
 import { PasskeyNotice } from "./PasskeyNotice";
 import { ActionRow } from "./settings/ActionRow";
 import { ACCESS_GROUPS, type SectionId } from "./settings/areas";
-import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigSection } from "./settings/ConfigSection";
 import { Devices } from "./settings/Devices";
 import { keyKindText } from "./settings/key-kind";
@@ -70,11 +69,11 @@ export function useConfig(): ConfigSource {
 }
 
 /**
- * The Settings page's admin sections: the config file, the passkey, and
+ * The Settings page's Access section: the passkey, the signed-in devices and
  * remote access. Each change shows the `klyro` command it runs; a change
  * that weakens a safety check is signed with the passkey once one exists.
  */
-export function AdminSections({
+export function AccessSection({
   section,
   config,
   remote,
@@ -105,18 +104,13 @@ export function AdminSections({
     },
   };
   return (
-    <>
-      <div hidden={section !== "advanced"}>
-        <ConfigFile config={config} />
-      </div>
-      <div hidden={section !== "access"}>
-        <SignOut />
-        <Devices shown={section === "access"} passkey={remote?.passkey.registered} changes={passkeyChanges} />
-        <PasskeySection remote={remote} reload={passkeyChanged} />
-        <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
-        <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
-      </div>
-    </>
+    <div hidden={section !== "access"}>
+      <SignOut />
+      <Devices shown={section === "access"} passkey={remote?.passkey.registered} changes={passkeyChanges} />
+      <PasskeySection remote={remote} reload={passkeyChanged} />
+      <RemoteSection remote={remote} setRemote={setRemote} reload={reload} config={config} />
+      <ConfigSection id="access-settings" title="Access settings" groups={ACCESS_GROUPS} config={accessConfig} />
+    </div>
   );
 }
 

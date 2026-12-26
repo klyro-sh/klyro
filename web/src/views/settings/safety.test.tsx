@@ -139,6 +139,12 @@ async function open(path = "/settings?section=safety", view?: ConfigView) {
 /** A stream or a timer is not needed to read again: the page reads as its tab shows while the stream is down. */
 const readAgain = () => act(async () => void document.dispatchEvent(new Event("visibilitychange")));
 
+/** The error stands above the tabs, and the section has none. */
+function expectErrorAbove(error: HTMLElement) {
+  expect(error.compareDocumentPosition(screen.getByRole("tablist", { name: "Settings" })) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(safety().querySelector("[role=alert]")).toBeNull();
+}
+
 describe("the Safety section", () => {
   it("comes after Tracks and before Housekeeping, with a row per key", async () => {
     await open();
@@ -201,7 +207,7 @@ describe("reading the config", () => {
     at("/settings?section=safety");
     render(<App />);
     await screen.findByRole("heading", { name: "Safety" });
-    expect(await within(safety()).findByText("config.json is broken")).toBeTruthy();
+    expectErrorAbove(await screen.findByText("config.json is broken"));
     expect(safety().querySelector("input, .k-select, button")).toBeNull();
   });
 
@@ -209,9 +215,8 @@ describe("reading the config", () => {
     await open(undefined, configView({ [HOSTS]: '["a.example"]' }));
     routes["GET /api/admin/config"] = fail(500, "config.json is broken");
     await readAgain();
-    const error = await within(safety()).findByText("config.json is broken");
+    expectErrorAbove(await screen.findByText("config.json is broken"));
     expect(items(HOSTS)).toEqual(["a.example"]);
-    expect(error.compareDocumentPosition(rowOf(SANDBOX)) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
   });
 
   it("gives a key the answer does not hold no row", async () => {

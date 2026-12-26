@@ -803,8 +803,8 @@ function clientRow(client: OAuthClient): ClientRow[] {
 type SignedCheck = (action: SignedAction, assertion: Assertion | undefined, what: string) => Promise<boolean>;
 
 /**
- * The admin routes: Health, Improve, Activity, and the config rows, Config file, Passkey
- * and Remote access sections of Settings. All are local-only or local-always.
+ * The admin routes: Health, Improve, Activity, and the config rows, the config file, Passkey
+ * and Remote access of Settings. All are local-only or local-always.
  * Each change that weakens a safety check is signed once a passkey is
  * registered: with it on the localhost page, with the device's own over Tailscale.
  */

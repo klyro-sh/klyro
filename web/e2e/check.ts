@@ -271,7 +271,7 @@ const SESSION_VIEWS = { full: "/tailscale/session", read: "/tailscale/session-sc
 /** The sections of Settings checked as the Tailscale page. */
 const TAILSCALE_VIEWS = ["/tailscale/safety", "/tailscale/roles", "/tailscale/advanced", "/tailscale/access"] as const;
 
-/** What a section shows only as the Tailscale page: Config file has nothing to change, so it says where the file is. */
+/** What a section shows only as the Tailscale page, where that is not the line of a row that stays on the Mac: General's part Config file says where the file is. */
 const TAILSCALE_TEXT: Readonly<Record<string, string>> = { "/tailscale/advanced": "What the config file holds, on Klyro's Mac." };
 
 /** The address `view` opens: its own name, unless VIEW_ADDRESSES has another. */
@@ -852,7 +852,7 @@ async function settingsSectionProblems(browser: Browser): Promise<string[]> {
 
 /**
  * `tailscale`: each of TAILSCALE_VIEWS at 360px must not scroll sideways with every <details> of its section
- * open. Config file must break no axe rule either: no other view opens it. Not in CHECKS, so known-issues.json cannot
+ * open. General with its part Config file must break no axe rule either: no other view opens that part. Not in CHECKS, so known-issues.json cannot
  * allowlist it.
  */
 async function tailscaleProblems(browser: Browser): Promise<string[]> {

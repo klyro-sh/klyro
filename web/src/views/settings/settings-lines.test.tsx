@@ -68,7 +68,7 @@ async function open(section: string): Promise<HTMLElement> {
 const summary = (details: Element) => [...details.querySelector(":scope > summary")!.children].map((part) => part.textContent);
 
 describe("the sections of Settings without boxes", () => {
-  it.each(["general", "roles", "tracks", "safety", "housekeeping", "advanced", "history"])("%s has no card", async (id) => {
+  it.each(["general", "roles", "tracks", "safety", "housekeeping", "access", "history"])("%s has no card", async (id) => {
     const section = await open(id);
     expect(section.textContent).not.toBe("");
     expect(section.querySelector(".card, .k-card")).toBeNull();
@@ -157,11 +157,12 @@ describe("the sections of Settings without boxes", () => {
     expect(section.querySelector(".log")).toBeNull();
   });
 
-  it("names both paths of the config file in a list of facts", async () => {
-    const section = await open("advanced");
+  it("names both paths of the config file in a list of facts, each with Copy", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: vi.fn() }, configurable: true });
+    const section = await open("advanced").finally(() => Reflect.deleteProperty(navigator, "clipboard"));
     const view = configView();
-    const facts = [...section.querySelectorAll(".k-fact")].map((fact) => [...fact.children].map((part) => part.textContent));
-    expect(facts).toEqual([["Config file", view.configFile], ["State folder", view.stateDir]]);
+    const facts = [...section.querySelectorAll(".setting-config .k-fact")].map((fact) => [...fact.children].map((part) => part.textContent));
+    expect(facts).toEqual([["Config file", `${view.configFile}Copy`], ["State folder", `${view.stateDir}Copy`]]);
     expect(section.textContent).toContain("The same as klyro config path.");
   });
 });

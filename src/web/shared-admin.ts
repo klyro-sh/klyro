@@ -1,6 +1,6 @@
 /**
  * Types shared by the server and the web app's admin pages: Health, Improve, Activity,
- * and the Settings page's config rows, Config file, Passkey and Remote access sections.
+ * and the Settings page's config rows, the config file, Passkey and Remote access.
  * Like shared.ts, this file imports only types, from shared.ts and from files that import nothing,
  * so the browser bundle can use it.
  */
@@ -55,7 +55,7 @@ export const HEALTH_LABELS: Readonly<Record<HealthAction, string>> = {
 export type CheckFix =
   | { readonly kind: "setting"; readonly key: string; readonly value: string; readonly add?: boolean | undefined; readonly label: string; readonly command: string; readonly why: string }
   | { readonly kind: "action"; readonly action: HealthAction; readonly label: string; readonly command: string }
-  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to Config file when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
+  | { readonly kind: "page"; readonly page: "/updates" | "/settings"; readonly section?: "access" | undefined; /** A setting's key: the link then leads to its own row, or to General's part Config file when it has none. */ readonly setting?: string | undefined; readonly label: string; readonly command: string }
   | { readonly kind: "command"; readonly command: string; readonly why: string };
 
 export function actionFix(action: HealthAction, label: string = HEALTH_LABELS[action]): CheckFix {

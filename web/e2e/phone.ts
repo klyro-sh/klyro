@@ -79,8 +79,12 @@ const section = (id: string, name: string, details?: string): PhoneItem => ({
   back: SECTION_BACK,
   ...(details === undefined ? {} : { details }),
 });
-/** What a section holds one press away: its tracks or roles, and More of each row. */
+/** The closed part at the end of General. */
+const CONFIG_FILE = '.settings-body > div:not([hidden]) .setting-config > summary:text-is("Config file")';
+/** What a section holds one press away: its tracks or roles, General's part Config file with the file in it, and More of each row. */
 const SECTION_DETAILS = ".settings-body > div:not([hidden]) details";
+
+const withConfigFile = (item: PhoneItem): PhoneItem => ({ ...item, shows: [...item.shows, CONFIG_FILE] });
 
 const BAR = ".setting-bar";
 
@@ -169,13 +173,12 @@ export const PHONE_PLACES: readonly PhonePlace[] = [
     content: [LAST_SECTION],
     search: { field: ".setting-search input", word: "merge", shows: ".setting-results a" },
     items: [
-      { ...section("general", "General", SECTION_DETAILS), changes: TWO_CHANGES },
+      { ...withConfigFile(section("general", "General", SECTION_DETAILS)), changes: TWO_CHANGES },
       section("roles", "Roles", SECTION_DETAILS),
       section("tracks", "Tracks", SECTION_DETAILS),
       section("safety", "Safety", SECTION_DETAILS),
       { ...section("housekeeping", "Housekeeping", SECTION_DETAILS), changes: PRESSED_SWITCH },
       section("access", "Access", SECTION_DETAILS),
-      section("advanced", "Config file", SECTION_DETAILS),
       section("history", "History"),
     ],
   },
