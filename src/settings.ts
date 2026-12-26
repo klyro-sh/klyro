@@ -1,7 +1,7 @@
 import { appendFile, readFile } from "node:fs/promises";
 import { dirname } from "node:path";
 import type { Clock } from "./clock.js";
-import { getConfigValue, type KlyroConfig, loadConfig, parseConfig, type RawConfig, saveConfig, setConfigValue } from "./config.js";
+import { ConfigError, getConfigValue, type KlyroConfig, loadConfig, parseConfig, type RawConfig, runtimeEntries, saveConfig, setConfigValue } from "./config.js";
 import { ensurePrivateDir, isNotFound } from "./fsutil.js";
 import { withLock } from "./lock.js";
 import { formatTicketRef, parseTicketRef } from "./refs.js";
@@ -9,20 +9,42 @@ import { Refusal } from "./refusal.js";
 import { changeSize, checkAdditions, checkRole, isSessionRole, readAdditions, RoleError, SMALL_WORKER, writeAdditions } from "./roles.js";
 import { configRuntimeOf, helperAgentChoices, sessionRoleRuntime } from "./runtimes/catalog.js";
 import { DEFAULT_RUNTIME_ID } from "./runtimes/types.js";
-import type { TrackRegistry, TrackSwitches } from "./tracks/registry.js";
+import type { SwitchName, TrackRegistry, TrackSwitches } from "./tracks/registry.js";
 import { actionCommand } from "./web/shared-actions.js";
 import { changeCommand, REMOTE_CONTROL, type RemoteControl, ROLE_KEYS, roleCommand, type RoleKey, type SettingsLogEntry } from "./web/shared.js";
 
 export interface SettingsDeps {
   readonly configFile: string;
   readonly registry: Pick<TrackRegistry, "setSwitch" | "setName">;
-  /** One JSON line per change: when, from where, and the command. */
+  /**
+   * One JSON line per change (`SettingsLogLine`): when, from where, the
+   * command, and in `change` the setting with its value before and after. A
+   * line from before `change` existed has none, and an older Klyro still reads
+   * a line with it, since its `recent` picks only the fields it knows. A line
+   * is written after the change's lock is free, so the lines of two changes at
+   * the same moment can be in either order; each one's `before` and `after` are
+   * still right.
+   */
   readonly logFile: string;
   readonly clock: Clock;
   /** Holds `prompts/<role>.md`; role changes need it. */
   readonly configDir?: string;
   /** The shipped plugin, whose agents are roles; role changes need it. */
   readonly pluginDir?: string;
+}
+
+/** What a change did to one setting: JSON values as Klyro uses them, defaults filled in. A side with no value is left out; null is a value. */
+export interface SettingsChange {
+  /** The config key, or `track.<switch>` or `track.name` with `track`. */
+  readonly setting: string;
+  readonly track?: string;
+  readonly before?: unknown;
+  readonly after?: unknown;
+}
+
+/** A line as written to settings.log. `change` stays in the file: `recent`, which a phone may read, leaves it out. */
+export interface SettingsLogLine extends SettingsLogEntry {
+  readonly change?: SettingsChange;
 }
 
 /** Where a change came from. */
@@ -44,21 +66,21 @@ export class SettingsService {
    * null), which leaves no value. A page adds a runtime but never replaces one.
    */
   async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string; removed: boolean }> {
-    const next = await this.withConfigLock(async () => {
-      const { raw, config } = await loadConfig(this.deps.configFile);
+    const { config, change } = await this.withConfigLock(async () => {
+      const { raw, config: old } = await loadConfig(this.deps.configFile);
       const changed = setConfigValue(raw, key, value);
+      const next = parseConfig(changed);
       // Under the lock, so of two adds of one id only the first is written.
       const id = runtimeOfKey(key);
-      if (by !== "cli" && id !== undefined && hasRuntime(config, id) && hasRuntime(parseConfig(changed), id)) {
+      if (by !== "cli" && id !== undefined && hasRuntime(old, id) && hasRuntime(next, id)) {
         throw new Refusal(`a runtime with the id ${id} is configured already, so nothing changed; change its settings, or remove it first`);
       }
       await saveConfig(this.deps.configFile, changed);
-      return changed;
+      return { config: next, change: configChange(key, old, next) };
     });
     // The CLI accepts any key; the command is logged as typed.
     const command = changeCommand({ kind: "config", key: key as never, value });
-    await this.log(by, command);
-    const config = parseConfig(next);
+    await this.log(by, command, { change });
     const id = runtimeOfKey(key);
     if (id !== undefined && !hasRuntime(config, id)) return { value: undefined, command, removed: true };
     return { value: getConfigValue(config, key), command, removed: false };
@@ -66,18 +88,21 @@ export class SettingsService {
 
   async setSwitch(track: string, name: string, value: string, by: ChangeSource): Promise<{ switches: TrackSwitches; command: string }> {
     const ref = parseTicketRef(track);
-    const switches = await this.deps.registry.setSwitch(ref, name, value);
-    const command = changeCommand({ kind: "switch", track: formatTicketRef(ref), name: name as never, value });
-    await this.log(by, command);
+    const { switches, before } = await this.deps.registry.setSwitch(ref, name, value);
+    const issue = formatTicketRef(ref);
+    const command = changeCommand({ kind: "switch", track: issue, name: name as never, value });
+    // The registry refused any name that is not a switch.
+    await this.log(by, command, { change: { setting: `track.${name}`, track: issue, before, after: switches[name as SwitchName] } });
     return { switches, command };
   }
 
   /** Sets a track's short name; "" goes back to the derived one. The name and the command are as stored, not as typed. */
   async setTrackName(track: string, name: string, by: ChangeSource): Promise<{ name: string | undefined; command: string }> {
     const ref = parseTicketRef(track);
-    const stored = await this.deps.registry.setName(ref, name);
-    const command = actionCommand({ kind: "track-name", issue: formatTicketRef(ref), name: stored ?? "" });
-    await this.log(by, command);
+    const { name: stored, before } = await this.deps.registry.setName(ref, name);
+    const issue = formatTicketRef(ref);
+    const command = actionCommand({ kind: "track-name", issue, name: stored ?? "" });
+    await this.log(by, command, { change: { setting: "track.name", track: issue, before, after: stored } });
     return { name: stored, command };
   }
 
@@ -97,11 +122,12 @@ export class SettingsService {
     if (!isRoleKey(key)) throw new RoleError(`a role has ${ROLE_KEYS.join(", ")}, not "${key}"`);
     if (key === "autoCompactPercent" || key === "remoteControl") return this.setSessionKey(role, key, value, by);
     const unset = value === "default" || value === "null" || value === "";
-    await this.withConfigLock(async () => {
+    const setting = isSessionRole(role) ? `sessions.${role}.${key}` : `sessions.agents.${role}`;
+    const change = await this.withConfigLock(async () => {
       const { raw, config } = await loadConfig(this.deps.configFile);
       let changed: RawConfig;
       if (isSessionRole(role)) {
-        changed = setConfigValue(raw, `sessions.${role}.${key}`, unset ? "null" : value);
+        changed = setConfigValue(raw, setting, unset ? "null" : value);
       } else {
         if (key !== "model") throw new RoleError("a helper agent's effort is not a setting; only its model is");
         const { models, acceptsOtherModels } = helperAgentChoices({ ...config, runtimeOf: configRuntimeOf(config) }, role);
@@ -113,9 +139,10 @@ export class SettingsService {
         else agents[role] = value;
       }
       await saveConfig(this.deps.configFile, changed);
+      return configChange(setting, config, parseConfig(changed));
     });
     const command = roleCommand({ kind: "set", role, key, value: unset ? "default" : value });
-    await this.log(by, command);
+    await this.log(by, command, { change });
     return { command };
   }
 
@@ -129,16 +156,19 @@ export class SettingsService {
     if (key !== "model" && key !== "effort") throw new RoleError(`${SMALL_WORKER} has only a model and an effort; its other settings are the worker's`);
     const value = given.trim();
     const unset = value === "default" || value === "null" || value === "";
-    await this.withConfigLock(async () => {
+    const setting = `sessions.worker.small.${key}`;
+    const change = await this.withConfigLock(async () => {
       const { raw, config } = await loadConfig(this.deps.configFile);
       const levels = configRuntimeOf(config)(sessionRoleRuntime(config, "worker")).catalog.effortLevels;
       if (key === "effort" && !unset && !levels.includes(value)) {
         throw new RoleError(`${SMALL_WORKER}'s effort is one of ${levels.join(", ")} or default`);
       }
-      await saveConfig(this.deps.configFile, setConfigValue(raw, `sessions.worker.small.${key}`, unset ? "null" : value));
+      const changed = setConfigValue(raw, setting, unset ? "null" : value);
+      await saveConfig(this.deps.configFile, changed);
+      return configChange(setting, config, parseConfig(changed));
     });
     const command = roleCommand({ kind: "set", role: SMALL_WORKER, key, value: unset ? "default" : value });
-    await this.log(by, command);
+    await this.log(by, command, { change });
     return { command };
   }
 
@@ -149,20 +179,22 @@ export class SettingsService {
   private async setSessionKey(role: string, key: "autoCompactPercent" | "remoteControl", value: string, by: ChangeSource): Promise<{ command: string }> {
     if (!isSessionRole(role)) throw new RoleError(`a helper agent has only a model; ${key} is a setting of the manager, worker and triage`);
     const next = key === "autoCompactPercent" ? autoCompactValue(value) : remoteControlValue(value);
-    await this.withConfigLock(async () => {
-      const { raw } = await loadConfig(this.deps.configFile);
+    const setting = `sessions.${role}.${key}`;
+    const change = await this.withConfigLock(async () => {
+      const { raw, config } = await loadConfig(this.deps.configFile);
       let changed: RawConfig;
       if (next === undefined) {
         changed = structuredClone(raw);
         const own = isRecord(changed.sessions) ? changed.sessions[role] : undefined;
         if (isRecord(own)) delete own[key];
       } else {
-        changed = setConfigValue(raw, `sessions.${role}.${key}`, String(next));
+        changed = setConfigValue(raw, setting, String(next));
       }
       await saveConfig(this.deps.configFile, changed);
+      return configChange(setting, config, parseConfig(changed));
     });
     const command = roleCommand({ kind: "set", role, key, value: next === undefined ? "default" : next === null ? "claude" : String(next) });
-    await this.log(by, command);
+    await this.log(by, command, { change });
     return { command };
   }
 
@@ -181,7 +213,7 @@ export class SettingsService {
       return changeSize(before, next);
     });
     const command = roleCommand({ kind: "prompt", role, clear: next === "" });
-    await this.log(by, command, `+${size.added}/-${size.removed} characters; applies to sessions started from now on`);
+    await this.log(by, command, { note: `+${size.added}/-${size.removed} characters; applies to sessions started from now on` });
     return { command, ...size };
   }
 
@@ -198,7 +230,7 @@ export class SettingsService {
     return next;
   }
 
-  /** The newest changes first. A line that does not parse is skipped. */
+  /** The newest changes first, without their `change`. A line that does not parse is skipped. */
   async recent(limit = 30): Promise<SettingsLogEntry[]> {
     let text: string;
     try {
@@ -227,10 +259,27 @@ export class SettingsService {
     return this.log(by, command);
   }
 
-  private async log(by: ChangeSource, command: string, note?: string): Promise<void> {
+  private async log(by: ChangeSource, command: string, more: Pick<SettingsLogLine, "note" | "change"> = {}): Promise<void> {
     await ensurePrivateDir(dirname(this.deps.logFile));
-    const entry: SettingsLogEntry = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...(note !== undefined ? { note } : {}) };
+    const entry: SettingsLogLine = { at: new Date(this.deps.clock.now()).toISOString(), by, command, ...more };
     await appendFile(this.deps.logFile, `${JSON.stringify(entry)}\n`, { mode: 0o600 });
+  }
+}
+
+/** The change of one config key, from the config before and after it. */
+function configChange(setting: string, before: KlyroConfig, after: KlyroConfig): SettingsChange {
+  return { setting, before: valueInUse(before, setting), after: valueInUse(after, setting) };
+}
+
+/** The value Klyro uses for a key, or undefined where the config has none: a runtime or a helper agent's model that is not there. */
+function valueInUse(config: KlyroConfig, key: string): unknown {
+  // An unset setting of a runtime is not in the parsed config: its value is the old key's or its kind's default.
+  const ofRuntime = key.startsWith("runtimes.") && runtimeOfKey(key) === undefined;
+  try {
+    return getConfigValue(ofRuntime ? { ...config, runtimes: runtimeEntries(config) } : config, key);
+  } catch (error) {
+    if (error instanceof ConfigError) return undefined;
+    throw error;
   }
 }
 
