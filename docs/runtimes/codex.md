@@ -103,7 +103,7 @@ Good to know:
 - Klyro's hooks check every tool call Codex has a hook for, as on Claude Code, and refuse every tool Klyro does not know, such as Codex's own tools for threads and worktrees. When a check fails or takes over 30 seconds, Codex is told to refuse the call.
 - Neither the list of allowed hosts nor the hooks were tried on a real Codex while this was built. The list is tried on yours: doctor's check, which also runs before a worker starts, tries the profile's file rules and a local connection, and asks Codex's proxy for a host that is off the list. When the proxy does not refuse that host because of the list, no worker starts.
 - Nothing tries the hooks, on your Codex either. When a hook does not run, the permission profile is what holds the commands, and some things only the hooks refuse: on a Mac, count a merge or an approval with your GitHub sign-in as one of them. The [threat model](../security/threat-model.md#ai-authored-pull-requests-and-prompt-injection) lists both.
-- Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The profile still holds the commands.
+- Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The profile still holds the commands, but on a Mac not your GitHub sign-in, as above.
 
 **What a worker cannot do there**
 
