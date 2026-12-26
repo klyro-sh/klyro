@@ -63,6 +63,11 @@ const workerSettings = z
   .strictObject({
     ...roleShape(ROLE_CAPABILITY_DEFAULTS.worker),
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
+    /**
+     * Lets a worker run on a runtime that is only a preview for it
+     * (`AgentRuntime.workerPreview`); on is looser. Only the owner changes it (src/owner-only.ts).
+     */
+    allowPreviewRuntime: z.boolean().default(false),
   })
   .prefault({});
 

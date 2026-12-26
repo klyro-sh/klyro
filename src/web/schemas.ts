@@ -200,7 +200,7 @@ const roleChoices = z
 const role = z
   .strictObject({ runtime: z.string().nullable(), model: z.string().nullable(), effort: z.string().nullable(), autoCompactPercent, remoteControl, choices: roleChoices })
   .meta({ id: "RoleValues" });
-/** The worker's settings, and the model and effort of a worker on a `size: small` brief (null uses the worker's). */
+/** The worker's settings, the model and effort of a worker on a `size: small` brief (null uses the worker's), and whether one may run on a preview runtime. */
 const workerRole = z
   .strictObject({
     runtime: z.string().nullable(),
@@ -210,6 +210,7 @@ const workerRole = z
     remoteControl,
     choices: roleChoices,
     small: z.strictObject({ model: z.string().nullable(), effort: z.string().nullable() }).meta({ id: "SmallWorkerValues" }),
+    allowPreviewRuntime: z.boolean(),
   })
   .meta({ id: "WorkerValues" });
 export const settingsSchema = z

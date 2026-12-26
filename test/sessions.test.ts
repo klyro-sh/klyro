@@ -444,7 +444,7 @@ describe("a worker's first prompt", () => {
 describe("SessionService", () => {
   it("refuses to restore a worker on Codex while the sandbox setting is off", async () => {
     const { svc } = await service({
-      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" }, sandbox: { enabled: false } },
+      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true }, sandbox: { enabled: false } },
     });
     await expect(svc.launchCurrent({
       name: W, role: "worker", ref: "Octo/App#12", cwd: "/wt/App/12", startedAt: new Date(0).toISOString(),
@@ -453,15 +453,30 @@ describe("SessionService", () => {
 
   it("refuses a worker on Codex before creating a worktree while the sandbox setting is off", async () => {
     const { svc, workspaces } = await service({
-      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" }, sandbox: { enabled: false } },
+      runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true }, sandbox: { enabled: false } },
     });
     await expect(svc.startWorker(ticket)).rejects.toThrow(/worker cannot run on runtime cx: it needs sessions\.sandbox\.enabled$/);
     expect(workspaces.ensured).toEqual([]);
   });
 
+  it("starts and restores no worker on Codex while the preview switch is off, and makes no worktree", async () => {
+    const { svc, workspaces } = await service(
+      { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } },
+      { sandbox: { configDir: "/cfg", support: async () => ({ ok: true, detail: "it held" }) } },
+    );
+    const refusal = "worker cannot run on runtime cx: it is a preview (no real Codex has run a worker or Klyro's hooks); sessions.worker.allowPreviewRuntime lets it run";
+    await expect(svc.startWorker(ticket)).rejects.toThrow(refusal);
+    expect(workspaces.ensured).toEqual([]);
+    await expect(svc.launchCurrent({
+      name: W, role: "worker", ref: "Octo/App#12", cwd: "/wt/App/12", startedAt: new Date(0).toISOString(),
+    })).rejects.toThrow(refusal);
+    // What the watchdog asks before it stops anything.
+    expect(svc.capabilityRefusalFor("worker")).toBe(refusal);
+  });
+
   it("starts no worker on Codex when its sandbox check fails, also with guard-only", async () => {
     const { svc, tmux } = await service(
-      { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" }, sandbox: { whenUnavailable: "guard-only" } } },
+      { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true }, sandbox: { whenUnavailable: "guard-only" } } },
       { sandbox: { configDir: "/cfg", support: async () => ({ ok: false, detail: "it did not hold" }) } },
     );
     await expect(svc.startWorker(ticket)).rejects.toThrow("no worker starts on runtime cx without its sandbox, whatever sessions.sandbox.whenUnavailable says: it did not hold");

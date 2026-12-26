@@ -53,6 +53,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The session roles Klyro can confine on it, whatever its capabilities; without this member, all three. */
   readonly sessionRoles?: readonly Role[];
+  /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
+  readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */
   readonly command: string;
   /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */

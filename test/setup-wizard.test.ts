@@ -242,7 +242,7 @@ describe("setup wizard", () => {
   describe("the sessions of a worker on Codex", () => {
     const SIGNED_OUT = "Klyro's Codex CLI sessions are not signed in";
     const READY = { version: "codex-cli 0.180.0", login: "Not logged in" };
-    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     let stateDir: string;
     let home: string;
     beforeEach(async () => {
@@ -301,7 +301,7 @@ describe("setup wizard", () => {
 
     // The worker's id comes first, then last: the order of the ids must not decide.
     it.each([["a", "b"], ["b", "a"]])("runs both checks for one command under two ids, the worker's %s and the blind pick's %s", async (worker, pick) => {
-      const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker } }, inbox: { blindPickRuntime: pick } };
+      const config = { runtimes: { a: { kind: "codex" }, b: { kind: "codex" } }, sessions: { worker: { runtime: worker, allowPreviewRuntime: true } }, inbox: { blindPickRuntime: pick } };
       const h = wizard(config, { asks: ["", ...KEEP_ALL], confirms: [false, undefined] });
       const results = await h.go();
       expect(h.asked[0]).toContain("Run `codex login` now?");

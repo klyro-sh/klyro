@@ -775,6 +775,7 @@ describe("the config keys", () => {
       "defaultRuntime",
       "sessions.manager.runtime",
       "sessions.worker.runtime",
+      "sessions.worker.allowPreviewRuntime",
       "sessions.triage.runtime",
       "inbox.blindPickRuntime",
       "janitor.disposableIgnored",

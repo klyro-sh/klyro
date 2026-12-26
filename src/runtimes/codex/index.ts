@@ -76,6 +76,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
     sessionRoles: CODEX_SESSION_ROLES,
+    workerPreview: "no real Codex has run a worker or Klyro's hooks",
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).

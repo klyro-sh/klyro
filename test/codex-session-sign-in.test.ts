@@ -135,7 +135,7 @@ describe("the command", () => {
 });
 
 describe("the clerk's signedIn", () => {
-  const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+  const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
   const codexSaysNo = () => fakeRunner((program) => ({ stdout: program === "claude" ? '{"loggedIn":true}' : "Not logged in" }));
 
   it("follows the file in Klyro's Codex home for a worker that may run on Codex, and runs no program", async () => {

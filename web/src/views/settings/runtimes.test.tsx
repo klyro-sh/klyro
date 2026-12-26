@@ -25,6 +25,7 @@ const NAMES = ["sessions.manager.runtime", "sessions.worker.runtime", "sessions.
 
 let entries: Record<string, Entry>;
 let names: Record<string, string | null>;
+let allowPreview: boolean;
 /** The id of a runtime that runs workers alone, if there is one. */
 let workerOnly: string | undefined;
 let passkey: boolean;
@@ -57,7 +58,7 @@ function settings(): SettingsView {
   const sessionIds = ids.filter((id) => (entries[id]?.kind ?? "claude-code") === "claude-code");
   const roleIds = { manager: sessionIds, worker: ids.filter((id) => sessionIds.includes(id) || id === workerOnly), triage: sessionIds };
   const own = (role: "manager" | "worker" | "triage") => ({ ...base[role], runtime: names[`sessions.${role}.runtime`] ?? null });
-  const roles = { manager: own("manager"), worker: { ...base.worker, ...own("worker") }, triage: own("triage") };
+  const roles = { manager: own("manager"), worker: { ...base.worker, ...own("worker"), allowPreviewRuntime: allowPreview }, triage: own("triage") };
   return { ...SETTINGS_VIEW, settings: { ...base, ...roles, runtimes: { ids, sessionIds, roleIds, helperIds: ids, default: names.defaultRuntime ?? "claude-code", blindPick: names["inbox.blindPickRuntime"] ?? null } } };
 }
 const roles = (): RolesView => ({ passkey, maxAdditions: 100, roles: helperRoles() });
@@ -72,6 +73,7 @@ function store(key: string, value: string): void {
   }
   const [group, id = "", setting] = key.split(".");
   if (key === "inbox.blindPickModel") model = parsed as string | null;
+  else if (key === "sessions.worker.allowPreviewRuntime") allowPreview = parsed === true;
   else if (group !== "runtimes") names[key] = parsed as string | null;
   else if (setting !== undefined) entries[id] = { ...(entries[id] as Entry), [setting]: parsed };
   else if (parsed === null) delete entries[id];
@@ -82,6 +84,7 @@ beforeEach(() => {
   entries = { ...FOUR };
   names = { defaultRuntime: "claude-code", ...Object.fromEntries(NAMES.map((key) => [key, null])) };
   workerOnly = undefined;
+  allowPreview = false;
   model = null;
   passkey = true;
   calls = [];
@@ -406,6 +409,36 @@ it("says that a passkey is needed and sends nothing while there is none", async 
     expect(resultOf(key), key).toMatch(/needs your passkey/);
   }
   expect(bodies()).toEqual([]);
+});
+
+describe("the preview switch", () => {
+  const KEY = "sessions.worker.allowPreviewRuntime";
+  const control = () => screen.getByRole("switch", { name: settingLabel(KEY) });
+
+  it("stands right after the worker's runtime, also while the worker runs on Claude Code, and in no other role", async () => {
+    await open("/settings?section=roles");
+    const rows = [...document.querySelectorAll("[data-setting]")].map((row) => row.getAttribute("data-setting"));
+    expect(rows[rows.indexOf("sessions.worker.runtime") + 1]).toBe(KEY);
+    expect(rows.filter((key) => key?.endsWith("allowPreviewRuntime"))).toEqual([KEY]);
+  });
+
+  it("asks before it goes on and sends the signed change, and goes off without a question", async () => {
+    await open("/settings?section=roles");
+    await click(control());
+    agree = false;
+    await press(KEY);
+    expect(confirm).toHaveBeenCalledExactlyOnceWith(question(KEY));
+    expect(bodies()).toEqual([]);
+    agree = true;
+    await press(KEY);
+    expect(bodies()).toEqual(once(KEY, "true"));
+    await waitFor(() => expect(resultOf(KEY)).toBe(`Ran: klyro config set ${KEY} true`));
+    confirm.mockClear();
+    await click(control());
+    await press(KEY);
+    expect(confirm).not.toHaveBeenCalled();
+    expect(allowPreview).toBe(false);
+  });
 });
 
 describe("the default runtime", () => {

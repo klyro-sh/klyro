@@ -107,7 +107,7 @@ describe("runDoctor", () => {
     const d = await deps();
     await mkdir(dirname(d.paths.configFile), { recursive: true });
     const row = async (runtime: string) => {
-      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime }, sandbox: { enabled: false } } }));
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime, allowPreviewRuntime: true }, sandbox: { enabled: false } } }));
       return (await runDoctor(d)).find((r) => r.name === "sandbox");
     };
     const fixes = [expect.objectContaining({ setting: "sessions.sandbox.enabled", command: "klyro config set sessions.sandbox.enabled true" })];
@@ -124,7 +124,7 @@ describe("runDoctor", () => {
   });
 
   describe("the sessions of a worker on Codex", () => {
-    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+    const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
     const PICK = { ...WORKER, inbox: { blindPickRuntime: "cx" } };
     const HELPER = { ...WORKER, sessions: { ...WORKER.sessions, agentRuntimes: { "klyro-code-reviewer": "cx" } } };
     const IN = "Klyro's sessions are signed in";
@@ -150,6 +150,16 @@ describe("runDoctor", () => {
       return { d, auth, row, command: `CODEX_HOME=${await realpath(home)} codex login` };
     }
     const signIns = (row: CheckResult | undefined) => (row?.fixes ?? []).flatMap((fix) => (fix.kind === "command" ? [fix.command] : []));
+
+    it("fails while the preview switch is off, with everything else in place", async () => {
+      const { row, command } = await setUp({ ...WORKER, sessions: { worker: { runtime: "cx" } } }, { own: "Logged in using ChatGPT", sessions: true });
+      const result = await row();
+      expect(result).toMatchObject({
+        status: "fail",
+        detail: expect.stringContaining("worker cannot run on runtime cx: it is a preview (no real Codex has run a worker or Klyro's hooks); sessions.worker.allowPreviewRuntime lets it run"),
+      });
+      expect(signIns(result)).not.toContain(command);
+    });
 
     it("fails while they are signed out, though the owner's own home is signed in", async () => {
       const { row, command } = await setUp(WORKER, { own: "Logged in using ChatGPT" });
@@ -212,7 +222,7 @@ describe("runDoctor", () => {
     });
 
     it("shows the refusals of the other roles, the text and the command with every role on it", async () => {
-      const { row, command } = await setUp({ runtimes: { cx: { kind: "codex" } }, defaultRuntime: "cx" });
+      const { row, command } = await setUp({ runtimes: { cx: { kind: "codex" } }, defaultRuntime: "cx", sessions: { worker: { allowPreviewRuntime: true } } });
       const result = await row();
       expect(result?.status).toBe("fail");
       for (const text of ["manager cannot run on runtime cx", "triage cannot run on runtime cx", OUT]) expect(result?.detail).toContain(text);
@@ -254,7 +264,7 @@ describe("runDoctor", () => {
       used = d.paths.stateDir;
       if (role === "worker") readiness.mockResolvedValueOnce(support);
       await mkdir(dirname(d.paths.configFile), { recursive: true });
-      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex", command: "cx-cli" } }, sessions: { [role]: { runtime: "cx" }, sandbox: { whenUnavailable } } }));
+      await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex", command: "cx-cli" } }, sessions: { [role]: { runtime: "cx", ...(role === "worker" ? { allowPreviewRuntime: true } : {}) }, sandbox: { whenUnavailable } } }));
       const checks = await runDoctor(d);
       return { sandbox: checks.find((r) => r.name === "sandbox"), runtime: checks.find((r) => r.name === "runtime cx") };
     };
@@ -288,7 +298,7 @@ describe("runDoctor", () => {
       const d = await deps({ now: Date.UTC(2026, 11, 10, 12) });
       await mkdir(dirname(d.paths.configFile), { recursive: true });
       const row = async ({ runtime = "cx", at = home } = {}) => {
-        await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime }, sandbox: { writable } } }));
+        await writeFile(d.paths.configFile, JSON.stringify({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime, allowPreviewRuntime: true }, sandbox: { writable } } }));
         return (await runDoctor({ ...d, home: at })).find((r) => r.name === "sandbox");
       };
       return { base, home, elsewhere, row, d };

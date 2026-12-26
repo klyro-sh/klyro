@@ -84,12 +84,14 @@ Good to know:
 2. Add the runtime, if you have not: `klyro config set runtimes.cx '{"kind":"codex"}'`.
 3. Clear a Claude model you set for the worker, since Codex does not know it: `klyro config set sessions.worker.model null`.
 4. Put the worker on it: `klyro config set sessions.worker.runtime cx`. Workers started after that run on Codex. `defaultRuntime` at `cx` does the same for a worker without a runtime of its own, but the manager and the triage then do not start until you give them another runtime.
-5. Sign in for these sessions, in a terminal: `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder (`~/.local/state/klyro/codex-home`). `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them.
-6. Run `klyro doctor`. The checks `runtime cx` and `sandbox` must be ok.
+5. Allow the preview: `klyro config set sessions.worker.allowPreviewRuntime true`, or the switch below the worker's runtime in Settings > Roles. It is off by default, and only you can turn it on. Until then no worker starts on Codex, and `klyro doctor` says so. Klyro's hooks were never tried on a real Codex. When a hook does not run, the permission profile holds the commands, but on a Mac it may not hide your GitHub sign-in: a worker could then merge, approve or make other GitHub calls as you.
+6. Sign in for these sessions, in a terminal: `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder (`~/.local/state/klyro/codex-home`). `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them.
+7. Run `klyro doctor`. The checks `runtime cx` and `sandbox` must be ok.
 
 **What a worker needs**
 
 - Codex CLI `0.180.0` or newer, not a prerelease of it. The blind pick and helpers still need only `0.147.0`.
+- `sessions.worker.allowPreviewRuntime` on.
 - `sessions.sandbox.enabled` on, and a sandbox that passes doctor's check. When it fails, no worker starts, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
 - The second sign-in. Klyro looks only whether its file is there, so one that has expired still counts, and Codex says so in the session. When the folder or the file is a link, doctor warns that it cannot tell: remove the link and sign in there.
 
@@ -130,7 +132,7 @@ Good to know:
 - `Klyro could not set up the check …`: Codex was not started, so this says nothing about its sandbox. Free disk space, run `klyro doctor` outside a sandbox, which may refuse a local port, and check that the Codex command is there. Doctor keeps an answer for an hour; delete `cache/sandbox.json` in Klyro's state folder to try again at once.
 - `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
 
-**To go back,** run `klyro config set sessions.worker.runtime null`, and set `defaultRuntime` back to `claude-code` if you changed it. New workers then run on Claude Code. One that already runs on Codex keeps running there.
+**To go back,** run `klyro config set sessions.worker.runtime null` and `klyro config set sessions.worker.allowPreviewRuntime false`, and set `defaultRuntime` back to `claude-code` if you changed it. New workers then run on Claude Code. One that already runs on Codex keeps running there.
 
 ## When it does not work
 

@@ -33,7 +33,7 @@ const settingsView: SettingsView = {
     timeZone: "UTC",
     awayHours: null,
     manager: role,
-    worker: { ...role, small: { model: null, effort: null } },
+    worker: { ...role, small: { model: null, effort: null }, allowPreviewRuntime: false },
     triage: role,
     runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },

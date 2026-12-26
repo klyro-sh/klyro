@@ -105,6 +105,11 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
 
 /** What the texts that offer a worker on Codex say of it. */
 const NO_REAL_CODEX = "no real Codex has run a worker";
+/** The setting a worker on a preview runtime needs, as those texts name it. */
+const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
+/** What the owner accepts with it. */
+const PREVIEW_RISK =
+  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in, so a worker could then merge, approve or make other GitHub calls as you.";
 
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
@@ -161,13 +166,13 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     [`${key}.runtime`]: {
       title: `${who} runtime`,
       what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
-      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? ` or Codex CLI. A worker on Codex CLI is a preview: it is written from Codex's source, and ${NO_REAL_CODEX}` : ""}.`,
+      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? ` or Codex CLI. A worker on Codex CLI is a preview: it is written from Codex's source, and ${NO_REAL_CODEX}. It starts only with ${PREVIEW_SWITCH} on` : ""}.`,
       default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
       risk: "high",
-      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings.${role === "worker" ? ` On Codex CLI this is a preview: ${NO_REAL_CODEX}, and what the worker reads, the code and the ticket's text included, goes to your Codex provider.` : ""} Change it?` },
+      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings.${role === "worker" ? ` On Codex CLI this is a preview: ${NO_REAL_CODEX}, and what the worker reads, the code and the ticket's text included, goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on.` : ""} Change it?` },
       takesEffect: "next-session",
       source: "src/runtimes/index.ts",
-      related: ["defaultRuntime", "runtimes", `${key}.model`],
+      related: ["defaultRuntime", "runtimes", `${key}.model`, ...(role === "worker" ? [PREVIEW_SWITCH] : [])],
     },
   };
 }
@@ -381,11 +386,11 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",
-    what: `The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}. The manager and the triage do not start on it, so give them a runtime of their own.`,
+    what: `The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and it starts only with ${PREVIEW_SWITCH} on. The manager and the triage do not start on it, so give them a runtime of their own.`,
     when: "Change it to move every role that names no runtime to another configured runtime at once.",
     default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
     risk: "high",
-    confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. Change it?` },
+    confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on. Change it?` },
     takesEffect: "next-session",
     source: "src/runtimes/index.ts",
     related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"],
@@ -441,6 +446,18 @@ const CONFIG_HELP: SettingsHelp = {
   ...legacyEntry("sessions.plugin", "Klyro plugin (old key)", "runtimes.claude-code.plugin"),
   ...roleEntries("manager", "Manager", "50 percent.", "owner: follows your own Claude Code setting."),
   ...roleEntries("worker", "Worker", "null: the runtime's own threshold.", "off: workers start without Remote Control."),
+  [PREVIEW_SWITCH]: {
+    title: "Allow a preview runtime",
+    what: `Whether a worker may run on a runtime that is only a preview for it. Today that is Codex CLI: ${NO_REAL_CODEX}. ${PREVIEW_RISK}`,
+    when: "Turn it on to try workers on Codex CLI, on a repository where a mistake costs little. A worker that already runs is not stopped when you turn it off.",
+    default: "false: no worker starts on a preview runtime.",
+    options: onOff("A worker may start on a preview runtime that its runtime setting names.", "A worker whose runtime is a preview does not start, and klyro doctor says so."),
+    risk: "high",
+    confirm: { value: true, text: `This lets workers run on a preview runtime, today Codex CLI. ${PREVIEW_RISK} Allow it?` },
+    takesEffect: "next-session",
+    source: "src/runtimes/capabilities.ts",
+    related: ["sessions.worker.runtime", "defaultRuntime", "runtimes"],
+  },
   "sessions.worker.small.model": {
     title: "Small-ticket worker model",
     what: "The model of a worker the runner starts on a brief marked size: small.",

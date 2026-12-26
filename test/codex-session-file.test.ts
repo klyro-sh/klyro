@@ -404,7 +404,7 @@ it("a worker starts and is restored through the session service", async () => {
     tmux,
     workspaces: { ensureWorktree: async () => ({ repoDir: clone, path: worktree, branch: "klyro/12" }), removeWorktree: async () => {} },
     registry,
-    config: parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", effort: "xhigh" } } }),
+    config: parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", effort: "xhigh", allowPreviewRuntime: true } } }),
     stateDir: state,
     clock,
     env: { PATH: "/opt/bin:/bin", KLYRO_STATE_DIR: state },
