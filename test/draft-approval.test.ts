@@ -268,6 +268,19 @@ describe("approveDraft", () => {
     }
   });
 
+  it("refuses the old options once the draft was sent back, also when the same revision is in review again", async () => {
+    const w = await world();
+    const { id, hash } = await w.inReview();
+    const { signed, assertion } = await w.sign(id, hash);
+    w.clock.advance(1_000);
+    await w.store.sendBack(id, { by: OWNER, hash, reason: "no" });
+    await w.store.toReview(id, { by: SESSION, hash });
+    expect(await refusal(w, () => approveDraft(signed, assertion, w.deps))).toContain("was sent back after this approval was asked for");
+    w.clock.advance(1_000);
+    await w.approve(id, hash);
+    expect(await w.why(id)).toBe("it counts");
+  });
+
   it("refuses under the lock when the draft moved while the signature was checked", async () => {
     const moves: ReadonlyArray<readonly [(w: World, id: string, hash: string) => Promise<unknown>, string]> = [
       [(w, id) => w.store.abandon(id, { by: OWNER }), "is abandoned and cannot be approved"],

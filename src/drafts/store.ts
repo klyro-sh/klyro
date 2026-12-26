@@ -203,6 +203,8 @@ export class DraftStore {
       if (draft.state !== seen.state || draft.approvals.length !== seen.approvals || newest.number !== approval.revision || newest.hash !== approval.hash) {
         throw new DraftError(`draft ${id} changed while you were approving it; read it again`);
       }
+      // The same revision may be in review again, but the owner sent it back after they were asked for this signature.
+      if (draft.returns.some((r) => Date.parse(r.at) >= Date.parse(approval.at))) throw new DraftError(`draft ${id} was sent back after this approval was asked for; read it and approve it again`);
       const next: Draft = { ...draft, state: "approved", stateAt: this.time(), stateBy: { kind: "owner" }, approvals: [...draft.approvals, approval] };
       await this.write(this.draftFile(id), next);
       return next;
