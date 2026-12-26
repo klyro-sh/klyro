@@ -1137,7 +1137,7 @@ const SESSION_KEYS = ["Esc", "Ctrl C", "Up", "Down", "Enter"] as const;
 
 /**
  * What stands under the live terminal. Wider than 720px, no field: the terminal's box and its status line end inside
- * the window, and the line ends at most COLUMN_GAP above the bottom of the item's column. On a phone, the field, the
+ * the window, and the line ends inside the item's column, at most COLUMN_GAP above its bottom. On a phone, the field, the
  * keys and the terminal's height, in windows 800 and 500px high: each control shows, inside the page's width and
  * THUMB high, the input's text is at least 16px, so iOS does not zoom, and the terminal's box is at most 45% of the
  * window.
@@ -1152,10 +1152,14 @@ async function writeProblems(page: Page, width: number): Promise<Problem[]> {
       if (box === null) problems.push({ selector, detail: "does not show" });
       return box === null ? undefined : box.y + box.height;
     };
-    const [line, column] = [await end(".terminal-status"), await end(".sessions-workspace > .k-list-detail-item")];
-    for (const [selector, bottom] of [[".terminal-screen", await end(".terminal-screen")], [".terminal-status", line]] as const) {
+    const terminal = await end(".terminal-screen");
+    const line = await end(".terminal-status");
+    const column = await end(".sessions-workspace > .k-list-detail-item");
+    for (const [selector, bottom] of [[".terminal-screen", terminal], [".terminal-status", line]] as const) {
       if (bottom !== undefined && bottom > HEIGHT) problems.push({ selector, detail: `ends at ${bottom}px, below the window's ${HEIGHT}px` });
     }
+    // Past its column's end the line shows only once the column is scrolled.
+    if (line !== undefined && column !== undefined && line > column) problems.push({ selector: ".terminal-status", detail: `ends at ${line}px, below its column's ${column}px` });
     if (line !== undefined && column !== undefined && column - line > COLUMN_GAP) problems.push({ selector: ".terminal-status", detail: `ends ${column - line}px above its column's bottom, over ${COLUMN_GAP}px` });
     return problems;
   }

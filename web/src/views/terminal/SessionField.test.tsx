@@ -380,6 +380,18 @@ describe("the field while the window changes its width", () => {
     expect(toasts()).toEqual([[expect.stringContaining(NO_ANSWER), true]]);
   });
 
+  it("says in a toast that a message failed after another session opened, and leaves that one's field alone", async () => {
+    const send = held();
+    await open();
+    type("for w5");
+    fireEvent.submit(form());
+    fireEvent.click(screen.getByRole("button", { name: /^o\/r#6/ }));
+    await flush();
+    await send.answer("not Klyro's");
+    expect(toasts()).toEqual([[expect.stringContaining(NO_ANSWER), true]]);
+    expect([input().value, status(), sendButton().disabled]).toEqual(["", "", false]);
+  });
+
   it("does not give the terminal the focus when it goes away", async () => {
     await open();
     live();
