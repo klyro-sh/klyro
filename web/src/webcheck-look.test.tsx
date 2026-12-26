@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardInside, boardStages, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -218,6 +218,19 @@ describe("the Board's checks", () => {
     expect(broken({ box: "0,0,600,120" })).toEqual(["24px to the next track, not --space-7 (20px)"]);
     expect(broken({}, "0,-16,600,300")).toEqual(["16px before the first track", '.now-board "Calm" 16px after the last track']);
     expect(broken({ nameSize: "14px" })[0]).toBe('its name of 14px is not larger than "no manager running" of 14px');
+  });
+
+  it("boardHeadSpace passes a first block clear of the head's buttons, and names a button too near and a missing part", () => {
+    const page = (top: number, button = '<button data-box="0,0,100,40">Run clerk</button>') => {
+      layOut(`<div class="now-tools">${button}</div><article class="now-board" data-box="0,${top},600,124"></article><article class="now-board" data-box="0,300,600,124"></article>`);
+      return lines(boardHeadSpace(16));
+    };
+    expect(page(56)).toEqual([]);
+    expect(page(60)).toEqual([]);
+    expect(page(40)).toEqual(['.now-tools "Run clerk" 0px above the first track, not at least 16px']);
+    expect(page(56, "")).toEqual([".now-tools no buttons in the head"]);
+    layOut('<div class="now-tools"><button>Run clerk</button></div>');
+    expect(lines(boardHeadSpace(16))).toEqual([".now-tools no track under the head"]);
   });
 
   it("boardStages passes a line in both layouts and none without stages, and names a hidden heading and a wrong line", () => {

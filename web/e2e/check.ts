@@ -71,6 +71,7 @@ import {
   boardBlocks,
   boardCards,
   boardColumns,
+  boardHeadSpace,
   boardInside,
   boardStages,
   fontMissing,
@@ -888,6 +889,8 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
 const BOARD_TICKET = "klyro-sh/klyro#205";
 /** How many tracks fixtures.ts gives /board. */
 const BOARD_TRACKS = 5;
+/** The least space between the buttons of the Board's head and its first track, in px. */
+const BOARD_HEAD_SPACE = 16;
 
 /** `page-scroll`, `escapes` and `axe` on the page as it is, scrolled to its end, each problem with the check's name. */
 async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
@@ -929,8 +932,8 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`) whose stages have their headings
- * and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
+ * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`), the first clear of the
+ * head's buttons (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
  * (`boardInside`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
  * ticket is a screen of its own, with its link to the Inbox, Change and its own link, all THUMB high, and neither the
@@ -944,7 +947,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
         const found: Problem[] = await page.evaluate(boardCards, phone ? { within: ".now-phone", surface: "--panel", open: false } : { within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(boardBlocks, BOARD_TRACKS)), ...(await page.evaluate(boardStages)));
+        if (!phone) found.push(...(await page.evaluate(boardBlocks, BOARD_TRACKS)), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");

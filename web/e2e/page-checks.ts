@@ -485,6 +485,18 @@ export function boardBlocks(count: number): Problem[] {
   return out;
 }
 
+/** `board-open`: a button of the page's head stands less than `space` px above the first track's block. */
+export function boardHeadSpace(space: number): Problem[] {
+  const block = document.querySelector(".now-board");
+  const buttons = [...document.querySelectorAll(".now-tools button")];
+  if (block === null || buttons.length === 0) return [{ selector: ".now-tools", detail: block === null ? "no track under the head" : "no buttons in the head" }];
+  const { top } = block.getBoundingClientRect();
+  return buttons.flatMap((button) => {
+    const gap = top - button.getBoundingClientRect().bottom;
+    return gap >= space - 0.5 ? [] : [{ selector: `.now-tools "${(button.textContent ?? "").trim()}"`, detail: `${gap}px above the first track, not at least ${space}px` }];
+  });
+}
+
 /**
  * `board-open`: a track's stage has no heading that shows, no 1px `--line` with space on both sides divides a track's
  * part from its stages (at their left where they stand beside it, else at their top), or a track without stages has a

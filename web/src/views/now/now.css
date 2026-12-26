@@ -1,7 +1,7 @@
 /* The Board: a block per track with its stages, a phone's stages over all tracks, and the open ticket. Classes start now-. */
 .now-tools { flex-wrap: wrap; }
-/* The blocks follow the width the list has, which an open ticket makes smaller. */
-.now-tracks { container-type: inline-size; }
+/* The blocks follow the width the list has, which an open ticket makes smaller. The space keeps the first off the head's buttons. */
+.now-tracks { container-type: inline-size; margin-top: var(--space-6); }
 /* The surface, the edge and the space between two blocks are .track-block in styles.css. */
 .now-board { padding: var(--space-6); }
 .now-track { min-width: 0; overflow-wrap: anywhere; }

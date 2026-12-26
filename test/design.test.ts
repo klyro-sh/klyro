@@ -680,6 +680,8 @@ describe("a track's block", () => {
     // styles.css loads after now.css, so what both set would be the class's.
     const both = rules(now).filter((r) => r.selectors.includes(".now-board")).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
     expect(both).toEqual([]);
+    // The list, not the block, keeps the first block off the buttons of the page's head.
+    expect(declsFor(now, ".now-tracks")["margin-top"]).toBe("var(--space-6)");
   });
 
   it("underlines its name's link under the pointer and on focus alone", async () => {
