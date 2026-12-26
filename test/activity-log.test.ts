@@ -104,6 +104,17 @@ describe("the activity log", () => {
     expect(subjects(await log.read(10))).toEqual(["after", "before"]);
   });
 
+  it("gives each of two appends at once its own 2 seconds while another process holds the lock", async () => {
+    const { log, clock } = await setup();
+    await log.append(STOP);
+    await writeFile(`${log.file}.lock`, "1\n");
+    const start = clock.now();
+    const results = await Promise.allSettled([log.append(STOP), log.append(STOP)]);
+    expect(results.map((r) => r.status)).toEqual(["rejected", "rejected"]);
+    expect(clock.now() - start).toBe(4_000);
+    expect((await log.read(10)).length).toBe(1);
+  });
+
   it("gives up after 2 seconds while another process holds the lock, and writes nothing", async () => {
     const { log, clock } = await setup();
     // A live process that is not this one.

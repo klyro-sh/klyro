@@ -18,7 +18,10 @@ export const ACTIVITY_CLIENTS = ["local-browser", "remote-browser", "mobile", "m
 export const MAX_ACTIVITY_BYTES = 1024 * 1024;
 export const KEPT_LINES = 2_000;
 export const MAX_SUBJECT = 200;
-/** An action is already done when its line is written, so the owner's answer waits no longer than this. */
+/**
+ * An action is already done when its line is written, so the owner's answer waits only this long at a lock another
+ * process holds. The limit is per append, from its own turn on: appends made at once wait behind each other.
+ */
 const LOCK = { waitMs: 2_000, retryMs: 50 } as const;
 
 const entrySchema = z.strictObject({
