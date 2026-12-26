@@ -295,13 +295,15 @@ export interface RulingRetireContent {
   readonly at: string;
 }
 
-/** A passkey signature as repo memory stores it with a ruling or a ruling's retirement. */
-export interface RulingSignature {
+/** A passkey signature as it is stored with what it signed: in repo memory a ruling or its retirement, in a draft an approval. */
+export interface OwnerSignature {
   readonly credentialId: string;
   /** The challenge's nonce, base64url. */
   readonly nonce: string;
   readonly assertion: Record<string, unknown>;
 }
+
+export type RulingSignature = OwnerSignature;
 
 function boundChallenge(nonce: Uint8Array, prefix: string, content: unknown): Uint8Array<ArrayBuffer> {
   const bound = createHash("sha256").update(`${prefix}\0${canonicalJson(content)}`).digest();
@@ -322,6 +324,28 @@ export function rulingRetireChallenge(nonce: Uint8Array, content: RulingRetireCo
   const { repo, id, reason, at } = content;
   return boundChallenge(nonce, "klyro-ruling-retire", { repo, id, reason, at });
 }
+
+/** What the owner signs to approve one revision of a draft (SPEC "Approving a draft"): the draft's id, the revision's number and hash, and the time Klyro chose. */
+export interface DraftApprovalContent {
+  readonly draft: string;
+  readonly revision: number;
+  readonly hash: string;
+  readonly at: string;
+}
+
+/** The bytes the owner signs to approve one revision of a draft. Its prefix differs from every other challenge's. */
+export function draftApprovalChallenge(nonce: Uint8Array, content: DraftApprovalContent): Uint8Array<ArrayBuffer> {
+  const { draft, revision, hash, at } = content;
+  return boundChallenge(nonce, "klyro-draft-approval", { draft, revision, hash, at });
+}
+
+/** Why a draft cannot be approved on a Tailscale page. */
+export const DRAFT_APPROVAL_LOCAL_ONLY = "a draft is approved only on the localhost page, with the Mac's passkey; open that page on Klyro's machine";
+/** Why a draft cannot be approved before a passkey exists. */
+export const DRAFT_APPROVAL_NEEDS_PASSKEY = "approving a draft needs your passkey; register one under Passkey in Settings on the localhost page first";
+/** Why no draft is approved while `passkey.json` cannot be read. */
+export const DRAFT_APPROVAL_PASSKEY_UNREADABLE =
+  "the Mac's passkey cannot be read, so no draft is approved; remove it with `klyro passkey remove` in a terminal there, then register a new one under Passkey in Settings on the localhost page";
 
 /** Why a ruling cannot be signed on the localhost page before a passkey exists. */
 export const RULING_NEEDS_PASSKEY = "an owner ruling needs your passkey; register one under Passkey in Settings first";
@@ -413,6 +437,9 @@ export function clientApprovalChallenge(nonce: Uint8Array, origin: string, appro
   return boundChallenge(nonce, "klyro-oauth-client", approvalContent(origin, approval));
 }
 
+/** What `ownerOptions` issues a challenge for and `verifyOwner` checks. */
+type OwnerKind = "ruling" | "ruling-retire" | "draft-approval";
+
 type Issued =
   /**
    * `replace`: issued after the current passkey signed its own replacement; the id of that passkey.
@@ -433,8 +460,8 @@ type Issued =
   | { readonly kind: "action"; readonly expires: number; readonly action: string }
   /** `content`: the canonical JSON of the client's approval. */
   | { readonly kind: "client-approval"; readonly expires: number; readonly content: string }
-  /** `content`: the canonical JSON of the signed ruling or retirement. */
-  | { readonly kind: "ruling" | "ruling-retire"; readonly expires: number; readonly content: string; readonly nonce: string }
+  /** `content`: the canonical JSON of the signed ruling, retirement or draft approval. */
+  | { readonly kind: OwnerKind; readonly expires: number; readonly content: string; readonly nonce: string }
   | { readonly kind: "batch"; readonly expires: number; readonly list: readonly BatchEntry[]; readonly nonce: string };
 
 /** A registration challenge a caller can name: `code` was issued with `codeTaken`, `replacement` with `replace`. A plain one, issued with neither, has no name, so a restricted registration never takes it. */
@@ -896,7 +923,7 @@ export class Signer {
     const keys = await this.keys();
     if (keys.length === 0) throw new SignatureError("no passkey is registered");
     const key = keys.find((k) => k.id === assertion.id);
-    if (key === undefined) throw new SignatureError("the answer was signed with another passkey than the registered one");
+    if (key === undefined) throw new SignatureError("this was signed with another passkey than the registered one");
     return key;
   }
 
@@ -983,6 +1010,41 @@ export class Signer {
     return this.verifyOwner("ruling-retire", { repo, id, reason, at }, (nonce) => rulingRetireChallenge(nonce, content), assertion);
   }
 
+  /**
+   * Options to approve one revision of a draft: exactly this draft, revision,
+   * hash and time. Only on the localhost page. `returns` is how often the draft
+   * was sent back so far: it is not signed, but `verifyDraftApproval` must be
+   * given the same, so a draft sent back meanwhile needs a new signature even
+   * when the same revision is in review again.
+   */
+  draftApprovalOptions(content: DraftApprovalContent, returns: number): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const { draft, revision, hash, at } = content;
+    return this.ownerOptions("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content));
+  }
+
+  /** Checks a signed approval of a draft against the challenge issued for exactly this content; returns what the draft stores. */
+  verifyDraftApproval(content: DraftApprovalContent, assertion: AuthenticationResponseJSON, returns: number): Promise<OwnerSignature> {
+    const { draft, revision, hash, at } = content;
+    return this.verifyOwner("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content), assertion);
+  }
+
+  /** The Mac's key, which alone approves drafts. */
+  private async draftSigners(): Promise<SigningKey[]> {
+    if (!this.local) throw new SignatureError(DRAFT_APPROVAL_LOCAL_ONLY);
+    let keys: SigningKey[];
+    try {
+      keys = await this.keys();
+    } catch {
+      throw new SignatureError(DRAFT_APPROVAL_PASSKEY_UNREADABLE);
+    }
+    if (keys.length === 0) throw new SignatureError(DRAFT_APPROVAL_NEEDS_PASSKEY);
+    return keys;
+  }
+
+  private ownerSigners(kind: OwnerKind): Promise<SigningKey[]> {
+    return kind === "draft-approval" ? this.draftSigners() : this.rulingSigners();
+  }
+
   /** This page's keys, which sign rulings: the Mac's on localhost, over Tailscale those enrolled for exactly this origin. */
   private async rulingSigners(): Promise<SigningKey[]> {
     let keys: SigningKey[];
@@ -995,8 +1057,8 @@ export class Signer {
     return keys;
   }
 
-  private async ownerOptions(kind: "ruling" | "ruling-retire", content: object, challengeOf: (nonce: Uint8Array) => Uint8Array<ArrayBuffer>): Promise<PublicKeyCredentialRequestOptionsJSON> {
-    const keys = await this.rulingSigners();
+  private async ownerOptions(kind: OwnerKind, content: object, challengeOf: (nonce: Uint8Array) => Uint8Array<ArrayBuffer>): Promise<PublicKeyCredentialRequestOptionsJSON> {
+    const keys = await this.ownerSigners(kind);
     const nonce = randomBytes(16);
     const options = await this.requestOptions(keys, challengeOf(nonce));
     this.remember(options.challenge, { kind, expires: this.deps.clock.now() + CHALLENGE_TTL_MS, content: canonicalJson(content), nonce: nonce.toString("base64url") });
@@ -1004,18 +1066,20 @@ export class Signer {
   }
 
   private verifyOwner(
-    kind: "ruling" | "ruling-retire",
+    kind: OwnerKind,
     content: object,
     challengeOf: (nonce: Uint8Array) => Uint8Array<ArrayBuffer>,
     assertion: AuthenticationResponseJSON,
-  ): Promise<RulingSignature> {
+  ): Promise<OwnerSignature> {
+    const another =
+      kind === "draft-approval" ? "the signature is for another draft approval, or the draft was sent back since; read the draft and approve it again" : "the signature is for another ruling";
     return this.serial(async () => {
-      await this.rulingSigners();
+      await this.ownerSigners(kind);
       const challenge = clientChallenge(assertion);
       const issued = this.take(challenge, kind);
-      if (issued.kind !== kind || issued.content !== canonicalJson(content)) throw new SignatureError("the signature is for another ruling");
+      if (issued.kind !== kind || issued.content !== canonicalJson(content)) throw new SignatureError(another);
       // The challenge is rebuilt from the issued nonce, so a signature over any other nonce is refused too.
-      if (Buffer.from(challengeOf(Buffer.from(issued.nonce, "base64url"))).toString("base64url") !== challenge) throw new SignatureError("the signature is for another ruling");
+      if (Buffer.from(challengeOf(Buffer.from(issued.nonce, "base64url"))).toString("base64url") !== challenge) throw new SignatureError(another);
       const key = await this.keyFor(assertion);
       await this.accept(assertion, challenge, key);
       return { credentialId: key.id, nonce: issued.nonce, assertion: assertion as unknown as Record<string, unknown> };
@@ -1110,7 +1174,7 @@ async function verifyAssertion(
   key: SigningKey,
   counter: number,
 ): Promise<{ newCounter: number }> {
-  if (assertion.id !== key.id) throw new SignatureError("the answer was signed with another passkey than the registered one");
+  if (assertion.id !== key.id) throw new SignatureError("this was signed with another passkey than the registered one");
   let verification;
   try {
     verification = await verifyAuthenticationResponse({
@@ -1249,6 +1313,39 @@ export async function checkSignedRuling(repo: string, fact: RulingFact, keys: Ru
     return { state: "signed" };
   } catch {
     return { state: "invalid", why: "the signature does not verify over this fact" };
+  }
+}
+
+/**
+ * Checks a draft's stored approval from the files alone: the challenge is
+ * rebuilt from the approval as it is stored, so one whose draft, revision,
+ * hash or time changed no longer verifies. Only the Mac's passkey counts, read
+ * from `passkey.json` and never from its public copy, and only for a signature
+ * made on the localhost page.
+ */
+export async function checkSignedApproval(approval: DraftApprovalContent & { readonly signature: OwnerSignature }, passkeys: PasskeyStore): Promise<SignatureCheck> {
+  const { signature } = approval;
+  let key: PasskeyRecord | undefined;
+  try {
+    key = await passkeys.read();
+  } catch {
+    return { state: "invalid", why: "the Mac's passkey cannot be read" };
+  }
+  if (key === undefined) return { state: "invalid", why: "no passkey is registered" };
+  if (key.id !== signature.credentialId) return { state: "invalid", why: "signed with another passkey than the registered one" };
+  try {
+    const assertion = signature.assertion as unknown as AuthenticationResponseJSON;
+    const origin = clientOrigin(assertion);
+    if (!ORIGIN.test(origin)) return { state: "invalid", why: "not signed on the localhost page" };
+    const nonce = Buffer.from(signature.nonce, "base64url");
+    // Another spelling of the same bytes is a changed file too.
+    if (nonce.toString("base64url") !== signature.nonce) return { state: "invalid", why: "the stored nonce was changed" };
+    const challenge = Buffer.from(draftApprovalChallenge(nonce, approval)).toString("base64url");
+    // The counter was checked when the approval was signed; here only the signature itself is.
+    await verifyAssertion(assertion, challenge, origin, RP_ID, key, 0);
+    return { state: "signed" };
+  } catch {
+    return { state: "invalid", why: "the signature does not verify over this approval" };
   }
 }
 

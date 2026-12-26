@@ -7,18 +7,22 @@ import { canonicalJson } from "../decisions/model.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { withLock } from "../lock.js";
 import {
+  approvalSchema,
   authorSchema,
   canMove,
   contentSchema,
   type Draft,
   DRAFT_ID,
   DRAFT_VERSION,
+  type DraftApproval,
   type DraftAuthor,
   type DraftContent,
   type DraftEntry,
   type DraftRevision,
   draftSchema,
+  type DraftState,
   MAX_REVISIONS,
+  reasonSchema,
   revisionHash,
   revisionSchema,
   schemaProblems,
@@ -92,6 +96,7 @@ export interface DraftList {
 
 const inputSchema = z.strictObject({ author: authorSchema, summary: summarySchema });
 const bySchema = z.strictObject({ by: authorSchema });
+const sendBackSchema = z.strictObject({ by: authorSchema, hash: z.string(), reason: reasonSchema });
 const versionSchema = z.looseObject({ version: z.number() });
 
 /**
@@ -102,8 +107,11 @@ const versionSchema = z.looseObject({ version: z.number() });
  *
  * The caller says who the author is. The move to `in-review` is `toReview`,
  * for `requestReview` in `review.ts`, which checks the revision first. The
- * store has no move to `approved` or `published`: those come with the checks
- * that guard them.
+ * move to `approved` is `approve`, for `approveDraft` in `approval.ts`, which
+ * checks the owner's signature first. `sendBack` takes the caller's word that
+ * the owner asks, as `abandon` does; nothing calls it yet, and
+ * klyro-sh/klyro#816 will. The store has no move to `published`: it comes with
+ * the checks that guard it.
  */
 export class DraftStore {
   private readonly dir: string;
@@ -123,7 +131,7 @@ export class DraftStore {
     return this.locked(async () => {
       const id = await this.freeId();
       const at = this.time();
-      const draft: Draft = { version: DRAFT_VERSION, id, createdAt: at, state: "draft", stateAt: at, stateBy: author, revisions: [] };
+      const draft: Draft = { version: DRAFT_VERSION, id, createdAt: at, state: "draft", stateAt: at, stateBy: author, revisions: [], approvals: [], returns: [] };
       return this.append(draft, { author, summary, content: checked, at });
     });
   }
@@ -179,7 +187,46 @@ export class DraftStore {
     });
   }
 
-  /** A draft's state and its list of revisions, from `draft.json` alone. */
+  /**
+   * Records the owner's approval of the newest revision and moves the draft to
+   * `approved`, where it may be already. Only `approveDraft` calls it, once it
+   * verified the signature outside the lock; `seen` is the draft as it was
+   * then, and a draft that moved on since is refused.
+   */
+  async approve(id: string, input: { readonly approval: DraftApproval; readonly seen: { readonly state: DraftState; readonly approvals: number; readonly returns: number } }): Promise<Draft> {
+    const approval = check(approvalSchema, input.approval, "approval");
+    const { seen } = input;
+    return this.locked(async () => {
+      const draft = await this.get(id);
+      if (draft.state !== "in-review" && draft.state !== "approved") throw new DraftError(`draft ${id} is ${draft.state} and cannot be approved`);
+      const newest = await this.readRevision(draft, newestOf(draft));
+      if (draft.state !== seen.state || draft.approvals.length !== seen.approvals || draft.returns.length !== seen.returns || newest.number !== approval.revision || newest.hash !== approval.hash) {
+        throw new DraftError(`draft ${id} changed while you were approving it; read it again`);
+      }
+      const next: Draft = { ...draft, state: "approved", stateAt: this.time(), stateBy: { kind: "owner" }, approvals: [...draft.approvals, approval] };
+      await this.write(this.draftFile(id), next);
+      return next;
+    });
+  }
+
+  /** Sends the revision with this hash back from `in-review` to `draft`, with the owner's reason. Only the owner may. */
+  async sendBack(id: string, input: { readonly by: DraftAuthor; readonly hash: string; readonly reason: string }): Promise<Draft> {
+    await this.get(id);
+    const { by, hash, reason } = check(sendBackSchema, input, "input");
+    if (by.kind !== "owner") throw new DraftError("only the owner sends a draft back");
+    return this.locked(async () => {
+      const draft = await this.get(id);
+      if (draft.state !== "in-review") throw new DraftError(`draft ${id} is ${draft.state}; only one in review is sent back`);
+      const newest = newestOf(draft);
+      if (newest.hash !== hash) throw new DraftError(`that is not the newest revision of draft ${id}, which is ${newest.number}; read that one first`);
+      const at = this.time();
+      const next: Draft = { ...draft, state: "draft", stateAt: at, stateBy: by, returns: [...draft.returns, { revision: newest.number, hash, at, reason }] };
+      await this.write(this.draftFile(id), next);
+      return next;
+    });
+  }
+
+  /** What `draft.json` holds: a draft's state, its list of revisions, and the owner's approvals and returns. */
   async get(id: string): Promise<Draft> {
     if (!DRAFT_ID.test(id)) throw new DraftError("that is not a draft id: use dr- and 8 lowercase hex characters");
     const file = this.draftFile(id);
@@ -286,7 +333,8 @@ export class DraftStore {
   }
 }
 
-function newestOf(draft: Draft): DraftEntry {
+/** The newest revision's entry in `draft.json`. */
+export function newestOf(draft: Draft): DraftEntry {
   // The schema refuses a draft without a revision.
   return draft.revisions.at(-1) as DraftEntry;
 }

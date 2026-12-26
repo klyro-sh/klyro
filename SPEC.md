@@ -526,7 +526,7 @@ An older build refuses a config that holds `gates`, or a gate it does not know s
 
 ## Track Authoring
 
-**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), and of [Draft states](#draft-states) the stored state and the moves to `in-review`, to `abandoned` and, by a new revision, back to `draft`, which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and of [Draft states](#draft-states) the stored state and every move but the one to `published`, which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
 
 Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
 
@@ -544,7 +544,8 @@ These rules hold across the whole section:
 | klyro-sh/klyro#699 | [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#702 | The playbook and skills the author works by, within [The author role](#the-author-role) and [The conversation](#the-conversation) |
-| klyro-sh/klyro#703 | [Approving a draft](#approving-a-draft), with `approve` and `return` in [Authoring commands](#authoring-commands) and their moves in [Draft states](#draft-states) |
+| klyro-sh/klyro#703 | The signed approval in [Approving a draft](#approving-a-draft), and the moves to `approved` and, sent back, to `draft` in [Draft states](#draft-states), as a library |
+| klyro-sh/klyro#816 | The page where the owner reads and approves or returns a draft, in [Approving a draft](#approving-a-draft), with `approve` and `return` in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft), with `publish` in [Authoring commands](#authoring-commands) and its move in [Draft states](#draft-states) |
 | klyro-sh/klyro#706 | [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -599,13 +600,13 @@ A draft is `draft`, `in-review`, `approved`, `published` or `abandoned`. These a
 | From | To | Who or what makes it |
 | --- | --- | --- |
 | `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and every one of [the checks before a review](#the-checks-before-a-review) ran on it and found no error. |
-| `in-review` | `draft` | The owner sends it back with a reason, or the author or the owner writes a new revision. |
+| `in-review` | `draft` | The owner sends it back with a reason of 1 to 4,000 characters, which is kept with the draft, or the author or the owner writes a new revision. |
 | `in-review` | `approved` | The owner signs that revision. |
 | `approved` | `draft` | The author or the owner writes a new revision. The old approval stays on record and no longer counts. |
 | `approved` | `published` | Klyro, once every step of publishing is done. |
 | `draft`, `in-review` or `approved` | `abandoned` | Only the owner. |
 
-- Signing the same revision again, after its signature stopped verifying, keeps the draft `approved`.
+- Signing the same revision again works only after its approval stopped counting, for example because the passkey was replaced. The draft stays `approved`, and the new approval is added to the old one.
 - `published` and `abandoned` are final.
 - From the first recorded publishing step on, the draft takes no new revision. The owner may still abandon it: Klyro then lists the issues already created and closes none of them.
 - Whether a published track is being worked on or finished is read from the tracker, and not stored in the draft.
@@ -645,17 +646,21 @@ Messages between the owner and the author are stored with the draft. Each has it
 
 - **Waiting costs nothing.** The author waits for the owner with a blocking command that makes no model call, as `klyro events wait` does.
 - **Questions about the draft go into the conversation,** not into the decision inbox, because the owner started that conversation. This is the one way the author differs from other sessions, and its blocking wait is the one planned exception to "no session blocks on chat" in the Decision inbox row of [Vocabulary](#vocabulary). `AskUserQuestion` stays refused for it, as for every session.
+- **A draft sent back.** klyro-sh/klyro#700 delivers the owner's reason to the author as a message, from `returns` in `draft.json`.
 - **Who writes.** A session can never write a message as the owner, and can never touch another draft.
 
 ### Approving a draft
 
-The owner approves one revision by its hash, always with a passkey signature.
+The owner approves one revision by its hash, always with a passkey signature. The signature, its check and the moves are built (`src/drafts/approval.ts`); the page and the commands are klyro-sh/klyro#816.
 
-- **What is signed.** At least the draft's id, the revision, its hash and the time, under a challenge prefix that no other kind of signature uses. The challenge is single-use and expires.
-- **What the owner sees.** The approval step shows the whole revision whose hash is signed, computed by Klyro at that moment, with control and invisible characters made visible.
+- **What is signed.** The draft's id, the revision, its hash and the time Klyro issued the challenge: a random nonce followed by `sha256("klyro-draft-approval\0" + canonicalJson({ draft, revision, hash, at }))`. No other kind of signature uses that prefix. The challenge is single-use and expires after two minutes.
+- **Which passkey.** Only the Mac's, on the localhost page. A Tailscale page issues no such challenge, and a signature made on any other origin never counts. The key is read from `passkey.json` alone, never from its public copy.
+- **When an approval counts.** Klyro checks all of this at every use and stores no result: the draft is `approved`, its last approval names the newest revision and its hash, that revision's file still has that hash, and the signature verifies with the registered passkey. Otherwise Klyro says why it does not count.
+- **What the owner sees** (klyro-sh/klyro#816). The approval step shows the whole revision whose hash is signed, computed by Klyro at that moment, with control and invisible characters made visible.
 - **What is checked first.** A revision reaches approval only through the checks before its review, and the secret check is one of them.
-- **A newer revision** written meanwhile makes the approval fail.
-- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#703.
+- **A newer revision** written meanwhile makes the approval fail. So does a draft that was abandoned or sent back meanwhile, and so does a second approval beside one that counts.
+- **What stays on record.** Every approval is kept, so Klyro can show what changed since the last one.
+- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#816.
 
 ### Publishing a draft
 
@@ -1639,7 +1644,7 @@ Every run, from the terminal or the page, writes its status to `<state>/update/s
 - Role prompt additions: `<config>/prompts/<role>.md`, owner-only. Generated plugin copies: `<state>/role-plugin/<hash>/` (see "Roles").
 - Codex: `codex-home/`, owner-only, the home folder of Klyro's own Codex sessions, with their `config.toml`, one settings file per session (`klyro-<random>.config.toml`), sign-in (`auth.json`) and session files (`sessions/`); changed under `codex-home.lock`. No session runs on Codex yet, so nothing makes it today (see "AI runtime", Codex CLI).
 - Decisions: `decisions/<id>.json`, one file per decision, changed under one lock and written atomically. The passkey: `passkey.json` (public key and sign counter only). Remote access: `remote-keys.json` (remote passkeys' public keys, origins and counters), with a public copy of its keys and of the passkey's in `memory/` (see "Owner rulings"), `remote-enroll.json` (the hash of an outstanding enrollment code) and `remote-serve.json` (the route Klyro added to tailscale serve). Sign-in on both pages: `identity/`, owner-only, with `devices.json` (each browser that signed in, or registered its passkey with a code, and that passkey), `sessions.json` (each session's token as SHA-256 only, its origin, the tailnet address it is bound to, if any, and times) `enroll.json` (the hash of an outstanding code from `klyro identity code`) and `oauth.json` (OAuth clients: name, redirect URIs, approval, and the SHA-256 of their tokens; under its own lock, never held with the others') and `notices.json` (the ids of the devices and approved clients the owner knows of, under its own lock too). Its `device-keys.json` (the mobile app's signing keys: public keys, labels and counters, under its own lock) holds the keys the owner registered on the localhost page (see "Native app keys").
-- Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state and the list of its revisions, and `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it. An id is `dr-` and 8 hex characters. Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`. At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay. A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over. No command makes a draft yet.
+- Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state, the list of its revisions, and two lists that only grow, `approvals` (the revision, its hash, the time and the passkey signature) and `returns` (the revision, its hash, the time and the owner's reason), and `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it. An id is `dr-` and 8 hex characters. Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`. At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay. A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over. No command makes a draft yet.
 - Session activity: `sessions/<session>/activity.json`, the last hook record of each session, and `sessions/<session>/failures.json`, its current run of API errors: when each happened, its word and when its retry was due (see "Session watch"). `sessions/<session>/wait.json`: what a worker waits on before its turn ends (`on`, `at`, `head`, `stoppedAt`, `compactPrompt`, `compactedAt`, `sentAt`; see "Session watch" and "Stall watchdog"). `sessions/<session>/review-told.json`: the changes-requested reviews a worker's `klyro worker wait-review` printed (see "Waiting for a review"). Its Claude Code settings: `sessions/<session>/settings.json` (see "Session sandbox"), written with only the role settings when the sandbox is off. How it started: `sessions/<session>/launch.json`, owner-only, holding the `claude` arguments (without the first prompt and the keep-awake wrapper), the variables passed to tmux (for a manager also Klyro's config and state folders, see "Gates"), its folder, whether its settings turn the Bash sandbox on, and the sha256 of its settings file as written; a start whose record cannot be written starts nothing. A later restore replays only a record that `checkLaunchRecord` (`src/sessions/launch-record.ts`) accepts: one that starts the session Klyro would start for its ref, in that ref's folder, with the settings file it wrote and nothing looser than the current config. `sessions/<session>/exited.json`: when listing sessions saw its pane exited, with that run's `startedAt` and exit code (see "Restoring sessions"). All go when the session stops; a worker whose worktree removal fails keeps its folder, `launch.json` included, until it is stopped again.
 - The clerk's last read of each ticket's linked PRs: `<cache>/pulls/<hash>.json`, owner-only, used for 2 minutes (see "One PR read per head").
 - Scans: `checks/<owner>__<repo>/<head sha>.json`, one per scanned head, and Klyro's copy of each scanned repo, `checked/<owner>/<repo>.git`, fetched from GitHub only (see "Quality gate").
