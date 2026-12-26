@@ -4,6 +4,7 @@ import { act, cleanup, createEvent, fireEvent, render, screen, within } from "@t
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { SessionRow } from "../../../../src/web/shared";
 import { ActionHost } from "../../action-dialog";
+import { ToastHost } from "../../components";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { flush, stubStorage } from "../../test-passkey";
 import { SessionsWorkspace } from "./SessionsWorkspace";
@@ -41,8 +42,27 @@ let calls: Call[];
 let routes: Record<string, unknown>;
 let kept: Map<string, string>;
 
-const stubWidth = (width: number) =>
-  vi.stubGlobal("matchMedia", (query: string) => ({ matches: width <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0), addEventListener() {}, removeEventListener() {} }));
+/** The window's width, and what listens for its changes: one set, shared by every object `matchMedia` gives. */
+let windowWidth: number;
+let widthListeners: Set<() => void>;
+
+function stubWidth(width: number) {
+  windowWidth = width;
+  widthListeners = new Set();
+  vi.stubGlobal("matchMedia", (query: string) => ({
+    get matches() {
+      return windowWidth <= Number(/max-width: (\d+)px/.exec(query)?.[1] ?? 0);
+    },
+    addEventListener: (_type: string, listener: () => void) => void widthListeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => void widthListeners.delete(listener),
+  }));
+}
+function resizeTo(width: number) {
+  act(() => {
+    windowWidth = width;
+    for (const listener of [...widthListeners]) listener();
+  });
+}
 
 beforeEach(() => {
   made.length = 0;
@@ -68,9 +88,11 @@ afterEach(() => {
 async function open({ host = false, readOnly = false } = {}) {
   at("/sessions?session=w5");
   render(
-    <ActionHost remote={host}>
-      <SessionsWorkspace remote={readOnly} />
-    </ActionHost>,
+    <ToastHost>
+      <ActionHost remote={host}>
+        <SessionsWorkspace remote={readOnly} />
+      </ActionHost>
+    </ToastHost>,
   );
   await flush();
 }
@@ -243,9 +265,142 @@ describe("the field under the terminal", () => {
     expect([field(), keys()]).toEqual([null, null]);
     cleanup();
     routes["GET /api/sessions"] = { sessions: ROWS };
-    stubWidth(721);
+    for (const width of [721, 1280]) {
+      stubWidth(width);
+      await open();
+      expect([field(), screen.queryByRole("button", { name: "Send" }), keys()]).toEqual([null, null, null]);
+      cleanup();
+    }
+    stubWidth(720);
     await open();
-    expect([field() !== null, keys()]).toEqual([true, null]);
+    expect([field(), screen.queryByRole("button", { name: "Send" }), keys()]).not.toContain(null);
+  });
+});
+
+describe("the field while the window changes its width", () => {
+  const toasts = () => [...document.querySelectorAll(".k-toast")].map((toast) => [toast.textContent, toast.classList.contains("k-toast-bad")]);
+
+  beforeEach(() => stubWidth(720));
+
+  it("has its text again after the window was wide, and leaves it nowhere in the browser", async () => {
+    await open();
+    type("hunter2");
+    resizeTo(1280);
+    expect(field()).toBeNull();
+    expect(JSON.stringify([...kept])).not.toContain("hunter2");
+    expect(location.href).not.toContain("hunter2");
+    resizeTo(720);
+    expect(input().value).toBe("hunter2");
+    expect(JSON.stringify([...kept])).not.toContain("hunter2");
+    expect(location.href).not.toContain("hunter2");
+  });
+
+  it("is empty for a session opened while the window was wide", async () => {
+    await open();
+    type("for w5");
+    resizeTo(1280);
+    fireEvent.click(screen.getByRole("button", { name: /^o\/r#6/ }));
+    await flush();
+    resizeTo(720);
+    expect(input().value).toBe("");
+  });
+
+  it.each([720, 1280])("is empty once the session could not be written to for a while, at %ipx", async (width) => {
+    await open();
+    type("half a");
+    resizeTo(width);
+    await listAgain({ sessions: [row("w5", "exited"), row("w6")] });
+    await listAgain({ sessions: ROWS });
+    resizeTo(720);
+    expect([input().value, status()]).toEqual(["", ""]);
+  });
+
+  it.each([
+    ["empties after the answer", undefined, ""],
+    ["keeps a text changed meanwhile", "two", "two"],
+  ])("sends nothing more while a message is on its way, and %s", async (_name, changed, left) => {
+    const send = held();
+    await open();
+    type("one");
+    fireEvent.submit(form());
+    resizeTo(1280);
+    resizeTo(720);
+    expect([input().value, sendButton().disabled]).toEqual(["one", true]);
+    fireEvent.submit(form());
+    if (changed !== undefined) type(changed);
+    fireEvent.submit(form());
+    await send.answer(SENT);
+    expect(posts()).toEqual([{ session: "w5", text: "one" }]);
+    expect([input().value, status(), sendButton().disabled]).toEqual([left, "Sent", false]);
+    expect(toasts()).toEqual([]);
+  });
+
+  it("is empty after a message that was sent while the window was wide", async () => {
+    const send = held();
+    await open();
+    type("one");
+    fireEvent.submit(form());
+    resizeTo(1280);
+    await send.answer(SENT);
+    expect(toasts()).toEqual([]);
+    resizeTo(720);
+    expect([input().value, status()]).toEqual(["", "Sent"]);
+    expect(posts()).toHaveLength(1);
+  });
+
+  it.each<[string, () => Response | Promise<never>, string]>([
+    ["a refusal", () => new Response(JSON.stringify({ error: "w5 has a line typed" }), { status: 409 }), "w5 has a line typed"],
+    ["a network error", () => Promise.reject(new TypeError("Failed to fetch")), NO_ANSWER],
+  ])("says %s that comes while the window is wide in a toast, and under the field once it is back", async (_name, answer, why) => {
+    let release = () => {};
+    const waits = new Promise<void>((resolve) => (release = resolve));
+    await open();
+    const rest = fetch;
+    vi.stubGlobal("fetch", (path: string, init?: RequestInit) => (path === "/api/sessions/send" ? waits.then(answer) : rest(path, init)));
+    type("go on");
+    fireEvent.submit(form());
+    resizeTo(1280);
+    release();
+    await flush();
+    expect(toasts()).toEqual([[expect.stringContaining(why), true]]);
+    resizeTo(720);
+    expect([input().value, status(), sendButton().disabled]).toEqual(["go on", why, false]);
+  });
+
+  it("keeps the answer to a dropped message out of the field, and says its failure in a toast", async () => {
+    const send = held();
+    await open();
+    type("one");
+    fireEvent.submit(form());
+    await listAgain({ sessions: [row("w5", "exited"), row("w6")] });
+    await listAgain({ sessions: ROWS });
+    type("two");
+    await send.answer("not Klyro's");
+    expect([input().value, status(), sendButton().disabled]).toEqual(["two", "", false]);
+    expect(toasts()).toEqual([[expect.stringContaining(NO_ANSWER), true]]);
+  });
+
+  it("says in a toast that a message failed after another session opened, and leaves that one's field alone", async () => {
+    const send = held();
+    await open();
+    type("for w5");
+    fireEvent.submit(form());
+    fireEvent.click(screen.getByRole("button", { name: /^o\/r#6/ }));
+    await flush();
+    await send.answer("not Klyro's");
+    expect(toasts()).toEqual([[expect.stringContaining(NO_ANSWER), true]]);
+    expect([input().value, status(), sendButton().disabled]).toEqual(["", "", false]);
+  });
+
+  it("does not give the terminal the focus when it goes away", async () => {
+    await open();
+    live();
+    input().focus();
+    expect(document.activeElement).toBe(input());
+    resizeTo(1280);
+    expect(field()).toBeNull();
+    expect(document.querySelector(".terminal")?.contains(document.activeElement)).toBe(false);
+    expect(document.querySelector(".terminal-status")?.textContent).toMatch(/^Click the terminal/);
   });
 });
 

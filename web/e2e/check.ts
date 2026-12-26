@@ -1129,21 +1129,38 @@ async function inboxItemProblems(browser: Browser): Promise<string[]> {
   return lines;
 }
 
+/** The most space, in px, between the end of the terminal's status line and the bottom of its column on a wide window. */
+const COLUMN_GAP = 32;
+
 /** The name of each of a phone's keys under the terminal. */
 const SESSION_KEYS = ["Esc", "Ctrl C", "Up", "Down", "Enter"] as const;
 
 /**
- * The field that writes to the open session, and on a phone the keys and the terminal's height, in windows 800 and
- * 500px high: each control shows, inside the page's width and THUMB high, the input's text is at least 16px, so iOS
- * does not zoom, and the terminal's box is at most 45% of the window. At 1280px the input ends inside the window.
+ * What stands under the live terminal. Wider than 720px, no field: the terminal's box and its status line end inside
+ * the window, and the line ends inside the item's column, at most COLUMN_GAP above its bottom. On a phone, the field, the
+ * keys and the terminal's height, in windows 800 and 500px high: each control shows, inside the page's width and
+ * THUMB high, the input's text is at least 16px, so iOS does not zoom, and the terminal's box is at most 45% of the
+ * window.
  */
 async function writeProblems(page: Page, width: number): Promise<Problem[]> {
   const problems: Problem[] = [];
   const input = page.getByRole("textbox", { name: "Write to this session", exact: true });
   if (width > 720) {
-    const box = (await input.count()) === 1 ? await input.boundingBox() : null;
-    if (box === null) return [{ selector: ".session-field input", detail: "does not show" }];
-    if (width === 1280 && box.y + box.height > HEIGHT) problems.push({ selector: ".session-field input", detail: `ends at ${box.y + box.height}px, below the window's ${HEIGHT}px` });
+    if ((await page.locator(".session-field").count()) > 0) problems.push({ selector: ".session-field", detail: "shows under the terminal on a wide window" });
+    const end = async (selector: string): Promise<number | undefined> => {
+      const box = await page.locator(selector).boundingBox();
+      if (box === null) problems.push({ selector, detail: "does not show" });
+      return box === null ? undefined : box.y + box.height;
+    };
+    const terminal = await end(".terminal-screen");
+    const line = await end(".terminal-status");
+    const column = await end(".sessions-workspace > .k-list-detail-item");
+    for (const [selector, bottom] of [[".terminal-screen", terminal], [".terminal-status", line]] as const) {
+      if (bottom !== undefined && bottom > HEIGHT) problems.push({ selector, detail: `ends at ${bottom}px, below the window's ${HEIGHT}px` });
+    }
+    // Past its column's end the line shows only once the column is scrolled.
+    if (line !== undefined && column !== undefined && line > column) problems.push({ selector: ".terminal-status", detail: `ends at ${line}px, below its column's ${column}px` });
+    if (line !== undefined && column !== undefined && column - line > COLUMN_GAP) problems.push({ selector: ".terminal-status", detail: `ends ${column - line}px above its column's bottom, over ${COLUMN_GAP}px` });
     return problems;
   }
   const keys = page.getByRole("group", { name: "Keys for this session", exact: true });
@@ -1232,9 +1249,9 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
  * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. The field and a phone's keys show only with `remote.full` on, where `writeProblems` checks
- * them. The terminal's WebSocket is answered here, with one screen. Not in CHECKS, so known-issues.json
- * cannot allowlist it.
+ * is under 80 columns. A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
+ * them, and that a wide window has no field and a terminal down to its column's end. The terminal's WebSocket is
+ * answered here, with one screen. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];

@@ -9,7 +9,7 @@ import { usePoll } from "../../usePoll";
 import { useNarrow } from "../../narrow";
 import { LiveTerminal } from "./LiveTerminal";
 import { ScreenView } from "./ScreenView";
-import { SessionField } from "./SessionField";
+import { SessionField, useSessionDraft } from "./SessionField";
 import { chooseSession, groupByTrack, paneLinks, PHONE_QUERY, sessionEnded, sessionLabel, sessionState, sessionTitle, STORED_SESSION, workersLine } from "./protocol";
 import "./terminal.css";
 
@@ -117,7 +117,7 @@ export function SessionsWorkspace({ remote }: { remote: boolean }) {
   );
 }
 
-/** The open session: its header over its terminal, then, while it is `running` and may be written to, the keys on a phone and the field. */
+/** The open session: its header over its terminal, then, on a phone, the keys and the field while it is `running` and may be written to. On a wide window the owner types into the terminal. */
 function SessionPane({ name, rows, now, remote, running }: { name: string; rows: readonly SessionRow[]; now: number; remote: boolean; running: boolean }) {
   const { canAct } = useActions();
   const narrow = useNarrow();
@@ -126,11 +126,13 @@ function SessionPane({ name, rows, now, remote, running }: { name: string; rows:
   const row = rows.find((r) => r.name === name);
   const label = row === undefined ? name : sessionLabel(row, rows, names);
   const writable = running && canAct && !remote;
+  const field = writable && narrow;
+  const draft = useSessionDraft(name, writable, field);
   return (
     <div className="session-pane">
       <SessionHead name={name} row={row} now={now} onFind={remote ? undefined : () => setFindRequest((n) => n + 1)} />
-      {remote ? <ScreenView name={name} label={label} /> : <LiveTerminal name={name} label={label} findRequest={findRequest} keys={writable && narrow} />}
-      {writable && <SessionField name={name} />}
+      {remote ? <ScreenView name={name} label={label} /> : <LiveTerminal name={name} label={label} findRequest={findRequest} keys={field} />}
+      {field && <SessionField draft={draft} />}
     </div>
   );
 }
