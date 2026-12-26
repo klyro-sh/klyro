@@ -1,5 +1,8 @@
 import { setTimeout as delay } from "node:timers/promises";
 
+/** A day in milliseconds. */
+export const DAY = 24 * 60 * 60_000;
+
 /** Time source, so tests can run with a fake clock and never sleep for real. */
 export interface Clock {
   now(): number;

@@ -1,7 +1,7 @@
 import { chmod, mkdir, mkdtemp, readFile, realpath, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { sentFile } from "../src/away.js";
 import { parseConfig } from "../src/config.js";
 import type { KlyroEvent, NewEvent } from "../src/events/bus.js";
@@ -706,6 +706,23 @@ describe("Janitor: old findings", () => {
     expect(report.notes).toContain("another klyro held the findings; the next sweep closes the old ones");
     expect(await text()).toBe(before);
     expect((await readJanitorState(stateDir)).last).toMatchObject({ findings: 0, sessionFiles: 1 });
+  });
+
+  it.each([
+    [Object.assign(new Error("ENOSPC: no space left on device, open '/state/findings.json'"), { code: "ENOSPC" }), "ENOSPC"],
+    [new TypeError("cannot read /state/findings.json"), "TypeError"],
+    [Object.assign(new Error("x"), { code: "/state/findings.json" }), "Error"],
+  ])("names an unexpected failure without its text or path, and counts the rest (%#)", async (error, why) => {
+    const { janitor, stateDir } = await withFindings();
+    const expire = vi.spyOn(FindingStore.prototype, "expire").mockRejectedValueOnce(error);
+    try {
+      const report = await janitor.sweep();
+      expect(report.notes).toContain(`the old findings could not be closed (${why}); the next sweep tries again`);
+      expect(formatJanitorReport(report, false).join("\n")).not.toContain("/state/");
+      expect((await readJanitorState(stateDir)).last).toMatchObject({ findings: 0, sessionFiles: 1 });
+    } finally {
+      expire.mockRestore();
+    }
   });
 
   it("closes them although the tracks cannot be read", async () => {

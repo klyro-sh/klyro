@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import type { Clock } from "./clock.js";
+import { type Clock, DAY } from "./clock.js";
 import { isNotFound, writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
@@ -13,9 +13,6 @@ import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
  * count says how often it was seen. The janitor closes one that a single
  * session saw and none reported again for `janitor.findingDays` (`expire`).
  */
-
-/** A day in milliseconds. */
-export const DAY = 24 * 60 * 60_000;
 
 /** From no rating to the highest: a repeat only ever moves a finding to the right. */
 export const FINDING_PRIORITIES = ["unrated", "lowest", "low"] as const;

@@ -1033,11 +1033,13 @@ async function dirs(path: string): Promise<string[]> {
   return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }
 
-/** Why the old findings were not closed, without the error's text, which names the file's path. */
+/** Why the old findings were not closed. An unexpected error is named by its code, such as ENOSPC, or its class: its text names the file's path. */
 function findingsNote(error: unknown): string {
   if (error instanceof LockTimeoutError) return "another klyro held the findings; the next sweep closes the old ones";
   if (error instanceof FindingsUnreadableError) return "findings.json could not be read; klyro finding list says why";
-  return "the old findings could not be closed; the next sweep tries again";
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  const why = typeof code === "string" && /^[A-Z][A-Z0-9_]*$/.test(code) ? code : error instanceof Error ? error.constructor.name : "unknown error";
+  return `the old findings could not be closed (${why}); the next sweep tries again`;
 }
 
 function firstLine(text: string): string {
