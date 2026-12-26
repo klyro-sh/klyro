@@ -6,11 +6,9 @@
  */
 import { type ChangeRef, formatChangeRef } from "../refs.js";
 import type { CheckRunSummary, LinkedPull } from "../codehost/codehost.js";
-import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
 import { safeText } from "../text.js";
 import { dependencyChanges, markedFirst, markerTail, moreLine, type PullFile, splitChanges } from "./dependencies.js";
-import { isMergeable } from "./merge-hold.js";
 import { fileNames, isExcepted, MAX_PULL_FILES, sensitiveFiles } from "./sensitive-paths.js";
 import type { ClerkState } from "./state.js";
 
@@ -74,16 +72,28 @@ export interface UnmetReason {
   readonly timed?: true;
 }
 
+/** What the caller found about a PR that is not ready, so its reasons and its settle time follow one reading. */
+export interface NotReady {
+  /** Its reviews let it merge. */
+  readonly approved: boolean;
+  /** Its checks passed. */
+  readonly green: boolean;
+  /** The code host's merge state lets it merge. */
+  readonly mergeable: boolean;
+  /** Every reason it is not ready but the merge state itself. */
+  readonly unmet: readonly UnmetReason[];
+}
+
 /**
- * What a run in which the PR is not ready does to its settle time. `unmet`:
- * every reason but the merge state itself. "kept": only GitHub's answer on
- * the merge state is missing, so the time goes on. "dropped": it is gone, and
- * the next one counts afresh unless every reason has a time from GitHub.
+ * What a run in which the PR is not ready does to its settle time. "kept":
+ * only GitHub's answer on the merge state is missing, so the time goes on.
+ * "dropped": it is gone, and the next one counts afresh unless every reason
+ * has a time from GitHub.
  */
 export function notReadyTimer(
   state: SettleState,
-  pull: LinkedPull,
-  unmet: readonly UnmetReason[],
+  pull: Pick<LinkedPull, "ref" | "headSha" | "mergeState">,
+  { approved, green, mergeable, unmet }: NotReady,
   now: number,
 ): "kept" | "dropped" {
   const key = pullKey(pull.ref);
@@ -98,8 +108,7 @@ export function notReadyTimer(
     return "kept";
   }
   // The code host does not say why it blocks a merge: a missing approval or check explains it, and nothing else does.
-  const explained =
-    isMergeable(pull) || pull.mergeState === "unknown" || !reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision) || pull.checks !== "success";
+  const explained = mergeable || pull.mergeState === "unknown" || !approved || !green;
   if (!explained || !unmet.every((u) => u.timed === true)) settleAfresh(state, pull.ref, now);
   delete state.readySince[key];
   return "dropped";
@@ -209,8 +218,13 @@ export function decisiveCheckRun(pull: Pick<LinkedPull, "checkRuns">, context: s
  * `checksApp` set, the newest check run from that App for a context decides
  * it alone, and passes only completed with success. Otherwise only a status
  * the owner's login set counts: anyone with write access, or an app, could set
- * one with the same name. `contexts` are the ones to check: all of them unless
- * the caller names some, and never none, which would pass a gate nobody checked.
+ * one with the same name.
+ *
+ * `contexts` are the ones to check. A ticket's PR always needs all of them, so
+ * the clerk names none for it. Only the triage's own PRs (klyro-sh/klyro#841)
+ * may name fewer: `klyro/security` and `klyro/review`, since they are not
+ * asked for a proof. An empty list would pass a gate nobody checked, so it
+ * throws, also when a cast got it past the type.
  */
 export function qualityGateGaps(
   pull: Pick<LinkedPull, "statuses" | "checkRuns" | "checkRunsTruncated">,

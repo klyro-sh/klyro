@@ -5,6 +5,7 @@ import {
   type FileRules,
   filesHold,
   mergeEvidence,
+  type NotReady,
   notReadyTimer,
   pullFacts,
   pullFileChecks,
@@ -120,49 +121,53 @@ describe("notReadyTimer", () => {
   const NOT_APPROVED: UnmetReason = { why: "not approved", timed: true };
   const PENDING: UnmetReason = { why: "checks pending", timed: true };
   const GATE: UnmetReason = { why: "quality gate not passed", timed: true };
+  /** What the caller found: approved, green and mergeable, but for what a test sets. */
+  const found = (over: Partial<NotReady>): NotReady => ({ approved: true, green: true, mergeable: true, unmet: [], ...over });
+  const UNKNOWN = found({ mergeable: false });
 
   it("keeps this head's time while only GitHub's merge state is unknown", () => {
     const state = seen(HEAD);
-    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), [], NOW)).toBe("kept");
+    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), UNKNOWN, NOW)).toBe("kept");
     expect(state.readySince).toEqual({ [KEY]: { head: HEAD, since } });
     expect(state.sent).toEqual({});
   });
 
   it("drops another head's time and sets the mark while the merge state is unknown", () => {
     const state = seen(OTHER_HEAD);
-    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), [], NOW)).toBe("kept");
+    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), UNKNOWN, NOW)).toBe("kept");
     expect(state.readySince).toEqual({});
     expect(state.sent).toEqual({ [MARK]: NOW });
   });
 
   it("sets nothing for a head never seen ready while the merge state is unknown", () => {
     const state = emptyState();
-    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), [], NOW)).toBe("kept");
+    expect(notReadyTimer(state, pullOf({ mergeState: "unknown" }), UNKNOWN, NOW)).toBe("kept");
     expect(state).toEqual(emptyState());
   });
 
   it.each([
-    ["an approval and a check", pullOf({ mergeState: "blocked", reviewDecision: "review_required", approvedAtHead: false, checks: "pending" }), [NOT_APPROVED, PENDING]],
-    ["the gate alone", pullOf(), [GATE]],
-    ["the gate, with the merge state unknown", pullOf({ mergeState: "unknown" }), [GATE]],
-  ])("drops the time and sets no mark when every reason has a time from GitHub: %s", (_name, pull, unmet) => {
+    ["an approval, on a blocked PR", "blocked", found({ approved: false, mergeable: false, unmet: [NOT_APPROVED] })],
+    ["a check, on a blocked PR", "blocked", found({ green: false, mergeable: false, unmet: [PENDING] })],
+    ["the gate alone", "clean", found({ unmet: [GATE] })],
+    ["the gate, with the merge state unknown", "unknown", found({ mergeable: false, unmet: [GATE] })],
+  ] as const)("drops the time and sets no mark when every reason has a time from GitHub: %s", (_name, mergeState, notReady) => {
     const state = seen(HEAD);
-    expect(notReadyTimer(state, pull, unmet, NOW)).toBe("dropped");
+    expect(notReadyTimer(state, pullOf({ mergeState }), notReady, NOW)).toBe("dropped");
     expect(state.readySince).toEqual({});
     expect(state.sent).toEqual({});
   });
 
   it("sets the mark for a conflict among reasons that have a time", () => {
     const state = seen(HEAD);
-    const pull = pullOf({ mergeState: "dirty", conflicting: true, reviewDecision: "review_required", approvedAtHead: false });
-    expect(notReadyTimer(state, pull, [NOT_APPROVED, { why: "conflicts" }], NOW)).toBe("dropped");
+    const notReady = found({ approved: false, mergeable: false, unmet: [NOT_APPROVED, { why: "conflicts" }] });
+    expect(notReadyTimer(state, pullOf({ mergeState: "dirty" }), notReady, NOW)).toBe("dropped");
     expect(state.readySince).toEqual({});
     expect(state.sent).toEqual({ [MARK]: NOW });
   });
 
   it.each([[[]], [[GATE]]])("sets the mark when GitHub blocks an approved, green PR (reasons %j)", (unmet) => {
     const state = seen(HEAD);
-    expect(notReadyTimer(state, pullOf({ mergeState: "blocked" }), unmet, NOW)).toBe("dropped");
+    expect(notReadyTimer(state, pullOf({ mergeState: "blocked" }), found({ mergeable: false, unmet }), NOW)).toBe("dropped");
     expect(state.readySince).toEqual({});
     expect(state.sent).toEqual({ [MARK]: NOW });
   });

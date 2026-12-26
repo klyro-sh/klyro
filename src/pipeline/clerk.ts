@@ -1386,7 +1386,7 @@ export class TrackRun {
       const wasReady = this.state.readySince[key]?.head === pull.headSha;
       // Only GitHub's merge state is missing. Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
       // `scenario()` has already noted a failed read, and that PR waits for the next run.
-      if (notReadyTimer(this.state, pull, unmet, this.now) === "kept") {
+      if (notReadyTimer(this.state, pull, { approved, green, mergeable, unmet }, this.now) === "kept") {
         if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
         return;
       }
