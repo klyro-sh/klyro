@@ -119,10 +119,11 @@ async function kindAt(path: string): Promise<Kind | undefined> {
   }
 }
 
-/** The names in a folder, sorted, each with its kind. */
-async function childrenOf(dir: string): Promise<{ readonly name: string; readonly kind: Kind }[]> {
+/** The names in a folder, sorted, each with its kind. Those in `ignored` are left out unread, so they may come and go. */
+async function childrenOf(dir: string, ignored: ReadonlySet<string> = new Set()): Promise<{ readonly name: string; readonly kind: Kind }[]> {
   const children = [];
   for (const name of (await readdir(dir)).sort()) {
+    if (ignored.has(name)) continue;
     const kind = await kindAt(join(dir, name));
     if (kind === undefined) throw new Error(`${join(dir, name)} went away while it was checked`);
     children.push({ name, kind });
@@ -361,9 +362,8 @@ async function strayEntries(root: string, entries: readonly LockEntry[], folders
     }
   };
   const visitModules = async (modules: string): Promise<void> => {
-    for (const { name, kind } of await childrenOf(join(root, modules))) {
+    for (const { name, kind } of await childrenOf(join(root, modules), modules === "node_modules" ? TOOL_ENTRIES : undefined)) {
       const path = `${modules}/${name}`;
-      if (modules === "node_modules" && TOOL_ENTRIES.has(name)) continue;
       if (name === ".bin" && kind === "folder") await visitBin(path);
       else if (name.startsWith("@") && kind === "folder") await visitScope(path);
       else if (name.startsWith(".")) problems.push(`${path}: unexpected ${kind}`);

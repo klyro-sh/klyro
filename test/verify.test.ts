@@ -10,6 +10,17 @@ import { type Runner, type RunOptions, type RunResult, runProcess } from "../src
 import { resolvePaths } from "../src/paths.js";
 import { packTarballs, type VerifyDeps } from "../src/verify.js";
 
+/** Paths that are gone by the time they are looked at, though their folder still lists them. */
+const gone = vi.hoisted(() => new Set<string>());
+vi.mock("node:fs/promises", async (original) => {
+  const fs = await original<typeof import("node:fs/promises")>();
+  const lstat = async (path: string) => {
+    if (gone.has(path)) throw Object.assign(new Error("ENOENT"), { code: "ENOENT" });
+    return fs.lstat(path);
+  };
+  return { ...fs, lstat };
+});
+
 const REGISTRY = "https://registry.npmjs.org/";
 const NOW = Date.UTC(2026, 11, 26, 9, 30);
 const VERIFIED = "249 packages have verified registry signatures";
@@ -77,6 +88,7 @@ beforeEach(() => {
   vi.stubEnv("TMPDIR", temp);
   lock = {};
   served = new Map();
+  gone.clear();
   install("node_modules/a", A_FILES, { bin: { a: "index.js" } });
   install("node_modules/@s/x", { "x.js": "x\n" });
   install("node_modules/a/node_modules/b", { "b.js": "b\n" });
@@ -237,7 +249,8 @@ describe("klyro verify: dependencies", () => {
     writeFileSync(plain, "not gzip\n");
     lock["node_modules/@s/x"] = serve(urlOf("@s/x"), plain);
     const result = await verify();
-    const first = result.tarErrors[0]?.split("\n")[0] ?? "";
+    // GNU tar's stderr starts with an empty line here.
+    const first = result.tarErrors[0]?.split("\n").find((line) => line !== "") ?? "";
     expect(first).not.toBe("");
     expect(result.dependencies).toBe(`fail dependencies: node_modules/@s/x: could not extract: ${first}`);
   });
@@ -269,6 +282,15 @@ describe("klyro verify: dependencies", () => {
     for (const text of ["node_modules/.evil: unexpected folder", "node_modules/a/node_modules/.vite: unexpected folder", "node_modules/@s/.x: unexpected file"]) {
       expect(dependencies).toContain(text);
     }
+  });
+
+  it("lets a tool's entry go away during the check, and fails when anything else does", async () => {
+    mkdirSync(at("node_modules/.vite-temp"));
+    gone.add(at("node_modules/.vite-temp"));
+    expect((await verify()).fails).toBe(0);
+    mkdirSync(at("node_modules/other"));
+    gone.add(at("node_modules/other"));
+    await expectProblem("node_modules/other went away while it was checked");
   });
 
   it("allows a .bin link its package declares", async () => {
