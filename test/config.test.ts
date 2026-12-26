@@ -319,7 +319,7 @@ describe("config", () => {
     const port = await explain("remote.port");
     expect(failed).toBe(0);
     expect(port).toMatch(/Takes effect: .*remote access is set up.*\(src\/remote\/admin\.ts\)/);
-    expect(port).toContain("turn remote access off");
+    expect(port).toContain("set up remote access again");
 
     const nope = await explain("nope");
     expect(failed).toBe(1);

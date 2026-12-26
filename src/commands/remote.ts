@@ -35,7 +35,7 @@ export function registerRemoteCommands(program: Command, deps: ContextDeps, io: 
   remote
     .command("setup")
     .description("Add Klyro's HTTPS route to tailscale serve (without touching yours), record your Tailscale login, and turn remote access on")
-    .option("--https-port <port>", "use this HTTPS port; by default 443, or remote.httpsPort (8443) when 443 is taken")
+    .option("--https-port <port>", "use this HTTPS port, also when Klyro has a route on another one; by default the port of Klyro's route, else 443, or remote.httpsPort (8443) when 443 is taken")
     .action(async (options: { httpsPort?: string }) => {
       const lines = await remoteSetup(admin(), options.httpsPort !== undefined ? { httpsPort: Number(options.httpsPort) } : {}, "cli");
       for (const line of lines) print(line);

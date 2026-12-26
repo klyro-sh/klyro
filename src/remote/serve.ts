@@ -6,8 +6,9 @@ import { isNotFound, writeFileAtomic } from "../fsutil.js";
  * Klyro's one route in `tailscale serve` (SPEC "Remote access"). The owner
  * may already serve or funnel other things from this machine, so Klyro reads
  * the serve config first, adds its route only on an HTTPS port nothing else
- * uses, records exactly what it added, and removes only that. It never resets
- * the config, never replaces a route, and never turns funnel on.
+ * uses, records exactly what it added, and removes or repoints only that. It
+ * never resets the config, never replaces a route it did not add, and never
+ * turns funnel on.
  *
  * Everything here is pure: it works on the JSON `tailscale serve status
  * --json` prints, so the rules are tested against fake configs.
@@ -165,25 +166,36 @@ export function isKlyroRoute(config: ServeStatus, port: number, host: string, ba
 export type ServePlan =
   | { readonly action: "keep"; readonly port: number; readonly adopted: boolean }
   | { readonly action: "add"; readonly port: number }
+  /** The recorded route on `port` is exactly the one Klyro added, for an earlier `remote.port`: it gets the new backend in place. */
+  | { readonly action: "repoint"; readonly port: number }
   | { readonly action: "refuse"; readonly reason: string };
 
 export interface ServePlanInput {
   readonly host: string;
   readonly backend: string;
-  /** Ports to try in order: 443 then `remote.httpsPort`, or just the one the owner named. */
+  /** Ports to try in order when no recorded route settles it: 443, then `remote.httpsPort`. */
   readonly ports: readonly number[];
+  /** The one port the owner named with `--https-port`: it wins over the recorded one and over `ports`. */
+  readonly named?: number;
   readonly record?: ServeRecord;
+}
+
+/** Whether the serve config still holds the recorded route exactly as Klyro added it. Never true for an adopted route. */
+export function isOwnRoute(status: ServeStatus, record: ServeRecord): boolean {
+  return !record.adopted && isKlyroRoute(status, record.port, record.host, record.backend);
 }
 
 /** Decides where Klyro's route goes, without touching anything. */
 export function planServe(status: ServeStatus, input: ServePlanInput): ServePlan {
-  const { host, backend, record } = input;
-  if (record !== undefined && record.host === host && record.backend === backend && isKlyroRoute(status, record.port, host, backend)) {
-    return { action: "keep", port: record.port, adopted: record.adopted };
+  const { host, backend, record, named } = input;
+  if (record !== undefined && record.host === host && (named === undefined || named === record.port)) {
+    // On the recorded port with today's backend: Klyro's as recorded, or one Klyro cannot show it added, which it never removes.
+    if (isKlyroRoute(status, record.port, host, backend)) return { action: "keep", port: record.port, adopted: record.adopted || record.backend !== backend };
+    if (isOwnRoute(status, record)) return { action: "repoint", port: record.port };
   }
   const used = portsInUse(status);
   const taken: string[] = [];
-  for (const port of input.ports) {
+  for (const port of named !== undefined ? [named] : input.ports) {
     if (isKlyroRoute(status, port, host, backend)) return { action: "keep", port, adopted: true };
     const users = used.get(port);
     if (users === undefined) return { action: "add", port };
@@ -218,7 +230,12 @@ export function checkServe(config: ServeStatus, record: ServeRecord | undefined,
   const funnel = Object.entries(config.AllowFunnel ?? {}).some(([k, on]) => on && portOf(k) === record.port);
   if (funnel) return { ok: false, detail: `funnel is on for ${origin}: Klyro is reachable from the internet. Turn it off with \`tailscale funnel --https=${record.port} off\`` };
   if (host !== "" && record.host !== host) return { ok: false, detail: `the route was set up for ${record.host}, but this machine is now ${host}; run \`klyro remote setup\`` };
-  if (record.backend !== backend) return { ok: false, detail: `the route points at ${record.backend}, but remote.port is now ${backend}; run \`klyro remote setup\`` };
+  if (record.backend !== backend) {
+    const next = isOwnRoute(config, record)
+      ? "run `klyro remote setup`, which points it there at the same address"
+      : "Klyro did not add that route or it was changed, so Klyro leaves it alone; run `klyro remote setup`, which may take another port";
+    return { ok: false, detail: `the route points at ${record.backend}, but remote.port is now ${backend}; ${next}` };
+  }
   if (isKlyroRoute(config, record.port, record.host, record.backend)) return { ok: true, detail: `${origin} → ${record.backend}` };
   const users = portsInUse(config).get(record.port);
   if (users === undefined) return { ok: false, detail: `Klyro's route on ${origin} is missing; run \`klyro remote setup\`` };
