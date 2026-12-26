@@ -23,7 +23,7 @@ import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
 import { clerkOnce } from "../pipeline/actions.js";
 import type { BriefIo } from "./briefs.js";
 import { createAdminService } from "./admin.js";
-import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, refuseInSession } from "../owner-only.js";
+import { ASK_AGAIN_MANAGER_ONLY, DECISION_ANSWER_OWNER_ONLY, inSession, MANAGER_NOT_CONFIRMED, refuseInSession } from "../owner-only.js";
 import { askAgain } from "../pipeline/ask-again.js";
 import { MAX_ASK_AGAIN_REASON } from "../pipeline/held-findings.js";
 import { allFailed, type FailedSteps, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
@@ -54,6 +54,15 @@ async function managesTrack(deps: Pick<ContextDeps, "env" | "paths">, track: str
     const managed = parseTicketRef(track);
     if (!sameTicket(managed, parseTicketRef(ref))) return false;
     return (await trackRegistry(deps.paths).list()).some((entry) => sameTicket(entry.ref, managed));
+  } catch {
+    return false;
+  }
+}
+
+/** Whether this process says it is the manager of `track`. It proves nothing: it only picks the words of a refusal. */
+function saysItManages(env: ContextDeps["env"], track: string): boolean {
+  try {
+    return env.KLYRO_ROLE === "manager" && sameTicket(parseTicketRef(env.KLYRO_REF ?? ""), parseTicketRef(track));
   } catch {
     return false;
   }
@@ -193,7 +202,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
     .action(async (id: string, options: { reason: string }) => {
       const box = await inbox();
       const asked = await box.store.get(id);
-      if (inSession(deps.env) && !(await managesTrack(deps, asked.posted.track))) throw new Refusal(ASK_AGAIN_MANAGER_ONLY);
+      if (inSession(deps.env) && !(await managesTrack(deps, asked.posted.track))) {
+        throw new Refusal(saysItManages(deps.env, asked.posted.track) ? `${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}` : ASK_AGAIN_MANAGER_ONLY);
+      }
       print((await askAgain(askAgainDeps(deps, box), asked, options.reason)).posted.id);
     });
 

@@ -13,6 +13,9 @@ export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager cl
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";
 export const TICKET_ISSUE_TRIAGE_ONLY =
   "Only the owner or the triage opens an issue on no track; no other Klyro session does. A manager opens a ticket with `klyro ticket add`, and a worker an issue with `klyro worker follow-up`.";
+/** Follows a refusal of a session that says it manages the track, when its launch record does not bear that out: a manager an older Klyro started lacks the folders there. */
+export const MANAGER_NOT_CONFIRMED =
+  "This session says it is that manager, but Klyro's record of its start does not confirm it, as for a manager that an older Klyro started. Ask the owner to stop this session and start it again.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
 export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 
