@@ -541,6 +541,7 @@ These rules hold across the whole section:
 | klyro-sh/klyro#696 | [The draft](#the-draft), and the stored state in [Draft states](#draft-states) |
 | klyro-sh/klyro#697 | [The checks before a review](#the-checks-before-a-review) and the move to `in-review` in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
 | klyro-sh/klyro#698 | The tracker calls that [Publishing a draft](#publishing-a-draft) makes: a parent issue and a "blocked by" link |
+| klyro-sh/klyro#836 | The repositories a draft only reads, `references`, in [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review) and [Tracker limits](#tracker-limits) |
 | klyro-sh/klyro#699 | [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#702 | The playbook and skills the author works by, within [The author role](#the-author-role) and [The conversation](#the-conversation) |
@@ -554,7 +555,8 @@ These rules hold across the whole section:
 
 `track-author` is a fourth session role beside manager, worker and triage. It runs through the AI runtime interface (see "AI runtime").
 
-- **One session per draft,** in a folder of its own, with read-only checkouts of the draft's repositories that Klyro makes.
+- **One session per draft,** in a folder of its own, with read-only checkouts that Klyro makes of the draft's repositories, those it changes and those it only reads.
+- **Only repositories the owner named.** Klyro checks out a repository, from either list, only when the owner named or confirmed it, never only because a session wrote it into the draft: text the author read may steer it to name any private repository the owner can read. klyro-sh/klyro#700 lets the owner name and change them, and klyro-sh/klyro#812 checks them out.
 - **Sandboxed, or not at all.** The author runs in the sandbox. On a runtime or a machine where the sandbox cannot run, it refuses to start.
 - **What it reaches.** It has no sign-in to the tracker or the code host. Its sandbox writes only its own folder and reaches only the hosts the sandbox names; klyro-sh/klyro#699 sets that list.
 - **What it never does.** It never starts or claims work, and never approves or publishes.
@@ -570,6 +572,7 @@ A draft is a typed artifact with a schema version. It exists only in Klyro's sta
 - **No lost change.** A change names the revision it was made on, and is refused when that is not the newest.
 - **The files** are owner-only and written atomically under a lock. No session's file tools can read or change them: the author reaches its own draft only through Klyro's commands. The guard refuses a shell command that names their folder. [Data and state](#data-and-state) has the layout.
 - **Every revision is kept,** up to 1,000 per draft. The next change is refused, and the message says to abandon the draft and start a new one.
+- **Two lists of repositories.** `repositories` are the ones the track changes. `references` are the ones it only reads, such as the API of another service, a library or an older project: the owner needs no push access to one, no ticket may be for one, and `evidence` may point into one. `references` is required, and empty when there is none.
 - **Limits.** A length is JavaScript's `string.length`. A refusal names the field and the rule, never the value.
 
 | Field | Limit |
@@ -579,7 +582,7 @@ A draft is a typed artifact with a schema version. It exists only in Klyro's sta
 | `background`, `approach` | 20,000 each |
 | `requirements` | 100, each an id and a text of 1 to 1,000 |
 | `nonGoals`, `assumptions` | 50 each, of 1 to 1,000 |
-| `repositories` | 20, none twice in any letter case |
+| `repositories`, `references` | 20 in both together; none twice in any letter case, within one list or across both |
 | `decisions` | 50, each with up to 10 alternatives; texts of 1 to 1,000 |
 | `risks` | 50; the risk 1 to 1,000, its mitigation up to 1,000 |
 | `openQuestions` | 50, of 1 to 1,000 |
@@ -617,24 +620,25 @@ Klyro checks the newest revision in plain code, with no model call (`src/drafts/
 
 - **Errors** block the review.
 - **Checks that could not run** block it too: a check that did not run is never taken for one that passed.
-- **Warnings** block nothing: an empty `background`, `approach`, `nonGoals` or `risks`, a ticket with an empty `outOfScope`, a repository no ticket is for, and an id named twice in one `dependsOn` or `covers`.
+- **Warnings** block nothing: an empty `background`, `approach`, `nonGoals` or `risks`, a ticket with an empty `outOfScope`, a repository to change that no ticket is for, an id named twice in one `dependsOn` or `covers`, and `private-reference`, below.
 
 Every rule runs, so the author sees all problems at once, always in this order. A text of only whitespace counts as empty.
 
 | | Rule | What it asks |
 | --- | --- | --- |
-| 1 | `required` | The draft has a title, an objective, and at least one requirement, repository and ticket. Each requirement has a text, and each ticket a title, a problem, an outcome and at least one acceptance item. |
+| 1 | `required` | The draft has a title, an objective, and at least one requirement, one repository to change and one ticket. Each requirement has a text, and each ticket a title, a problem, an outcome and at least one acceptance item. |
 | 2 | `unique-id` | No two requirements share an id, and no two tickets do. |
 | 3 | `unknown-id` | Each id in `dependsOn` is a ticket of the draft, and each in `covers` a requirement of it. |
 | 4 | `cycle` | No ticket depends on itself, directly or through others. The message holds one cycle for each group of such tickets. It waits while two tickets share an id. |
-| 5 | `repository` | Each ticket's repository is one of the draft's. |
-| 6 | `access` | The owner's sign-in may push to each of the draft's repositories. When the code host does not say, the check could not run. |
+| 5 | `repository` | Each ticket's repository is one the draft changes, not one it only reads. |
+| 6 | `access` | The owner's sign-in may push to each repository to change, and may read each reference. When the code host does not say, the check could not run. |
 | 7 | `acceptance` | Each acceptance item passes the rule `klyro brief write` applies. |
 | 8 | `coverage` | Each ticket covers a requirement, and each requirement is covered by a ticket. |
 | 9 | `open-question` | No open question is marked as blocking. |
 | 10 | `tracker-limit` | The draft keeps to [Tracker limits](#tracker-limits). |
 | 11 | `secret` | No string of the content holds a secret. |
 
+- **A private reference** (`private-reference`). The published issues and pull requests could carry the name or the code of a repository that not everybody can see. So Klyro warns about each reference the owner can read that is private, or whose visibility the code host does not say, while at least one repository to change is public or of unknown visibility. GitHub's `internal` counts as private. The code host is asked about the visibility of the repositories to change only when there is such a reference. A private reference's name or code can still reach a public issue or pull request after the warning. The owner reads the whole revision before signing it, and accepts this by signing.
 - **The secret check** (`src/drafts/secret-check.ts`) runs `gitleaks` over every string of the content, ids and paths included, whatever `qualityGate.requiredScanners` says. The texts go in on standard input, never on a command line or in a file. gitleaks runs in an empty folder and without its own variables, and an inline allow comment counts for nothing, so no setting turns it off.
 - **Nothing is skipped unseen.** gitleaks leaves out input that looks like a binary file, so a line of Klyro's own comes first. A made-up token of Klyro's own comes last, and a run that does not report it could not run. Each character outside ASCII goes in as `?`, which keeps every text short enough that gitleaks never cuts its input inside one.
 - **When gitleaks is missing,** runs over 60 seconds, fails or prints what Klyro cannot read, the secret check could not run, and the message names the command that installs it.
@@ -701,7 +705,7 @@ A manager may add a follow-up ticket inside the approved scope, marked as added.
 A draft is published on the tracker that `providers.tracker` names. With `linear` there, that is Linear, although GitHub tracks may run beside it.
 
 - **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
-- **Linear:** a draft names one repository, the one the mapped team has (`providers.linear.repo`).
+- **Linear:** a draft changes one repository, the one the mapped team has (`providers.linear.repo`). Its `references` do not count.
 
 A draft over a limit is refused before its review, not while publishing.
 
