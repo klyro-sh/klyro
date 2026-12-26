@@ -20,9 +20,17 @@ const RUN_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/actions/ru
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
 export class TicketRefError extends Error {
-  constructor(text: string, why = `"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`) {
-    super(why);
+  constructor(text: string) {
+    super(`"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`);
     this.name = "TicketRefError";
+  }
+}
+
+/** A text that `parsePullRef` cannot read as a pull request. */
+export class ChangeRefError extends Error {
+  constructor(text: string) {
+    super(`"${safeText(text)}" is not a pull request: use owner/repo#123 or its link, https://github.com/owner/repo/pull/123, with nothing after the number`);
+    this.name = "ChangeRefError";
   }
 }
 
@@ -61,9 +69,7 @@ function partsOf(match: RegExpExecArray | null): GitHubRefParts | undefined {
 export function parsePullRef(text: string): ChangeRef {
   const trimmed = text.trim();
   const read = partsOf(SHORT.exec(trimmed) ?? PULL_URL.exec(trimmed));
-  if (read === undefined) {
-    throw new TicketRefError(text, `"${safeText(text)}" is not a pull request: use owner/repo#123 or its link, https://github.com/owner/repo/pull/123, with nothing after the number`);
-  }
+  if (read === undefined) throw new ChangeRefError(text);
   return changeFromParts(read);
 }
 
