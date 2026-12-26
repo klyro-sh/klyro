@@ -42,12 +42,12 @@ async function draftFiles(path: string): Promise<string[]> {
     text = await readFile(path, "utf8");
   } catch (error) {
     // One line, so a line break here can only come from the path.
-    throw new Error(safeText((error as Error).message), { cause: error });
+    throw new InvalidRequest(safeText((error as Error).message), { cause: error });
   }
   try {
     return briefFiles(parseBrief(text, "read"));
   } catch (error) {
-    throw new Error(safeLines((error as Error).message), { cause: error });
+    throw new InvalidRequest(safeLines((error as Error).message), { cause: error });
   }
 }
 

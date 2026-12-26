@@ -392,7 +392,11 @@ describe("klyro finding list --brief", () => {
 
   it("refuses a draft it cannot read or parse, with the path and the text escaped", async () => {
     const k = await cli();
-    const failure = async (path: string) => (await k.run("list", "o/r", "--brief", path).then(() => undefined, (e: Error) => e))?.message ?? "";
+    const failure = async (path: string) => {
+      const error = await k.run("list", "o/r", "--brief", path).then(() => undefined, (e: Error) => e);
+      expect(error).toBeInstanceOf(InvalidRequest);
+      return error?.message ?? "";
+    };
     const missing = await failure(join(await tempDir(), `no${ESC}\n\u202e.md`));
     expect(missing).toContain("ENOENT");
     expect(missing).toContain("no\\u001b\\u000a\\u202e.md");
