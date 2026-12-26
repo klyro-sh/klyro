@@ -42,7 +42,7 @@ Run `klyro <command> --help` for each command's options.
 | Log what failed or slowed you down | `klyro friction add --what '<text>' [--workaround ...] [--cause ...]` |
 | Log a problem the owner reports | `klyro friction add ... --by-owner`: only when the owner asks, through the gripe skill (`klyro:gripe`) |
 | Record a small problem outside your ticket | `klyro finding add <owner/repo> --priority <low, lowest or unrated> --where '<file:line>' '<what>'` |
-| List recorded findings | `klyro finding list [owner/repo] [--all] [--json]` |
+| List recorded findings | `klyro finding list [owner/repo] [--all] [--json]`; on the files a draft brief names: `klyro finding list <owner/repo> --brief <file>` |
 | Close a finding that needs no work (never a worker) | `klyro finding dismiss <id> --reason '<why>'` |
 | Turn a finding into a ticket on a track of its repo (never a worker) | `klyro finding promote <id> --track <owner/repo#n>` |
 | List open tickets of one repo that name the same files (never a worker) | `klyro overlaps [track] [--json]`; a draft brief: `klyro overlaps --ticket <ticket> --file <file>` |
