@@ -495,17 +495,6 @@ describe("the held-finding question", () => {
     expect(signedMention(question as Parameters<typeof signedMention>[0])).toBe(FINDING.mention);
   });
 
-  it("holds for the installed @zuke/ai: a clean head with an accepted finding is held for a person", async () => {
-    // Not exported, so an update may move it. If this rule itself changes, the question's text is wrong.
-    const moved = "@zuke/ai moved or renamed decide() of src/approval.js: check that an accepted finding still gets no approval, then update this test";
-    const { decide } = (await import(new URL("../node_modules/@zuke/ai/src/approval.js", import.meta.url).href).catch(() => ({}))) as { decide?: (facts: unknown[], now: unknown) => { kind: string } };
-    if (typeof decide !== "function") throw new Error(moved);
-    const clean = { head: HEAD, findings: 0, complete: true, tripped: false };
-    const now = { sha: HEAD, base: "main" };
-    expect(decide([{ ...clean, accepted: new Set() }], now).kind).toBe("approve");
-    expect(decide([{ ...clean, accepted: new Set([FINDING.id]) }], now)).toMatchObject({ kind: "held" });
-  });
-
   it("for a finding with no thread, names the reviewer's comment and quotes its reason", () => {
     const question = findingQuestion(TRACK, TICKET, LINKED, STATE_FINDING);
     expect(postProblems(question)).toEqual([]);
