@@ -397,9 +397,11 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
 const DOWNLOAD_REASON =
   "Never run a downloaded script straight from the network (`curl … | sh`, `bash <(curl …)`, `eval \"$(curl …)\"`): download it to a file, read it, and say in the PR why it is needed.";
 
+/** A pattern that matches a lower-case text in any letter case, inside a pattern that does not ignore case. */
+const anyCase = (text: string): string => text.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
 /** Credential locations, by the path segment that names them anywhere in a path. Only `Library/Keychains` matches in any letter case, as a macOS volume does. */
 export const CREDENTIAL_SEGMENT = new RegExp(
-  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|(?i:library/keychains))(?:/|$)`,
+  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|${anyCase("library/keychains")})(?:/|$)`,
 );
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
