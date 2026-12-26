@@ -154,7 +154,7 @@ function checkDownload(at: string, step: YamlMap, on: YamlNode | undefined, erro
  * without the functions the script defines. A quoted part of a word reads as
  * `""`, so a command named by a string or a variable is never an allowed one.
  * It reads the plain scripts the workflows have and is no shell parser: what
- * it does not know, such as a backtick or a `case`, comes out as a command
+ * it does not know, such as a backtick, a comment or a `case`, comes out as a command
  * that no list allows.
  */
 function commandsIn(script: string): string[] {
@@ -189,8 +189,13 @@ function commandsIn(script: string): string[] {
       commands.push(c);
     } else if (current.quoted) {
       continue;
+    } else if (c === "#" && /(?:^|\s)$/.test(current.words)) {
+      // A comment, whose quotes are text: refused, and not read any further.
+      commands.push(c);
+      while (i + 1 < text.length && text[i + 1] !== "\n") i++;
     } else if (c === "'") {
       const close = text.indexOf("'", i + 1);
+      if (close === -1) commands.push("an unclosed quote");
       current.words += '""';
       i = close === -1 ? text.length : close;
     } else if (";&|()\n".includes(c)) {
@@ -201,15 +206,21 @@ function commandsIn(script: string): string[] {
       current.words += c;
     }
   }
-  for (const { words } of open) end(words);
+  for (const { words, quoted } of open) {
+    if (quoted) commands.push("an unclosed quote");
+    end(words);
+  }
   return [...new Set(commands)];
 }
 
 /** (g): a job that can change what the project publishes has no checkout and runs no code of the repository or of a package. */
-function checkPublishing(where: string, job: YamlMap, errors: string[]): void {
+function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: string[]): void {
   const permissions = asMap(job.entries.get("permissions"));
   const scope = PUBLISHING_SCOPES.find((s) => scalarValue(permissions?.entries.get(s)) === "write");
   if (scope === undefined) return;
+  // They can set another shell for every step.
+  if (root.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write is in a workflow with defaults`);
+  if (job.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write has defaults`);
   stepsOf(job).forEach((step, index) => {
     const at = `${where} step ${index + 1}`;
     for (const action of CHECKOUT_ACTIONS) {
@@ -346,7 +357,7 @@ function checkWorkflow(file: string, text: string): string[] {
     if (permissions === undefined) errors.push(`${file}: ${where}: has no permissions block of its own`);
     else checkPermissions(file, where, name, permissions, errors);
 
-    checkPublishing(`${file}: ${where}`, job, errors);
+    checkPublishing(`${file}: ${where}`, root, job, errors);
 
     checkUses(file, where, job.entries.get("uses"), errors);
     const steps = job.entries.get("steps");
@@ -903,10 +914,23 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["a command a variable names", "run: $TOOL x", "runs $TOOL"],
       ["a command a string names", `run: '"$HOME/x" y'`, 'runs ""'],
       ["a command in backticks", "run: echo `x`", "runs `"],
+      ["a comment, whatever it quotes", "run: |\n          gh api x # don't\n          npm ci", "runs #", "runs npm"],
+      ["an unclosed quote", `run: |\n          echo it's\n          npm ci`, "runs an unclosed quote"],
       ["another shell", 'run: gh api x\n        shell: "python {0}"', 'has the shell "python {0}"'],
-    ])("refuses %s", (_, step, problem) => {
-      expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual([
-        `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`,
+    ])("refuses %s", (_, step, ...problems) => {
+      expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual(
+        problems.map((problem) => `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`),
+      );
+    });
+
+    it("refuses defaults on the job and on its workflow", () => {
+      const text = publish(scope, "      - run: echo hi");
+      const defaults = (indent: string): string => `${indent}defaults:\n${indent}  run:\n${indent}    shell: "npx x {0}"\n`;
+      expect(checkWorkflow("release.yml", text.replace("    steps:", `${defaults("    ")}    steps:`))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write has defaults`,
+      ]);
+      expect(checkWorkflow("release.yml", text.replace("jobs:", `${defaults("")}jobs:`))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write is in a workflow with defaults`,
       ]);
     });
   });
