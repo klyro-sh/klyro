@@ -335,9 +335,16 @@ function runsCredentialTool(part: string): boolean {
   if (CREDENTIAL_TOOL.test(program)) return true;
   if (GH_PROGRAM.test(program)) return words[1] === "auth" && firstWord(words[2] ?? "") === "git-credential";
   if (!GIT_PROGRAM.test(program)) return false;
-  let i = 1;
-  while (words[i]?.startsWith("-") === true) i += GIT_VALUE_OPTIONS.has(words[i] ?? "") ? 2 : 1;
-  return /^credential(?:-|$)/.test(firstWord(words[i] ?? ""));
+  // An option's value is tested too: an empty quoted value is gone from this
+  // reading, so the subcommand may stand in its place. A word after an escaped
+  // space still belongs to the value.
+  let value = false;
+  for (const word of words.slice(1)) {
+    if (/^credential(?:-|$)/.test(firstWord(word))) return true;
+    if (!value && !word.startsWith("-")) return false;
+    value = GIT_VALUE_OPTIONS.has(word) || word.endsWith("\\");
+  }
+  return false;
 }
 
 /** Why a file tool's path is refused, or undefined when it may be used. */

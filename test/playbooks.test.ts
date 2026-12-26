@@ -1709,6 +1709,8 @@ describe("the keychain folder and the credential tools", () => {
     "git --no-pager credential fill",
     "git --git-dir .git credential fill",
     "/usr/bin/git credential fill",
+    'git -C "" credential fill',
+    "git -C a\\ b credential fill",
     "git credential-store get",
     "git-credential-store get",
     "/usr/libexec/git-core/git-credential-store get",
@@ -1725,6 +1727,7 @@ describe("the keychain folder and the credential tools", () => {
     "security-scan --version",
     "./scripts/security --check",
     "git log --grep credential",
+    "git -C a log credential",
     "git config --get credential.helper",
     "git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push",
   ])("allows for every role: %s", (command) => {
