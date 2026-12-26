@@ -39,6 +39,7 @@ import { type Browser, type BrowserContext, chromium, type Page, type Route, typ
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
 import { decodePng } from "./png.ts";
+import { chooseOption } from "./select.ts";
 import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
@@ -677,9 +678,9 @@ const HELPER_RUNTIME_VIEW = "/settings?setting=sessions.agentRuntimes.klyro-code
 async function helperRuntimeAt(browser: Browser, view: string, width: number): Promise<string[]> {
   let shown = false;
   const failures = await checkPage(browser, view, "light", width, async (page) => {
-    shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] select').isVisible();
+    shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] .k-select').isVisible();
   });
-  return [...(shown ? [] : [`${view} light ${width} helper-runtime select the code reviewer's runtime select does not show`]), ...failures.map(line)];
+  return [...(shown ? [] : [`${view} light ${width} helper-runtime .k-select the code reviewer's runtime select does not show`]), ...failures.map(line)];
 }
 
 /**
@@ -729,7 +730,7 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
   await page.locator('.setting-bar-list > summary:text-is("All 2 changes")').click();
   await page.evaluate(() => scrollTo(0, 0));
   await settle(page);
-  await page.locator(".settings-body > div:not([hidden]) :is(button, input, select, summary):visible").last().focus();
+  await page.locator(".settings-body > div:not([hidden]) :is(button, input, .k-select, summary):visible").last().focus();
   await settle(page);
   const found = await page.evaluate(saveBarProblems);
   if (width <= 720) found.push(...(await page.evaluate(lowTargets, THUMB)));
@@ -863,8 +864,8 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
   for (const theme of THEMES) {
     const problems = await readPage(browser, "/settings/safety", theme, 360, async (page) => {
       await page.getByLabel("New runtime id").fill("n".repeat(32));
-      await page.getByLabel("New runtime kind").selectOption("local-pi");
-      await page.getByLabel("New runtime server").selectOption("openai-compatible");
+      await chooseOption(page.getByLabel("New runtime kind"), "local-pi");
+      await chooseOption(page.getByLabel("New runtime server"), "openai-compatible");
       await page.getByLabel("New runtime model").fill("m".repeat(160));
       await page.getByLabel("New runtime address").fill("http://127.0.0.1:8080/v1");
       await settle(page);
@@ -873,7 +874,7 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
         ["page-scroll", await page.evaluate(pageScroll)],
         ["escapes", await page.evaluate(escapes)],
       ];
-      for (const selector of ["form.setting-form input", "form.setting-form select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
+      for (const selector of ["form.setting-form input", "form.setting-form .k-select", "form.setting-form button", ".setting-remove button", ".setting-remove a"]) found.push(["thumb", await lowControls(page, selector)]);
       await page.evaluate(axeCore.source);
       found.push(["axe", await page.evaluate(axeCheck)]);
       // A form the page does not take as filled in would hide its command, the longest text here.
@@ -908,12 +909,12 @@ async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
 /** The Board on a phone with no ticket open: everything to tap is THUMB high, with all tracks and with one picked, whose layout is checked too. */
 async function boardPhoneProblems(page: Page): Promise<Problem[]> {
   const found: Problem[] = [];
-  const picker = page.locator(".now-picker select");
-  const stages = [".now-picker select", ".now-ticket", '[data-part="fewer"]', '[data-part="count"]', '[data-part="more-counted"]'];
+  const picker = page.locator(".now-picker .k-select");
+  const stages = [".now-picker .k-select", ".now-ticket", '[data-part="fewer"]', '[data-part="count"]', '[data-part="more-counted"]'];
   // The track with a manager, so that "Open terminal" shows.
   for (const [track, controls] of [["", [".now-aside .k-button"]], [TRACK, [".now-aside .k-button", ".now-issue-link", ".now-aside .session-terminal-link"]]] as const) {
     try {
-      await picker.selectOption(track, { timeout: STEP_MS });
+      await chooseOption(picker, track, { timeout: STEP_MS });
       // "N more" goes once it has shown all, so its height is read first.
       found.push(...(await lowControls(page, '[data-part="more"]')));
       await page.locator('[data-part="more"]').first().click({ timeout: STEP_MS });
@@ -927,7 +928,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
   }
   found.push(...(await layoutProblems(page, 360)));
   // Only with all tracks do the three buttons show, which the open ticket must cover.
-  await picker.selectOption("", { timeout: STEP_MS });
+  await chooseOption(picker, "", { timeout: STEP_MS });
   return found;
 }
 
@@ -993,7 +994,7 @@ async function shippedOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const theme of THEMES) {
     const problems = await readPage(browser, "/shipped", theme, 360, async (page) => {
-      const found = [...(await lowControls(page, ".shipped-row")), ...(await lowControls(page, ".shipped-filter select"))];
+      const found = [...(await lowControls(page, ".shipped-row")), ...(await lowControls(page, ".shipped-filter .k-select"))];
       const panel = page.locator(".k-side-panel");
       try {
         await page.locator(".shipped-row").first().click({ timeout: STEP_MS });
@@ -1451,7 +1452,7 @@ async function terminalFrameProblems(browser: Browser, shoot: TakeTerminalShot |
 }
 
 /** What a thumb must hit in the open dialog. */
-const DIALOG_CONTROLS = "dialog[open] :is(button, input, select, textarea)";
+const DIALOG_CONTROLS = "dialog[open] :is(button, input, .k-select, textarea)";
 
 /** The open Send a message dialog of `page`: as it opens, then with a long message, whose command is one long word. */
 async function sendDialogProblems(page: Page, width: number): Promise<Problem[]> {

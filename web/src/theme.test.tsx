@@ -3,6 +3,7 @@
 import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { stubOs } from "./test-media";
+import { choose, chosen, optionsOf } from "./test-select";
 import { App } from "./App";
 import { appliedTheme, getTheme, onThemeChange, setTheme } from "./theme";
 import { ThemeRow } from "./views/ThemeRow";
@@ -32,20 +33,19 @@ afterEach(() => {
 const logoSrc = () => screen.getByRole("img", { name: "Klyro" }).getAttribute("src") ?? "";
 
 describe("the Theme setting", () => {
-  const theme = () => screen.getByRole("combobox", { name: "Theme" }) as HTMLSelectElement;
-  const choose = (value: string) => fireEvent.change(theme(), { target: { value } });
+  const theme = () => screen.getByRole("combobox", { name: "Theme" });
 
   it("applies and keeps Dark, and System removes the attribute", () => {
     stubOs(false);
     render(<ThemeRow />);
-    expect(theme().value).toBe("system");
+    expect(chosen(theme())).toBe("system");
 
-    choose("dark");
+    choose(theme(), "dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(localStorage.getItem("klyro.theme")).toBe("dark");
-    expect(theme().value).toBe("dark");
+    expect(chosen(theme())).toBe("dark");
 
-    choose("system");
+    choose(theme(), "system");
     expect(document.documentElement.hasAttribute("data-theme")).toBe(false);
     expect(localStorage.getItem("klyro.theme")).toBe("system");
   });
@@ -56,9 +56,9 @@ describe("the Theme setting", () => {
     // What web/public/theme.js does before first paint.
     document.documentElement.dataset.theme = "light";
     render(<ThemeRow />);
-    expect(theme().value).toBe("light");
+    expect(chosen(theme())).toBe("light");
     act(() => setTheme("dark"));
-    expect(theme().value).toBe("dark");
+    expect(chosen(theme())).toBe("dark");
   });
 
   // A junk or unreadable stored value is theme.js's to ignore (test/design.test.ts); here the page only follows data-theme.
@@ -73,16 +73,16 @@ describe("the Theme setting", () => {
     });
     stubOs(false);
     render(<ThemeRow />);
-    expect(theme().value).toBe("system");
-    choose("dark");
+    expect(chosen(theme())).toBe("system");
+    choose(theme(), "dark");
     expect(document.documentElement.dataset.theme).toBe("dark");
     expect(getTheme()).toBe("dark");
-    expect(theme().value).toBe("dark");
+    expect(chosen(theme())).toBe("dark");
   });
 
   it("offers System, Light and Dark in a row like a setting's, described by the hint", () => {
     const { container } = render(<ThemeRow />);
-    expect([...theme().options].map((o) => o.textContent)).toEqual(["System", "Light", "Dark"]);
+    expect(optionsOf(theme()).map((o) => o.label)).toEqual(["System", "Light", "Dark"]);
     expect(describedBy(theme())).toEqual(["Applies to this browser only. System follows your device's light or dark setting."]);
     const row = container.querySelector(".setting-row.setting-row-field")!;
     expect(row.querySelector(".setting-name")?.textContent).toBe("Theme");

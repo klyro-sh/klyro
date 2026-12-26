@@ -7,8 +7,10 @@ import { type ConfigField, type ConfigView, configCommand } from "../../../../sr
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
+import { chosen, optionsOf } from "../../test-select";
 import { settingLabel } from "./SettingRow";
 import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
+import { fill as type } from "./test-row";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -129,7 +131,6 @@ const rowOf = (key: string) => {
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
 const input = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
-const type = (element: HTMLElement, value: string) => fireEvent.change(element, { target: { value } });
 const resultOf = (key: string) => rowOf(key).querySelector('p.status')?.textContent;
 const bodies = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 /** The two requests of one signed change. */
@@ -143,9 +144,9 @@ const formField = (name: string) => within(form()).getByLabelText(`New runtime $
 const addButton = () => within(form()).getByRole("button", { name: "Add runtime" }) as HTMLButtonElement;
 const formStatus = () => form().querySelector('[role="status"]')?.textContent;
 const removeOf = (id: string) => within(cardOf(id)).queryByRole("button", { name: `Remove the runtime ${id}`, hidden: true }) as HTMLButtonElement | null;
-const options = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.value);
+const options = (label: string) => optionsOf(screen.getByLabelText(label)).map((o) => o.value);
 
-const labels = (label: string) => [...(screen.getByLabelText(label) as HTMLSelectElement).options].map((o) => o.textContent);
+const labels = (label: string) => optionsOf(screen.getByLabelText(label)).map((o) => o.label);
 
 async function open(path = "/settings?section=safety") {
   at(path);
@@ -317,7 +318,7 @@ describe("the form that adds a runtime", () => {
     await click(addButton());
     expect(bodies()).toEqual(once("runtimes.new-one", JSON.stringify(entry)));
     expect(formField("id").value).toBe("");
-    expect(formField("kind").value).toBe("claude-code");
+    expect(chosen(formField("kind"))).toBe("claude-code");
     expect(formField("command").value).toBe("");
     expect(cardOf("new-one").querySelectorAll("[data-setting]")).toHaveLength(kind === "claude-code" ? 3 : 1);
     // The lists of Roles have it too, with no event and no poll.

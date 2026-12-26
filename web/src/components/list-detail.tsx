@@ -58,7 +58,7 @@ export function SidePanel({ title, level = 2, onClose, children }: SidePanelProp
       if (event.key !== "Escape" || event.defaultPrevented || panel === null || !(target instanceof Element)) return;
       if (document.querySelector("dialog[open]") !== null) return;
       // Their Escape is their own.
-      if (target.matches("input, textarea, select") || target.closest("[popover]") !== null) return;
+      if (target.matches("input, textarea, .k-select") || target.closest("[popover]") !== null) return;
       const holder = panel.closest(".k-list-detail") ?? panel;
       if (target === document.body || holder.contains(target)) close.current();
     };

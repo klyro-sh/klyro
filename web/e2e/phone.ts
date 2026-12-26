@@ -12,6 +12,7 @@ import type { ActionRequest } from "../../src/web/shared-actions.ts";
 import { LONG_REF, LONG_TITLE, NEW_DEVICE, OPEN_SESSION, sessionScreen, TRACK, UNSIGNED_DECISION } from "./fixtures.ts";
 import { dialogProblems, escapes, hiddenFieldText, lowTargets, navigationProblems, pageScroll, type Problem, smallFieldText } from "./page-checks.ts";
 import type { Theme } from "./screenshots.ts";
+import { chooseOption } from "./select.ts";
 
 export const PHONE_WIDTH = 390;
 export const PHONE_HEIGHT = 844;
@@ -523,10 +524,10 @@ async function openTab(run: Run, place: PhonePlace, tab: PhoneScreen & { readonl
   await arrive(run, tab, markOf(place), `the tab ${tab.name}`);
 }
 
-const PICKER = ".now-picker select";
+const PICKER = ".now-picker .k-select";
 const pickTrack = (page: Page, ref: string) =>
   step(PICKER, `the track ${ref === "" ? "All tracks" : ref} cannot be picked`, async () => {
-    await page.locator(PICKER).selectOption(ref, { timeout: STEP_MS });
+    await chooseOption(page.locator(PICKER), ref, { timeout: STEP_MS });
     // Its options show only with a track picked, and Add a track only with none.
     await page.getByRole("button", { name: ref === "" ? "Add a track" : "Remove track", exact: true }).waitFor({ timeout: STEP_MS });
   });

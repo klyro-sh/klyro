@@ -5,6 +5,7 @@
  * sources. The theme script's order check is web/theme-order.ts, which the build runs too.
  */
 
+import { parseSync } from "oxc-parser";
 import { NAMED_COLOURS } from "../web/src/design-tokens.js";
 
 /** The CSS Color 4 named colours (https://www.w3.org/TR/css-color-4/#named-colors), from the one list the /design page uses too. */
@@ -163,4 +164,96 @@ export function remoteHtmlUrls(html: string): string[] {
 /** A scheme or `//host`. A backslash may escape a character of the scheme or stand for a slash, so none is let through. */
 function namesOrigin(target: string): boolean {
   return /^([a-z][a-z0-9+.-]*:|\/\/)/i.test(target) || target.includes("\\");
+}
+
+/** The HTML elements a selector may name; a word that is none of them makes a text a sentence. */
+const HTML_TAGS = new Set(
+  (
+    "a abbr address area article aside audio b base bdi bdo blockquote body br button canvas caption cite code col colgroup data datalist dd del details dfn dialog div dl dt em embed " +
+    "fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 head header hgroup hr html i iframe img input ins kbd label legend li link main map mark menu meta meter nav noscript object ol " +
+    "optgroup option output p picture pre progress q rp rt ruby s samp script search section select slot small source span strong style sub summary sup svg table tbody td template textarea " +
+    "tfoot th thead time title tr track u ul var video wbr"
+  ).split(" "),
+);
+const DROPDOWN_TAGS = new Set(["select", "option"]);
+/** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
+const HOLE = "x-hole";
+/** The parts of a selector: an attribute, a pseudo-class or -element, a class, an id, a tag, a combinator or comma, a space. */
+const SELECTOR_PART = /\[[^\]]*\]|(::?[\w-]+)(\()?|[.#][\w-]+|([a-z][\w-]*)|[*&]|\s*[>+~,]+\s*|\s+|\)/iy;
+/** The pseudo-classes whose argument is a selector; that of any other, such as `:text-is("...")`, is not read. */
+const TAKES_SELECTOR = new Set([":is", ":not", ":where", ":has"]);
+
+/** Whether `text` reads as a CSS selector, by its form and the tags it names, and one of them is `select` or `option`. A tag by itself is a word, so it is none. */
+function selectsDropdownTag(text: string): boolean {
+  // A quoted part may hold any text; two quotes with none inside keep its place.
+  const selector = text.replace(/"[^"]*"|'[^']*'/g, '""').trim();
+  if (/^[a-z]+$/i.test(selector)) return false;
+  // "a select" is an article and a noun: a link holds no control.
+  if (/(^|\s)a\s+[a-z]/i.test(selector)) return false;
+  const tags: string[] = [];
+  let depth = 0;
+  // A tag stands only where a compound selector starts.
+  let start = true;
+  for (let at = 0; at < selector.length; at = SELECTOR_PART.lastIndex) {
+    SELECTOR_PART.lastIndex = at;
+    const match = SELECTOR_PART.exec(selector);
+    if (match === null) return false;
+    const [part, pseudo, open, tag] = match;
+    if (open !== undefined) {
+      if (TAKES_SELECTOR.has((pseudo ?? "").toLowerCase())) {
+        depth++;
+        start = true;
+      } else {
+        const close = selector.indexOf(")", SELECTOR_PART.lastIndex);
+        if (close < 0) return false;
+        SELECTOR_PART.lastIndex = close + 1;
+        start = false;
+      }
+    } else if (tag !== undefined) {
+      if (!start) return false;
+      // A selector's tags are in one case; "Menu option" is a label.
+      const name = tag === tag.toUpperCase() ? tag.toLowerCase() : tag;
+      if (tag !== HOLE && !HTML_TAGS.has(name)) return false;
+      tags.push(name);
+      start = false;
+    } else if (part === ")") {
+      if (--depth < 0) return false;
+      start = false;
+    } else start = /^\s|[>+~,]/.test(part) && !part.startsWith("[");
+  }
+  return depth === 0 && tags.some((tag) => DROPDOWN_TAGS.has(tag));
+}
+
+/** Why a string finds or builds a dropdown by its tag, or undefined. */
+function dropdownTagIn(text: string): string | undefined {
+  if (text === "SELECT" || text === "OPTION") return "a tag name";
+  if (/<(select|option)\b/i.test(text)) return "an element";
+  return selectsDropdownTag(text) ? "a selector" : undefined;
+}
+
+/**
+ * Each place in a source of the web app that names a dropdown by its tag, `select` or `option`, as "<file>:<line> <why>: <text>":
+ * a JSX element, `"SELECT"` or `"OPTION"`, or a string or template literal that reads as a selector. The class `k-select`
+ * finds a dropdown (docs/design.md). A selector put together from several strings is not seen.
+ */
+export function dropdownTags(source: string, file: string): string[] {
+  const { program, errors } = parseSync(file, source, { lang: file.endsWith(".tsx") ? "tsx" : "ts" });
+  if (errors.length > 0) throw new Error(`${file} does not parse: ${errors[0]?.message}`);
+  const found: string[] = [];
+  const add = (at: number, why: string, text: string) => found.push(`${file}:${source.slice(0, at).split("\n").length} ${why}: ${text}`);
+  const check = (at: number, text: string) => {
+    const why = dropdownTagIn(text);
+    if (why !== undefined) add(at, why, text);
+  };
+  const walk = (node: unknown): void => {
+    if (Array.isArray(node)) return node.forEach(walk);
+    if (typeof node !== "object" || node === null) return;
+    const { type, start, value, name, quasis } = node as { type?: string; start: number; value?: unknown; name?: { name?: unknown }; quasis?: Array<{ value: { cooked: string | null; raw: string } }> };
+    if (type === "Literal" && typeof value === "string") check(start, value);
+    if (type === "TemplateLiteral" && quasis !== undefined) check(start, quasis.map((q) => q.value.cooked ?? q.value.raw).join(HOLE));
+    if (type === "JSXOpeningElement" && typeof name?.name === "string" && DROPDOWN_TAGS.has(name.name)) add(start, "an element", `<${name.name}`);
+    Object.values(node).forEach(walk);
+  };
+  walk(program);
+  return found;
 }

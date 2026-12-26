@@ -8,9 +8,10 @@ import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
+import { chosen, optionsOf } from "../../test-select";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
-import { CHANGED, expectRow } from "./test-row";
+import { CHANGED, expectRow, fill } from "./test-row";
 import { flipKey, saveKey, saveOf } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
@@ -78,7 +79,7 @@ function rowOf(key: string): HTMLElement {
   if (row === null) throw new Error(`no row for ${key}`);
   return row;
 }
-const controls = (key: string) => findRow(key)?.querySelectorAll("input, select, textarea, button, [role=switch]").length ?? 0;
+const controls = (key: string) => findRow(key)?.querySelectorAll("input, .k-select, textarea, button, [role=switch]").length ?? 0;
 const value = (key: string) => rowOf(key).querySelector(".setting-value")?.textContent;
 const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.status')?.textContent;
 const sent = () => calls.filter((c) => c.body !== undefined).map(({ path, body }) => [path, body]);
@@ -86,7 +87,7 @@ const reads = (path: string) => calls.filter((c) => c.path === path && c.body ==
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const field = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
-const type = (key: string, text: string) => fireEvent.change(field(key), { target: { value: text } });
+const type = (key: string, text: string) => fill(field(key), text);
 async function change(key: string, text: string) {
   type(key, text);
   await saveKey(key);
@@ -206,7 +207,7 @@ describe("the rows that are only shown", () => {
   it("give the code host a choice once the server sends a second one", async () => {
     const view = configView();
     await open({ view: { ...view, fields: view.fields.map((f) => (f.key === "providers.codeHost" ? { ...f, choices: ["github", "other"] } : f)) } });
-    expect([...rowOf("providers.codeHost").querySelectorAll("option")].map((o) => o.value)).toEqual(["github", "other"]);
+    expect(optionsOf(field("providers.codeHost")).map((o) => o.value)).toEqual(["github", "other"]);
   });
 
   it("keep the control of a saved code host that is not the one choice, so that it can be reset, and name it in the notice", async () => {
@@ -465,7 +466,7 @@ describe("the runner and the tracker", () => {
 
   it("offers both trackers with their texts, asks, and signs what it posts", async () => {
     await open({ path: "/settings" });
-    expect([...rowOf(TRACKER).querySelectorAll("option")].map((o) => o.value)).toEqual(["github", "linear"]);
+    expect(optionsOf(field(TRACKER)).map((o) => o.value)).toEqual(["github", "linear"]);
     for (const { value: id, text } of SETTINGS_HELP[TRACKER]?.options ?? []) {
       type(TRACKER, id);
       expect(rowOf(TRACKER).querySelector('[id$="-chosen"]')?.textContent).toBe(text);
@@ -485,7 +486,7 @@ describe("the runner and the tracker", () => {
     routes["POST /api/admin/config"] = fail(400, refusal);
     await change(TRACKER, "linear");
     expect(resultOf(TRACKER)).toBe(`Not changed: ${refusal}`);
-    expect(field(TRACKER).value).toBe("linear");
+    expect(chosen(field(TRACKER))).toBe("linear");
     expect(saveOf(TRACKER)).not.toBeNull();
   });
 

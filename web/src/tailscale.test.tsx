@@ -107,7 +107,7 @@ function rowOf(key: string): HTMLElement {
 }
 const card = (name: string) => screen.getByRole("heading", { level: 2, name, hidden: true }).closest("section") as HTMLElement;
 const button = (within_: HTMLElement, name: string) => within(within_).getByRole("button", { name, hidden: true });
-const controls = (row: HTMLElement) => row.querySelectorAll("input, select, textarea, button, [role=switch]").length;
+const controls = (row: HTMLElement) => row.querySelectorAll("input, .k-select, textarea, button, [role=switch]").length;
 
 /** Opens a page and waits until every read it makes on load is in. */
 async function open(path: string, remote = true) {

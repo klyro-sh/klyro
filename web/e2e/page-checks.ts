@@ -110,7 +110,7 @@ export function overlap(): Problem[] {
     return `${el.tagName.toLowerCase()}${classes}${text === "" ? "" : ` "${text}"`}`;
   };
   const items: Array<{ el: Element; r: DOMRect }> = [];
-  for (const el of document.querySelectorAll('a[href], button, input, select, textarea, [tabindex]:not([tabindex="-1"])')) {
+  for (const el of document.querySelectorAll('a[href], button, input, .k-select, textarea, [tabindex]:not([tabindex="-1"])')) {
     const style = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     if (style.visibility === "hidden" || style.display === "none" || r.width === 0 || r.height === 0) continue;
@@ -264,18 +264,19 @@ export function controlHeights(): ControlHeight[] {
     if (el.matches(".k-toggle")) return "toggle";
     if (el.matches('input[type="checkbox"]')) return "checkbox";
     if (el.matches('input[type="radio"]')) return "radio";
+    // Before the buttons: a dropdown is as high as a field, whatever element it is.
+    if (el.matches(".k-select")) return "field";
     if (el.matches(".k-icon-button-sm")) return "icon-button-sm";
     if (el.matches(".k-icon-button")) return "icon-button";
     // A text button keeps the full height when small.
     if (el.matches(".k-button-text, .k-button-text-danger")) return "button";
     if (el.matches(".k-button-sm")) return "small-button";
     if (el.matches("button")) return "button";
-    if (el.matches("select")) return "field";
     // The one-line text types; another input, such as a range or a file, is no text field and is not measured.
     return el instanceof HTMLInputElement && ["text", "search", "email", "password", "tel", "url", "number", "date", "time"].includes(el.type) ? "field" : undefined;
   };
   const out: ControlHeight[] = [];
-  for (const el of document.querySelectorAll("button, input, select, .k-link-row")) {
+  for (const el of document.querySelectorAll("button, input, .k-select, .k-link-row")) {
     const kind = kindOf(el);
     const r = el.getBoundingClientRect();
     if (kind === undefined || r.width === 0 || r.height === 0 || getComputedStyle(el).visibility === "hidden") continue;
@@ -311,7 +312,7 @@ export function lowTargets(least: number): Problem[] {
   };
   const out: Problem[] = [];
   let inMain = 0;
-  for (const el of document.querySelectorAll('button, summary, select, textarea, input, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
+  for (const el of document.querySelectorAll('button, summary, .k-select, textarea, input, a[href], [role="button"], [role="tab"], [role="menuitem"]')) {
     const own = el.getBoundingClientRect();
     if (own.width <= 1 || own.height <= 1 || getComputedStyle(el).visibility === "hidden" || !el.checkVisibility()) continue;
     if (el.closest("[hidden], [inert], .terminal-screen") !== null) continue;
@@ -325,7 +326,7 @@ export function lowTargets(least: number): Problem[] {
   return out;
 }
 
-/** `field-text`: a select, a textarea or an input that takes text, whose text is under `least` px: iOS zooms into it. */
+/** `field-text`: a dropdown, a textarea or an input that takes text, whose text is under `least` px: iOS zooms into it. */
 export function smallFieldText(least: number): Problem[] {
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
@@ -333,7 +334,7 @@ export function smallFieldText(least: number): Problem[] {
     return `${el.tagName.toLowerCase()}${classes}`;
   };
   const out: Problem[] = [];
-  for (const el of document.querySelectorAll("select, textarea, input")) {
+  for (const el of document.querySelectorAll(".k-select, textarea, input")) {
     if (el instanceof HTMLInputElement && ["checkbox", "radio", "range", "file", "color", "button", "submit", "reset", "image", "hidden"].includes(el.type)) continue;
     const box = el.getBoundingClientRect();
     const style = getComputedStyle(el);
@@ -390,7 +391,7 @@ export function controlBeside(key: string): Problem[] {
   const row = document.querySelector(selector);
   const name = row?.querySelector(".setting-name")?.getBoundingClientRect();
   const text = row?.querySelector(".setting-text")?.getBoundingClientRect();
-  const control = row?.querySelector(".setting-control input, .setting-control select")?.getBoundingClientRect();
+  const control = row?.querySelector(".setting-control input, .setting-control .k-select")?.getBoundingClientRect();
   if (name === undefined || text === undefined || control === undefined || control.width === 0) return [{ selector, detail: "shows no name or no control" }];
   if (control.left >= name.right && control.left >= text.right && control.top < text.bottom && control.bottom > text.top) return [];
   return [{ selector, detail: `the control at ${Math.round(control.left)},${Math.round(control.top)} is not at the right of the text, which ends at ${Math.round(text.right)},${Math.round(text.bottom)}` }];

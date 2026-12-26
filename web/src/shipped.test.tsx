@@ -6,6 +6,7 @@ import type { RelatedLink, ShippedDetails, ShippedItem, ShippedView } from "../.
 import { App } from "./App";
 import { type Call, fail, stubFetch } from "./test-fetch";
 import { stubWidth } from "./test-media";
+import { choose, chosen, optionsOf } from "./test-select";
 
 /** Two o'clock on Tuesday 15 December in Sofia; the days below are Sofia's. */
 const NOW = "2026-12-15T12:00:00Z";
@@ -149,11 +150,10 @@ const panel = () => document.querySelector<HTMLElement>(".k-side-panel");
 const inPanel = () => within(panel() as HTMLElement);
 const heading = () => panel()?.querySelector("h2")?.textContent;
 const facts = () => [...(panel()?.querySelectorAll(".k-fact") ?? [])].map((f) => [f.querySelector("dt")?.textContent, f.querySelector("dd")?.textContent]);
-const filter = () => screen.getByLabelText<HTMLSelectElement>("Track");
+const filter = () => screen.getByLabelText("Track");
 const pick = async (label: string) => {
-  const value = [...filter().options].find((o) => o.textContent === label)?.value;
-  filter().focus();
-  await act(async () => void fireEvent.change(filter(), { target: { value } }));
+  // With no such label, `choose` fails and names it.
+  choose(filter(), optionsOf(filter()).find((o) => o.label === label)?.value ?? label);
   await flush();
 };
 const asked = () => calls.filter((c) => c.path.startsWith("/api/shipped/details")).map((c) => c.path);
@@ -180,7 +180,7 @@ describe("the list", () => {
 
   it("filters by a track in the page only, with no request", async () => {
     await show();
-    expect([...filter().options].map((o) => o.textContent)).toEqual(["All tracks", "calm", "sturdy"]);
+    expect(optionsOf(filter()).map((o) => o.label)).toEqual(["All tracks", "calm", "sturdy"]);
     const before = calls.length;
     await pick("calm");
     expect([h1(), days(), titles()]).toEqual(["2 merged in 7 days", ["Today 1", "Thursday, December 10 1"], ["Title 3", "Title 5"]]);
@@ -195,15 +195,15 @@ describe("the list", () => {
     await pick("calm");
     routes["GET /api/shipped"] = shipped(TODAY);
     await send("merged");
-    expect([h1(), days(), filter().selectedOptions[0]?.textContent]).toEqual(["Nothing merged in 7 days", [], "calm"]);
+    expect([h1(), days(), optionsOf(filter()).find((o) => o.value === chosen(filter()))?.label]).toEqual(["Nothing merged in 7 days", [], "calm"]);
     await pick("sturdy");
-    expect([...filter().options].map((o) => o.textContent)).toEqual(["All tracks", "sturdy"]);
+    expect(optionsOf(filter()).map((o) => o.label)).toEqual(["All tracks", "sturdy"]);
   });
 
   it("adds the ref to two tracks with one name", async () => {
     routes["GET /api/tracks/names"] = { names: [{ ref: "o/r#1", name: "same", set: true }, { ref: "o/r#9", name: "same", set: true }] };
     await show();
-    expect([...filter().options].map((o) => o.textContent)).toEqual(["All tracks", "same (o/r#1)", "same (o/r#9)"]);
+    expect(optionsOf(filter()).map((o) => o.label)).toEqual(["All tracks", "same (o/r#1)", "same (o/r#9)"]);
   });
 
   it("groups by the server's day, with each day's count", async () => {

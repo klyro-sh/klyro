@@ -6,6 +6,7 @@ import type { RoleView, RolesView, SettingsView } from "../../../../src/web/shar
 import { ACCESS_TEXT, BLIND_PICK, ROLE_HELP, roleHelpParts } from "../../../../src/web/shared-role-help";
 import { App } from "../../App";
 import { at, type Call, stubFetch } from "../../test-fetch";
+import { choose } from "../../test-select";
 import { CHOICES, configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -80,7 +81,7 @@ describe("the sections of Settings without boxes", () => {
     expect(rows[0]?.contains(within(general).getByRole("combobox", { name: "Theme" }))).toBe(true);
     expect(rows[1]?.getAttribute("data-setting")).toBe("maxWorkingSessions");
     expect(within(general).queryByRole("heading", { name: "Appearance" })).toBeNull();
-    fireEvent.change(within(general).getByRole("combobox", { name: "Theme" }), { target: { value: "system" } });
+    for (const theme of ["light", "system"]) choose(within(general).getByRole("combobox", { name: "Theme" }), theme);
     expect(calls.some((c) => c.body !== undefined)).toBe(false);
   });
 

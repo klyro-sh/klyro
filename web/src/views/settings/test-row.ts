@@ -1,6 +1,7 @@
-import { within } from "@testing-library/react";
+import { fireEvent, within } from "@testing-library/react";
 import { expect } from "vitest";
 import { type SettingHelp, settingHelp } from "../../../../src/web/shared-settings-help";
+import { choose } from "../../test-select";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 
@@ -13,6 +14,12 @@ export const APPLIES = {
   restart: "Applies after klyro inbox serve restarts.",
   "remote-setup": "Applies the next time remote access is set up.",
 } as const satisfies Record<SettingHelp["takesEffect"], string>;
+
+/** Gives a field of any kind `value`: picks it in a dropdown, types it in any other. */
+export function fill(field: HTMLElement, value: string): void {
+  if (field.matches(".k-select")) choose(field, value);
+  else fireEvent.change(field, { target: { value } });
+}
 
 export const moreOf = (row: HTMLElement): HTMLDetailsElement => {
   const more = row.querySelector<HTMLDetailsElement>("details.setting-more");
@@ -42,7 +49,7 @@ export function expectRow(row: HTMLElement, key: string, { name, shown = SHOWN_O
 
   const control = row.querySelector(".setting-control")!;
   if (shown) expect(control.querySelector(".setting-value")?.textContent, key).toBeTruthy();
-  else expect(control.querySelector("input, select"), key).not.toBeNull();
+  else expect(control.querySelector("input, .k-select"), key).not.toBeNull();
 
   const more = moreOf(row);
   expect(more.open, key).toBe(false);

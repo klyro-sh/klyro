@@ -6,6 +6,7 @@ import type { NowView } from "../../src/web/shared";
 import type { FindingRow, ImproveView } from "../../src/web/shared-admin";
 import { App } from "./App";
 import { options } from "./test-board";
+import { choose, optionsOf } from "./test-select";
 
 configure({ asyncUtilTimeout: 3_000 });
 
@@ -79,9 +80,9 @@ describe("findings on the Improve page", () => {
     const section = await show(improve([row("N-aaaaaa")]));
     fireEvent.click(within(rowOf(section, "N-aaaaaa")).getByRole("button", { name: "Make a ticket: N-aaaaaa" }));
     const dialog = screen.getByRole("dialog", { name: "Make a ticket from N-aaaaaa" });
-    const select = within(dialog).getByLabelText("Track") as HTMLSelectElement;
-    expect([...select.options].map((o) => o.value)).toEqual(["o/r#1", "o/r#3"]);
-    fireEvent.change(select, { target: { value: "o/r#3" } });
+    const select = within(dialog).getByLabelText("Track");
+    expect(optionsOf(select).map((o) => o.value)).toEqual(["o/r#1", "o/r#3"]);
+    choose(select, "o/r#3");
     expect(within(dialog).getByText("klyro finding promote N-aaaaaa --track o/r#3")).toBeTruthy();
     routes["POST /api/findings/promote"] = refused("o/r#3 is closed");
     await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Make a ticket" })));

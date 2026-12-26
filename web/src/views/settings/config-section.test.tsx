@@ -6,10 +6,11 @@ import { type ConfigField, type ConfigView, configCommand, type RemoteView } fro
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
+import { chosen, optionsOf } from "../../test-select";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { flipKey, saveKey, saveOf } from "./test-bar";
-import { expectRow } from "./test-row";
+import { expectRow, fill } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -91,10 +92,10 @@ const resultOf = (key: string) => rowOf(key).querySelector<HTMLElement>('p.statu
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
 const field = (key: string) => screen.getByLabelText(settingLabel(key)) as HTMLInputElement;
-const type = (key: string, value: string) => fireEvent.change(field(key), { target: { value } });
+const type = (key: string, value: string) => fill(field(key), value);
 const addField = (key: string) => screen.getByLabelText(`Add to ${settingLabel(key)}`) as HTMLInputElement;
 function add(key: string, item: string) {
-  fireEvent.change(addField(key), { target: { value: item } });
+  fill(addField(key), item);
   fireEvent.click(button(key, "Add"));
 }
 const question = (key: string) => SETTINGS_HELP[key]?.confirm?.text;
@@ -164,7 +165,7 @@ describe("reading the config", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Housekeeping" });
     expect(within(part()).getByText("Loading…")).toBeTruthy();
-    expect(part().querySelector("input, select, button")).toBeNull();
+    expect(part().querySelector("input, .k-select, button")).toBeNull();
     await answer(configView());
     expect(KEYS.filter((key) => findRow(key) === null)).toEqual([]);
     expect(reads()).toBe(1);
@@ -176,7 +177,7 @@ describe("reading the config", () => {
     render(<App />);
     await screen.findByRole("heading", { name: "Housekeeping" });
     expect(await within(part()).findByText("config.json is broken")).toBeTruthy();
-    expect(part().querySelector("input, select, button")).toBeNull();
+    expect(part().querySelector("input, .k-select, button")).toBeNull();
   });
 
   it("gives a key the answer does not hold no row", async () => {
@@ -230,7 +231,7 @@ describe("the controls", () => {
   it("uses a text field for a time and a select for a choice", async () => {
     await open();
     expect(field("memoryDigest.at").type).toBe("text");
-    expect([...(field(FIXES) as unknown as HTMLSelectElement).options].map((o) => o.value)).toEqual(["issues", "prs"]);
+    expect(optionsOf(field(FIXES)).map((o) => o.value)).toEqual(["issues", "prs"]);
   });
 
   it.each([
@@ -285,7 +286,7 @@ describe("saving", () => {
     ["watchdog.autoFix", "false", () => flipKey("watchdog.autoFix"), () => expect(field("watchdog.autoFix").checked).toBe(false)],
     ["snapshots.keepDays", "30", () => (type("snapshots.keepDays", "30"), press("snapshots.keepDays")), () => expect(field("snapshots.keepDays").value).toBe("30")],
     [REPO, "o/r", () => (type(REPO, "o/r"), press(REPO)), () => expect(field(REPO).value).toBe("o/r")],
-    [FIXES, "prs", () => (type(FIXES, "prs"), press(FIXES)), () => expect(field(FIXES).value).toBe("prs")],
+    [FIXES, "prs", () => (type(FIXES, "prs"), press(FIXES)), () => expect(chosen(field(FIXES))).toBe("prs")],
     [DISPOSABLE, '["dist","tmp"]', () => (add(DISPOSABLE, "tmp"), press(DISPOSABLE)), () => expect(rowOf(DISPOSABLE).querySelectorAll(".k-list-text")).toHaveLength(2)],
   ] as ReadonlyArray<[string, string, () => Promise<unknown>, () => void]>)("signs exactly the change of %s it then posts, and shows the server's value", async (key, value, change, shown) => {
     routes["GET /api/admin/config"] = configView({ [DISPOSABLE]: '["dist"]' });

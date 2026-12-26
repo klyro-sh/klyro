@@ -75,7 +75,7 @@ describe("smallFieldText", () => {
     allVisible();
     const box = 'data-box="0,0,50,48"';
     layOut(
-      `<input id="a" style="font-size: 14px" ${box}><select id="b" style="font-size: 14px" ${box}></select><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
+      `<input id="a" style="font-size: 14px" ${box}><button class="k-input k-select" id="b" style="font-size: 14px" ${box}></button><textarea id="c" style="font-size: 16px" ${box}></textarea><input type="checkbox" style="font-size: 14px" ${box}>`,
     );
     expect(smallFieldText(16).map((p) => p.selector)).toEqual(["#a", "#b"]);
   });
@@ -90,7 +90,7 @@ describe("controlHeights", () => {
         `<button class="k-button k-button-sm" ${box}>c</button><button class="k-button k-button-sm" ${box}>d</button>`,
         `<button class="k-icon-button" ${box}>e</button><button class="k-icon-button k-icon-button-sm" ${box}>f</button>`,
         `<input type="checkbox" class="k-toggle" ${box}><input type="checkbox" ${box}><input type="radio" class="k-checkbox" ${box}>`,
-        `<input ${box}><input type="number" ${box}><input type="time" ${box}><select ${box}></select>`,
+        `<input ${box}><input type="number" ${box}><input type="time" ${box}><button class="k-input k-select" ${box}></button>`,
         `<input type="range" ${box}><input type="file" ${box}><textarea ${box}></textarea><button class="k-tab" ${box}>g</button><button class="k-menu-item" ${box}>h</button>`,
         "<button>not laid out</button>",
       ].join(""),
