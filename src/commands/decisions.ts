@@ -16,7 +16,7 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
+import { DECISION_WAIT_MINUTES, isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
@@ -149,7 +149,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
   decision
     .command("wait <id>")
     .description("Block until the owner answers; exits 1 if the time runs out or the decision was withdrawn")
-    .option("--timeout-minutes <n>", "give up after this long", "720")
+    .option("--timeout-minutes <n>", "give up after this long", String(DECISION_WAIT_MINUTES))
     .action(async (id: string, options: { timeoutMinutes: string }) => {
       const minutes = Number(options.timeoutMinutes);
       if (!Number.isFinite(minutes) || minutes <= 0) throw new Error("--timeout-minutes must be a positive number");
