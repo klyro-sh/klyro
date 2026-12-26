@@ -137,17 +137,21 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
 /**
  * The same for a report on a pull request named by itself: its fixes go to a
  * GitHub repo, so only a number fits, and nothing the PR body would say about
- * the finding closes that issue when the pull request merges.
+ * any of the findings closes a follow-up when the pull request merges.
  */
 export function changeFollowUpProblems(file: FindingsFile, change: ChangeRef): string[] {
   const at = githubParts(change);
+  const own = ticketFromParts(at);
+  const issues = file.findings.flatMap(({ disposition }) => (disposition.kind === "deferred" ? [disposition.issue] : []));
+  const followUps = [...new Set(issues)].filter((issue) => typeof issue === "number");
   return file.findings.flatMap((f) => {
-    if (f.disposition.kind !== "deferred") return [];
-    const { issue } = f.disposition;
-    if (typeof issue === "string") return [`${f.id}: ${issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`];
-    const followUp = ticketFromParts({ ...at, number: issue });
-    const closes = shownTexts(f).some((text) => closingReferences(text, followUp).some((ref) => sameTicket(ref, followUp)));
-    return closes ? [`${f.id}: its title or reason would close #${issue} when the PR merges; reword it without a closing word such as "fix" before the number`] : [];
+    if (f.disposition.kind === "deferred" && typeof f.disposition.issue === "string") {
+      return [`${f.id}: ${f.disposition.issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`];
+    }
+    const closed = shownTexts(f).flatMap((text) => closingReferences(text, own));
+    return followUps
+      .filter((number) => closed.some((ref) => sameTicket(ref, ticketFromParts({ ...at, number }))))
+      .map((number) => `${f.id}: its title or reason would close #${number} when the PR merges; reword it without a closing word such as "fix" before the number`);
   });
 }
 

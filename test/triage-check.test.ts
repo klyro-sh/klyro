@@ -329,6 +329,12 @@ describe("klyro check report --change", () => {
       expect(refused.failed).toBe(true);
       expect(refused.output).toContain("R1: its title or reason would close #12 when the PR merges; reword it");
     }
+    // Another finding's words close it just as well.
+    const declined = { ...FINDING, id: "R2", disposition: { kind: "declined", reason: "The follow-up fixes #12 and covers this too." } };
+    const refused = await w.report("review", await w.file([deferredTo(12), declined]));
+    expect(refused.failed).toBe(true);
+    expect(refused.output).toContain("R2: its title or reason would close #12 when the PR merges; reword it");
+    expect(refused.output).not.toContain("R1:");
     expect(w.gh.requests).toEqual([]);
     expect(w.pull.body).toBe(w.body);
     // Another issue's number, another repository's, and a mention without a closing word are not the follow-up's closing.
