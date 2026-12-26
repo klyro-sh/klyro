@@ -13,6 +13,7 @@ import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
 import { registerTrackCommands } from "./commands/tracks.js";
+import type { Interactive } from "./commands/io.js";
 import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
@@ -20,6 +21,7 @@ import { registerMemoryCommands } from "./commands/memory.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
+import { registerRuntimeCommands } from "./commands/runtimes.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
@@ -52,8 +54,7 @@ export interface ProgramDeps extends ContextDeps {
   readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
-  /** Runs a program attached to this terminal and resolves with its exit code. */
-  readonly interactive: (argv: readonly string[]) => Promise<number>;
+  readonly interactive: Interactive;
   /** What `klyro install` schedules with; tests pass a fake scheduler. */
   readonly install?: InstallDeps;
   /** Reads standard input; tests pass the text. */
@@ -75,10 +76,10 @@ export function defaultDeps(): ProgramDeps {
     fail: () => {
       process.exitCode = 1;
     },
-    interactive: ([program = "", ...args]) =>
+    interactive: ([program = "", ...args], extra = {}) =>
       new Promise((resolve) => {
         // Without TMUX, attaching from inside the owner's own tmux is not refused as nesting.
-        const env = { ...process.env };
+        const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
         delete env.TMUX;
         const child = spawn(program, args, { stdio: "inherit", env });
         child.on("error", () => resolve(127));
@@ -312,6 +313,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     });
   registerCheckCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRoleCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRuntimeCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });

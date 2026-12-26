@@ -4,9 +4,9 @@ import { join } from "node:path";
 import { ConfigError, GATE_NAMES, gateLooser, type GateName, GLOBAL_GATE_NAMES, type KlyroConfig, loadConfig, parseConfig, providersInUse, runtimeEntries } from "./config.js";
 import { formatTicketRef, type TrackerId, ticketRepoKey } from "./refs.js";
 import { boundHelperRuntimes } from "./runtimes/catalog.js";
-import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, requirementText, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict, versionText } from "./runtimes/index.js";
-import { roleRefusal } from "./runtimes/capabilities.js";
-import { SESSION_ROLES } from "./runtimes/choices.js";
+import { blindPickRuntime, type KnownRuntime, type RuntimeProbe, resolveRuntime, roleRuntime, runtimesInUse, runtimeVerdict } from "./runtimes/index.js";
+import { probeRuntimes } from "./runtimes/probes.js";
+import { LOCAL_ASK_ONLY, probeText, roleRefusals } from "./runtimes/status.js";
 import { checksSessions, judgedProbe, ownTooOldLeftOut, type SessionNeeds, sessionNeeds, sessionsSignedOutText, sessionsUnknownText, tooOldForSessions } from "./runtimes/session-needs.js";
 import type { Runner } from "./exec.js";
 import { ensurePrivateDir, writeFileAtomic } from "./fsutil.js";
@@ -57,6 +57,8 @@ import { RemoteKeyStore } from "./decisions/remote-keys.js";
 import { IdentityStore } from "./identity/store.js";
 import { actionFix, type CheckFix, configCommand } from "./web/shared-admin.js";
 import { settingHelp } from "./web/shared-settings-help.js";
+
+export { RUNTIME_PROBE_CACHE_MS } from "./runtimes/probes.js";
 
 export type CheckStatus = "ok" | "warn" | "fail";
 
@@ -872,22 +874,6 @@ async function cachedReadiness(deps: DoctorDeps, runtime: KnownRuntime): Promise
   return support;
 }
 
-/** An `ok` runtime probe is kept this long, so doctor and the Health page do not run the CLI on every refresh. */
-export const RUNTIME_PROBE_CACHE_MS = 10 * 60_000;
-
-/** One kept probe: only `RuntimeProbe`'s fields, with when and for which command it ran. */
-const KeptProbe = z.object({
-  at: z.number(),
-  command: z.string(),
-  probe: z.object({
-    installed: z.boolean(),
-    version: z.string().nullable(),
-    requirement: z.string().nullable(),
-    versionOk: z.boolean().nullable(),
-    signedIn: z.boolean().nullable(),
-  }),
-});
-
 /**
  * One `runtime <id>` check per runtime in use, in `runtimesInUse` order, then
  * one per local runtime nothing uses. The probes run at once, each runtime's
@@ -908,10 +894,8 @@ function runtimeChecks(deps: DoctorDeps, config: KlyroConfig): Array<Promise<Che
       if (probe.status === "rejected") throw probe.reason;
       const needs = sessionNeeds(config, runtime);
       const result = runtimeResult(runtime, probe.value, needs);
-      if (!used.includes(id)) return { status: "ok", detail: `only \`klyro local-ask\` uses it; ${result.detail}` };
-      const refusals = SESSION_ROLES
-        .filter((role) => roleRuntime(config, role) === id)
-        .flatMap((role) => roleRefusal(role, runtime, config) ?? []);
+      if (!used.includes(id)) return { status: "ok", detail: `${LOCAL_ASK_ONLY}; ${result.detail}` };
+      const refusals = roleRefusals(config, runtime);
       const sessions = checksSessions(probe.value, needs) ? await sessionResults(runtime, probe.value, deps.paths.stateDir) : [];
       const own = ownTooOldLeftOut(runtime, probe.value, needs) ? [] : [result];
       if (refusals.length > 0) {
@@ -962,93 +946,31 @@ async function sessionResults(runtime: KnownRuntime, probe: RuntimeProbe, stateD
  * A sign-in only its sessions would not use is neither judged nor named.
  */
 function runtimeResult(runtime: KnownRuntime, read: RuntimeProbe, needs: SessionNeeds): Result {
-  const probe = judgedProbe(read, needs);
-  const command = safeText(runtime.command);
-  const name = runtime.displayName;
-  const version = versionText(probe);
-  const verdict = runtimeVerdict(runtime, probe);
+  const verdict = runtimeVerdict(runtime, judgedProbe(read, needs));
+  const detail = probeText(runtime, read, needs);
   switch (verdict.kind) {
     case "missing":
-      return { status: "fail", detail: `${command} not found or not working (${name}); ${runtime.installHint}`, ...commandLink(runtime) };
+      return { status: "fail", detail, ...commandLink(runtime) };
     case "signed-out":
       return {
         status: "fail",
-        detail: `${name} (${command}) ${version} is not signed in`,
-        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${name} in a browser; only you can do that` }],
+        detail,
+        fixes: [{ kind: "command", command: verdict.signIn.map(shellQuote).join(" "), why: `signs you in to ${runtime.displayName} in a browser; only you can do that` }],
       };
-    case "too-old":
-      return { status: "warn", detail: `${name} ${version} is too old: Klyro needs ${requirementText(probe)}` };
     case "not-ready":
-      return { status: "fail", detail: `${name} ${version} is not ready: ${safeText(verdict.problem)}` };
+      return { status: "fail", detail };
+    case "too-old":
     case "version-unknown":
-      return {
-        status: "warn",
-        detail: `${name} ${version}; could not read its version, so could not tell whether it is ${requirementText(probe)}${verdict.signInUnknown ? "; could not tell whether it is signed in" : ""}`,
-      };
     case "cannot-say":
-      return { status: "warn", detail: `${name} ${version}; could not tell whether it is signed in` };
+      return { status: "warn", detail };
     case "ok":
-      return { status: "ok", detail: `${name} ${version}${runtime.signInArgs === null || needs.ownSignInLeftOut ? "" : ", signed in"}${probe.note === undefined ? "" : `; ${safeText(probe.note)}`}` };
+      return { status: "ok", detail };
   }
 }
 
 /** The link to the setting that names a runtime's program; none for a kind that has no such setting. */
 function commandLink(runtime: KnownRuntime): Pick<CheckResult, "fixes"> {
   return runtime.kind === "local-pi" ? {} : { fixes: [settingLink(`runtimes.${runtime.id}.command`)] };
-}
-
-/** True for a probe with no problem: only such a probe is kept, so a fix shows on the next run. A runtime with no sign-in is never kept: its local server may stop at any time. */
-const probeOk = (p: RuntimeProbe) => p.installed && p.signedIn === true && p.versionOk === true;
-
-/**
- * Each runtime's probe, from `runtime-probe.json` when an `ok` one for its id
- * and command is under 10 minutes old. The file is read once and written once;
- * a write that fails leaves the results as they are.
- */
-async function probeRuntimes(deps: DoctorDeps, config: KlyroConfig, ids: readonly string[]): Promise<Map<string, PromiseSettledResult<RuntimeProbe>>> {
-  const file = join(deps.paths.cacheDir, "runtime-probe.json");
-  const now = deps.now ?? Date.now();
-  // A file that does not parse, or an entry of the wrong shape, counts as no entry; its text is never shown.
-  const kept: Record<string, unknown> = await readFile(file, "utf8")
-    .then((text) => {
-      const value: unknown = JSON.parse(text);
-      return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : {};
-    })
-    .catch(() => ({}));
-  /** The kept entry for `id` when it is an `ok` probe of `command` under 10 minutes old. */
-  const freshEntry = (id: string, command: string): z.infer<typeof KeptProbe> | undefined => {
-    const entry = KeptProbe.safeParse(Object.hasOwn(kept, id) ? kept[id] : undefined);
-    return entry.success && entry.data.command === command && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS && probeOk(entry.data.probe) ? entry.data : undefined;
-  };
-  const settled = await Promise.allSettled(
-    ids.map(async (id): Promise<RuntimeProbe> => {
-      const runtime = resolveRuntime(config, id, { request: deps.localFetch });
-      const entry = freshEntry(id, runtime.command);
-      if (entry !== undefined) return entry.probe;
-      const { installed, version, requirement, versionOk, signedIn, problem, note } = await runtime.probe(deps.run);
-      return { installed, version, requirement, versionOk, signedIn, ...(problem !== undefined ? { problem } : {}), ...(note !== undefined ? { note } : {}) };
-    }),
-  );
-  const results = new Map(ids.map((id, i) => [id, settled[i] as PromiseSettledResult<RuntimeProbe>]));
-  // Entries of runtimes not probed this run stay until they expire, so a runtime no longer in use drops out; each probed one is kept only while it is ok.
-  const unexpired = (value: unknown): boolean => {
-    const entry = KeptProbe.safeParse(value);
-    return entry.success && now - entry.data.at <= RUNTIME_PROBE_CACHE_MS;
-  };
-  const next: Record<string, unknown> = Object.fromEntries(Object.entries(kept).filter(([id, value]) => !results.has(id) && unexpired(value)));
-  for (const [id, result] of results) {
-    if (result.status !== "fulfilled" || !probeOk(result.value)) continue;
-    const command = resolveRuntime(config, id).command;
-    // A probe served from the cache keeps its first time, so it still expires 10 minutes after it ran.
-    next[id] = freshEntry(id, command) ?? { at: now, command, probe: result.value };
-  }
-  try {
-    await ensurePrivateDir(deps.paths.cacheDir);
-    await writeFileAtomic(file, JSON.stringify(next));
-  } catch {
-    // The cache only saves a probe; a folder it cannot write never changes a check's result.
-  }
-  return results;
 }
 
 /** Branch protection results are read again after this long; rules change rarely and doctor runs often. */

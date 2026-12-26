@@ -25,12 +25,9 @@ import { formatSwitches, formatTrack } from "../tracks/format.js";
 import { namedTracks } from "../tracks/names.js";
 import { priorityText } from "../tickets/priority-text.js";
 import { PRIORITY_OWNER_ONLY, refuseInSession, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TICKET_ISSUE_TRIAGE_ONLY, TICKET_TEXT_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import type { CommandIo } from "./io.js";
 
-export interface CommandIo {
-  readonly out: (text: string) => void;
-  /** Marks the run as failed without stopping it. */
-  readonly fail: () => void;
-}
+export type { CommandIo };
 
 /**
  * The body file's real path, when it lies in the folder the command runs in,
