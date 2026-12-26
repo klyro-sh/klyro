@@ -125,6 +125,17 @@ describe("findings on the Improve page", () => {
     expect(section.textContent).toContain("1 more open finding is not listed here; klyro finding list prints them all.");
   });
 
+  it.each([
+    [undefined, undefined],
+    [{ count: 1 }, "Klyro closed 1 old finding in the last 30 days: one session saw it once. klyro finding list --all shows it."],
+    [{ count: 3 }, "Klyro closed 3 old findings in the last 30 days: one session saw each of them once. klyro finding list --all shows them."],
+  ])("says how many old findings Klyro closed: %j", async (expired, line) => {
+    const section = await show(improve([row("N-aaaaaa")], expired === undefined ? {} : { expired }));
+    const lines = [...section.querySelectorAll("p")].map((p) => p.textContent ?? "").filter((text) => text.startsWith("Klyro closed"));
+    expect(lines).toEqual(line === undefined ? [] : [line]);
+    expect(within(within(section).getByRole("list", { name: "Findings to promote" })).getAllByRole("listitem")).toHaveLength(1);
+  });
+
   it("shows a finding's text and an error as text, never as HTML", async () => {
     const section = await show(improve([row("N-aaaaaa", { what: "<img src=x onerror=alert(1)>" })], { findingsError: "<b>x</b>" }));
     expect(within(section).getByText("<img src=x onerror=alert(1)>")).toBeTruthy();

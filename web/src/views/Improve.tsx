@@ -59,7 +59,7 @@ export function Improve() {
       {data !== undefined && (
         <>
           <Friction data={data} />
-          <Findings rows={data.findings} error={data.findingsError} />
+          <Findings rows={data.findings} error={data.findingsError} expired={data.expired?.count ?? 0} />
           <section aria-labelledby="improve-reports">
             <h3 id="improve-reports">Reports</h3>
             <Scorecard scorecard={data.scorecard} busy={busy} run={run} />
@@ -274,7 +274,7 @@ function findingLinks(links: readonly RelatedLink[] | undefined): RelatedLink[] 
  * action dialog and the same code as `klyro finding promote` and `dismiss`.
  * Their text was written by a session, so it is shown only as text.
  */
-function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string | undefined }) {
+function Findings({ rows, error, expired }: { rows: readonly FindingRow[]; error: string | undefined; expired: number }) {
   const shown = rows.slice(0, FINDINGS_SHOWN);
   const more = rows.length - shown.length;
   return (
@@ -295,6 +295,12 @@ function Findings({ rows, error }: { rows: readonly FindingRow[]; error: string 
       {more > 0 && (
         <p className="muted">
           {more} more open finding{more === 1 ? " is" : "s are"} not listed here; <code>klyro finding list</code> prints them all.
+        </p>
+      )}
+      {expired > 0 && (
+        <p className="muted">
+          Klyro closed {expired} old finding{expired === 1 ? "" : "s"} in the last 30 days: {expired === 1 ? "one session saw it once" : "one session saw each of them once"}.{" "}
+          <code>klyro finding list --all</code> shows {expired === 1 ? "it" : "them"}.
         </p>
       )}
     </section>

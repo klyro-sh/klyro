@@ -208,6 +208,13 @@ describe("config", () => {
     });
   });
 
+  it("closes old findings after 30 days unless janitor.findingDays says otherwise, from 0 to 365 whole days", () => {
+    expect(parseConfig({}).janitor.findingDays).toBe(30);
+    for (const days of [0, 365]) expect(parseConfig({ janitor: { findingDays: days } }).janitor.findingDays).toBe(days);
+    for (const days of [-1, 366, 1.5]) expect(() => parseConfig({ janitor: { findingDays: days } }), String(days)).toThrow("findingDays");
+    expect(parseConfig(setConfigValue({}, "janitor.findingDays", "0")).janitor.findingDays).toBe(0);
+  });
+
   it("sets remote.full with klyro config set, unsigned, and reads false without the key", async () => {
     const paths = await tempPaths();
     expect((await loadConfig(paths.configFile)).config.remote.full).toBe(false);

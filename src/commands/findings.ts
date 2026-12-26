@@ -25,6 +25,7 @@ function findingLine(f: LoggedFinding): string {
 
 function findingNote(f: LoggedFinding): string {
   if (f.dismissed !== undefined) return `  [dismissed: ${f.dismissed.reason}]`;
+  if (f.expired !== undefined) return `  [expired: seen once in ${f.expired.days} day${f.expired.days === 1 ? "" : "s"}]`;
   if (f.promoted === undefined) return "";
   if (f.promoted.at !== undefined) return `  [promoted: ${f.promoted.issue ?? f.promoted.track}]`;
   return `  [promotion unfinished: run ${actionCommand({ kind: "finding-promote", id: f.id, track: f.promoted.track })}]`;
@@ -126,7 +127,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
   finding
     .command("list [repo]")
     .description("Print open findings, of every repo or the one named")
-    .option("--all", "dismissed and promoted findings too")
+    .option("--all", "dismissed, promoted and expired findings too")
     .option("--json", "print the stored findings as JSON")
     .option("--brief <file.md>", "only open findings on the files this draft brief names")
     .action(async (repo: string | undefined, options: { all?: boolean; json?: boolean; brief?: string }) => {

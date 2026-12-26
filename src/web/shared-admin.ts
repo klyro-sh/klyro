@@ -194,6 +194,8 @@ export interface ImproveView {
   readonly findings: readonly FindingRow[];
   /** Why the findings, or the tracks they offer, could not be read. */
   readonly findingsError?: string;
+  /** How many findings the janitor closed in the last 30 days; left out when none, or when findings.json could not be read. */
+  readonly expired?: { readonly count: number };
 }
 
 /** The newest daily memory digest, read from `reports/memory-<date>.md`. */

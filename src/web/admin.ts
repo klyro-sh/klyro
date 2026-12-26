@@ -11,7 +11,7 @@ import type { RuntimeKind } from "../runtimes/types.js";
 import type { PasskeyStore } from "../decisions/passkey.js";
 import type { EnrollmentStore, RemoteKeyStore } from "../decisions/remote-keys.js";
 import type { IdentityStore } from "../identity/store.js";
-import type { FindingStore, LoggedFinding } from "../findings.js";
+import { type FindingStore, isClosed, type LoggedFinding } from "../findings.js";
 import type { FrictionEntry } from "../friction.js";
 import { safeText } from "../text.js";
 import { formatTicketRef, parseTicketRef, ticketRepoKey } from "../refs.js";
@@ -76,7 +76,7 @@ export interface AdminDeps {
    */
   readonly launch: (args: readonly string[], log: string) => Promise<void>;
   readonly friction: () => Promise<readonly FrictionEntry[]>;
-  /** The open findings, as `klyro finding list` reads them. */
+  /** The findings, as `klyro finding list` reads them. */
   readonly findings: Pick<FindingStore, "list">;
   /** The registered tracks, offered to promote a finding of their repo. No GitHub call. */
   readonly registry: Pick<TrackRegistry, "list">;
@@ -442,14 +442,15 @@ export class AdminService {
   }
 
   /**
-   * The open findings, each with the tracks Promote offers. An unreadable
+   * The open findings, each with the tracks Promote offers, and how many the
+   * janitor closed in the last 30 days. An unreadable
    * findings.json or tracks.json is reported, not thrown, so the rest of the
    * page still shows; findings.json's error wins when both fail.
    */
-  private async findings(): Promise<{ findings: FindingRow[]; findingsError?: string }> {
-    let open: LoggedFinding[];
+  private async findings(): Promise<Pick<ImproveView, "findings" | "findingsError" | "expired">> {
+    let all: LoggedFinding[];
     try {
-      open = await this.deps.findings.list();
+      all = await this.deps.findings.list({ all: true });
     } catch (error) {
       return { findings: [], findingsError: safeText(error instanceof Error ? error.message : String(error)) };
     }
@@ -460,8 +461,10 @@ export class AdminService {
     } catch (error) {
       findingsError = safeText(error instanceof Error ? error.message : String(error));
     }
-    const findings = open.map((f) => findingRow(f, tracks));
-    return { findings, ...(findingsError !== undefined ? { findingsError } : {}) };
+    const findings = all.filter((f) => !isClosed(f)).map((f) => findingRow(f, tracks));
+    const since = this.deps.clock.now() - EXPIRED_SHOWN_MS;
+    const count = all.filter((f) => f.expired !== undefined && Date.parse(f.expired.at) >= since).length;
+    return { findings, ...(findingsError !== undefined ? { findingsError } : {}), ...(count > 0 ? { expired: { count } } : {}) };
   }
 
   private async newestScorecard(): Promise<{ file: string; text: string } | undefined> {
@@ -520,6 +523,9 @@ export class AdminService {
     return removed.lines;
   }
 }
+
+/** Improve counts the findings that expired within this time. */
+const EXPIRED_SHOWN_MS = 30 * 24 * 60 * 60_000;
 
 /** One fact for the Memory page. Text a session wrote passes through `safeText`. */
 function memoryFactRow(f: Fact, checks: RulingChecks): MemoryFactRow {

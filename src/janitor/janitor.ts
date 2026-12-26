@@ -7,6 +7,7 @@ import { repoAccess } from "../codehost/access.js";
 import type { KlyroConfig } from "../config.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
 import type { Runner } from "../exec.js";
+import { type FindingStore, FindingsUnreadableError } from "../findings.js";
 import { isNotFound, writeFileAtomic } from "../fsutil.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import type { ReadCache } from "../tracker/tracker.js";
@@ -78,6 +79,8 @@ const countsSchema = z.strictObject({
   sessionFiles: z.number().default(0),
   docker: z.number().default(0),
   bytes: z.number().default(0),
+  /** Old findings closed, never removed. */
+  findings: z.number().default(0),
 });
 
 export type JanitorCounts = z.infer<typeof countsSchema>;
@@ -89,9 +92,9 @@ const stateSchema = z.strictObject({
   /** Every worktree folder left, and what the ones not in use hold. */
   worktrees: z.strictObject({ count: z.number(), bytes: z.number() }).default({ count: 0, bytes: 0 }),
   kept: z.array(keptSchema).default([]),
-  /** What the last sweep removed. */
+  /** What the last sweep removed, and the findings it closed. */
   last: countsSchema.prefault({}),
-  /** What every sweep removed, added up. */
+  /** What every sweep removed or closed, added up. */
   total: countsSchema.prefault({}),
   /** Kept worktrees already reported to a manager, keyed `<path>@<head>`; kept until the folder is gone. */
   reported: z.record(z.string(), z.number()).default({}),
@@ -151,6 +154,7 @@ export interface JanitorDeps {
   readonly tracks: () => Promise<ReadonlyMap<string, boolean>>;
   /** `read` finds the PRs of a ticket the clerk saw before it kept PR heads. */
   readonly events?: Pick<EventBus, "append" | "read">;
+  readonly findings: Pick<FindingStore, "expire">;
 }
 
 export interface SweepOptions {
@@ -165,7 +169,7 @@ export interface JanitorReport {
   readonly busy: boolean;
   /** Set when the sweep did not run, with why. */
   readonly skipped?: string;
-  /** One line per thing removed, or that would be. */
+  /** One line per thing removed or closed, or that would be. */
   readonly actions: string[];
   readonly kept: KeptWorktree[];
   readonly notes: string[];
@@ -233,6 +237,9 @@ export function withoutFinishedRebases(entries: readonly ReflogEntry[], branch: 
  *   closed, once their tip is on GitHub; then `git worktree prune`.
  * - Session folders and sent-message files of sessions Klyro no longer lists.
  * - Docker resources of worker sessions that are not live (see docker.ts).
+ *
+ * It also closes, and never removes, the open findings one session saw and
+ * none reported again for `janitor.findingDays`.
  *
  * A worker's sandbox can write its worktree and the clone's shared `.git`,
  * and the janitor runs git outside it. So it never follows a worktree's
@@ -372,12 +379,26 @@ export class Janitor {
         state.kept = report.kept;
         delete state.tracks;
       }
-      await this.saveState(report, state);
     }
+    await this.closeFindings(report, dry);
+    if (!dry) await this.saveState(report, state);
     return report;
   }
 
-  /** Writes janitor.json with this sweep's counts added, and the log line of what it removed. */
+  /** Closes the old findings; a failure is a note, so what the sweep already did still counts. No line names a finding's text or path. */
+  private async closeFindings(report: JanitorReport, dry: boolean): Promise<void> {
+    const days = this.deps.config.findingDays;
+    if (days === 0) return;
+    try {
+      for (const f of await this.deps.findings.expire(days, { dryRun: dry })) {
+        this.count(report, "findings", `${dry ? "would close" : "closed"} finding ${f.id}: seen once, ${f.days} day${f.days === 1 ? "" : "s"} ago`);
+      }
+    } catch (error) {
+      report.notes.push(findingsNote(error));
+    }
+  }
+
+  /** Writes janitor.json with this sweep's counts added, and the log line of what it removed or closed. */
   private async saveState(report: JanitorReport, state: JanitorState): Promise<void> {
     state.lastRun = this.now;
     state.last = { ...report.counts };
@@ -1012,6 +1033,13 @@ async function dirs(path: string): Promise<string[]> {
   return entries.filter((e) => e.isDirectory()).map((e) => e.name).sort();
 }
 
+/** Why the old findings were not closed, without the error's text, which names the file's path. */
+function findingsNote(error: unknown): string {
+  if (error instanceof LockTimeoutError) return "another klyro held the findings; the next sweep closes the old ones";
+  if (error instanceof FindingsUnreadableError) return "findings.json could not be read; klyro finding list says why";
+  return "the old findings could not be closed; the next sweep tries again";
+}
+
 function firstLine(text: string): string {
   return text.trim().split("\n")[0] ?? "";
 }
@@ -1040,11 +1068,12 @@ export function formatJanitorReport(report: JanitorReport, dry: boolean): string
   const lines = report.actions.map(safeText);
   for (const k of report.kept) lines.push(`kept ${k.path} (${sizeText(k.bytes)}): ${safeText(k.reason)}`);
   for (const note of report.notes) lines.push(`  ${safeText(note)}`);
-  lines.push(`Janitor: ${janitorCounts(report.counts)}${dry ? " would be removed" : " removed"}.`);
+  const would = dry ? "would be " : "";
+  lines.push(`Janitor: ${janitorCounts(report.counts)} ${would}removed; ${report.counts.findings} findings ${would}closed.`);
   return lines;
 }
 
-/** What a sweep removed, or every sweep so far, in one line. */
+/** What a sweep removed, or every sweep so far, in one line; the findings it closed are said apart. */
 export function janitorCounts(c: { worktrees: number; branches: number; sessionFiles: number; docker: number; bytes: number }): string {
   return `${c.worktrees} worktrees, ${c.branches} branches, ${c.sessionFiles} session files, ${c.docker} Docker resources, ${formatBytes(c.bytes)}`;
 }

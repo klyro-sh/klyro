@@ -491,7 +491,9 @@ function registerRecordTools(server: McpServer, services: McpWriteServices): voi
         checkField("priority", () => parsePriority(priority));
         checkField("where", () => parseWhere(where));
         const { finding, repeat } = await services.addFinding({ repo, what, priority, where });
-        return { id: finding.id, repeat, state: findingState(finding) };
+        const state = findingState(finding);
+        // A report opens an expired finding, so none is expired here.
+        return { id: finding.id, repeat, state: state === "expired" ? "open" : state };
       }),
   );
 

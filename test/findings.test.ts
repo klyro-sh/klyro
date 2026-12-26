@@ -9,6 +9,7 @@ import { sharesWords } from "../src/text.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 const ESC = "\u001b";
 const BASE: NewFinding = { repo: "o/r", priority: "low", file: "src/a.ts", line: 12, what: "the comment about retries is stale", session: "w1" };
 
@@ -151,6 +152,101 @@ describe("FindingStore", () => {
   });
 });
 
+describe("FindingStore.expire", () => {
+  const START = "2026-12-10T12:00:00.000Z";
+  const day = (n: number, ms = 0) => Date.parse(START) + n * DAY + ms;
+
+  it("closes a finding one session saw at exactly the set days, and not a millisecond before", async () => {
+    const s = await store();
+    const { finding } = await s.findings.add(BASE);
+    const before = await readFile(findingsFile(s.stateDir), "utf8");
+    s.clock.time = day(30, -1);
+    expect(await s.findings.expire(30)).toEqual([]);
+    expect(await readFile(findingsFile(s.stateDir), "utf8")).toBe(before);
+    s.clock.time = day(30);
+    expect(await s.findings.expire(30, { dryRun: true })).toEqual([{ id: finding.id, days: 30 }]);
+    expect(await readFile(findingsFile(s.stateDir), "utf8")).toBe(before);
+    expect(await s.findings.expire(30)).toEqual([{ id: finding.id, days: 30 }]);
+    expect((await s.stored()).findings[0]).toEqual({ ...finding, expired: { at: "2027-01-09T12:00:00.000Z", days: 30 } });
+    expect(await s.findings.list()).toEqual([]);
+    // Closed once: a second look finds nothing due.
+    expect(await s.findings.expire(30)).toEqual([]);
+  });
+
+  it("never closes one two sessions saw, one with an unfinished promotion, a dismissed or a promoted one", async () => {
+    const s = await store();
+    const promoted = { track: "o/r#1", by: "m1", startedAt: START, body: "b", bodyHash: "0".repeat(64) };
+    const item = (id: string, rest: Partial<LoggedFinding>) => ({ id, repo: "o/r", priority: "low", file: `${id}.ts`, what: BASE.what, seen: [{ at: START, session: "w1" }], ...rest });
+    const findings = [
+      item("N-000001", { seen: [{ at: START, session: "w1" }, { at: START, session: "w2" }] }),
+      item("N-000002", { promoted }),
+      item("N-000003", { dismissed: { at: START, by: "owner", reason: "fine" } }),
+      item("N-000004", { promoted: { ...promoted, issue: "o/r#8", url: "u", at: START } }),
+    ];
+    const text = JSON.stringify({ version: 1, findings });
+    await writeFile(findingsFile(s.stateDir), text);
+    s.clock.time = day(3650);
+    expect(await s.findings.expire(1)).toEqual([]);
+    expect(await readFile(findingsFile(s.stateDir), "utf8")).toBe(text);
+  });
+
+  it("keeps an open finding its own session reports on day 29 until day 59, with its first-seen date and place unchanged", async () => {
+    const s = await store();
+    const first = await s.findings.add(BASE);
+    s.clock.advance(MINUTE);
+    const second = await s.findings.add({ ...BASE, file: "src/b.ts", session: "w2" });
+    s.clock.time = day(29);
+    await s.findings.add(BASE);
+    expect((await s.stored()).findings[0]?.seen).toEqual([{ at: START, session: "w1", last: "2027-01-08T12:00:00.000Z" }]);
+    expect((await s.findings.list()).map((f) => f.id)).toEqual([first.finding.id, second.finding.id]);
+    s.clock.time = day(59, -1);
+    expect(await s.findings.expire(30)).toEqual([{ id: second.finding.id, days: 58 }]);
+    s.clock.time = day(59);
+    expect(await s.findings.expire(30)).toEqual([{ id: first.finding.id, days: 30 }]);
+  });
+
+  it("opens an expired finding on another session's report, with a count of 2, and never closes it again", async () => {
+    const s = await store();
+    const { finding } = await s.findings.add(BASE);
+    s.clock.time = day(30);
+    await s.findings.expire(30);
+    const again = await s.findings.add({ ...BASE, session: "w2" });
+    expect(again).toMatchObject({ repeat: true, finding: { id: finding.id } });
+    expect(again.finding.seen).toHaveLength(2);
+    expect(again.finding).not.toHaveProperty("expired");
+    expect((await s.findings.list()).map((f) => f.id)).toEqual([finding.id]);
+    s.clock.time = day(3650);
+    expect(await s.findings.expire(30)).toEqual([]);
+  });
+
+  it("opens an expired finding on the same session's report, with a count of 1, for the full time from then", async () => {
+    const s = await store();
+    const { finding } = await s.findings.add(BASE);
+    s.clock.time = day(40);
+    await s.findings.expire(30);
+    const again = await s.findings.add(BASE);
+    expect(again.finding.seen).toEqual([{ at: START, session: "w1", last: "2027-01-19T12:00:00.000Z" }]);
+    expect(again.finding).not.toHaveProperty("expired");
+    s.clock.time = day(70, -1);
+    expect(await s.findings.expire(30)).toEqual([]);
+    s.clock.time = day(70);
+    expect(await s.findings.expire(30)).toEqual([{ id: finding.id, days: 30 }]);
+  });
+
+  it("leaves a dismissed or promoted finding closed when a report joins it", async () => {
+    const promoted = { track: "o/r#1", by: "m1", startedAt: START, body: "b", bodyHash: "0".repeat(64), issue: "o/r#8", url: "u", at: START };
+    for (const closed of [{ dismissed: { at: START, by: "owner", reason: "fine" } }, { promoted }]) {
+      for (const session of ["w1", "w2"]) {
+        const s = await store();
+        const { finding } = await s.findings.add(BASE);
+        await writeFile(findingsFile(s.stateDir), JSON.stringify({ version: 1, findings: [{ ...finding, ...closed }] }));
+        expect((await s.findings.add({ ...BASE, session })).finding).toMatchObject({ id: finding.id, ...closed });
+        expect(await s.findings.list()).toEqual([]);
+      }
+    }
+  });
+});
+
 async function cli(env: Record<string, string> = { KLYRO_SESSION: "w1" }) {
   const paths = await tempPaths();
   const clock = new FakeClock();
@@ -178,7 +274,7 @@ async function cli(env: Record<string, string> = { KLYRO_SESSION: "w1" }) {
     await mkdir(paths.stateDir, { recursive: true });
     await writeFile(file, text);
   };
-  return { file, clock, run: as(env), add, stored, write };
+  return { file, clock, store: new FindingStore({ stateDir: paths.stateDir, clock }), run: as(env), add, stored, write };
 }
 
 const idOf = (out: string) => /N-[0-9a-f]{6}/.exec(out)?.[0] ?? "";
@@ -283,6 +379,20 @@ describe("klyro finding list", () => {
     const json = JSON.parse(await k.run("list", "o/r", "--json")) as LoggedFinding[];
     expect(json.map((f) => f.id)).toEqual([often, older, unrated, lowest]);
     expect(json[1]).toEqual((await k.stored()).find((f) => f.id === older));
+  });
+
+  it("leaves expired findings out, and shows them with --all and the days", async () => {
+    for (const [days, note] of [
+      [30, "30 days"],
+      [1, "1 day"],
+    ] as const) {
+      const k = await cli();
+      const id = idOf(await k.add());
+      k.clock.advance(days * DAY);
+      await k.store.expire(days);
+      expect(await k.run("list")).toBe("No findings.\n");
+      expect(await k.run("list", "--all")).toBe(`${id}  low  o/r  src/a.ts:12  seen once  ${BASE.what}  [expired: seen once in ${note}]\n`);
+    }
   });
 
   it("says when there is nothing, and refuses a malformed repo", async () => {
@@ -429,6 +539,17 @@ describe("klyro finding dismiss", () => {
     expect(await k.run("list")).toBe("No findings.\n");
   });
 
+  it("dismisses an expired finding, which a later report then leaves closed", async () => {
+    const k = await cli();
+    const id = idOf(await k.add());
+    k.clock.advance(30 * DAY);
+    await k.store.expire(30);
+    expect(await k.run("dismiss", id, "--reason", "fine")).toBe(`Dismissed ${id}.\n`);
+    expect((await k.stored())[0]).not.toHaveProperty("expired");
+    expect(await k.add({}, { KLYRO_SESSION: "w2" })).toBe(`Already recorded as ${id}, seen 2 times (dismissed: fine).\n`);
+    expect(await k.run("list")).toBe("No findings.\n");
+  });
+
   it("refuses an unknown id, a second dismiss and an empty reason, and changes nothing", async () => {
     const k = await cli();
     const open = idOf(await k.add());
@@ -454,5 +575,19 @@ describe("a findings.json that cannot be read", () => {
       }
       expect(await readFile(k.file, "utf8")).toBe(text);
     }
+  });
+});
+
+describe("klyro finding promote of an expired finding", () => {
+  it("is refused with the date in UTC, before the track or GitHub is touched", async () => {
+    const k = await cli();
+    const id = idOf(await k.add());
+    k.clock.advance(30 * DAY);
+    await k.store.expire(30);
+    const before = await readFile(k.file, "utf8");
+    // o/r#1 is no registered track and there is no sign-in: either would give another error.
+    const error = await k.run("promote", id, "--track", "o/r#1").then(() => undefined, (e: Error) => e);
+    expect(error?.message).toBe(`${id} expired on 2027-01-09; report it again with klyro finding add to open it.`);
+    expect(await readFile(k.file, "utf8")).toBe(before);
   });
 });

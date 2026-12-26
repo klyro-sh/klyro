@@ -416,6 +416,7 @@ export const configSchema = z.strictObject({
        * Clean up after workers: worktrees, `klyro/*` branches of merged or
        * closed tickets, per-session files and the Docker resources workers
        * made. Uncommitted or unpushed work is never removed, only reported.
+       * It also closes old findings (`findingDays`).
        */
       enabled: z.boolean().default(true),
       /** The clerk's run sweeps at most this often; `klyro janitor run` sweeps at once. */
@@ -426,6 +427,8 @@ export const configSchema = z.strictObject({
       reportKeptAfterDays: z.number().int().min(1).max(365).default(7),
       /** The Now page warns when kept worktrees take more than this many GB. */
       warnGb: z.number().min(1).max(10_000).default(20),
+      /** Close an open finding only one session saw, once none has reported it again for this many days; 0 never closes one. */
+      findingDays: z.number().int().min(0).max(365).default(30),
       /**
        * Git-ignored folders and files a worktree may hold and still be removed:
        * dependencies, builds and caches that come back from the repo. Names

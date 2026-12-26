@@ -10,8 +10,11 @@ import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
 /**
  * findings.json: small problems a session noticed outside its ticket, too
  * minor for a ticket of their own. A report of a known one joins it, so the
- * count says how often it was seen.
+ * count says how often it was seen. The janitor closes one that a single
+ * session saw and none reported again for `janitor.findingDays` (`expire`).
  */
+
+const DAY = 24 * 60 * 60_000;
 
 /** From no rating to the highest: a repeat only ever moves a finding to the right. */
 export const FINDING_PRIORITIES = ["unrated", "lowest", "low"] as const;
@@ -28,8 +31,8 @@ const findingSchema = z.strictObject({
   file: z.string().min(1),
   line: z.int().min(1).optional(),
   what: z.string().min(1),
-  /** One item per session that reported it, the first one first. */
-  seen: z.array(z.strictObject({ at: z.iso.datetime(), session: z.string().min(1), ticket: z.string().optional() })).min(1),
+  /** One item per session that reported it, the first one first. `last` is when that session last reported it again. */
+  seen: z.array(z.strictObject({ at: z.iso.datetime(), session: z.string().min(1), ticket: z.string().optional(), last: z.iso.datetime().optional() })).min(1),
   dismissed: z.strictObject({ at: z.iso.datetime(), by: z.string().min(1), reason: z.string().min(1) }).optional(),
   /**
    * A promotion to a ticket (`klyro finding promote`). `at` is set only once
@@ -50,6 +53,8 @@ const findingSchema = z.strictObject({
       at: z.iso.datetime().optional(),
     })
     .optional(),
+  /** Closed by the janitor: when, and `janitor.findingDays` then. A new report or a dismiss removes it. */
+  expired: z.strictObject({ at: z.iso.datetime(), days: z.int().min(1) }).optional(),
 });
 const fileSchema = z.strictObject({ version: z.literal(1), findings: z.array(findingSchema) });
 
@@ -81,13 +86,20 @@ export function promoteLockFile(stateDir: string, id: string): string {
   return join(stateDir, `findings-promote-${id}.lock`);
 }
 
-/** Where a finding stands: dismissed, promoted with the issue linked, or still open. The CLI and the MCP server both read it. */
-export function findingState(finding: LoggedFinding): "open" | "dismissed" | "promoted" {
+/** Where a finding stands: dismissed, promoted with the issue linked, expired, or still open. The CLI and the MCP server both read it. */
+export function findingState(finding: LoggedFinding): "open" | "dismissed" | "promoted" | "expired" {
   if (finding.dismissed !== undefined) return "dismissed";
-  return finding.promoted?.at !== undefined ? "promoted" : "open";
+  if (finding.promoted?.at !== undefined) return "promoted";
+  return finding.expired !== undefined ? "expired" : "open";
 }
 
-/** Dismissed, or promoted with the issue linked. */
+/** Throws when a finding expired: one is promoted only once a new report opened it again. */
+export function refuseExpired(finding: LoggedFinding): void {
+  if (finding.expired === undefined) return;
+  throw new Error(`${finding.id} expired on ${new Date(finding.expired.at).toISOString().slice(0, 10)}; report it again with klyro finding add to open it.`);
+}
+
+/** Dismissed, promoted with the issue linked, or expired. */
 export function isClosed(finding: LoggedFinding): boolean {
   return findingState(finding) !== "open";
 }
@@ -129,10 +141,26 @@ function listOrder(a: LoggedFinding, b: LoggedFinding): number {
   return LIST_ORDER.indexOf(a.priority) - LIST_ORDER.indexOf(b.priority) || b.seen.length - a.seen.length || firstSeen(a) - firstSeen(b);
 }
 
+/** Since when nobody reported an open finding again, epoch ms; undefined for one that never expires: several sessions saw it, or it has a promotion, finished or not. */
+function quietSince(finding: LoggedFinding): number | undefined {
+  const [only, ...others] = finding.seen;
+  if (isClosed(finding) || finding.promoted !== undefined || only === undefined || others.length > 0) return undefined;
+  return Date.parse(only.last ?? only.at);
+}
+
+/** findings.json is there but could not be read or parsed. */
+export class FindingsUnreadableError extends Error {}
+
+/** A finding `expire` closed, or would close: its id and the whole days since its last report. */
+export interface ExpiredFinding {
+  readonly id: string;
+  readonly days: number;
+}
+
 export class FindingStore {
   constructor(private readonly deps: { readonly stateDir: string; readonly clock: Clock }) {}
 
-  /** Records a finding, or counts it on the one it repeats. */
+  /** Records a finding, or counts it on the one it repeats; an expired one is open again. */
   async add(input: NewFinding): Promise<{ finding: LoggedFinding; repeat: boolean }> {
     const what = cleanText(input.what, "the finding's text");
     if (hasUnsafeChar(what)) throw new Error("the finding's text holds a control or hidden character");
@@ -142,7 +170,10 @@ export class FindingStore {
       if (known !== undefined) {
         if (input.line !== undefined) known.line = input.line;
         if (FINDING_PRIORITIES.indexOf(input.priority) > FINDING_PRIORITIES.indexOf(known.priority)) known.priority = input.priority;
-        if (!known.seen.some((s) => s.session === input.session)) known.seen.push(sighting);
+        const own = known.seen.find((s) => s.session === input.session);
+        if (own === undefined) known.seen.push(sighting);
+        else own.last = sighting.at;
+        delete known.expired;
         return { finding: known, repeat: true };
       }
       const finding: LoggedFinding = {
@@ -159,10 +190,35 @@ export class FindingStore {
     });
   }
 
-  /** Open findings, the ones most worth a look first; with `all`, dismissed and promoted ones too. */
+  /** Open findings, the ones most worth a look first; with `all`, dismissed, promoted and expired ones too. */
   async list(options: { repo?: string; all?: boolean } = {}): Promise<LoggedFinding[]> {
     const findings = await this.read();
     return findings.filter((f) => (options.all === true || !isClosed(f)) && (options.repo === undefined || f.repo === options.repo)).sort(listOrder);
+  }
+
+  /**
+   * Closes the open findings one session saw and none reported again for
+   * `days` days, in one write; writes nothing when there are none. A dry run
+   * only says which. It reads dates, counts and records, never a text.
+   */
+  async expire(days: number, options: { dryRun?: boolean } = {}): Promise<ExpiredFinding[]> {
+    const due = (findings: readonly LoggedFinding[]) => {
+      const now = this.deps.clock.now();
+      return findings.flatMap((finding) => {
+        const since = quietSince(finding);
+        return since !== undefined && now - since >= days * DAY ? [{ finding, days: Math.floor((now - since) / DAY) }] : [];
+      });
+    };
+    const shown = (list: ReturnType<typeof due>) => list.map((d) => ({ id: d.finding.id, days: d.days }));
+    if (options.dryRun === true) return shown(due(await this.read()));
+    return this.locked(async () => {
+      const findings = await this.read();
+      const closing = due(findings);
+      if (closing.length === 0) return [];
+      for (const { finding } of closing) finding.expired = { at: this.now(), days };
+      await this.write(findings);
+      return shown(closing);
+    });
   }
 
   /**
@@ -178,6 +234,8 @@ export class FindingStore {
         if (finding.dismissed !== undefined) throw new Error(`${id} is already dismissed: ${safeText(finding.dismissed.reason)}`);
         if (finding.promoted?.at !== undefined) throw new Error(`${id} is already promoted to ${finding.promoted.issue ?? finding.promoted.track}`);
         finding.dismissed = { at: this.now(), by, reason: why };
+        // Dismissed by a person now, so a later report no longer opens it.
+        delete finding.expired;
         return finding;
       });
     const known = await this.get(id);
@@ -201,17 +259,25 @@ export class FindingStore {
 
   /** Reads the list under the lock, so it sees no write half done, and writes nothing. */
   async readLocked<T>(fn: (findings: readonly LoggedFinding[]) => T): Promise<T> {
-    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, ...FINDINGS_LOCK }, async () => fn(await this.read()));
+    return this.locked(async () => fn(await this.read()));
   }
 
   /** Changes the list under the lock; when `fn` throws, nothing is written. */
   async change<T>(fn: (findings: LoggedFinding[]) => T): Promise<T> {
-    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, ...FINDINGS_LOCK }, async () => {
+    return this.locked(async () => {
       const findings = await this.read();
       const result = fn(findings);
-      await writeFileAtomic(findingsFile(this.deps.stateDir), `${JSON.stringify({ version: 1, findings }, null, 2)}\n`);
+      await this.write(findings);
       return result;
     });
+  }
+
+  private locked<T>(fn: () => Promise<T>): Promise<T> {
+    return withLock(join(this.deps.stateDir, "findings.lock"), { clock: this.deps.clock, ...FINDINGS_LOCK }, fn);
+  }
+
+  private write(findings: readonly LoggedFinding[]): Promise<void> {
+    return writeFileAtomic(findingsFile(this.deps.stateDir), `${JSON.stringify({ version: 1, findings }, null, 2)}\n`);
   }
 
   private async read(): Promise<LoggedFinding[]> {
@@ -221,9 +287,9 @@ export class FindingStore {
       text = await readFile(file, "utf8");
     } catch (error) {
       if (isNotFound(error)) return [];
-      throw error;
+      throw new FindingsUnreadableError((error as Error).message, { cause: error });
     }
-    const broken = (why: string) => new Error(`${file} cannot be read as Klyro's findings, so nothing was changed; fix it or move it away: ${safeText(why)}`);
+    const broken = (why: string) => new FindingsUnreadableError(`${file} cannot be read as Klyro's findings, so nothing was changed; fix it or move it away: ${safeText(why)}`);
     let raw: unknown;
     try {
       raw = JSON.parse(text);
@@ -236,7 +302,7 @@ export class FindingStore {
   }
 }
 
-/** The finding a new report repeats: the oldest open one, else the oldest closed (dismissed or promoted) one. */
+/** The finding a new report repeats: the oldest open one, else the oldest closed (dismissed, promoted or expired) one. */
 function findRepeated(findings: readonly LoggedFinding[], repo: string, file: string, what: string): LoggedFinding | undefined {
   const matches = findings
     .filter((f) => f.repo === repo && f.file === file && (f.what.toLowerCase() === what.toLowerCase() || sharesWords(f.what, what)))
