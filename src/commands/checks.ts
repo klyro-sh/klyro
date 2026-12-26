@@ -53,7 +53,20 @@ interface SignedIn {
 const CHANGE_OPTION = "a pull request on the triage's record, as owner/repo#n or its link, in place of a worktree and a ticket; for the triage session and the owner";
 /** What to do when GitHub lacks the head it just named: nobody has to push. */
 const HEAD_GONE = "GitHub named it as the pull request's head, so run this again";
-const scanCommandFor = (change: ChangeRef) => `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
+
+/** What a report's problems tell the reader to run. Without a text, the one for a worktree stands. */
+interface ReportHints {
+  readonly scanCommand?: string;
+  /** For a scan that starts too late. */
+  readonly rescan?: string;
+  /** For a head GitHub does not have. */
+  readonly missing?: string;
+}
+
+function changeHints(change: ChangeRef): ReportHints {
+  const scanCommand = `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
+  return { scanCommand, rescan: `run \`${scanCommand}\` again`, missing: HEAD_GONE };
+}
 
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
@@ -198,7 +211,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (change !== undefined) {
         const problems = changeFollowUpProblems(parsed.file);
         if (problems.length > 0) return misfit(formatChangeRef(change), problems);
-        return reportFindings(kind, parsed.file, await readRecorded(change), { change });
+        return reportFindings(kind, parsed.file, await readRecorded(change), { hints: changeHints(change) });
       }
       const ref = ticket();
       const problems = followUpProblems(parsed.file, ref);
@@ -355,26 +368,24 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
   };
 
-  /** Settles a security or review report and publishes it. `change` is set for a pull request named by itself, which has no ticket. */
-  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, at: Reported, { change, rollback }: { change?: ChangeRef; rollback?: string }): Promise<void> => {
+  /** Settles a security or review report and publishes it. */
+  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, at: Reported, { hints = {}, rollback }: { hints?: ReportHints; rollback?: string }): Promise<void> => {
     const { pull, head } = at;
     const pullRef = githubParts(pull.ref);
-    const scanCommand = change !== undefined ? scanCommandFor(change) : SCAN_COMMAND;
-    const rescan = change !== undefined ? `run \`${scanCommand}\` again` : undefined;
     const { config } = await loadConfig(deps.paths.configFile);
-    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pullRef.owner}/${pullRef.repo}`, head, scanCommand) : undefined;
+    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pullRef.owner}/${pullRef.repo}`, head, hints.scanCommand) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
     // The history comes from Klyro's copy, as GitHub has it: a worker's clone can show other content under a sha.
     // A reviewed head a rebase left behind may be gone from GitHub; the history then asks for that review again.
-    const { git } = await fetched(pullRef.owner, pullRef.repo, head, [findings.reviewedHead], change !== undefined ? HEAD_GONE : undefined);
+    const { git } = await fetched(pullRef.owner, pullRef.repo, head, [findings.reviewedHead], hints.missing);
     const settlement = settle({
       kind,
       file: findings,
       ...(scan !== undefined ? { scan } : {}),
       requiredScanners: config.qualityGate.requiredScanners,
-      scanCommand,
-      history: [...(await scanCoverage(git, scan, base, head, rescan)), ...(await historyProblems(git, findings, head, base))],
+      ...(hints.scanCommand !== undefined ? { scanCommand: hints.scanCommand } : {}),
+      history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
     await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, findings.findings);

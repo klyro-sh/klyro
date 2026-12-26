@@ -141,9 +141,18 @@ interface WorktreeScan {
   readonly base?: string;
 }
 
-/** A pull request's head, as the code host names it; no worktree is read. */
+/** A pull request's head, as the code host names it. */
+interface ChangeHead {
+  readonly owner: string;
+  readonly repo: string;
+  readonly head: string;
+  /** The name of the branch it goes into, such as main. */
+  readonly baseRef: string;
+}
+
+/** A pull request named by itself; no worktree is read. */
 export interface ChangeScan {
-  readonly change: { readonly owner: string; readonly repo: string; readonly head: string; /** The name of the branch it goes into, such as main. */ readonly baseRef: string };
+  readonly change: ChangeHead;
 }
 
 export type ScanOptions = ScanSettings & (WorktreeScan | ChangeScan);

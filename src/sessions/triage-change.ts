@@ -99,21 +99,19 @@ async function record({ stateDir, clock, by }: TriageFollowDeps, change: ChangeR
 const notOpen = ({ state }: ChangeOrigin): string | undefined => (state === "open" ? undefined : `is not open: it is ${state}`);
 const notIntoDefault = ({ baseRef, defaultBranch }: ChangeOrigin): string | undefined =>
   baseRef === defaultBranch ? undefined : `goes into ${safeText(baseRef)}, not into the default branch ${safeText(defaultBranch)}`;
-const notOpenIntoDefault = (origin: ChangeOrigin): string | undefined => notOpen(origin) ?? notIntoDefault(origin);
 
-/** Why a pull request cannot be the triage's; undefined when it can. */
-function notTheTriages(origin: ChangeOrigin, owner: string): string | undefined {
-  const { author, head, headRef } = origin;
-  const closed = notOpen(origin);
-  if (closed !== undefined) return closed;
+function notTheOwners({ author, head }: ChangeOrigin, owner: string): string | undefined {
   if (author.toLowerCase() !== owner.toLowerCase()) return `was opened by ${safeText(author)}, not by your login ${safeText(owner)}`;
   if (head === "fork") return "comes from a fork, which Klyro cannot merge";
   if (head === "gone") return "comes from a repository that is gone";
-  const elsewhere = notIntoDefault(origin);
-  if (elsewhere !== undefined) return elsewhere;
-  if (headRef.startsWith("klyro/")) return `comes from the branch ${safeText(headRef)}: a branch that starts with klyro/ is a worker's`;
   return undefined;
 }
+const aWorkers = ({ headRef }: ChangeOrigin): string | undefined =>
+  headRef.startsWith("klyro/") ? `comes from the branch ${safeText(headRef)}: a branch that starts with klyro/ is a worker's` : undefined;
+
+/** Why a pull request cannot be the triage's; undefined when it can. */
+const notTheTriages = (origin: ChangeOrigin, owner: string): string | undefined =>
+  notOpen(origin) ?? notTheOwners(origin, owner) ?? notIntoDefault(origin) ?? aWorkers(origin);
 
 const messageOf = (error: unknown): string => safeText(error instanceof Error ? error.message : String(error));
 
@@ -153,7 +151,7 @@ export async function readOpenTriageChange(host: Pick<CodeHost, "changeOrigin">,
     throw new Error(`could not read ${name}: ${messageOf(error)}`, { cause: error });
   }
   if (origin === undefined) throw new Refusal(`${name} is no pull request that your sign-in can read`);
-  const refused = notOpenIntoDefault(origin);
+  const refused = notOpen(origin) ?? notIntoDefault(origin);
   if (refused !== undefined) throw new Refusal(`${name} ${refused}`);
   return origin;
 }
