@@ -185,16 +185,12 @@ const NO_SELECTOR_INSIDE = /:(?!(?:is|not|where|has)\()[\w-]+\([^()]*\)/g;
  * Whether `text` reads as a CSS selector that names the tag `select` or `option`: without its quoted parts, attributes,
  * classes, ids and pseudo-classes, only tags are left, and one of them is that tag. Any other word makes it a sentence.
  * It does not see a selector with an escaped character, or one put together from several strings; a tag by itself is a
- * word, so it is none.
+ * word, so it is none. A text of nothing but the names of tags, such as "label option", counts as a selector.
  */
 function selectsDropdownTag(text: string): boolean {
   if (/^\s*[a-z]+\s*$/i.test(text)) return false;
   const bare = text.replace(/"[^"]*"|'[^']*'/g, "").replace(NO_SELECTOR_INSIDE, " ").replace(/\[[^\]]*\]|::?[\w-]+|[.#][\w-]+/g, " ");
-  // "a select" is an article and a noun: a link holds no control.
-  if (/(^|\s)a\s+[a-z]/i.test(bare)) return false;
-  const words = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE);
-  // A selector's tags are in one case; "Menu option" is a label.
-  const tags = words.map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word));
+  const tags = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE);
   return tags.every((tag) => HTML_TAGS.has(tag)) && tags.some((tag) => DROPDOWN_TAGS.has(tag));
 }
 
