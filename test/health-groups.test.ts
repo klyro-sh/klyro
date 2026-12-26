@@ -31,7 +31,7 @@ describe("the Health tab's groups", () => {
   it("has a group other than Other for each check of the default config", async () => {
     const names = await doctorNames();
     // The two checks only a set root adds, and a runtime's.
-    expect(names).toEqual(expect.arrayContaining(["klyro", "klyro command", "runtime claude-code"]));
+    expect(names).toEqual(expect.arrayContaining(["klyro", "klyro command", "runtime claude-code", "job steps"]));
     expect(names.filter((name) => checkPlace(name).group === "Other")).toEqual([]);
   });
 
@@ -44,6 +44,7 @@ describe("the Health tab's groups", () => {
   it.each([
     ["branch protection", "Safety", "Branch protection"],
     ["gh", "Tools", "GitHub CLI"],
+    ["job steps", "Jobs", "Job steps"],
     ["session sign-in", "GitHub", "Sign-in for sessions"],
     ["runtime cx", "AI runtime", "AI runtime cx"],
     ["setup checks", "Other", "Setup checks"],

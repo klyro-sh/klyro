@@ -1,7 +1,9 @@
 import type { Command } from "commander";
+import { systemClock } from "../clock.js";
 import { type ContextDeps, eventBus } from "../context.js";
 import type { KlyroEvent } from "../events/bus.js";
 import { installJobs, uninstallJobs, type InstallDeps } from "../install.js";
+import { JobRun } from "../job-failures.js";
 import { formatTicketRef, parseTicketRef } from "../refs.js";
 import { approveMerge, claimTicket, clerkLines, clerkOnce, runnerOnce } from "../pipeline/actions.js";
 import { safeText } from "../text.js";
@@ -11,11 +13,40 @@ import type { CommandIo } from "./tracks.js";
 
 export interface PipelineIo extends CommandIo {
   readonly install: InstallDeps;
+  readonly err: (text: string) => void;
 }
 
 /** `klyro runner`, `klyro clerk`, `klyro events …`, `klyro ticket approve-merge`, `klyro install`. */
 export function registerPipelineCommands(program: Command, deps: ContextDeps, io: PipelineIo): void {
   const print = (text: string) => io.out(`${text}\n`);
+  const jobRun = () => new JobRun({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+  /** Says that a count could not be written; on stderr with --json, so that stdout stays valid JSON. */
+  const printProblem = (run: JobRun, json: boolean | undefined) => {
+    if (run.problem !== undefined) (json === true ? io.err : io.out)(`${run.problem}\n`);
+  };
+
+  /** The runner job's own run, counted in job-failures.json. Not due, it prints nothing, so the job's log holds only runs. */
+  const scheduledRun = async (json: boolean | undefined) => {
+    const counted = jobRun();
+    try {
+      if (!(await takeRunnerTick(deps))) return;
+      const outcome = await runAndPrint(json, false);
+      if (outcome !== "busy" && outcome !== "budget") await counted.succeeded("runner/run");
+    } catch (error) {
+      await counted.failed("runner/run", error);
+      throw error;
+    } finally {
+      printProblem(counted, json);
+    }
+  };
+
+  const runAndPrint = async (json: boolean | undefined, peek: boolean) => {
+    const result = await runnerOnce(deps, { peek });
+    if (json) print(JSON.stringify(result.json, null, 2));
+    else for (const line of result.lines) print(line);
+    if (result.failed) io.fail();
+    return result.outcome;
+  };
 
   program
     .command("runner")
@@ -27,8 +58,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .action(async (options: { peek?: boolean; json?: boolean; ticket?: string; scheduled?: boolean }) => {
       if (options.scheduled) {
         if (options.peek || options.ticket !== undefined) throw new Error("--scheduled is the runner job's own run; it cannot be combined with --peek or --ticket");
-        // Not due: nothing printed, so the job's log holds only runs.
-        if (!(await takeRunnerTick(deps))) return;
+        return scheduledRun(options.json);
       }
       if (options.ticket !== undefined) {
         if (options.peek) throw new Error("--ticket claims a ticket; it cannot be combined with --peek");
@@ -39,10 +69,7 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
         for (const note of claimed.notes) print(`  ${safeText(note)}`);
         return;
       }
-      const result = await runnerOnce(deps, { peek: options.peek === true });
-      if (options.json) print(JSON.stringify(result.json, null, 2));
-      else for (const line of result.lines) print(line);
-      if (result.failed) io.fail();
+      await runAndPrint(options.json, options.peek === true);
     });
 
   program
@@ -51,9 +78,20 @@ export function registerPipelineCommands(program: Command, deps: ContextDeps, io
     .option("--dry-run", "show what it would do; change nothing")
     .option("--json", "print as JSON")
     .action(async (options: { dryRun?: boolean; json?: boolean }) => {
-      const { report, janitor } = await clerkOnce(deps, { dryRun: options.dryRun === true });
-      if (options.json) return print(JSON.stringify(janitor !== undefined ? { ...report, janitor } : report, null, 2));
-      for (const line of clerkLines(report, janitor, options.dryRun === true)) print(line);
+      const dryRun = options.dryRun === true;
+      const counted = jobRun();
+      try {
+        const { report, janitor, sweep } = await clerkOnce(deps, { dryRun });
+        if (options.json) print(JSON.stringify(janitor !== undefined ? { ...report, janitor } : report, null, 2));
+        else for (const line of clerkLines(report, janitor, dryRun)) print(line);
+        if (!dryRun && !report.busy) await counted.succeeded("clerk/run");
+        if (sweep !== undefined) await (sweep.ok ? counted.succeeded("clerk/janitor") : counted.failed("clerk/janitor", sweep.error));
+      } catch (error) {
+        if (!dryRun) await counted.failed("clerk/run", error);
+        throw error;
+      } finally {
+        printProblem(counted, options.json);
+      }
     });
 
   const events = program.command("events").description("Read a track's events; managers wait on them");
