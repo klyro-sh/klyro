@@ -142,6 +142,8 @@ const SAMPLES: readonly Sample[] = [
   bare("janitor run", "--json"),
   bare("update", "--force"),
   bare("triage", "--if-due"),
+  { argv: ["triage", "follow", "https://github.com/O/r/pull/2"], subject: "O/r#2", failed: "O/r#2" },
+  { argv: ["triage", "follow", "O/r#2"], subject: "O/r#2", failed: "O/r#2" },
   bare("daily"),
   bare("install"),
   bare("uninstall"),

@@ -1,4 +1,4 @@
-import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
+import type { BranchProtection, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThreadsRead, ChangeVerdicts, CiArtifact, CiJobRead, CiRun, CiRunSource, CodeHost, DefaultBranchCiRun, DownloadLimits, DraftChange, FindingThreadsRead, HeadRun, LinkedPull, ListedChange, OpenChange, OpenChangesRead, ReviewSnapshot, StatusWrite } from "../codehost/codehost.js";
 import { readByProvider } from "../batch.js";
 import type { Runner } from "../exec.js";
 import { retryingOnce } from "../once.js";
@@ -20,6 +20,7 @@ import {
   listOpenPulls,
   listOpenPullsFrom,
   markPullReady,
+  markTriagePull,
   openDraftPull,
   postPullComment,
   postPullCommentOnce,
@@ -27,6 +28,7 @@ import {
   readChangeComments,
   readChangeVerdicts,
   readPull,
+  readPullOrigin,
   readReviewSnapshot,
   readReviewThreads,
   replyToThreadOnce,
@@ -119,6 +121,14 @@ export class GitHubCodeHost implements CodeHost {
 
   readChange(change: ChangeRef): Promise<ChangeRead> {
     return readPull(this.client, change);
+  }
+
+  changeOrigin(change: ChangeRef): Promise<ChangeOrigin | undefined> {
+    return readPullOrigin(this.client, change);
+  }
+
+  markTriageChange(change: ChangeRef): Promise<void> {
+    return markTriagePull(this.client, change);
   }
 
   changeFiles(change: ChangeRef): Promise<PullFile[]> {

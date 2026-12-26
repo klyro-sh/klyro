@@ -4,13 +4,16 @@ import { join } from "node:path";
 import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { repoAccess } from "../codehost/access.js";
+import { codeHostFor } from "../codehost/registry.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
-import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, trackRegistry, updatesService } from "../context.js";
+import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, signInCodeHosts, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
 import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
+import { inSession, refuseInSession, TRIAGE_FOLLOW_TRIAGE_ONLY } from "../owner-only.js";
 import { TRIAGE_SESSION } from "../sessions/service.js";
+import { followTriageChange } from "../sessions/triage-change.js";
 import { readTokenCost, tokenCostLines } from "../token-cost.js";
 import { roleRuntime, transcriptSources } from "../runtimes/index.js";
 import { forcedStartsToday, newestTriageStart, readResumedAt, readTriageRuns, recordTriageStart, resumeTriage, triagePause } from "../triage-cost.js";
@@ -19,7 +22,7 @@ import { InvalidRequest } from "../refusal.js";
 import { localDate } from "../local-time.js";
 import { takeSnapshot } from "../snapshot.js";
 import { pluginDir } from "../plugin/hooks.js";
-import { parseTicketRef } from "../refs.js";
+import { type ChangeRef, parseTicketRef } from "../refs.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -337,13 +340,24 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
       print(await friction(deps).handle(id, options.outcome as Outcome, options.detail, deps.env.KLYRO_SESSION ?? "owner"));
     });
 
-  program
+  const triage = program
     .command("triage")
     .description("Start the triage session for the friction log entries that wait")
     .option("--if-due", "at most once a day, or sooner for a new owner-reported entry")
     .option("--resume", "turn the triage back on after its stop rule paused it, then start it now (with --if-due, only if it has not run today)")
     .action(async (options: { ifDue?: boolean; resume?: boolean }) => {
       for (const line of await triageNow(deps, { resume: options.resume === true, ifDue: options.ifDue === true })) print(line);
+    });
+  triage
+    .command("follow <change>")
+    .description("Record an open pull request as the triage's and label it, for the triage session and the owner")
+    .allowExcessArguments(false)
+    .action(async (change: string) => {
+      refuseInSession(deps.env, TRIAGE_FOLLOW_TRIAGE_ONLY, "triage");
+      const { repo } = (await loadConfig(deps.paths.configFile)).config.selfImprovement;
+      const by = inSession(deps.env) ? "triage" : "owner";
+      const host = async (ref: ChangeRef) => codeHostFor(await signInCodeHosts(deps), ref);
+      print(await followTriageChange({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock, repo, by, host }, change));
     });
 
   program

@@ -13,6 +13,7 @@ export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager cl
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";
 export const TICKET_ISSUE_TRIAGE_ONLY =
   "Only the owner or the triage opens an issue on no track; no other Klyro session does. A manager opens a ticket with `klyro ticket add`, and a worker an issue with `klyro worker follow-up`.";
+export const TRIAGE_FOLLOW_TRIAGE_ONLY = "Only the owner or the triage records a pull request as the triage's; no other Klyro session does.";
 export const ASK_AGAIN_MANAGER_ONLY = "Only the owner or the track's manager asks again about a held finding; no other Klyro session does.";
 export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager makes a checkout for a brief; no other Klyro session does.";
 

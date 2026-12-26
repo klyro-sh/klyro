@@ -13,14 +13,15 @@ const NAME_ONLY = new RegExp(`^${NAME}$`);
 const SHORT = new RegExp(`^(${NAME})/(${NAME})#(\\d+)$`);
 const REPO = new RegExp(`^${NAME}/${NAME}$`);
 const URL_FORM = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/issues/(\\d+)/?(?:[?#].*)?$`);
+const PULL_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/pull/(\\d+)$`);
 /** A GitHub Actions run page: no query, fragment, attempt or job suffix, a run id of 1 to 16 digits. */
 const RUN_URL = new RegExp(`^https://github\\.com/(${NAME})/(${NAME})/actions/runs/[1-9]\\d{0,15}$`);
 /** A number as Klyro writes it in a folder name: decimal, no leading zero. */
 const NUMBER_SEGMENT = /^[1-9]\d*$/;
 
 export class TicketRefError extends Error {
-  constructor(text: string) {
-    super(`"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`);
+  constructor(text: string, why = `"${text}" is not an issue: use owner/repo#123 or an https://github.com/owner/repo/issues/123 link`) {
+    super(why);
     this.name = "TicketRefError";
   }
 }
@@ -39,14 +40,31 @@ function validName(name: string): boolean {
 /** Reads `owner/repo#123` or a github.com issue link. */
 export function parseGitHubRef(text: string): GitHubRefParts {
   const trimmed = text.trim();
-  const match = SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed);
-  if (match === null) throw new TicketRefError(text);
-  const [, owner = "", repo = "", digits = ""] = match;
+  const read = partsOf(SHORT.exec(trimmed) ?? URL_FORM.exec(trimmed));
+  if (read === undefined) throw new TicketRefError(text);
+  return read;
+}
+
+/** The parts a pattern above matched; undefined for no match, a number no issue has and a name no repo has. */
+function partsOf(match: RegExpExecArray | null): GitHubRefParts | undefined {
+  const [, owner = "", repo = "", digits = ""] = match ?? [];
   const number = Number(digits);
-  if (!Number.isSafeInteger(number) || number < 1 || owner === "." || owner === ".." || repo === "." || repo === "..") {
-    throw new TicketRefError(text);
-  }
+  if (!Number.isSafeInteger(number) || number < 1 || !validName(owner) || !validName(repo)) return undefined;
   return { owner, repo, number };
+}
+
+/**
+ * Reads a pull request as `owner/repo#123` or as its own link, with nothing
+ * after the number. `parseChangeRef` (src/refs.ts) takes no link; this is for
+ * a command a person or a session hands the link GitHub gave.
+ */
+export function parsePullRef(text: string): ChangeRef {
+  const trimmed = text.trim();
+  const read = partsOf(SHORT.exec(trimmed) ?? PULL_URL.exec(trimmed));
+  if (read === undefined) {
+    throw new TicketRefError(text, `"${safeText(text)}" is not a pull request: use owner/repo#123 or its link, https://github.com/owner/repo/pull/123, with nothing after the number`);
+  }
+  return changeFromParts(read);
 }
 
 export function formatGitHubRef(ref: GitHubRefParts): string {

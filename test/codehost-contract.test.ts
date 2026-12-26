@@ -1104,6 +1104,8 @@ describe("with the network off", () => {
       { broken: "lists a fork's change from the branch", make: listing("forks"), fails: "openChangesFrom" },
       { broken: "lists the oldest open change first", make: openRead((read) => ({ ...read, changes: [...read.changes].reverse() })), fails: "openChanges" },
       { broken: "gives a fork's branch as the repo's own", make: openRead((read) => ({ ...read, changes: read.changes.map((c) => ({ ...c, fork: false })) })), fails: "openChanges" },
+      { broken: "reads a fork as the repo itself", make: wrapping("changeOrigin", async (call) => ((read) => read && { ...read, head: "own" })((await call()) as object | undefined)), fails: "changeOrigin" },
+      { broken: "does nothing for the triage's mark", make: wrapping("markTriageChange", async () => undefined), fails: "markTriageChange" },
       { broken: "never says that open changes are missing", make: openRead((read) => ({ ...read, truncated: false })), fails: "openChanges: more than it gives" },
       { broken: "lists checks in reverse order", make: checksRead((read) => ({ ...read, checks: [...read.checks].reverse() })), fails: "changeChecks" },
       {
