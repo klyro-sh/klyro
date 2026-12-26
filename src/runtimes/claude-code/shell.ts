@@ -30,6 +30,10 @@ const PROXY_VARIABLES = [
 /** The characters of `createEgressFile`'s tokens. None means anything to a shell or in a URL. */
 const PLAIN_TOKEN = /^[A-Za-z0-9_-]+$/;
 
+/** Commands that do nothing, around the lines below, so that a later version of Klyro finds them whatever is between. A comment would be a command in an interactive zsh. */
+const EGRESS_BEGIN = ": klyro-egress-begin\n";
+const EGRESS_END = ": klyro-egress-end\n";
+
 /**
  * Shell lines that add the session's token to the proxy address Claude Code
  * gives a sandboxed command (settings.ts, `httpProxyPort`).
@@ -45,7 +49,7 @@ const PLAIN_TOKEN = /^[A-Za-z0-9_-]+$/;
  */
 function egressLines(token: string): string {
   const [first, ...others] = PROXY_VARIABLES;
-  return `if [ "\${SANDBOX_RUNTIME-}" = 1 ]; then
+  return `${EGRESS_BEGIN}if [ "\${SANDBOX_RUNTIME-}" = 1 ]; then
   case "\${HTTP_PROXY-}" in
     http://localhost: | http://localhost:*[!0123456789]*) ;;
     http://localhost:*)
@@ -55,13 +59,12 @@ function egressLines(token: string): string {
       ;;
   esac
 fi
-`;
+${EGRESS_END}`;
 }
 
 /** `text` without the lines of any token. Left in, an older token's lines would run first, and later ones would then find credentials in the address and change nothing. */
 function withoutEgressLines(text: string): string {
-  const tokens = [...text.matchAll(/ CLOUDSDK_PROXY_PASSWORD=([A-Za-z0-9_-]+) /g)].map((match) => match[1] ?? "");
-  return tokens.reduce((rest, token) => rest.replaceAll(egressLines(token), ""), text);
+  return text.replace(new RegExp(`^${EGRESS_BEGIN}[^]*?^${EGRESS_END}`, "gm"), "");
 }
 
 async function addPreamble(file: string): Promise<void> {

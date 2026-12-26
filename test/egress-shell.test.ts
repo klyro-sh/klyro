@@ -48,7 +48,7 @@ describe("the file of the lines", () => {
     await writeFile(file, "export A=1");
     await hook(file, { times: 2 });
     const text = await read(file);
-    expect(text.startsWith(`export A=1\n${SHELL_PREAMBLE}if `)).toBe(true);
+    expect(text.startsWith(`export A=1\n${SHELL_PREAMBLE}: klyro-egress-begin\nif `)).toBe(true);
     expect(text.split("SANDBOX_RUNTIME")).toHaveLength(2);
     expect(text).toContain(TOKEN);
     expect(text).not.toContain(String(EGRESS_PORT));
@@ -63,6 +63,18 @@ describe("the file of the lines", () => {
     await hook(fresh);
     const lines = (await read(fresh)).slice(SHELL_PREAMBLE.length);
     expect(await read(file)).toBe(`export A=1\n${SHELL_PREAMBLE}export B=2\n${lines}`);
+  });
+
+  it("takes the place of the lines another version of Klyro wrote, and leaves what is around them", async () => {
+    const file = await newFile();
+    const other = `: klyro-egress-begin\nexport HTTP_PROXY=http://klyro:older@localhost:1\n: klyro-egress-end\n`;
+    await writeFile(file, `export A=1\n${other}export B=2\n${other}: klyro-egress-begin of another kind\n`);
+    await hook(file);
+    const text = await read(file);
+    expect(text).not.toContain("older");
+    expect(text.startsWith("export A=1\nexport B=2\n: klyro-egress-begin of another kind\n")).toBe(true);
+    expect(text).toContain(SHELL_PREAMBLE);
+    expect(text).toContain(TOKEN);
   });
 
   it("is only the owner's to read, whether it was missing or open to others", async () => {
