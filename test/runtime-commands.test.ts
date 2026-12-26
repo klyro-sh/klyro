@@ -298,6 +298,17 @@ describe("klyro runtime sign-in", () => {
         await symlink(paths.stateDir, link);
         return join(link, "codex-home");
       }, "Klyro's own Codex sessions"],
+      ["a link to it, itself not there yet", async () => {
+        await mkdir(paths.stateDir, { recursive: true });
+        const link = join(await tempDir(), "link");
+        await symlink(join(paths.stateDir, "codex-home"), link);
+        return link;
+      }, "could not tell where CODEX_HOME leads"],
+      ["a path through a link to a state folder that is not there yet", async () => {
+        const link = join(await tempDir(), "link");
+        await symlink(paths.stateDir, link);
+        return join(link, "codex-home");
+      }, "could not tell where CODEX_HOME leads"],
       ["a relative path", async () => "codex", "CODEX_HOME is a relative path"],
       ["a pattern", async () => "/x/*", "deny rules read as a pattern"],
       ["a link that leads to itself", async () => {

@@ -1,4 +1,5 @@
-import { statSync } from "node:fs";
+import { lstatSync, statSync } from "node:fs";
+import { dirname, resolve } from "node:path";
 import { codexHomeDir, type Env } from "../../paths.js";
 import { Refusal } from "../../refusal.js";
 import { realName, unrecordedCredentialFiles } from "../../sessions/credential-files.js";
@@ -33,9 +34,24 @@ function isSessionsHome(folder: string, stateDir: string): boolean {
   try {
     same = realName(folder) === realName(home);
   } catch {
-    throw new Refusal(`Klyro could not tell where CODEX_HOME leads (${safeText(folder)}). Set it to a folder you can open, or unset it, then try again`);
+    throw unclear(folder);
   }
+  // `realName` leaves a link to nothing as it is, and what it leads to may be Klyro's folder, not made yet.
+  if (hasDeadLink(folder)) throw unclear(folder);
   if (same) return true;
   const [a, b] = [folder, home].map((path) => statSync(path, { throwIfNoEntry: false }));
   return a !== undefined && b !== undefined && a.dev === b.dev && a.ino === b.ino;
+}
+
+const unclear = (folder: string): Refusal =>
+  new Refusal(`Klyro could not tell where CODEX_HOME leads (${safeText(folder)}). Set it to a folder you can open, or unset it, then try again`);
+
+/** Whether the path, or a folder above it, is a link to something that is not there. */
+function hasDeadLink(folder: string): boolean {
+  let path = resolve(folder);
+  while (statSync(path, { throwIfNoEntry: false }) === undefined && path !== "/") {
+    if (lstatSync(path, { throwIfNoEntry: false }) !== undefined) return true;
+    path = dirname(path);
+  }
+  return false;
 }
