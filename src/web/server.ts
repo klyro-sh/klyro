@@ -7,7 +7,7 @@ import type { z } from "zod";
 import type { Clock } from "../clock.js";
 import { algorithmKind } from "../crypto/passkey-algorithm.js";
 import type { Inbox } from "../decisions/inbox.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, type PublicDecision } from "../decisions/model.js";
 import { assertionOf, needsEnrolledPasskey, PASSKEY_REGISTERED, type PasskeyStore, RULING_NEEDS_MAC_PASSKEY, RULING_PASSKEY_UNREADABLE, SignatureError, type SignedAction, Signer } from "../decisions/passkey.js";
 import { IdentityStoreError } from "../identity/common.js";
 import { clientPage, type OAuthClient } from "../identity/oauth.js";
@@ -761,10 +761,11 @@ export async function withdraw(inbox: Pick<Inbox, "store">, id: string, reason: 
   if (isTrustDecision(await inbox.store.get(id))) throw new Refusal(TRUST_ONLY_CLERK(id));
   // The store checks under its lock that the owner did not answer "ask-each-time", so a late answer cannot slip past.
   const decision = await inbox.store.withdraw(id, reason, { keepDeclined: true });
-  // The CLI refuses to withdraw these two, so the page names no command line for them.
+  // The CLI refuses to withdraw these three, so the page names no command line for them.
   let command = actionCommand({ kind: "decision-withdraw", id, reason });
   if (isClerkFindingQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw a held-finding question)";
   if (isClerkCloseQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)";
+  if (isTriageQuestion(decision)) command = "Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to merge a pull request of the triage)";
   return { command, text: `Withdrew ${id}.` };
 }
 
