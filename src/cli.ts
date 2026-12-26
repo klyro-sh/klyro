@@ -28,6 +28,7 @@ import { registerIdentityCommands } from "./commands/identity.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
+import { JobRun } from "./job-failures.js";
 import { resolvePaths } from "./paths.js";
 import { detectPlatform } from "./platform/index.js";
 import { type InstallDeps, JOBS } from "./install.js";
@@ -208,7 +209,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     node: process.execPath,
     bin: fileURLToPath(new URL("./bin.js", import.meta.url)),
   };
-  registerPipelineCommands(program, deps, { out: deps.out, fail: deps.fail, install });
+  registerPipelineCommands(program, deps, { out: deps.out, err, fail: deps.fail, install });
   registerJanitorCommands(program, deps, { out: deps.out, fail: deps.fail });
 
   program
@@ -330,6 +331,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
 /** `klyro update --scheduled`: one auto update tick, printed as one line. */
 async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, node: string): Promise<void> {
   const { paths } = deps;
+  const counted = new JobRun({ stateDir: paths.stateDir, clock });
   try {
     const { config: current } = await loadConfig(paths.configFile);
     const tick = await autoUpdateTick({
@@ -343,10 +345,14 @@ async function runScheduledTick(deps: ProgramDeps, root: string, clock: Clock, n
         (deps.detach ?? detectPlatform({ platform: process.platform, run: deps.run, paths, env: deps.env }).detach)(argv, launchOptions),
     });
     deps.out(`${tick.line}\n`);
+    // Without an outcome auto update is off or the check was not due.
+    if (tick.outcome !== undefined) await counted.succeeded("autoupdate/tick");
   } catch (error) {
     deps.out(`klyro update: ${(error as Error).message}\n`);
     deps.fail();
+    await counted.failed("autoupdate/tick", error);
   }
+  if (counted.problem !== undefined) deps.out(`${counted.problem}\n`);
 }
 
 function pick(result: UpdateResult): { from?: string; to?: string } {

@@ -32,17 +32,18 @@ import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
-import { readAutoState, redactUrl } from "./autoupdate.js";
+import { readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { type Clock, systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
-import { safeText, shellQuote } from "./text.js";
+import { redactUrl, safeText, shellQuote } from "./text.js";
 import { eventBus, sessionRegistry } from "./context.js";
 import { Tmux } from "./sessions/tmux.js";
 import { localDate, localTime } from "./local-time.js";
+import { FAILURES_IN_A_ROW, failingSteps, isFault, type JobFailure, type JobStep, TRIAGE_STEP, UNSETTLED_AFTER_DAYS, UNSETTLED_AFTER_MS } from "./job-failures.js";
 import { HOLD_WORDS, readTriageHold } from "./triage-held.js";
 import { DECIDED_WITHOUT_ASKING } from "./gates.js";
 import { CLERK_SESSION } from "./pipeline/clerk.js";
@@ -194,6 +195,7 @@ export async function runDoctor(deps: DoctorDeps): Promise<CheckResult[]> {
       : []),
     guard("auto update", () => checkAutoUpdate(deps)),
     guard("triage", () => checkTriage(deps)),
+    guard("job steps", () => checkJobSteps(deps, config)),
     guard("sandbox", () => checkSandbox(deps)),
     guard("disk", () => checkDisk(deps)),
     guard("sessions", () => checkRestore(deps)),
@@ -531,6 +533,16 @@ export async function checkAutoUpdate(deps: Pick<DoctorDeps, "paths">): Promise<
 /** A due triage held back for longer than this by an earlier one's session is a warning. */
 const TRIAGE_HELD_WARN_MS = 24 * 60 * 60_000;
 
+/** The triage's recorded runs, whether its session is alive, and what its stop rule says. */
+async function triageStop(deps: DoctorDeps, log: FrictionLog, config: KlyroConfig) {
+  const { stateDir } = deps.paths;
+  const runs = await readTriageRuns({ stateDir, friction: await log.read(), usage: false });
+  // When tmux cannot be asked, the session counts as not alive.
+  const live = await new Tmux(deps.run, deps.clock ?? systemClock, deps.env).list().catch(() => []);
+  const inFlight = live.some((s) => s.name === TRIAGE_SESSION && s.alive);
+  return { runs, inFlight, ...triagePause(runs, config.selfImprovement.triageStopAfter, await readResumedAt(stateDir), inFlight) };
+}
+
 /** Warns when the triage's stop rule has paused it, or an earlier triage's session has held a due one back for over a day. */
 async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">> {
   let config;
@@ -543,11 +555,7 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
   if (!config.selfImprovement.enabled) return { status: "ok", detail: "off (selfImprovement.enabled)" };
   const { stateDir } = deps.paths;
   const log = new FrictionLog({ stateDir, clock: systemClock });
-  const runs = await readTriageRuns({ stateDir, friction: await log.read(), usage: false });
-  // When tmux cannot be asked, the session counts as not alive.
-  const live = await new Tmux(deps.run, deps.clock ?? systemClock, deps.env).list().catch(() => []);
-  const inFlight = live.some((s) => s.name === TRIAGE_SESSION && s.alive);
-  const state = triagePause(runs, config.selfImprovement.triageStopAfter, await readResumedAt(deps.paths.stateDir), inFlight);
+  const { runs, inFlight, ...state } = await triageStop(deps, log, config);
   if (state.paused) {
     return { status: "warn", detail: `paused: the last ${state.idleRuns} runs fixed nothing and opened no PR or issue`, fixes: [actionFix("triage-resume")] };
   }
@@ -566,6 +574,44 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
     }
   }
   return { status: "ok", detail: runs.length === 0 ? "no runs yet" : `${runs.length} run${runs.length === 1 ? "" : "s"} recorded` };
+}
+
+/**
+ * The steps of the scheduled jobs that keep failing: a warning while a triage
+ * can still settle each, and a failure, which reaches the Inbox, once none will.
+ */
+async function checkJobSteps(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
+  const now = doctorClock(deps).now();
+  const failing = await failingSteps(deps.paths.stateDir, now);
+  if (failing.length === 0) return { status: "ok", detail: `no step of a scheduled job has failed ${FAILURES_IN_A_ROW} times in a row` };
+  const timeZone = (config ?? parseConfig({})).timeZone;
+  const noTriage = await whyNoTriage(deps, config);
+  const lines = failing.map(({ step, record }) => {
+    const unsettled = isFault(record) ? whyUnsettled(step, record, noTriage, now) : undefined;
+    const first = Date.parse(record.firstAt);
+    const since = `${localDate(first, timeZone)} ${localTime(first, timeZone)}`;
+    const entry = record.entry !== undefined ? `friction entry ${record.entry}` : "not filed yet";
+    return { unsettled, text: `${step} failed ${record.failures} times in a row since ${since}: ${safeText(record.error)} (${entry}${unsettled !== undefined ? `; ${unsettled}` : ""})` };
+  });
+  return { status: lines.some((line) => line.unsettled !== undefined) ? "fail" : "warn", detail: lines.map((line) => line.text).join("; ") };
+}
+
+/** Why no triage starts for any entry; undefined when one can. */
+async function whyNoTriage(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<string | undefined> {
+  if (config === undefined) return "no triage can start: the config cannot be read";
+  if (!config.selfImprovement.enabled) return "no triage starts: selfImprovement.enabled is off";
+  const log = new FrictionLog({ stateDir: deps.paths.stateDir, clock: systemClock });
+  // The triage check reports a record it cannot read.
+  const paused = await triageStop(deps, log, config).then((stop) => stop.paused, () => false);
+  return paused ? "no triage starts: its stop rule paused it" : undefined;
+}
+
+/** Why the triage will not settle a step that keeps failing, so that the owner has to; undefined while it still may. */
+function whyUnsettled(step: JobStep, record: JobFailure, noTriage: string | undefined, now: number): string | undefined {
+  if (step === TRIAGE_STEP) return "the triage itself fails, so none can fix it";
+  if (noTriage !== undefined) return noTriage;
+  const filed = record.filedAt !== undefined && now - Date.parse(record.filedAt) >= UNSETTLED_AFTER_MS;
+  return filed ? `it still fails ${UNSETTLED_AFTER_DAYS} days after it was filed` : undefined;
 }
 
 async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<CheckResult> {

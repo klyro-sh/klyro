@@ -433,6 +433,16 @@ describe("Now view", () => {
     expect(now.health.filter((h) => h.status === "warn").map((h) => h.name)).toEqual(["jobs", "scanners"]);
   });
 
+  it("lists job steps that no triage will settle once in Needs you, and none while a triage still may", async () => {
+    const w = await world();
+    const items = async (status: "warn" | "fail") => {
+      w.setExtraChecks([{ name: "job steps", status, detail: "daily/triage failed 3 times in a row" }]);
+      return (await w.views.now({ refresh: true })).needsYou.filter((n) => n.text.startsWith("job steps: "));
+    };
+    expect(await items("fail")).toMatchObject([{ kind: "health", text: "job steps: daily/triage failed 3 times in a row", link: "/system?tab=health" }]);
+    expect(await items("warn")).toEqual([]);
+  });
+
   it("lists the github budget check with the setup checks, and a budget that is not ok in Needs you", async () => {
     const w = await world();
     w.setExtraChecks([{ name: GITHUB_BUDGET_CHECK, status: "ok", detail: "graphql 4000/5000 left, resets 13:00 UTC; last hour: 12 calls; top: clerk 12" }]);

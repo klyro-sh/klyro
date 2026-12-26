@@ -311,7 +311,7 @@ describe("runDoctor", () => {
     for (const job of ["runner", "clerk", "inbox", "daily", "autoupdate"]) await writeFile(join(home, "Library", "LaunchAgents", `dev.klyro.${job}.plist`), "");
     const results = await runDoctor({ ...d, home });
     expect(results.filter((r) => r.status !== "ok")).toEqual([]);
-    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
+    expect(results.map((r) => r.name)).toEqual(["node", "platform", "git", "gh", "tmux", "runtime claude-code", "config", "gates", "state dir", "jobs", "scanners", "snapshots", "auto update", "triage", "job steps", "sandbox", "disk", "sessions", "stalls", "remote", "identity", "key exchange", "providers", "github", "github budget", "session sign-in", "branch protection", "checks app"]);
     expect(results.find((r) => r.name === "github")?.detail).toBe(
       "signed in as octo (token from GITHUB_TOKEN); 4900/5000 API points left",
     );

@@ -10,6 +10,7 @@ import { firstLine, PREVIOUS_DIR, short, UpdateError } from "./update.js";
 import type { Assert, Matches } from "./web/schema-checks.js";
 import { AUTO_OUTCOMES, AUTO_TICK_MINUTES, type AutoFailed, type AutoLast, type AutoOutcome } from "./web/shared.js";
 import { type AutoUpdateView, type IsAlive, LAUNCH_LOG, UPDATE_FILES, updateDir, updateRunning, UpdatesService, type UpdatesDeps } from "./updates.js";
+import { redactUrl } from "./text.js";
 
 /**
  * Auto update (SPEC "Updating"): a scheduled tick every 10 minutes checks the
@@ -52,11 +53,6 @@ export function autoFile(stateDir: string): string {
 
 function autoLock(stateDir: string): string {
   return join(updateDir(stateDir), "auto.lock");
-}
-
-/** Replaces the credentials in every URL (`https://user:token@host`), so a remote URL with a token is never written. */
-export function redactUrl(text: string): string {
-  return text.replace(/:\/\/[^\s/@]+@/g, "://***@");
 }
 
 /** auto.json; an unreadable or malformed file reads as empty. */

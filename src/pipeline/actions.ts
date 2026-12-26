@@ -24,9 +24,9 @@ import { ticketRefJson } from "../github/ref-json.js";
  * "Run runner now" shows the lines. `failed` says a ticket was not claimed.
  * A run first restores the sessions a reboot or a tmux crash ended; what it
  * did comes first in the lines and under `restore` in the JSON, and never
- * sets `failed`.
+ * sets `failed`. `outcome` is how a run ended; a peek has none.
  */
-export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }): Promise<{ lines: string[]; json: object; failed: boolean }> {
+export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }): Promise<{ lines: string[]; json: object; failed: boolean; outcome?: RunnerOutcome["kind"] }> {
   const runner = await createRunner(deps);
   if (options.peek) {
     const peek = await runner.peek({ overlaps: true });
@@ -44,8 +44,8 @@ export async function runnerOnce(deps: ContextDeps, options: { peek: boolean }):
   const restored = await restoreFirst(deps);
   const outcome = await runner.run();
   const lines = [...restored.lines, ...outcomeLines(outcome)];
-  if (outcome.kind !== "ran") return { lines, json: { ...outcome, ...restored.json }, failed: false };
-  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatTicketRef), ...restored.json }, failed: outcome.failed.length > 0 };
+  if (outcome.kind !== "ran") return { lines, json: { ...outcome, ...restored.json }, failed: false, outcome: outcome.kind };
+  return { lines, json: { ...outcome, claimed: outcome.claimed.map(formatTicketRef), ...restored.json }, failed: outcome.failed.length > 0, outcome: outcome.kind };
 }
 
 /** The restore a runner run starts with. One that throws is one line, and the run goes on to claim. */
@@ -193,19 +193,24 @@ export function handStartLines(ref: TicketRef, hand: { readonly track?: TicketRe
   ];
 }
 
-/** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. */
-export async function clerkOnce(deps: ContextDeps, options: { dryRun: boolean }): Promise<{ report: ClerkReport; janitor?: JanitorReport }> {
+/** How a janitor's sweep ended; one that did not run has none. */
+export type SweepEnd = { readonly ok: true } | { readonly ok: false; readonly error: unknown };
+
+/** One clerk run, then the janitor's sweep when it is due, as `klyro clerk` does. `sweep` is for the command, which counts it. */
+export async function clerkOnce(deps: ContextDeps, options: { dryRun: boolean }): Promise<{ report: ClerkReport; janitor?: JanitorReport; sweep?: SweepEnd }> {
   const clerk = await createClerk(deps, { dryRun: options.dryRun });
   const report = await clerk.run();
   // The janitor sweeps after the clerk, on the ticket states it just read, at most every janitor.intervalMinutes.
   if (report.busy || options.dryRun) return { report };
   try {
     const { janitor, config } = await createJanitor(deps);
-    if (config.janitor.enabled) return { report, janitor: await janitor.sweep() };
+    if (!config.janitor.enabled) return { report };
+    const swept = await janitor.sweep();
+    return { report, janitor: swept, ...(swept.busy || swept.skipped !== undefined ? {} : { sweep: { ok: true } }) };
   } catch (error) {
     report.notes.push(`the janitor failed: ${(error as Error).message}`);
+    return { report, sweep: { ok: false, error } };
   }
-  return { report };
 }
 
 /** What `klyro clerk` prints for a run. */

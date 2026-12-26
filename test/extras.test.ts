@@ -727,6 +727,8 @@ describe("owner-reported friction", () => {
     const github: { push: boolean | "fails" } = { push: true };
     const runner = fakeRunner((program, args) => {
       if (program === "gh" && args[0] === "api") return github.push === "fails" ? { code: 1, stderr: "HTTP 502" } : { stdout: `${github.push}\n` };
+      // A snapshot step that failed each day would file a friction entry of its own.
+      if (program === "tar") return { code: 0 };
       if (program !== "tmux") return undefined;
       if (args.includes("new-session")) {
         if (tmux.startFails) return { code: 1, stderr: "no space for a new pane" };

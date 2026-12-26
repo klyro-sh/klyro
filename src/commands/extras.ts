@@ -8,6 +8,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type KlyroConfig, loadConfig } from "../config.js";
 import { awayMode, type ContextDeps, createSessionService, decisionStore, eventBus, findingStore, memoryStore, settingsService, signInCodeHosts, trackRegistry, updatesService } from "../context.js";
 import { FRICTION_STATUSES, type FrictionEntry, type FrictionStatus, FrictionLog, OUTCOMES, type Outcome } from "../friction.js";
+import { JobRun, type JobStep } from "../job-failures.js";
 import { helperRunLines, readHelperRuns } from "../helper-runs.js";
 import { memoryDigest } from "../memory-digest.js";
 import { writeScorecard } from "../scorecard.js";
@@ -399,14 +400,25 @@ export function registerExtraCommands(program: Command, deps: ContextDeps, io: C
     .description("What the hourly job runs: today's snapshot, the triage, the weekly scorecard and the memory digest, each only when due")
     .action(async () => {
       let failed = false;
-      for (const step of [() => snapshotIfDue(deps, true), () => triageIfDue(deps, true), async () => (await scorecardIfDue(deps, true)).line, () => checkForUpdates(deps), async () => (await memoryDigestIfDue(deps, true)).line]) {
+      const counted = new JobRun({ stateDir: deps.paths.stateDir, clock: deps.clock ?? systemClock });
+      const steps: ReadonlyArray<readonly [JobStep, () => Promise<string>]> = [
+        ["daily/snapshot", () => snapshotIfDue(deps, true)],
+        ["daily/triage", () => triageIfDue(deps, true)],
+        ["daily/scorecard", async () => (await scorecardIfDue(deps, true)).line],
+        ["daily/updates", () => checkForUpdates(deps)],
+        ["daily/memory-digest", async () => (await memoryDigestIfDue(deps, true)).line],
+      ];
+      for (const [id, step] of steps) {
         try {
           print(await step());
+          await counted.succeeded(id);
         } catch (error) {
           failed = true;
           print(`failed: ${(error as Error).message}`);
+          await counted.failed(id, error);
         }
       }
+      if (counted.problem !== undefined) print(counted.problem);
       if (failed) io.fail();
     });
 }

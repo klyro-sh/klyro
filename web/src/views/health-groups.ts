@@ -19,6 +19,7 @@ const CHECKS: ReadonlyMap<string, Known> = new Map<string, Known>([
   ["klyro", { group: "Tools", label: "Klyro's own version" }],
   ["klyro command", { group: "Tools", label: "Klyro command" }],
   ["jobs", { group: "Jobs", label: "Scheduled jobs" }],
+  ["job steps", { group: "Jobs", label: "Job steps" }],
   ["auto update", { group: "Jobs", label: "Auto update" }],
   ["triage", { group: "Jobs", label: "Triage" }],
   ["sessions", { group: "Jobs", label: "Session restore" }],

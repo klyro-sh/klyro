@@ -64,7 +64,7 @@ class Unavailable extends Error {}
 /** A tag failed a check. */
 class Refused extends Error {}
 
-/** Replaces the credentials in every URL, as `redactUrl` in src/autoupdate.ts does. */
+/** Replaces the credentials in every URL, as `redactUrl` in src/text.ts does. */
 function withoutCredentials(text: string): string {
   return text.replace(/:\/\/[^\s/@]+@/g, "://***@");
 }
