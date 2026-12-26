@@ -371,6 +371,7 @@ Before you open a pull request:
 | --- | --- |
 | [SPEC.md](SPEC.md) | What v1 is and why: the pipeline, components, data, threat model and build plan. The source of truth for scope. |
 | [AGENTS.md](AGENTS.md) | The architecture, the code map, and the conventions for people and agents working on Klyro. |
+| [docs/releasing.md](docs/releasing.md) | How the owner cuts and signs a release, and changes who may sign. |
 | [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
 | [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick or run a reviewer, what it can see, and how to go back. |
