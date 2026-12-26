@@ -855,8 +855,10 @@ export class TrackRun {
   readonly pullsRead = new Set<string>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
-  /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket as this run left it. */
+  /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
   private readonly mergeStateWaits = new Map<string, { readonly pr: string; readonly ticket: Ticket }>();
+  /** The tickets `ticket()` moved from working to review, as they are now, for a second look in the same run. */
+  private readonly movedToReview = new Map<string, Ticket>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** The gate records whose comment this run posted; dropped once their events are written or in the outbox. */
   private readonly postedRecords: string[] = [];
@@ -888,7 +890,7 @@ export class TrackRun {
       readBrief: (ref) => this.readBrief(ref),
       emit: (key, event) => this.emit(key, event),
       act: (line) => this.act(line),
-      note: (line) => this.report.notes.push(line),
+      note: (line) => this.note(line),
       done: (t) => {
         if (!this.dry) {
           delete this.state.heldForMerge[t.toLowerCase()];
@@ -901,7 +903,7 @@ export class TrackRun {
       sentWith: (prefix) => Object.keys(this.state.sent).some((key) => key.startsWith(prefix)),
       recordNow: (key, event) => this.recordNow(key, event),
     });
-    this.holds = new MergeHoldKeeper(deps, { state, act: (line) => this.act(line), note: (line) => this.report.notes.push(line), save });
+    this.holds = new MergeHoldKeeper(deps, { state, act: (line) => this.act(line), note: (line) => this.note(line), save });
     this.held = new HeldFindings(deps, {
       track,
       state,
@@ -909,7 +911,7 @@ export class TrackRun {
       emit: (key, event) => this.emit(key, event),
       now: () => this.now,
       act: (line) => this.act(line),
-      note: (line) => this.report.notes.push(line),
+      note: (line) => this.note(line),
       save,
     });
   }
@@ -945,7 +947,7 @@ export class TrackRun {
    * their briefs, so the next look decides anew.
    */
   takeMergeStateWaits(): Ticket[] {
-    const tickets = [...this.mergeStateWaits.values()].map((wait) => wait.ticket);
+    const tickets = [...this.mergeStateWaits.values()].map(({ ticket }) => this.movedToReview.get(ticketIdentity(ticket.ref)) ?? ticket);
     this.mergeStateWaits.clear();
     for (const ticket of tickets) this.briefs.delete(ticketIdentity(ticket.ref));
     return tickets;
@@ -953,7 +955,12 @@ export class TrackRun {
 
   /** Notes each PR still left without GitHub's merge state. */
   noteMergeStateWaits(): void {
-    for (const { pr } of this.mergeStateWaits.values()) this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+    for (const { pr } of this.mergeStateWaits.values()) this.note(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+  }
+
+  /** Adds a note to the report once: a ticket followed again in one run says it only the first time. */
+  private note(line: string): void {
+    if (!this.report.notes.includes(line)) this.report.notes.push(line);
   }
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
@@ -1027,7 +1034,7 @@ export class TrackRun {
         await this.deps.pulls.comment(parseChangeRef(pr), record.line);
         this.postedRecords.push(key);
       } catch (error) {
-        this.report.notes.push(`${pr}: the gate record comment could not be posted (${errorReason(error)}); posted again next run`);
+        this.note(`${pr}: the gate record comment could not be posted (${errorReason(error)}); posted again next run`);
       }
     }
   }
@@ -1042,7 +1049,7 @@ export class TrackRun {
     try {
       await this.save();
     } catch (error) {
-      this.report.notes.push(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
+      this.note(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
     }
   }
 
@@ -1107,9 +1114,7 @@ export class TrackRun {
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
     for (const p of linked) {
       if (!pulls.includes(p) && p.state === "open") {
-        const ignored = `${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`;
-        // A ticket followed again in one run says it once.
-        if (!this.report.notes.includes(ignored)) this.report.notes.push(ignored);
+        this.note(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
       }
     }
     await this.settleRecords(pulls);
@@ -1202,6 +1207,7 @@ export class TrackRun {
       this.act(`move ${t} to review (${pr} is open)`);
       if (known !== undefined) known.status = "review";
       if (!this.dry) await this.deps.tracks.setStatus(ticket.ref, "review", { from: ["working"] });
+      this.movedToReview.set(ticketIdentity(ticket.ref), { ...ticket, status: "review" });
     }
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
@@ -1232,7 +1238,7 @@ export class TrackRun {
     try {
       run = await read(pull.ref, pull.headSha);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read its CI jobs (${errorReason(error)}); read again next run`);
+      this.note(`${pr}: could not read its CI jobs (${errorReason(error)}); read again next run`);
       return SEND;
     }
     // A head with no ci.yml run has no macOS job to lose: counted, so it is not read again.
@@ -1246,7 +1252,7 @@ export class TrackRun {
       // Given up on this phase: counted as read, so the head is not read again and nothing is re-run late.
       this.state.sent[readKey] = this.now;
       if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
-        this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
+        this.note(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
       }
       return { kind: "send", run };
     }
@@ -1267,7 +1273,7 @@ export class TrackRun {
     try {
       await rerun(pull.ref, run.id);
     } catch (error) {
-      this.report.notes.push(`${pr}: the macOS re-run failed (${errorReason(error)})`);
+      this.note(`${pr}: the macOS re-run failed (${errorReason(error)})`);
       return { kind: "send", run };
     }
     this.state.sent[rerunKey(attempt)] = this.now;
@@ -1355,7 +1361,7 @@ export class TrackRun {
       await this.held.act(t, pull, workerName);
       await this.held.check(t, pull, workerName);
     } catch (error) {
-      this.report.notes.push(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
+      this.note(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
 
     const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
@@ -1390,8 +1396,7 @@ export class TrackRun {
         delete this.state.readySince[key];
         this.settleAfresh(key);
       }
-      // `ticket()` has moved a working ticket with an open PR to review.
-      if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket: ticket.status === "working" ? { ...ticket, status: "review" } : ticket });
+      if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
       return;
     }
     if (unmet.length > 0 || !mergeable) {
@@ -1403,7 +1408,7 @@ export class TrackRun {
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
       if (this.state.readySince[key]?.head === pull.headSha) {
-        this.report.notes.push(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
+        this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
       }
       // The code host does not say why it blocks a merge: a missing approval or check explains it, and nothing else does.
       const explained = mergeable || pull.mergeState === "unknown" || !approved || !green;
@@ -1423,7 +1428,7 @@ export class TrackRun {
     const hostTime = pull.changedAt !== undefined && pull.changedAt <= this.now ? pull.changedAt : undefined;
     const afresh = this.state.sent[settleAfreshKey(key)] !== undefined;
     if (this.now - settleStart(hostTime, seenSince, afresh) < SETTLE_MS) {
-      this.report.notes.push(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
+      this.note(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
       return;
     }
     delete this.state.sent[settleAfreshKey(key)];
@@ -1433,7 +1438,7 @@ export class TrackRun {
     try {
       shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
+      this.note(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
       return;
     }
     if (shipsRead.brief?.ships === "none") {
@@ -1503,7 +1508,7 @@ export class TrackRun {
     const pr = formatChangeRef(pull.ref);
     const read = this.deps.pulls.files;
     if (read === undefined) {
-      this.report.notes.push(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
+      this.note(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
       return undefined;
     }
     const key = pr.toLowerCase();
@@ -1515,7 +1520,7 @@ export class TrackRun {
       try {
         files = await read.call(this.deps.pulls, pull.ref);
       } catch (error) {
-        this.report.notes.push(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
+        this.note(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
         return undefined;
       }
       kept = { head: pull.headSha, at: this.now, names: fileNames(files), capped: files.length >= MAX_PULL_FILES };
@@ -1565,7 +1570,7 @@ export class TrackRun {
     try {
       read = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${formatChangeRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
+      this.note(`${formatChangeRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
       return { state: "unread" };
     }
     if (read.brief === undefined) {
@@ -1634,13 +1639,13 @@ export class TrackRun {
       const view = await inbox.viewOf(decision);
       const chosen = decision.answer.chosen;
       if (!view.settled) {
-        this.report.notes.push(
+        this.note(
           `${pr}: the answer to ${decision.posted.id} is not signed (${view.signature.state === "invalid" ? view.signature.why : "no signature"}); answer it again on the inbox page`,
         );
       } else if (chosen === "merge") {
         if (view.signature.state !== "signed" && this.switches.requireSignature) {
           // The inbox read a gate loosened after this run read it: the next run reads it again and records its source.
-          this.report.notes.push(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
+          this.note(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
           return undefined;
         }
         // Marked before the merge: a merge that fails is tried again on the same answer.
@@ -1694,7 +1699,7 @@ export class TrackRun {
    * and no hold follow from it, so a PR can never merge on a failed question.
    */
   private questionFailed(t: string, pr: string, pull: LinkedPull, reason: string): void {
-    this.report.notes.push(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
+    this.note(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
     const text = failedQuestionText(pr, t, reason);
     this.emit(`merge-blocked:question:${pr.toLowerCase()}:${pull.headSha}`, {
       type: "merge-blocked",
@@ -1728,7 +1733,7 @@ export class TrackRun {
     try {
       read = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
+      this.note(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
       return "unread";
     }
     if (read.problem !== undefined) return { unknown: `${t}'s brief cannot be read` };
@@ -1738,7 +1743,7 @@ export class TrackRun {
     try {
       return { level, rollback: hasRollbackSection(await this.deps.pulls.body(pull.ref)) };
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
+      this.note(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
       return "unread";
     }
   }
@@ -1826,7 +1831,7 @@ export class TrackRun {
     } catch (error) {
       // An open PR comes here again on each run, and one about to merge without asking reads its questions again, so the rest of this run goes on.
       if (all) throw error;
-      this.report.notes.push(`${formatChangeRef(pull.ref)}: its merge questions could not be read (${errorReason(error)}); stale ones are withdrawn next run`);
+      this.note(`${formatChangeRef(pull.ref)}: its merge questions could not be read (${errorReason(error)}); stale ones are withdrawn next run`);
       return;
     }
     for (const decision of questions) {
@@ -1895,7 +1900,7 @@ export class TrackRun {
     try {
       return (await inbox.store.list({ pr })).some((d) => d.status === "open" && isClerkFindingQuestion(d) && parseFindingQuestionId(d.posted.id)?.headTag === tag);
     } catch (error) {
-      this.report.notes.push(`${pr}: held-finding questions could not be read (${errorReason(error)}); its review wait goes on as with none`);
+      this.note(`${pr}: held-finding questions could not be read (${errorReason(error)}); its review wait goes on as with none`);
       return false;
     }
   }
@@ -2105,7 +2110,7 @@ export class TrackRun {
         await this.save();
       } catch (error) {
         delete records[pr.toLowerCase()];
-        this.report.notes.push(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
+        this.note(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
         return;
       }
     }
