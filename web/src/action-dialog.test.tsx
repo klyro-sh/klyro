@@ -127,10 +127,10 @@ describe("the action dialog", () => {
     answers["/api/jobs/clerk"] = { command: "klyro clerk --dry-run", text: "What it would do.", lines: ["would merge o/r#2"] };
     render(
       <ActionHost remote={false}>
-        <Jobs />
+        <Jobs jobs={undefined} />
       </ActionHost>,
     );
-    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Run clerk" })));
+    await act(async () => fireEvent.click(screen.getByRole("button", { name: "Check and merge pull requests" })));
     const dialog = screen.getByRole("dialog");
     expect(document.activeElement).toBe(within(dialog).getAllByRole("button")[0]);
     expect(within(dialog).getByLabelText("Preview").textContent).toContain("would merge o/r#2");

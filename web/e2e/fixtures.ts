@@ -209,6 +209,7 @@ export const now = {
     { name: "Scheduled jobs", status: "ok", detail: "runner, clerk, daily and inbox serve are installed" },
     { name: "Clerk", status: "warn", detail: LONG_TITLE },
   ],
+  jobs: { runnerMinutes: 15, clerkMinutes: 10 },
 } satisfies NowView;
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */

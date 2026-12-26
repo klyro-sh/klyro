@@ -69,10 +69,12 @@ import {
   dialogProblems,
   escapes,
   boardBlocks,
+  boardButtonText,
   boardCards,
   boardColumns,
   boardHeadSpace,
   boardInside,
+  boardPanelTop,
   boardStages,
   boardTools,
   fontMissing,
@@ -905,7 +907,7 @@ async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
   return checks.flatMap(([check, list]) => list.map((p) => ({ selector: p.selector, detail: `${check}: ${p.detail}` })));
 }
 
-/** The Board on a phone with no ticket open: everything to tap is THUMB high, with all tracks and with one picked, whose layout is checked too. */
+/** The Board on a phone with no ticket open: everything to tap is THUMB high and no button's text is wider than it (`boardButtonText`), with all tracks and with one picked, whose layout is checked too. */
 async function boardPhoneProblems(page: Page): Promise<Problem[]> {
   const found: Problem[] = [];
   const picker = page.locator(".now-picker select");
@@ -924,6 +926,7 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
     }
     await settle(page);
     for (const selector of [...stages, ...controls]) found.push(...(await lowControls(page, selector)));
+    found.push(...(await page.evaluate(boardButtonText)));
   }
   found.push(...(await layoutProblems(page, 360)));
   // Only with all tracks do the three buttons show, which the open ticket must cover.
@@ -934,9 +937,9 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
  * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`), the first clear of the
- * head's buttons (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
+ * buttons of the head and of the jobs' strip (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
  * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
- * (`boardInside`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
+ * (`boardInside`), and the ticket starts at the height of the first block (`boardPanelTop`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
  * ticket is a screen of its own, with its link to the Inbox, Change and its own link, all THUMB high, and neither the
  * picker, a stage nor the page's buttons show. No ticket opens by itself, so the view's own check sees only the board.
  * Not in CHECKS, so known-issues.json cannot allowlist it.
@@ -963,7 +966,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
         if (phone) {
           const wanted = { "Answer in the Inbox": panel.getByRole("link", { name: "Answer in the Inbox", exact: true }), Change: panel.getByRole("button", { name: "Change", exact: true }), "the ticket's link": panel.getByRole("link", { name: /^Ticket and brief/ }) };
           for (const [name, control] of Object.entries(wanted)) if (!(await control.isVisible())) found.push({ selector: ".k-side-panel", detail: `${name} does not show` });
-          const buttons = ["Run runner", "Run clerk", "Add a track"].map((name) => `.now-aside .k-button:text-is("${name}")`);
+          const buttons = ["Start ready tickets", "Check and merge pull requests", "Add a track"].map((name) => `.now-aside .k-button:text-is("${name}")`);
           for (const selector of [".now > .view-head h1", ".now-picker", ".now-phone .now-stage", ...buttons]) {
             const covered = page.locator(selector).first();
             if ((await covered.count()) === 0) found.push({ selector, detail: "is not on the page" });
@@ -971,6 +974,9 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
           }
           for (const selector of [".k-list-detail-back", ".now-actions .k-button", ".now-status", ".now-status button", ".k-side-panel .k-link-row", ".now-missing"]) found.push(...(await lowControls(page, selector)));
         } else {
+          await page.evaluate(() => scrollTo(0, 0));
+          await settle(page);
+          found.push(...(await page.evaluate(boardPanelTop)));
           // boardStages again, on purpose: the open ticket narrows the list, which moves the line from the stages' left to their top.
           found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(boardStages, tools)), ...(await page.evaluate(boardCards, { tools, within: ".now-board", surface: "--bg", open: true })));
         }

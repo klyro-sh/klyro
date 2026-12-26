@@ -274,7 +274,7 @@ describe("over Tailscale with remote.full", () => {
       fireEvent.click(await screen.findByRole("button", { name: "Parser Ready" }));
       const panel = within(screen.getByRole("complementary", { name: "Parser" }));
       return {
-        buttons: ["Run runner", "Run clerk", "Add a track", "Options for o/r#1"].map((name) => screen.queryByRole("button", { name }) !== null),
+        buttons: ["Start ready tickets", "Check and merge pull requests", "Add a track", "Options for o/r#1"].map((name) => screen.queryByRole("button", { name }) !== null),
         panel: ["Change", "Start worker"].map((name) => panel.queryByRole("button", { name }) !== null),
       };
     };

@@ -85,7 +85,7 @@ export function PhoneBoard({ view, sessions, shipped, nameOn, expanded, ...cards
       })}
       {stages.length === 0 && !shown.some(unknownStages) && <p className="muted">No tickets.</p>}
       {picked === undefined ? (
-        <AllTracks lines={tracks.flatMap((board) => {
+        <AllTracks jobs={view.jobs} lines={tracks.flatMap((board) => {
           const said = standstill({ board, sessions, now });
           return said === undefined ? [] : [{ ref: board.ref, text: `${nameOn(board.ref)}: ${said}` }];
         })} />
@@ -111,7 +111,7 @@ function PhoneStage({ stage, children }: { stage: Stage; children: ReactNode }) 
 }
 
 /** Which tracks stand still, and what the owner can do for all of them. */
-function AllTracks({ lines }: { lines: ReadonlyArray<{ readonly ref: string; readonly text: string }> }) {
+function AllTracks({ jobs, lines }: { readonly jobs: NowView["jobs"]; readonly lines: ReadonlyArray<{ readonly ref: string; readonly text: string }> }) {
   const { canAct } = useActions();
   const id = useId();
   if (lines.length === 0 && !canAct) return null;
@@ -121,8 +121,12 @@ function AllTracks({ lines }: { lines: ReadonlyArray<{ readonly ref: string; rea
       {lines.map(({ ref, text }) => (
         <p key={ref}>{text}</p>
       ))}
-      <Jobs />
-      <AddTrack />
+      <Jobs jobs={jobs} />
+      {canAct && (
+        <div className="now-add">
+          <AddTrack />
+        </div>
+      )}
     </section>
   );
 }

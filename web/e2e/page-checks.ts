@@ -503,16 +503,42 @@ export function boardBlocks({ tools: { blockSelector, colour, edge }, count }: {
   return out;
 }
 
-/** `board-open`: a button of the page's head stands less than `space` px above the first track's block. */
+/**
+ * `board-open`: a button above the first track's block, in the page's head or in the jobs' strip under it, stands less
+ * than `space` px above the block, the head has no button, or the strip has not its two.
+ */
 export function boardHeadSpace(space: number): Problem[] {
   const block = document.querySelector(".now-board");
-  const buttons = [...document.querySelectorAll(".now-tools button")];
-  if (block === null || buttons.length === 0) return [{ selector: ".now-tools", detail: block === null ? "no track under the head" : "no buttons in the head" }];
+  if (block === null) return [{ selector: ".now-tools", detail: "no track under the head" }];
   const { top } = block.getBoundingClientRect();
-  return buttons.flatMap((button) => {
-    const gap = top - button.getBoundingClientRect().bottom;
-    return gap >= space - 0.5 ? [] : [{ selector: `.now-tools "${(button.textContent ?? "").trim()}"`, detail: `${gap}px above the first track, not at least ${space}px` }];
-  });
+  const head = [...document.querySelectorAll(".now-tools button")];
+  const strip = [...document.querySelectorAll(".now > .now-jobs button")];
+  const out: Problem[] = [];
+  if (head.length === 0) out.push({ selector: ".now-tools", detail: "no buttons in the head" });
+  if (strip.length !== 2) out.push({ selector: ".now-jobs", detail: `${strip.length} buttons in the jobs' strip, not 2` });
+  for (const [where, buttons] of [[".now-tools", head], [".now-jobs", strip]] as const) {
+    for (const button of buttons) {
+      const gap = top - button.getBoundingClientRect().bottom;
+      if (gap < space - 0.5) out.push({ selector: `${where} "${(button.textContent ?? "").trim()}"`, detail: `${gap}px above the first track, not at least ${space}px` });
+    }
+  }
+  return out;
+}
+
+/** `board-open`: the open ticket's panel does not start at the height of the first track's block, with the page at its top. */
+export function boardPanelTop(): Problem[] {
+  const block = document.querySelector(".now-board");
+  const panel = document.querySelector(".k-side-panel");
+  if (block === null || panel === null) return [{ selector: ".k-side-panel", detail: block === null ? "no track beside the open ticket" : "no open ticket" }];
+  const off = panel.getBoundingClientRect().top - block.getBoundingClientRect().top;
+  return Math.abs(off) <= 1 ? [] : [{ selector: ".k-side-panel", detail: `starts ${off}px from the top of the first track` }];
+}
+
+/** `board-open`: a button under a phone's stages has text wider than itself. */
+export function boardButtonText(): Problem[] {
+  return [...document.querySelectorAll(".now-aside .k-button")].flatMap((button) =>
+    button.scrollWidth <= button.clientWidth ? [] : [{ selector: `.now-aside "${(button.textContent ?? "").trim()}"`, detail: `its text is ${button.scrollWidth}px wide in ${button.clientWidth}px` }],
+  );
 }
 
 /**

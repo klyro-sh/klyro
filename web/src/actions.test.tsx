@@ -214,12 +214,14 @@ describe("owner actions on the Board", () => {
         ? { command: "klyro runner --peek", text: "What the runner would claim now; nothing changed.", lines: ["CLAIMABLE o/r#2 o/r#1"] }
         : { command: "klyro runner", text: "The runner ran.", lines: ["claimed o/r#2"] };
     render(<App />);
-    const runButton = await screen.findByRole("button", { name: "Run runner" });
+    const runButton = await screen.findByRole("button", { name: "Start ready tickets" });
     await act(async () => fireEvent.click(runButton));
-    const dialog = screen.getByRole("dialog");
+    const dialog = screen.getByRole("dialog", { name: "Start ready tickets now" });
+    expect(within(dialog).getByText("First, what Klyro would start now. Running it restarts sessions that a reboot ended, claims those tickets and starts their workers. Klyro calls this job the runner.")).toBeTruthy();
+    expect(within(dialog).getByText("klyro runner")).toBeTruthy();
     expect(await within(dialog).findByText("CLAIMABLE o/r#2 o/r#1")).toBeTruthy();
     expect(calls.filter((c) => c.path === "/api/jobs/runner").map((c) => c.body)).toEqual([{ peek: true }]);
-    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Run runner now" })));
+    await act(async () => fireEvent.click(within(dialog).getByRole("button", { name: "Start them now" })));
     expect(await within(dialog).findByText("claimed o/r#2")).toBeTruthy();
     expect(calls.filter((c) => c.path === "/api/jobs/runner").map((c) => c.body)).toEqual([{ peek: true }, { peek: false }]);
   });
