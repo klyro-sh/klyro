@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
-import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
+import { assertFileExists, Build, cicd, type CiUses, EnvTasks, FileTasks, parameter, ProcessTasks, run, target, ZUKE_ACTION } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
 import { GitTasks, gitInfo } from "@zuke/git";
 import { NodeTasks } from "@zuke/node";
@@ -553,6 +553,14 @@ const BUILD_ENDPOINTS = [
   "release-assets.githubusercontent.com:443",
 ];
 
+/**
+ * The action every job but the Scorecard's starts with; it brings
+ * step-security/harden-runner with it. Stated here because @zuke/core's own
+ * default is older: its harden-runner v2.20.0 drops allowed hosts in block
+ * mode on runners where GitHub changed the DNS setup.
+ */
+const ZUKE_PRELUDE: CiUses = { ref: "zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6", version: "v1.0.13" };
+
 /** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
 
@@ -693,6 +701,7 @@ class KlyroBuild extends Build {
   ci = cicd({
     provider: "github",
     pipeline: {
+      bootstrap: { action: ZUKE_PRELUDE },
       // Pull requests into any branch, so stacked PRs get checks too.
       triggers: { push: ["main"], pullRequest: ["**"] },
       concurrency: {
@@ -838,6 +847,7 @@ class KlyroBuild extends Build {
     provider: "github",
     pipeline: {
       name: "Website",
+      bootstrap: { action: ZUKE_PRELUDE },
       triggers: { push: ["main"] },
       permissions: { contents: "read" },
       concurrency: { group: "website", cancelInProgress: false },
@@ -1209,6 +1219,10 @@ class KlyroBuild extends Build {
     command: (c) => c.secrets(this.botAppId, this.botAppKey),
     egress: "block",
     allowedEndpoints: BUILD_ENDPOINTS,
+    pins: (action) => {
+      if (action !== ZUKE_ACTION) throw new Error(`no pin for ${action}`);
+      return ZUKE_PRELUDE;
+    },
   });
 
   /**

@@ -280,6 +280,13 @@ describe("the repository's workflows", () => {
     expect(checkWorkflow(file, readFileSync(new URL(file, WORKFLOWS), "utf8"))).toEqual([]);
   });
 
+  it("starts every job on the same version of the Zuke action", () => {
+    // @zuke/core's default is older, and its harden-runner drops allowed hosts on some runners: a workflow that misses build.ts's own pin falls back to it.
+    const pins = workflowFiles.flatMap((file) => readFileSync(new URL(file, WORKFLOWS), "utf8").match(/zuke-build\/zuke@.*/g) ?? []);
+    expect(pins.length).toBeGreaterThan(0);
+    expect([...new Set(pins)]).toEqual([ZUKE]);
+  });
+
   it("reads ai-review.yml as the audit describes it", () => {
     const root = readYamlSubset(readFileSync(new URL("ai-review.yml", WORKFLOWS), "utf8"));
     expect(triggersOf(root.entries.get("on"))).toEqual(["pull_request_target", "issue_comment"]);
@@ -288,7 +295,7 @@ describe("the repository's workflows", () => {
     const steps = asMap(jobs?.entries.get("review"))?.entries.get("steps");
     const first = steps?.kind === "seq" ? asMap(steps.items[0]) : undefined;
     expect(first?.entries.get("uses")).toEqual(
-      scalar("zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f", "v1.0.1"),
+      scalar("zuke-build/zuke@56412809d64582a6eaf4722ba54a35785a9808f6", "v1.0.13"),
     );
     expect(asMap(first?.entries.get("with"))?.entries.has("ref")).toBe(false);
   });
@@ -472,8 +479,8 @@ describe("the repository's workflows", () => {
 // One bad input per rule
 // ---------------------------------------------------------------------------
 
-const SHA = "7a62523bb4569e4d90e972dee74bf9cf09cd436f";
-const ZUKE = `zuke-build/zuke@${SHA} # v1.0.1`;
+const SHA = "56412809d64582a6eaf4722ba54a35785a9808f6";
+const ZUKE = `zuke-build/zuke@${SHA} # v1.0.13`;
 
 /** A workflow with one job `build`, its trigger written as `on`, its steps as `steps`. */
 function workflow(on: string, steps: string, jobExtra = "      permissions:\n        contents: read\n"): string {
