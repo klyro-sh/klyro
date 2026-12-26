@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdtemp, readdir, readFile, readlink, rm } from "node:fs/promises";
+import { lstat, mkdtemp, readdir, readFile, readlink, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, relative, resolve } from "node:path";
 import { z } from "zod";
@@ -78,8 +78,12 @@ export async function recordVerify(stateDir: string, result: VerifyResult): Prom
 export function packTarballs(run: Runner): VerifyDeps["fetchTarballs"] {
   // npm 12 refuses a URL without --allow-remote=all; every URL passed here is on the registry.
   const options = ["--loglevel=error", "--prefer-offline", "--ignore-scripts", "--allow-remote=all", `--registry=${REGISTRY}`];
-  // Without --prefix npm looks for a project in the folders above `dir`, and would take its config from a shared temp folder.
-  return (urls, dir) => run("npm", ["pack", ...options, `--prefix=${dir}`, "--pack-destination", dir, ...urls], { cwd: dir, timeoutMs: PACK_TIMEOUT_MS });
+  return async (urls, dir) => {
+    // Makes `dir` npm's project. Otherwise npm looks for one in the folders above, and would take its config from a
+    // shared temp folder. --prefix would do that too, but it also hides the owner's global npm config.
+    await writeFile(join(dir, "package.json"), "{}\n");
+    return run("npm", ["pack", ...options, "--no-workspaces", "--pack-destination", dir, ...urls], { cwd: dir, timeoutMs: PACK_TIMEOUT_MS });
+  };
 }
 
 /** Why an npm run failed, in one line. */
