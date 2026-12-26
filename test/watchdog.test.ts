@@ -13,7 +13,7 @@ import { runDoctor } from "../src/doctor.js";
 import { EVENT_TYPES, EventBus } from "../src/events/bus.js";
 import type { LinkedPull } from "../src/github/pulls.js";
 import { Clerk, type ClerkDeps, type ClerkReport, TrackRun } from "../src/pipeline/clerk.js";
-import { ClerkStateStore, emptyState, healthStalls, managerKey, type StallFix, STALL_FIXES_KEPT } from "../src/pipeline/state.js";
+import { ClerkStateStore, emptyState, healthStalls, managerKey, type StallFix, STALL_FIX_RETENTION_MS, STALL_FIXES_KEPT } from "../src/pipeline/state.js";
 import { STALL_FIX_ROWS } from "../src/web/shared-admin.js";
 import {
   classifyStall,
@@ -1231,6 +1231,11 @@ describe("stall watchdog automatic fixes", () => {
 
   it("keeps as many entries as System > Health sends", () => {
     expect(STALL_FIX_ROWS).toBe(STALL_FIXES_KEPT);
+  });
+
+  it("keeps settled entries for as many days as System > Health names when it has none", async () => {
+    const page = await readFile(new URL("../web/src/views/Health.tsx", import.meta.url), "utf8");
+    expect(page).toContain(`Klyro made no automatic fix in the last ${STALL_FIX_RETENTION_MS / (24 * 60 * 60_000)} days.`);
   });
 
   it("reads a clerk.json written without stallFixes, losing nothing else", async () => {
