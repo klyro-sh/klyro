@@ -202,7 +202,11 @@ export async function resolveRelease(deps: ReleaseDeps, options: { readonly firs
   }
 }
 
-/** Where checkReleaseTag fetches to, so that it reads and changes no ref of the checkout's own. */
+/**
+ * Where checkReleaseTag fetches to, so that it reads and changes no branch,
+ * tag or remote-tracking ref of the checkout. Both refs stay after a run: the
+ * next run overwrites them, and nothing else reads them.
+ */
 const CHECKED_TAG_REF = "refs/klyro-release/tag";
 const CHECKED_MAIN_REF = "refs/klyro-release/main";
 

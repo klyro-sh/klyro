@@ -758,6 +758,16 @@ describe("checkReleaseTag", () => {
     expect(await checkTag(root)).toEqual({ kind: "refused", reason: "its commit is not on main" });
   });
 
+  it("adds two refs of its own to the checkout, which stay, and changes no other", async () => {
+    const { remote, root } = await pair();
+    const object = await sign(remote, "v0.2.0", at.signed);
+    const refs = () => git(root, "for-each-ref", "--format=%(objectname) %(refname)");
+    const before = await refs();
+    expect(await checkTag(root)).toMatchObject({ kind: "valid" });
+    const added = [`${at.later} refs/klyro-release/main`, `${object} refs/klyro-release/tag`];
+    expect((await refs()).split("\n").sort()).toEqual([...before.split("\n"), ...added].sort());
+  });
+
   it("checks the remote's tag, and neither reads nor changes the checkout's own", async () => {
     const { remote, root } = await pair();
     const object = await sign(remote, "v0.2.0", at.signed);

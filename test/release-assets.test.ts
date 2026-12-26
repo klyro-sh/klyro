@@ -193,6 +193,20 @@ describe("releaseSbom", () => {
   });
 });
 
+describe("a file it cannot use", () => {
+  it.each<[string, string, string]>([
+    ["is not JSON", "{", "releaseAssets: package-lock.json is not JSON; every package needs a version"],
+    ["has a package without a version", JSON.stringify({ packages: { "node_modules/linked": { link: true } } }), "releaseAssets: package-lock.json cannot be used; every package needs a version"],
+  ])("names a lockfile that %s, and what to do", (_name, text, message) => {
+    expect(() => releaseSbom(npmSbom(byFolder), text, build)).toThrow(message);
+  });
+
+  it.each([["is not JSON", "{", "is not JSON"], ["lacks a field", "{}", "cannot be used"]])("names a build stamp that %s, and what to do", async (_name, text, problem) => {
+    await put({ "build.json": text });
+    await expect(writeReleaseAssets(async () => npmSbom(byFolder), dir)).rejects.toThrow(`releaseAssets: dist/build.json ${problem}; write it again with \`./zuke compile\``);
+  });
+});
+
 describe("writeReleaseAssets", () => {
   /** An SBOM of the repo's own lockfile, whose packages the function reads. */
   async function ownSbom(): Promise<string> {
