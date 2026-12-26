@@ -1,6 +1,6 @@
 import type { KlyroConfig } from "../config.js";
 import { repoAccessForRepo } from "../codehost/registry.js";
-import type { PushAccess } from "../codehost/access.js";
+import type { PushAccess, ReadAccess } from "../codehost/access.js";
 import type { Runner } from "../exec.js";
 import { mappedRepo } from "../linear/config.js";
 import { type AcceptanceFault, acceptanceFault } from "../tickets/brief.js";
@@ -42,7 +42,7 @@ export async function checkRevision(revision: DraftRevision, deps: CheckDeps): P
   // First, because it says which ids and names the other rules may show.
   const secrets = await checkSecrets(content, deps.run);
   const { names } = secrets;
-  const access = await accessProblems(content, names, deps);
+  const access = await checkAccess(content, names, deps);
   const repeated = repeatedIds(content, names);
   const errors = [
     ...missing(content, names),
@@ -58,7 +58,7 @@ export async function checkRevision(revision: DraftRevision, deps: CheckDeps): P
     ...trackerLimit(content, deps),
     ...secrets.errors,
   ];
-  return { draft, number, hash, errors, warnings: warningsOf(content, names), notRun: [...access.notRun, ...secrets.notRun] };
+  return { draft, number, hash, errors, warnings: [...warningsOf(content, names), ...access.warnings], notRun: [...access.notRun, ...secrets.notRun] };
 }
 
 const isBlank = (text: string): boolean => text.trim() === "";
@@ -76,7 +76,7 @@ function missing(content: DraftContent, names: DraftNames): CheckProblem[] {
   need(isBlank(content.objective), "objective", "say what the track is to achieve");
   need(content.requirements.length === 0, "requirements", "add at least one requirement");
   content.requirements.forEach((requirement, i) => need(isBlank(requirement.text), at(names, "requirements", i, "text"), "write what the requirement is"));
-  need(content.repositories.length === 0, "repositories", "add at least one repository");
+  need(content.repositories.length === 0, "repositories", "add at least one repository to change");
   need(content.tickets.length === 0, "tickets", "add at least one ticket");
   content.tickets.forEach((ticket, i) => {
     need(isBlank(ticket.title), at(names, "tickets", i, "title"), "the ticket needs a title");
@@ -149,43 +149,86 @@ function reachedFrom(edges: ReadonlyArray<readonly number[]>, start: number): Ma
 }
 
 function foreignRepositories(content: DraftContent, names: DraftNames): CheckProblem[] {
-  return content.tickets.flatMap((ticket, i) =>
-    content.repositories.some((repo) => same(repo, ticket.repository))
-      ? []
-      : [{ rule: "repository", where: at(names, "tickets", i, "repository"), message: "this is none of the draft's repositories; correct it or add it to them" }],
-  );
+  return content.tickets.flatMap((ticket, i) => {
+    const among = (list: readonly string[]) => list.some((repo) => same(repo, ticket.repository));
+    if (among(content.repositories)) return [];
+    const message = among(content.references)
+      ? "the track only reads this repository; move it from references to repositories, the ones to change, or correct the ticket"
+      : "this is none of the draft's repositories to change; correct it or add it to them";
+    return [{ rule: "repository", where: at(names, "tickets", i, "repository"), message }];
+  });
 }
 
-async function accessProblems(content: DraftContent, names: DraftNames, { run, providers }: CheckDeps): Promise<{ errors: CheckProblem[]; notRun: CheckProblem[] }> {
-  const entry = (where: string, message: string): CheckProblem => ({ rule: "access", where, message });
+interface AccessCheck {
+  readonly errors: readonly CheckProblem[];
+  readonly notRun: readonly CheckProblem[];
+  readonly warnings: readonly CheckProblem[];
+}
+
+/** One repository the code host was asked about; `name` is undefined, and nothing was asked, when it may hold a secret. */
+interface Asked<T> {
+  readonly where: string;
+  readonly name: string | undefined;
+  readonly answer: T;
+}
+
+async function checkAccess(content: DraftContent, names: DraftNames, deps: CheckDeps): Promise<AccessCheck> {
+  const { repositories, references } = content;
   if (names.noneShown) {
-    return { errors: [], notRun: [entry("repositories", "push access was not checked, because the secret check did not clear the repositories' names; settle that first")] };
+    const unasked = (where: string, kind: string) => accessEntry(where, `${kind} access was not checked, because the secret check did not clear the repositories' names; settle that first`);
+    return { errors: [], notRun: [unasked("repositories", "push"), ...(references.length === 0 ? [] : [unasked("references", "read")])], warnings: [] };
   }
-  const answers = await Promise.all(
-    content.repositories.map(async (repo, i): Promise<{ where: string; name: string | undefined; access: PushAccess }> => {
-      const name = names.shown(repo);
-      const access = name === undefined ? "unknown" : await pushAccessOf(name, { run, providers });
-      return { where: `repositories[${i}]`, name, access };
-    }),
-  );
-  const errors: CheckProblem[] = [];
-  const notRun: CheckProblem[] = [];
-  for (const { where, name, access } of answers) {
-    if (name === undefined) notRun.push(entry(where, "push access was not checked, because the name looks like it holds a secret"));
-    else if (access === "unknown") notRun.push(entry(where, `the code host did not say whether you may push to ${name}; check your sign-in and the network, then ask again`));
-    else if (access === "no") errors.push(entry(where, `your sign-in may not push to ${name}; get push access, or take it out`));
-    else if (access === "not-found") errors.push(entry(where, `${name} does not exist, or your sign-in cannot see it; correct the name or get access`));
-  }
-  return { errors, notRun };
+  const ask = <T>(list: "repositories" | "references", answerFor: (name: string) => Promise<T>, unknown: T): Promise<Array<Asked<T>>> =>
+    Promise.all(
+      content[list].map(async (repo, i) => {
+        const name = names.shown(repo);
+        return { where: `${list}[${i}]`, name, answer: name === undefined ? unknown : await answerFor(name).catch(() => unknown) };
+      }),
+    );
+  const [pushed, read] = await Promise.all([
+    ask<PushAccess>("repositories", async (name) => repoAccessForRepo(deps.providers, name).pushAccess(deps.run, name), "unknown"),
+    ask("references", (name) => readAccessOf(name, deps), UNREAD),
+  ]);
+  const problems = [
+    ...pushed.map((asked) => accessProblem(asked, PUSH)),
+    ...read.map(({ answer, ...asked }) => accessProblem({ ...asked, answer: answer.access }, READ)),
+  ];
+  const hidden = read.filter(({ answer }) => answer.access === "yes" && answer.visibility !== "public");
+  // Asked only now, so a draft without such a reference costs no more calls.
+  const changed = hidden.length === 0 || repositories.length === 0 ? [] : (await ask("repositories", (name) => readAccessOf(name, deps), UNREAD)).map(({ answer }) => answer.visibility);
+  return {
+    errors: problems.flatMap((p) => p.errors),
+    notRun: problems.flatMap((p) => p.notRun),
+    warnings: hidden.flatMap(({ where, answer }) => privateReference(where, answer.visibility, changed)),
+  };
 }
 
-/** The code host's answer; `unknown` also when asking it fails. */
-async function pushAccessOf(repo: string, { run, providers }: CheckDeps): Promise<PushAccess> {
-  try {
-    return await repoAccessForRepo(providers, repo).pushAccess(run, repo);
-  } catch {
-    return "unknown";
-  }
+const UNREAD: ReadAccess = { access: "unknown", visibility: "unknown" };
+const readAccessOf = async (name: string, { run, providers }: CheckDeps): Promise<ReadAccess> => repoAccessForRepo(providers, name).readAccess(run, name);
+
+const PUSH = { kind: "push", may: "push to", fix: "get push access, move it to references if the track only reads it, or take it out" };
+const READ = { kind: "read", may: "read", fix: "get read access, or take it out" };
+
+const accessEntry = (where: string, message: string): CheckProblem => ({ rule: "access", where, message });
+
+function accessProblem({ where, name, answer }: Asked<PushAccess>, { kind, may, fix }: typeof PUSH): { errors: CheckProblem[]; notRun: CheckProblem[] } {
+  const error = (message: string) => ({ errors: [accessEntry(where, message)], notRun: [] });
+  const notRun = (message: string) => ({ errors: [], notRun: [accessEntry(where, message)] });
+  if (name === undefined) return notRun(`${kind} access was not checked, because the name looks like it holds a secret`);
+  if (answer === "unknown") return notRun(`the code host did not say whether you may ${may} ${name}; check your sign-in and the network, then ask again`);
+  if (answer === "no") return error(`your sign-in may not ${may} ${name}; ${fix}`);
+  if (answer === "not-found") return error(`${name} does not exist, or your sign-in cannot see it; correct the name or get access`);
+  return { errors: [], notRun: [] };
+}
+
+/** The warning about a readable reference that is not known to be public, when a repository to change may be public. */
+function privateReference(where: string, reference: ReadAccess["visibility"], changed: ReadonlyArray<ReadAccess["visibility"]>): CheckProblem[] {
+  if (changed.every((visibility) => visibility === "private")) return [];
+  const known = reference === "private" && changed.includes("public");
+  const why = known
+    ? "this repository is private, and a repository to change is public"
+    : "the code host did not say whether everybody can see this repository, or one of the repositories to change";
+  return [{ rule: "private-reference", where, message: `${why}; the published issues and pull requests could carry its name or its code, so read them for that, or take it out` }];
 }
 
 const FAULTS: Readonly<Record<AcceptanceFault, string>> = {
@@ -215,12 +258,12 @@ function uncovered(content: DraftContent, names: DraftNames): CheckProblem[] {
   ];
 }
 
-/** On a tracker with one repository, the draft names that one. The other limit, 100 tickets, is the schema's. */
+/** On a tracker with one repository, the draft changes that one. References do not count. The other limit, 100 tickets, is the schema's. */
 function trackerLimit({ repositories }: DraftContent, { providers }: CheckDeps): CheckProblem[] {
   const only = mappedRepo(providers);
   if (only === undefined || repositories.length === 0) return [];
   if (repositories.length === 1 && repositories.every((repo) => same(repo, only))) return [];
-  return [{ rule: "tracker-limit", where: "repositories", message: "your tracker takes tickets for one repository; name only the one set in providers.linear.repo" }];
+  return [{ rule: "tracker-limit", where: "repositories", message: "your tracker takes tickets for one repository; change only the one set in providers.linear.repo; others may be references" }];
 }
 
 function warningsOf(content: DraftContent, names: DraftNames): CheckProblem[] {

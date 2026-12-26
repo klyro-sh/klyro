@@ -20,6 +20,8 @@ export const MAX_REVISIONS = 1_000;
 export const MAX_TICKET_TEXT = 20_000;
 /** The most text a draft holds outside its tickets, every string counted. */
 export const MAX_OTHER_TEXT = 40_000;
+/** The most repositories a draft names, those it changes and those it only reads together. */
+export const MAX_REPOSITORIES = 20;
 /** The most bytes the canonical JSON of one content takes in UTF-8. */
 export const MAX_CONTENT_BYTES = 1024 * 1024;
 
@@ -30,6 +32,9 @@ const text = (max: number, min = 0) => z.string().min(min).max(max);
 const line = (max: number) => text(max, 1).refine((value) => !LINE_END.test(value), ONE_LINE);
 const localId = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/, ID_RULE);
 const repository = z.string().refine(isRepoName, "must be a repository as owner/repo");
+
+/** Whether no name stands twice in `names`, in any letter case. */
+const distinct = (names: readonly string[]): boolean => new Set(names.map((name) => name.toLowerCase())).size === names.length;
 
 /** A path inside a repository: relative, with no empty, `.` or `..` segment and no backslash. */
 function isInnerPath(path: string): boolean {
@@ -66,10 +71,10 @@ export const contentSchema = z
     requirements: z.array(z.strictObject({ id: localId, text: text(1_000, 1) })).max(100),
     nonGoals: z.array(text(1_000, 1)).max(50),
     assumptions: z.array(text(1_000, 1)).max(50),
-    repositories: z
-      .array(repository)
-      .max(20)
-      .refine((names) => new Set(names.map((name) => name.toLowerCase())).size === names.length, "must not name a repository twice, in any letter case"),
+    /** The repositories the track changes. */
+    repositories: z.array(repository).max(MAX_REPOSITORIES).refine(distinct, "must not name a repository twice, in any letter case"),
+    /** The repositories the track only reads: no ticket may be for one. */
+    references: z.array(repository).refine(distinct, "must not name a repository twice, in any letter case"),
     decisions: z
       .array(
         z.strictObject({
@@ -93,6 +98,15 @@ export const contentSchema = z
       )
       .max(100),
     tickets: z.array(ticketSchema).max(100),
+  })
+  // Too many in `repositories` alone is that field's own problem.
+  .refine(({ repositories, references }) => repositories.length > MAX_REPOSITORIES || repositories.length + references.length <= MAX_REPOSITORIES, {
+    path: ["references"],
+    message: `repositories and references together must hold at most ${MAX_REPOSITORIES}`,
+  })
+  .refine(({ repositories, references }) => !references.some((name) => repositories.some((other) => other.toLowerCase() === name.toLowerCase())), {
+    path: ["references"],
+    message: "must not name one of repositories, in any letter case",
   })
   .refine(({ tickets: _tickets, ...rest }) => textLength(rest) <= MAX_OTHER_TEXT, `the texts outside tickets must add up to at most ${MAX_OTHER_TEXT} characters`)
   .refine((content) => Buffer.byteLength(canonicalJson(content), "utf8") <= MAX_CONTENT_BYTES, "the content must take at most 1 MiB as canonical JSON");
