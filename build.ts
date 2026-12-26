@@ -406,16 +406,16 @@ export async function releaseCheck(env: (name: string) => string | undefined, ch
   console.log(`fingerprint  ${result.fingerprint}`);
 }
 
-/** The text of `file` as JSON that fits `schema`; an error names the file and ends with `fix`, what to do about it. */
-function parseJsonFile<T>(file: string, text: string, schema: z.ZodType<T>, fix: string): T {
+/** `text` as JSON that fits `schema`; an error says where it came from (`source`) and what to do about it (`fix`). */
+function parseJson<T>(source: string, text: string, schema: z.ZodType<T>, fix: string): T {
   let json: unknown;
   try {
     json = JSON.parse(text);
   } catch {
-    throw new Error(`${file} is not JSON; ${fix}`);
+    throw new Error(`${source} is not JSON; ${fix}`);
   }
   const parsed = schema.safeParse(json);
-  if (!parsed.success) throw new Error(`${file} cannot be used; ${fix}:\n${z.prettifyError(parsed.error)}`);
+  if (!parsed.success) throw new Error(`${source} cannot be used; ${fix}:\n${z.prettifyError(parsed.error)}`);
   return parsed.data;
 }
 
@@ -423,7 +423,7 @@ const PackageJson = z.object({ version: z.string() });
 
 /** The version in package.json. */
 async function packageVersion(): Promise<string> {
-  return parseJsonFile("package.json", await readFile("package.json", "utf8"), PackageJson, "give it a version").version;
+  return parseJson("package.json", await readFile("package.json", "utf8"), PackageJson, "give it a version").version;
 }
 
 /** The `cbom` target's body: writes the CBOM of src/crypto/inventory.ts to `path`. */
@@ -485,15 +485,8 @@ const LockedPackages = z.object({ packages: z.record(z.string(), z.object({ name
  * exactly the packages of `lock`, the text of package-lock.json.
  */
 export function releaseSbom(npmOutput: string, lock: string, build: ReleaseBuild): string {
-  let json: unknown;
-  try {
-    json = JSON.parse(npmOutput);
-  } catch {
-    throw new Error("releaseAssets: npm sbom did not print JSON");
-  }
-  const parsed = NpmSbom.safeParse(json);
-  if (!parsed.success) throw new Error(`releaseAssets: npm sbom did not print a CycloneDX document: ${z.prettifyError(parsed.error)}`);
-  const { serialNumber: _serial, ...bom } = parsed.data;
+  const document = parseJson("releaseAssets: the output of npm sbom", npmOutput, NpmSbom, "it must be a CycloneDX document, so check what `npm sbom --sbom-format cyclonedx --package-lock-only` prints");
+  const { serialNumber: _serial, ...bom } = document;
   const { timestamp: _time, ...metadata } = bom.metadata;
   requireLockedPackages(bom.components, lock);
   const properties = [
@@ -511,7 +504,7 @@ export function releaseSbom(npmOutput: string, lock: string, build: ReleaseBuild
  * lock entry holds as `name`: either is taken, but one for the whole document.
  */
 function requireLockedPackages(components: readonly { name: string; version: string }[], lock: string): void {
-  const { "": _root, ...packages } = parseJsonFile("releaseAssets: package-lock.json", lock, LockedPackages, "every package needs a version, so write it again with `npm install --package-lock-only`").packages;
+  const { "": _root, ...packages } = parseJson("releaseAssets: package-lock.json", lock, LockedPackages, "every package needs a version, so write it again with `npm install --package-lock-only`").packages;
   const entries = Object.entries(packages).map(([path, { name, version }]) => ({ folder: path.split("node_modules/").at(-1) ?? "", name, version }));
   const listed = new Set(components.map(({ name, version }) => `${name}@${version}`));
   const differences = [
@@ -535,7 +528,7 @@ const BuildStamp = z.object({ commit: z.string(), dirty: z.boolean() });
 export async function writeReleaseAssets(npmSbom: () => Promise<string>, dist = "dist"): Promise<string[]> {
   const folder = join(dist, "release");
   await rm(folder, { recursive: true, force: true });
-  const stamp = parseJsonFile("releaseAssets: dist/build.json", await readFile(join(dist, "build.json"), "utf8"), BuildStamp, "write it again with `./zuke compile`");
+  const stamp = parseJson("releaseAssets: dist/build.json", await readFile(join(dist, "build.json"), "utf8"), BuildStamp, "write it again with `./zuke compile`");
   if (stamp.dirty) throw new Error("releaseAssets: dist/ was built from a checkout with uncommitted changes; commit or remove them first");
   const version = await packageVersion();
   const build = { commit: stamp.commit, node: process.version, platform: `${process.platform}-${process.arch}` };

@@ -188,8 +188,8 @@ describe("releaseSbom", () => {
   });
 
   it("throws for text that is not JSON, and for JSON that is not CycloneDX", () => {
-    expect(() => releaseSbom("npm error", lock, build)).toThrow("npm sbom did not print JSON");
-    expect(() => releaseSbom(npmSbom(byFolder).replace("CycloneDX", "SPDX"), lock, build)).toThrow("npm sbom did not print a CycloneDX document");
+    expect(() => releaseSbom("npm error", lock, build)).toThrow("releaseAssets: the output of npm sbom is not JSON; it must be a CycloneDX document");
+    expect(() => releaseSbom(npmSbom(byFolder).replace("CycloneDX", "SPDX"), lock, build)).toThrow("releaseAssets: the output of npm sbom cannot be used; it must be a CycloneDX document");
   });
 });
 
