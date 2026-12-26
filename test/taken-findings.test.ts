@@ -160,7 +160,7 @@ describe.each(TRACKERS)("a finding in a $name ticket", ({ name, track, ticket: T
     await k.isFixed(second, other);
   });
 
-  it("is fixed in the second ticket one pull request closed, also when only a later run can settle it", async () => {
+  it.each(["", ", and the merging run cannot read the event log"])("is fixed in the second ticket one pull request closed, also when only a later run can settle it%s", async (unreadable) => {
     const k = await world();
     k.board.set(other, { mark: "review", closed: false });
     const second = await k.add(2);
@@ -172,7 +172,10 @@ describe.each(TRACKERS)("a finding in a $name ticket", ({ name, track, ticket: T
     const file = findingsFile(k.dir);
     const good = await readFile(file, "utf8");
     await writeFile(file, "{");
+    const read = vi.spyOn(EventBus.prototype, "read");
+    if (unreadable !== "") read.mockRejectedValue(new Error("EIO"));
     expect((await k.run()).notes).toContain(NOTE);
+    read.mockRestore();
     await writeFile(file, good);
     await k.run();
     await k.isFixed();

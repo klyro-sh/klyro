@@ -2131,10 +2131,13 @@ export class TrackRun {
     if (!this.emit(key, event) && !(await this.mergeTold(t, pr))) this.emit(`${key}:${t.toLowerCase()}`, event);
   }
 
-  /** Whether the `merged` event of `pr` for this ticket is queued, in the outbox or in the track's log. */
+  /**
+   * Whether the `merged` event of `pr` for this ticket is queued, in the outbox or in the track's log. A log that cannot
+   * be read tells nothing: no later run follows a ticket that is done, so an event told twice is better than one lost.
+   */
   private async mergeTold(t: string, pr: string): Promise<boolean> {
     const tells = (e: { readonly type?: unknown; readonly ticket?: unknown; readonly pr?: unknown }) => e.type === "merged" && e.ticket === t && e.pr === pr;
-    return this.pending.some((p) => tells(p.event)) || this.state.outbox.some((o) => tells(o.event)) || (await this.deps.events.read(this.track)).some(tells);
+    return this.pending.some((p) => tells(p.event)) || this.state.outbox.some((o) => tells(o.event)) || (await this.deps.events.read(this.track).catch(() => [])).some(tells);
   }
 
   private workerSeen(t: string): void {
