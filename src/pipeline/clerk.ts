@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
@@ -15,7 +16,7 @@ import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
-import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type GateSources, type TrackEntry, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
@@ -48,6 +49,13 @@ export { acceptQuestionId, isClerkAcceptQuestion } from "./acceptance.js";
 
 /** A PR must be ready on the same head this long before it merges, so a quick follow-up push or a late review is not raced. */
 export const SETTLE_MS = 120_000;
+
+/** How long the clerk waits before it reads again the PRs that lack only GitHub's merge state, which GitHub works out after a read asks for it. */
+export const MERGE_STATE_WAIT_MS = 5_000;
+/** How often one run reads such a PR again at most. A track's PRs share each wait. */
+export const MERGE_STATE_READS = 3;
+/** How many of these waits one run makes over all its tracks: 60 seconds in total. */
+export const MERGE_STATE_WAITS_PER_RUN = 12;
 
 /** In `state.sent` while a PR's settle time must count from the clerk's own clock. `pr`: its ref, lowercased. */
 const settleAfreshKey = (pr: string): string => `settle-afresh:${pr}`;
@@ -194,7 +202,7 @@ export interface PullHost {
 type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boolean } | { readonly unknown: string } | undefined;
 
 export interface ClerkDeps {
-  readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief" | "readResult">;
+  readonly tracks: Pick<TrackService, "read" | "readTicket" | "setStatus" | "readBrief" | "readResult">;
   readonly registry: Pick<TrackRegistry, "list">;
   /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
   readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;
@@ -367,6 +375,8 @@ export class Clerk {
     const ciRuns: CiRunFound[] = [];
     /** One ref in each repo of the tracks and their tickets, keyed by the repo. */
     const repos = new Map<string, TicketRef>();
+    /** The waits for a merge state this run may still make. */
+    let mergeStateWaits = MERGE_STATE_WAITS_PER_RUN;
     const { inbox, removeTrack } = this.deps;
     const finished = inbox === undefined || removeTrack === undefined ? undefined : new FinishedTracks({ ...this.deps, inbox, removeTrack });
     const act = (line: string) => void report.actions.push(this.deps.dryRun === true ? `would ${line}` : line);
@@ -412,15 +422,8 @@ export class Clerk {
       const run = new TrackRun(this.deps, state, report, entry.ref, entry.switches, entry.gateSources, viewer, save, sessions);
       /** A ticket this run should have followed and did not, so its status may still change. */
       let unfollowed: string | undefined;
-      for (const ticket of view.track.tickets) {
+      const follow = async (ticket: Ticket) => {
         const key = formatTicketRef(ticket.ref).toLowerCase();
-        if (!needsClerk(ticket) && !unfinished.has(key)) continue;
-        if (low !== undefined && !withPull.has(key)) {
-          // Not read until the budget resets; its review wait is kept, since this run did not read everything.
-          readAll = false;
-          unfollowed = formatTicketRef(ticket.ref);
-          continue;
-        }
         try {
           const worker = workers.find((w) => sameTicket(parseTicketRef(w.record.ref), ticket.ref));
           await run.ticket(ticket, worker !== undefined, worker?.activity?.state, worker?.record.name);
@@ -433,7 +436,21 @@ export class Clerk {
         // Under the guard, a ticket whose linked PRs this run did not read (the read failed, or the owner holds it) keeps its PR on record,
         // so a later low run still reads it. A ticket read in full keeps only what that read found.
         if (!run.pullsRead.has(key)) keepPull(state, ticket, withPull);
+      };
+      for (const ticket of view.track.tickets) {
+        const key = formatTicketRef(ticket.ref).toLowerCase();
+        if (!needsClerk(ticket) && !unfinished.has(key)) continue;
+        if (low !== undefined && !withPull.has(key)) {
+          // Not read until the budget resets; its review wait is kept, since this run did not read everything.
+          readAll = false;
+          unfollowed = formatTicketRef(ticket.ref);
+          continue;
+        }
+        await follow(ticket);
       }
+      // After every ticket of the track, so its PRs share each wait, and one that a merge above put back to unknown is read again too.
+      mergeStateWaits = await this.followMergeStateWaits(run, entry, report, follow, mergeStateWaits);
+      run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
         const ref = parseTicketRef(worker.record.ref);
@@ -527,6 +544,46 @@ export class Clerk {
       report.notes.push(note);
       if (once !== undefined) state.sent[once] = this.deps.clock.now();
     }
+  }
+
+  /**
+   * Waits, and follows again the PRs of a track that lack only GitHub's merge
+   * state, up to MERGE_STATE_READS times and `left` waits. Returns the waits the run still has.
+   */
+  private async followMergeStateWaits(run: TrackRun, entry: TrackEntry, report: ClerkReport, follow: (ticket: Ticket) => Promise<void>, left: number): Promise<number> {
+    for (let read = 0; read < MERGE_STATE_READS && left > 0 && run.awaitsMergeState; read += 1) {
+      if (await this.budgetIsLow()) break;
+      left -= 1;
+      await this.deps.clock.sleep(MERGE_STATE_WAIT_MS);
+      for (const { pr, ticket } of run.takeMergeStateWaits()) {
+        const now = await this.ticketAfterWait(entry, ticket.ref);
+        if (typeof now === "string") report.notes.push(`${pr}: ${now}; checked again next run`);
+        else await follow(now);
+      }
+    }
+    return left;
+  }
+
+  /** The ticket read afresh after a wait, during which the owner may have held it or changed a gate; or why its PR must wait for the next run. */
+  private async ticketAfterWait(entry: TrackEntry, ref: TicketRef): Promise<Ticket | string> {
+    const t = formatTicketRef(ref);
+    try {
+      const track = (await this.deps.registry.list()).find((e) => sameTicket(e.ref, entry.ref));
+      if (track === undefined || !isDeepStrictEqual([track.switches, track.gateSources], [entry.switches, entry.gateSources])) {
+        return `the settings of ${formatTicketRef(entry.ref)} changed during the wait`;
+      }
+      const { ticket, parent } = await this.deps.tracks.readTicket(ref);
+      return parent !== undefined && sameTicket(parent, entry.ref) ? ticket : `${t} left ${formatTicketRef(entry.ref)} during the wait`;
+    } catch (error) {
+      return `could not read ${t} again (${errorReason(error)})`;
+    }
+  }
+
+  /** Whether GitHub's budget is below the guard's share now, so this run makes no extra reads. */
+  private async budgetIsLow(): Promise<boolean> {
+    const percent = this.deps.budgetGuardPercent;
+    const now = this.deps.clock.now();
+    return percent !== 0 && budgetLow(await readBudget(this.deps.stateDir, now), now, percent) !== undefined;
   }
 
   /** Drops the gate records no run can settle or post any more: older than the event keys are kept, or of a track that is gone. */
@@ -830,6 +887,8 @@ export class TrackRun {
   readonly pullsRead = new Set<string>();
   /** The failed CI runs this run sent ci-failed for, with a run URL; the clerk writes them to ci-runs.json once the run ends. */
   readonly ciRunsFound: CiRunFound[] = [];
+  /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
+  private readonly mergeStateWaits = new Map<string, { readonly pr: string; readonly ticket: Ticket }>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** The gate records whose comment this run posted; dropped once their events are written or in the outbox. */
   private readonly postedRecords: string[] = [];
@@ -861,7 +920,7 @@ export class TrackRun {
       readBrief: (ref) => this.readBrief(ref),
       emit: (key, event) => this.emit(key, event),
       act: (line) => this.act(line),
-      note: (line) => this.report.notes.push(line),
+      note: (line) => this.note(line),
       done: (t) => {
         if (!this.dry) {
           delete this.state.heldForMerge[t.toLowerCase()];
@@ -874,7 +933,7 @@ export class TrackRun {
       sentWith: (prefix) => Object.keys(this.state.sent).some((key) => key.startsWith(prefix)),
       recordNow: (key, event) => this.recordNow(key, event),
     });
-    this.holds = new MergeHoldKeeper(deps, { state, act: (line) => this.act(line), note: (line) => this.report.notes.push(line), save });
+    this.holds = new MergeHoldKeeper(deps, { state, act: (line) => this.act(line), note: (line) => this.note(line), save });
     this.held = new HeldFindings(deps, {
       track,
       state,
@@ -882,7 +941,7 @@ export class TrackRun {
       emit: (key, event) => this.emit(key, event),
       now: () => this.now,
       act: (line) => this.act(line),
-      note: (line) => this.report.notes.push(line),
+      note: (line) => this.note(line),
       save,
     });
   }
@@ -904,6 +963,34 @@ export class TrackRun {
       this.briefs.set(key, read);
     }
     return read;
+  }
+
+  /** Whether a PR lacks only the merge state GitHub has not worked out yet. */
+  get awaitsMergeState(): boolean {
+    return this.mergeStateWaits.size > 0;
+  }
+
+  /**
+   * The tickets of the PRs that lack only GitHub's merge state, to follow
+   * again with `ticket()` from the start: it reads the PR, and with it the
+   * head, the approval, the checks and the gates, afresh. Forgets them and
+   * their briefs, so the next look decides anew.
+   */
+  takeMergeStateWaits(): ReadonlyArray<{ readonly pr: string; readonly ticket: Ticket }> {
+    const waits = [...this.mergeStateWaits.values()];
+    this.mergeStateWaits.clear();
+    for (const { ticket } of waits) this.briefs.delete(ticketIdentity(ticket.ref));
+    return waits;
+  }
+
+  /** Notes each PR still left without GitHub's merge state. */
+  noteMergeStateWaits(): void {
+    for (const { pr } of this.mergeStateWaits.values()) this.note(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+  }
+
+  /** Adds a note to the report once: a ticket followed again in one run says it only the first time. */
+  private note(line: string): void {
+    if (!this.report.notes.includes(line)) this.report.notes.push(line);
   }
 
   /** Queues the event once per key; true when it was queued now, false when the key was already sent or queued. */
@@ -932,7 +1019,9 @@ export class TrackRun {
   }
 
   private act(line: string): void {
-    this.report.actions.push(`${this.dry ? "would " : ""}${line}`);
+    const action = `${this.dry ? "would " : ""}${line}`;
+    // A dry run changes nothing, so a ticket followed again would list the same action again.
+    if (!this.dry || !this.report.actions.includes(action)) this.report.actions.push(action);
   }
 
   /**
@@ -977,7 +1066,7 @@ export class TrackRun {
         await this.deps.pulls.comment(parseChangeRef(pr), record.line);
         this.postedRecords.push(key);
       } catch (error) {
-        this.report.notes.push(`${pr}: the gate record comment could not be posted (${errorReason(error)}); posted again next run`);
+        this.note(`${pr}: the gate record comment could not be posted (${errorReason(error)}); posted again next run`);
       }
     }
   }
@@ -992,7 +1081,7 @@ export class TrackRun {
     try {
       await this.save();
     } catch (error) {
-      this.report.notes.push(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
+      this.note(`${formatTicketRef(this.track)}: the posted gate records could not be saved as posted (${errorReason(error)}); saved again at the end of the run`);
     }
   }
 
@@ -1057,7 +1146,7 @@ export class TrackRun {
     const pulls = linked.filter((p) => p.author.toLowerCase() === this.viewer.toLowerCase());
     for (const p of linked) {
       if (!pulls.includes(p) && p.state === "open") {
-        this.report.notes.push(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
+        this.note(`${t}: ignored ${formatChangeRef(p.ref)} by ${p.author || "an unknown account"}; only your own PRs count`);
       }
     }
     await this.settleRecords(pulls);
@@ -1180,7 +1269,7 @@ export class TrackRun {
     try {
       run = await read(pull.ref, pull.headSha);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read its CI jobs (${errorReason(error)}); read again next run`);
+      this.note(`${pr}: could not read its CI jobs (${errorReason(error)}); read again next run`);
       return SEND;
     }
     // A head with no ci.yml run has no macOS job to lose: counted, so it is not read again.
@@ -1194,7 +1283,7 @@ export class TrackRun {
       // Given up on this phase: counted as read, so the head is not read again and nothing is re-run late.
       this.state.sent[readKey] = this.now;
       if (this.state.sent[`ci-failed:${atHead}`] === undefined) {
-        this.report.notes.push(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
+        this.note(`${pr}: its ci.yml run has not completed in ${MACOS_WAIT_MS / 60_000} minutes; ci-failed sent without waiting longer`);
       }
       return { kind: "send", run };
     }
@@ -1215,7 +1304,7 @@ export class TrackRun {
     try {
       await rerun(pull.ref, run.id);
     } catch (error) {
-      this.report.notes.push(`${pr}: the macOS re-run failed (${errorReason(error)})`);
+      this.note(`${pr}: the macOS re-run failed (${errorReason(error)})`);
       return { kind: "send", run };
     }
     this.state.sent[rerunKey(attempt)] = this.now;
@@ -1303,7 +1392,7 @@ export class TrackRun {
       await this.held.act(t, pull, workerName);
       await this.held.check(t, pull, workerName);
     } catch (error) {
-      this.report.notes.push(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
+      this.note(`${pr}: held review findings were not handled (${errorReason(error)}); tried next run`);
     }
 
     const approved = reviewsAllowMerge(pull.approvedAtHead, pull.reviewDecision);
@@ -1330,14 +1419,15 @@ export class TrackRun {
       ...(scenario.state === "missing" ? [{ why: "scenario not passed" }] : []),
     ];
     // Only GitHub's answer is missing: it works the merge state out again for every open PR after the base branch moves.
-    // Nothing merges this run, and the timers stay as they are. `scenario()` has already noted a failed read.
+    // Nothing merges on this read, and the timers stay as they are; Clerk.run reads the PR again shortly, a few times.
+    // `scenario()` has already noted a failed read, and that PR waits for the next run.
     // A settle time of another head goes, or a branch set back to that head would merge with no new one.
     if (unmet.length === 0 && pull.mergeState === "unknown") {
       if (this.state.readySince[key] !== undefined && this.state.readySince[key].head !== pull.headSha) {
         delete this.state.readySince[key];
         this.settleAfresh(key);
       }
-      if (scenario.state !== "unread") this.report.notes.push(`${pr}: ready, but GitHub has not worked out yet whether it can merge; checked again next run`);
+      if (scenario.state !== "unread") this.mergeStateWaits.set(key, { pr, ticket });
       return;
     }
     if (unmet.length > 0 || !mergeable) {
@@ -1349,7 +1439,7 @@ export class TrackRun {
         approved && (pull.checks === "none" || ((green || pull.checks === "pending") && pull.mergeState === "blocked"));
       this.watchStuck(t, pr, pull, stuck);
       if (this.state.readySince[key]?.head === pull.headSha) {
-        this.report.notes.push(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
+        this.note(`${pr}: no longer ready (${unmet[0]?.why ?? `merge state ${pull.mergeState}`}); its settle time starts over`);
       }
       // The code host does not say why it blocks a merge: a missing approval or check explains it, and nothing else does.
       const explained = mergeable || pull.mergeState === "unknown" || !approved || !green;
@@ -1369,7 +1459,7 @@ export class TrackRun {
     const hostTime = pull.changedAt !== undefined && pull.changedAt <= this.now ? pull.changedAt : undefined;
     const afresh = this.state.sent[settleAfreshKey(key)] !== undefined;
     if (this.now - settleStart(hostTime, seenSince, afresh) < SETTLE_MS) {
-      this.report.notes.push(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
+      this.note(first ? `${pr}: ready; merges after it settles for ${SETTLE_MS / 1000}s` : `${pr}: ready; settling`);
       return;
     }
     delete this.state.sent[settleAfreshKey(key)];
@@ -1379,7 +1469,7 @@ export class TrackRun {
     try {
       shipsRead = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
+      this.note(`${pr}: could not read ${t}'s brief to check its ships: line (${(error as Error).message}); not merged this run`);
       return;
     }
     if (shipsRead.brief?.ships === "none") {
@@ -1449,7 +1539,7 @@ export class TrackRun {
     const pr = formatChangeRef(pull.ref);
     const read = this.deps.pulls.files;
     if (read === undefined) {
-      this.report.notes.push(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
+      this.note(`${pr}: Klyro cannot read its files to check for sensitive paths; not merged this run`);
       return undefined;
     }
     const key = pr.toLowerCase();
@@ -1461,7 +1551,7 @@ export class TrackRun {
       try {
         files = await read.call(this.deps.pulls, pull.ref);
       } catch (error) {
-        this.report.notes.push(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
+        this.note(`${pr}: could not read its files to check dependencies and sensitive paths (${(error as Error).message}); not merged this run`);
         return undefined;
       }
       kept = { head: pull.headSha, at: this.now, names: fileNames(files), capped: files.length >= MAX_PULL_FILES };
@@ -1511,7 +1601,7 @@ export class TrackRun {
     try {
       read = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${formatChangeRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
+      this.note(`${formatChangeRef(pull.ref)}: could not read ${t}'s brief to check its scenario (${(error as Error).message}); not merged this run`);
       return { state: "unread" };
     }
     if (read.brief === undefined) {
@@ -1580,13 +1670,13 @@ export class TrackRun {
       const view = await inbox.viewOf(decision);
       const chosen = decision.answer.chosen;
       if (!view.settled) {
-        this.report.notes.push(
+        this.note(
           `${pr}: the answer to ${decision.posted.id} is not signed (${view.signature.state === "invalid" ? view.signature.why : "no signature"}); answer it again on the inbox page`,
         );
       } else if (chosen === "merge") {
         if (view.signature.state !== "signed" && this.switches.requireSignature) {
           // The inbox read a gate loosened after this run read it: the next run reads it again and records its source.
-          this.report.notes.push(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
+          this.note(`${pr}: the answer to ${decision.posted.id} is not signed, and requireSignature was on when this run started; read again next run`);
           return undefined;
         }
         // Marked before the merge: a merge that fails is tried again on the same answer.
@@ -1640,7 +1730,7 @@ export class TrackRun {
    * and no hold follow from it, so a PR can never merge on a failed question.
    */
   private questionFailed(t: string, pr: string, pull: LinkedPull, reason: string): void {
-    this.report.notes.push(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
+    this.note(`${pr}: the merge question could not be posted (${reason}); asked again next run`);
     const text = failedQuestionText(pr, t, reason);
     this.emit(`merge-blocked:question:${pr.toLowerCase()}:${pull.headSha}`, {
       type: "merge-blocked",
@@ -1674,7 +1764,7 @@ export class TrackRun {
     try {
       read = await this.readBrief(ticket.ref);
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
+      this.note(`${pr}: could not read ${t}'s brief to check its risk (${(error as Error).message}); not asked this run`);
       return "unread";
     }
     if (read.problem !== undefined) return { unknown: `${t}'s brief cannot be read` };
@@ -1684,7 +1774,7 @@ export class TrackRun {
     try {
       return { level, rollback: hasRollbackSection(await this.deps.pulls.body(pull.ref)) };
     } catch (error) {
-      this.report.notes.push(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
+      this.note(`${pr}: could not read its body to check its ## Rollback section (${(error as Error).message}); not asked this run`);
       return "unread";
     }
   }
@@ -1772,7 +1862,7 @@ export class TrackRun {
     } catch (error) {
       // An open PR comes here again on each run, and one about to merge without asking reads its questions again, so the rest of this run goes on.
       if (all) throw error;
-      this.report.notes.push(`${formatChangeRef(pull.ref)}: its merge questions could not be read (${errorReason(error)}); stale ones are withdrawn next run`);
+      this.note(`${formatChangeRef(pull.ref)}: its merge questions could not be read (${errorReason(error)}); stale ones are withdrawn next run`);
       return;
     }
     for (const decision of questions) {
@@ -1841,7 +1931,7 @@ export class TrackRun {
     try {
       return (await inbox.store.list({ pr })).some((d) => d.status === "open" && isClerkFindingQuestion(d) && parseFindingQuestionId(d.posted.id)?.headTag === tag);
     } catch (error) {
-      this.report.notes.push(`${pr}: held-finding questions could not be read (${errorReason(error)}); its review wait goes on as with none`);
+      this.note(`${pr}: held-finding questions could not be read (${errorReason(error)}); its review wait goes on as with none`);
       return false;
     }
   }
@@ -2051,7 +2141,7 @@ export class TrackRun {
         await this.save();
       } catch (error) {
         delete records[pr.toLowerCase()];
-        this.report.notes.push(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
+        this.note(`${pr}: the record of this merge could not be saved (${errorReason(error)}); not merged this run`);
         return;
       }
     }
