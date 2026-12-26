@@ -96,6 +96,8 @@ async function show(now: NowView, address = "/board"): Promise<void> {
   at(address);
   render(<App />);
   await screen.findByRole("region", { name: "Board" });
+  // The region can be there before React has run the effects of what is in it, such as the panel's Escape listener.
+  await act(async () => {});
 }
 
 /** Lets the page read another answer, as after an action. */
