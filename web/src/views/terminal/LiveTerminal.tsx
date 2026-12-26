@@ -296,7 +296,7 @@ export function LiveTerminal({
         <div className="terminal-fit" ref={inner} />
       </div>
       <p className={`terminal-status${typing ? " typing" : ""}`} role="status">
-        {statusText(label, focused, link, narrow)}
+        {statusText(label, link, { focused, narrow })}
       </p>
       {keys && <SessionKeys live={link.kind === "live"} onPress={(key) => pressKey.current(key)} />}
     </div>
@@ -320,8 +320,11 @@ function terminalFont(element: HTMLElement): { fontFamily?: string; fontSize?: n
   return { ...(family !== "" ? { fontFamily: family } : {}), ...(Number.isFinite(size) ? { fontSize: size } : {}) };
 }
 
-/** The line under the terminal. At rest it names the key that stops typing, but not on a `narrow` window: a phone has no such key. */
-export function statusText(label: string, focused: boolean, link: Link, narrow: boolean): string {
+/**
+ * The line under the terminal. At rest it names the key that stops typing, but not on a `narrow` window: a phone has no such key.
+ * While typing it names the key at every width: a narrow window on a computer has the key, and a phone has the click outside that the same line names.
+ */
+export function statusText(label: string, link: Link, { focused, narrow }: { focused: boolean; narrow: boolean }): string {
   if (link.kind === "retrying") return `Not connected${link.why !== undefined ? ` (${link.why})` : ""}; showing the screen every second and trying again in ${link.inSeconds} s.`;
   if (link.kind === "stopped") return `Not connected: ${link.why}. Reload the page to try again.`;
   if (link.kind === "connecting") return `Connecting to ${label}…`;

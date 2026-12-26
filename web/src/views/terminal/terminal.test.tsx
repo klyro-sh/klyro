@@ -179,7 +179,7 @@ describe("terminal helpers", () => {
     expect(FINAL_TERMINAL_CLOSE.has(1008)).toBe(true);
     expect(FINAL_TERMINAL_CLOSE.has(1011)).toBe(false);
     expect(FINAL_TERMINAL_CLOSE.has(1006)).toBe(false);
-    expect(statusText("s", false, { kind: "stopped", why: "no Klyro session named s" }, false)).toBe("Not connected: no Klyro session named s. Reload the page to try again.");
+    expect(statusText("s", { kind: "stopped", why: "no Klyro session named s" }, { focused: false, narrow: false })).toBe("Not connected: no Klyro session named s. Reload the page to try again.");
   });
 
   it("sends only the owner's typing while the terminal has focus, never xterm's own replies", () => {
@@ -202,15 +202,15 @@ describe("terminal helpers", () => {
   });
 
   it("says at rest how to type, and how to stop only on a wide window", () => {
-    expect(statusText("s", false, { kind: "live" }, false)).toBe("Click the terminal to type into s; Cmd/Ctrl+Escape stops. Cmd/Ctrl+F finds text.");
-    expect(statusText("s", false, { kind: "live" }, true)).toBe("Click the terminal to type into s. Cmd/Ctrl+F finds text.");
+    expect(statusText("s", { kind: "live" }, { focused: false, narrow: false })).toBe("Click the terminal to type into s; Cmd/Ctrl+Escape stops. Cmd/Ctrl+F finds text.");
+    expect(statusText("s", { kind: "live" }, { focused: false, narrow: true })).toBe("Click the terminal to type into s. Cmd/Ctrl+F finds text.");
   });
 
   it("says when every key goes to the session", () => {
     for (const narrow of [false, true]) {
-      expect(statusText("s", true, { kind: "live" }, narrow)).toBe("Typing into s: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.");
+      expect(statusText("s", { kind: "live" }, { focused: true, narrow })).toBe("Typing into s: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.");
     }
-    expect(statusText("s", false, { kind: "retrying", inSeconds: 4, why: "gone" }, false)).toBe("Not connected (gone); showing the screen every second and trying again in 4 s.");
+    expect(statusText("s", { kind: "retrying", inSeconds: 4, why: "gone" }, { focused: false, narrow: false })).toBe("Not connected (gone); showing the screen every second and trying again in 4 s.");
   });
 });
 
