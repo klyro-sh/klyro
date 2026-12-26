@@ -8,7 +8,7 @@ import { GITHUB_BUDGET_CHECK } from "../github/budget.js";
 import { type ASK_FIRST_GATES, type DecidableAskFirst, getConfigValue, type KlyroConfig, parseConfig, runtimeEntries } from "../config.js";
 import { isTriageQuestion, needsSignature, optionLabel, type Decision } from "../decisions/model.js";
 import type { DecisionStore } from "../decisions/store.js";
-import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion } from "../pipeline/clerk.js";
+import { CLERK_SESSION, failedQuestionPull, isClerkAcceptQuestion, isClerkMergeQuestion, isTicketMergeQuestion } from "../pipeline/clerk.js";
 import { NeedNames, noticeNeed, type NeedAbout, type NeedDraft, uniqueIds } from "./needs.js";
 import { FINDING_ACTION_FAILED, findingStuckPull } from "../pipeline/held-findings.js";
 import type { EventBus, KlyroEvent } from "../events/bus.js";
@@ -427,7 +427,7 @@ export class WebViews {
     const decisions = await this.deps.store.list().catch((): Decision[] => []);
     const approved = decisions.filter((d) => {
       const about = changeOf(d.posted.pr);
-      return isClerkMergeQuestion(d) && !isTriageQuestion(d) && d.acted?.chosen === "merge" && about !== undefined && sameChange(about, pr);
+      return isTicketMergeQuestion(d) && d.acted?.chosen === "merge" && about !== undefined && sameChange(about, pr);
     });
     return approved.reduce<Decision | undefined>((a, b) => (a === undefined || b.postedAt >= a.postedAt ? b : a), undefined)?.answer?.at;
   }

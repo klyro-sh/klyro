@@ -10,7 +10,7 @@ import { isTriageQuestion, parseDecision, postProblems } from "../src/decisions/
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { EventBus } from "../src/events/bus.js";
-import { isClerkMergeQuestion } from "../src/pipeline/merge-hold.js";
+import { isClerkMergeQuestion, isTicketMergeQuestion } from "../src/pipeline/merge-hold.js";
 import { parseTicketRef } from "../src/refs.js";
 import { clerkAfterMergeAnswer } from "../src/web/merge-answer.js";
 import { withdraw } from "../src/web/server.js";
@@ -118,6 +118,16 @@ describe("posting one", () => {
     await expect(w.klyro("decision", "post", "--file", file)).rejects.toThrow("only Klyro's clerk asks the owner to merge a pull request of the triage");
     const { decision, created } = await w.inbox.post(sampleTriageDecision(), { clerk: true });
     expect([created, isTriageQuestion(decision), isClerkMergeQuestion(decision)]).toEqual([true, true, true]);
+  });
+
+  it("is a merge question of the clerk, but never one about a ticket's pull request", async () => {
+    const w = await world();
+    const { decision } = await w.inbox.post(sampleTriageDecision(), { clerk: true });
+    const { triage: _mark, ...posted } = decision.posted;
+    const ofTicket = { posted: { ...posted, id: "merge-7-abc" } };
+    expect([isClerkMergeQuestion(decision), isTicketMergeQuestion(decision)]).toEqual([true, false]);
+    expect([isClerkMergeQuestion(ofTicket), isTicketMergeQuestion(ofTicket)]).toEqual([true, true]);
+    expect(isTicketMergeQuestion({ posted: { ...ofTicket.posted, session: "klyro-manager-x" } })).toBe(false);
   });
 });
 

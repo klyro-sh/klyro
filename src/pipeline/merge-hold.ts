@@ -103,7 +103,7 @@ export class MergeHoldKeeper {
   async questions(pull: LinkedPull): Promise<Decision[]> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return [];
-    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter((d) => isClerkMergeQuestion(d) && !isTriageQuestion(d));
+    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter(isTicketMergeQuestion);
   }
 
   /**
@@ -133,9 +133,14 @@ export class MergeHoldKeeper {
   }
 }
 
-/** Whether the clerk asked this decision: may a PR merge? True for a PR of the triage too; `isTriageQuestion` tells the two apart. */
+/** Whether the clerk asked this decision: may a PR merge? True for a PR of the triage too, so a ticket's approval or hold is read with `isTicketMergeQuestion`. */
 export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
+}
+
+/** Whether the clerk asked this decision about the PR of a ticket: the only merge questions whose answer approves or holds a ticket's merge. */
+export function isTicketMergeQuestion(decision: Pick<Decision, "posted">): boolean {
+  return isClerkMergeQuestion(decision) && !isTriageQuestion(decision);
 }
 
 /** Whether GitHub's merge state lets the clerk merge this PR. */
