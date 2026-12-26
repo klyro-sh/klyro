@@ -104,7 +104,7 @@ export async function readAdditions(configDir: string, role: string): Promise<st
 export function checkAdditions(text: string): string {
   const normal = text.replace(/\r\n?/g, "\n").trim();
   if (normal.length > MAX_ADDITIONS) throw new RoleError(`additions hold at most ${MAX_ADDITIONS} characters; these hold ${normal.length}`);
-  const control = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.exec(normal);
+  const control = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u061c\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.exec(normal);
   if (control !== null) {
     const code = control[0].codePointAt(0)?.toString(16).padStart(4, "0") ?? "";
     throw new RoleError(`additions may not hold control or hidden characters (U+${code.toUpperCase()})`);
