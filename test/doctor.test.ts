@@ -2048,9 +2048,9 @@ describe("the github check's token reads of track repos", () => {
     });
 
     it.each([
-      ["no key file", {}, "Put the Linear API key in"],
-      ["an empty key", { key: "\n" }, "Put the Linear API key in"],
-      ["a key others can read", { key: "fake", mode: 0o644 }, "chmod 600"],
+      ["no key file", {}, "klyro linear key set"],
+      ["an empty key", { key: "\n" }, "klyro linear key set"],
+      ["a key others can read", { key: "fake", mode: 0o644 }, "only you can read. Set the key again with `klyro linear key set`"],
       ["a key of two lines", { key: "fake\nsecond" }, "on one line"],
     ])("fails on %s and asks Linear nothing", async (_, options, detail) => {
       const { check, asked } = await linearCheck(options);
@@ -2064,8 +2064,8 @@ describe("the github check's token reads of track repos", () => {
       ["another team", () => Response.json({ data: { ...signedIn, team: { id: linear.team, key: "ENG" } } }), "fail", "the team's prefix ENG", true],
       ["another team's id", () => Response.json({ data: { ...signedIn, team: { id: "22222222-2222-4222-8222-222222222222", key: "APP" } } }), "fail", "Check workspace, team and prefix in providers.linear", true],
       ["a used up rate limit", () => new Response("", { status: 429 }), "warn", "not checked: Linear's rate limit is used up", false],
-      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "check the key in linear.key", false],
-      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "check the key in linear.key", false],
+      ["HTTP 401", () => new Response("", { status: 401 }), "fail", "or set another key with `klyro linear key set`", false],
+      ["HTTP 403", () => new Response("", { status: 403 }), "fail", "or set another key with `klyro linear key set`", false],
       ["HTTP 500", () => new Response("", { status: 500 }), "fail", "Could not read the Linear team", false],
     ])("reports %s, with a link to the mapping only where Linear answers with another one", async (_, answer, status, detail, linked) => {
       const { check } = await linearCheck({ key: "fake", answer });
