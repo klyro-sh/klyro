@@ -11,10 +11,11 @@ import { App } from "./App";
 import { api, ApiError } from "./api";
 import { at, type Call, fail, stubFetch } from "./test-fetch";
 import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
+import { fill } from "./test-select";
 import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
-import { CHANGED, expectRow, fill, outside } from "./views/settings/test-row";
+import { CHANGED, expectRow, outside } from "./views/settings/test-row";
 import { flipKey, saveKey, saveLabel } from "./views/settings/test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });

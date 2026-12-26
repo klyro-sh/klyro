@@ -8,10 +8,10 @@ import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
 import { removePasskey, stubPasskey } from "../../test-passkey";
-import { chosen, optionsOf } from "../../test-select";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
-import { CHANGED, expectRow, fill } from "./test-row";
+import { CHANGED, expectRow } from "./test-row";
 import { flipKey, saveKey, saveOf } from "./test-bar";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 

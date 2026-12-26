@@ -680,7 +680,7 @@ async function helperRuntimeAt(browser: Browser, view: string, width: number): P
   const failures = await checkPage(browser, view, "light", width, async (page) => {
     shown = await page.locator('[data-setting="sessions.agentRuntimes.klyro-code-reviewer"] .k-select').isVisible();
   });
-  return [...(shown ? [] : [`${view} light ${width} helper-runtime .k-select the code reviewer's runtime select does not show`]), ...failures.map(line)];
+  return [...(shown ? [] : [`${view} light ${width} helper-runtime dropdown the code reviewer's runtime select does not show`]), ...failures.map(line)];
 }
 
 /**

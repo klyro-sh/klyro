@@ -2,8 +2,8 @@
 import { cleanup, render, screen } from "@testing-library/react";
 import { useState } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { Select } from "./components/index";
-import { choose, chosen, optionsOf } from "./test-select";
+import { Select, TextField } from "./components/index";
+import { choose, chosen, fill, optionsOf } from "./test-select";
 
 afterEach(cleanup);
 
@@ -69,6 +69,23 @@ describe("choose", () => {
   it("throws for what is no dropdown", () => {
     render(<Page />);
     expect(() => choose(screen.getByRole("button"), "a")).toThrow("not a dropdown: <button");
+  });
+});
+
+describe("fill", () => {
+  it("picks in a dropdown and types in any other field", () => {
+    const onChange = vi.fn();
+    const onText = vi.fn();
+    render(
+      <>
+        <Page onChange={onChange} />
+        <TextField label="Text" value="" onChange={(e) => onText(e.target.value)} />
+      </>,
+    );
+    fill(letter(), "c");
+    fill(screen.getByLabelText("Text"), "typed");
+    expect([onChange.mock.calls, onText.mock.calls]).toEqual([[["c"]], [["typed"]]]);
+    expect(() => fill(letter(), "x")).toThrow("no option has that value");
   });
 });
 

@@ -5,8 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ActionHost, type ActionSpec, useActions } from "./action-dialog";
 import { specs } from "./action-specs";
 import { Jobs } from "./views/now/Jobs";
-import { optionsOf } from "./test-select";
-import { fill } from "./views/settings/test-row";
+import { fill, optionsOf } from "./test-select";
 
 let posts: Array<{ path: string; body: unknown }> = [];
 let answers: Record<string, unknown> = {};

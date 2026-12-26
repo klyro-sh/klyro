@@ -35,3 +35,9 @@ export function choose(select: Element, value: string): void {
   act(() => element.focus());
   if (value !== chosen(element)) fireEvent.change(element, { target: { value } });
 }
+
+/** Gives a field of any kind `value`: picks it in a dropdown, types it in any other. */
+export function fill(field: HTMLElement, value: string): void {
+  if (field.matches(".k-select")) choose(field, value);
+  else fireEvent.change(field, { target: { value } });
+}

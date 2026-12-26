@@ -6,11 +6,12 @@ import type { RolesView, SettingsView } from "../../../../src/web/shared";
 import { RUNTIME_SETTINGS, settingHelp, SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at } from "../../test-fetch";
+import { fill } from "../../test-select";
 import { settingLabel, splitHelp } from "./SettingRow";
 import { saveKey } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 import { configView, helperRoles, SETTINGS_DEFAULTS, SETTINGS_VIEW as NO_TRACK } from "./test-defaults";
-import { APPLIES, CHANGED, describedBy, fill, moreOf, outside } from "./test-row";
+import { APPLIES, CHANGED, describedBy, moreOf, outside } from "./test-row";
 
 const server = useConfigServer();
 const SETTINGS_VIEW: SettingsView = { ...NO_TRACK, tracks: [{ ref: "o/r#1", switches: SETTINGS_DEFAULTS.switches, looser: [] }] };

@@ -6,11 +6,11 @@ import { type ConfigField, type ConfigView, configCommand, type RemoteView } fro
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
-import { chosen, optionsOf } from "../../test-select";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
 import { flipKey, saveKey, saveOf } from "./test-bar";
-import { expectRow, fill } from "./test-row";
+import { expectRow } from "./test-row";
 import { configView, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });

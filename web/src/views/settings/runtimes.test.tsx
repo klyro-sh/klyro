@@ -7,10 +7,9 @@ import { type ConfigField, type ConfigView, configCommand } from "../../../../sr
 import { settingHelp } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
-import { chosen, optionsOf } from "../../test-select";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { settingLabel } from "./SettingRow";
 import { barCommand, barLine, saveKey, saveOf } from "./test-bar";
-import { fill as type } from "./test-row";
 import { BLIND_PICK_MODEL, configView, helperRoles, SETTINGS_VIEW } from "./test-defaults";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -131,6 +130,7 @@ const rowOf = (key: string) => {
 const click = (element: HTMLElement) => act(async () => void fireEvent.click(element));
 const press = saveKey;
 const input = (key: string) => within(rowOf(key)).getByLabelText(settingLabel(key)) as HTMLInputElement;
+const type = fill;
 const resultOf = (key: string) => rowOf(key).querySelector('p.status')?.textContent;
 const bodies = () => calls.filter((c) => c.body !== undefined).map((c) => [c.path, c.body]);
 /** The two requests of one signed change. */
@@ -291,7 +291,7 @@ describe("the runtimes in Safety", () => {
 });
 
 describe("the form that adds a runtime", () => {
-  const fill = (id: string, kind: string, more: Readonly<Record<string, string>> = {}) => {
+  const fillForm = (id: string, kind: string, more: Readonly<Record<string, string>> = {}) => {
     type(formField("id"), id);
     type(formField("kind"), kind);
     for (const [name, value] of Object.entries(more)) type(formField(name), value);
@@ -305,7 +305,7 @@ describe("the form that adds a runtime", () => {
     ["local-pi", { server: "openai-compatible", model: "m", address: ADDRESS }, { kind: "local-pi", local: { server: "openai-compatible", model: "m", baseUrl: ADDRESS } }, "pi"],
   ])("posts one signed %s entry as typed (%j), after one question", async (kind, more, entry, program) => {
     await open();
-    fill("new-one", kind, more);
+    fillForm("new-one", kind, more);
     agree = false;
     await click(addButton());
     const asked = String(confirm.mock.calls[0]?.[0]);
@@ -328,7 +328,7 @@ describe("the form that adds a runtime", () => {
 
   it.each(["second", "claude-code", "Second", "2nd", "constructor"])("shows an error for the id %s and sends nothing", async (id) => {
     await open();
-    fill(id, "codex");
+    fillForm(id, "codex");
     expect(formField("id").getAttribute("aria-invalid")).toBe("true");
     expect(addButton().disabled).toBe(true);
     await act(async () => void fireEvent.submit(form()));
@@ -339,7 +339,7 @@ describe("the form that adds a runtime", () => {
   it("shows the server's refusal and keeps what was typed", async () => {
     await open();
     routes["POST /api/admin/config"] = fail(409, "a runtime with this id is there");
-    fill("new-one", "codex", { command: "/opt/codex" });
+    fillForm("new-one", "codex", { command: "/opt/codex" });
     await click(addButton());
     expect(formStatus()).toBe("Not changed: a runtime with this id is there");
     expect([formField("id").value, chosen(formField("kind")), formField("command").value]).toEqual(["new-one", "codex", "/opt/codex"]);

@@ -10,12 +10,11 @@ import { changed } from "../../live";
 import { at, fail } from "../../test-fetch";
 import { stubWidth } from "../../test-media";
 import { dismissed, stubPasskey } from "../../test-passkey";
-import { choose, chosen } from "../../test-select";
+import { choose, chosen, fill } from "../../test-select";
 import { settingLabel } from "./SettingRow";
 import { barButton, barCommand, barError, barLine, barList, barRan, barSpoken } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 import { configView, helperRoles, SETTINGS_DEFAULTS, SETTINGS_VIEW as NO_TRACK } from "./test-defaults";
-import { fill } from "./test-row";
 
 const server = useConfigServer();
 const WORKERS = "maxWorkingSessions";

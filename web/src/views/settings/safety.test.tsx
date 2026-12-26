@@ -7,10 +7,10 @@ import { type ConfigView, configCommand, type RemoteView } from "../../../../src
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { App } from "../../App";
 import { at, type Call, fail, stubFetch } from "../../test-fetch";
-import { choose, chosen, optionsOf } from "../../test-select";
+import { chosen, fill, optionsOf } from "../../test-select";
 import { AREAS } from "./areas";
 import { settingLabel } from "./SettingRow";
-import { CHANGED, expectRow, fill } from "./test-row";
+import { CHANGED, expectRow } from "./test-row";
 import { barCommand, flipKey, saveKey, saveOf } from "./test-bar";
 import { CHOICES, configView, SETTINGS_DEFAULTS } from "./test-defaults";
 

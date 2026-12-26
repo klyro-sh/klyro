@@ -1,7 +1,6 @@
-import { fireEvent, within } from "@testing-library/react";
+import { within } from "@testing-library/react";
 import { expect } from "vitest";
 import { type SettingHelp, settingHelp } from "../../../../src/web/shared-settings-help";
-import { choose } from "../../test-select";
 import { SHOWN_ONLY } from "./areas";
 import { settingLabel } from "./SettingRow";
 
@@ -14,12 +13,6 @@ export const APPLIES = {
   restart: "Applies after klyro inbox serve restarts.",
   "remote-setup": "Applies the next time remote access is set up.",
 } as const satisfies Record<SettingHelp["takesEffect"], string>;
-
-/** Gives a field of any kind `value`: picks it in a dropdown, types it in any other. */
-export function fill(field: HTMLElement, value: string): void {
-  if (field.matches(".k-select")) choose(field, value);
-  else fireEvent.change(field, { target: { value } });
-}
 
 export const moreOf = (row: HTMLElement): HTMLDetailsElement => {
   const more = row.querySelector<HTMLDetailsElement>("details.setting-more");

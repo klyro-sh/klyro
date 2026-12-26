@@ -178,20 +178,24 @@ const HTML_TAGS = new Set(
 const DROPDOWN_TAGS = new Set(["select", "option"]);
 /** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
 const HOLE = "x-hole";
-/** A pseudo-class with an argument that is no selector, such as `:nth-child(odd)`. */
-const NO_SELECTOR_INSIDE = /:(?!(?:is|not|where|has)\()[\w-]+\([^()]*\)/g;
+/** What only a selector holds: an attribute, a child combinator, an escape, or a class, id or pseudo-class. */
+const SELECTOR_MARK = /[[\]>\\]|[.#:][a-z_-]/i;
+/** The tag where a selector names one: at the start, or after a space, a combinator, a comma or an opening bracket. */
+const DROPDOWN_TAG = /(?:^|[\s>+~,(])(?:select|option)(?![\w-])/;
 
 /**
- * Whether `text` reads as a CSS selector that names the tag `select` or `option`: without its quoted parts, attributes,
- * classes, ids and pseudo-classes, only tags are left, and one of them is that tag. Any other word makes it a sentence.
- * It does not see a selector with an escaped character, or one put together from several strings; a tag by itself is a
- * word, so it is none. A text of nothing but the names of tags, such as "label option", counts as a selector.
+ * Whether `text` reads as a CSS selector that names the tag `select` or `option`. A text with that word where a tag
+ * stands counts when it holds anything only a selector holds, so a form this does not know fails the test and does not
+ * pass unseen. One without counts when each of its words is an HTML tag, as in "input, select". A tag by itself is a word,
+ * so it is none. A selector put together from several strings is not seen.
  */
 function selectsDropdownTag(text: string): boolean {
-  if (/^\s*[a-z]+\s*$/i.test(text)) return false;
-  const bare = text.replace(/"[^"]*"|'[^']*'/g, "").replace(NO_SELECTOR_INSIDE, " ").replace(/\[[^\]]*\]|::?[\w-]+|[.#][\w-]+/g, " ");
-  const tags = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE);
-  return tags.every((tag) => HTML_TAGS.has(tag)) && tags.some((tag) => DROPDOWN_TAGS.has(tag));
+  const unquoted = text.replace(/"[^"]*"|'[^']*'/g, "").trim();
+  // Attributes, classes, ids and pseudo-classes may hold the word and name no tag.
+  if (!DROPDOWN_TAG.test(unquoted.replace(/\[[^\]]*\]|[.#:][\w-]+/g, " . "))) return false;
+  if (SELECTOR_MARK.test(unquoted)) return true;
+  const words = unquoted.split(/[\s+~,()*]+/).filter((word) => word !== "");
+  return words.length > 1 && words.every((word) => word === HOLE || HTML_TAGS.has(word));
 }
 
 /** Why a string finds or builds a dropdown by its tag, or undefined. */
