@@ -172,7 +172,7 @@ const FINDING = {
   id: "R1", severity: "high", file: "src/a.ts", line: 2, title: "Shell injection", scenario: "A branch named x;rm runs rm.", confidence: "high", verdict: "confirmed",
   disposition: { kind: "fixed", commit: HEAD.slice(0, 7) },
 };
-const deferredTo = (issue: unknown) => ({ ...FINDING, disposition: { kind: "deferred", reason: "Needs its own issue, see there.", issue } });
+const deferredTo = (issue: unknown, over: Record<string, unknown> = {}, reason = "Needs its own issue, see there.") => ({ ...FINDING, ...over, disposition: { kind: "deferred", reason, issue } });
 
 /** Ticket o/r#2's worktree and its record in Klyro's clone, as git writes them. */
 async function worktree(w: World): Promise<string> {
@@ -314,6 +314,27 @@ describe("klyro check report --change", () => {
     expect(w.gh.requests).toEqual([]);
     expect((await w.report("review", await w.file([deferredTo(12)]))).failed).toBe(false);
     expect(w.pull.body).toContain("Deferred to #12:");
+  });
+
+  it("refuses a title or a reason that would close the follow-up when the pull request merges, before any request", async () => {
+    const w = await world();
+    const closing = [
+      deferredTo(12, {}, "Out of scope here. Fixes #12 later."),
+      deferredTo(12, {}, "This closes O/R#12 later."),
+      deferredTo(12, {}, "Resolved: https://github.com/o/r/issues/12"),
+      deferredTo(12, { title: "We fix #12 in its own PR" }),
+    ];
+    for (const finding of closing) {
+      const refused = await w.report("review", await w.file([finding]));
+      expect(refused.failed).toBe(true);
+      expect(refused.output).toContain("R1: its title or reason would close #12 when the PR merges; reword it");
+    }
+    expect(w.gh.requests).toEqual([]);
+    expect(w.pull.body).toBe(w.body);
+    // Another issue's number, another repository's, and a mention without a closing word are not the follow-up's closing.
+    for (const reason of ["Out of scope here, see #12.", "Fixed #123 before; the rest is there.", "It fixes x/y#12, not this."]) {
+      expect((await w.report("review", await w.file([deferredTo(12, {}, reason)]))).failed, reason).toBe(false);
+    }
   });
 
   it("refuses a --file no session may read", async () => {

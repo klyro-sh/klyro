@@ -1,6 +1,8 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
-import { type TicketRef, ticketShortId } from "../refs.js";
+import { closingReferences } from "../github/closing.js";
+import { githubParts, ticketFromParts } from "../github/refs.js";
+import { type ChangeRef, sameTicket, type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
@@ -126,22 +128,31 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
     if (team === undefined) return [`${f.id}: ${id} is a Linear issue's id, but the ticket is not on Linear; give the number of the follow-up's GitHub issue`];
     if (!id.startsWith(team)) return [`${f.id}: ${id} is not an issue of the ticket's own Linear team, whose ids start with ${team}`];
     if (id === own) return [`${f.id}: ${id} is the ticket itself; name the follow-up it is deferred to`];
-    // The whole line too: a backtick in one field can end a code span that hides a closing word in another.
-    const texts = [inline(f.title, 200), dispositionText(f), findingLine(f)];
-    const names = (read: typeof trackerClosings) => texts.some((text) => read(text, ticket)?.includes(id) === true);
+    const names = (read: typeof trackerClosings) => shownTexts(f).some((text) => read(text, ticket)?.includes(id) === true);
     if (names(trackerLinks)) return [`${f.id}: its title or reason would link the PR to ${id}, and the clerk does not merge a PR linked to a second issue; reword it without a linking word such as "part of" or "related to" before the id`];
     return names(trackerClosings) ? [`${f.id}: its title or reason would close ${id} when the PR merges; reword it without a closing word such as "fix" before the id`] : [];
   });
 }
 
-/** The same for a report on a pull request named by itself: its fixes go to a GitHub repo, so only a number fits. */
-export function changeFollowUpProblems(file: FindingsFile): string[] {
-  return file.findings.flatMap(({ id, disposition }) =>
-    disposition.kind === "deferred" && typeof disposition.issue === "string"
-      ? [`${id}: ${disposition.issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`]
-      : [],
-  );
+/**
+ * The same for a report on a pull request named by itself: its fixes go to a
+ * GitHub repo, so only a number fits, and nothing the PR body would say about
+ * the finding closes that issue when the pull request merges.
+ */
+export function changeFollowUpProblems(file: FindingsFile, change: ChangeRef): string[] {
+  const at = githubParts(change);
+  return file.findings.flatMap((f) => {
+    if (f.disposition.kind !== "deferred") return [];
+    const { issue } = f.disposition;
+    if (typeof issue === "string") return [`${f.id}: ${issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`];
+    const followUp = ticketFromParts({ ...at, number: issue });
+    const closes = shownTexts(f).some((text) => closingReferences(text, followUp).some((ref) => sameTicket(ref, followUp)));
+    return closes ? [`${f.id}: its title or reason would close #${issue} when the PR merges; reword it without a closing word such as "fix" before the number`] : [];
+  });
 }
+
+/** What the PR body shows of a finding. The whole line too: a backtick in one field can end a code span that hides a closing word in another. */
+const shownTexts = (f: Finding): string[] => [inline(f.title, 200), dispositionText(f), findingLine(f)];
 
 export interface Settlement {
   readonly state: "success" | "failure";

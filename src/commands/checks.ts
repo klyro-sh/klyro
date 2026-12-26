@@ -209,7 +209,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       if (parsed.file === undefined) return refuse(`${options.file} is not a valid findings file`, parsed.problems);
       const misfit = (name: string, problems: readonly string[]) => refuse(`${options.file} defers findings to follow-ups that do not fit ${name}`, problems);
       if (change !== undefined) {
-        const problems = changeFollowUpProblems(parsed.file);
+        const problems = changeFollowUpProblems(parsed.file, change);
         if (problems.length > 0) return misfit(formatChangeRef(change), problems);
         return reportFindings(kind, parsed.file, await readRecorded(change), { hints: changeHints(change) });
       }
