@@ -24,7 +24,8 @@ import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBM
 import { numberedSteps } from "../tickets/brief.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
-import { githubParts } from "../github/refs.js";
+import { closingReferences } from "../github/closing.js";
+import { githubParts, ticketFromParts } from "../github/refs.js";
 import { type ChangeRef, changeRepoKey, changeUrl, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
 import { type CachedPull, getLinked } from "../github/linked-cache.js";
 
@@ -208,7 +209,9 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
       };
       if (parsed.file === undefined) return refuse(`${options.file} is not a valid findings file`, parsed.problems);
       if (change !== undefined) {
-        const problems = changeFindingProblems(parsed.file, change);
+        const own = githubParts(change);
+        const closes = (text: string) => closingReferences(text, ticketFromParts(own)).map(formatTicketRef);
+        const problems = changeFindingProblems(parsed.file, { number: own.number, closes });
         if (problems.length > 0) return refuse(`${options.file} holds findings that do not fit ${formatChangeRef(change)}`, problems);
         return reportFindings(kind, parsed.file, await readRecorded(change), { hints: changeHints(change) });
       }

@@ -316,6 +316,15 @@ describe("klyro check report --change", () => {
     expect(w.pull.body).toContain("Deferred to #12:");
   });
 
+  it("refuses a finding deferred to the pull request itself, before any request", async () => {
+    const w = await world();
+    const refused = await w.report("review", await w.file([deferredTo(10)]));
+    expect(refused.failed).toBe(true);
+    expect(refused.output).toContain("R1: #10 is the pull request itself; name the follow-up it is deferred to");
+    expect(w.gh.requests).toEqual([]);
+    expect(w.pull.body).toBe(w.body);
+  });
+
   it("refuses a title or a reason that would close an issue when the pull request merges, before any request", async () => {
     const w = await world();
     const declined = (reason: string) => ({ ...FINDING, disposition: { kind: "declined", reason } });

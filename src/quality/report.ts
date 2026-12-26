@@ -1,8 +1,6 @@
 import { z } from "zod";
 import type { RunResult } from "../exec.js";
-import { closingReferences } from "../github/closing.js";
-import { githubParts, ticketFromParts } from "../github/refs.js";
-import { type ChangeRef, formatTicketRef, type TicketRef, ticketShortId } from "../refs.js";
+import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
@@ -134,19 +132,26 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
   });
 }
 
+/** A pull request named by itself, as the check of its findings needs it. */
+export interface ReportedChange {
+  readonly number: number;
+  /** The issues that `text` in its body closes when it merges, by its code host's rules. */
+  readonly closes: (text: string) => readonly string[];
+}
+
 /**
  * The same for a report on a pull request named by itself: its fixes go to a
- * GitHub repo, so only a number fits. No finding may close an issue at all:
+ * GitHub repo, so only a number fits, and not its own. No finding may close an issue at all:
  * the security and the review report share the PR body, so the words of one can
  * close a follow-up only the other names.
  */
-export function changeFindingProblems(file: FindingsFile, change: ChangeRef): string[] {
-  const at = ticketFromParts(githubParts(change));
+export function changeFindingProblems(file: FindingsFile, change: ReportedChange): string[] {
   return file.findings.flatMap((f) => {
     if (f.disposition.kind === "deferred" && typeof f.disposition.issue === "string") {
       return [`${f.id}: ${f.disposition.issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`];
     }
-    const closed = new Set(shownTexts(f).flatMap((text) => closingReferences(text, at).map(formatTicketRef)));
+    if (f.disposition.kind === "deferred" && f.disposition.issue === change.number) return [`${f.id}: #${change.number} is the pull request itself; name the follow-up it is deferred to`];
+    const closed = new Set(shownTexts(f).flatMap(change.closes));
     return [...closed].map((issue) => `${f.id}: its title or reason would close ${issue} when the PR merges; reword it without a closing word such as "fix" before the issue`);
   });
 }
