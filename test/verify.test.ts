@@ -408,13 +408,13 @@ describe("klyro verify: signatures", () => {
   });
 });
 
-it("packTarballs runs npm pack on the URLs, in the folder", async () => {
+it("packTarballs runs npm pack on the URLs, with the folder as npm's project so that no config above it is read", async () => {
   const run = vi.fn<Runner>(async () => OK);
   await expect(packTarballs(run)([urlOf("a"), urlOf("b")], "/fetched")).resolves.toEqual(OK);
   expect(run.mock.calls).toEqual([
     [
       "npm",
-      ["pack", "--loglevel=error", "--prefer-offline", "--ignore-scripts", "--allow-remote=all", `--registry=${REGISTRY}`, "--pack-destination", "/fetched", urlOf("a"), urlOf("b")],
+      ["pack", "--loglevel=error", "--prefer-offline", "--ignore-scripts", "--allow-remote=all", `--registry=${REGISTRY}`, "--prefix=/fetched", "--pack-destination", "/fetched", urlOf("a"), urlOf("b")],
       { cwd: "/fetched", timeoutMs: 600_000 },
     ],
   ]);

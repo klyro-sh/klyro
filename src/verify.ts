@@ -78,7 +78,8 @@ export async function recordVerify(stateDir: string, result: VerifyResult): Prom
 export function packTarballs(run: Runner): VerifyDeps["fetchTarballs"] {
   // npm 12 refuses a URL without --allow-remote=all; every URL passed here is on the registry.
   const options = ["--loglevel=error", "--prefer-offline", "--ignore-scripts", "--allow-remote=all", `--registry=${REGISTRY}`];
-  return (urls, dir) => run("npm", ["pack", ...options, "--pack-destination", dir, ...urls], { cwd: dir, timeoutMs: PACK_TIMEOUT_MS });
+  // Without --prefix npm looks for a project in the folders above `dir`, and would take its config from a shared temp folder.
+  return (urls, dir) => run("npm", ["pack", ...options, `--prefix=${dir}`, "--pack-destination", dir, ...urls], { cwd: dir, timeoutMs: PACK_TIMEOUT_MS });
 }
 
 /** Why an npm run failed, in one line. */
