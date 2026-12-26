@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import { type ConfigView, configCommand } from "../../../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../../../src/web/shared-settings-help";
 import { fail } from "../../test-fetch";
+import { choose, chosen, optionsOf } from "../../test-select";
 import { barButton, barCommand, saveKey, saveOf } from "./test-bar";
 import { click, rowOf, useConfigServer } from "./test-config-server";
 import { configView } from "./test-defaults";
@@ -27,10 +28,10 @@ const add = async (repo: string) => {
   await click(button("Add"));
 };
 const repos = () => [...row().querySelectorAll(".k-list-text")].map((e) => e.textContent);
-const selects = () => [...row().querySelectorAll("select")];
-const hostOf = (repo: string) => within(row()).getByLabelText(`Code host of ${repo}`) as HTMLSelectElement;
-const pick = (repo: string, host: string) => fireEvent.change(hostOf(repo), { target: { value: host } });
-const offered = (repo: string) => [...hostOf(repo).options].map((o) => o.value);
+const selects = () => [...row().querySelectorAll(".k-select")];
+const hostOf = (repo: string) => within(row()).getByLabelText(`Code host of ${repo}`);
+const pick = (repo: string, host: string) => choose(hostOf(repo), host);
+const offered = (repo: string) => optionsOf(hostOf(repo)).map((o) => o.value);
 const line = () => row().querySelector(".setting-hosts")?.textContent;
 const result = () => row().querySelector("p.status")?.textContent;
 const values = (hosts: object) => ({ [KEY]: JSON.stringify(hosts) });
@@ -125,11 +126,11 @@ describe("the code host per repo", () => {
   it("has a dropdown per repo with two choices, and the line only for an empty list", async () => {
     await server.open(PATH, { view: withHosts(SAVED, TWO, "other") });
     expect(selects()).toHaveLength(2);
-    expect([hostOf("o/b").value, hostOf("o/a").value]).toEqual(["github", "other"]);
+    expect([chosen(hostOf("o/b")), chosen(hostOf("o/a"))]).toEqual(["github", "other"]);
     expect(offered("o/b")).toEqual(TWO);
     expect(line()).toBeUndefined();
     await add("o/new");
-    expect(hostOf("o/new").value).toBe("other");
+    expect(chosen(hostOf("o/new"))).toBe("other");
     await reset();
     expect(line()).toBe("Every repo is on other, the default.");
   });
@@ -138,7 +139,7 @@ describe("the code host per repo", () => {
     await server.open(PATH, { view: withHosts({}, TWO, "gone") });
     expect(line()).toBe("Every repo is on gone, the default.");
     await add("o/r");
-    expect(hostOf("o/r").value).toBe("github");
+    expect(chosen(hostOf("o/r"))).toBe("github");
   });
 
   it.each(["null", "1", '""', "not JSON"])("names no default host while the one it is sent is %s, and still adds a repo", async (value) => {
@@ -146,13 +147,13 @@ describe("the code host per repo", () => {
     await server.open(PATH, { view: { ...view, fields: view.fields.map((f) => (f.key === "providers.codeHost" ? { ...f, value } : f)) } });
     expect(line()).toBeUndefined();
     await add("o/r");
-    expect(hostOf("o/r").value).toBe("github");
+    expect(chosen(hostOf("o/r"))).toBe("github");
   });
 
   it("shows a saved host that is no choice, and offers it until another is saved", async () => {
     await server.open(PATH, { values: values({ "o/a": "gone", "o/b": "github" }) });
     expect(selects()).toHaveLength(1);
-    expect(hostOf("o/a").value).toBe("gone");
+    expect(chosen(hostOf("o/a"))).toBe("gone");
     expect(offered("o/a")).toEqual(["gone", "github"]);
     expect(line()).toBeUndefined();
     pick("o/a", "github");
@@ -166,7 +167,7 @@ describe("the code host per repo", () => {
   it.each(["null", "[]", '{"o/r":1}', '{"<img src=x>":"github"}'])("shows the bad value %s as text, and Reset saves {}", async (bad) => {
     await server.open(PATH, { values: { [KEY]: bad } });
     expect(row().querySelector(".setting-value")?.textContent).toBe(bad);
-    expect(row().querySelector(".k-list-add, select, img")).toBeNull();
+    expect(row().querySelector(".k-list-add, .k-select, img")).toBeNull();
     await reset();
     await saveKey(KEY);
     expect(sent()).toEqual(signedAndPosted("{}"));
