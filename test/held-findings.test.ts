@@ -484,6 +484,26 @@ describe("the held-finding question", () => {
     expect(question).toMatchObject({ session: "clerk", kind: "approval", askFirst: "merge", pr: PR, recommended: "fix" });
   });
 
+  it("says that an accept gives no approval and what the owner must do then", () => {
+    const question = findingQuestion(TRACK, TICKET, LINKED, FINDING);
+    const accept = (question.options as Array<{ id: string; effect: string; example: string }>).find((o) => o.id === "accept");
+    expect(accept?.effect).toContain("it does not approve a PR with an accepted finding");
+    expect(accept?.example).toContain("have another account with write access approve its head");
+    expect(accept?.example).toContain("or merge it yourself on GitHub");
+    expect(accept?.example).not.toContain("once it approves");
+    // The clerk reads the reviewer the owner signed for back from this text.
+    expect(signedMention(question as Parameters<typeof signedMention>[0])).toBe(FINDING.mention);
+  });
+
+  it("holds for the installed @zuke/ai: a clean head with an accepted finding is held for a person", async () => {
+    // Not exported: a new version that changes this makes the question's text wrong.
+    const { decide } = (await import(new URL("../node_modules/@zuke/ai/src/approval.js", import.meta.url).href)) as { decide: (facts: unknown[], now: unknown) => { kind: string } };
+    const clean = { head: HEAD, findings: 0, complete: true, tripped: false };
+    const now = { sha: HEAD, base: "main" };
+    expect(decide([{ ...clean, accepted: new Set() }], now).kind).toBe("approve");
+    expect(decide([{ ...clean, accepted: new Set([FINDING.id]) }], now)).toEqual({ kind: "held", reason: "a maintainer accepted 1 finding, so a person approves" });
+  });
+
   it("for a finding with no thread, names the reviewer's comment and quotes its reason", () => {
     const question = findingQuestion(TRACK, TICKET, LINKED, STATE_FINDING);
     expect(postProblems(question)).toEqual([]);
