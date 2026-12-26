@@ -130,7 +130,7 @@ export const nowSchema = z
     sessionsError: z.string().optional(),
     health: z.array(health),
     jobs: z
-      .strictObject({ runnerMinutes: z.number().int(), clerkMinutes: z.number() })
+      .strictObject({ runnerMinutes: z.number().int(), clerkMinutes: z.number().int() })
       .optional()
       .describe("How often the runner and the clerk run by themselves; absent when the config could not be read"),
   })

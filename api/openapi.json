@@ -6305,7 +6305,9 @@
                 "maximum": 9007199254740991
               },
               "clerkMinutes": {
-                "type": "number"
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
               }
             },
             "required": [
