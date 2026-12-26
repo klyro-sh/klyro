@@ -771,7 +771,9 @@ These rules hold across the whole section.
 | --- | --- |
 | klyro-sh/klyro#323 | [The secret store](#the-secret-store) with SOPS and age, `klyro secret set`, and the shortest value it takes in [Redaction and leak detection](#redaction-and-leak-detection) |
 | klyro-sh/klyro#324 | [Environments](#environments): their entries, bindings and signatures |
-| klyro-sh/klyro#325 | [The egress proxy](#the-egress-proxy) |
+| klyro-sh/klyro#325 | [The egress proxy](#the-egress-proxy): its filter, as a library that nothing runs yet |
+| klyro-sh/klyro#839 | [The egress proxy](#the-egress-proxy): the process that runs one instance per session, its session files and its log |
+| klyro-sh/klyro#838 | [The egress proxy](#the-egress-proxy): the setting that sends a worker's network through it, and the token in the worker's commands |
 | klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority and the `secret-misuse` event |
 | klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
 | klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
@@ -816,12 +818,23 @@ A placeholder stands in the worker's environment where the value would be, and n
 
 ### The egress proxy
 
-The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it.
+The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it. Its filter is built, as the library `src/egress/`. Nothing runs it yet: klyro-sh/klyro#839 runs it for every session, and klyro-sh/klyro#838 sends the workers' network through it (both planned).
 
-- **One connection, one session.** The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session. A connection it cannot tie to a session is refused.
+- **One connection, one session.** The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session: a local port of the session's own together with a token. On macOS a sandboxed command may connect to its own session's proxy port and to no other local port. A connection it cannot tie to a session is refused.
 - **The same allowlist.** It enforces exactly the allowlist of "[Session sandbox](#session-sandbox)" (the default hosts and `sessions.network.allow`), so turning it on widens nothing. A secret's host must be on that allowlist.
 - **Part of Klyro, in TypeScript.** "[Goals](#goals)" allows no Python, so it is no mitmproxy addon.
-- The proxy library, and how the proxy meets macOS's rule against local ports in the sandbox, are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+- **Built on `proxy-chain`,** pinned: an open-source proxy library by Apify, which takes Klyro's own lookup for each request and can hand a CONNECT to a server of Klyro's. Its SOCKS and upstream-proxy features stay unused.
+
+What an instance does, given a port, a token and a list of hosts:
+
+- **It listens on 127.0.0.1 only,** and its hosts never change: a new list means a new instance.
+- **The token.** A request carries `Proxy-Authorization: Basic` with the user `klyro` and the token. Without them it gets 407, with nothing looked up or dialed. The token never goes to a target, into an answer or to a callback.
+- **Requests.** `CONNECT host:port` and plain `http://` requests. It ends no TLS and reads nothing inside a tunnel. Anything else, a plain request for an `https://` address included, gets 400.
+- **Hosts.** An entry has the form of `sessions.network.allow`: an exact name, an IPv4 address, or `*.example.com`, which matches subdomains at any depth, never `example.com` and never an address. With `:port` it allows that port only. Every IPv6 literal is refused. A CONNECT to an unusual spelling of an IPv4 address, such as `0x7f.1`, is refused; on a plain request it is checked as the address it means.
+- **Plain requests.** The target gets the checked host as its `Host`, whatever the client sent. The headers `Connection` names are dropped, but for those that frame the body, so that a body cannot reach the target as a second request. A request that asks for an upgrade is refused.
+- **Addresses.** Klyro looks a name up once per request, checks the answer and dials only a checked address, so DNS rebinding gains nothing. A name may not lead to this machine (loopback, the unspecified addresses, any address of its own interfaces, Tailscale's `100.100.100.100`), to link-local, multicast or broadcast addresses, or to a cloud's metadata address, also when one is written inside an IPv6 address. The exception is an address an entry names itself, on a port that entry allows, and loopback for a listed `localhost` or name under it. Private networks stay allowed.
+- **Answers.** A refusal is 403, a name that does not resolve or a failed CONNECT dial 502, and a lookup or CONNECT dial past its limit 504, each with one line that holds no address. A failed dial of a plain request keeps the library's own codes. Whoever starts an instance is told the host, port and reason of each 403, and nothing else of the request.
+- **Limits per instance.** 256 open client connections, one request at a time on each; the first request within 10 seconds of the connection; 30 seconds for a lookup and 30 for a dial; 2 lookups at once. An open tunnel has no idle limit; once one side has closed, the other has 30 seconds without progress. No connection to a target is kept for a later request.
 
 ### Injection
 
@@ -838,7 +851,7 @@ The proxy swaps a placeholder for its value only when all of this holds:
 - It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
 - Its private key stays where no session can read it.
 - It is made again when a host outside its constraints is added. A running session keeps the old one until its next start.
-- Its algorithm and lifetime are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+- Its algorithm and lifetime are left to klyro-sh/klyro#327.
 
 **Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list.
 
