@@ -5,6 +5,7 @@ import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
 import { runProcess } from "../src/exec.js";
 import { guardBash, pluginDir } from "../src/plugin/hooks.js";
+import { ROLE_HELP } from "../src/web/shared-role-help.js";
 import { readAgents, rolesView, routedHelpersBlock, sessionSystemText } from "../src/roles.js";
 import { helperRuntime, READ_ONLY_HELPERS, routedHelpers, RUNTIME_CAPABILITY_SETS, RUNTIME_CATALOGS } from "../src/runtimes/catalog.js";
 import type { RuntimeCapability, RuntimeCatalog } from "../src/runtimes/types.js";
@@ -111,16 +112,29 @@ describe("a helper's runtime on the Roles page and in klyro role list", () => {
     return out.join("");
   };
   const UNBOUND = `manager  session  model default  effort default  auto-compact 50%  remote-control owner  no additions
+  ${ROLE_HELP.manager?.does}
 worker  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
+  ${ROLE_HELP.worker?.does}
 worker.small  variant  model worker's  effort worker's
+  ${ROLE_HELP.worker?.small}
 triage  session  model default  effort default  auto-compact claude-default  remote-control off  no additions
+  ${ROLE_HELP.triage?.does}
 klyro-brief-reviewer  agent  model opus (shipped)  no additions
+  ${ROLE_HELP["klyro-brief-reviewer"]?.does}
 klyro-code-reviewer  agent  model opus (shipped)  no additions
+  ${ROLE_HELP["klyro-code-reviewer"]?.does}
 klyro-editor  agent  model sonnet (shipped)  no additions
+  ${ROLE_HELP["klyro-editor"]?.does}
 klyro-gatherer  agent  model sonnet (shipped)  no additions
+  ${ROLE_HELP["klyro-gatherer"]?.does}
 klyro-lookup  agent  model haiku (shipped)  no additions
+  ${ROLE_HELP["klyro-lookup"]?.does}
 klyro-premise-checker  agent  model opus (shipped)  no additions
+  ${ROLE_HELP["klyro-premise-checker"]?.does}
 klyro-security-reviewer  agent  model opus (shipped)  no additions
+  ${ROLE_HELP["klyro-security-reviewer"]?.does}
+blind-pick  one-shot  runtime claude-code  model default
+  ${ROLE_HELP["blind-pick"]?.does}
 `;
   const line = (was: string, is: string) => UNBOUND.replace(was, is);
 

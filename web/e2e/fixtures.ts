@@ -498,9 +498,17 @@ export const settings = {
   },
 } satisfies SettingsView;
 
+/** A helper agent as its file ships it, bound to no runtime of its own. */
+const shippedHelper = (name: string, shippedModel: string, tools: string) =>
+  ({ name, kind: "agent", model: null, shippedModel, tools, choices: { ...choices, effortLevels: [], autoCompact: false, remoteControl: false }, shipped: "Does one job.", additions: "" }) as const;
+const READS = "Read, Grep, Glob";
+
 export const roles = {
   roles: [
     { name: "manager", kind: "session", model: "opus", effort: "high", autoCompactPercent: null, remoteControl: "off", choices, shipped: LONG_TITLE, additions: "" },
+    { name: "worker", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Builds one ticket.", additions: "" },
+    { name: "triage", kind: "session", model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices, shipped: "Finds causes.", additions: "" },
+    { ...shippedHelper("klyro-brief-reviewer", "opus", READS), runtime: null },
     {
       name: "klyro-code-reviewer",
       kind: "agent",
@@ -512,6 +520,11 @@ export const roles = {
       shipped: "Reviews one diff.",
       additions: `Name the file and line, such as ${LONG_BRANCH}.`,
     },
+    shippedHelper("klyro-editor", "sonnet", `${READS}, Bash, Edit, Write`),
+    shippedHelper("klyro-gatherer", "sonnet", `${READS}, Bash`),
+    shippedHelper("klyro-lookup", "haiku", `${READS}, Bash`),
+    { ...shippedHelper("klyro-premise-checker", "opus", READS), runtime: null },
+    { ...shippedHelper("klyro-security-reviewer", "opus", READS), runtime: null },
   ],
   maxAdditions: 4000,
   passkey: true,

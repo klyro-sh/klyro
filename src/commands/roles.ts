@@ -4,6 +4,8 @@ import { loadConfig, parseConfig } from "../config.js";
 import { type ContextDeps, settingsService } from "../context.js";
 import { pluginDir } from "../plugin/hooks.js";
 import { checkRole, effectivePrompt, isSessionRole, readAdditions, RoleError, rolesView, rulesAppendix, shippedPrompt, SMALL_WORKER } from "../roles.js";
+import { blindPickRuntime } from "../runtimes/index.js";
+import { BLIND_PICK, roleHelp, type RoleHelp, roleHelpParts } from "../web/shared-role-help.js";
 import { type RoleView, unsetModel } from "../web/shared.js";
 import type { CommandIo } from "./tracks.js";
 
@@ -14,6 +16,12 @@ function unsetModelText(role: RoleView): string {
   return model === null ? "runtime's default" : `${model} (shipped)`;
 }
 
+/** A role's help as `klyro role show` prints it: what it does, then the four parts the Roles page has. */
+function helpText(help: RoleHelp): string {
+  const parts = roleHelpParts(help).map(({ label, text, example }) => `${label}: ${text}${example === undefined ? "" : ` Example: "${example}"`}`);
+  return [help.does, ...parts, ...(help.small === undefined ? [] : [`Small tickets: ${help.small}`])].join("\n");
+}
+
 /** `klyro role …`: each role's settings and the owner's prompt additions (SPEC "Roles"). */
 export function registerRoleCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
@@ -22,8 +30,11 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
 
   role
     .command("list")
-    .description("List the roles with their settings and how long your additions are")
+    .description("List the roles: what each one does, its settings and how long your additions are")
     .action(async () => {
+      const printHelp = (text: string | undefined) => {
+        if (text !== undefined) print(`  ${text}`);
+      };
       const { config } = await loadConfig(deps.paths.configFile);
       const view = await rolesView({ pluginDir: plugin, configDir: deps.paths.configDir, config, passkey: false });
       for (const r of view.roles) {
@@ -34,23 +45,31 @@ export function registerRoleCommands(program: Command, deps: ContextDeps, io: Co
         const remote = r.remoteControl === undefined ? "" : `  remote-control ${r.remoteControl}`;
         const additions = r.additions === "" ? "no additions" : `additions ${r.additions.length} characters`;
         print(`${r.name}  ${r.kind}${runtime}  model ${model}${effort}${compact}${remote}  ${additions}`);
+        printHelp(roleHelp(r.name)?.does);
         if (r.name === "worker") {
           const small = config.sessions.worker.small;
           print(`${SMALL_WORKER}  variant  model ${small.model ?? "worker's"}  effort ${small.effort ?? "worker's"}`);
+          printHelp(roleHelp(r.name)?.small);
         }
       }
+      print(`${BLIND_PICK}  one-shot  runtime ${blindPickRuntime(config)}  model ${config.inbox.blindPickModel ?? "default"}`);
+      printHelp(roleHelp(BLIND_PICK)?.does);
     });
 
   role
     .command("show <role>")
-    .description("Print a role's effective prompt: what Klyro ships, then your additions")
+    .description("Print what a role does and when to change its settings, then its effective prompt: what Klyro ships, then your additions")
     .action(async (name: string) => {
+      const help = roleHelp(name);
+      // The blind pick has no prompt, and checkRole refuses it.
+      if (name === BLIND_PICK && help !== undefined) return print(helpText(help));
       await checkRole(plugin, name);
       // A session role's rules end with its runtime's appendix; a helper agent's file has none.
       // A config that does not load falls back to the default runtime's, so the prompt still shows.
       const config = isSessionRole(name) ? await loadConfig(deps.paths.configFile).then((c) => c.config, () => parseConfig({})) : undefined;
       const appendix = config !== undefined && isSessionRole(name) ? rulesAppendix(config, name) : null;
-      print(effectivePrompt(await shippedPrompt(plugin, name, appendix), name, await readAdditions(deps.paths.configDir, name)));
+      const prompt = effectivePrompt(await shippedPrompt(plugin, name, appendix), name, await readAdditions(deps.paths.configDir, name));
+      print(help === undefined ? prompt : `${helpText(help)}\n\nEffective prompt:\n${prompt}`);
     });
 
   role

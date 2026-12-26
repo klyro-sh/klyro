@@ -4,6 +4,7 @@
 import { act, cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RolesView } from "../../src/web/shared";
+import { ROLE_HELP, roleHelpParts } from "../../src/web/shared-role-help";
 import { type ConfigField, type ConfigView, configStaysOnMac, type HealthView, type RemoteView } from "../../src/web/shared-admin";
 import { SETTINGS_HELP } from "../../src/web/shared-settings-help";
 import { App } from "./App";
@@ -344,6 +345,21 @@ describe("what stays on the Mac", () => {
     expect(document.querySelector("form.setting-form")).toBeNull();
     expect(screen.queryByRole("button", { name: /^Remove the runtime/, hidden: true })).toBeNull();
     expect(sent()).toEqual([]);
+  });
+
+  it("shows what each role does and when to change it, as the Mac does", async () => {
+    serve(true);
+    const view = rolesView(true);
+    const listed = new Set(view.roles.map((r) => r.name));
+    const others = Object.keys(ROLE_HELP).filter((name) => name.startsWith("klyro-") && !listed.has(name));
+    routes["GET /api/roles"] = { ...view, roles: [...view.roles, ...others.map((name) => ({ name, kind: "agent", model: null, choices: CHOICES, shipped: "Helps.", additions: "" }))] };
+    await open("/settings?section=roles");
+    await waitFor(() => expect(document.querySelectorAll(".setting-role")).toHaveLength(Object.keys(ROLE_HELP).length));
+    const text = [...document.querySelectorAll(".setting-role")].map((role) => role.textContent).join("\n");
+    for (const [name, help] of Object.entries(ROLE_HELP)) {
+      for (const part of [help.does, ...roleHelpParts(help).flatMap((p) => [p.label, p.text, ...(p.example === undefined ? [] : [p.example])])]) expect(text, name).toContain(part);
+    }
+    expect(text).toContain(`${ROLE_HELP.worker?.small} Empty uses the worker's.`);
   });
 
   it("changes the blind pick's model with the device's own passkey", async () => {
