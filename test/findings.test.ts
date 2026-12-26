@@ -173,6 +173,16 @@ describe("FindingStore.expire", () => {
     expect(await s.findings.expire(30)).toEqual([]);
   });
 
+  it.each([0, -1, 1.5, Number.NaN])("closes none and leaves the file as it is for %s days", async (days) => {
+    const s = await store();
+    await s.findings.add(BASE);
+    const before = await readFile(findingsFile(s.stateDir), "utf8");
+    s.clock.time = day(3650);
+    expect(await s.findings.expire(days)).toEqual([]);
+    expect(await s.findings.expire(days, { dryRun: true })).toEqual([]);
+    expect(await readFile(findingsFile(s.stateDir), "utf8")).toBe(before);
+  });
+
   it("never closes one two sessions saw, one with an unfinished promotion, a dismissed or a promoted one", async () => {
     const s = await store();
     const promoted = { track: "o/r#1", by: "m1", startedAt: START, body: "b", bodyHash: "0".repeat(64) };

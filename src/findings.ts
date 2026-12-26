@@ -206,9 +206,12 @@ export class FindingStore {
   /**
    * Closes the open findings one session saw and none reported again for
    * `days` days, in one write; writes nothing when there are none. A dry run
-   * only says which. It reads dates, counts and records, never a text.
+   * only says which. It reads dates, counts and records, never a text. It
+   * closes none unless `days` is a whole number from 1 up: 0 is off, and the
+   * file's schema refuses anything else.
    */
   async expire(days: number, options: { dryRun?: boolean } = {}): Promise<ExpiredFinding[]> {
+    if (!Number.isSafeInteger(days) || days < 1) return [];
     const due = (findings: readonly LoggedFinding[]) => {
       const now = this.deps.clock.now();
       return findings.flatMap((finding) => {
