@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { addBoardTools, boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -161,12 +161,9 @@ describe("the Board's checks", () => {
   const TOKENS = { "--panel": "rgb(1, 1, 1)", "--line": "rgb(2, 2, 2)", "--bg": "rgb(3, 3, 3)", "--accent-soft": "rgb(4, 4, 4)", "--warn-edge": "rgb(5, 5, 5)", "--radius": "12px", "--space-7": "20px" };
   beforeEach(() => {
     for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(name, value);
-    addBoardTools();
   });
-  afterEach(() => {
-    document.documentElement.removeAttribute("style");
-    Reflect.deleteProperty(globalThis, "boardTools");
-  });
+  afterEach(() => document.documentElement.removeAttribute("style"));
+  const tools = boardTools();
 
   const LINE = "1px solid rgb(2, 2, 2)";
   const BLOCK = `background-color: rgb(1, 1, 1); border: ${LINE}; border-radius: 12px; padding: 16px`;
@@ -195,26 +192,26 @@ describe("the Board's checks", () => {
 
   it("boardColumns passes five columns side by side in every track that has stages, and names the one that fails", () => {
     list([track({ boxes: BESIDE.slice(0, 1) }), track()]);
-    expect(boardColumns()).toEqual([]);
+    expect(boardColumns(tools)).toEqual([]);
     for (const [boxes, detail] of [
       [[...BESIDE.slice(0, 4), "140,80,100,50"], "columns: not side by side"],
       [[...BESIDE.slice(0, 4), "400,17,100,50"], "columns: not side by side"],
       [BESIDE.slice(0, 4), "columns: 4, not 5"],
     ] as const) {
       list([track(), track({ name: "Calm", boxes })]);
-      expect(lines(boardColumns())).toEqual([`.now-board "Calm" ${detail}`]);
+      expect(lines(boardColumns(tools))).toEqual([`.now-board "Calm" ${detail}`]);
     }
     list([track({ boxes: BESIDE.slice(0, 1) })]);
-    expect(lines(boardColumns())).toEqual([".now-board columns: no track has stages"]);
+    expect(lines(boardColumns(tools))).toEqual([".now-board columns: no track has stages"]);
   });
 
   it("boardBlocks passes two blocks alike, and names a missing one, a wrong look, a wrong space and a small name", () => {
     list([track(), track({ box: second })]);
-    expect(boardBlocks(2)).toEqual([]);
-    expect(lines(boardBlocks(5))).toEqual([".now-board 2 tracks, not 5"]);
+    expect(boardBlocks({ tools, count: 2 })).toEqual([]);
+    expect(lines(boardBlocks({ tools, count: 5 }))).toEqual([".now-board 2 tracks, not 5"]);
     const broken = (first: Track, wrap?: string) => {
       list([track(first), track({ name: "Calm", box: second })], wrap);
-      return lines(boardBlocks(2)).map((l) => l.replace('.now-board "Portal" ', ""));
+      return lines(boardBlocks({ tools, count: 2 })).map((l) => l.replace('.now-board "Portal" ', ""));
     };
     expect(broken({ style: BLOCK.replace("(1, 1, 1)", "(9, 9, 9)") })).toEqual(["background rgb(9, 9, 9), not --panel (rgb(1, 1, 1))"]);
     expect(broken({ style: `${BLOCK}; border-left: 2px solid rgb(2, 2, 2)` })).toEqual(["border-left 2px solid rgb(2, 2, 2), not 1px solid --line (rgb(2, 2, 2))"]);
@@ -242,14 +239,14 @@ describe("the Board's checks", () => {
     const none = { boxes: BESIDE.slice(0, 1) };
     const broken = (first: Track) => {
       list([track(first), track({ name: "Calm" })]);
-      return lines(boardStages()).map((l) => l.replace('.now-board "Portal" ', ""));
+      return lines(boardStages(tools)).map((l) => l.replace('.now-board "Portal" ', ""));
     };
     expect(broken({})).toEqual([]);
     expect(broken(none)).toEqual([]);
     layOut(track(stacked).replace('data-box="130,17,453,90"', 'data-box="17,69,566,90"'));
-    expect(boardStages()).toEqual([]);
+    expect(boardStages(tools)).toEqual([]);
     layOut(track({ ...stacked, stages: "" }).replace('data-box="130,17,453,90"', 'data-box="17,69,566,90"'));
-    expect(boardStages().map((p) => p.detail.split(":")[0])).toEqual(["top of the stages", "12px before the line and 0px after it"]);
+    expect(boardStages(tools).map((p) => p.detail.split(":")[0])).toEqual(["top of the stages", "12px before the line and 0px after it"]);
 
     expect(broken({ heading: 'data-box="140,17,1,1"' })).toHaveLength(4);
     expect(broken({ heading: 'data-box="140,17,90,20" style="clip-path: inset(50%)"' })).toEqual(Array(4).fill('the heading "Building" of a stage does not show'));
@@ -258,14 +255,14 @@ describe("the Board's checks", () => {
     expect(broken({ ...none, trackStyle: `border-bottom: ${LINE}` })).toEqual(["a line at the track's own part"]);
     expect(broken({ ...none, box: "0,0,600,136" })).toEqual(["no stages, but 12px of space or another part under its own"]);
     list([track(none)]);
-    expect(lines(boardStages())).toEqual([".now-board no track has stages"]);
+    expect(lines(boardStages(tools))).toEqual([".now-board no track has stages"]);
   });
 
   it("boardCards passes cards on their surface, the open one and one that needs the owner, and names each that is not", () => {
     const card = (n: number, background: number, extra = "") => `<button class="now-ticket${n === 1 ? " now-ticket-needs" : ""}" title="o/r#${n}" style="background-color: rgb(${background}, ${background}, ${background}); border: 1px solid rgb(5, 5, 5)" ${extra}></button>`;
     const read = (cards: string, open = false) => {
       layOut(`<div class="now-board">${cards}</div>`);
-      return lines(boardCards({ within: ".now-board", surface: "--bg", open }));
+      return lines(boardCards({ tools, within: ".now-board", surface: "--bg", open }));
     };
     const pressed = 'aria-pressed="true"';
     expect(read(card(1, 3) + card(2, 3))).toEqual([]);
@@ -280,14 +277,14 @@ describe("the Board's checks", () => {
 
   it("boardInside passes what stays inside the padding, and names a box past it, a block that scrolls and a missing one", () => {
     list([track({ inside: '<button class="now-ticket" data-box="470,40,113,40"></button>' })]);
-    expect(boardInside()).toEqual([]);
+    expect(boardInside(tools)).toEqual([]);
     list([track({ boxes: [...BESIDE.slice(0, 4), "470,17,120,50"] })]);
-    expect(lines(boardInside())).toEqual(['.now-board "Portal" section.now-stage 470,17 to 590,67, outside 17,17 to 583,107']);
+    expect(lines(boardInside(tools))).toEqual(['.now-board "Portal" section.now-stage 470,17 to 590,67, outside 17,17 to 583,107']);
     list([track()]);
     Object.defineProperty(document.querySelector(".now-board"), "scrollWidth", { value: 700, configurable: true });
-    expect(lines(boardInside())).toEqual(['.now-board "Portal" scrollWidth 700 > clientWidth 0']);
+    expect(lines(boardInside(tools))).toEqual(['.now-board "Portal" scrollWidth 700 > clientWidth 0']);
     layOut("");
-    expect(boardInside()).toHaveLength(1);
+    expect(boardInside(tools)).toHaveLength(1);
   });
 });
 

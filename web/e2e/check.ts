@@ -68,13 +68,13 @@ import {
   controlHeightToken,
   dialogProblems,
   escapes,
-  addBoardTools,
   boardBlocks,
   boardCards,
   boardColumns,
   boardHeadSpace,
   boardInside,
   boardStages,
+  boardTools,
   fontMissing,
   textLinkUnderline,
   type ListDetailState,
@@ -947,10 +947,10 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
     for (const width of WIDTHS) {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
-        await page.evaluate(addBoardTools);
-        const found: Problem[] = await page.evaluate(boardCards, phone ? { within: ".now-phone", surface: "--panel", open: false } : { within: ".now-board", surface: "--bg", open: false });
-        if (!phone) found.push(...(await page.evaluate(boardBlocks, BOARD_TRACKS)), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages)));
-        if (width >= 1280) found.push(...(await page.evaluate(boardColumns)));
+        const tools = await page.evaluateHandle(boardTools);
+        const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
+        if (!phone) found.push(...(await page.evaluate(boardBlocks, { tools, count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
         try {
@@ -971,7 +971,8 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
           }
           for (const selector of [".k-list-detail-back", ".now-actions .k-button", ".now-status", ".now-status button", ".k-side-panel .k-link-row", ".now-missing"]) found.push(...(await lowControls(page, selector)));
         } else {
-          found.push(...(await page.evaluate(boardInside)), ...(await page.evaluate(boardStages)), ...(await page.evaluate(boardCards, { within: ".now-board", surface: "--bg", open: true })));
+          // boardStages again, on purpose: the open ticket narrows the list, which moves the line from the stages' left to their top.
+          found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(boardStages, tools)), ...(await page.evaluate(boardCards, { tools, within: ".now-board", surface: "--bg", open: true })));
         }
         return [...found, ...(await layoutProblems(page, width))];
       });
