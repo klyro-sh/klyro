@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { readFile } from "node:fs/promises";
 import { createServer as createHttpServer } from "node:http";
@@ -75,7 +75,9 @@ describe("proxyAnswers", () => {
   });
 });
 
-describe("a command with the lines of its session", () => {
+const noCurl = spawnSync("curl", ["--version"]).error !== undefined;
+
+describe.skipIf(noCurl)(`a command with the lines of its session${noCurl ? " (skipped: no curl on this machine)" : ""}`, () => {
   /** What `curl` prints for `url` in a sandboxed command of `session` whose proxy is on `port`: the status of the proxy's answer to a CONNECT, or the target's. */
   async function curl(session: string, port: number, url: string): Promise<string> {
     const stateDir = await tempDir();
