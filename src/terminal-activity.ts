@@ -92,6 +92,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "runtime sign-in": onPlain,
   "finding add": onRepo,
   "finding dismiss": onPlain,
+  "finding take": { subject: ({ args }) => [ref(args[0]), ...(Array.isArray(args[1]) ? args[1] : [args[1]]).map(plain)] },
+  "finding release": onPlain,
   "finding promote": { subject: ({ args, options }) => [plain(args[0]), ref(options.track)] },
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },

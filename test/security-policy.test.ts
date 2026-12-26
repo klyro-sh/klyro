@@ -89,6 +89,8 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
 const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(klyro track set *)", "Bash(klyro track name *)"],
+  ["Bash(klyro finding promote*)", "Bash(klyro finding take*)"],
+  ["Bash(klyro finding take*)", "Bash(klyro finding release*)"],
   ["Bash(klyro ticket *)", "Bash(klyro triage*)"],
   ["Bash(env * klyro identity*)", "Bash(klyro linear*)"],
   ["Bash(klyro linear*)", "Bash(*dist/bin.js linear*)"],

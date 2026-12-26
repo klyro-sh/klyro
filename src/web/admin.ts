@@ -577,7 +577,7 @@ function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): Fi
     }
   };
   // A promotion with an issue can finish only on its own track: promote refuses any other.
-  const offered = tracks === undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
+  const offered = tracks === undefined || f.taken !== undefined ? [] : unfinished?.issue !== undefined ? [safeText(unfinished.track)] : tracks.filter(ofRepo);
   return {
     id: f.id,
     repo: safeText(f.repo),
@@ -588,8 +588,9 @@ function findingRow(f: LoggedFinding, tracks: readonly string[] | undefined): Fi
     firstSeen: f.seen[0]?.at ?? "",
     lastSeen: f.seen.at(-1)?.at ?? "",
     ...(unfinished !== undefined ? { promotion: { track: safeText(unfinished.track), ...(unfinished.issue !== undefined ? { issue: safeText(unfinished.issue) } : {}) } } : {}),
+    ...(f.taken !== undefined ? { taken: { ticket: safeText(f.taken.ticket) } } : {}),
     tracks: offered,
-    related: findingRelated(f.id, unfinished),
+    related: findingRelated(f.id, unfinished, f.taken?.ticket),
   };
 }
 

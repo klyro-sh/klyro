@@ -321,8 +321,13 @@ function Finding({ row, tracksFailed }: { row: FindingRow; tracksFailed: boolean
             <code>{actionCommand({ kind: "finding-promote", id: row.id, track: row.promotion.track })}</code>
           </p>
         )}
+        {row.taken !== undefined && (
+          <p className="small">
+            <Badge tone="neutral">In a ticket</Badge>
+          </p>
+        )}
         <RelatedBar links={findingLinks(row.related)} label={`Related to ${row.id}`} />
-        {row.tracks.length === 0 && !tracksFailed && (
+        {row.tracks.length === 0 && row.taken === undefined && !tracksFailed && (
           <p className="muted small">
             No track of {row.repo}; add one with <code>klyro track add</code>
           </p>
@@ -355,7 +360,7 @@ function Seen({ row }: { row: FindingRow }) {
   );
 }
 
-/** A finding's two buttons, each opening the action dialog. The id is in their names and in the dialog, so the owner sees which one it is. */
+/** A finding's buttons, each opening the action dialog. The id is in their names and in the dialog, so the owner sees which one it is. */
 function FindingActions({ row }: { row: FindingRow }) {
   const { ask } = useActions();
   const promotion = row.promotion;
@@ -370,7 +375,7 @@ function FindingActions({ row }: { row: FindingRow }) {
   const dismiss = () =>
     ask({
       title: `Dismiss ${row.id}`,
-      ...(promotion?.issue !== undefined ? { text: `${promotion.issue} stays open on GitHub.` } : {}),
+      ...(row.taken !== undefined ? { text: `${row.taken.ticket} stays as it is.` } : promotion?.issue !== undefined ? { text: `${promotion.issue} stays open on GitHub.` } : {}),
       fields: [{ name: "reason", label: "Why it needs no work", type: "textarea" }],
       build: (v) => {
         const reason = typeof v.reason === "string" ? v.reason.trim() : "";

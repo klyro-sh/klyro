@@ -212,6 +212,8 @@ export const WORKER_DENY: readonly string[] = [
   "klyro decision *",
   "klyro finding dismiss*",
   "klyro finding promote*",
+  "klyro finding take*",
+  "klyro finding release*",
   "klyro passkey *",
   "klyro ticket *",
   // Starting the triage and recording its pull requests are the owner's and the triage's.

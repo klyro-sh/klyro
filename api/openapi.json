@@ -5307,6 +5307,18 @@
             ],
             "additionalProperties": false
           },
+          "taken": {
+            "type": "object",
+            "properties": {
+              "ticket": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ticket"
+            ],
+            "additionalProperties": false
+          },
           "tracks": {
             "type": "array",
             "items": {

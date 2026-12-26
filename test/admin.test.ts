@@ -432,6 +432,22 @@ describe("Improve: findings", () => {
     for (const f of view.findings) for (const l of f.related ?? []) if (l.href !== undefined) expect(l.href).toMatch(/^(\/system\?tab=improve&finding=N-[0-9a-f]{6}$|https:\/\/github\.com\/)/);
   });
 
+  it("shows a finding a ticket took in with its ticket and no track, and leaves a fixed one out", async () => {
+    const s = await serve();
+    await s.registry.add(parseTicketRef("O/R#7"), new Date(0));
+    await store(s.stateDir, [
+      finding("N-aaaaaa", { taken: { ticket: "o/r#2", by: "m1", at: AT } }),
+      finding("N-bbbbbb", { fixed: { ticket: "o/r#2", pr: "o/r#9", at: AT } }),
+    ]);
+    const { findings } = improveSchema.parse((await s.api("/api/improve")).body);
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toMatchObject({ id: "N-aaaaaa", taken: { ticket: "o/r#2" }, tracks: [] });
+    expect(findings[0]?.related).toEqual([
+      { kind: "finding", label: "N-aaaaaa", href: "/system?tab=improve&finding=N-aaaaaa" },
+      { kind: "ticket", label: "o/r#2", href: "https://github.com/o/r/issues/2" },
+    ]);
+  });
+
   it("counts the findings that expired in the last 30 days, and lists none of them", async () => {
     const s = await serve();
     const expired = (id: string, daysAgo: number) =>

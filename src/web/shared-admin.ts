@@ -184,7 +184,9 @@ export interface FindingRow {
   readonly lastSeen: string;
   /** A promotion that did not finish: its track, and its issue once one was made. */
   readonly promotion?: { readonly track: string; readonly issue?: string };
-  /** The tracks Promote offers: the registered tracks of its repo, or only an unfinished promotion's track once it has an issue. */
+  /** The ticket whose brief took it in: nothing to promote until that one is done. */
+  readonly taken?: { readonly ticket: string };
+  /** The tracks Promote offers: none for a taken one, else the registered tracks of its repo, or only an unfinished promotion's track once it has an issue. */
   readonly tracks: readonly string[];
   /** What this finding links to; GET /improve always sets it. */
   readonly related?: readonly RelatedLink[];

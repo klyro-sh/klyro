@@ -1052,8 +1052,9 @@ export function findingLink(id: string): RelatedLink {
   return link("finding", id, `/system?tab=improve&finding=${encodeURIComponent(id)}`);
 }
 
-/** A finding's links: its row, and an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
-export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined): RelatedLink[] {
+/** A finding's links: its row, and the ticket that took it in, or an unfinished promotion's track and issue, or why each is missing; built from the finding alone. */
+export function findingRelated(id: string, promotion: { readonly track: string; readonly issue?: string | undefined } | undefined, taken?: string): RelatedLink[] {
+  if (taken !== undefined) return [findingLink(id), refLink("ticket", taken, "Ticket")];
   if (promotion === undefined) return [findingLink(id), { kind: "ticket", label: "Ticket", missing: "not promoted" }];
   return [
     findingLink(id),
