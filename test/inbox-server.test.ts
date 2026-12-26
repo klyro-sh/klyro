@@ -998,6 +998,7 @@ describe("API v1 on the localhost page", () => {
     const body = settingsSchema.parse((await api("/api/v1/settings")).body);
     expect(body.settings.worker).toEqual({
       runtime: null,
+      allowPreviewRuntime: false,
       model: "opus",
       effort: null,
       autoCompactPercent: null,
