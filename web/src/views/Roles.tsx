@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import type { RoleChange, RoleView, RolesView, WebSettings } from "../../../src/web/shared";
 import { DEFAULT_RUNTIME_ID, rolesText, SESSION_ROLES, type SessionRole } from "../../../src/runtimes/choices";
+import { BLIND_PICK, roleHelp, roleHelpParts } from "../../../src/web/shared-role-help";
 import { effectivePrompt, roleCommand, sentValue, unsetModel } from "../../../src/web/shared";
 import { configChangeSigned, configCommand } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
 import { api } from "../api";
-import { Badge, Button, ErrorState, TextField } from "../components";
+import { Badge, Button, ErrorState, FactList, TextField } from "../components";
 import { saveConfig, signChange } from "../signed-config";
 import { usePoll } from "../usePoll";
 import { type Apply, type Defaults, RoleSettings } from "./Settings";
@@ -99,9 +100,11 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
           <details className="setting-role" key={name}>
             <RoleSummary
               name={name}
+              role={name}
               says={[sessionValues[name].choices.runtime, sessionValues[name].model ?? "default model", ...(sessionValues[name].effort !== null ? [`${sessionValues[name].effort} effort`] : [])]}
               edited={role !== undefined && role.additions !== ""}
             />
+            <RoleAbout role={name} />
             <div className="setting-list">
               {view !== undefined && (
                 <RuntimeRow
@@ -121,7 +124,8 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
       })}
       {view !== undefined && (
         <details className="setting-role">
-          <RoleSummary name="Blind pick" says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
+          <RoleSummary name="Blind pick" role={BLIND_PICK} says={[runtimes.blindPick ?? runtimes.default]} edited={false} />
+          <RoleAbout role={BLIND_PICK} />
           <div className="setting-list">
             <RuntimeRow
               setting="inbox.blindPickRuntime"
@@ -139,7 +143,8 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
         .filter((r) => r.kind === "agent")
         .map((role) => (
           <details className="setting-role" key={role.name}>
-            <RoleSummary name={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
+            <RoleSummary name={role.name} role={role.name} says={[...(typeof role.runtime === "string" ? [role.runtime] : []), role.model ?? unsetModel(role) ?? "runtime's default"]} edited={role.additions !== ""} />
+            <RoleAbout role={role.name} />
             <div className="setting-list">
               {role.runtime !== undefined && (
                 <RuntimeRow
@@ -163,14 +168,35 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
   );
 }
 
-/** A role's line, which stays while it is open: its name, what it runs on, and whether its prompt has the owner's additions. */
-function RoleSummary({ name, says, edited }: { name: string; says: readonly string[]; edited: boolean }) {
+/** A role's line, which stays while it is open: its name, what it runs on, whether its prompt has the owner's additions, and what it does. */
+function RoleSummary({ name, role, says, edited }: { name: string; role: string; says: readonly string[]; edited: boolean }) {
+  const help = roleHelp(role);
   return (
     <summary>
       <strong>{name}</strong>
       <span className="muted small">{says.join(", ")}</span>
       {edited && <Badge>prompt additions</Badge>}
+      {help !== undefined && <span className="muted small setting-does">{help.does}</span>}
     </summary>
+  );
+}
+
+/** What an open role begins with: who starts it, what it may do, and when to change its model or add to its prompt. */
+function RoleAbout({ role }: { role: string }) {
+  const help = roleHelp(role);
+  if (help === undefined) return null;
+  return (
+    <FactList
+      className="small"
+      facts={roleHelpParts(help).map(({ label, text, example }) => ({
+        label,
+        value: example === undefined ? text : (
+          <>
+            {text} Example: <q>{example}</q>
+          </>
+        ),
+      }))}
+    />
   );
 }
 

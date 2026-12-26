@@ -3,6 +3,7 @@
 import { cleanup, configure, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { RoleView, RolesView, SettingsView } from "../../../../src/web/shared";
+import { ACCESS_TEXT, BLIND_PICK, ROLE_HELP, roleHelpParts } from "../../../../src/web/shared-role-help";
 import { App } from "../../App";
 import { at, type Call, stubFetch } from "../../test-fetch";
 import { CHOICES, configView, SETTINGS_VIEW } from "./test-defaults";
@@ -100,7 +101,28 @@ describe("the sections of Settings without boxes", () => {
     expect(lines[0]?.[1]).toContain("claude-code, ");
     expect(lines[4]?.[1]).toBe("second, sonnet");
     expect(lines[5]?.[1]).toBe("sonnet");
+    expect(lines[1]?.slice(2)).toEqual(["prompt additions", ROLE_HELP.worker?.does]);
+    // A helper the catalogue does not know has no text and no list.
+    expect(lines[5]?.slice(2)).toEqual(["prompt additions"]);
+    expect(all[5]?.querySelector(".k-facts")).toBeNull();
     expect(all.some((d) => d.open)).toBe(false);
+  });
+
+  it("says on each closed line what the role does, and begins the open one with the four parts", async () => {
+    const helpers = Object.keys(ROLE_HELP).filter((name) => name.startsWith("klyro-"));
+    routes["GET /api/roles"] = { ...rolesView, roles: [...rolesView.roles.filter((r) => r.name !== "klyro-code-reviewer"), ...helpers.map((name) => role({ name, kind: "agent" }))] };
+    const section = await open("roles");
+    const detailsOf = new Map([...section.querySelectorAll<HTMLDetailsElement>("details.setting-role")].map((d) => [d.querySelector("summary strong")?.textContent, d]));
+    for (const [name, help] of Object.entries(ROLE_HELP)) {
+      const details = detailsOf.get(name === BLIND_PICK ? "Blind pick" : name);
+      expect(details?.querySelector("summary")?.lastElementChild?.textContent, name).toBe(help.does);
+      const about = details?.querySelector("summary + .k-facts");
+      const facts = [...(about?.querySelectorAll(".k-fact") ?? [])].map((fact) => [...fact.children].map((part) => part.textContent));
+      expect(facts, name).toEqual(roleHelpParts(help).map(({ label, text, example }) => [label, example === undefined ? text : `${text} Example: ${example}`]));
+      expect(facts.map(([label]) => label)).toEqual(["Who starts it", "What it may do", "Model", "Prompt additions"]);
+    }
+    expect(detailsOf.get("klyro-editor")?.textContent).toContain(ACCESS_TEXT["edits-files"]);
+    expect(within(section).getByRole("heading", { name: "Small tickets", hidden: true }).nextElementSibling?.textContent).toBe(`${ROLE_HELP.worker?.small} Empty uses the worker's.`);
   });
 
   it.each([

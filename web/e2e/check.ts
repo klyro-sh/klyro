@@ -687,7 +687,7 @@ async function helperRuntimeProblems(browser: Browser): Promise<string[]> {
 /** A section of Settings with rows of every kind. At 360px `/settings` is the list of the sections, so its own check sees no row there. */
 const SECTION_VIEW = "/settings?section=general";
 
-/** A section `settings-section` checks: its view, the widths, and for Access what must show in it, with every `details` open. */
+/** A section `settings-section` checks: its view, the widths, and for Access and Roles what must show in it, with every `details` open. */
 interface SectionCheck {
   readonly view: string;
   readonly widths: readonly number[];
@@ -696,6 +696,9 @@ interface SectionCheck {
   readonly changed?: true;
 }
 
+/** The labels an open role begins with (`roleHelpParts` in src/web/shared-role-help.ts). */
+const ROLE_PARTS = ["Who starts it", "What it may do", "Model", "Prompt additions"];
+
 /** Access is checked with a passkey on the Mac, with none and a route that is not in place, and signed in: each has rows of its own. */
 const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: SECTION_VIEW, widths: [360] },
@@ -703,6 +706,7 @@ const SECTION_CHECKS: readonly SectionCheck[] = [
   { view: "/settings?section=access", widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Replace")', ".setting-under input"] } },
   { view: NO_PASSKEY_VIEW, widths: [360, 1280], open: { shows: ['.setting-control button:text-is("Register a passkey")', ".setting-error", ".setting-under button:disabled"] } },
   { view: SIGNED_IN_VIEW, widths: [360, 1280], open: { shows: ['.setting-under button:text-is("Register its signing key")', ".signing-key-command code"] } },
+  { view: "/settings?section=roles", widths: [360, 1280], open: { shows: [...ROLE_PARTS.map((label) => `.setting-role .k-fact dt:text-is("${label}")`), '.setting-role p:has-text("A worker for small tickets")'] } },
 ];
 
 /** Changes two settings of General, opens the bar's list, and looks at where the bar stands while the section's last control has the focus. The page is then left at its end, where the bar is below the section. */
@@ -723,7 +727,7 @@ async function changeTwo(page: Page, width: number): Promise<Problem[]> {
 
 /**
  * `settings-section`: each of SECTION_CHECKS passes every check of checkPage, and its controls have their heights
- * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access is checked with every `details` open, and at 360px everything to tap in it is THUMB high. No
+ * (`sizeProblems`). General is checked again with two unsaved changes (`changeTwo`). Access and Roles are checked with every `details` open, and at 360px everything to tap in them is THUMB high. No
  * screenshot, and known-issues.json cannot allowlist it.
  */
 async function settingsSectionProblems(browser: Browser): Promise<string[]> {

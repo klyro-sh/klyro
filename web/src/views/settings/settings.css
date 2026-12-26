@@ -55,6 +55,8 @@
 .setting-track, .setting-role { border-bottom: 1px solid var(--line); }
 .setting-track > summary, .setting-role > summary, .setting-role > details > summary { cursor: pointer; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-4); min-height: var(--control-height); padding: var(--space-3) 0; }
 .setting-track > summary > *, .setting-role > summary > * { min-width: 0; overflow-wrap: anywhere; }
+/* What a role does, on a line of its own. */
+.setting-role > summary > .setting-does { flex: 1 0 100%; }
 .setting-role > details { margin: var(--space-4) 0; }
 /* History: an entry per line, as long as it is. */
 .setting-history { margin: 0; padding: 0; list-style: none; }

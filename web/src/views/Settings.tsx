@@ -1,5 +1,6 @@
 import { type MouseEvent, useEffect, useRef, useState } from "react";
 import type { LooserGate, RoleChoices, RoleValues, SettingsChange, SettingsView, SmallWorkerValues, SwitchKey, SwitchValues, WebConfigKey, WebSettings } from "../../../src/web/shared";
+import { roleHelp } from "../../../src/web/shared-role-help";
 import { changeCommand, sentValue } from "../../../src/web/shared";
 import { switchChangeSigned } from "../../../src/web/shared-admin";
 import { useActions } from "../action-dialog";
@@ -329,7 +330,7 @@ export function RoleSettings({ role, values, defaults, apply }: { role: "manager
       {role === "worker" && values.small !== undefined && (
         <>
           <h4>Small tickets</h4>
-          <p className="muted">For a ticket whose brief says size: small. Empty uses the worker's.</p>
+          <p className="muted">{roleHelp(role)?.small} Empty uses the worker's.</p>
           <ModelEffortRows
             keys={{ model: "sessions.worker.small.model", effort: "sessions.worker.small.effort" }}
             fallback="The worker's"
