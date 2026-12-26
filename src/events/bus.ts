@@ -93,7 +93,10 @@ export type NewEvent = Omit<z.infer<typeof eventSchema>, "id" | "at" | "track">;
  */
 const readSchema = z.looseObject({ ...eventSchema.shape, type: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/) });
 
-/** `type` is one of `EVENT_TYPES`, or one a newer Klyro wrote. */
+/**
+ * `type` is one of `EVENT_TYPES`, or one a newer Klyro wrote. An event read back also keeps the fields this process
+ * does not know, which this type does not show: pass on the event itself, never a copy made field by field.
+ */
 export type KlyroEvent = Omit<z.infer<typeof eventSchema>, "type"> & { readonly type: string };
 
 /** Kept per track; past MAX_EVENTS the oldest are dropped down to KEEP_EVENTS. */
@@ -231,6 +234,7 @@ export function trackKey(ref: TicketRef): string {
   return ticketPathSegments(ref).join("__").toLowerCase().replace(/[^a-z0-9_.-]/g, "-");
 }
 
+/** Whole events, with the fields a newer Klyro added: a trim must not drop them. */
 function lines(events: readonly KlyroEvent[]): string {
   return events.map((event) => `${JSON.stringify(event)}\n`).join("");
 }
