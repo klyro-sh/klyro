@@ -52,7 +52,7 @@ export interface EgressRefusal {
 export interface EgressProxyOptions {
   /** 0 picks a free port. */
   readonly port: number;
-  /** At least 32 characters, and random: whoever makes it sees to that. */
+  /** At least 32 characters. That it is random is for whoever makes it. */
   readonly token: string;
   /** Entries in the form of `sessions.network.allow`. They never change: a new list means a new instance. */
   readonly hosts: readonly string[];

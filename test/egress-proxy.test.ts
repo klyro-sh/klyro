@@ -312,14 +312,21 @@ describe("the token", () => {
     expect(headers).not.toContain(Buffer.from(`klyro:${TOKEN}`).toString("base64").toLowerCase());
   });
 
-  it("must have at least 32 characters, and a refusal does not repeat it", async () => {
-    const short = TOKEN.slice(0, 31);
+  it("must have 32 characters, checked before the port opens, and the error holds no part of it", async () => {
+    const target = await web();
+    const short = "abcdefgh-middle-of-it--stuvwxyz";
+    expect(short).toHaveLength(31);
     for (const token of ["", short]) {
-      const error: unknown = await startEgressProxy({ port: 0, token, hosts: [] }).catch((e: unknown) => e);
-      expect(error).toEqual(new Error("The egress proxy's token is too short: it needs at least 32 characters"));
+      // The target's port is taken, which would be EADDRINUSE.
+      const error = (await startEgressProxy({ port: target.port, token, hosts: [] }).catch((e: unknown) => e)) as Error;
+      expect(error.message).toBe("The egress proxy's token is too short: it needs at least 32 characters");
+      expect(error).not.toHaveProperty("code");
     }
-    expect(TOKEN).toHaveLength(32);
-    await start([]);
+    const error = (await startEgressProxy({ port: 0, token: short, hosts: [] }).catch((e: unknown) => e)) as Error;
+    for (const part of [short, short.slice(0, 8), short.slice(-8)]) expect(`${error.stack}`).not.toContain(part);
+    const long = `${short}~`;
+    const proxy = await start([`127.0.0.1:${target.port}`], { token: long });
+    expect(status(await send(proxy, plain(`http://127.0.0.1:${target.port}/`, "", basic("klyro", long))))).toBe(200);
   });
 });
 
