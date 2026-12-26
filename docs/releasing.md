@@ -8,12 +8,12 @@ For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key tha
 
 - Tag a commit that is on `main` on GitHub, whose checks passed, and that is later than the last release's commit. A tag on another branch, or on a commit that does not follow the installed one, is refused.
 - The version is `vX.Y.Z`: three numbers, no leading zeros, nothing after them. `v1.0.0-rc.1` is not a release.
-- Always take a new number, higher than every release before it. An install looks at the highest version only.
+- Always take a new number, higher than every release cut before, deleted ones included. An install looks at the highest version only, and a release with a lower number than one it already has brings nothing.
 
 ```bash
 git fetch origin main
 git log --oneline -5 origin/main
-git ls-remote --tags origin 'v*'     # the versions taken so far
+git ls-remote --tags origin 'v*'     # the versions on GitHub; a deleted one stays taken
 ```
 
 ## Check that the key can sign

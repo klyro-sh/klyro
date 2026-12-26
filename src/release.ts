@@ -61,7 +61,7 @@ export type FetchResult = { readonly fetched: true } | { readonly fetched: false
 /** The check could not be made; it says nothing about any tag. */
 class Unavailable extends Error {}
 
-/** The newest tag failed a check. */
+/** A tag failed a check. */
 class Refused extends Error {}
 
 /** Replaces the credentials in every URL, as `redactUrl` in src/autoupdate.ts does. */
@@ -174,9 +174,12 @@ export async function resolveRelease(deps: ReleaseDeps, options: { readonly firs
     if ((await commands.read(["rev-parse", "--is-shallow-repository"])).trim() !== "false") {
       throw new Unavailable("this clone is shallow, so its history cannot be checked; run `git fetch --unshallow` in it");
     }
-    candidate = await newestCandidate(commands, head);
+    const { newest, heldAbove } = await splitTags(commands, head);
+    candidate = newest;
     if (candidate === undefined) return { kind: "none" };
-    return await check(deps, commands, { candidate, head, upstream, firstTrust: options.firstTrust === true });
+    const installed = await signersAt(deps, commands, head);
+    for (const held of heldAbove) if (installed !== undefined && (await isRelease(commands, held, installed))) return { kind: "none" };
+    return await check(deps, commands, { candidate, head, upstream, installed, firstTrust: options.firstTrust === true });
   } catch (error) {
     if (error instanceof Refused && candidate !== undefined) return { kind: "refused", tag: candidate.tag, reason: error.message };
     if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
@@ -214,8 +217,14 @@ interface Candidate {
 
 const RELEASE_REF = /^([0-9a-f]+) refs\/tags\/(v(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*))$/;
 
-/** The highest release tag that HEAD does not already hold. A tag that leads to no commit counts. */
-async function newestCandidate({ git, read }: Commands, head: string): Promise<Candidate | undefined> {
+interface SplitTags {
+  /** The highest release tag that HEAD does not already hold. A tag that leads to no commit counts. */
+  readonly newest?: Candidate;
+  /** The higher ones, highest first: HEAD holds their commits. */
+  readonly heldAbove: readonly Candidate[];
+}
+
+async function splitTags({ git, read }: Commands, head: string): Promise<SplitTags> {
   const listed = await read(["for-each-ref", "--format=%(objectname) %(refname)", "refs/tags"]);
   const releases = listed.split("\n").flatMap((line) => {
     const match = RELEASE_REF.exec(line);
@@ -224,13 +233,32 @@ async function newestCandidate({ git, read }: Commands, head: string): Promise<C
     return [{ object, tag, version: version.map(BigInt) }];
   });
   releases.sort((a, b) => compareVersions(b.version, a.version));
+  const heldAbove: Candidate[] = [];
   for (const { object, tag } of releases) {
     const peeled = await git(["rev-parse", "--verify", "--quiet", `${object}^{commit}`]);
-    if (peeled.code !== 0) return { tag, object };
+    if (peeled.code !== 0) return { newest: { tag, object }, heldAbove };
     const commit = peeled.stdout.trim();
-    if (!(await isAncestor(git, commit, head))) return { tag, object, commit };
+    if (!(await isAncestor(git, commit, head))) return { newest: { tag, object, commit }, heldAbove };
+    heldAbove.push({ tag, object, commit });
   }
-  return undefined;
+  return { heldAbove };
+}
+
+/**
+ * Whether a tag that HEAD holds is a release, so that a lower tag brings
+ * nothing: a bad tag the clone once fetched stops counting once a higher
+ * release is installed. Only a tag signed by a key HEAD lists is one. Any
+ * other could hide every later release: an unsigned tag with a high number on
+ * an old commit, or one by a key that was removed from the list.
+ */
+async function isRelease(commands: Commands, held: Candidate, installed: readonly SignerEntry[]): Promise<boolean> {
+  try {
+    await signedCommit(commands, held, installed, "the installed");
+    return true;
+  } catch (error) {
+    if (error instanceof Refused) return false;
+    throw error;
+  }
 }
 
 function compareVersions(a: readonly bigint[], b: readonly bigint[]): number {
@@ -252,20 +280,17 @@ interface Check {
   readonly candidate: Candidate;
   readonly head: string;
   readonly upstream: string;
+  /** The keys HEAD lists; undefined when it has no signers file. */
+  readonly installed: readonly SignerEntry[] | undefined;
   readonly firstTrust: boolean;
 }
 
 /** Runs the four checks on one tag; throws Refused at the first that fails. */
-async function check(deps: ReleaseDeps, commands: Commands, { candidate, head, upstream, firstTrust }: Check): Promise<ReleaseResult> {
-  const { git, read } = commands;
+async function check(deps: ReleaseDeps, commands: Commands, { candidate, head, upstream, installed, firstTrust }: Check): Promise<ReleaseResult> {
+  const { git } = commands;
   const { tag, object } = candidate;
-  const installed = await signersAt(deps, commands, head);
-  if ((await read(["cat-file", "-t", object])).trim() !== "tag") throw new Refused("it is a lightweight tag, which carries no signature");
   const keys = installed ?? (await ownSigners(deps, commands, candidate));
-  const content = await read(["cat-file", "tag", object]);
-
-  const signer = await verifySignature(commands, { object, content, keys, whose: installed !== undefined ? "the installed" : "its own" });
-  const commit = taggedCommit(content, tag);
+  const { signer, commit } = await signedCommit(commands, candidate, keys, installed !== undefined ? "the installed" : "its own");
   if (!(await isAncestor(git, head, commit))) throw new Refused("its commit does not descend from the installed commit");
   if (!(await isAncestor(git, commit, upstream))) throw new Refused("its commit is not on the tracked branch");
 
@@ -281,7 +306,21 @@ async function check(deps: ReleaseDeps, commands: Commands, { candidate, head, u
   };
 }
 
-/** The keys of the tag's own signers file, for a clone whose HEAD has none. */
+/** Checks (a) and (b): who signed the tag, and the commit it names. `whose` says whose signers file holds `keys`. */
+async function signedCommit(
+  commands: Commands,
+  { tag, object }: Candidate,
+  keys: readonly SignerEntry[],
+  whose: string,
+): Promise<{ readonly signer: SignerKey; readonly commit: string }> {
+  const { read } = commands;
+  if ((await read(["cat-file", "-t", object])).trim() !== "tag") throw new Refused("it is a lightweight tag, which carries no signature");
+  const content = await read(["cat-file", "tag", object]);
+  const signer = await verifySignature(commands, { object, content, keys, whose });
+  return { signer, commit: taggedCommit(content, tag) };
+}
+
+/** The keys of the signers file in the tag's own commit. */
 async function ownSigners(deps: ReleaseDeps, commands: Commands, { commit }: Candidate): Promise<readonly SignerEntry[]> {
   if (commit === undefined) throw new Refused("it leads to no commit");
   const keys = await signersAt(deps, commands, commit);

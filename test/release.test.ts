@@ -170,6 +170,86 @@ describe("resolveRelease", () => {
     expect(await resolve(root)).toEqual({ kind: "none" });
   });
 
+  describe("higher tags on installed commits", () => {
+    /** A bad v1.2.3, off the tracked branch. */
+    const signBad = (root: string) => sign(root, "v1.2.3", commits.side);
+
+    it.each(["mid", "base"] as const)("ends the block of a bad tag once a higher release is installed, at `%s` with HEAD at `mid`, and still finds a later one", async (at) => {
+      const root = await cloneAt();
+      await signBad(root);
+      expect(await resolve(root)).toMatchObject({ kind: "refused", tag: "v1.2.3" });
+      await sign(root, "v1.2.4", commits[at]);
+      expect(await resolve(root)).toEqual({ kind: "none" });
+      await sign(root, "v1.2.5", commits.top);
+      expect(await resolve(root)).toMatchObject({ kind: "target", tag: "v1.2.5" });
+    });
+
+    it("returns none for a good release with a lower number than one HEAD holds", async () => {
+      const root = await cloneAt();
+      await sign(root, "v1.2.4", commits.base);
+      await sign(root, "v1.2.3", commits.top);
+      expect(await resolve(root)).toEqual({ kind: "none" });
+    });
+
+    // Alice is listed at `base` and `mid`; the installed commit after them lists bob only.
+    const hidesNothing: readonly [name: string, make: (root: string) => Promise<unknown>][] = [
+      ["lightweight", (root) => git(root, "tag", "v99.0.0", commits.base)],
+      ["unsigned", (root) => git(root, "tag", "-a", "-m", "m", "v99.0.0", commits.mid)],
+      ["a signed object under another name", async (root) => git(root, "update-ref", "refs/tags/v99.0.0", await sign(root, "v0.1.0", commits.base, bob))],
+      ["by a key its own commit lists and HEAD does not", (root) => sign(root, "v99.0.0", commits.mid)],
+    ];
+    it.each(hidesNothing)("does not let one hide a release: %s", async (_name, make) => {
+      const { root, ahead } = await withSigners(listing(bob));
+      await make(root);
+      await sign(root, "v1.2.5", ahead, bob);
+      expect(await resolve(root)).toMatchObject({ kind: "target", tag: "v1.2.5", fingerprint: bob.fingerprint });
+      await git(root, "tag", "-d", "v1.2.5");
+      await sign(root, "v1.2.5", ahead);
+      expect(await resolve(root)).toMatchObject({ kind: "refused", tag: "v1.2.5" });
+    });
+
+    it("keeps the block when the installed release removed its own signer, until the next good release", async () => {
+      const { root, ahead } = await withSigners(listing(bob));
+      await sign(root, "v1.2.4", "HEAD");
+      await signBad(root);
+      expect(await resolve(root)).toMatchObject({ kind: "refused", tag: "v1.2.3" });
+      await sign(root, "v1.2.5", ahead, bob);
+      expect(await resolve(root)).toMatchObject({ kind: "target", tag: "v1.2.5" });
+    });
+
+    it("checks no signature without a candidate, and only the held tags above it, down to the first release", async () => {
+      const root = await cloneAt();
+      const checked: string[] = [];
+      let answer: RunResult | undefined;
+      const run = answering("git", (args) => {
+        if (!args.includes("verify-tag")) return undefined;
+        checked.push(args.at(-1) ?? "");
+        return answer;
+      });
+      const [, first, , unlisted] = [
+        await sign(root, "v1.0.0", commits.base),
+        await sign(root, "v1.3.0", commits.mid),
+        await sign(root, "v1.2.4", commits.mid),
+        await sign(root, "v1.4.0", commits.mid, bob),
+      ];
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "none" });
+      expect(checked).toEqual([]);
+      await signBad(root);
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "none" });
+      expect(checked).toEqual([unlisted, first]);
+      answer = { code: 124, stdout: "", stderr: "git: timed out after 1 ms" };
+      expect(await resolve(root, undefined, { run })).toEqual({ kind: "unavailable", reason: "git verify-tag did not run: git: timed out after 1 ms" });
+    });
+
+    it("counts none of them when HEAD has no signers file", async () => {
+      const { root, ahead } = await cloneWith(async () => undefined, { [SIGNERS_FILE]: listing(alice) });
+      await sign(root, "v99.0.0", commits.mid);
+      await sign(root, "v1.2.5", ahead);
+      expect(await resolve(root)).toMatchObject({ kind: "untrusted", tag: "v1.2.5" });
+      expect(await resolve(root, { firstTrust: true })).toMatchObject({ kind: "target", tag: "v1.2.5" });
+    });
+  });
+
   const bad: readonly [name: string, reason: string, make: (root: string) => Promise<unknown>][] = [
     ["unsigned", "it is not signed", (root) => git(root, "tag", "-a", "-m", "m", "v0.3.0", commits.top)],
     ["lightweight", "it is a lightweight tag", (root) => git(root, "tag", "v0.3.0", commits.top)],
