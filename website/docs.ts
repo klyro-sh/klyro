@@ -53,6 +53,7 @@ const FILE_PAGES: Readonly<Record<string, Partial<Place>>> = {
   "SECURITY.md": { slug: "report-a-vulnerability", title: "Report a vulnerability", group: "Security", order: 360 },
   "docs/runtimes.md": { slug: "add-a-runtime", title: "Add an AI runtime", group: "Contribute", order: 420 },
   "docs/providers.md": { slug: "add-a-provider", title: "Add a tracker or code host", group: "Contribute", order: 430 },
+  "docs/releasing.md": { slug: "cut-a-release", title: "Cut a release", group: "Contribute", order: 440 },
 };
 /** Written for people who change the web app; it stays in this repository. */
 const EXCLUDED_DOCS = ["docs/design.md"];
