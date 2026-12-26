@@ -7,34 +7,43 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { realProveQueue } from "../quality/prove-queue.js";
 import { NO_SCENARIO, parseScenarioFile, renderScenarioBlock, settleScenario } from "../quality/scenario.js";
 import { checkRunOutput } from "../quality/check-run.js";
 import { type CheckedRepo, openChecked } from "../quality/checked.js";
-import { filterHint, isBlocking, loadScan, runScan, saveScan } from "../quality/scan.js";
+import { type ChangeScan, filterHint, isBlocking, loadScan, runScan, saveScan, SCAN_COMMAND } from "../quality/scan.js";
+import { CHECK_CHANGE_TRIAGE_ONLY, refuseInSession } from "../owner-only.js";
+import { Refusal } from "../refusal.js";
 import { Workspaces } from "../sessions/git.js";
 import { protectedReadPathsFor, readCheckFile } from "../sessions/protected-paths.js";
+import { readOpenTriageChange, recordedTriageChange } from "../sessions/triage-change.js";
 import { hiddenFromStatus, NOT_A_WORKTREE, type OpenWorktree, openWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
 import { numberedSteps } from "../tickets/brief.js";
 import { safeText } from "../text.js";
 import type { CommandIo } from "./tracks.js";
-import { githubParts } from "../github/refs.js";
-import { changeRepoKey, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
+import { closingReferences } from "../github/closing.js";
+import { githubParts, ticketFromParts } from "../github/refs.js";
+import { type ChangeRef, changeRepoKey, changeUrl, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef, ticketRepoKey } from "../refs.js";
 import { type CachedPull, getLinked } from "../github/linked-cache.js";
 
 /** What a report needs of its PR: the clerk's cached read holds these. */
 type ReportedPull = Pick<LinkedPull, "ref" | "url" | "headSha" | "baseRef">;
 
-/** The PR a report is for, with the worktree at its head; `cached` when the clerk's read named it. */
-interface AtHead<P extends ReportedPull> {
+/** The PR a report is for, and its head. */
+interface Reported<P extends ReportedPull = ReportedPull> {
   readonly host: CodeHost;
   readonly pull: P;
   readonly head: string;
+  /** Before it writes, the report also refuses a PR that closed or changed its base since it was read. */
+  readonly recheck: boolean;
+}
+
+/** The same, with the worktree that is at that head. */
+interface AtHead<P extends ReportedPull> extends Reported<P> {
   readonly git: WorktreeGit;
-  readonly cached: boolean;
 }
 
 interface SignedIn {
@@ -42,12 +51,52 @@ interface SignedIn {
   readonly viewer: string;
 }
 
+const CHANGE_OPTION = "a pull request on the triage's record, as owner/repo#n or its link, in place of a worktree and a ticket; for the triage session and the owner";
+/** What to do when GitHub lacks the head it just named: nobody has to push. */
+const HEAD_GONE = "GitHub named it as the pull request's head, so run this again";
+
+/** What a report's problems tell the reader to run. Without a text, the one for a worktree stands. */
+interface ReportHints {
+  readonly scanCommand?: string;
+  /** For a scan that starts too late. */
+  readonly rescan?: string;
+  /** For a head GitHub does not have. */
+  readonly missing?: string;
+}
+
+function changeHints(change: ChangeRef): ReportHints {
+  const scanCommand = `${SCAN_COMMAND} --change ${formatChangeRef(change)}`;
+  return { scanCommand, rescan: `run \`${scanCommand}\` again`, missing: HEAD_GONE };
+}
+
 /** `klyro check scan` and `klyro check report`: the quality gate and the scenario result a worker records before its PR is ready. */
 export function registerCheckCommands(program: Command, deps: ContextDeps, io: CommandIo): void {
   const print = (text: string) => io.out(`${text}\n`);
   const workspaces = new Workspaces(deps.run, deps.paths.stateDir);
   /** Klyro's copy of a repo, fetched from GitHub: what the scan and the reports read commits from. */
-  const checkedRepo = (owner: string, repo: string) => openChecked(deps.run, deps.paths.stateDir, deps.clock ?? systemClock, owner, repo);
+  const checkedRepo = (owner: string, repo: string, missing?: string) => openChecked(deps.run, deps.paths.stateDir, deps.clock ?? systemClock, owner, repo, missing);
+
+  /** Refuses `--change` in a session that may not use it, before anything else is read, and beside an option it replaces. */
+  const checkChangeOptions = (options: { readonly change?: string; readonly dir?: string; readonly ticket?: string; readonly base?: string }): void => {
+    if (options.change === undefined) return;
+    refuseInSession(deps.env, CHECK_CHANGE_TRIAGE_ONLY, "triage");
+    for (const other of ["dir", "ticket", "base"] as const) {
+      if (options[other] !== undefined) throw new Refusal(`--change takes no --${other}: the pull request's head and base come from GitHub`);
+    }
+  };
+
+  /** A recorded pull request of the triage's, read fresh: open, and into the default branch. */
+  const readRecorded = async (change: ChangeRef): Promise<Reported> => {
+    const host = codeHostFor(await signInCodeHosts(deps), change);
+    const { headSha, baseRef } = await readOpenTriageChange(host, change);
+    return { host, pull: { ref: change, url: changeUrl(change), headSha, baseRef }, head: headSha, recheck: true };
+  };
+
+  const changeToScan = async (change: ChangeRef): Promise<ChangeScan> => {
+    const { pull, head } = await readRecorded(change);
+    const { owner, repo } = githubParts(change);
+    return { change: { owner, repo, head, baseRef: pull.baseRef } };
+  };
 
   /**
    * These commands run outside the sandbox, so they run git only in a worktree
@@ -90,22 +139,27 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     .description("Run the installed scanners (gitleaks, osv-scanner, semgrep) on what this branch changes since its base; no model runs")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
     .option("--base <ref>", "the branch the PR goes into, such as origin/main; the remote's default branch when omitted")
+    .option("--change <change>", CHANGE_OPTION)
     .option("--json", "print the scan as JSON")
-    .action(async (options: { dir?: string; base?: string; json?: boolean }) => {
+    .action(async (options: { dir?: string; base?: string; change?: string; json?: boolean }) => {
+      checkChangeOptions(options);
+      const change = options.change !== undefined ? await recordedTriageChange(deps.paths.stateDir, options.change) : undefined;
       const { config } = await loadConfig(deps.paths.configFile);
-      const dir = options.dir ?? process.cwd();
+      const worktree = async () => {
+        const dir = options.dir ?? process.cwd();
+        return { worktree: await openAt(await workspaces.repoDirOf(dir), dir), ...(options.base !== undefined ? { base: options.base } : {}) };
+      };
       const record = await runScan({
         run: deps.run,
-        worktree: await openAt(await workspaces.repoDirOf(dir), dir),
-        checked: checkedRepo,
-        ...(options.base !== undefined ? { base: options.base } : {}),
+        ...(change !== undefined ? await changeToScan(change) : await worktree()),
+        checked: (owner, repo) => checkedRepo(owner, repo, change !== undefined ? HEAD_GONE : undefined),
         semgrepConfig: config.qualityGate.semgrepConfig,
         now: (deps.clock ?? systemClock).now(),
       });
       const file = await saveScan(deps.paths.stateDir, record);
       if (options.json) print(JSON.stringify(record, null, 2));
       else {
-        print(`Scanned ${record.repo} at ${record.head.slice(0, 7)} against ${record.base} (merge-base ${record.mergeBase.slice(0, 7)}).`);
+        print(`Scanned ${record.repo} at ${record.head.slice(0, 7)} against ${safeText(record.base)} (merge-base ${record.mergeBase.slice(0, 7)}).`);
         for (const run of record.tools) {
           print(`${run.tool}: ${run.status}, ${safeText(run.detail)}`);
           for (const f of run.findings) {
@@ -129,9 +183,13 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     .requiredOption("--file <path>", "the findings file, the klyro prove result file (for klyro/proof) or the scenario result file (JSON; see the klyro:worker playbook)")
     .option("--ticket <issue>", "the ticket the PR closes; KLYRO_REF when omitted")
     .option("--dir <path>", "the ticket's worktree, made by Klyro; the current folder when omitted")
-    .action(async (options: { kind: string; file: string; ticket?: string; dir?: string }) => {
+    .option("--change <change>", `${CHANGE_OPTION}; only for security and review`)
+    .action(async (options: { kind: string; file: string; ticket?: string; dir?: string; change?: string }) => {
+      checkChangeOptions(options);
       if (!(CHECK_KINDS as readonly string[]).includes(options.kind)) throw new Error(`--kind must be one of ${CHECK_KINDS.join(", ")}, not "${options.kind}"`);
       const kind = options.kind as CheckKind;
+      if (options.change !== undefined && (kind === "proof" || kind === "scenario")) throw new Refusal(`--change takes no --kind ${kind}: Klyro asks a pull request of the triage's only for security and review`);
+      const change = options.change !== undefined ? await recordedTriageChange(deps.paths.stateDir, options.change) : undefined;
       // This runs outside the worker's sandbox as the owner: never read for it what its deny rules keep from it.
       const list = await protectedReadPathsFor({ ...deps.paths, ...(deps.home !== undefined ? { home: deps.home } : {}) });
       const text = await readCheckFile(options.file, list);
@@ -150,10 +208,19 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         io.fail();
       };
       if (parsed.file === undefined) return refuse(`${options.file} is not a valid findings file`, parsed.problems);
+      if (change !== undefined) {
+        const own = githubParts(change);
+        const closes = (text: string) => closingReferences(text, ticketFromParts(own)).map(formatTicketRef);
+        const problems = changeFindingProblems(parsed.file, { number: own.number, closes });
+        if (problems.length > 0) return refuse(`${options.file} holds findings that do not fit ${formatChangeRef(change)}`, problems);
+        return reportFindings(kind, parsed.file, await readRecorded(change), { hints: changeHints(change) });
+      }
       const ref = ticket();
       const problems = followUpProblems(parsed.file, ref);
       if (problems.length > 0) return refuse(`${options.file} defers findings to follow-ups that do not fit ${formatTicketRef(ref)}`, problems);
-      await reportFindings(kind, parsed.file, ref, dir);
+      const at = await pullAtHead(ref, dir);
+      const rollback = kind === "review" ? await briefRiskProblem(ref, at) : undefined;
+      await reportFindings(kind, parsed.file, at, rollback !== undefined ? { rollback } : {});
     });
 
   /** The ticket's open PR by the owner, read fresh from GitHub, whose head this worktree must be at. */
@@ -165,7 +232,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     if (at.head !== pull.headSha) {
       throw new Error(`this worktree is at ${at.head.slice(0, 7) || "an unknown commit"} but ${formatChangeRef(pull.ref)} is at ${pull.headSha.slice(0, 7)}; push or pull first, so the report covers the PR's head`);
     }
-    return { host, pull, ...at, cached: false };
+    return { host, pull, ...at, recheck: false };
   };
 
   /**
@@ -183,7 +250,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     const cached = (await getLinked(deps.paths.cacheDir, ticket, (deps.clock ?? systemClock).now()))?.find(mine);
     if (cached !== undefined) {
       const at = await worktreeAt(cached, dir);
-      if (at.head === cached.headSha) return { host: signed.host, pull: cached, ...at, cached: true };
+      if (at.head === cached.headSha) return { host: signed.host, pull: cached, ...at, recheck: true };
     }
     return freshPullAtHead(ticket, dir, signed);
   };
@@ -203,8 +270,8 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
   };
 
   /** Klyro's copy of the repo with the PR's head and the branches fetched from GitHub. */
-  const fetched = async (owner: string, repo: string, head: string, optional: readonly string[] = []): Promise<CheckedRepo> => {
-    const checked = checkedRepo(owner, repo);
+  const fetched = async (owner: string, repo: string, head: string, optional: readonly string[] = [], missing?: string): Promise<CheckedRepo> => {
+    const checked = checkedRepo(owner, repo, missing);
     const problem = await checked.fetch([head], optional.filter((c) => c !== head));
     if (problem !== undefined) throw new Error(problem);
     return checked;
@@ -240,7 +307,7 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
    * record written down.
    */
   const publish = async (
-    at: { host: CodeHost; pull: ReportedPull; head: string; cached: boolean },
+    at: Reported,
     kind: CheckKind,
     block: string,
     outcome: { state: "success" | "failure"; description: string; problems: readonly string[] },
@@ -252,10 +319,10 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     try {
       const fresh = await host.readChange(pull.ref);
       if (fresh.headSha !== head) throw new Error(`${formatChangeRef(pull.ref)} got a new push meanwhile (${fresh.headSha.slice(0, 7)}); check and report that head`);
-      // The cached pull was open when the clerk read it; it may have been closed or merged since.
-      if (at.cached && fresh.state !== "open") throw new Error(`${formatChangeRef(pull.ref)} was ${fresh.state} meanwhile; nothing was reported`);
-      // The report measured its history against the cached base: a retarget since the clerk's read voids it.
-      if (at.cached && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
+      // The PR was open when it was first read (by the clerk, or for --change); it may have been closed or merged since.
+      if (at.recheck && fresh.state !== "open") throw new Error(`${formatChangeRef(pull.ref)} was ${fresh.state} meanwhile; nothing was reported`);
+      // The report measured its history against the base first read: a retarget since then voids it.
+      if (at.recheck && fresh.baseRef !== pull.baseRef) throw new Error(`${formatChangeRef(pull.ref)} was retargeted to ${safeText(fresh.baseRef)} meanwhile; report again`);
       await host.writeChangeBody(pull.ref, upsertQualitySection(fresh.body, kind, block));
       if (app !== undefined && kind !== "scenario") {
         await postCheckRun(app, githubParts(pull.ref), {
@@ -303,24 +370,24 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
     return `the brief says risk: ${brief.risk}; add a "## Rollback" section to the PR body saying how to undo this change, then report again`;
   };
 
-  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, ticket: TicketRef, dir: string): Promise<void> => {
-    const at = await pullAtHead(ticket, dir);
+  /** Settles a security or review report and publishes it. */
+  const reportFindings = async (kind: FindingsKind, findings: FindingsFile, at: Reported, { hints = {}, rollback }: { hints?: ReportHints; rollback?: string }): Promise<void> => {
     const { pull, head } = at;
     const pullRef = githubParts(pull.ref);
-    const rollback = kind === "review" ? await briefRiskProblem(ticket, at) : undefined;
     const { config } = await loadConfig(deps.paths.configFile);
-    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pullRef.owner}/${pullRef.repo}`, head) : undefined;
+    const scan = kind === "security" ? await loadScan(deps.paths.stateDir, `${pullRef.owner}/${pullRef.repo}`, head, hints.scanCommand) : undefined;
     // The PR's own base, fresh: what the scan must cover and what review history is measured against.
     const base = `origin/${pull.baseRef}`;
     // The history comes from Klyro's copy, as GitHub has it: a worker's clone can show other content under a sha.
     // A reviewed head a rebase left behind may be gone from GitHub; the history then asks for that review again.
-    const { git } = await fetched(pullRef.owner, pullRef.repo, head, [findings.reviewedHead]);
+    const { git } = await fetched(pullRef.owner, pullRef.repo, head, [findings.reviewedHead], hints.missing);
     const settlement = settle({
       kind,
       file: findings,
       ...(scan !== undefined ? { scan } : {}),
       requiredScanners: config.qualityGate.requiredScanners,
-      history: [...(await scanCoverage(git, scan, base, head)), ...(await historyProblems(git, findings, head, base))],
+      ...(hints.scanCommand !== undefined ? { scanCommand: hints.scanCommand } : {}),
+      history: [...(await scanCoverage(git, scan, base, head, hints.rescan)), ...(await historyProblems(git, findings, head, base))],
       ...(rollback !== undefined ? { rollback } : {}),
     });
     await publish(at, kind, renderBlock({ kind, file: findings, settlement, head, ...(scan !== undefined ? { scan } : {}) }), settlement, findings.findings);

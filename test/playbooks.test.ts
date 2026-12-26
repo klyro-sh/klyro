@@ -10,6 +10,7 @@ import { SessionRegistry } from "../src/sessions/registry.js";
 import { EXCLUDED_COMMANDS, FORMER_OUTSIDE_COMMANDS } from "../src/sessions/sandbox.js";
 import { SessionService } from "../src/sessions/service.js";
 import { BRIEF_END, BRIEF_START, BriefError, BriefMarkerError, briefHash, extractBrief, numberedSteps, parseBrief, renderBrief, SECURITY_TEMPLATE, withBrief } from "../src/tickets/brief.js";
+import { parseFindings } from "../src/quality/report.js";
 import { checklistProblem } from "../src/tickets/result-checklist.js";
 import { parseReviewRecord, ReviewRecordError } from "../src/tickets/review.js";
 import { parseTicketRef } from "../src/refs.js";
@@ -2903,6 +2904,55 @@ describe("quality gate reviewer agents", () => {
     expect(rows[notReviewed + 1]).toContain("| `overlap` | The runner holds this ready ticket");
     expect(rows[notReviewed + 1]).toContain("klyro overlaps accept <ticket> <other>");
     expect(worker).toContain("klyro check report --kind scenario");
+  });
+
+  describe("on a pull request of the triage's", () => {
+    const gate = () => readFile(join(pluginDir(), "skills", "triage", "quality-gate.md"), "utf8");
+
+    it("are started from a file the triage reads only before it opens one", async () => {
+      const triage = await readFile(join(pluginDir(), "skills", "triage", "SKILL.md"), "utf8");
+      const prs = triage.split("\n").find((line) => line.includes("- **PRs:**")) ?? "";
+      expect(prs).toContain("Before you open a PR from a branch of the repository itself, read [the quality gate](quality-gate.md)");
+    });
+
+    it.each([
+      ["the scan", "`klyro check scan --change <link>`"],
+      ["the security report", "`klyro check report --change <link> --kind security --file <file>`"],
+      ["the review report", "`klyro check report --change <link> --kind review --file <file>`"],
+      ["the security helper", "`klyro:klyro-security-reviewer`"],
+      ["the code helper", "`klyro:klyro-code-reviewer`"],
+      ["the draft rule", "open the pull request as a draft, and record it with `klyro triage follow <link>`"],
+      ["when it is ready", "only once both `klyro/security` and `klyro/review` passed on its head"],
+      ["the exception for a fork", "so not to one from a fork"],
+      ["what the brief and findings must not hold", "name the friction ids, never the owner's code, repo names, logs, screens or tokens"],
+      ["the diff of a second round", "`git diff --no-ext-diff <reviewedHead>..<head>`"],
+      ["when reviewedHead changes", "Only then set `reviewedHead` to that head: it never names a head that no helper read"],
+      ["REVIEW", "in `REVIEW` mode"],
+      ["VERIFY", "in `VERIFY` mode"],
+      ["the helpers' inputs", "the path of the diff, the path of the brief and the absolute path of the clone"],
+      ["the clone's commit", "Check the clone out at the head the diff ends at, with no change that is not committed"],
+      ["every push", "Scan again, then run both reports with the same files and the same `reviewedHead`"],
+      ["the owner's decisions", "A missing required scanner is the owner's to install, and a secret that must be revoked is the owner's to revoke: post a decision"],
+      ...["Goal", "Acceptance", "Security", "Out of scope", "Accepted edge cases"].map((heading) => [`the brief's ${heading}`, `- \`## ${heading}\``]),
+      ...["fixed", "declined", "deferred", "rotated"].map((kind) => [kind, `- \`${kind}\`: `]),
+    ])("say %s", async (_what, text) => {
+      expect(await gate()).toContain(text);
+    });
+
+    it("are reported in a file as the example shows, which passes the report's own check", async () => {
+      const example = /```json\n([\s\S]*?)```/.exec(await gate())?.[1] ?? "";
+      const { file, problems } = parseFindings(example);
+      expect(problems).toEqual([]);
+      expect(file?.findings.map((f) => f.source).sort()).toEqual(["review", "scanner"]);
+    });
+
+    it("know that the triage starts them too, and gives the clone's path", async () => {
+      for (const name of ["klyro-security-reviewer", "klyro-code-reviewer"]) {
+        const text = await readFile(join(pluginDir(), "agents", `${name}.md`), "utf8");
+        expect(text, name).toMatch(/^description: .*A worker or the triage starts it/m);
+        expect(text, name).toContain("from the triage, also the absolute path of the clone: the diff's file names are then relative to it");
+      }
+    });
   });
 
   it("tell the manager what to do about a wait, with a command the guard lets it run", async () => {

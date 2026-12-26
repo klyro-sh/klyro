@@ -479,6 +479,7 @@ export interface ChangeOrigin {
   /** Whether its head is in the repo itself, in another one, or in one the host no longer names. */
   readonly head: "own" | "fork" | "gone";
   readonly headRef: string;
+  readonly headSha: string;
   readonly baseRef: string;
   readonly defaultBranch: string;
   /** It has the triage's mark (`marksFor(…).triage`), found ignoring case. */

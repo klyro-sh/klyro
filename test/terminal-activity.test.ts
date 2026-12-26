@@ -126,6 +126,8 @@ const SAMPLES: readonly Sample[] = [
   onTicket("events ack", M),
   { argv: ["check", "report", "--kind", M, "--file", M, "--dir", M, "--ticket", URL_OF(2)], subject: "O/r#2", failed: "O/r#2" },
   bare("check report", "--kind", M, "--file", M),
+  { argv: ["check", "report", "--kind", M, "--file", M, "--change", "https://github.com/O/r/pull/2"], subject: "O/r#2", failed: "O/r#2" },
+  { argv: ["check", "report", "--kind", M, "--file", M, "--change", "O/r#2"], subject: "O/r#2", failed: "O/r#2" },
   bare("away on"),
   bare("away off"),
   bare("remote setup", "--https-port", M),
