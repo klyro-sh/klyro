@@ -141,6 +141,14 @@ describe("the code host per repo", () => {
     expect(hostOf("o/r").value).toBe("github");
   });
 
+  it.each(["null", "1", '""', "not JSON"])("names no default host while the one it is sent is %s, and still adds a repo", async (value) => {
+    const view = withHosts({}, TWO);
+    await server.open(PATH, { view: { ...view, fields: view.fields.map((f) => (f.key === "providers.codeHost" ? { ...f, value } : f)) } });
+    expect(line()).toBeUndefined();
+    await add("o/r");
+    expect(hostOf("o/r").value).toBe("github");
+  });
+
   it("shows a saved host that is no choice, and offers it until another is saved", async () => {
     await server.open(PATH, { values: values({ "o/a": "gone", "o/b": "github" }) });
     expect(selects()).toHaveLength(1);

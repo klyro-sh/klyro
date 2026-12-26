@@ -7,9 +7,9 @@ import { confirmed, SettingRow, settingLabel, useDraft } from "./SettingRow";
 import { invalidItem, invalidList, jsonValue, type RepoHosts, repoHosts } from "./validate";
 
 /** The line under the list, where the repos need no choice of their own. */
-function hostsLine(hosts: RepoHosts, choices: readonly string[], codeHost: string): string | undefined {
+function hostsLine(hosts: RepoHosts, choices: readonly string[], codeHost: string | undefined): string | undefined {
   const used = Object.values(hosts);
-  if (used.length === 0) return `Every repo is on ${codeHost}, the default.`;
+  if (used.length === 0) return codeHost === undefined ? undefined : `Every repo is on ${codeHost}, the default.`;
   const [only, second] = choices;
   return only !== undefined && second === undefined && used.every((host) => host === only) ? `All on ${only}.` : undefined;
 }
@@ -25,8 +25,10 @@ export function RepoCodeHostsRow({ field, fields, saved, fallback, save }: RowPr
   const repos = useMemo(() => Object.keys(hosts), [hosts]);
   const byDefault = fields.find((f) => f.key === "providers.codeHost");
   const choices = byDefault?.choices ?? [];
-  const codeHost = String(jsonValue(byDefault?.value ?? ""));
-  const newHost = choices.includes(codeHost) ? codeHost : (choices[0] ?? codeHost);
+  const byDefaultHost = jsonValue(byDefault?.value ?? "");
+  const codeHost = typeof byDefaultHost === "string" && byDefaultHost !== "" ? byDefaultHost : undefined;
+  // With no choice at all the server refuses the empty name.
+  const newHost = choices.find((host) => host === codeHost) ?? choices[0] ?? "";
   const error = invalidList(key, draft);
   const put = (next: RepoHosts) => setDraft(JSON.stringify(next));
   /** The host a repo is saved with when that is no choice: it is offered until another one is saved. */

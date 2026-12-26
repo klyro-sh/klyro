@@ -268,6 +268,8 @@ export function controlHeights(): ControlHeight[] {
     if (el.matches(".k-icon-button")) return "icon-button";
     // A text button keeps the full height when small.
     if (el.matches(".k-button-text, .k-button-text-danger")) return "button";
+    // On a phone settings.css makes the buttons of a setting's list as high as any other button.
+    if (innerWidth <= 720 && el.matches(".setting-row .k-list-item .k-button")) return "button";
     if (el.matches(".k-button-sm")) return "small-button";
     if (el.matches("button")) return "button";
     if (el.matches("select")) return "field";
