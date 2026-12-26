@@ -391,8 +391,8 @@ export const MAIN_FAILURE_TITLE = "CI failed on main";
 /** The login gh reports for an issue the workflow's own token opened. */
 const ACTIONS_AUTHOR = "app/github-actions";
 
-/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#576. */
-const MAIN_FAILURE_TRACK = 576;
+/** The track a failed main's issue goes to, so its manager briefs it and a worker fixes it: klyro-sh/klyro#689. */
+const MAIN_FAILURE_TRACK = 689;
 
 /** The macOS job's name, a required check on main; src/pipeline/macos-rerun.ts matches the same name. */
 const MACOS_CHECK = "Full check (macos-latest)";

@@ -147,7 +147,7 @@ SPEC.md "Threat model" and "Session sandbox" are the reference. In short:
 
 ## Tests
 
-- Vitest, run by `./zuke test` (happy-dom for the web app's tests). The full check runs on Ubuntu in CI, and on macOS on `main` only, once Ubuntu passes: GitHub is short of macOS runners, so a PR's macOS check is skipped. A failure on `main` files an issue on klyro-sh/klyro#576 (`reportMainFailure` in build.ts); a macOS job there that got no runner is re-run by the clerk. `./zuke webcheck` runs the browser checks of every view (layout, overlap, axe), and on Linux in CI compares screenshots with web/e2e/screenshots/ (`./zuke webshots` copies a failed run's new ones), in their own Linux CI job ([docs/design.md](docs/design.md) "Checks in CI").
+- Vitest, run by `./zuke test` (happy-dom for the web app's tests). The full check runs on Ubuntu in CI, and on macOS on `main` only, once Ubuntu passes: GitHub is short of macOS runners, so a PR's macOS check is skipped. A failure on `main` files an issue on klyro-sh/klyro#689 (`reportMainFailure` in build.ts); a macOS job there that got no runner is re-run by the clerk. `./zuke webcheck` runs the browser checks of every view (layout, overlap, axe), and on Linux in CI compares screenshots with web/e2e/screenshots/ (`./zuke webshots` copies a failed run's new ones), in their own Linux CI job ([docs/design.md](docs/design.md) "Checks in CI").
 - No test calls the real GitHub API or the owner's account: `test/fake-github.ts` stands in for it.
 - No real sleeps: use a fake clock or an event. No real servers or subprocesses only to check how arguments are wired.
 - Build a git repo once per suite where the tests can share it, not once per test.
