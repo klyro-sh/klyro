@@ -8,8 +8,8 @@ import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgr
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
 
-/** Every port the proxy dialed, and the ports where a dial never gets an answer. */
-const net = vi.hoisted(() => ({ dialed: [] as number[], silent: new Set<number>() }));
+/** Every port the proxy dialed, the proxy's last socket to a target, and the ports where a dial never gets an answer. */
+const net = vi.hoisted(() => ({ dialed: [] as number[], last: undefined as Socket | undefined, silent: new Set<number>() }));
 
 vi.mock("node:net", async (importOriginal) => {
   const original = await importOriginal<typeof import("node:net")>();
@@ -18,7 +18,8 @@ vi.mock("node:net", async (importOriginal) => {
     connect: (options: NetConnectOpts) => {
       const { port } = options as { port: number | string };
       net.dialed.push(Number(port));
-      return net.silent.has(Number(port)) ? Object.assign(new original.Socket(), { connecting: true }) : original.connect(options);
+      net.last = net.silent.has(Number(port)) ? Object.assign(new original.Socket(), { connecting: true }) : original.connect(options);
+      return net.last;
     },
   };
 });
@@ -518,6 +519,42 @@ describe("failures", () => {
     client.socket.end("question");
     await client.closed;
     expect(client.received.length).toBe(whole.length);
+  });
+
+  it("cuts the side that is left after 30 seconds without progress, counted from when the other closed", async () => {
+    const accepted = deferred<Socket>();
+    const targetEnded = deferred<void>();
+    const targetClosed = deferred<void>();
+    const port = await tcp((socket) => {
+      socket.resume();
+      socket.once("data", () => accepted.resolve(socket));
+      socket.once("end", () => targetEnded.resolve());
+      socket.once("close", () => targetClosed.resolve());
+    });
+    const client = await tunnel(await start([`127.0.0.1:${port}`]), `127.0.0.1:${port}`);
+    const left = net.last!;
+    const armed = deferred<{ ms: number; run: () => void }>();
+    const idle = vi.spyOn(left, "setTimeout").mockImplementation((ms, run) => {
+      armed.resolve({ ms, run: run! });
+      return left;
+    });
+    // The target's side never gets rid of its last bytes, as with a target that stops reading.
+    const finishing = deferred<void>();
+    vi.spyOn(left, "_final").mockImplementation(() => finishing.resolve());
+    client.socket.end("question");
+    const target = await accepted.promise;
+    // A client that only finished sending has not closed: no limit runs while its answer is open.
+    await finishing.promise;
+    expect(idle).not.toHaveBeenCalled();
+    target.end("answer");
+    await client.closed;
+    expect(client.received).toBe("answer");
+    const timer = await armed.promise;
+    expect(timer.ms).toBe(30_000);
+    expect(left.destroyed).toBe(false);
+    timer.run();
+    await Promise.all([targetEnded.promise, targetClosed.promise]);
+    expect(left.destroyed).toBe(true);
   });
 
   it("keeps the other connections when a target resets", async () => {
