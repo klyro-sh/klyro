@@ -299,8 +299,8 @@ function changesEnvironment(part: string): boolean {
   return /^[A-Za-z_][A-Za-z0-9_]*=/.test(command) || ENVIRONMENT_COMMAND.test(firstWord(command));
 }
 
-/** Whether a part runs `klyro helper`, by name or path, also behind assignments and one `env`; no other wrapper is read. */
-function runsHelper(part: string): boolean {
+/** A part's words from its program on, behind assignments and one `env`, by name or path, with its options; no other wrapper is read. */
+function programWords(part: string): string[] {
   const words = commandStart(part).split(/\s+/);
   let i = 0;
   if (/^(?:\S*\/)?env$/.test(words[0] ?? "")) {
@@ -310,7 +310,42 @@ function runsHelper(part: string): boolean {
       else if (!word.startsWith("-") && !/^[^=]+=/.test(word)) break;
     }
   }
-  return /^(?:\S*\/)?klyro$/.test(words[i] ?? "") && firstWord(words[i + 1] ?? "") === "helper";
+  return words.slice(i);
+}
+
+/** Whether a part runs `klyro helper`, by name or path, as programWords reads it. */
+function runsHelper(part: string): boolean {
+  const [program = "", subcommand = ""] = programWords(part);
+  return /^(?:\S*\/)?klyro$/.test(program) && firstWord(subcommand) === "helper";
+}
+
+export const CREDENTIAL_TOOL_REASON =
+  "Klyro sessions never use the OS keychain or git's credential tools; Klyro, gh and git read their own sign-in.";
+/** A credential tool, git and gh: each by name, or by an absolute path that ends in it. */
+const CREDENTIAL_TOOL = /^(?:\/(?:\S*\/)?)?(?:security|secret-tool|git-credential-[^\s/]+)$/;
+const GIT_PROGRAM = /^(?:\/(?:\S*\/)?)?git$/;
+const GH_PROGRAM = /^(?:\/(?:\S*\/)?)?gh$/;
+/** git's long global options that take the next word as their value; GIT_SUBCOMMAND (src/plugin/guard-hook.ts) reads this list too. */
+export const GIT_LONG_VALUE_OPTIONS: readonly string[] = ["git-dir", "work-tree", "namespace", "config-env", "attr-source"];
+const GIT_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-C", "-c", ...GIT_LONG_VALUE_OPTIONS.map((option) => `--${option}`)]);
+
+/** Whether a part runs a keychain tool or one of git's credential commands, as programWords reads it. */
+function runsCredentialTool(part: string): boolean {
+  const words = programWords(part);
+  const program = firstWord(words[0] ?? "");
+  if (CREDENTIAL_TOOL.test(program)) return true;
+  if (GH_PROGRAM.test(program)) return words[1] === "auth" && firstWord(words[2] ?? "") === "git-credential";
+  if (!GIT_PROGRAM.test(program)) return false;
+  // An option's value is tested too: an empty quoted value is gone from this
+  // reading, so the subcommand may stand in its place. A word after an escaped
+  // space still belongs to the value.
+  let value = false;
+  for (const word of words.slice(1)) {
+    if (/^credential(?:-|$)/.test(firstWord(word))) return true;
+    if (!value && !word.startsWith("-")) return false;
+    value = GIT_VALUE_OPTIONS.has(word) || word.endsWith("\\");
+  }
+  return false;
 }
 
 /** Why a file tool's path is refused, or undefined when it may be used. */
@@ -362,9 +397,12 @@ const DOWNLOAD_TO_SHELL: readonly RegExp[] = [
 const DOWNLOAD_REASON =
   "Never run a downloaded script straight from the network (`curl … | sh`, `bash <(curl …)`, `eval \"$(curl …)\"`): download it to a file, read it, and say in the PR why it is needed.";
 
-/** Credential locations, by the path segment that names them anywhere in a path. */
-export const CREDENTIAL_SEGMENT =
-  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.codex\/auth\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json)(?:\/|$)/;
+/** A pattern that matches a lower-case text in any letter case, inside a pattern that does not ignore case. */
+const anyCase = (text: string): string => text.replace(/[a-z]/g, (c) => `[${c}${c.toUpperCase()}]`);
+/** Credential locations, by the path segment that names them anywhere in a path. Only `Library/Keychains` matches in any letter case, as a macOS volume does. */
+export const CREDENTIAL_SEGMENT = new RegExp(
+  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|${anyCase("library/keychains")})(?:/|$)`,
+);
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
@@ -405,7 +443,7 @@ function guardPaths(part: string, context: GuardContext): string | undefined {
 function pathReason(raw: string, context: GuardContext): string | undefined {
   const home = context.home;
   const path = expandHome(raw.replace(/^file:\/\//, ""), home);
-  if (CREDENTIAL_SEGMENT.test(path)) return CREDENTIAL_REASON;
+  if (CREDENTIAL_SEGMENT.test(path) || CREDENTIAL_SEGMENT.test(normalize(path))) return CREDENTIAL_REASON;
   // As written too: normalize drops the slash of `linear-reviews/.`.
   if (LINEAR_RECEIPTS.test(path) || LINEAR_RECEIPTS.test(normalize(path))) return LINEAR_RECEIPTS_REASON;
   if (DRAFTS.test(normalize(path))) return DRAFTS_REASON;
@@ -885,6 +923,7 @@ const klyroCall = (subcommand: string): RegExp =>
   );
 
 const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
+  [runsCredentialTool, CREDENTIAL_TOOL_REASON],
   [new RegExp(`${START}gh\\s+pr\\s+merge\\b`), "The clerk merges PRs; no session runs `gh pr merge`."],
   [new RegExp(`${START}gh\\s+api\\b.*\\/pulls\\/\\d+\\/merge\\b`), "The clerk merges PRs; no session calls the merge API."],
   [new RegExp(`${START}gh\\s+api\\b.*\\benablePullRequestAutoMerge\\b`), "Klyro does not use GitHub auto-merge; the clerk merges."],
