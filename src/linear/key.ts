@@ -30,8 +30,9 @@ const USABLE = /^[\x21-\x7e]{1,512}$/;
 
 /**
  * Sets, replaces and removes the owner's Linear API key, `linear.key` in the
- * config folder, for the command and the web server alike. The value goes to
- * that file and nowhere else.
+ * config folder. Only the `klyro linear key` command uses it today; the field
+ * on the Settings page is planned in klyro-sh/klyro#874. The value goes to that
+ * file and nowhere else.
  */
 export class LinearKey {
   private readonly file: string;
