@@ -886,7 +886,7 @@ const CONFIG_HELP: SettingsHelp = {
   },
   "providers.repoCodeHosts": {
     title: "Code host per repo",
-    what: "A repo's own code host, keyed by lowercase owner/repo, so one track may hold repos on different code hosts; GitHub is the only code host today.",
+    what: "The code host of single repos, where it is not the default one. A repo is named owner/repo in lower case; GitHub is the only code host today.",
     when: "Add a repo only when it lives on a code host other than providers.codeHost.",
     default: "{}: every repo uses providers.codeHost.",
     risk: "high",

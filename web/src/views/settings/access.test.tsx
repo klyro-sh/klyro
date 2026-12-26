@@ -25,7 +25,8 @@ const TRACKER = "providers.tracker";
 const RUNNER = "runner.intervalMinutes";
 const ACCESS = ["remote.enabled", "remote.login", FULL, PORT, HTTPS, "inbox.port", SIGN_IN];
 const LINEAR = "providers.linear";
-const GENERAL = [RUNNER, TRACKER, LINEAR, "providers.codeHost", "providers.repoCodeHosts"];
+const REPO_HOSTS = "providers.repoCodeHosts";
+const GENERAL = [RUNNER, TRACKER, LINEAR, "providers.codeHost", REPO_HOSTS];
 const KEYS = [...ACCESS, ...GENERAL];
 
 const remoteView = (more: Partial<RemoteView> = {}, registered = true): RemoteView => ({
@@ -178,30 +179,27 @@ describe("the rows", () => {
 
   it("show markup in a value as text", async () => {
     const xss = "<img src=x>";
-    await open({ values: { "remote.enabled": "true", "remote.login": JSON.stringify(xss), "providers.repoCodeHosts": JSON.stringify({ [xss]: "github" }) } });
+    await open({ values: { "remote.enabled": "true", "remote.login": JSON.stringify(xss), [REPO_HOSTS]: JSON.stringify({ [xss]: "github" }) } });
     expect(value("remote.login")).toBe(xss);
-    expect(value("providers.repoCodeHosts")).toBe(`${xss}: github`);
+    expect(value(REPO_HOSTS)).toBe(JSON.stringify({ [xss]: "github" }));
+    expect(document.querySelector('img[src="x"]')).toBeNull();
+    cleanup();
+    await open({ values: { [REPO_HOSTS]: JSON.stringify({ "o/r": xss }) } });
+    expect((within(rowOf(REPO_HOSTS)).getByLabelText("Code host of o/r") as HTMLSelectElement).selectedOptions[0]?.textContent).toBe(xss);
     expect(document.querySelector('img[src="x"]')).toBeNull();
   });
 });
 
 describe("the rows that are only shown", () => {
   it("have no control, and say how the value is changed", async () => {
-    await open({ values: { "providers.repoCodeHosts": '{"o/a":"github","o/b":"github"}' } });
+    await open();
+    expect([...SHOWN_ONLY.keys()]).not.toContain(REPO_HOSTS);
     for (const key of SHOWN_ONLY.keys()) expect(controls(key), key).toBe(0);
     expect(value("remote.enabled")).toBe("Off");
     expect(value("remote.login")).toBe("Not set");
     expect(value("providers.codeHost")).toBe("github");
     for (const key of ["remote.enabled", "remote.login"]) for (const name of ["Set up", "Turn off"]) expect(rowOf(key).textContent, key).toContain(name);
-    expect([...rowOf("providers.repoCodeHosts").querySelectorAll(".setting-value li")].map((li) => li.textContent)).toEqual(["o/a: github", "o/b: github"]);
-    expect(rowOf("providers.repoCodeHosts").querySelector("code")?.textContent).toMatch(/^klyro config set providers\.repoCodeHosts '.*<.*'$/);
-    expect(within(rowOf("providers.repoCodeHosts")).getByText(CHANGED)).toBeTruthy();
     expect(within(rowOf("providers.codeHost")).queryByText(CHANGED)).toBeNull();
-  });
-
-  it("say None for no code host per repo", async () => {
-    await open();
-    expect(value("providers.repoCodeHosts")).toBe("None");
   });
 
   it("give the code host a choice once the server sends a second one", async () => {
@@ -498,13 +496,57 @@ describe("the runner and the tracker", () => {
   });
 });
 
+describe("the providers", () => {
+  const add = async (repo: string) => {
+    fireEvent.change(within(rowOf(REPO_HOSTS)).getByLabelText(`Add to ${settingLabel(REPO_HOSTS)}`), { target: { value: repo } });
+    await click(button(rowOf(REPO_HOSTS), "Add"));
+  };
+
+  it("name no terminal and no command before a change, More included", async () => {
+    await open({ path: "/settings", values: { [REPO_HOSTS]: '{"o/r":"github"}' } });
+    for (const key of GENERAL.filter((k) => k.startsWith("providers."))) {
+      expect(rowOf(key).textContent, key).not.toContain("in a terminal");
+      expect(rowOf(key).textContent, key).not.toContain("klyro config set");
+    }
+  });
+
+  it("need a passkey to exist for the code host per repo, for Save and for Reset", async () => {
+    await open({ path: "/settings", values: { [REPO_HOSTS]: '{"o/r":"github"}' }, passkey: false });
+    const refused = /^Not changed: providers\.repoCodeHosts needs your passkey/;
+    await add("o/new");
+    await saveKey(REPO_HOSTS);
+    expect(resultOf(REPO_HOSTS)).toMatch(refused);
+    await click(button(rowOf(REPO_HOSTS), `Reset ${settingLabel(REPO_HOSTS)} to default`));
+    await saveKey(REPO_HOSTS);
+    expect(resultOf(REPO_HOSTS)).toMatch(refused);
+    expect(sent()).toEqual([]);
+  });
+
+  it("have the code host per repo on the Tailscale page, where Save asks this device's passkey for exactly its value", async () => {
+    routes = {
+      "GET /api/decisions": { decisions: [], passkey: false, remote: true, full: true },
+      "GET /api/settings": SETTINGS_VIEW,
+      "GET /api/admin/remote": remoteView({ full: true }),
+      "GET /api/admin/config": configView(),
+      "POST /api/sign/challenge": fail(403, "this page has no passkey of yours; enroll one first"),
+    };
+    at("/settings");
+    render(<App remote />);
+    await waitFor(() => expect(controls(REPO_HOSTS)).toBeGreaterThan(0));
+    await add("o/r");
+    await saveKey(REPO_HOSTS);
+    expect(sent()).toEqual([["/api/sign/challenge", { action: { kind: "settings", change: { kind: "config", key: REPO_HOSTS, value: '{"o/r":"github"}' } } }]]);
+    expect(resultOf(REPO_HOSTS)).toBe("Not changed: this page has no passkey of yours; enroll one first");
+  });
+});
+
 describe("the passkey notice", () => {
   const named = (name: string) => part(name).querySelector("p.notice")?.textContent?.split(": ")[1]?.split(". ")[0]?.split(", ");
 
   it("names only the rows with a control that need a passkey", async () => {
     await open({ passkey: false });
     expect(named("Access settings")).toEqual([PORT, HTTPS, SIGN_IN].map((key) => settingLabel(key)));
-    expect(named("General")).toEqual([TRACKER, LINEAR].map((key) => settingLabel(key)));
+    expect(named("General")).toEqual([TRACKER, LINEAR, REPO_HOSTS].map((key) => settingLabel(key)));
     expect(part("General").querySelector("p.notice")?.closest(".setting-list")?.querySelector("h3")?.textContent).toBe("Providers");
   });
 

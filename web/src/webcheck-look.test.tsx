@@ -114,6 +114,16 @@ describe("controlHeights", () => {
     expect(found.map((c) => c.kind)).toEqual(["link-row", "button", "button"]);
     expect(found[0]).toEqual({ kind: "link-row", selector: 'a.k-link-row "Now"', height: 20 });
   });
+
+  it.each([
+    [720, ["button", "small-button"]],
+    [721, ["small-button", "small-button"]],
+  ])("at %ipx measures the button of a setting's list, and of another list, as %j", (width, kinds) => {
+    vi.spyOn(window, "innerWidth", "get").mockReturnValue(width);
+    const list = '<ul><li class="k-list-item"><button class="k-button k-button-sm" data-box="0,0,50,20">Remove</button></li></ul>';
+    layOut(`<div class="setting-row">${list}</div>${list}`);
+    expect(controlHeights().map((c) => c.kind)).toEqual(kinds);
+  });
 });
 
 describe("controlHeightToken", () => {

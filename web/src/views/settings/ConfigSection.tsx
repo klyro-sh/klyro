@@ -5,6 +5,7 @@ import { ErrorState, ListField, LoadingState } from "../../components";
 import type { ConfigSource } from "../Admin";
 import { type SettingGroup, type ShownOnly, shownOnly } from "./areas";
 import { LinearMappingRow } from "./LinearMapping";
+import { RepoCodeHostsRow } from "./RepoCodeHosts";
 import type { SettingResult } from "./bar-state";
 import { useResult } from "./drafts";
 import { useStaysOnMac } from "./on-mac";
@@ -71,6 +72,8 @@ export function ConfigGroups({ groups, config, notices = false, inPlace = {} }: 
 
 export interface RowProps {
   field: ConfigField;
+  /** Every field of the config view, for a row that depends on another setting. */
+  fields: readonly ConfigField[];
   /** The value in use and the default, as `klyro config set` takes them. */
   saved: string;
   fallback: string;
@@ -94,7 +97,7 @@ export function HowChanged({ setting, shown, fields }: { setting: string; shown:
 }
 
 /** The keys whose value has fields of its own. */
-const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers.linear": LinearMappingRow };
+const OWN_ROWS: Readonly<Record<string, ComponentType<RowProps>>> = { "providers.linear": LinearMappingRow, "providers.repoCodeHosts": RepoCodeHostsRow };
 
 /** The row of one field of the config view: by its type or its key, or `as` another one; with no control where this page cannot change it. */
 export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField; fields: readonly ConfigField[]; save: ConfigSource["save"]; as?: ComponentType<RowProps> }) {
@@ -110,6 +113,7 @@ export function ConfigFieldRow({ field, fields, save, as }: { field: ConfigField
   return (
     <Row
       field={field}
+      fields={fields}
       saved={asText(field.value)}
       fallback={asText(field.default ?? field.value)}
       save={(value) => save(field, value)}
@@ -139,13 +143,6 @@ function valueText({ type, value }: ConfigField): string | readonly string[] {
     const items = parsed(value);
     if (!Array.isArray(items) || !items.every((item) => typeof item === "string")) return asText(value);
     return items.length > 0 ? items : "None";
-  }
-  if (type === "object") {
-    const map = parsed(value);
-    if (typeof map !== "object" || map === null || Array.isArray(map)) return asText(value);
-    const entries = Object.entries(map);
-    if (!entries.every(([, item]) => typeof item === "string")) return asText(value);
-    return entries.length > 0 ? entries.map(([name, item]) => `${name}: ${item}`) : "None";
   }
   return value === "null" ? "Not set" : asText(value);
 }
