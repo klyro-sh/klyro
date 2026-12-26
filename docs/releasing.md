@@ -204,8 +204,9 @@ For anyone who wants to know that a release is the owner's and was built from it
    `shasum` does not report a file that the manifest lacks, so compare the two lists of files as well. The manifest leaves out `dist/release/`, `dist/webshots/` and `dist/cbom.cdx.json`, which are no part of an install. No output means that the lists are the same:
 
    ```bash
+   cut -c 67- "$manifest" | LC_ALL=C sort > "$files/listed"
    find . -type f ! -path './release/*' ! -path './webshots/*' ! -path './cbom.cdx.json' |
-     cut -c 3- | LC_ALL=C sort | diff <(cut -c 67- "$manifest" | LC_ALL=C sort) -
+     cut -c 3- | LC_ALL=C sort | diff "$files/listed" -
    ```
 
    The same commit does not have to give the same bytes on another platform or another version of Node. The release is built on Linux x64, and the SBOM names its Node version. So a difference is a reason to look, not proof of a change.
