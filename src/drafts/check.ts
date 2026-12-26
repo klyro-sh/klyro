@@ -206,12 +206,20 @@ async function checkAccess(content: DraftContent, names: DraftNames, deps: Check
 const UNREAD: ReadAccess = { access: "unknown", visibility: "unknown" };
 const readAccessOf = async (name: string, { run, providers }: CheckDeps): Promise<ReadAccess> => repoAccessForRepo(providers, name).readAccess(run, name);
 
-const PUSH = { kind: "push", may: "push to", fix: "get push access, move it to references if the track only reads it, or take it out" };
-const READ = { kind: "read", may: "read", fix: "get read access, or take it out" };
+/** What the messages about one kind of access say. */
+interface AccessWords {
+  readonly kind: string;
+  /** What the owner may or may not do, before the repository's name. */
+  readonly may: string;
+  /** How to settle a missing access. */
+  readonly fix: string;
+}
+const PUSH: AccessWords = { kind: "push", may: "push to", fix: "get push access, move it to references if the track only reads it, or take it out" };
+const READ: AccessWords = { kind: "read", may: "read", fix: "get read access, or take it out" };
 
 const accessEntry = (where: string, message: string): CheckProblem => ({ rule: "access", where, message });
 
-function accessProblem({ where, name, answer }: Asked<PushAccess>, { kind, may, fix }: typeof PUSH): { errors: CheckProblem[]; notRun: CheckProblem[] } {
+function accessProblem({ where, name, answer }: Asked<PushAccess>, { kind, may, fix }: AccessWords): { errors: CheckProblem[]; notRun: CheckProblem[] } {
   const error = (message: string) => ({ errors: [accessEntry(where, message)], notRun: [] });
   const notRun = (message: string) => ({ errors: [], notRun: [accessEntry(where, message)] });
   if (name === undefined) return notRun(`${kind} access was not checked, because the name looks like it holds a secret`);
