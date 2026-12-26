@@ -328,8 +328,8 @@ describe("Klyro's code follows the crypto policy", () => {
     }
   });
 
-  it("holds the nine entries in order, with ML-DSA-44 and X25519MLKEM768 quantum-safe", () => {
-    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256", "X25519MLKEM768"]);
+  it("holds the ten entries in order, with ML-DSA-44 and X25519MLKEM768 quantum-safe", () => {
+    expect(CRYPTO_INVENTORY.map((e) => e.name)).toEqual(["sha256", "CSPRNG", "timingSafeEqual", "ML-DSA-44", "EdDSA", "ES256", "RS256", "RSA-SHA256", "X25519MLKEM768", "sha512"]);
     expect(CRYPTO_INVENTORY.find((e) => e.name === "ML-DSA-44")?.quantumSafe).toBe(true);
     expect(CRYPTO_INVENTORY.find((e) => e.name === HYBRID_GROUP)).toEqual({ name: "X25519MLKEM768", primitive: "kem", quantumSafe: true, usedIn: ["src/remote/key-exchange.ts"] });
     expect(WEBAUTHN_ALGORITHM_IDS).toEqual([-48, -8, -7, -257]);
@@ -358,8 +358,8 @@ describe("the policy check refuses", () => {
   });
 
   it("an algorithm the inventory does not list, under an imported alias or a namespace", () => {
-    expect(scan(`import { createHash as h } from "node:crypto";\nh("sha512");`)).toEqual([
-      "src/bad.ts:2: createHash uses sha512, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",
+    expect(scan(`import { createHash as h } from "node:crypto";\nh("sha384");`)).toEqual([
+      "src/bad.ts:2: createHash uses sha384, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",
     ]);
     expect(scan(`import * as c from "node:crypto";\nc.createCipheriv("aes-128-cbc", k, iv);`)).toEqual([
       "src/bad.ts:2: createCipheriv uses aes-128-cbc, which is not in src/crypto/inventory.ts; add it there and to the policy's allowlist, or use an algorithm that is",

@@ -35,7 +35,7 @@ An attacker who can change what `klyro update` fetches gets their code run by ev
 Defence: `klyro update` fetches only the branch the clone tracks, refuses a clone with local changes or with commits that branch lacks, builds the new commit in a separate worktree and runs `./zuke smoke` there before anything changes, and puts the old build back if the new one does not start ([SPEC.md "Updating"](../../SPEC.md#updating), [`src/update.ts`](../../src/update.ts)). System > Updates lists every changelog entry an update would bring before the owner starts it. On klyro-sh/klyro, what reaches `main` has passed CI and the required review ([CI](#ci) below).
 
 - **Open:** commits and releases are not signed, and `klyro update` checks no signature: it trusts whatever the tracked branch holds on GitHub. [klyro-sh/klyro#164](https://github.com/klyro-sh/klyro/issues/164) closes this.
-- **Open:** a user cannot check that their own install matches a published, reviewed commit. [klyro-sh/klyro#165](https://github.com/klyro-sh/klyro/issues/165) closes this.
+- **Open:** a user cannot fully check that their own install matches a published, reviewed commit. `klyro verify` checks the installed dependencies against `package-lock.json` and their registry signatures ([`src/verify.ts`](../../src/verify.ts)). Two checks are still to come: that the clone is a signed release, and that the build output is the one the release published. [klyro-sh/klyro#165](https://github.com/klyro-sh/klyro/issues/165) closes this.
 
 ### CI
 

@@ -183,6 +183,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "api openapi",
   "check scan",
   "prove",
+  "verify",
   // For sessions only.
   "change open",
   "change edit",
