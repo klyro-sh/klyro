@@ -25,8 +25,8 @@ export interface ReleaseDeps {
   /** The top folder of the clone Klyro runs from. */
   readonly root: string;
   readonly run: Runner;
-  /** The environment of every command; an unattended caller passes one that never waits on a prompt. */
-  readonly env?: NodeJS.ProcessEnv;
+  /** The environment of every command. Required, so that each caller chooses one: an unattended caller's never waits on a prompt. */
+  readonly env: NodeJS.ProcessEnv;
   /** The time limit of each command. */
   readonly timeoutMs?: number;
 }
@@ -94,7 +94,7 @@ function didNotRun(result: RunResult): boolean {
 
 function commandsFor(deps: ReleaseDeps): Commands {
   const env: NodeJS.ProcessEnv = {
-    ...(deps.env ?? process.env),
+    ...deps.env,
     // This module reads git's messages.
     LC_ALL: "C",
     // Commits and history are read as they are, whatever the clone replaces or grafts.
