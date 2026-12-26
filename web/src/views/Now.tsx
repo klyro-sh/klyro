@@ -87,7 +87,6 @@ export function Now() {
   const nameOn = (ref: string) => nameAmong(ref, refs, names);
   const sessions = data?.sessionsError === undefined ? data?.sessions : undefined;
   const merges = shipped.error === undefined ? shipped.data : undefined;
-  const headed = tracks.find((t) => !unknownStages(t));
   return (
     <section className={opened === undefined ? "view now" : "view now now-open"}>
       <div className="view-head">
@@ -130,7 +129,6 @@ export function Now() {
                       sessions={sessions}
                       now={Date.parse(data.at)}
                       merged={lastMerged(merges, t.ref)}
-                      headed={t === headed}
                       expanded={expanded}
                       isOpen={isOpen}
                       onOpen={open}
@@ -162,16 +160,14 @@ interface TrackProps extends CardsProps {
   readonly sessions: readonly SessionRow[] | undefined;
   /** When it last merged something, where Klyro knows. */
   readonly merged: string | undefined;
-  /** The first row with stages, whose headings stand above the columns. */
-  readonly headed: boolean;
   readonly expanded: ReturnType<typeof useExpandedStages>;
 }
 
-/** One track: its name, its manager and options, and its tickets in four stages. */
-function Track({ board, name, needsYou, sessions, merged, headed, expanded, ...cards }: TrackProps) {
+/** One track, a block of its own: its name, its manager and options, and its tickets in four stages. */
+function Track({ board, name, needsYou, sessions, merged, expanded, ...cards }: TrackProps) {
   const id = useId();
   return (
-    <article className={headed ? "now-board now-board-headed" : "now-board"} aria-labelledby={id}>
+    <article className="now-board track-block" aria-labelledby={id}>
       <header className="now-track">
         <h2 id={id}>
           <a href={board.url} title={`${board.ref} ${board.title}`} target="_blank" rel="noreferrer">
