@@ -77,6 +77,7 @@ flowchart LR
 | `src/tracks/`, `src/tickets/` | The track registry (`tracks.json`) and service; the order tickets are claimed in (`claim-order.ts`); ticket refs, statuses, briefs and their review hash. |
 | `src/paths-inside.ts` | Whether a path is inside a folder, with links resolved or not. |
 | `src/no-echo.ts` | A question at the terminal that shows nothing typed, for any secret the owner types. |
+| `src/stdin.ts` | Reads an input up to a limit and no further: `klyro helper`'s prompt, and standard input for the other commands. |
 | `src/confirm.ts` | A yes or no question at the terminal; `klyro linear key remove` asks with it. |
 | `src/shown.ts` | `shown`: text from GitHub, escaped and cut for the page. |
 | `src/comments.ts` | The shape of a comment (`ThreadComment`, `ConversationComment`) that the code host and the tracker interfaces share. |

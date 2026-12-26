@@ -55,7 +55,7 @@ async function world(config: unknown = {}) {
     const terminal = input.typed === undefined ? undefined : new FakeTerminal();
     terminal?.write(input.typed);
     const result = { out: "", err: "", code: 0, terminal };
-    const stdin = vi.fn(async () => input.piped ?? "");
+    const stdin = vi.fn(async (maxBytes = Infinity) => Buffer.from(input.piped ?? "").subarray(0, maxBytes).toString());
     const terminalInput = vi.fn(() => terminal);
     const deps: ProgramDeps = {
       env: input.env ?? {},
@@ -154,6 +154,7 @@ describe("klyro linear key", () => {
     ["a second line end", "zz-one\n\n"],
     ["a control character", "zz-one\u0007"],
     ["a character above ~", "zz-oné"],
+    ["over 4096 bytes, of which the first are a key and spaces", `zz-one${" ".repeat(4096)}zz-two`],
   ])("refuses %s with the rule alone, and the old file stays as it was", async (_, piped) => {
     const w = await world();
     await writeFile(w.file, ` ${FIRST}\r\n`, { mode: 0o600 });
