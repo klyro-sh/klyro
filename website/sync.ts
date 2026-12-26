@@ -1,0 +1,101 @@
+/**
+ * Opens a pull request in klyro-sh/klyro-sh.github.io with the files
+ * website/docs.ts renders, and queues its merge behind that repository's own
+ * build check, so klyro.sh follows `main` and nobody edits its docs. The
+ * `syncWebsite` target runs it on every push to `main`
+ * (.github/workflows/website.yml).
+ *
+ * There is one branch, so there is one open pull request at most: a push while
+ * it waits for its check replaces what it holds.
+ *
+ * Node runs this file with type stripping, so it imports nothing of Klyro's own.
+ */
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { GhTasks } from "@zuke/gh";
+import { GitTasks } from "@zuke/git";
+
+/** The one repository the token is minted for. Fixed here, so no variable can point the App's credentials elsewhere. */
+const WEBSITE = { owner: "klyro-sh", name: "klyro-sh.github.io" } as const;
+const REPO = `${WEBSITE.owner}/${WEBSITE.name}`;
+const BRANCH = "klyro-sync";
+const BOT = { name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com" };
+
+export interface SyncDeps {
+  env(name: string): string | undefined;
+  /** The files to publish. Rendered before a token exists. */
+  render(): Promise<ReadonlyMap<string, string>>;
+  git: Pick<typeof GitTasks, "clone" | "checkout" | "add" | "status" | "commit" | "push">;
+  gh: Pick<typeof GhTasks, "appToken" | "run">;
+}
+
+/** Git settings as environment variables, so the token is in no process's arguments and in no file. */
+function pushAuth(token: string): Record<string, string> {
+  return {
+    GIT_CONFIG_COUNT: "1",
+    GIT_CONFIG_KEY_0: "http.https://github.com/.extraheader",
+    GIT_CONFIG_VALUE_0: `AUTHORIZATION: basic ${Buffer.from(`x-access-token:${token}`).toString("base64")}`,
+  };
+}
+
+/** Renders the docs and publishes them to the website; `folder` is where they go there, replaced as a whole. */
+export async function syncWebsite(folder: string, deps: Pick<SyncDeps, "env" | "render"> & Partial<SyncDeps>): Promise<void> {
+  const { git = GitTasks, gh = GhTasks } = deps;
+  if (deps.env("GITHUB_REPOSITORY") !== "klyro-sh/klyro" || deps.env("GITHUB_REF") !== "refs/heads/main") {
+    throw new Error("syncWebsite runs in CI on klyro-sh/klyro's main only; ./zuke websiteDocs writes the same files to dist/website/");
+  }
+  const appId = deps.env("WORKER_BEE_APP_ID") ?? "";
+  const appKey = deps.env("WORKER_BEE_APP_KEY") ?? "";
+  if (appId === "" || appKey === "") throw new Error("syncWebsite needs WORKER_BEE_APP_ID and WORKER_BEE_APP_KEY");
+
+  const files = await deps.render();
+  const sha = deps.env("GITHUB_SHA") ?? "";
+  const dir = await mkdtemp(join(tmpdir(), "klyro-website-"));
+  try {
+    // The website is public: reading it needs no token.
+    await git.clone((s) => s.repository(`https://github.com/${REPO}.git`).directory(dir).depth(1));
+    await git.checkout((s) => s.dir(dir).ref(BRANCH).create());
+    await rm(join(dir, folder), { recursive: true, force: true });
+    for (const [path, text] of files) {
+      const target = join(dir, folder, path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, text);
+    }
+    await git.add((s) => s.dir(dir).all());
+    const { stdout } = await git.status((s) => s.dir(dir).porcelain().quiet());
+    if (stdout.trim() === "") {
+      console.log("The website already matches: nothing to do.");
+      return;
+    }
+    const title = `docs: sync from klyro@${sha.slice(0, 7)}`;
+    await git.commit((s) => s.dir(dir).config("user.name", BOT.name).config("user.email", BOT.email).message(title));
+
+    const { token } = await gh.appToken((s) =>
+      s
+        .appId(appId)
+        .privateKey(appKey)
+        .owner(WEBSITE.owner)
+        .repositories(WEBSITE.name)
+        .permission("contents", "write")
+        .permission("pull_requests", "write"),
+    );
+    await git.push((s) => s.dir(dir).args("--force", "origin", `HEAD:refs/heads/${BRANCH}`).env(pushAuth(token)));
+
+    const body = `Written by \`./zuke syncWebsite\` from https://github.com/klyro-sh/klyro/commit/${sha}. It merges once the site builds with it. Change the text in klyro-sh/klyro, not here.`;
+    const pr = (...words: string[]) =>
+      gh.run((s) => s.command("pr", ...words).repo(REPO).cwd(dir).env({ GH_TOKEN: token }).noThrow().quiet());
+    const created = await pr("create", "--head", BRANCH, "--base", "main", "--title", title, "--body", body);
+    if (created.code !== 0) {
+      if (!created.stderr.includes("already exists")) throw new Error(`could not open the website's pull request: ${created.stderr.trim()}`);
+      const edited = await pr("edit", BRANCH, "--title", title, "--body", body);
+      if (edited.code !== 0) throw new Error(`could not update the website's pull request: ${edited.stderr.trim()}`);
+    }
+    // GitHub refuses --auto when the website's main requires no check: a sync must never merge unbuilt.
+    const merged = await pr("merge", BRANCH, "--auto", "--squash");
+    if (merged.code !== 0) throw new Error(`the website's pull request is open, but its merge could not be queued: ${merged.stderr.trim()}`);
+    console.log(`The website's pull request for ${sha.slice(0, 7)} merges once its build passes.`);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}

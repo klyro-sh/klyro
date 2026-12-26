@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
@@ -385,6 +385,17 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
   if (code !== 0) throw new Error(`zizmor found problems (exit ${code})`);
 }
 
+/** The hosts a job that holds a secret may reach: what the launcher, npm, git and gh need. */
+const BUILD_ENDPOINTS = [
+  "nodejs.org:443",
+  "registry.npmjs.org:443",
+  "github.com:443",
+  "api.github.com:443",
+  "codeload.github.com:443",
+  "objects.githubusercontent.com:443",
+  "release-assets.githubusercontent.com:443",
+];
+
 /** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
 
@@ -659,6 +670,43 @@ class KlyroBuild extends Build {
     },
   });
 
+  /**
+   * Writes .github/workflows/website.yml: on every push to main, opens the
+   * pull request that brings klyro.sh's docs and reference up to date. It has
+   * a file of its own because it holds the klyro-worker-bee App's key, and
+   * ci.yml runs on pull requests, where no job may name a secret. A run that
+   * waits is replaced by a newer one, and none is cancelled half-way.
+   */
+  websiteWorkflow = cicd({
+    provider: "github",
+    pipeline: {
+      name: "Website",
+      triggers: { push: ["main"] },
+      permissions: { contents: "read" },
+      concurrency: { group: "website", cancelInProgress: false },
+      // The changelog's dates come from the commits that added its entries.
+      checkout: { fetchDepth: 0 },
+      jobs: [
+        {
+          id: "sync",
+          name: "Sync the website",
+          runsOn: "ubuntu-latest",
+          if: "github.repository == 'klyro-sh/klyro'",
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          harden: { egress: "block", allowedEndpoints: BUILD_ENDPOINTS },
+          steps: [
+            {
+              name: "Open the website's pull request",
+              run: "./zuke syncWebsite",
+              env: { WORKER_BEE_APP_ID: "${{ secrets.WORKER_BEE_APP_ID }}", WORKER_BEE_APP_KEY: "${{ secrets.WORKER_BEE_APP_KEY }}" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
   audit = target()
     .description("Fail on dependencies with high or critical vulnerabilities, or, on CI, a missing or invalid registry signature")
     .executes(() => auditDependencies(EnvTasks.get("GITHUB_ACTIONS")));
@@ -726,6 +774,38 @@ class KlyroBuild extends Build {
     .description("Write api/openapi.json from the server's API routes and schemas")
     .dependsOn(this.compile)
     .executes(() => NodeTasks.run((s) => s.script("dist/bin.js").scriptArgs("api", "openapi", "--out", "api/openapi.json")));
+
+  /** The website's files, from the compiled commands and settings (website/docs.ts). */
+  async #website(): Promise<Map<string, string>> {
+    if (await isShallowClone()) throw new Error("the website's changelog needs the full history: run `git fetch --unshallow` first");
+    const docs = (await import("./website/docs" + ".ts")) as typeof import("./website/docs.js");
+    const { buildProgram } = (await import("./dist/cli" + ".js")) as typeof import("./src/cli.js");
+    const { SETTINGS_HELP } = (await import("./dist/web/shared-settings-help" + ".js")) as typeof import("./src/web/shared-settings-help.js");
+    const log = await GitTasks.log((s) => s.args(...docs.CHANGELOG_LOG).quiet());
+    return docs.renderWebsite({ root: process.cwd(), program: buildProgram(), settings: SETTINGS_HELP, changelogLog: log.stdout });
+  }
+
+  websiteDocs = target()
+    .description("Write the docs and reference klyro.sh shows into dist/website/, to look at them before they are published")
+    .dependsOn(this.compile)
+    .executes(async () => {
+      const files = await this.#website();
+      await FileTasks.remove("dist/website", { recursive: true });
+      for (const [path, text] of files) {
+        await FileTasks.createDirectory(dirname(join("dist/website", path)));
+        await FileTasks.writeText(join("dist/website", path), text);
+      }
+      console.log(`Wrote ${files.size} files to dist/website/.`);
+    });
+
+  syncWebsite = target()
+    .description("CI only: open the pull request that brings klyro.sh's docs and reference up to date, and queue its merge")
+    .dependsOn(this.compile)
+    .executes(async () => {
+      const docs = (await import("./website/docs" + ".ts")) as typeof import("./website/docs.js");
+      const sync = (await import("./website/sync" + ".ts")) as typeof import("./website/sync.js");
+      await sync.syncWebsite(docs.GENERATED, { env: (name) => EnvTasks.get(name), render: () => this.#website() });
+    });
 
   smoke = target()
     .description("Run the compiled CLI to prove dist/ starts")
@@ -957,15 +1037,7 @@ class KlyroBuild extends Build {
     push: "trusted",
     command: (c) => c.secrets(this.botAppId, this.botAppKey),
     egress: "block",
-    allowedEndpoints: [
-      "nodejs.org:443",
-      "registry.npmjs.org:443",
-      "github.com:443",
-      "api.github.com:443",
-      "codeload.github.com:443",
-      "objects.githubusercontent.com:443",
-      "release-assets.githubusercontent.com:443",
-    ],
+    allowedEndpoints: BUILD_ENDPOINTS,
   });
 
   /**

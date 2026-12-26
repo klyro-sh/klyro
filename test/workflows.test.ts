@@ -273,7 +273,7 @@ const workflowFiles = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") ||
 
 describe("the repository's workflows", () => {
   it("finds every generated workflow", () => {
-    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "scorecard.yml"]));
+    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "scorecard.yml", "website.yml"]));
   });
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
@@ -291,6 +291,21 @@ describe("the repository's workflows", () => {
       scalar("zuke-build/zuke@7a62523bb4569e4d90e972dee74bf9cf09cd436f", "v1.0.1"),
     );
     expect(asMap(first?.entries.get("with"))?.entries.has("ref")).toBe(false);
+  });
+
+  it("runs website.yml, which holds the App's key, on a push to main only and with egress blocked", () => {
+    const root = readYamlSubset(readFileSync(new URL("website.yml", WORKFLOWS), "utf8"));
+    const on = asMap(root.entries.get("on"));
+    expect([...(on?.entries.keys() ?? [])]).toEqual(["push"]);
+    expect(asMap(on?.entries.get("push"))?.entries.get("branches")).toEqual({ kind: "seq", items: [scalar("main")] });
+    const jobs = asMap(root.entries.get("jobs"));
+    expect([...(jobs?.entries.keys() ?? [])]).toEqual(["sync"]);
+    const job = asMap(jobs?.entries.get("sync")) ?? { kind: "map", entries: new Map() };
+    expect(scalarValue(job.entries.get("if"))).toBe("github.repository == 'klyro-sh/klyro'");
+    expect([...(asMap(job.entries.get("permissions"))?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
+    const [checkout, sync] = stepsOf(job);
+    expect(scalarValue(asMap(checkout?.entries.get("with"))?.entries.get("egress-policy"))).toBe("block");
+    expect(scalarValue(sync?.entries.get("run"))).toBe("./zuke syncWebsite");
   });
 
   it("reads ci.yml's check job with its own read-only permissions", () => {
