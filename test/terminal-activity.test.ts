@@ -133,6 +133,8 @@ const SAMPLES: readonly Sample[] = [
   bare("remote enroll"),
   { argv: ["remote", "keys", "remove", `abcd_-gh${M}`], subject: "abcd_-gh" },
   bare("passkey remove"),
+  onId("secret set", "openai"),
+  onId("secret rm", "openai"),
   bare("identity code"),
   bare("identity reset"),
   onId("identity clients revoke", "client-1"),

@@ -9,6 +9,7 @@ export const DECISION_ANSWER_OWNER_ONLY = "Only the owner answers decisions, in 
 export const GATE_OWNER_ONLY = "Only the owner changes a gate, in a terminal or on the Settings page; a Klyro session never does.";
 export const APPROVE_MERGE_OWNER_ONLY = "Only the owner approves a merge, in a terminal or on the inbox page; a Klyro session never does.";
 export const PRIORITY_OWNER_ONLY = "Only the owner prioritizes a ticket, in a terminal or on the web page; a Klyro session never does.";
+export const SECRET_OWNER_ONLY = "Only the owner stores, lists and removes secrets, in a terminal; a Klyro session never does.";
 export const TICKET_CLOSE_MANAGER_ONLY = "Only the owner or a track's manager closes a ticket; no other Klyro session does.";
 export const TICKET_BLOCK_MANAGER_ONLY = "Only the owner or a track's manager makes one ticket block another; no other Klyro session does.";
 export const TICKET_ISSUE_TRIAGE_ONLY =
