@@ -142,6 +142,8 @@ const SAMPLES: readonly Sample[] = [
   bare("janitor run", "--json"),
   bare("update", "--force"),
   bare("triage", "--if-due"),
+  { argv: ["triage", "follow", "https://github.com/O/r/pull/2"], subject: "O/r#2", failed: "O/r#2" },
+  { argv: ["triage", "follow", "O/r#2"], subject: "O/r#2", failed: "O/r#2" },
   bare("daily"),
   bare("install"),
   bare("uninstall"),
@@ -333,6 +335,7 @@ describe("the owner's commands in a terminal", () => {
     await klyro(["track", "list"]);
     await expect(klyro(["config", "set", "maxWorkingSessions", "many"])).rejects.toThrow();
     await expect(klyro(["ticket", "status", "no-ticket", "ready"])).rejects.toThrow("is not an issue");
+    await expect(klyro(["triage", "follow", "no-change"])).rejects.toThrow("is not a pull request");
     await expect(klyro(["ticket", "status"])).rejects.toThrow("missing required argument");
     expect(await lines()).toEqual([]);
   });

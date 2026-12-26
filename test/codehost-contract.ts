@@ -706,6 +706,43 @@ const READ_CASES: readonly CodeHostCase[] = [
     },
   },
   {
+    name: "changeOrigin",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", ...fields });
+      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", baseRef: "main", defaultBranch: "main", triageMark: false };
+      const cases: Array<[Partial<SeedChange>, object]> = [
+        [{}, {}],
+        [{ draft: true }, {}],
+        [{ state: "closed" }, { state: "closed" }],
+        [{ state: "merged" }, { state: "merged" }],
+        [{ author: "mallory", fork: true }, { author: "mallory", head: "fork" }],
+        [{ headRepoGone: true }, { head: "gone" }],
+        [{ baseRef: "next" }, { baseRef: "next" }],
+      ];
+      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, fields))).toEqual({ ...usual, ...expected });
+      const noAuthor = seed(130, { authorGone: true });
+      await expect(world.host.changeOrigin(noAuthor)).rejects.toThrow();
+      // Another number of the repo, that of a ticket.
+      expect(await world.host.changeOrigin({ ...noAuthor, key: t100.key })).toBeUndefined();
+    },
+  },
+  {
+    name: "markTriageChange",
+    async run(world) {
+      const c110 = world.seedChange("Zed/App#110", { closes: [] });
+      const c111 = world.seedChange("Zed/App#111", { closes: [] });
+      const marked = async (ref: ChangeRef) => (await world.host.changeOrigin(ref))?.triageMark;
+      world.refuseNextWrite("no such right");
+      await expect(world.host.markTriageChange(c110)).rejects.toThrow("no such right");
+      expect(await marked(c110)).toBe(false);
+      await world.host.markTriageChange(c110);
+      await world.host.markTriageChange(c110);
+      expect(await marked(c110)).toBe(true);
+      expect(await marked(c111)).toBe(false);
+    },
+  },
+  {
     name: "openChanges: more than it gives",
     async run(world) {
       world.seedTicket("Zed/App#100");

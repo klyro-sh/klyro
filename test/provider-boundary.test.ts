@@ -42,7 +42,7 @@ const ALLOWED: Record<string, readonly string[]> = {
   "github/token.ts": ["github/codehost.ts"],
   "github/protection.ts": ["github/codehost.ts"],
   "github/search-cache.ts": ["github/tracker.ts"],
-  "github/client.ts": ["github/codehost.ts", "github/tracker.ts", "github/app.ts", "github/issues.ts", "github/protection.ts", "github/pulls.ts", "github/actions.ts", "github/batch.ts"],
+  "github/client.ts": ["github/codehost.ts", "github/tracker.ts", "github/app.ts", "github/issues.ts", "github/protection.ts", "github/pulls.ts", "github/actions.ts", "github/batch.ts", "github/repo-labels.ts"],
 };
 
 /** The guarded module a specifier names from `file` (both relative to src), or undefined. */

@@ -1,1 +1,1 @@
-["test/admin.test.ts", "test/codex-session-check-port.test.ts", "test/inbox-server.test.ts", "test/mcp-http.test.ts", "test/oauth.test.ts", "test/portal-actions.test.ts", "test/remote-full.test.ts", "test/remote.test.ts", "test/signin.test.ts", "test/terminal.test.ts"]
+["test/admin.test.ts", "test/codex-session-check-port.test.ts", "test/egress-proxy.test.ts", "test/inbox-server.test.ts", "test/mcp-http.test.ts", "test/oauth.test.ts", "test/portal-actions.test.ts", "test/remote-full.test.ts", "test/remote.test.ts", "test/signin.test.ts", "test/terminal.test.ts"]

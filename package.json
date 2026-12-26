@@ -16,6 +16,7 @@
     "@simplewebauthn/server": "14.2.0",
     "commander": "15.1.0",
     "octokit": "5.0.7",
+    "proxy-chain": "3.0.4",
     "ws": "8.23.3",
     "zod": "4.6.7"
   },

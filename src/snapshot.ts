@@ -1,15 +1,19 @@
-import { chmod, mkdir, readdir, realpath, rename, rm, stat, symlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import type { Dirent } from "node:fs";
+import { chmod, lstat, mkdir, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import type { Clock } from "./clock.js";
 import type { KlyroConfig } from "./config.js";
 import type { Runner } from "./exec.js";
-import { ensurePrivateDir, isNotFound, PRIVATE_DIR_MODE } from "./fsutil.js";
+import { ensurePrivateDir, isNotFound, PRIVATE_DIR_MODE, PRIVATE_FILE_MODE } from "./fsutil.js";
 import { localDate } from "./local-time.js";
 import type { KlyroPaths } from "./paths.js";
 
-/** Not in a snapshot: clones, worktrees, logs and caches are rebuilt or are not Klyro's state. */
-export const SNAPSHOT_SKIPS = new Set(["repos", "worktrees", "logs", "cache", "sent", "triage"]);
+/** Not in a snapshot: clones, worktrees, the copies of scanned repositories (`checked`), logs and caches are fetched or rebuilt, or are not Klyro's state. */
+export const SNAPSHOT_SKIPS = new Set(["repos", "worktrees", "checked", "logs", "cache", "sent", "triage"]);
+/** How long `tar` may take: a large state folder needs more than the 30 seconds a program gets by default. */
+const TAR_TIMEOUT_MS = 10 * 60_000;
 const NAME = /^klyro-snapshot-(\d{4}-\d{2}-\d{2})\.tar\.gz$/;
 /** The Now view warns when the newest snapshot is older than this. */
 export const SNAPSHOT_STALE_MS = 2 * 24 * 60 * 60_000;
@@ -60,9 +64,40 @@ async function realPath(path: string): Promise<string> {
 }
 
 /**
+ * The checkouts `klyro brief checkout` made in managers' folders, as paths
+ * relative to the state directory: folders named `code-…` that hold a `.git`,
+ * at any depth. It follows no link and does not look inside a checkout. It
+ * never throws: what it cannot read adds nothing, and so stays in the archive.
+ */
+async function managerCheckouts(stateDir: string): Promise<string[]> {
+  const found: string[] = [];
+  // readdir would follow a link in the place of managers/ itself.
+  if (!(await lstat(join(stateDir, "managers")).then((info) => info.isDirectory(), () => false))) return found;
+  const pending = ["managers"];
+  for (let folder = pending.pop(); folder !== undefined; folder = pending.pop()) {
+    const entries: Dirent[] = await readdir(join(stateDir, folder), { withFileTypes: true }).catch(() => []);
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue;
+      const path = `${folder}/${entry.name}`;
+      const checkout = entry.name.startsWith("code-") && (await lstat(join(stateDir, path, ".git")).then(() => true, () => false));
+      (checkout ? found : pending).push(path);
+    }
+  }
+  return found.sort();
+}
+
+/** `path` as an exclude pattern that matches only itself, in bsdtar (which reads a last `$` as an anchor) and GNU tar. */
+function literalPattern(path: string): string {
+  return path.replace(/[\\*?[\]^$]/g, "\\$&");
+}
+
+/**
  * Writes klyro-snapshot-<date>.tar.gz of the state directory (less clones,
- * worktrees, logs and caches) plus config.json and tracks.json, then removes
+ * worktrees, the copies of scanned repositories, the checkouts in managers'
+ * folders, logs and caches) plus config.json and tracks.json, then removes
  * snapshots older than snapshots.keepDays. `ifDue` skips a day that has one.
+ * `tar` gets 10 minutes. Runs may overlap: each writes files of its own and
+ * the last rename wins.
  */
 export async function takeSnapshot(deps: SnapshotDeps, options: { ifDue?: boolean } = {}): Promise<SnapshotResult> {
   const dir = await snapshotDir(deps);
@@ -87,31 +122,33 @@ export async function takeSnapshot(deps: SnapshotDeps, options: { ifDue?: boolea
   // config/ and state/ inside the archive keep the two folders apart. A staging
   // folder holds two links named so; tar resolves them as path parts only, and
   // stores any link inside the state as a link, never following it.
-  const staging = join(dir, `.staging-${process.pid}`);
-  await rm(staging, { recursive: true, force: true });
-  await ensurePrivateDir(staging);
-  const tmp = `${file}.tmp`;
+  const id = randomBytes(6).toString("hex");
+  const staging = join(dir, `.staging-${process.pid}-${id}`);
+  const tmp = `${file}.${id}.tmp`;
   try {
+    await ensurePrivateDir(staging);
     await symlink(deps.paths.configDir, join(staging, "config"));
     await symlink(deps.paths.stateDir, join(staging, "state"));
     const operands = [...configEntries.map((n) => `config/${n}`), ...stateEntries.map((n) => `state/${n}`)];
+    // Made first, so the archive is owner-only while tar writes it too.
+    await writeFile(tmp, "", { mode: PRIVATE_FILE_MODE, flag: "wx" });
     // Lock files at any depth stay out: a restored lock would make writers wait for a holder that is gone.
-    const result = await deps.run("tar", ["-czf", tmp, "--exclude", "*.lock", "--exclude", ".lock", "-C", staging, ...operands]);
-    if (result.code !== 0) {
-      await rm(tmp, { force: true });
-      throw new SnapshotError(`tar failed: ${result.stderr.trim() || `exit ${result.code}`}`);
-    }
+    const checkouts = (await managerCheckouts(deps.paths.stateDir)).flatMap((path) => ["--exclude", literalPattern(`state/${path}`)]);
+    const result = await deps.run("tar", ["-czf", tmp, "--exclude", "*.lock", "--exclude", ".lock", ...checkouts, "-C", staging, ...operands], { timeoutMs: TAR_TIMEOUT_MS });
+    if (result.code !== 0) throw new SnapshotError(`tar failed: ${result.stderr.trim() || `exit ${result.code}`}`);
+    await chmod(tmp, PRIVATE_FILE_MODE);
+    await rename(tmp, file);
   } finally {
-    await rm(staging, { recursive: true, force: true });
+    // After the rename there is no temporary archive. What cannot be removed here, a later run's prune removes.
+    await Promise.allSettled([rm(tmp, { force: true }), rm(staging, { recursive: true, force: true })]);
   }
-  await chmod(tmp, 0o600);
-  await rename(tmp, file);
   return { file, removed: await prune(dir, today, deps.config.snapshots.keepDays, deps.clock.now()) };
 }
 
 /** A staging folder or half-written archive this old was left by a run that died. */
 const LEFTOVER_AFTER_MS = 60 * 60_000;
-const LEFTOVER = /^(\.staging-\d+|klyro-snapshot-\d{4}-\d{2}-\d{2}\.tar\.gz\.tmp)$/;
+/** Both names with the random part of their run, and without it, as Klyro wrote them before. */
+const LEFTOVER = /^(\.staging-\d+(-[0-9a-f]{12})?|klyro-snapshot-\d{4}-\d{2}-\d{2}\.tar\.gz(\.[0-9a-f]{12})?\.tmp)$/;
 
 async function prune(dir: string, today: string, keepDays: number, now: number): Promise<string[]> {
   const cutoff = Date.parse(`${today}T00:00:00Z`) - keepDays * 24 * 60 * 60_000;

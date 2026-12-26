@@ -87,7 +87,10 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
 ];
 
 /** Every worker deny rule added since that commit, each after the rule it follows, kept apart from the fixtures as ADDED_EXCLUDED is. */
-const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [["Bash(klyro track set *)", "Bash(klyro track name *)"]];
+const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["Bash(klyro track set *)", "Bash(klyro track name *)"],
+  ["Bash(klyro ticket *)", "Bash(klyro triage*)"],
+];
 
 /** Klyro's own MCP addresses, added since that commit to every session's settings, with the default `inbox.port`. */
 const DENIED_MCP = `  "deniedMcpServers": [
@@ -137,6 +140,10 @@ const withCodexHome = (text: string): string =>
 const IDENTITY_RULES = / {6}"(Read|Edit)\(\/\/[^"]*\/identity\/\*\*\)",\n/g;
 const withDrafts = (text: string): string => text.replace(IDENTITY_RULES, (rule) => rule + rule.replace("/identity/**", "/drafts/**"));
 
+/** The deny rule of the triage's pull requests, added since that commit after the accepted overlaps' rules, by each name of the state folder. */
+const OVERLAP_RULES = /(?: {6}"Edit\(\/\/[^"]*\/overlaps\.json\)",\n)+/;
+const withTriageChanges = (text: string): string => text.replace(OVERLAP_RULES, (rules) => rules + rules.replaceAll("/overlaps.json", "/triage-changes.json"));
+
 /** `text` with the entry `added` put in after the entry `after`, which it must hold once. */
 function putAfter(text: string, after: string, added: string): string {
   const line = `      "${after}",\n`;
@@ -152,9 +159,9 @@ function takeOut(text: string, removed: string): string {
   return parts.join("");
 }
 
-/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's and the drafts folder's rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
+/** The fixture without REMOVED_EXCLUDED, and with DENIED_MCP, the receipt rule, the Codex home folder's, the drafts folder's and the triage's pull requests' rules, ADDED_DENY, ADDED_EXCLUDED and ADDED_CREDENTIALS put in, each only where the fixture holds that kind of entry: a worker's deny rules, a sandbox block, any deny rules. */
 function withAdded(fixture: string): string {
-  let text = withDeniedMcp(withDrafts(withCodexHome(withReceipts(fixture))));
+  let text = withDeniedMcp(withTriageChanges(withDrafts(withCodexHome(withReceipts(fixture)))));
   if (fixture.includes('"Bash(klyro ')) for (const [after, added] of ADDED_DENY) text = putAfter(text, after, added);
   if (fixture.includes('"excludedCommands"')) {
     for (const [after, added] of ADDED_EXCLUDED) text = putAfter(text, after, added);

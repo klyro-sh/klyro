@@ -5,7 +5,7 @@ import { z } from "zod";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "./fsutil.js";
 import { DEFAULT_GUARD_PERCENT, MAX_GUARD_PERCENT } from "./github/budget-guard-limits.js";
 import { MAPPING_FIELDS, mappingSchema } from "./linear/config.js";
-import { CLOCK_TIME, isRepoName, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
+import { CLOCK_TIME, HOST_ENTRY, isRepoName, REPO_NAME, REPO_NUMBER, RESERVED_KEYS, RUNTIME_ID } from "./patterns.js";
 import { PROVIDER_IDS, REPO_KEY, TRACKER_IDS, type TrackerId } from "./refs.js";
 import { catalogProblem, configRuntimeOf, READ_ONLY_HELPERS, type ReadOnlyHelperName, ROLE_CAPABILITY_DEFAULTS } from "./runtimes/catalog.js";
 import { CLAUDE_CODE_CATALOG, CLAUDE_CODE_DEFAULTS, type ClaudeCodeSettings, PERMISSION_MODES } from "./runtimes/claude-code/index.js";
@@ -237,7 +237,7 @@ export const configSchema = z.strictObject({
       network: z
         .strictObject({
           /** More hosts a worker's sandboxed commands may reach, beside GitHub and the package registries; `*.example.com` covers subdomains. */
-          allow: z.array(z.string().regex(/^(\*\.)?[A-Za-z0-9.-]+(:\d+)?$/, "must be a host such as example.com or *.example.com")).default([]),
+          allow: z.array(z.string().regex(HOST_ENTRY, "must be a host such as example.com or *.example.com")).default([]),
         })
         .prefault({}),
     })

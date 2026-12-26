@@ -5,7 +5,7 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import type { GateSource, TrackEntry, TrackRegistry } from "../tracks/registry.js";
 import type { DeviceKeyStore } from "../identity/device-keys.js";
 import { BLIND_TIMEOUT_MS } from "./blind.js";
-import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision } from "./model.js";
+import { type BlindPick, type Decision, digestOf, isClerkCloseQuestion, isClerkFindingQuestion, isMergeQuestion, isRepoTrustDecision, isTriageQuestion, isTrustDecision, needsSignature, optionLabel, type PublicDecision, publicDecision, TRIAGE_QUESTION_PREFIX } from "./model.js";
 import { type AnswerAssertion, batchKindProblem, batchShapeProblem, checkSignedAnswer, MERGE_ANSWER, needsEnrolledPasskey, type PasskeyStore, type SignatureCheck, SignatureError, type Signer } from "./passkey.js";
 import type { RemoteKeyStore } from "./remote-keys.js";
 import { checkedPost, DecisionError, type DecisionStore, normalise } from "./store.js";
@@ -94,8 +94,8 @@ export class Inbox {
   /**
    * Posts a decision; an important one then gets its blind pick, which can take a few minutes.
    * A "trust-folder" decision, and one whose id starts with `accept-` (a
-   * result acceptance), `finding-` (a held review finding) or `close-track-` (a finished track), or whose session is
-   * "clerk", such as the merge question, are posted only by Klyro's clerk (`clerk: true`), never by a session.
+   * result acceptance), `finding-` (a held review finding), `close-track-` (a finished track) or `merge-triage-` (a pull
+   * request of the triage, marked `triage`), or whose session is "clerk", such as the merge question, are posted only by Klyro's clerk (`clerk: true`), never by a session.
    */
   async post(input: unknown, options: { fresh?: boolean; clerk?: boolean } = {}): Promise<{ decision: Decision; created: boolean }> {
     if (options.clerk !== true) refuseClerkOnly(input);
@@ -199,7 +199,8 @@ export class Inbox {
    * Records the owner's answer. One that must be signed is refused without
    * a valid passkey signature, so from the terminal only unsigned answers
    * go through. From a page, an answer to a merge question is signed once the
-   * Mac has a passkey, whatever the switches say. The track's manager hears of it. `gateSkipped`: the answer
+   * Mac has a passkey, whatever the switches say. The track's manager hears of it, except of an answer about a
+   * pull request of the triage, which is on no track: that one writes no event. `gateSkipped`: the answer
    * counts without a signature only because `requireSignature` is off, on
    * the track or in the config's `gates`, which leaves a `gate-skipped` event beside the answer's.
    * `client`: the mobile app's OAuth client, whose access token the caller
@@ -226,6 +227,8 @@ export class Inbox {
       ...(request.digest !== undefined ? { digest: request.digest } : {}),
       ...(signature !== undefined ? { signature } : {}),
     });
+    // No track, so no log and no manager to tell: `told` stays true, since nobody was missed.
+    if (isTriageQuestion(answered)) return { view: await this.viewOf(answered), told: true, gateSkipped };
     const about = {
       ...(answered.posted.ticket !== undefined ? { ticket: answered.posted.ticket } : {}),
       ...(answered.posted.pr !== undefined ? { pr: answered.posted.pr } : {}),
@@ -327,6 +330,9 @@ function refuseClerkOnly(input: unknown): void {
   if (claimsReservedPrefix(input, "close-track-")) {
     throw new DecisionError(`only Klyro's clerk asks the owner to close a finished track; a session cannot post a decision whose id starts with "close-track-"`);
   }
+  if (isTriageInput(input)) {
+    throw new DecisionError(`only Klyro's clerk asks the owner to merge a pull request of the triage; a session cannot post a decision with "triage", or one whose id starts with "${TRIAGE_QUESTION_PREFIX}"`);
+  }
   if (claimsClerkSession(input)) {
     throw new DecisionError('only Klyro\'s clerk posts as "clerk"; a session posts a decision under its own name');
   }
@@ -357,6 +363,12 @@ function isRepoTrustInput(input: unknown): boolean {
   if (input === null || typeof input !== "object") return false;
   const value = input as Record<string, unknown>;
   return value.repoTrust !== undefined || (typeof value.id === "string" && value.id.trim().toLowerCase().startsWith("repo-trust-"));
+}
+
+/** Whether input someone wants to post carries the triage's mark, with any value, or claims its id prefix. */
+function isTriageInput(input: unknown): boolean {
+  if (input === null || typeof input !== "object") return false;
+  return (input as Record<string, unknown>).triage !== undefined || claimsReservedPrefix(input, TRIAGE_QUESTION_PREFIX);
 }
 
 /** Whether a posted decision's id starts with `prefix`, a prefix only Klyro's clerk uses, in any case. */

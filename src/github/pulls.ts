@@ -2,13 +2,15 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
+import { TRIAGE_SPEC } from "./labels.js";
+import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -482,6 +484,47 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
   const { data } = await client.rest.pulls.get(pullParams(pull));
   const state = data.merged === true ? "merged" : data.state === "open" ? "open" : "closed";
   return { body: data.body ?? "", headSha: data.head.sha, baseRef: data.base.ref, state };
+}
+
+/** A pull request as `readPullOrigin` needs it. GitHub gives a null head repo for a deleted fork; a missing one is not read as that. */
+const originSchema = z.object({
+  state: z.enum(["open", "closed"]),
+  merged: z.boolean(),
+  user: z.object({ login: z.string().min(1) }),
+  head: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
+  base: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number(), default_branch: z.string().min(1) }) }),
+  labels: z.array(z.object({ name: z.string() })),
+});
+
+/** Who opened a pull request, from which branch into which, read fresh with one request; undefined when GitHub has none with this number. */
+export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Promise<ChangeOrigin | undefined> {
+  let data: unknown;
+  try {
+    ({ data } = await client.rest.pulls.get(pullParams(pull)));
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
+  }
+  const parsed = originSchema.safeParse(data);
+  if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
+  const { state, merged, user, head, base, labels } = parsed.data;
+  return {
+    state: merged ? "merged" : state,
+    author: user.login,
+    head: head.repo === null ? "gone" : head.repo.id === base.repo.id ? "own" : "fork",
+    headRef: head.ref,
+    baseRef: base.ref,
+    defaultBranch: base.repo.default_branch,
+    triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),
+  };
+}
+
+/** Sets the triage's label on a pull request, created in the repo when it is missing. */
+export async function markTriagePull(client: GitHubClient, pull: ChangeRef): Promise<void> {
+  const { owner, repo, number } = githubParts(pull);
+  const label = await labelOf(client, { owner, repo }, TRIAGE_SPEC);
+  const { data } = await client.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [label] });
+  if (!hasLabel(labelNames(data), TRIAGE_SPEC)) throw new Error("GitHub's answer does not show the label");
 }
 
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {

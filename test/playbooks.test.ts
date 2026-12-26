@@ -3656,7 +3656,7 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     for (const command of [
       "klyro change view <change>", "klyro change checks <change>", "klyro change list <ticket>", "klyro ticket text <issue>", "klyro change repo <owner/repo>", "klyro change threads <change>", "klyro change comments <change>", "klyro change reviews <change>",
       "klyro change open --title '...' --body-file <file>", "klyro change edit [--title '...'] [--body-file <file>]", "klyro change ready", "klyro change rerun", "klyro change comment --body-file <file>",
-      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>",
+      "klyro change reply <thread> --body-file <file>", "klyro change resolve <thread>", "klyro worker issue [ticket]", "klyro worker follow-up --title '...' --body-file <file>", "klyro ticket issue --title '...' --body-file <file>", "klyro triage follow <change>",
     ]) expect(rows.filter((row) => row.includes(`\`${command}\``)), command).toHaveLength(1);
   });
 
@@ -3682,6 +3682,8 @@ describe("the Klyro commands the plugin's texts name for GitHub work", () => {
     for (const part of ["- **Issues:**", "- **Cannot fix**"]) expect(lineWith(triage, part), part).toContain("`klyro ticket issue --title '<what is wrong>' --body-file <file>`");
     expect(lineWith(triage, "- **Issues:**")).toContain("Write a `'` inside the title as `'\\''`, and leave out backticks and `$(`.");
     expect(lineWith(triage, "- **Tickets on a track:**")).toContain("`klyro ticket add <track> --repo <repo> --title '<what is wrong>' --body-file <file>`");
+    const prs = lineWith(triage, "- **PRs:**");
+    for (const part of ["`klyro triage follow <link>`", "does not start with `klyro/`", "from a fork"]) expect(prs, part).toContain(part);
     const other = lineWith(triage, "- **A track or repo of the owner's**");
     expect(other).toContain("`klyro session send <track>");
     expect(other).toContain("when the repo has no track here, post the cause to the decision inbox");

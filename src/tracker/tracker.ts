@@ -112,6 +112,19 @@ export interface ListedTicket {
   readonly url: string;
 }
 
+/** How `createFollowUp` opens its ticket. */
+export interface FollowUpOptions {
+  /** Marks it as the triage's (`marksFor(…).triage`). Only `klyro ticket issue` asks, and it always opens on GitHub. */
+  readonly triage?: boolean;
+}
+
+export interface OpenedFollowUp {
+  readonly ref: TicketRef;
+  readonly url: string;
+  /** Whether the tracker's answer shows the triage's mark, and why not; unset when it was not asked for. `why` may hold the tracker's own words. */
+  readonly triage?: { readonly marked: true } | { readonly marked: false; readonly why: string };
+}
+
 export interface Tracker {
   readonly provider: TrackerId;
   /** The login Klyro reads and writes with: the owner. */
@@ -143,12 +156,13 @@ export interface Tracker {
   /** Opens a new ticket on no track; `klyro finding promote` prints and records its link, so it is returned. */
   createUnlinked(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
   /**
-   * Opens a ticket on no track and without any mark of Klyro's, for
-   * `klyro worker follow-up` and `klyro ticket issue`, with one request that is
-   * never repeated after a failure. Throws a TicketWriteUnconfirmedError when the tracker does not say
+   * Opens a ticket on no track and without any mark of Klyro's but the triage's
+   * where `options` asks for it, for `klyro worker follow-up` and
+   * `klyro ticket issue`, with one request that is never repeated after a failure.
+   * A mark that cannot be found or created does not stop it. Throws a TicketWriteUnconfirmedError when the tracker does not say
    * whether the ticket was opened, and the tracker's own error when it refused.
    */
-  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }>;
+  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string, options?: FollowUpOptions): Promise<OpenedFollowUp>;
   /**
    * Opens a parent issue that carries the track mark and no status, on no
    * parent. A missing mark is created first, and that step's failure is the

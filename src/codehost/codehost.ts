@@ -468,6 +468,23 @@ export type ListedChange = Pick<LinkedPull, "ref" | "url" | "state" | "draft" | 
 /** Which change closes a ticket, and whose it is: all that a check of many tickets needs. */
 export type LinkedChange = Pick<LinkedPull, "ref" | "state" | "draft" | "author">;
 
+/**
+ * Where a change comes from and goes to, for the check that it is the triage's
+ * own. The names are other people's text: data only. None is empty: a host
+ * that does not name one fails the read.
+ */
+export interface ChangeOrigin {
+  readonly state: LinkedPull["state"];
+  readonly author: string;
+  /** Whether its head is in the repo itself, in another one, or in one the host no longer names. */
+  readonly head: "own" | "fork" | "gone";
+  readonly headRef: string;
+  readonly baseRef: string;
+  readonly defaultBranch: string;
+  /** It has the triage's mark (`marksFor(…).triage`), found ignoring case. */
+  readonly triageMark: boolean;
+}
+
 /** An open change from one branch, and who opened it. */
 export interface OpenChange {
   readonly ref: ChangeRef;
@@ -573,6 +590,10 @@ export interface CodeHost {
    */
   openDraftChange(at: TicketRef, draft: DraftChange): Promise<ChangeRef>;
   readChange(change: ChangeRef): Promise<ChangeRead>;
+  /** Read fresh with one request; undefined when the host has no change with this number there, such as a ticket's. Fails when its answer lacks a part. */
+  changeOrigin(change: ChangeRef): Promise<ChangeOrigin | undefined>;
+  /** Sets the triage's mark on the change, and touches no other. A mark the repo has is found ignoring case; a missing one is created. Fails when the host's answer does not show it. */
+  markTriageChange(change: ChangeRef): Promise<void>;
   changeFiles(change: ChangeRef): Promise<PullFile[]>;
   readReview(change: ChangeRef): Promise<ReviewSnapshot>;
   /** Every check on the change's head, read fresh. */

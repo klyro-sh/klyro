@@ -6,6 +6,7 @@
 import { readdir, readFile } from "node:fs/promises";
 import { join, relative, sep } from "node:path";
 import { describe, expect, it } from "vitest";
+import { KLYRO_LABELS } from "../src/github/labels.js";
 import { isFinished, needsClerk } from "../src/pipeline/clerk.js";
 import { parseTicketRef } from "../src/refs.js";
 import type { Ticket } from "../src/tickets/model.js";
@@ -53,6 +54,8 @@ describe("GitHub's marks", () => {
     expect(marks.track).toBe("klyro:track");
     expect(marks.askBeforeMerge).toBe("klyro:ask-before-merge");
     expect(marks.urgent).toBe("klyro:urgent");
+    expect(marks.triage).toBe("klyro:triage");
+    expect(marksFor("linear").triage).toBe("klyro:triage");
     expect(STATUSES.map((s) => marks.status(s))).toEqual(["klyro:new", "klyro:ready", "klyro:working", "klyro:review", "klyro:held", "klyro:done"]);
   });
 });
@@ -74,6 +77,8 @@ describe("the clerk's checks on closed tickets", () => {
 
 const SRC = join(import.meta.dirname, "..", "src");
 const LABEL = /klyro:(new|ready|working|review|held|done|track|ask-before-merge|urgent)(?![\w-])/;
+/** The triage's label is also the name of its skill, so it has a check of its own. `klyro:triage-issue` is a marker. */
+const TRIAGE = /klyro:triage(?!-)/;
 const TEMPLATE = /klyro:\$\{/;
 const PREFIX = /(["'`])klyro:\1/;
 /** `klyro:${...}` that names no label: a skill name and the quality report's comment markers. */
@@ -122,6 +127,23 @@ describe("label names outside src/github", () => {
       });
     }
     expect(found).toEqual([]);
+  });
+
+  it("spells the triage's label only in the start prompt, which names the skill", async () => {
+    for (const text of ['"klyro:triage"', "the label klyro:triage.", "`klyro:triage`"]) expect(TRIAGE.test(text), text).toBe(true);
+    expect(TRIAGE.test("<!-- klyro:triage-issue abc -->")).toBe(false);
+    const found: string[] = [];
+    for (const path of await sources(SRC)) {
+      const file = relative(SRC, path).split(sep).join("/");
+      if (file.startsWith("github/")) continue;
+      for (const line of (await readFile(path, "utf8")).split("\n")) for (const _ of line.matchAll(new RegExp(TRIAGE, "g"))) found.push(`${file}: ${line.trim()}`);
+    }
+    expect(found).toHaveLength(1);
+    expect(found[0]).toMatch(/^commands\/extras\.ts: `You are the Klyro triage session\. Load the klyro:triage skill and follow it\./);
+  });
+
+  it("gives a track's repo no triage label", () => {
+    expect(KLYRO_LABELS.map((label) => label.name)).toEqual([...STATUSES.map((s) => `klyro:${s}`), "klyro:track", "klyro:ask-before-merge", "klyro:urgent"]);
   });
 
   it("leaves src/tickets/status.ts with no label text", async () => {
