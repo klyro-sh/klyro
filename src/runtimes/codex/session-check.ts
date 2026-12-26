@@ -46,7 +46,7 @@ export interface CheckTools {
   read(path: string): void;
   write(path: string, text: string): void;
   connect(port: number): Promise<void>;
-  /** Asks the proxy on this local port for a tunnel to `host`, and gives the head of its answer. */
+  /** Asks the proxy on this local port for a tunnel to `host`, and gives its whole answer. */
   ask(proxyPort: number, host: string): Promise<string>;
 }
 
@@ -79,15 +79,18 @@ function proxyPort(address: string | undefined): number | undefined {
 }
 
 /**
- * Whether the head of an answer is the refusal Codex's proxy gives for a host
- * that is not on its list (`codex-rs/network-proxy/src/responses.rs` at tag
- * `rust-v0.180.0`). It gives it before it looks the name up. Any other answer,
- * such as one for a name that does not exist, says nothing about the list.
+ * Whether an answer is the refusal Codex's proxy gives for a host that is not
+ * on its list (`codex-rs/network-proxy/src/responses.rs` at tag
+ * `rust-v0.180.0`). The header alone does not say so: a host the list lets
+ * through gets the same one when its name is not found, as this one's is not,
+ * since the proxy then takes it for a local address. Only the text differs.
  */
-function refusedForList(head: string): boolean {
-  const [status = "", ...headers] = head.split("\r\n");
+function refusedForList(answer: string): boolean {
+  const end = answer.indexOf("\r\n\r\n");
+  const [status = "", ...headers] = answer.slice(0, Math.max(end, 0)).split("\r\n");
   const reasons = headers.flatMap((line) => /^x-proxy-error:[ \t]*(.*?)[ \t]*$/i.exec(line)?.[1] ?? []);
-  return /^HTTP\/1\.[01] 403(?: |$)/.test(status) && reasons.length === 1 && reasons[0] === "blocked-by-allowlist";
+  return /^HTTP\/1\.[01] 403(?: |$)/.test(status) && reasons.length === 1 && reasons[0] === "blocked-by-allowlist" &&
+    answer.slice(end + 4) === "Domain not in allowlist.";
 }
 
 /** Makes every attempt, then says whether each came out as a session's sandbox must have it. */
@@ -131,9 +134,16 @@ export function connectLocally(port: number, open: (to: { host: string; port: nu
 }
 
 /** More than any refusal of the proxy takes. */
-const MAX_HEAD = 16_384;
+const MAX_ANSWER = 16_384;
 
-/** Asks the proxy on 127.0.0.1 for a tunnel, as git and curl do for an https address. Rejects unless a whole head comes. Only tests set `open`. */
+/** Whether the answer's head is there, and as much after it as its `content-length` says. */
+function isWhole(answer: string): boolean {
+  const end = answer.indexOf("\r\n\r\n");
+  const length = /\r\ncontent-length:[ \t]*(\d+)[ \t]*\r\n/i.exec(answer.slice(0, end + 2))?.[1];
+  return end !== -1 && length !== undefined && answer.length >= end + 4 + Number(length);
+}
+
+/** Asks the proxy on 127.0.0.1 for a tunnel, as git and curl do for an https address. Gives the answer once it is whole or the proxy closes. Only tests set `open`. */
 export function askProxy(port: number, host: string, open: (to: { host: string; port: number }) => Socket = connect): Promise<string> {
   return new Promise((resolve, reject) => {
     const socket = open({ host: "127.0.0.1", port });
@@ -142,17 +152,18 @@ export function askProxy(port: number, host: string, open: (to: { host: string; 
       reject(error);
     };
     let answer = "";
+    const done = () => {
+      socket.destroy();
+      resolve(answer);
+    };
     socket.setEncoding("latin1");
     socket.on("data", (part: string) => {
       answer += part;
-      const end = answer.indexOf("\r\n\r\n");
-      if (end === -1 && answer.length <= MAX_HEAD) return;
-      if (end === -1) return fail(new Error("The proxy's answer is too long"));
-      socket.destroy();
-      resolve(answer.slice(0, end));
+      if (answer.length > MAX_ANSWER) fail(new Error("The proxy's answer is too long"));
+      else if (isWhole(answer)) done();
     });
     socket.once("error", fail);
-    socket.once("end", () => fail(new Error("The proxy closed without an answer")));
+    socket.once("end", done);
     socket.setTimeout(CONNECT_MS, () => fail(new Error("The proxy did not answer")));
     socket.write(`CONNECT ${host}:443 HTTP/1.1\r\nHost: ${host}:443\r\n\r\n`);
   });

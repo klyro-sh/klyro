@@ -361,8 +361,8 @@ describe("the program", () => {
   const refusal = (code: string) => Object.assign(new Error(code), { code });
 
   const PROXY = "http://127.0.0.1:4100";
-  /** What Codex's proxy answers for a host off its list, before the body. */
-  const REFUSED = "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nx-proxy-error: blocked-by-allowlist\r\ncontent-length: 24";
+  /** What Codex's proxy answers for a host off its list. */
+  const REFUSED = "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nx-proxy-error: blocked-by-allowlist\r\ncontent-length: 24\r\n\r\nDomain not in allowlist.";
 
   /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
   async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE, proxy: { address: string | undefined; answer: () => string } = { address: PROXY, answer: () => REFUSED }) {
@@ -447,11 +447,16 @@ describe("the program", () => {
 
   it.each<[string, () => string]>([
     ["lets the host through", () => "HTTP/1.1 200 OK"],
-    ["finds no such host", () => "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain"],
-    ["refuses it as denied", () => REFUSED.replace("allowlist", "denylist")],
-    ["refuses it by another policy", () => REFUSED.replace("allowlist", "policy")],
-    ["refuses it without a reason", () => "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain"],
-    ["gives two reasons", () => `${REFUSED}\r\nx-proxy-error: blocked-by-policy`],
+    // What Codex 0.180.0 answers when its list lets the host through and the name is not found.
+    ["lets the host through and then takes it for a local address", () => REFUSED.replace("Domain not in allowlist.", "Sandbox policy blocks local/private network addresses.")],
+    ["finds no such host", () => "HTTP/1.1 502 Bad Gateway\r\ncontent-type: text/plain\r\n\r\nupstream failure"],
+    ["says more than the refusal", () => `${REFUSED}x`],
+    ["closes before the text", () => REFUSED.slice(0, -1)],
+    ["closes without a word", () => ""],
+    ["refuses it as denied", () => REFUSED.replace("by-allowlist", "by-denylist")],
+    ["refuses it by another policy", () => REFUSED.replace("by-allowlist", "by-policy")],
+    ["refuses it without a reason", () => REFUSED.replace("x-proxy-error: blocked-by-allowlist\r\n", "")],
+    ["gives two reasons", () => REFUSED.replace("content-length", "x-proxy-error: blocked-by-policy\r\ncontent-length")],
     ["names the list with another status", () => REFUSED.replace("403 Forbidden", "200 OK")],
     ["names the list in another header", () => REFUSED.replace("x-proxy-error", "x-other")],
     ["answers with no HTTP", () => "klyro"],
@@ -492,15 +497,15 @@ describe("the program", () => {
       return { near, far, open, setTimeout, answer, timeOut: () => timeOut() };
     }
 
-    it("is a CONNECT an HTTP server reads, and the head of the answer comes back", async () => {
+    it("is a CONNECT an HTTP server reads, and its answer comes back once it is whole, though the proxy keeps the line open", async () => {
       const { near, far, open, setTimeout, answer } = asking();
       const server = createServer();
       let asked: unknown;
       server.on("connect", (request, socket) => {
         asked = [request.method, request.url, request.headers];
-        // In two parts, with the end of the head split between them.
-        socket.write(`${REFUSED}\r\n\r`);
-        socket.end("\nDomain not in allowlist.");
+        // In parts, split in the end of the head and in the text.
+        const end = REFUSED.indexOf("\r\n\r\n") + 3;
+        for (const part of [REFUSED.slice(0, end), REFUSED.slice(end, -5), REFUSED.slice(-5)]) socket.write(part);
       });
       server.emit("connection", far);
       expect(await answer).toBe(REFUSED);
@@ -512,15 +517,27 @@ describe("the program", () => {
 
     it.each<[string, (to: ReturnType<typeof asking>) => void, string]>([
       ["stays silent", ({ timeOut }) => timeOut(), "The proxy did not answer"],
-      ["closes in the middle of the head", ({ far }) => far.end(REFUSED), "The proxy closed without an answer"],
+      ["stays silent after the head", ({ far, timeOut }) => {
+        far.write(REFUSED.slice(0, -5));
+        setImmediate(timeOut);
+      }, "The proxy did not answer"],
       ["cannot be reached", ({ near }) => near.destroy(refusal("ECONNREFUSED")), "ECONNREFUSED"],
-      ["never ends the head", ({ far }) => far.write("x".repeat(20_000)), "The proxy's answer is too long"],
+      ["never ends its answer", ({ far }) => far.write("x".repeat(20_000)), "The proxy's answer is too long"],
     ])("fails when the proxy %s", async (_name, happens, message) => {
       const to = asking();
       happens(to);
       expect(await to.answer).toBe(message);
       expect(to.near.destroyed).toBe(true);
     });
+  });
+
+  it("gives what came when the proxy closes, which may be nothing", async () => {
+    for (const text of ["HTTP/1.1 403 Forbidden\r\n\r\nno length", ""]) {
+      const [near, far] = duplexPair();
+      const answer = askProxy(4100, "off.invalid", () => Object.assign(near, { setTimeout: vi.fn() }) as unknown as Socket);
+      far.end(text);
+      expect(await answer).toBe(text);
+    }
   });
 
   it("tries nothing in a folder that is not the check's", async () => {
