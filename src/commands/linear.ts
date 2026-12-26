@@ -1,7 +1,7 @@
 import type { Command, CommanderError } from "commander";
 import { confirm } from "../confirm.js";
 import { type ContextDeps, linearKeyService } from "../context.js";
-import type { LinearKeyChange } from "../linear/key.js";
+import { LINEAR_KEY_RULE, type LinearKeyChange } from "../linear/key.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
 import { LINEAR_KEY_OWNER_ONLY, refuseInSession } from "../owner-only.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -11,8 +11,8 @@ export interface LinearIo {
   /** Writes to standard error: the prompts and warnings go there. */
   readonly err: (text: string) => void;
   readonly fail: () => void;
-  /** Reads standard input to its end. */
-  readonly stdin: () => Promise<string>;
+  /** Reads at most `maxBytes` of standard input. */
+  readonly stdin: (maxBytes: number) => Promise<string>;
   /** Standard input while it is a terminal, else undefined. */
   readonly terminal: () => TerminalInput | undefined;
 }
@@ -20,6 +20,8 @@ export interface LinearIo {
 /** In place of commander's own usage errors, which quote what was typed: it may be the key. */
 export const LINEAR_USAGE =
   "klyro linear does not know an argument, option or subcommand given; it is not repeated here, since it may be a key. Never type the key as an argument: `klyro linear key set` asks for it. `klyro linear key --help` lists the commands.";
+/** The most `set` reads from a pipe: far over the longest key, with room for spaces around it. */
+const MAX_PIPED_BYTES = 4096;
 const STOPPED = "Stopped; nothing was changed.";
 
 /** `klyro linear …`: the owner's Linear API key. No session runs it, and no output or error holds the key. */
@@ -55,7 +57,7 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
     .action(async () => {
       refuseInSession(deps.env, LINEAR_KEY_OWNER_ONLY);
       const terminal = io.terminal();
-      const given = terminal === undefined ? await io.stdin() : await askWithoutEcho(terminal, io.err, "Linear API key (not shown): ");
+      const given = terminal === undefined ? await pipedKey(io) : await askWithoutEcho(terminal, io.err, "Linear API key (not shown): ");
       if (given === undefined) throw new Refusal(STOPPED);
       warn(await linearKeyService(deps).set(given, "cli"));
       print("The Linear API key is set.");
@@ -79,6 +81,13 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
       warn(change);
       print(change.removed ? "The Linear API key is removed." : "No Linear API key is set.");
     });
+}
+
+/** The key from standard input. One over the limit is refused, never cut: what was left could pass for a key. */
+async function pipedKey(io: LinearIo): Promise<string> {
+  const given = await io.stdin(MAX_PIPED_BYTES + 1);
+  if (Buffer.byteLength(given) > MAX_PIPED_BYTES) throw new InvalidRequest(LINEAR_KEY_RULE);
+  return given;
 }
 
 /** Ends a usage error with LINEAR_USAGE. Asked-for help, and the help of a command without its subcommand, end as usual. */
