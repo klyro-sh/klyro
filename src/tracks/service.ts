@@ -15,7 +15,7 @@ import { InvalidRequest, Refusal } from "../refusal.js";
 import { isUrgent } from "../tracker/marks.js";
 import { traitsFor } from "../tracker/traits.js";
 import { trackerFor, type Trackers } from "../tracker/registry.js";
-import type { ListedTicket, SetStatusOptions, TicketBrief, TicketConversation, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { FollowUpOptions, ListedTicket, OpenedFollowUp, SetStatusOptions, TicketBrief, TicketConversation, TicketWithParent, Tracker } from "../tracker/tracker.js";
 
 export interface TrackServiceDeps {
   readonly trackers: Trackers;
@@ -157,9 +157,9 @@ export class TrackService {
   }
 
   /** Opens a ticket on no track in the repo, for `klyro worker follow-up` and `klyro ticket issue`. */
-  createFollowUp(at: TicketHome, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
+  createFollowUp(at: TicketHome, title: string, body: string, options?: FollowUpOptions): Promise<OpenedFollowUp> {
     const { tracker, repo } = this.home(at);
-    return tracker.createFollowUp(repo, title, body);
+    return tracker.createFollowUp(repo, title, body, options);
   }
 
   setStatus(ref: TicketRef, status: TicketStatus, options: SetStatusOptions = {}): Promise<void> {

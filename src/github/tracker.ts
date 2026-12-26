@@ -4,7 +4,7 @@ import type { TicketRef } from "../refs.js";
 import type { Ticket, Track } from "../tickets/model.js";
 import type { TicketStatus } from "../tickets/status.js";
 import { readStatus } from "./labels.js";
-import type { ListedTicket, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
+import type { FollowUpOptions, ListedTicket, OpenedFollowUp, ReadCache, ResultComment, SetStatusOptions, TicketBrief, TicketConversation, TicketText, TicketWithParent, Tracker } from "../tracker/tracker.js";
 import { fetchViewer, type GitHubClient } from "./client.js";
 import {
   addIssueBlocker,
@@ -116,8 +116,8 @@ export class GitHubTracker implements Tracker {
     return createNewIssue(this.client, repo, title, body);
   }
 
-  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
-    return createFollowUpIssue(this.client, repo, title, body);
+  createFollowUp(repo: { owner: string; repo: string }, title: string, body: string, options?: FollowUpOptions): Promise<OpenedFollowUp> {
+    return createFollowUpIssue(this.client, repo, title, body, options);
   }
 
   createTrack(repo: { owner: string; repo: string }, title: string, body: string): Promise<{ ref: TicketRef; url: string }> {
