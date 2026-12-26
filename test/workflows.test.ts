@@ -236,6 +236,9 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
     for (const command of commandsIn(scalarValue(step.entries.get("run")) ?? "")) {
       if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
     }
+    if (step.entries.has("env") && asMap(step.entries.get("env")) === undefined) {
+      errors.push(`${at}: (g) a job with ${scope}: write has an env that is not a map`);
+    }
     for (const name of asMap(step.entries.get("env"))?.entries.keys() ?? []) {
       if (!PUBLISHING_VARIABLES.has(name)) errors.push(`${at}: (g) a job with ${scope}: write sets ${name}`);
     }
@@ -930,6 +933,7 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["a comment, whatever it quotes", "run: |\n          gh api x # don't\n          npm ci", "runs #", "runs npm"],
       ["an unclosed quote", `run: |\n          echo it's\n          npm ci`, "runs an unclosed quote"],
       ["a variable that runs a file first", "run: gh api x\n        env:\n          BASH_ENV: x.sh", "sets BASH_ENV"],
+      ["variables from an expression", "run: gh api x\n        env: ${{ fromJSON(needs.build.outputs.vars) }}", "has an env that is not a map"],
       ["another PATH", "run: gh api x\n        env:\n          PATH: ./bin", "sets PATH"],
       ["a preloaded library", "run: gh api x\n        env:\n          LD_PRELOAD: ./x.so", "sets LD_PRELOAD"],
       ["a variable on an action", `uses: actions/attest@${SHA} # v4.2.2\n        env:\n          NODE_OPTIONS: --require ./x.js`, "sets NODE_OPTIONS"],
