@@ -88,7 +88,7 @@ const HTTPS_PORT_STEPS =
 /** How a saved `remote.port` comes into use. */
 const BACKEND_PORT_STEPS =
   "To use the new port, set up remote access again: the route Klyro added gets the new port and keeps its Tailscale address, so no device registers again. " +
-  "A route Klyro did not add, or one that was changed, is left as it is, and set up then takes another HTTPS port.";
+  "A route Klyro did not add, or one that was changed, is left as it is, and set up then takes another HTTPS port: the Tailscale address changes, so each device registers its passkey again with a new code.";
 
 const EFFORT_OPTIONS: readonly SettingOption[] = [
   { value: "low", text: "Fastest and cheapest; little thinking before acting." },

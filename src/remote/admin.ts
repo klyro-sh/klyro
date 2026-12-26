@@ -23,6 +23,8 @@ export interface RemoteAdminDeps {
   readonly clock: Clock;
 }
 
+const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
 export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: number }, by: ChangeSource): Promise<string[]> {
   const lines: string[] = [];
   const ts = deps.tailscale;
@@ -53,7 +55,7 @@ export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: 
     } catch (error) {
       // The record names the new route only, so this is the last time Klyro can name the old one.
       if (oldStays === "") throw error;
-      throw new TailscaleError(`${(error as Error).message}.${oldStays}`);
+      throw new TailscaleError(`${messageOf(error)}.${oldStays}`, { cause: error });
     }
     if (!isKlyroRoute(after, plan.port, self.dnsName, backend)) {
       throw new TailscaleError(`tailscale serve did not show Klyro's route on port ${plan.port} as expected; check \`tailscale serve status\`. Nothing else was changed.${oldStays}`);
@@ -67,7 +69,7 @@ export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: 
       else lines.push(`The old route: ${removal.reason}.`);
     } catch (error) {
       // The new route works, so set up goes on.
-      lines.push(`The old route on port ${old.port} could not be removed (${(error as Error).message}).${oldStays}`);
+      lines.push(`The old route on port ${old.port} could not be removed (${messageOf(error)}).${oldStays}`);
     }
   }
   await deps.records.save({ host: self.dnsName, port: plan.port, backend, adopted: plan.action === "keep" ? plan.adopted : false, addedAt });
