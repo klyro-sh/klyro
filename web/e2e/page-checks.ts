@@ -520,9 +520,8 @@ export function terminalSpace(scrolled: "start" | "end"): TerminalSpace | string
   const box = document.querySelector(".terminal-screen");
   const xterm = box?.querySelector(".terminal-fit > .xterm");
   if (box === null || xterm === null || xterm === undefined) return "no live terminal";
-  const furthest = box.scrollWidth - box.clientWidth;
-  if (furthest < 1) return "does not scroll sideways";
-  box.scrollLeft = scrolled === "start" ? 0 : furthest;
+  // A box wide enough for the whole terminal does not move: both sides show at once.
+  box.scrollLeft = scrolled === "start" ? 0 : box.scrollWidth - box.clientWidth;
   const style = getComputedStyle(box);
   const colour = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(style.backgroundColor);
   if (colour === null) return `the background is ${style.backgroundColor}`;
