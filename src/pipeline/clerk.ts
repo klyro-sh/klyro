@@ -658,7 +658,7 @@ export class Clerk {
         continue;
       }
       // Asleep until another ticket ends or the owner answers a decision, which this clerk follows: nothing for its manager to clear.
-      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, state.tickets, this.deps.inbox?.store, worker.record.name, now, tracks, read))) continue;
+      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, worker.record.name, { tickets: state.tickets, decisions: this.deps.inbox?.store, now, tracks, read }))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);

@@ -6,6 +6,16 @@ import { isOver, isUnderWay, TICKET_SLEEP_MS } from "./ticket-wait.js";
 /** Which tracks this clerk run read from the tracker, by lowercased name. */
 export type TracksRead = Pick<ReadonlyMap<string, unknown>, "has">;
 
+/** What a clerk run knows when it asks whether a worker sleeps. */
+export interface SleepInputs {
+  readonly tickets: ClerkState["tickets"];
+  readonly decisions: DecisionReader | undefined;
+  readonly now: number;
+  /** The names of every track that runs here. */
+  readonly tracks: readonly string[];
+  readonly read: TracksRead;
+}
+
 /**
  * Whether a worker sleeps until another ticket ends or the owner answers a
  * decision (`klyro worker waiting ticket` or `decision`), so its idle turn is
@@ -16,7 +26,7 @@ export type TracksRead = Pick<ReadonlyMap<string, unknown>, "has">;
  * says it is in the queue, or none at all, counts only once this run read its
  * track (without a record: every one of `tracks`).
  */
-export async function sleepsOnWait(stateDir: string, tickets: ClerkState["tickets"], decisions: DecisionReader | undefined, session: string, now: number, tracks: readonly string[], read: TracksRead): Promise<boolean> {
+export async function sleepsOnWait(stateDir: string, session: string, { tickets, decisions, now, tracks, read }: SleepInputs): Promise<boolean> {
   const wait = await readWait(stateDir, session).catch(() => undefined);
   if (wait?.stoppedAt === undefined || wait.sentAt !== undefined) return false;
   const slept = now - wait.stoppedAt;
