@@ -1,6 +1,5 @@
 import { chmod, lstat, mkdir, readdir, readFile, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { EventEmitter } from "node:events";
-import { createServer } from "node:http";
 import type { Socket } from "node:net";
 import { basename, dirname, join } from "node:path";
 import { duplexPair } from "node:stream";
@@ -497,19 +496,18 @@ describe("the program", () => {
       return { near, far, open, setTimeout, answer, timeOut: () => timeOut() };
     }
 
-    it("is a CONNECT an HTTP server reads, and its answer comes back once it is whole, though the proxy keeps the line open", async () => {
+    it("is one CONNECT, and its answer comes back once it is whole, though the proxy keeps the line open", async () => {
       const { near, far, open, setTimeout, answer } = asking();
-      const server = createServer();
-      let asked: unknown;
-      server.on("connect", (request, socket) => {
-        asked = [request.method, request.url, request.headers];
+      let asked = "";
+      far.on("data", (part: Buffer) => {
+        asked += part.toString("latin1");
+        if (!asked.endsWith("\r\n\r\n")) return;
         // In parts, split in the end of the head and in the text.
         const end = REFUSED.indexOf("\r\n\r\n") + 3;
-        for (const part of [REFUSED.slice(0, end), REFUSED.slice(end, -5), REFUSED.slice(-5)]) socket.write(part);
+        for (const part of [REFUSED.slice(0, end), REFUSED.slice(end, -5), REFUSED.slice(-5)]) far.write(part);
       });
-      server.emit("connection", far);
       expect(await answer).toBe(REFUSED);
-      expect(asked).toEqual(["CONNECT", "off.invalid:443", { host: "off.invalid:443" }]);
+      expect(asked).toBe("CONNECT off.invalid:443 HTTP/1.1\r\nHost: off.invalid:443\r\n\r\n");
       expect(open).toHaveBeenCalledExactlyOnceWith({ host: "127.0.0.1", port: 4100 });
       expect(setTimeout).toHaveBeenCalledExactlyOnceWith(CONNECT_MS, expect.any(Function));
       expect(near.destroyed).toBe(true);
