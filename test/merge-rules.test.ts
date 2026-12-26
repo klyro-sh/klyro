@@ -293,8 +293,11 @@ describe("qualityGateGaps with the contexts asked for", () => {
   it("refuses to check no context", () => {
     // @ts-expect-error an empty list is not allowed by the type either
     expect(() => qualityGateGaps(gate(both), "owner", null, [])).toThrow("the quality gate was asked to check no context");
-    // @ts-expect-error a name outside QUALITY_CONTEXTS is not allowed
-    qualityGateGaps(gate(both), "owner", null, ["klyro/other"]);
+  });
+
+  it("never passes a name outside QUALITY_CONTEXTS that got past the type", () => {
+    // @ts-expect-error the type allows only names from QUALITY_CONTEXTS
+    expect(qualityGateGaps(gate(both), "owner", null, ["klyro/other"])).toEqual(["klyro/other not reported"]);
   });
 });
 
