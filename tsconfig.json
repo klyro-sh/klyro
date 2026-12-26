@@ -16,5 +16,5 @@
     "outDir": "dist",
     "rootDir": "."
   },
-  "include": ["src", "test", "vitest.config.ts", "build.ts", "web/vite.config.ts", "web/theme-order.ts"]
+  "include": ["src", "test", "website", "vitest.config.ts", "build.ts", "web/vite.config.ts", "web/theme-order.ts"]
 }

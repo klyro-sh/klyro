@@ -180,6 +180,9 @@ async function world(options: WorldOptions = {}) {
         read: async () => {
           throw new Error("not in tests");
         },
+        readTicket: async () => {
+          throw new Error("not in tests");
+        },
         readBrief: async () => {
           throw new Error("not in tests");
         },

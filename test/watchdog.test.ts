@@ -264,6 +264,9 @@ async function world(options: { inbox?: boolean; thresholdMinutes?: number; watc
             track: { ref, title: "Track", url: "", closed: track.closed, labelled: true, tickets: track.tickets, ticketsTruncated: false, fetchedAt: new Date(clock.now()).toISOString() },
           };
         },
+        readTicket: async () => {
+          throw new Error("not in tests");
+        },
         setStatus: async () => ({}) as never,
         readBrief: async () => {
           throw new Error("not in tests");
