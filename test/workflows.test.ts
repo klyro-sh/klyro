@@ -48,8 +48,11 @@ const PUBLISHING_SCOPES = ["contents", "attestations"];
 /** The actions that bring the repository into a job. */
 const CHECKOUT_ACTIONS = ["zuke-build/zuke", "actions/checkout"];
 
-/** A command that runs the repository's code or a package's. */
-const RUNS_CODE = /(?<![\w.-])(?:zuke|npm|npx|node)(?![\w-])/;
+/** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
+const PUBLISHING_COMMANDS = new Set(["gh", "cp", "echo", "printf", "[", "set", "local", "exit"]);
+
+/** Words before a command that are not its name. */
+const SHELL_KEYWORDS = new Set(["if", "then", "elif", "else", "fi", "!", "{", "}"]);
 
 /** The action rule (f) applies to. */
 const SCORECARD_ACTION = "ossf/scorecard-action";
@@ -146,6 +149,62 @@ function checkDownload(at: string, step: YamlMap, on: YamlNode | undefined, erro
   }
 }
 
+/**
+ * The first word of every command in a shell script, those in `$(...)` too,
+ * without the functions the script defines. A quoted part of a word reads as
+ * `""`, so a command named by a string or a variable is never an allowed one.
+ * It reads the plain scripts the workflows have and is no shell parser: what
+ * it does not know, such as a backtick or a `case`, comes out as a command
+ * that no list allows.
+ */
+function commandsIn(script: string): string[] {
+  const own = new Set<string>();
+  const text = script
+    .replace(/\\\n/g, " ")
+    .replace(/\d?>&\d/g, " ")
+    .replace(/^[ \t]*(\w+)\(\) \{$/gm, (_, name: string) => {
+      own.add(name);
+      return "";
+    });
+  const commands: string[] = [];
+  /** The commands being read, the innermost last; `quoted` while inside its double quotes. */
+  const open = [{ words: "", quoted: false }];
+  const end = (words: string): void => {
+    const name = words.split(/\s+/).find((word) => word !== "" && !SHELL_KEYWORDS.has(word) && !/^\w+=/.test(word));
+    if (name !== undefined && !own.has(name)) commands.push(name);
+  };
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i] ?? "";
+    const current = open.at(-1) ?? { words: "", quoted: false };
+    if (c === "$" && text[i + 1] === "(") {
+      open.push({ words: "", quoted: false });
+      i++;
+    } else if (c === "\\") {
+      if (!current.quoted) current.words += text.slice(i, i + 2);
+      i++;
+    } else if (c === '"') {
+      if (!current.quoted) current.words += '""';
+      current.quoted = !current.quoted;
+    } else if (c === "`") {
+      commands.push(c);
+    } else if (current.quoted) {
+      continue;
+    } else if (c === "'") {
+      const close = text.indexOf("'", i + 1);
+      current.words += '""';
+      i = close === -1 ? text.length : close;
+    } else if (";&|()\n".includes(c)) {
+      end(current.words);
+      current.words = "";
+      if (c === ")" && open.length > 1) open.pop();
+    } else {
+      current.words += c;
+    }
+  }
+  for (const { words } of open) end(words);
+  return [...new Set(commands)];
+}
+
 /** (g): a job that can change what the project publishes has no checkout and runs no code of the repository or of a package. */
 function checkPublishing(where: string, job: YamlMap, errors: string[]): void {
   const permissions = asMap(job.entries.get("permissions"));
@@ -156,8 +215,11 @@ function checkPublishing(where: string, job: YamlMap, errors: string[]): void {
     for (const action of CHECKOUT_ACTIONS) {
       if (usesAction(step, action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
     }
-    const code = RUNS_CODE.exec(scalarValue(step.entries.get("run")) ?? "")?.[0];
-    if (code !== undefined) errors.push(`${at}: (g) a job with ${scope}: write runs ${code}`);
+    for (const command of commandsIn(scalarValue(step.entries.get("run")) ?? "")) {
+      if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
+    }
+    const shell = scalarValue(step.entries.get("shell")) ?? "bash";
+    if (shell !== "bash") errors.push(`${at}: (g) a job with ${scope}: write has the shell "${shell}"`);
   });
 }
 
@@ -820,15 +882,28 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
     expect(checkWorkflow("release.yml", publish("contents", '      - run: gh release view "$GITHUB_REF_NAME"'))).toEqual([]);
   });
 
+  it("passes the name of a runner in a text", () => {
+    expect(checkWorkflow("release.yml", publish("contents", "      - run: echo \"node not found\" 'npm; npx' >&2"))).toEqual([]);
+  });
+
   describe.each(["contents", "attestations"])("with %s: write", (scope) => {
     it.each([
       ["zuke-build/zuke", `uses: ${ZUKE}`, "uses zuke-build/zuke"],
       ["actions/checkout", `uses: actions/checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
       ["actions/checkout in capitals", `uses: Actions/Checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
-      ["./zuke", "run: ./zuke releaseAssets", "runs zuke"],
-      ["npm", "run: cd x && npm ci", "runs npm"],
+      ["./zuke", "run: ./zuke releaseAssets", "runs ./zuke"],
+      ["npm", "run: echo hi && npm ci", "runs npm"],
       ["npx", "run: npx tsc", "runs npx"],
       ["node", "run: node build.ts", "runs node"],
+      ["a script given to bash", "run: bash ./script.sh", "runs bash"],
+      ["another package runner", "run: gh release list | pnpm dlx x", "runs pnpm"],
+      ["a command in a substitution", `run: 'x="$(python3 "$(echo a)" b)"'`, "runs python3"],
+      ["a command after an assignment", "run: A=b make", "runs make"],
+      ["a command in a condition", "run: if ! deno run x; then exit 1; fi", "runs deno"],
+      ["a command a variable names", "run: $TOOL x", "runs $TOOL"],
+      ["a command a string names", `run: '"$HOME/x" y'`, 'runs ""'],
+      ["a command in backticks", "run: echo `x`", "runs `"],
+      ["another shell", 'run: gh api x\n        shell: "python {0}"', 'has the shell "python {0}"'],
     ])("refuses %s", (_, step, problem) => {
       expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual([
         `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`,

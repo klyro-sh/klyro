@@ -562,7 +562,10 @@ const UPLOAD_ARTIFACT = { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22
  * and `render` writes that one key as `tags:`. It throws unless the push
  * trigger holds the file's only `branches:` key, so a pattern meant for tags
  * never reaches a branch filter. Its spec needs a `path`: without one, Zuke
- * replaces the object by a plain CiFile.
+ * replaces the object by a plain CiFile. A Zuke version that writes the
+ * trigger in another way fails here and in test/release-workflow.test.ts, so
+ * in the pull request that brings it, never at a release. Once Zuke's push
+ * trigger takes tags, `cicd` replaces this class.
  */
 export class TagPushFile extends CiFile {
   override render(): string {
