@@ -54,6 +54,17 @@ describe("the file of the lines", () => {
     expect(text).not.toContain(String(EGRESS_PORT));
   });
 
+  it("holds the newest token's lines alone, and what others wrote", async () => {
+    const [file, fresh] = [await newFile(), await newFile()];
+    await writeFile(file, "export A=1\n");
+    await hook(file, { egress: content(SESSION, EGRESS_PORT, { token: "older-token".padEnd(43, "o") }) });
+    await writeFile(file, `${await read(file)}export B=2\n`);
+    await hook(file);
+    await hook(fresh);
+    const lines = (await read(fresh)).slice(SHELL_PREAMBLE.length);
+    expect(await read(file)).toBe(`export A=1\n${SHELL_PREAMBLE}export B=2\n${lines}`);
+  });
+
   it("is only the owner's to read, whether it was missing or open to others", async () => {
     const missing = await newFile();
     await hook(missing);

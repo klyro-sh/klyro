@@ -58,6 +58,12 @@ fi
 `;
 }
 
+/** `text` without the lines of any token. Left in, an older token's lines would run first, and later ones would then find credentials in the address and change nothing. */
+function withoutEgressLines(text: string): string {
+  const tokens = [...text.matchAll(/ CLOUDSDK_PROXY_PASSWORD=([A-Za-z0-9_-]+) /g)].map((match) => match[1] ?? "");
+  return tokens.reduce((rest, token) => rest.replaceAll(egressLines(token), ""), text);
+}
+
 async function addPreamble(file: string): Promise<void> {
   const now = await readFile(file, "utf8").catch(() => "");
   if (now.includes(SHELL_PREAMBLE)) return;
@@ -65,7 +71,7 @@ async function addPreamble(file: string): Promise<void> {
 }
 
 /**
- * Appends `lines`, which hold a token, only to a regular file with one link
+ * Adds `lines`, in place of those of an older token, only to a regular file with one link
  * that belongs to the user, and only once nobody else can read it. Checks and
  * writes go through one handle, so the file cannot be swapped in between.
  */
@@ -78,7 +84,9 @@ async function addPrivately(file: string, lines: string): Promise<void> {
     await handle.chmod(PRIVATE_FILE_MODE);
     const now = await handle.readFile("utf8");
     if (now.includes(lines)) return;
-    await handle.appendFile(`${now === "" || now.endsWith("\n") ? "" : "\n"}${lines}`);
+    const others = withoutEgressLines(now);
+    if (others !== now) await handle.truncate(0);
+    await handle.appendFile(`${others === now ? "" : others}${others === "" || others.endsWith("\n") ? "" : "\n"}${lines}`);
   } finally {
     await handle.close();
   }

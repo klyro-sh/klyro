@@ -12,7 +12,7 @@ it("waits for the first true answer, a quarter of a second after each false one"
 
 it("gives up once 10 seconds are over, also when each try takes its whole second", async () => {
   for (const [tryMs, tries] of [[0, 40], [1_000, 8]] as const) {
-    const clock = new FakeClock();
+    const clock = new FakeClock(0);
     let asked = 0;
     const answers = async () => {
       asked++;
