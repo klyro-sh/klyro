@@ -1711,6 +1711,9 @@ describe("the keychain folder and the credential tools", () => {
     "/usr/bin/git credential fill",
     'git -C "" credential fill',
     "git -C a\\ b credential fill",
+    // An option's value is read as the subcommand would be, so that an empty one hides nothing.
+    "git -C credential-helper status",
+    "git -C credential status",
     "git credential-store get",
     "git-credential-store get",
     "/usr/libexec/git-core/git-credential-store get",
@@ -1728,6 +1731,8 @@ describe("the keychain folder and the credential tools", () => {
     "./scripts/security --check",
     "git log --grep credential",
     "git -C a log credential",
+    "git -C ./credential-helper status",
+    "git -C ./credential status",
     "git config --get credential.helper",
     "git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push",
   ])("allows for every role: %s", (command) => {
