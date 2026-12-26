@@ -1049,11 +1049,19 @@ describe("klyro change rerun", () => {
     expect(out).not.toContain(runLink(70));
   });
 
-  it.each(["failure", "timed_out", "cancelled"])("names a run started by pull_request_target that ended as %s, says why, and never re-runs it", async (conclusion) => {
-    const w = await withRuns([{ event: "pull_request_target", conclusion }]);
+  it.each([
+    ["pull_request_target", "failure"],
+    ["pull_request_target", "timed_out"],
+    ["pull_request_target", "cancelled"],
+    ["workflow_dispatch", "failure"],
+  ])("names a run started by %s that ended as %s, says why, and never re-runs it", async (event, conclusion) => {
+    const w = await withRuns([{ event, conclusion }]);
     const { out, message } = await failedRerun(w);
     expect(rerunIds(w)).toEqual([]);
-    expect(lineWith(out, runLink(70))).toMatch(new RegExp(`ended as ${conclusion}, .*never re-runs a run started by pull_request_target.*ask for the review again.*klyro worker ask`));
+    const line = lineWith(out, runLink(70));
+    for (const text of [`ended as ${conclusion}, `, `never re-runs a run started by ${event}`, "ask for the review again", "klyro worker ask"]) expect(line).toContain(text);
+    // A review someone asked for by comment cancels the one a push started, and is not on this head.
+    expect(line.includes("check first that no newer review runs")).toBe(conclusion === "cancelled");
     expect(out).not.toContain("no failed or unfinished workflow run");
     expect(message).toContain("leaves the runs above alone");
   });

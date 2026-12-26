@@ -470,7 +470,7 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
   for (const run of otherEventRuns(runs, branch)) {
-    const what = `ended as ${run.conclusion ?? "failed"}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change; for an AI review, ask for the review again the way the repo does, else ${ASK}`;
+    const what = `ended as ${run.conclusion ?? "failed"}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change; for an AI review, ${run.conclusion === "cancelled" ? "check first that no newer review runs or gave its result, then " : ""}ask for the review again the way the repo does, else ${ASK}`;
     left.push({ left: what });
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
