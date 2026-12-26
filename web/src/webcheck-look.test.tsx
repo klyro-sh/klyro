@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { boardBlocks, boardButtonText, boardCards, boardColumns, boardHeadSpace, boardInside, boardPanelTop, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -221,17 +221,46 @@ describe("the Board's checks", () => {
     expect(broken({ nameSize: "14px" })[0]).toBe('its name of 14px is not larger than "no manager running" of 14px');
   });
 
-  it("boardHeadSpace passes a first block clear of the head's buttons, and names a button too near and a missing part", () => {
-    const page = (top: number, button = '<button data-box="0,0,100,40">Run clerk</button>') => {
-      layOut(`<div class="now-tools">${button}</div><article class="now-board" data-box="0,${top},600,124"></article><article class="now-board" data-box="0,300,600,124"></article>`);
+  it("boardHeadSpace passes a first block clear of the buttons above it, and names one too near and a missing part", () => {
+    const ADD = '<button data-box="0,0,100,40">Add a track</button>';
+    const STRIP = '<div class="now-jobs"><button data-box="0,60,100,40">Start</button><button data-box="110,60,100,40">Check</button></div>';
+    const page = (top: number, head = ADD, strip = STRIP) => {
+      layOut(`<section class="now"><div class="now-tools">${head}</div>${strip}<article class="now-board" data-box="0,${top},600,124"></article><article class="now-board" data-box="0,400,600,124"></article></section>`);
       return lines(boardHeadSpace(16));
     };
-    expect(page(56)).toEqual([]);
-    expect(page(60)).toEqual([]);
-    expect(page(40)).toEqual(['.now-tools "Run clerk" 0px above the first track, not at least 16px']);
-    expect(page(56, "")).toEqual([".now-tools no buttons in the head"]);
-    layOut('<div class="now-tools"><button>Run clerk</button></div>');
+    expect(page(116)).toEqual([]);
+    expect(page(120)).toEqual([]);
+    expect(page(100)).toEqual(['.now-jobs "Start" 0px above the first track, not at least 16px', '.now-jobs "Check" 0px above the first track, not at least 16px']);
+    expect(page(116, '<button data-box="0,70,100,40">Add a track</button>')).toEqual(['.now-tools "Add a track" 6px above the first track, not at least 16px']);
+    expect(page(116, "")).toEqual([".now-tools no buttons in the head"]);
+    expect(page(116, ADD, "")).toEqual([".now-jobs 0 buttons in the jobs' strip, not 2"]);
+    expect(page(116, ADD, '<div class="now-jobs"><button data-box="0,60,100,40">Start</button></div>')).toEqual([".now-jobs 1 buttons in the jobs' strip, not 2"]);
+    layOut(`<section class="now"><div class="now-tools">${ADD}</div>${STRIP}</section>`);
     expect(lines(boardHeadSpace(16))).toEqual([".now-tools no track under the head"]);
+  });
+
+  it("boardPanelTop passes an open ticket level with the first block, and names one that is not and a missing part", () => {
+    const page = (block: string, panel: string) => {
+      layOut(`${block}${panel}`);
+      return lines(boardPanelTop());
+    };
+    const block = '<article class="now-board" data-box="0,116,600,124"></article>';
+    const panel = (top: number) => `<aside class="k-side-panel" data-box="620,${top},300,400"></aside>`;
+    expect(page(block, panel(117))).toEqual([]);
+    expect(page(block, panel(100))).toEqual([".k-side-panel starts -16px from the top of the first track"]);
+    expect(page(block, "")).toEqual([".k-side-panel no open ticket"]);
+    expect(page("", panel(116))).toEqual([".k-side-panel no track beside the open ticket"]);
+  });
+
+  it("boardButtonText passes a button as wide as its text, and names one whose text is wider", () => {
+    layOut('<div class="now-aside"><button class="k-button">Start</button><button class="k-button">Check and merge</button></div>');
+    const [start, check] = document.querySelectorAll("button");
+    const widths = (el: Element | undefined, scrollWidth: number) => Object.defineProperties(el, { scrollWidth: { value: scrollWidth, configurable: true }, clientWidth: { value: 100, configurable: true } });
+    widths(start, 100);
+    widths(check, 100);
+    expect(boardButtonText()).toEqual([]);
+    widths(check, 130);
+    expect(lines(boardButtonText())).toEqual(['.now-aside "Check and merge" its text is 130px wide in 100px']);
   });
 
   it("boardStages passes a line in both layouts and none without stages, and names a hidden heading and a wrong line", () => {

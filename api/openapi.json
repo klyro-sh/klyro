@@ -6294,6 +6294,27 @@
             "items": {
               "$ref": "#/components/schemas/HealthItem"
             }
+          },
+          "jobs": {
+            "description": "How often the runner and the clerk run by themselves; absent when the config could not be read",
+            "type": "object",
+            "properties": {
+              "runnerMinutes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              },
+              "clerkMinutes": {
+                "type": "integer",
+                "minimum": -9007199254740991,
+                "maximum": 9007199254740991
+              }
+            },
+            "required": [
+              "runnerMinutes",
+              "clerkMinutes"
+            ],
+            "additionalProperties": false
           }
         },
         "required": [

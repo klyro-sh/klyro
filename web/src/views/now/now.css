@@ -1,7 +1,13 @@
 /* The Board: a block per track with its stages, a phone's stages over all tracks, and the open ticket. Classes start now-. */
 .now-tools { flex-wrap: wrap; }
-/* The blocks follow the width the list has, which an open ticket makes smaller. The space keeps the first off the head's buttons. */
-.now-tracks { container-type: inline-size; margin-top: var(--space-6); }
+/* The jobs' strip on a wide window. The space under it, or under the head where there is none, is above the blocks and the open ticket alike. */
+.now > .view-head:not(:has(+ .now-jobs)) { margin-bottom: var(--space-6); }
+.now > .now-jobs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); margin: var(--space-5) 0 var(--space-6); }
+.now > .now-jobs > p { flex: 1 1 20rem; margin: 0; }
+.now-jobs > p { color: var(--muted); font-size: var(--text-sm); }
+.now > .now-jobs > .now-jobs-buttons { display: flex; flex-wrap: wrap; gap: var(--space-4) var(--space-5); }
+/* The blocks follow the width the list has, which an open ticket makes smaller. */
+.now-tracks { container-type: inline-size; }
 /* The surface, the edge and the space between two blocks are .track-block in styles.css. */
 .now-board { padding: var(--space-6); }
 .now-track { min-width: 0; overflow-wrap: anywhere; }
@@ -42,8 +48,10 @@
 .now-phone { overflow-wrap: anywhere; }
 .now-phone h2 { margin: var(--space-6) 0 var(--space-3); }
 .now-number { color: var(--muted); font-weight: normal; }
-.now-aside > p, .now-aside .now-unread > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
+.now-aside > p, .now-aside .now-unread > p, .now-aside > .now-jobs > p { margin: var(--space-3) 0 0; font-size: var(--text-sm); }
 .now-aside .k-button { width: 100%; margin-top: var(--space-4); }
+.now-add { margin-top: var(--space-6); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.now-aside > .now-add > .k-button { margin-top: 0; }
 .now-aside > .k-error-state { margin: var(--space-4) 0 0; }
 .now-aside .now-issue-link, .now-aside .session-terminal-link { display: inline-flex; align-items: center; min-height: var(--control-height); }
 .now-aside .session-terminal-link { display: flex; justify-content: center; margin-top: var(--space-4); }
@@ -63,6 +71,7 @@
 .now-missing { display: flex; align-items: center; min-height: var(--control-height); margin: 0; border-top: 1px solid var(--line); }
 
 @media (max-width: 720px) {
+  .now > .view-head:not(:has(+ .now-jobs)) { margin-bottom: 0; }
   /* The open ticket is a screen of its own. */
   .now-open > .view-head { display: none; }
   .now-actions > li, .now-actions .k-button { width: 100%; }
