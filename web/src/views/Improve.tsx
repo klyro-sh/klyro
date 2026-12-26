@@ -1,6 +1,6 @@
 import { type ReactNode, useId, useState } from "react";
 import type { ActionResult, FindingRow, FrictionRow, ImproveView, MemoryDigestRepo, MemoryDigestView, TriageRunRow } from "../../../src/web/shared-admin";
-import { FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
+import { EXPIRED_SHOWN_DAYS, FINDINGS_SHOWN, HEALTH_COMMANDS } from "../../../src/web/shared-admin";
 import { actionCommand } from "../../../src/web/shared-actions";
 import type { RelatedLink } from "../../../src/web/shared";
 import { useActions } from "../action-dialog";
@@ -299,7 +299,7 @@ function Findings({ rows, error, expired }: { rows: readonly FindingRow[]; error
       )}
       {expired > 0 && (
         <p className="muted">
-          Klyro closed {expired} old finding{expired === 1 ? "" : "s"} in the last 30 days: {expired === 1 ? "one session saw it once" : "one session saw each of them once"}.{" "}
+          Klyro closed {expired} old finding{expired === 1 ? "" : "s"} in the last {EXPIRED_SHOWN_DAYS} days: {expired === 1 ? "one session saw it once" : "one session saw each of them once"}.{" "}
           <code>klyro finding list --all</code> shows {expired === 1 ? "it" : "them"}.
         </p>
       )}

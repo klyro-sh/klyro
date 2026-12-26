@@ -14,7 +14,7 @@ import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import type { FrictionInput } from "../commands/extras.js";
 import type { FindingInput } from "../commands/findings.js";
 import { MCP_SCOPES, type McpScope } from "../identity/oauth.js";
-import type { LoggedFinding } from "../findings.js";
+import type { ReportedFinding } from "../findings.js";
 import { FINDING_PRIORITIES, findingState, parsePriority, parseWhere } from "../findings.js";
 import { FRICTION_STATUSES, HANDLES } from "../friction.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -43,7 +43,7 @@ export interface McpReadServices {
  * command, recorded as session `owner` over stdio and as `mcp:<client id>` over HTTP.
  */
 export interface McpWriteServices {
-  addFinding(input: FindingInput): Promise<{ finding: LoggedFinding; repeat: boolean }>;
+  addFinding(input: FindingInput): Promise<{ finding: ReportedFinding; repeat: boolean }>;
   addFriction(input: FrictionInput): Promise<{ id: string; hint: string | undefined }>;
 }
 
@@ -491,9 +491,7 @@ function registerRecordTools(server: McpServer, services: McpWriteServices): voi
         checkField("priority", () => parsePriority(priority));
         checkField("where", () => parseWhere(where));
         const { finding, repeat } = await services.addFinding({ repo, what, priority, where });
-        const state = findingState(finding);
-        // A report opens an expired finding, so none is expired here.
-        return { id: finding.id, repeat, state: state === "expired" ? "open" : state };
+        return { id: finding.id, repeat, state: findingState(finding) };
       }),
   );
 

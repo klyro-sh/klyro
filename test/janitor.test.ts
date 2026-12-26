@@ -642,7 +642,7 @@ describe("Janitor: old findings", () => {
     expect(report.counts).toMatchObject({ findings: 1, sessionFiles: 1 });
     expect((await store.list()).map((f) => f.id)).toEqual([fresh]);
     const lines = formatJanitorReport(report, false);
-    expect(lines.at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B removed; 1 findings closed.");
+    expect(lines.at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B removed; 1 finding closed.");
     const log = await readFile(join(stateDir, "janitor.log"), "utf8");
     expect(log).toContain(`closed finding ${old}`);
     for (const shown of [log, lines.join("\n")]) {
@@ -663,7 +663,7 @@ describe("Janitor: old findings", () => {
     const before = await text();
     const report = await janitor.sweep({ dryRun: true });
     expect(report.actions).toContain(`would close finding ${old}: seen once, 31 days ago`);
-    expect(formatJanitorReport(report, true).at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B would be removed; 1 findings would be closed.");
+    expect(formatJanitorReport(report, true).at(-1)).toBe("Janitor: 0 worktrees, 0 branches, 1 session files, 0 Docker resources, 0 B would be removed; 1 finding would be closed.");
     expect(await text()).toBe(before);
   });
 

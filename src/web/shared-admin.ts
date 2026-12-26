@@ -194,7 +194,7 @@ export interface ImproveView {
   readonly findings: readonly FindingRow[];
   /** Why the findings, or the tracks they offer, could not be read. */
   readonly findingsError?: string;
-  /** How many findings the janitor closed in the last 30 days; left out when none, or when findings.json could not be read. */
+  /** How many findings the janitor closed in the last EXPIRED_SHOWN_DAYS days; left out when none, or when findings.json could not be read. */
   readonly expired?: { readonly count: number };
 }
 
@@ -283,6 +283,9 @@ export interface MemoryView {
 
 /** How many open findings the Improve page lists; `klyro finding list` prints them all. */
 export const FINDINGS_SHOWN = 200;
+
+/** The Improve page counts the findings that expired within this many days. */
+export const EXPIRED_SHOWN_DAYS = 30;
 
 // ---- Activity ----
 

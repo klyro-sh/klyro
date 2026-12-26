@@ -1069,7 +1069,7 @@ export function formatJanitorReport(report: JanitorReport, dry: boolean): string
   for (const k of report.kept) lines.push(`kept ${k.path} (${sizeText(k.bytes)}): ${safeText(k.reason)}`);
   for (const note of report.notes) lines.push(`  ${safeText(note)}`);
   const would = dry ? "would be " : "";
-  lines.push(`Janitor: ${janitorCounts(report.counts)} ${would}removed; ${report.counts.findings} findings ${would}closed.`);
+  lines.push(`Janitor: ${janitorCounts(report.counts)} ${would}removed; ${report.counts.findings} finding${report.counts.findings === 1 ? "" : "s"} ${would}closed.`);
   return lines;
 }
 

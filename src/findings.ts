@@ -14,7 +14,8 @@ import { cleanText, hasUnsafeChar, safeText, sharesWords } from "./text.js";
  * session saw and none reported again for `janitor.findingDays` (`expire`).
  */
 
-const DAY = 24 * 60 * 60_000;
+/** A day in milliseconds. */
+export const DAY = 24 * 60 * 60_000;
 
 /** From no rating to the highest: a repeat only ever moves a finding to the right. */
 export const FINDING_PRIORITIES = ["unrated", "lowest", "low"] as const;
@@ -60,6 +61,9 @@ const fileSchema = z.strictObject({ version: z.literal(1), findings: z.array(fin
 
 export type LoggedFinding = z.infer<typeof findingSchema>;
 
+/** A finding right after a report, which opens an expired one: never expired. */
+export type ReportedFinding = Omit<LoggedFinding, "expired"> & { readonly expired?: never };
+
 export interface NewFinding {
   readonly repo: string;
   readonly priority: FindingPriority;
@@ -87,7 +91,9 @@ export function promoteLockFile(stateDir: string, id: string): string {
 }
 
 /** Where a finding stands: dismissed, promoted with the issue linked, expired, or still open. The CLI and the MCP server both read it. */
-export function findingState(finding: LoggedFinding): "open" | "dismissed" | "promoted" | "expired" {
+export function findingState(finding: ReportedFinding): "open" | "dismissed" | "promoted";
+export function findingState(finding: LoggedFinding): "open" | "dismissed" | "promoted" | "expired";
+export function findingState(finding: LoggedFinding | ReportedFinding): "open" | "dismissed" | "promoted" | "expired" {
   if (finding.dismissed !== undefined) return "dismissed";
   if (finding.promoted?.at !== undefined) return "promoted";
   return finding.expired !== undefined ? "expired" : "open";
@@ -161,7 +167,7 @@ export class FindingStore {
   constructor(private readonly deps: { readonly stateDir: string; readonly clock: Clock }) {}
 
   /** Records a finding, or counts it on the one it repeats; an expired one is open again. */
-  async add(input: NewFinding): Promise<{ finding: LoggedFinding; repeat: boolean }> {
+  async add(input: NewFinding): Promise<{ finding: ReportedFinding; repeat: boolean }> {
     const what = cleanText(input.what, "the finding's text");
     if (hasUnsafeChar(what)) throw new Error("the finding's text holds a control or hidden character");
     return this.change((findings) => {
@@ -174,9 +180,10 @@ export class FindingStore {
         if (own === undefined) known.seen.push(sighting);
         else own.last = sighting.at;
         delete known.expired;
-        return { finding: known, repeat: true };
+        const { expired: _, ...reported } = known;
+        return { finding: reported, repeat: true };
       }
-      const finding: LoggedFinding = {
+      const finding: ReportedFinding = {
         id: newId(findings),
         repo: input.repo,
         priority: input.priority,

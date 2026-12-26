@@ -1,7 +1,7 @@
 import { readFile } from "node:fs/promises";
 import type { Command } from "commander";
 import { type ContextDeps, findingPromoteDeps, findingStore } from "../context.js";
-import { findingState, type LoggedFinding, parsePriority, parseWhere } from "../findings.js";
+import { findingState, type LoggedFinding, parsePriority, parseWhere, type ReportedFinding } from "../findings.js";
 import { InvalidRequest } from "../refusal.js";
 import { promoteFinding, promotedText, seenTimes } from "../findings-promote.js";
 import { briefFiles } from "../pipeline/overlaps.js";
@@ -90,7 +90,7 @@ export interface FindingInput {
  * and the MCP server's `finding_add` both run it. An input the parsers refuse is an
  * `InvalidRequest` with their message.
  */
-export async function addFinding(deps: ContextDeps, input: FindingInput, session: string, ticket?: string): Promise<{ finding: LoggedFinding; repeat: boolean }> {
+export async function addFinding(deps: ContextDeps, input: FindingInput, session: string, ticket?: string): Promise<{ finding: ReportedFinding; repeat: boolean }> {
   let parsed: { repo: string; priority: ReturnType<typeof parsePriority>; file: string; line?: number };
   try {
     parsed = { repo: parseRepoName(input.repo), priority: parsePriority(input.priority), ...parseWhere(input.where) };
