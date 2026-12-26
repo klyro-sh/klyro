@@ -83,8 +83,18 @@ const eventSchema = z.strictObject({
   detail: z.string(),
 });
 
-export type KlyroEvent = z.infer<typeof eventSchema>;
-export type NewEvent = Omit<KlyroEvent, "id" | "at" | "track">;
+export type NewEvent = Omit<z.infer<typeof eventSchema>, "id" | "at" | "track">;
+
+/**
+ * An event as read back. A manager's `klyro events wait` can run for hours, so
+ * an updated Klyro may write a type or a field this process does not know. Such
+ * an event is read like any other: skipped, it would look trimmed to its
+ * reader, and `append` would give its id away again.
+ */
+const readSchema = z.looseObject({ ...eventSchema.shape, type: z.string().regex(/^[a-z][a-z0-9-]{0,63}$/) });
+
+/** `type` is one of `EVENT_TYPES`, or one a newer Klyro wrote. */
+export type KlyroEvent = Omit<z.infer<typeof eventSchema>, "type"> & { readonly type: string };
 
 /** Kept per track; past MAX_EVENTS the oldest are dropped down to KEEP_EVENTS. */
 const MAX_EVENTS = 2000;
@@ -206,7 +216,7 @@ export class EventBus {
     for (const line of text.split("\n")) {
       if (line.trim() === "") continue;
       try {
-        const parsed = eventSchema.safeParse(JSON.parse(line));
+        const parsed = readSchema.safeParse(JSON.parse(line));
         if (parsed.success) events.push(parsed.data);
       } catch {
         // a torn line
