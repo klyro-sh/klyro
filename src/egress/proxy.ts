@@ -3,6 +3,7 @@ import { lookup } from "node:dns/promises";
 import { Agent, type IncomingMessage, type Server as HttpServer } from "node:http";
 import { connect, createServer, type NetConnectOpts, type Socket } from "node:net";
 import { type PrepareRequestFunctionOpts, type PrepareRequestFunctionResult, RequestError, Server } from "proxy-chain";
+import { type After, realAfter } from "../clock.js";
 import { type Address, allowedAddresses, fixedLookup } from "./addresses.js";
 import { hostKey, parseAllowlist } from "./allowlist.js";
 
@@ -40,7 +41,7 @@ const REFUSALS = {
 } as const;
 
 /** A request answered with 403. It holds nothing else of the request. */
-export interface Refusal {
+export interface EgressRefusal {
   /** Cut to 253 characters. */
   readonly host: string;
   readonly port: number;
@@ -55,10 +56,12 @@ export interface EgressProxyOptions {
   readonly hosts: readonly string[];
   /** The system's own lookup by default, which knows /etc/hosts and a VPN's DNS. */
   readonly resolve?: (host: string) => Promise<readonly Address[]>;
-  readonly onRefusal?: (refusal: Refusal) => void;
+  readonly onRefusal?: (refusal: EgressRefusal) => void;
   /** Gets the code of an unexpected error, and nothing else: the error's request holds the token. */
   readonly onError?: (code: string) => void;
   readonly limits?: Partial<EgressLimits>;
+  /** Starts the timers of the limits; tests pass their own. */
+  readonly after?: After;
 }
 
 export interface EgressProxy {
@@ -123,6 +126,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
   const credentials = sha256(`${EGRESS_USER}:${options.token}`);
   const limits: EgressLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const resolve = options.resolve ?? ((host: string) => lookup(host, { all: true }));
+  const after = options.after ?? realAfter;
   const lookupTurn = turns(limits.lookups);
   const closing = new AbortController();
   /** Every open or opening connection to a target. */
@@ -137,7 +141,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     }
   };
 
-  const refuse = (host: string, port: number, reason: Refusal["reason"]): RequestError => {
+  const refuse = (host: string, port: number, reason: EgressRefusal["reason"]): RequestError => {
     const shown = host.slice(0, MAX_HOST_LENGTH);
     try {
       options.onRefusal?.({ host: shown, port, reason });
@@ -160,7 +164,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
     const stop = new AbortController();
     const stopped = new Promise<never>((_, reject) => stop.signal.addEventListener("abort", () => reject(stop.signal.reason as Error)));
     const left = (): void => stop.abort(new RequestError("The connection ended.\n", 502));
-    const timer = setTimeout(() => stop.abort(new RequestError(late, 504)), ms);
+    const cancel = after(ms, () => stop.abort(new RequestError(late, 504)));
     client.once("close", left);
     // Until a tunnel is open, a client that stopped sending is one that left: the two look the same.
     client.once("end", left);
@@ -169,7 +173,7 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
       if (client.destroyed || client.readableEnded || closing.signal.aborted) left();
       return await Promise.race([stopped, stop.signal.aborted ? stopped : work(stop.signal)]);
     } finally {
-      clearTimeout(timer);
+      cancel();
       client.off("close", left);
       client.off("end", left);
       closing.signal.removeEventListener("abort", left);
@@ -210,9 +214,9 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
   const agent = new Agent({ keepAlive: false });
   agent.createConnection = (connection) => {
     const target = track(connect(connection as NetConnectOpts));
-    const timer = setTimeout(() => target.destroy(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" })), limits.dialMs);
-    target.once("connect", () => clearTimeout(timer));
-    target.once("close", () => clearTimeout(timer));
+    const cancel = after(limits.dialMs, () => target.destroy(Object.assign(new Error("dial timed out"), { code: "ETIMEDOUT" })));
+    target.once("connect", cancel);
+    target.once("close", cancel);
     return target;
   };
 
@@ -237,23 +241,23 @@ export async function startEgressProxy(options: EgressProxyOptions): Promise<Egr
   // An accept that fails, such as for want of file descriptors, is emitted here and would end the process.
   http.on("error", report);
 
-  const firstRequest = new WeakMap<Socket, NodeJS.Timeout>();
+  const firstRequest = new WeakMap<Socket, () => void>();
   http.on("connection", (client: Socket) => {
-    const timer = setTimeout(() => client.destroy(), limits.firstRequestMs);
-    firstRequest.set(client, timer);
-    client.once("close", () => clearTimeout(timer));
+    const cancel = after(limits.firstRequestMs, () => client.destroy());
+    firstRequest.set(client, cancel);
+    client.once("close", cancel);
   });
   // One request at a time per connection, so that the limit on connections also bounds the lookups and dials.
   const busy = new WeakSet<Socket>();
   http.prependListener("request", (request, response) => {
     const client = request.socket;
-    clearTimeout(firstRequest.get(client));
+    firstRequest.get(client)?.();
     if (busy.has(client)) client.destroy();
     busy.add(client);
     response.once("close", () => busy.delete(client));
   });
   http.prependListener("connect", (request) => {
-    clearTimeout(firstRequest.get(request.socket));
+    firstRequest.get(request.socket)?.();
     if (busy.has(request.socket)) request.socket.destroy();
   });
 

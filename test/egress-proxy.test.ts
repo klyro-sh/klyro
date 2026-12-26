@@ -4,7 +4,7 @@ import { type AddressInfo, connect, createServer, type NetConnectOpts, type Serv
 import { networkInterfaces } from "node:os";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Address } from "../src/egress/addresses.js";
-import { type EgressProxy, type EgressProxyOptions, type Refusal, startEgressProxy } from "../src/egress/proxy.js";
+import { type EgressProxy, type EgressProxyOptions, type EgressRefusal, startEgressProxy } from "../src/egress/proxy.js";
 
 // These bind a local port, which a worker's sandbox refuses (test/local-port-suites.json).
 
@@ -144,6 +144,27 @@ function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   const promise = new Promise<T>((r) => (resolve = r));
   return { promise, resolve };
 }
+/** The proxy's limit timers, which run only when a test fires them. */
+function handTimers() {
+  const armed: { ms: number; run: (() => void) | undefined }[] = [];
+  let changed = deferred<void>();
+  return {
+    after: (ms: number, fn: () => void) => {
+      const timer: (typeof armed)[number] = { ms, run: fn };
+      armed.push(timer);
+      changed.resolve();
+      changed = deferred<void>();
+      return () => {
+        timer.run = undefined;
+      };
+    },
+    /** Waits until `count` timers of `ms` were ever started, then runs those not cancelled. */
+    fire: async (ms: number, count: number): Promise<void> => {
+      while (armed.filter((t) => t.ms === ms).length < count) await changed.promise;
+      for (const timer of armed.filter((t) => t.ms === ms)) timer.run?.();
+    },
+  };
+}
 const never = (): Promise<never> => new Promise(() => {});
 
 describe("an allowed host", () => {
@@ -208,7 +229,7 @@ describe("a refused request gets 403 and dials nothing", () => {
     ["an IPv4 address inside an IPv6 one", ["127.0.0.1", "localhost"], "[::ffff:127.0.0.1]"],
   ])("%s", async (_what, hosts, host) => {
     const target = await web();
-    const refusals: Refusal[] = [];
+    const refusals: EgressRefusal[] = [];
     const proxy = await start(hosts, { onRefusal: (r) => refusals.push(r) });
     for (const request of [plain(`http://${host}:${target.port}/`), connectTo(`${host}:${target.port}`)]) {
       const response = await send(proxy, request);
@@ -404,20 +425,24 @@ describe("limits", () => {
   });
 
   it("cuts a head that never ends, and no open tunnel", async () => {
+    const timers = handTimers();
     const port = await echo();
-    const proxy = await start([`127.0.0.1:${port}`], { limits: { firstRequestMs: 200 } });
+    const proxy = await start([`127.0.0.1:${port}`], { after: timers.after });
     const kept = await tunnel(proxy, `127.0.0.1:${port}`);
     const slow = await open(proxy, "GET http://127.0.0.1/ HTTP/1.1\r\nX-Slow: ");
+    await timers.fire(10_000, 2);
     await slow.closed;
     kept.socket.write("still here");
     await kept.until("still here");
   });
 
   it("answers 504 to lookups that hang, and starts no third one", async () => {
+    const timers = handTimers();
     const resolve = vi.fn(never);
-    const proxy = await start(["allowed.test"], { resolve, limits: { lookupMs: 100 } });
-    const responses = await Promise.all([send(proxy, plain("http://allowed.test/")), send(proxy, connectTo("allowed.test:443")), send(proxy, plain("http://allowed.test/"))]);
-    expect(responses.map(status)).toEqual([504, 504, 504]);
+    const proxy = await start(["allowed.test"], { resolve, after: timers.after });
+    const responses = Promise.all([send(proxy, plain("http://allowed.test/")), send(proxy, connectTo("allowed.test:443")), send(proxy, plain("http://allowed.test/"))]);
+    await timers.fire(30_000, 3);
+    expect((await responses).map(status)).toEqual([504, 504, 504]);
     expect(resolve).toHaveBeenCalledTimes(2);
   });
 
@@ -434,9 +459,14 @@ describe("limits", () => {
 
   it("answers 504 to a dial that hangs", async () => {
     net.silent.add(4444);
-    const proxy = await start(["127.0.0.1"], { limits: { dialMs: 100 } });
-    expect(status(await send(proxy, connectTo("127.0.0.1:4444")))).toBe(504);
-    expect(status(await send(proxy, plain("http://127.0.0.1:4444/")))).toBe(504);
+    const timers = handTimers();
+    const proxy = await start(["127.0.0.1"], { after: timers.after });
+    const tunnelled = send(proxy, connectTo("127.0.0.1:4444"));
+    await timers.fire(30_000, 1);
+    expect(status(await tunnelled)).toBe(504);
+    const requested = send(proxy, plain("http://127.0.0.1:4444/"));
+    await timers.fire(30_000, 2);
+    expect(status(await requested)).toBe(504);
   });
 
   it("closes a connection that sends a second request before the first one's answer", async () => {
@@ -542,7 +572,7 @@ describe("close()", () => {
 
 describe("what the callbacks get", () => {
   it("is the host, the port and the reason of a refusal, and nothing else of the request", async () => {
-    const refusals: Refusal[] = [];
+    const refusals: EgressRefusal[] = [];
     const proxy = await start(["allowed.test"], { onRefusal: (r) => refusals.push(r) });
     await send(proxy, plain(`http://marker.test:81/marker-path/${TOKEN}?marker-query=${TOKEN}`, `X-Marker: ${TOKEN}\r\n`));
     await send(proxy, connectTo("marker.test:443"));
