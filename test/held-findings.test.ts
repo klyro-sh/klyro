@@ -733,6 +733,9 @@ async function world() {
           fresh: true,
           track: { ref, title: "Track", url: "", closed: false, labelled: true, tickets: [t.ticket], ticketsTruncated: false, fetchedAt: new Date(clock.now()).toISOString() },
         }),
+        readTicket: async () => {
+          throw new Error("not in tests");
+        },
         setStatus: async () => ({}) as never,
         readBrief: async () => {
           throw new Error("not in tests");

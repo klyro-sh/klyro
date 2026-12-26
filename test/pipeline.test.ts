@@ -211,7 +211,7 @@ async function world(
   /** The owner's config the clerk reads each run: `sensitivePaths` and `gates.sensitiveExcept`. */
   const clerkConfig = { sensitivePaths: [] as string[], sensitiveExcept: [] as string[] };
   /** Failures the clerk's own brief and PR body reads hit, so a test can break one without the runner's reads. */
-  const clerkFail = { commentTicket: undefined as Error | "missing" | undefined, comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined };
+  const clerkFail = { commentTicket: undefined as Error | "missing" | undefined, comment: undefined as Error | undefined, merge: undefined as Error | undefined, readBrief: undefined as Error | undefined, body: undefined as Error | undefined, readResult: undefined as Error | undefined, done: undefined as Error | undefined, held: undefined as Error | undefined, close: undefined as Error | undefined, linked: undefined as Error | undefined, readTicket: undefined as Error | undefined };
   /** Each comment the clerk posted on a PR, as [pr, body]. */
   const comments: Array<[string, string]> = [];
   /** Each comment the clerk posted on a ticket, as [ticket, body]. */
@@ -222,6 +222,10 @@ async function world(
   const mergeHooks = { before: undefined as (() => Promise<void>) | undefined, after: undefined as (() => void) | undefined };
   const clerkTracks = {
     read: (ref: TicketRef) => tracks.read(ref),
+    readTicket: (ref: TicketRef) => {
+      if (clerkFail.readTicket !== undefined) return Promise.reject(clerkFail.readTicket);
+      return tracks.readTicket(ref);
+    },
     setStatus: async (...args: Parameters<TrackService["setStatus"]>) => {
       if (args[1] === "done" && clerkFail.done !== undefined) throw clerkFail.done;
       if (args[1] === "held" && clerkFail.held !== undefined) throw clerkFail.held;
@@ -2661,6 +2665,44 @@ describe("clerk", () => {
         onWait(w, () => {
           const brief = { ...BRIEF, ships: "none" as const };
           w.gh.issue("o/r#2").body = withBrief("", brief, briefHash(brief, parseTicketRef("o/r#2")));
+          w.pull.mergeStateStatus = "CLEAN";
+        });
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual([]);
+      });
+
+      it.each([
+        ["put on hold", ["klyro:held"]],
+        ["marked ask before merge", ["klyro:review", "klyro:ask-before-merge"]],
+      ])("does not merge a ticket that was %s during the wait", async (_what, labels) => {
+        const w = await settled();
+        onWait(w, () => {
+          w.gh.issue("o/r#2").labels = labels;
+          w.pull.mergeStateStatus = "CLEAN";
+        });
+        await w.clerk().run();
+        expect(waits(w)).toBe(1);
+        expect(w.gh.merges).toEqual([]);
+      });
+
+      it("leaves a PR for the next run, and says so, when its ticket cannot be read again", async () => {
+        const w = await settled();
+        onWait(w, () => {
+          w.clerkFail.readTicket = new Error("GitHub is down");
+          w.pull.mergeStateStatus = "CLEAN";
+        });
+        const report = await w.clerk().run();
+        expect(report.notes).toContain("o/r#10: could not read o/r#2 again (GitHub is down); checked again next run");
+        expect(w.gh.merges).toEqual([]);
+        w.clerkFail.readTicket = undefined;
+        await w.clerk().run();
+        expect(w.gh.merges).toEqual(MERGED);
+      });
+
+      it("leaves a PR for the next run when its ticket was taken off the track during the wait", async () => {
+        const w = await settled();
+        onWait(w, () => {
+          w.gh.issue("o/r#1").subIssues = [];
           w.pull.mergeStateStatus = "CLEAN";
         });
         await w.clerk().run();

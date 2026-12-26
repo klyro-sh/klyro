@@ -72,6 +72,7 @@ async function world(switches: Record<string, string> = {}) {
           await beforeRead.shift()?.();
           return tracks.read(ref);
         },
+        readTicket: tracks.readTicket.bind(tracks),
         setStatus: tracks.setStatus.bind(tracks),
         readBrief: tracks.readBrief.bind(tracks),
         readResult: tracks.readResult.bind(tracks),

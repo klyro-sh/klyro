@@ -199,7 +199,7 @@ export interface PullHost {
 type RiskOutcome = { readonly level: "medium" | "high"; readonly rollback: boolean } | { readonly unknown: string } | undefined;
 
 export interface ClerkDeps {
-  readonly tracks: Pick<TrackService, "read" | "setStatus" | "readBrief" | "readResult">;
+  readonly tracks: Pick<TrackService, "read" | "readTicket" | "setStatus" | "readBrief" | "readResult">;
   readonly registry: Pick<TrackRegistry, "list">;
   /** Takes a track off this machine's list. Without it or the inbox, no finished track is asked about (src/pipeline/finished-track.ts). */
   readonly removeTrack?: (ref: TicketRef) => Promise<unknown>;
@@ -450,7 +450,18 @@ export class Clerk {
         if (await this.budgetIsLow()) break;
         mergeStateWaits -= 1;
         await this.deps.clock.sleep(MERGE_STATE_WAIT_MS);
-        for (const ticket of run.takeMergeStateWaits()) await follow(ticket);
+        for (const { pr, ticket } of run.takeMergeStateWaits()) {
+          // Read afresh too: the owner may have put it on hold, or asked to be asked, during the wait.
+          let now;
+          try {
+            now = await this.deps.tracks.readTicket(ticket.ref);
+          } catch (error) {
+            report.notes.push(`${pr}: could not read ${formatTicketRef(ticket.ref)} again (${errorReason(error)}); checked again next run`);
+            continue;
+          }
+          // Taken off this track meanwhile: its switches no longer speak for the ticket.
+          if (now.parent !== undefined && sameTicket(now.parent, entry.ref)) await follow(now.ticket);
+        }
       }
       run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
@@ -857,8 +868,6 @@ export class TrackRun {
   readonly ciRunsFound: CiRunFound[] = [];
   /** The PRs that lack only GitHub's merge state, keyed by their lowercased ref, each with its ticket. */
   private readonly mergeStateWaits = new Map<string, { readonly pr: string; readonly ticket: Ticket }>();
-  /** The tickets `ticket()` moved from working to review, as they are now, for a second look in the same run. */
-  private readonly movedToReview = new Map<string, Ticket>();
   private readonly pending: Array<{ key: string; event: NewEvent }> = [];
   /** The gate records whose comment this run posted; dropped once their events are written or in the outbox. */
   private readonly postedRecords: string[] = [];
@@ -946,11 +955,11 @@ export class TrackRun {
    * head, the approval, the checks and the gates, afresh. Forgets them and
    * their briefs, so the next look decides anew.
    */
-  takeMergeStateWaits(): Ticket[] {
-    const tickets = [...this.mergeStateWaits.values()].map(({ ticket }) => this.movedToReview.get(ticketIdentity(ticket.ref)) ?? ticket);
+  takeMergeStateWaits(): ReadonlyArray<{ readonly pr: string; readonly ticket: Ticket }> {
+    const waits = [...this.mergeStateWaits.values()];
     this.mergeStateWaits.clear();
-    for (const ticket of tickets) this.briefs.delete(ticketIdentity(ticket.ref));
-    return tickets;
+    for (const { ticket } of waits) this.briefs.delete(ticketIdentity(ticket.ref));
+    return waits;
   }
 
   /** Notes each PR still left without GitHub's merge state. */
@@ -989,7 +998,9 @@ export class TrackRun {
   }
 
   private act(line: string): void {
-    this.report.actions.push(`${this.dry ? "would " : ""}${line}`);
+    const action = `${this.dry ? "would " : ""}${line}`;
+    // A dry run changes nothing, so a ticket followed again would list the same action again.
+    if (!this.dry || !this.report.actions.includes(action)) this.report.actions.push(action);
   }
 
   /**
@@ -1207,7 +1218,6 @@ export class TrackRun {
       this.act(`move ${t} to review (${pr} is open)`);
       if (known !== undefined) known.status = "review";
       if (!this.dry) await this.deps.tracks.setStatus(ticket.ref, "review", { from: ["working"] });
-      this.movedToReview.set(ticketIdentity(ticket.ref), { ...ticket, status: "review" });
     }
     // Keyed by PR, so a run that failed to write it tries again.
     this.emit(`pr-opened:${pr.toLowerCase()}`, { type: "pr-opened", ticket: t, pr, detail: `${pr} is open for ${t}` });
