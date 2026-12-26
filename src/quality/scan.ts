@@ -223,7 +223,7 @@ const SCANNER_SETTING = /^(GITLEAKS|OSV|SEMGREP)_/;
  * sign-in, which `semgrepConfig` may need. A sign-in for another server goes
  * too: without that server's address, semgrep would send it to semgrep.dev.
  */
-function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const otherSemgrepServer = Boolean(env.SEMGREP_URL) || Boolean(env.SEMGREP_APP_URL);
   return Object.fromEntries(Object.entries(env).filter(([key]) => (key === "SEMGREP_APP_TOKEN" && !otherSemgrepServer) || !SCANNER_SETTING.test(key)));
 }

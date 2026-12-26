@@ -525,7 +525,7 @@ An older build refuses a config that holds `gates`, or a gate it does not know s
 
 ## Track Authoring
 
-**Planned, not built,** except [The draft](#the-draft) and the stored state of [Draft states](#draft-states), which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), and of [Draft states](#draft-states) the stored state and the moves to `in-review`, to `abandoned` and, by a new revision, back to `draft`, which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
 
 Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
 
@@ -538,7 +538,7 @@ These rules hold across the whole section:
 | Ticket | Implements |
 | --- | --- |
 | klyro-sh/klyro#696 | [The draft](#the-draft), and the stored state in [Draft states](#draft-states) |
-| klyro-sh/klyro#697 | The checks before a review in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
+| klyro-sh/klyro#697 | [The checks before a review](#the-checks-before-a-review) and the move to `in-review` in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
 | klyro-sh/klyro#698 | The tracker calls that [Publishing a draft](#publishing-a-draft) makes: a parent issue and a "blocked by" link |
 | klyro-sh/klyro#699 | [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
@@ -597,7 +597,7 @@ A draft is `draft`, `in-review`, `approved`, `published` or `abandoned`. These a
 
 | From | To | Who or what makes it |
 | --- | --- | --- |
-| `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and the plain-code checks of klyro-sh/klyro#697 find no error in it. |
+| `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and every one of [the checks before a review](#the-checks-before-a-review) ran on it and found no error. |
 | `in-review` | `draft` | The owner sends it back with a reason, or the author or the owner writes a new revision. |
 | `in-review` | `approved` | The owner signs that revision. |
 | `approved` | `draft` | The author or the owner writes a new revision. The old approval stays on record and no longer counts. |
@@ -608,6 +608,35 @@ A draft is `draft`, `in-review`, `approved`, `published` or `abandoned`. These a
 - `published` and `abandoned` are final.
 - From the first recorded publishing step on, the draft takes no new revision. The owner may still abandon it: Klyro then lists the issues already created and closes none of them.
 - Whether a published track is being worked on or finished is read from the tracker, and not stored in the draft.
+
+### The checks before a review
+
+Klyro checks the newest revision in plain code, with no model call (`src/drafts/check.ts`). The result names the revision's hash, and the move to `in-review` is written only while that is still the newest revision's; otherwise Klyro says to ask again. Results are not stored. The check has three lists:
+
+- **Errors** block the review.
+- **Checks that could not run** block it too: a check that did not run is never taken for one that passed.
+- **Warnings** block nothing: an empty `background`, `approach`, `nonGoals` or `risks`, a ticket with an empty `outOfScope`, a repository no ticket is for, and an id named twice in one `dependsOn` or `covers`.
+
+Every rule runs, so the author sees all problems at once, always in this order. A text of only whitespace counts as empty.
+
+| | Rule | What it asks |
+| --- | --- | --- |
+| 1 | `required` | The draft has a title, an objective, and at least one requirement, repository and ticket. Each requirement has a text, and each ticket a title, a problem, an outcome and at least one acceptance item. |
+| 2 | `unique-id` | No two requirements share an id, and no two tickets do. |
+| 3 | `unknown-id` | Each id in `dependsOn` is a ticket of the draft, and each in `covers` a requirement of it. |
+| 4 | `cycle` | No ticket depends on itself, directly or through others. The message holds one cycle for each group of such tickets. It waits while two tickets share an id. |
+| 5 | `repository` | Each ticket's repository is one of the draft's. |
+| 6 | `access` | The owner's sign-in may push to each of the draft's repositories. When the code host does not say, the check could not run. |
+| 7 | `acceptance` | Each acceptance item passes the rule `klyro brief write` applies. |
+| 8 | `coverage` | Each ticket covers a requirement, and each requirement is covered by a ticket. |
+| 9 | `open-question` | No open question is marked as blocking. |
+| 10 | `tracker-limit` | The draft keeps to [Tracker limits](#tracker-limits). |
+| 11 | `secret` | No string of the content holds a secret. |
+
+- **The secret check** (`src/drafts/secret-check.ts`) runs `gitleaks` over every string of the content, ids and paths included, whatever `qualityGate.requiredScanners` says. The texts go in on standard input, never on a command line or in a file. gitleaks runs in an empty folder and without its own variables, and an inline allow comment counts for nothing, so no setting turns it off.
+- **Nothing is skipped unseen.** gitleaks leaves out input that looks like a binary file, so a line of Klyro's own comes first. A made-up token of Klyro's own comes last, and a run that does not report it could not run. Each character outside ASCII goes in as `?`, which keeps every text short enough that gitleaks never cuts its input inside one.
+- **When gitleaks is missing,** runs over 60 seconds, fails or prints what Klyro cannot read, the secret check could not run, and the message names the command that installs it.
+- **No message repeats a text of the draft.** Ids and repository names may appear, but not one in which the secret check found something: its place is then given by index only, and the code host is not asked about that repository. When the secret check could not run, or found a secret without saying where, that holds for all of them.
 
 ### The conversation
 
@@ -663,10 +692,12 @@ A manager may add a follow-up ticket inside the approved scope, marked as added.
 
 ### Tracker limits
 
-- **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
-- **Linear:** a draft names one repository, the one the mapped team has.
+A draft is published on the tracker that `providers.tracker` names. With `linear` there, that is Linear, although GitHub tracks may run beside it.
 
-A draft over a limit is refused before approval, not while publishing.
+- **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
+- **Linear:** a draft names one repository, the one the mapped team has (`providers.linear.repo`).
+
+A draft over a limit is refused before its review, not while publishing.
 
 ### Authoring commands
 
