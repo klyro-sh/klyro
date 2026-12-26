@@ -256,7 +256,7 @@ describe("TrackRegistry", () => {
       expect(await w.entry()).toMatchObject({ switches: { ...DEFAULTS, autoMerge: true }, gateSources: { ...ALL_DEFAULT, autoMerge: "gates" } });
       expect((await w.registry.get(ref))?.gateSources.autoMerge).toBe("gates");
       // The other switches never read the config.
-      expect(await w.registry.setSwitch(ref, "paused", "true")).toMatchObject({ autoMerge: true, paused: true, readyFloor: 2 });
+      expect(await w.registry.setSwitch(ref, "paused", "true")).toMatchObject({ switches: { autoMerge: true, paused: true, readyFloor: 2 }, before: false });
       await writeFile(w.paths.configFile, '{"gates":{"requireSignature":false,"holdNewDependencies":false}}');
       expect(await w.entry()).toMatchObject({
         switches: { autoMerge: false, holdNewDependencies: false, requireSignature: false },
@@ -312,8 +312,8 @@ describe("TrackRegistry", () => {
         await expect(w.registry.setSwitch(ref, "autoMerge", value), value).rejects.toThrow(RegistryError);
       }
       expect(await readFile(w.file, "utf8")).toBe(before);
-      expect(await w.registry.setSwitch(ref, "autoMerge", "default")).toMatchObject({ autoMerge: true });
-      expect(await w.registry.setSwitch(ref, "readyFloor", "default")).toMatchObject({ readyFloor: 2 });
+      expect(await w.registry.setSwitch(ref, "autoMerge", "default")).toMatchObject({ switches: { autoMerge: true }, before: false });
+      expect(await w.registry.setSwitch(ref, "readyFloor", "default")).toMatchObject({ switches: { readyFloor: 2 }, before: 5 });
       expect(JSON.parse(await readFile(w.file, "utf8")).tracks[0].switches).toEqual({});
       await expect(w.registry.setSwitch(ref, "nope", "default")).rejects.toThrow(/not a track switch/);
     });

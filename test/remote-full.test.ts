@@ -3361,7 +3361,7 @@ describe("the activity log", () => {
     };
     const [settings, decision] = await run({});
     expect([settings, decision]).toEqual(await run({ activity: false }));
-    expect(settings).toEqual({ at: expect.any(String), by: "page", command: "klyro config set inbox.blindPickModel opus" });
+    expect(settings).toEqual({ at: expect.any(String), by: "page", command: "klyro config set inbox.blindPickModel opus", change: { setting: "inbox.blindPickModel", before: null, after: "opus" } });
     expect(decision.answer).toEqual({ at: expect.any(String), by: "page", chosen: "disk", note: "yes" });
   });
 });
