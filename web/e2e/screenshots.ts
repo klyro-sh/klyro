@@ -10,7 +10,7 @@ import { constants } from "node:fs";
 import { appendFile, lstat, open, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { decodePng, encodePng } from "./png.ts";
+import { decodePng, encodePng, type Rgba } from "./png.ts";
 
 export const THEMES = ["light", "dark"] as const;
 export const WIDTHS = [360, 768, 1280] as const;
@@ -21,6 +21,13 @@ export type Theme = (typeof THEMES)[number];
  * order and then the System page's other tabs, /design, /signin, /signin-tailscale, /authorize and /inbox-empty. check.ts fails a run in which a checked view is not here.
  */
 export const SHOT_PATHS = ["/inbox", "/board", "/sessions", "/shipped", "/memory", "/system?tab=health", "/settings", "/more", "/system?tab=updates", "/system?tab=improve", "/system?tab=activity", "/design", "/signin", "/signin-tailscale", "/authorize", "/inbox-empty"] as const;
+
+/**
+ * The shots of the open session that `terminal-frame` in check.ts takes, at 1280px only: no view makes them, as
+ * `/sessions` shows no open session. A name here is given like a view's, to `shotName`.
+ */
+export const TERMINAL_SHOTS = ["/terminal-rest", "/terminal-typing"] as const;
+export const TERMINAL_SHOT_WIDTH = 1280;
 
 /** The viewport height of every webcheck page, and the height of every shot not in FULL_PAGE_SHOTS. */
 export const VIEWPORT_HEIGHT = 900;
@@ -75,6 +82,11 @@ export function expectedShots(paths: readonly string[]): string[] {
   return paths.flatMap((p) => THEMES.flatMap((t) => WIDTHS.map((w) => shotName(p, t, w)))).sort();
 }
 
+/** Every shot a run makes, sorted: the views' and TERMINAL_SHOTS. */
+export function allShots(): string[] {
+  return [...expectedShots(SHOT_PATHS), ...TERMINAL_SHOTS.flatMap((p) => THEMES.map((t) => shotName(p, t, TERMINAL_SHOT_WIDTH)))].sort();
+}
+
 /** Screenshots are taken and compared only on Linux in GitHub Actions: fonts render differently elsewhere. */
 export function screenshotsCompared(platform: string, env: Record<string, string | undefined>): boolean {
   return platform === "linux" && env.GITHUB_ACTIONS === "true";
@@ -121,6 +133,31 @@ export function comparePng(actual: Uint8Array, expected: Uint8Array): Comparison
   }
   if (pixels <= MAX_DIFF_PIXELS) return { kind: "same" };
   return { kind: "differs", pixels, maxDelta, diff: encodePng({ width: e.width, height: e.height, data: out }) };
+}
+
+/** A part of a picture in whole pixels: `right` and `bottom` are the first column and row outside it. */
+export interface Area {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** How many pixels of `area` are off `colour` by more than CHANNEL_TOLERANCE in R, G or B, and the first of them; undefined when none is. */
+export function strayPixels(image: Rgba, area: Area, colour: readonly [number, number, number]): { count: number; first: { x: number; y: number; colour: string } } | undefined {
+  let count = 0;
+  let first: { x: number; y: number; colour: string } | undefined;
+  for (let y = area.top; y < area.bottom; y++) {
+    for (let x = area.left; x < area.right; x++) {
+      const at = (y * image.width + x) * 4;
+      // A pixel outside the picture is NaN, which no comparison calls near: it counts as stray.
+      const pixel = [0, 1, 2].map((c) => (x >= 0 && x < image.width ? (image.data[at + c] ?? Number.NaN) : Number.NaN));
+      if (pixel.every((v, c) => Math.abs(v - (colour[c] ?? Number.NaN)) <= CHANNEL_TOLERANCE)) continue;
+      count++;
+      first ??= { x, y, colour: `rgb(${pixel.join(", ")})` };
+    }
+  }
+  return first === undefined ? undefined : { count, first };
 }
 
 export type Outcome = "same" | "differs" | "size" | "missing" | "unstable" | "stale";
