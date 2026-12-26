@@ -27,10 +27,13 @@ export function hostKey(host: string): string {
 }
 
 function parseEntry(text: string): Entry {
-  if (!HOST_ENTRY.test(text)) throw new Error(`"${text}" is not a host such as example.com, *.example.com or example.com:8080`);
-  const [host = "", port] = text.split(":");
+  const [host = "", portText] = text.split(":");
+  const port = portText === undefined ? undefined : Number(portText);
+  if (!HOST_ENTRY.test(text) || (port !== undefined && (port < 1 || port > 65_535))) {
+    throw new Error(`"${text}" is not a host such as example.com, *.example.com or example.com:8080`);
+  }
   const wildcard = host.startsWith("*.");
-  return { name: hostKey(wildcard ? host.slice(1) : host), wildcard, port: port === undefined ? undefined : Number(port) };
+  return { name: hostKey(wildcard ? host.slice(1) : host), wildcard, port };
 }
 
 /** Reads the entries of a list; throws on one that does not have the form of `sessions.network.allow`. */

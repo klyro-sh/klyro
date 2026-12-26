@@ -560,12 +560,11 @@ describe("close()", () => {
       socket.resume();
       socket.on("end", () => targetEnded.resolve());
     });
-    const proxy = await start([`127.0.0.1:${port}`]);
+    // No timer of the proxy runs here, so neither side waits for one.
+    const proxy = await start([`127.0.0.1:${port}`], { after: handTimers().after });
     const client = await tunnel(proxy, `127.0.0.1:${port}`);
-    const before = performance.now();
     await proxy.close();
     await Promise.all([client.closed, targetEnded.promise]);
-    expect(performance.now() - before).toBeLessThan(3_000);
     await expect(open(proxy)).rejects.toMatchObject({ code: "ECONNREFUSED" });
   });
 });

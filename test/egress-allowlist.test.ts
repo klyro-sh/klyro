@@ -51,8 +51,12 @@ describe("the egress proxy's list", () => {
     expect(list.namesAddress("::ffff:127.0.0.1", 3000)).toBe(false);
   });
 
+  it("takes the highest port there is", () => {
+    expect(allows(["example.com:65535"], "example.com", 65_535)).toBe(true);
+  });
+
   it("throws on an entry without the form of sessions.network.allow", () => {
-    for (const entry of ["", "https://example.com", "example.com/path", "*", "a.*.com", "[::1]", "example.com:", "example.com:x", "a b"]) {
+    for (const entry of ["", "https://example.com", "example.com/path", "*", "a.*.com", "[::1]", "example.com:", "example.com:x", "example.com:0", "example.com:65536", "a b"]) {
       expect(() => parseAllowlist(["example.com", entry]), entry).toThrow(`"${entry}" is not a host`);
     }
   });

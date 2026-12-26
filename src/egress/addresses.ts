@@ -50,13 +50,14 @@ function ipv6Groups(address: string): number[] {
   return [...left, ...Array<number>(8 - left.length - right.length).fill(0), ...right];
 }
 
-/** The IPv4 address an IPv6 one carries: mapped, compatible, NAT64 or 6to4. */
+/** What stands before the IPv4 address in an IPv6 one that ends in it: mapped, translated, compatible and NAT64. */
+const IPV4_PREFIXES = new Set(["0,0,0,0,0,65535", "0,0,0,0,65535,0", "0,0,0,0,0,0", [0x64, 0xff9b, 0, 0, 0, 0].join()]);
+
+/** The IPv4 address an IPv6 one carries, 6to4 included. */
 function embeddedIpv4(groups: readonly number[]): string | undefined {
   const dotted = (high = 0, low = 0): string => [high >> 8, high & 0xff, low >> 8, low & 0xff].join(".");
   if (groups[0] === 0x2002) return dotted(groups[1], groups[2]);
-  const prefix = groups.slice(0, 6).join();
-  const carries = prefix === "0,0,0,0,0,65535" || prefix === "0,0,0,0,0,0" || prefix === [0x64, 0xff9b, 0, 0, 0, 0].join();
-  return carries ? dotted(groups[6], groups[7]) : undefined;
+  return IPV4_PREFIXES.has(groups.slice(0, 6).join()) ? dotted(groups[6], groups[7]) : undefined;
 }
 
 const withoutZone = (address: string): string => address.replace(/%.*$/, "");
