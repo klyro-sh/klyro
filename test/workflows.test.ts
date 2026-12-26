@@ -51,8 +51,8 @@ const PUBLISHING_ACTIONS = new Set([DOWNLOAD_ARTIFACT, "actions/attest"]);
 /** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
 const PUBLISHING_COMMANDS = new Set(["gh", "cp", "echo", "printf", "[", "set", "local", "exit"]);
 
-/** Variables that make bash, or the programs it starts, run other code. */
-const CODE_VARIABLES = new Set(["BASH_ENV", "PATH", "LD_PRELOAD"]);
+/** The only variables a step of a publishing job may set: another, such as BASH_ENV, can make it run other code. */
+const PUBLISHING_VARIABLES = new Set(["GH_TOKEN", "TAG_OBJECT", "BUNDLE"]);
 
 /** Words before a command that are not its name. */
 const SHELL_KEYWORDS = new Set(["if", "then", "elif", "else", "fi", "!", "{", "}"]);
@@ -237,7 +237,7 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
       if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
     }
     for (const name of asMap(step.entries.get("env"))?.entries.keys() ?? []) {
-      if (CODE_VARIABLES.has(name)) errors.push(`${at}: (g) a job with ${scope}: write sets ${name}`);
+      if (!PUBLISHING_VARIABLES.has(name)) errors.push(`${at}: (g) a job with ${scope}: write sets ${name}`);
     }
     const shell = scalarValue(step.entries.get("shell")) ?? "bash";
     if (shell !== "bash") errors.push(`${at}: (g) a job with ${scope}: write has the shell "${shell}"`);
@@ -930,6 +930,9 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["a comment, whatever it quotes", "run: |\n          gh api x # don't\n          npm ci", "runs #", "runs npm"],
       ["an unclosed quote", `run: |\n          echo it's\n          npm ci`, "runs an unclosed quote"],
       ["a variable that runs a file first", "run: gh api x\n        env:\n          BASH_ENV: x.sh", "sets BASH_ENV"],
+      ["another PATH", "run: gh api x\n        env:\n          PATH: ./bin", "sets PATH"],
+      ["a preloaded library", "run: gh api x\n        env:\n          LD_PRELOAD: ./x.so", "sets LD_PRELOAD"],
+      ["a variable on an action", `uses: actions/attest@${SHA} # v4.2.2\n        env:\n          NODE_OPTIONS: --require ./x.js`, "sets NODE_OPTIONS"],
       ["another shell", 'run: gh api x\n        shell: "python {0}"', 'has the shell "python {0}"'],
     ])("refuses %s", (_, step, ...problems) => {
       expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual(
