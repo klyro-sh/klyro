@@ -281,10 +281,23 @@ describe("klyro verify: dependencies", () => {
     ["a", "../../evil.sh"],
     ["a", "../a/other.js"],
     ["b", "../a/index.js"],
+    ["a", "../.vite/../a/index.js"],
+    ["a", "../../node_modules/a/index.js"],
   ])("refuses the .bin link %s to %s", async (name, target) => {
     mkdirSync(at("node_modules/.bin"));
     symlinkSync(target, at(`node_modules/.bin/${name}`));
     await expectProblem(`node_modules/.bin/${name}: unexpected bin`);
+  });
+
+  it("refuses a .bin link that reaches its package's path through a symlink", async () => {
+    const elsewhere = join(work, "elsewhere");
+    mkdirSync(join(elsewhere, "x"), { recursive: true });
+    put(join(elsewhere, "a/index.js"), "other code\n");
+    mkdirSync(at("node_modules/.vite"));
+    symlinkSync(join(elsewhere, "x"), at("node_modules/.vite/l"));
+    mkdirSync(at("node_modules/.bin"));
+    symlinkSync("../.vite/l/../../a/index.js", at("node_modules/.bin/a"));
+    await expectProblem("node_modules/.bin/a: unexpected bin");
   });
 
   it("refuses a .bin link in another node_modules than its package's", async () => {

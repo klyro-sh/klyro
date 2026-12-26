@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { lstat, mkdtemp, readdir, readFile, readlink, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { z } from "zod";
 import type { Clock } from "./clock.js";
 import type { Runner, RunResult } from "./exec.js";
@@ -356,7 +356,7 @@ async function strayEntries(root: string, entries: readonly LockEntry[], folders
   const visitBin = async (bin: string): Promise<void> => {
     for (const { name, kind } of await childrenOf(join(root, bin))) {
       const path = `${bin}/${name}`;
-      const target = kind === "symlink" ? resolve(root, bin, await readlink(join(root, path))) : undefined;
+      const target = kind === "symlink" ? await readlink(join(root, path)) : undefined;
       if (target === undefined || bins.get(path)?.has(target) !== true) problems.push(`${path}: unexpected bin`);
     }
   };
@@ -386,13 +386,18 @@ function modulesOf(key: string): string {
   return key.replace(/\/(?:@[^/]+\/)?[^/]+$/, "");
 }
 
-/** The absolute paths each `.bin` link may lead to, by the link's path in the clone. */
+/**
+ * The texts each `.bin` link may hold, by the link's path in the clone: the
+ * relative path npm writes, straight to the file. Another text for the same
+ * path is refused, since a `..` after a symlink leads elsewhere on disk.
+ */
 function binTargets(root: string, entries: readonly LockEntry[]): Map<string, Set<string>> {
   const targets = new Map<string, Set<string>>();
   for (const { key, bin } of entries) {
+    const folder = `${modulesOf(key)}/.bin`;
     for (const [name, file] of bin) {
-      const link = `${modulesOf(key)}/.bin/${name}`;
-      targets.set(link, (targets.get(link) ?? new Set()).add(resolve(root, key, file)));
+      const link = `${folder}/${name}`;
+      targets.set(link, (targets.get(link) ?? new Set()).add(relative(resolve(root, folder), resolve(root, key, file))));
     }
   }
   return targets;
