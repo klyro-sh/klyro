@@ -31,14 +31,14 @@ export function useSessionDraft(name: string, writable: boolean, shown: boolean)
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | undefined>();
   /** The message on its way, set at once, unlike `sending`: a double tap comes before the next render. */
   const underWay = useRef<symbol | undefined>(undefined);
-  /** Whether the field shows now, for an answer that comes later; undefined once the pane is gone. */
-  const showing = useRef<boolean | undefined>(undefined);
+  /** Whether the field shows now, for an answer that comes later: not on a wide window, nor once the pane is gone. */
+  const showing = useRef(false);
   const tooLong = text.length > MAX_MESSAGE;
 
   useLayoutEffect(() => {
     showing.current = shown;
     return () => {
-      showing.current = undefined;
+      showing.current = false;
     };
   }, [shown]);
   useEffect(() => {
@@ -65,7 +65,8 @@ export function useSessionDraft(name: string, writable: boolean, shown: boolean)
     }
     // The draft it came from may be dropped by now, and another begun.
     const kept = underWay.current === message;
-    if (failure !== undefined && showing.current !== undefined && !(kept && showing.current)) toast.show(failure, "bad");
+    const lineShows = kept && showing.current;
+    if (failure !== undefined && !lineShows) toast.show(failure, "bad");
     if (!kept) return;
     underWay.current = undefined;
     setSending(false);
