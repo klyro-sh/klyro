@@ -78,8 +78,8 @@ export type ReleaseTagResult =
 
 export type UpdateTarget =
   | { readonly kind: "target"; readonly commit: string }
-  /** `reason` is git's first error line, or says that git did not run. */
-  | { readonly kind: "unavailable"; readonly reason: string };
+  /** `reason` is git's first error line; when git did not run, `ran` is false and `reason` says so. */
+  | { readonly kind: "unavailable"; readonly ran: boolean; readonly reason: string };
 
 export type FetchResult = { readonly fetched: true } | { readonly fetched: false; readonly reason: string };
 
@@ -152,10 +152,10 @@ function failed(args: readonly string[], result: RunResult): Unavailable {
 export async function resolveUpdateTarget(deps: ReleaseDeps): Promise<UpdateTarget> {
   try {
     const result = await readUpstream(commandsFor(deps));
-    if (result.code !== 0) return { kind: "unavailable", reason: quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`) };
+    if (result.code !== 0) return { kind: "unavailable", ran: true, reason: quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`) };
     return { kind: "target", commit: result.stdout.trim() };
   } catch (error) {
-    if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
+    if (error instanceof Unavailable) return { kind: "unavailable", ran: false, reason: error.message };
     throw error;
   }
 }

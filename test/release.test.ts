@@ -187,15 +187,15 @@ describe("resolveUpdateTarget", () => {
   it("gives git's error line alone on a branch with no upstream", async () => {
     const root = await cloneAt();
     await git(root, "checkout", "--quiet", "--no-track", "-b", "local");
-    expect(await targetOf(root)).toEqual({ kind: "unavailable", reason: "fatal: no upstream configured for branch 'local'" });
+    expect(await targetOf(root)).toEqual({ kind: "unavailable", ran: true, reason: "fatal: no upstream configured for branch 'local'" });
   });
 
-  it.each<[string, RunResult, string]>([
-    ["timed out", { code: 124, stdout: "", stderr: "git: timed out after 1 ms" }, "git rev-parse did not run: git: timed out after 1 ms"],
-    ["was not found", { code: 127, stdout: "", stderr: "git: not found" }, "git rev-parse did not run: git: not found"],
-    ["failed without a word", { code: 128, stdout: "", stderr: "" }, "exit code 128"],
-  ])("gives a line and does not throw when git %s", async (_name, answer, reason) => {
-    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unavailable", reason });
+  it.each<[string, RunResult, string, boolean]>([
+    ["timed out", { code: 124, stdout: "", stderr: "git: timed out after 1 ms" }, "git rev-parse did not run: git: timed out after 1 ms", false],
+    ["was not found", { code: 127, stdout: "", stderr: "git: not found" }, "git rev-parse did not run: git: not found", false],
+    ["failed without a word", { code: 128, stdout: "", stderr: "" }, "exit code 128", true],
+  ])("gives a line and does not throw when git %s", async (_name, answer, reason, ran) => {
+    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unavailable", ran, reason });
   });
 });
 

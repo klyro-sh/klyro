@@ -229,6 +229,7 @@ export class UpdatesService {
     if (target.kind === "unavailable") throw new Error(`could not read ${upstream.stdout.trim()}: ${target.reason}`);
     const range = `HEAD..${target.commit}`;
     const behind = Number((await git("rev-list", "--count", "--first-parent", range)).stdout.trim()) || 0;
+    // Against the tracked branch on purpose, not the target: these are the commits the upstream lacks.
     const ahead = Number((await git("rev-list", "--count", "@{u}..HEAD")).stdout.trim()) || 0;
     const available = linked(await readChanges({ root: this.deps.root, run: this.deps.run, range }));
     const unlisted = Math.max(0, behind - new Set(available.map((c) => c.commit)).size);

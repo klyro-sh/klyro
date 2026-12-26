@@ -123,7 +123,7 @@ export async function runUpdate(deps: UpdateDeps): Promise<UpdateResult> {
   await git.read(["fetch", "--quiet"]);
   const head = await git.read(["rev-parse", "HEAD"]);
   const resolved = await resolveUpdateTarget({ root: deps.root, run: deps.run, env: deps.env ?? process.env, timeoutMs: GIT_TIMEOUT_MS });
-  if (resolved.kind === "unavailable") throw new UpdateError(`git rev-parse failed: ${resolved.reason}`);
+  if (resolved.kind === "unavailable") throw new UpdateError(resolved.ran ? `git rev-parse failed: ${resolved.reason}` : resolved.reason);
   const target = resolved.commit;
   if (deps.expect !== undefined && deps.expect !== target) {
     throw new UpdateError(`${upstream} moved to ${short(target)} after the check that started this update to ${short(deps.expect)}; the next check updates to it`);
