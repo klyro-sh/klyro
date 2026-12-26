@@ -193,6 +193,8 @@ export interface NowView {
   readonly sessions: readonly SessionRow[];
   readonly sessionsError?: string;
   readonly health: readonly HealthItem[];
+  /** How often the runner and the clerk run by themselves, in minutes; absent when the config could not be read. */
+  readonly jobs?: { readonly runnerMinutes: number; readonly clerkMinutes: number };
 }
 
 export interface ShippedItem {

@@ -22,6 +22,7 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
+import { JOBS } from "../install.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -164,7 +165,7 @@ export class WebViews {
 
   private async read(mode: ReadMode): Promise<NowView> {
     const entries = await this.deps.registry.list();
-    const [boards, sessions, health, decisions, holdsRead, pulls, runs] = await Promise.all([
+    const [boards, sessions, health, decisions, holdsRead, pulls, runs, jobs] = await Promise.all([
       Promise.all(entries.map((entry) => this.board(entry, mode))),
       this.listSessions(),
       this.readChecks(mode).then((checks) => checks.map(({ name, status, detail }): HealthItem => ({ name, status, detail }))),
@@ -172,6 +173,7 @@ export class WebViews {
       this.mergeHolds(),
       this.relatedPulls(entries),
       this.ciRunLinks(),
+      this.jobMinutes(),
     ]);
     const holds = holdsRead.map;
     // Read after the boards, so a track read just now gives its name too.
@@ -319,7 +321,20 @@ export class WebViews {
       sessions: withSessionRelated(sessions.rows, pulls),
       ...(sessions.error !== undefined ? { sessionsError: sessions.error } : {}),
       health: allHealth,
+      ...(jobs !== undefined ? { jobs } : {}),
     };
+  }
+
+  /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */
+  private async jobMinutes(): Promise<NowView["jobs"]> {
+    const clerk = JOBS.find((job) => job.name === "clerk")?.intervalSeconds;
+    if (clerk === undefined) return undefined;
+    try {
+      const { runner } = await this.deps.config();
+      return { runnerMinutes: runner.intervalMinutes, clerkMinutes: clerk / 60 };
+    } catch {
+      return undefined;
+    }
   }
 
   /** Each registered track's name, the one `klyro track list` prints. It calls no GitHub. */
