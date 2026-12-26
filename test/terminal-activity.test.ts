@@ -335,6 +335,7 @@ describe("the owner's commands in a terminal", () => {
     await klyro(["track", "list"]);
     await expect(klyro(["config", "set", "maxWorkingSessions", "many"])).rejects.toThrow();
     await expect(klyro(["ticket", "status", "no-ticket", "ready"])).rejects.toThrow("is not an issue");
+    await expect(klyro(["triage", "follow", "no-change"])).rejects.toThrow("is not a pull request");
     await expect(klyro(["ticket", "status"])).rejects.toThrow("missing required argument");
     expect(await lines()).toEqual([]);
   });

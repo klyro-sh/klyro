@@ -19,7 +19,7 @@ import { isNotFound } from "../fsutil.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
 import { safeText } from "../text.js";
 import { RegistryError } from "../tracks/registry.js";
-import { formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
+import { ChangeRefError, formatTicketRef, parseTicketRef, TicketRefError } from "../refs.js";
 import { checkAdditions, RoleError } from "../roles.js";
 import { clientKind, type RolesView, type ShippedDetails } from "./shared.js";
 import { ADMIN_ROUTE_IDS, API_ROUTES, apiPath, type AppCaller, assertHandlers, type Handlers, HttpError, matchRoute, META, openApiText, type RouteContext, type RouteHandler, SECURITY_HEADERS, type ServerSide, servesRoute, STREAMED } from "./api.js";
@@ -380,7 +380,7 @@ export function errorAnswer(error: unknown): { readonly status: number; readonly
   if (error instanceof SignatureError) return { status: 403, message: error.message };
   if (error instanceof DecisionError || error instanceof UpdateRefused || error instanceof Refusal) return { status: 409, message: error.message };
   if (error instanceof InvalidRequest) return { status: 400, message: error.message };
-  if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof RoleError) {
+  if (error instanceof ConfigError || error instanceof RegistryError || error instanceof TicketRefError || error instanceof ChangeRefError || error instanceof RoleError) {
     return { status: 400, message: error.message.replace(/^[^:]*config: /, "") };
   }
   return undefined;

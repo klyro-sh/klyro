@@ -12,7 +12,7 @@
 import { linearRefs } from "./linear/refs.js";
 import { githubRefs } from "./github/refs.js";
 import { safeText } from "./text.js";
-export { TicketRefError } from "./github/refs.js";
+export { ChangeRefError, TicketRefError } from "./github/refs.js";
 
 /** The id of each provider Klyro has: a tracker, a code host, or both. */
 export const PROVIDER_IDS = ["github"] as const;
