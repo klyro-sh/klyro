@@ -1235,8 +1235,9 @@ describe("formatReport", () => {
 describe("doctor's klyro check", () => {
   const HEAD = "a".repeat(40);
   const OLD = "b".repeat(40);
+  const TARGET = "c".repeat(40);
 
-  async function freshness(answers: { behind?: string; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
+  async function freshness(answers: { behind?: string; target?: boolean; upstream?: boolean; fetch?: boolean; git?: boolean; stamp?: object | undefined }) {
     const root = dirname((await tempPaths()).configDir);
     if (answers.stamp !== undefined) {
       await mkdir(join(root, "dist"), { recursive: true });
@@ -1250,7 +1251,8 @@ describe("doctor's klyro check", () => {
       if (command === "rev-parse HEAD") return { code: 0, stdout: `${HEAD}\n` };
       if (command.startsWith("rev-parse --abbrev-ref")) return answers.upstream === false ? { code: 128, stderr: "no upstream" } : { code: 0, stdout: "origin/main\n" };
       if (command === "fetch --quiet") return answers.fetch === false ? { code: 128, stderr: "offline" } : { code: 0 };
-      if (command === "rev-list --count HEAD..@{u}") return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
+      if (command.endsWith("rev-parse --verify @{u}^{commit}")) return answers.target === false ? { code: 128, stderr: "fatal: bad object" } : { code: 0, stdout: `${TARGET}\n` };
+      if (command === `rev-list --count HEAD..${TARGET}`) return { code: 0, stdout: `${answers.behind ?? "0"}\n` };
       return allToolsWork(program, args);
     }).run;
     const results = await runDoctor(await deps({ run, root }));
@@ -1278,6 +1280,11 @@ describe("doctor's klyro check", () => {
   it("says a behind count may be stale when the fetch failed", async () => {
     const { check } = await freshness({ behind: "1", fetch: false, stamp: { commit: HEAD, dirty: false } });
     expect(check?.detail).toBe("1 commit behind origin/main as last fetched (could not fetch it now)");
+  });
+
+  it("gives no count when the target cannot be read, and is otherwise the same", async () => {
+    const { root, check } = await freshness({ behind: "3", target: false, stamp: { commit: HEAD, dirty: false } });
+    expect(check).toEqual({ name: "klyro", status: "ok", detail: `aaaaaaa in ${root}, tracking origin/main` });
   });
 
   it("skips a folder that is not a git checkout and a branch with no upstream", async () => {

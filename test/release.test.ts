@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { runProcess, type Runner, type RunOptions, type RunResult } from "../src/exec.js";
-import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, SIGNERS_FILE, TOOLS_MESSAGE } from "../src/release.js";
+import { checkReleaseTag, fetchReleaseTags, readSigners, type ReleaseDeps, type ReleaseResult, resolveRelease, resolveUpdateTarget, SIGNERS_FILE, TOOLS_MESSAGE } from "../src/release.js";
 
 /** Holds the keys, the repos and the clones; nothing outside it is read or written. */
 let home: string;
@@ -148,6 +148,54 @@ describe("the committed signers file", () => {
   it("lists the owner's key and no other", async () => {
     const keys = await readSigners({ root: ".", run: runProcess, env }, await readFile(SIGNERS_FILE, "utf8"));
     expect(keys).toEqual([{ principal: "totollygeek", type: "ssh-rsa", fingerprint: "SHA256:JlUUjtBl1HUj9VvGC3Kndl5uQhgOMBfFdyLfa+BJbL4" }]);
+  });
+});
+
+describe("resolveUpdateTarget", () => {
+  const targetOf = (root: string, deps: Partial<ReleaseDeps> = {}) => resolveUpdateTarget({ root, run: runProcess, env, ...deps });
+
+  it.each<[string, (root: string) => Promise<unknown>]>([
+    ["behind", async () => {}],
+    ["level", (root) => git(root, "reset", "--quiet", "--hard", commits.top)],
+    ["ahead", async (root) => {
+      await git(root, "reset", "--quiet", "--hard", commits.top);
+      await commit(root, "local");
+    }],
+  ])("gives the tracked branch's full commit id on a clone that is %s, and fetches nothing", async (_name, move) => {
+    const root = await cloneAt();
+    await move(root);
+    const calls: (readonly string[])[] = [];
+    const run = answering("git", (args) => {
+      calls.push(args);
+      return undefined;
+    });
+    expect(await targetOf(root, { run })).toEqual({ kind: "target", commit: commits.top });
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls.filter((args) => args.includes("fetch"))).toEqual([]);
+  });
+
+  it("gives the tracked branch's commit also when the clone holds a signed release", async () => {
+    const root = await cloneAt(commits.top);
+    await sign(root, "v0.2.0", commits.top);
+    const next = await commit(root, "after the release");
+    await git(root, "update-ref", "refs/remotes/origin/main", next);
+    await git(root, "reset", "--quiet", "--hard", commits.mid);
+    expect(await resolve(root)).toMatchObject({ kind: "target", commit: commits.top });
+    expect(await targetOf(root)).toEqual({ kind: "target", commit: next });
+  });
+
+  it("gives git's error line alone on a branch with no upstream", async () => {
+    const root = await cloneAt();
+    await git(root, "checkout", "--quiet", "--no-track", "-b", "local");
+    expect(await targetOf(root)).toEqual({ kind: "unavailable", reason: "fatal: no upstream configured for branch 'local'" });
+  });
+
+  it.each<[string, RunResult, string]>([
+    ["timed out", { code: 124, stdout: "", stderr: "git: timed out after 1 ms" }, "git rev-parse did not run: git: timed out after 1 ms"],
+    ["was not found", { code: 127, stdout: "", stderr: "git: not found" }, "git rev-parse did not run: git: not found"],
+    ["failed without a word", { code: 128, stdout: "", stderr: "" }, "exit code 128"],
+  ])("gives a line and does not throw when git %s", async (_name, answer, reason) => {
+    expect(await targetOf(await cloneAt(), { run: answering("git", () => answer) })).toEqual({ kind: "unavailable", reason });
   });
 });
 

@@ -30,6 +30,7 @@ import { type Env, type KlyroPaths, passkeyFile, remoteKeysFile } from "./paths.
 import { JOBS } from "./install.js";
 import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
+import { resolveUpdateTarget } from "./release.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
 import { readAutoState } from "./autoupdate.js";
@@ -456,7 +457,8 @@ async function checkSnapshots(deps: DoctorDeps): Promise<Omit<CheckResult, "name
 async function checkFreshness(deps: DoctorDeps, root: string): Promise<Omit<CheckResult, "name">> {
   // Never stop at a password, passphrase or host-key prompt: doctor runs unattended too.
   const env = { ...deps.env, GIT_TERMINAL_PROMPT: "0", GIT_SSH_COMMAND: "ssh -o BatchMode=yes" };
-  const git = (...args: string[]) => deps.run("git", ["-C", root, ...args], { timeoutMs: 20_000, env });
+  const timeoutMs = 20_000;
+  const git = (...args: string[]) => deps.run("git", ["-C", root, ...args], { timeoutMs, env });
   const top = await git("rev-parse", "--show-toplevel");
   const isClone =
     top.code === 0 && (await realpath(top.stdout.trim()).catch(() => "")) === (await realpath(root).catch(() => root));
@@ -468,10 +470,11 @@ async function checkFreshness(deps: DoctorDeps, root: string): Promise<Omit<Chec
   if (upstream.code === 0) {
     const name = upstream.stdout.trim();
     const fetched = await git("fetch", "--quiet");
-    const behind = await git("rev-list", "--count", "HEAD..@{u}");
-    const count = Number(behind.stdout.trim());
+    const target = await resolveUpdateTarget({ root, run: deps.run, env, timeoutMs });
+    const behind = target.kind === "target" ? await git("rev-list", "--count", `HEAD..${target.commit}`) : undefined;
+    const count = Number(behind?.stdout.trim());
     const stale = fetched.code === 0 ? "" : " as last fetched (could not fetch it now)";
-    if (behind.code === 0 && count > 0) warnings.push(`${count} ${count === 1 ? "commit" : "commits"} behind ${name}${stale}`);
+    if (behind?.code === 0 && count > 0) warnings.push(`${count} ${count === 1 ? "commit" : "commits"} behind ${name}${stale}`);
     tracking = `, tracking ${name}${fetched.code === 0 ? "" : " (could not fetch it)"}`;
   }
   const stamp = await readBuildStamp(root);

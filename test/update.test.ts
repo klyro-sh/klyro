@@ -194,6 +194,15 @@ describe("klyro update", () => {
     expect(builds).toBe(0);
   });
 
+  it("stops with git's error line and builds nothing when the target cannot be read", async () => {
+    await pushNewCommit();
+    const run: UpdateDeps["run"] = async (program, args, options) =>
+      args.includes("@{u}^{commit}") ? { code: 128, stdout: "", stderr: "fatal: bad object\nmore\n" } : runProcess(program, args, options);
+    await expect(runUpdate(deps({ run }))).rejects.toThrow(new UpdateError("git rev-parse failed: fatal: bad object"));
+    expect(builds).toBe(0);
+    expectUnchanged();
+  });
+
   it("changes nothing when the build fails", async () => {
     const before = await git(root, "rev-parse", "HEAD");
     await pushNewCommit();

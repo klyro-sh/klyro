@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Runner, RunResult } from "./exec.js";
-import { cut, safeText } from "./text.js";
+import { cut, redactUrl, safeText } from "./text.js";
 
 /**
  * Finds the newest release the owner signed: a `vX.Y.Z` tag ahead of HEAD
@@ -11,6 +11,9 @@ import { cut, safeText } from "./text.js";
  * installed. The remote is untrusted: a newest tag that fails a check is
  * refused by name, never passed over for a lower one. git and ssh-keygen do
  * the cryptography. docs/releasing.md says how the owner cuts a release.
+ *
+ * `resolveUpdateTarget` gives the commit an update moves to: every reader of
+ * it asks there. It is the tracked branch's commit; releases play no part yet.
  *
  * `checkReleaseTag` checks one pushed tag, on the checkout a release is built
  * from, against the signers file of the remote's `main`.
@@ -73,6 +76,11 @@ export type ReleaseTagResult =
   | { readonly kind: "refused"; readonly reason: string }
   | { readonly kind: "unavailable"; readonly reason: string };
 
+export type UpdateTarget =
+  | { readonly kind: "target"; readonly commit: string }
+  /** `reason` is git's first error line, or says that git did not run. */
+  | { readonly kind: "unavailable"; readonly reason: string };
+
 export type FetchResult = { readonly fetched: true } | { readonly fetched: false; readonly reason: string };
 
 /** The check could not be made; it says nothing about any tag. */
@@ -81,14 +89,9 @@ class Unavailable extends Error {}
 /** A tag failed a check. */
 class Refused extends Error {}
 
-/** Replaces the credentials in every URL, as `redactUrl` in src/text.ts does. */
-function withoutCredentials(text: string): string {
-  return text.replace(/:\/\/[^\s/@]+@/g, "://***@");
-}
-
 /** Text a program printed, or the remote chose, as a reason may quote it. */
 function quoted(text: string): string {
-  return cut(safeText(withoutCredentials(text.trim())), MAX_QUOTED);
+  return cut(safeText(redactUrl(text.trim())), MAX_QUOTED);
 }
 
 /** The first line that is not empty and no `hint:`. */
@@ -139,6 +142,22 @@ function commandsFor(deps: ReleaseDeps): Commands {
 
 function failed(args: readonly string[], result: RunResult): Unavailable {
   return new Unavailable(`git ${args[0] ?? ""} failed: ${quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`)}`);
+}
+
+/**
+ * The full id of the commit an update moves to: the one the tracked branch
+ * points at, as the clone holds it. It never fetches, and it does not say
+ * whether the clone may be updated.
+ */
+export async function resolveUpdateTarget(deps: ReleaseDeps): Promise<UpdateTarget> {
+  try {
+    const result = await readUpstream(commandsFor(deps));
+    if (result.code !== 0) return { kind: "unavailable", reason: quoted(firstOutputLine(result.stderr) ?? `exit code ${result.code}`) };
+    return { kind: "target", commit: result.stdout.trim() };
+  } catch (error) {
+    if (error instanceof Unavailable) return { kind: "unavailable", reason: error.message };
+    throw error;
+  }
 }
 
 /**
@@ -281,8 +300,12 @@ function sshKeygenDidNotRun(result: RunResult): Unavailable {
   return new Unavailable(`ssh-keygen did not run: ${quoted(firstOutputLine(result.stderr) ?? "")}`);
 }
 
-async function upstreamCommit({ git }: Commands): Promise<string> {
-  const result = await git(["rev-parse", "--verify", "@{u}^{commit}"]);
+function readUpstream({ git }: Commands): Promise<RunResult> {
+  return git(["rev-parse", "--verify", "@{u}^{commit}"]);
+}
+
+async function upstreamCommit(commands: Commands): Promise<string> {
+  const result = await readUpstream(commands);
   if (result.code !== 0) throw new Unavailable(`${NO_UPSTREAM}: ${quoted(firstOutputLine(result.stderr) ?? "")}`);
   return result.stdout.trim();
 }
