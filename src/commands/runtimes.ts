@@ -6,12 +6,11 @@ import { ensurePrivateDir } from "../fsutil.js";
 import { refuseUnlessOwnerTypes, RUNTIME_SIGN_IN_OWNER_ONLY } from "../owner-only.js";
 import { signInPlan } from "../runtimes/sign-in.js";
 import { runtimeStatuses, type StatusDeps, statusLine } from "../runtimes/status.js";
-import { safeText, shellQuote } from "../text.js";
-import type { CommandIo } from "./tracks.js";
+import { commandText } from "../text.js";
+import type { CommandIo, Interactive } from "./tracks.js";
 
 export interface RuntimeIo extends CommandIo {
-  /** Runs a program attached to this terminal, without a shell, with `env` added, and resolves with its exit code. */
-  readonly interactive: (argv: readonly string[], env?: Readonly<Record<string, string>>) => Promise<number>;
+  readonly interactive: Interactive;
 }
 
 /** `klyro runtime …`: every configured AI runtime's status, and the owner's way to sign one in (SPEC "AI runtime", Probe). */
@@ -47,7 +46,7 @@ export function registerRuntimeCommands(program: Command, deps: ContextDeps, io:
       const plan = await signInPlan(deps, config, id, which);
       const argv = [plan.program, ...plan.args];
       print(plan.sentence);
-      print(`Running: ${safeText([...Object.entries(plan.env).map(([name, value]) => `${name}=${shellQuote(value)}`), ...argv.map(shellQuote)].join(" "))}`);
+      print(`Running: ${commandText(argv, plan.env)}`);
       if (plan.folder !== null) await ensurePrivateDir(plan.folder);
       const code = await io.interactive(argv, plan.env);
       const [row] = await runtimeStatuses(statusDeps(), config, { force: true, ids: [id] });
