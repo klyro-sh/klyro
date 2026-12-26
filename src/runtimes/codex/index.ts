@@ -16,6 +16,7 @@ import { CODEX_NAME, CODEX_SCREEN } from "./screen.js";
 import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
+import { closedFolders } from "./session-profile.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
 import { codexSessionSignIn } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
@@ -26,11 +27,11 @@ export const CODEX_CATALOG = { models: [], acceptsOtherModels: true, effortLevel
  * What a read-only helper needs, the session files' reader, and the file rules and the OS sandbox, which a session's
  * permission profile holds (src/runtimes/codex/session-profile.ts) and `sandboxReadiness` tries
  * (src/runtimes/codex/session-readiness.ts). A launch passes that profile, and the session's settings file registers
- * Klyro's hooks (src/runtimes/codex/session-hooks.ts), but no real Codex has run them, so `pre-tool-hook` is missing,
- * which keeps every session role off Codex (klyro-sh/klyro#265). test/codex.test.ts
- * fails when it is declared here while a launch throws or passes no `--profile`.
+ * Klyro's hooks (src/runtimes/codex/session-hooks.ts), which `pre-tool-hook` declares. All of it is written from Codex's
+ * source at tag `rust-v0.180.0`, and no real Codex has run it. test/codex.test.ts fails when `pre-tool-hook` is declared
+ * here while a launch throws or passes no `--profile`.
  */
-export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
+export const CODEX_CAPABILITIES: ReadonlySet<RuntimeCapability> = new Set(["pre-tool-hook", "file-deny-rules", "os-sandbox", "resume", "tool-limits", "helper-confinement", "transcripts-with-usage"]);
 
 /** The session roles Klyro can hold on Codex: its rules there rest on a worker's sandbox, which a manager and the triage do not have. */
 export const CODEX_SESSION_ROLES: readonly SessionRole[] = ["worker"];
@@ -60,10 +61,11 @@ export interface CodexDeps {
  * The `codex` runtime under `id`: a one-shot ask, a read-only helper run and
  * the probe. Its screen reader reads Codex's own screens, and its transcript
  * source Codex's own session files (klyro-sh/klyro#633). Its hook adapter
- * reads and answers the hook calls a session's settings file registers, but
- * no real Codex has run them, so `pre-tool-hook` stays undeclared and no session
- * role runs on it (klyro-sh/klyro#265). It renders the security policy, tries it with `codex sandbox`,
- * and gives a session its command line, its variable and its settings file.
+ * reads and answers the hook calls a session's settings file registers. It
+ * renders the security policy, tries it with `codex sandbox`, and gives a
+ * session its command line, its variable and its settings file. Of the session
+ * roles only the worker may run on it (`CODEX_SESSION_ROLES`), as a preview
+ * that no real Codex has run.
  */
 export function codexRuntime(id: string, { command }: CodexSettings, { stateDir, env }: CodexDeps = {}): CodexRuntime {
   return {
@@ -74,6 +76,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     catalog: CODEX_CATALOG,
     capabilities: CODEX_CAPABILITIES,
     sessionRoles: CODEX_SESSION_ROLES,
+    workerPreview: "no real Codex has run a worker or Klyro's hooks",
     screen: CODEX_SCREEN,
     hooks: CODEX_HOOKS,
     // It loads no plugin: the session-start hook prints the rules, the appendix and the playbook (src/plugin/hooks.ts).
@@ -90,6 +93,7 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
       credentialPaths: CODEX_CREDENTIAL_PATHS,
       render: renderCodexSessionSettings,
       sandboxRequired: true,
+      closedFolders,
       sandboxReadiness: (platform, run) => sessionSandboxReadiness(command, platform, run, { stateDir, path: env?.PATH }),
     },
     installHint: "Install Codex CLI from https://developers.openai.com/codex/cli/",

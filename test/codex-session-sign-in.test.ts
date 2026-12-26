@@ -5,11 +5,9 @@ import { promisify } from "node:util";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { parseConfig } from "../src/config.js";
 import { clerkSignedIn } from "../src/context.js";
-import { codexRuntime } from "../src/runtimes/codex/index.js";
 import { prepareCodexHome } from "../src/runtimes/codex/home.js";
 import { codexSessionEnv } from "../src/runtimes/codex/session-file.js";
 import { codexSessionSignIn } from "../src/runtimes/codex/session-sign-in.js";
-import { RUNTIMES } from "../src/runtimes/index.js";
 import { fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
 /** A path whose look-up fails with an error that has no code. */
@@ -137,30 +135,22 @@ describe("the command", () => {
 });
 
 describe("the clerk's signedIn", () => {
-  const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } };
+  const WORKER = { runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx", allowPreviewRuntime: true } } };
   const codexSaysNo = () => fakeRunner((program) => ({ stdout: program === "claude" ? '{"loggedIn":true}' : "Not logged in" }));
 
   it("follows the file in Klyro's Codex home for a worker that may run on Codex, and runs no program", async () => {
-    const made = vi.spyOn(RUNTIMES, "codex").mockImplementation((...args) => {
-      const runtime = codexRuntime(...args);
-      return { ...runtime, capabilities: new Set([...runtime.capabilities, "pre-tool-hook"]) };
-    });
-    try {
-      const paths = await tempPaths();
-      const { run: runner, calls } = codexSaysNo();
-      const signedIn = clerkSignedIn(parseConfig(WORKER), { run: runner, paths });
-      const file = join(paths.stateDir, "codex-home", "auth.json");
-      expect(await signedIn("worker")).toBe(false);
-      await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
-      await writeFile(file, "made up");
-      expect(await signedIn("worker")).toBe(true);
-      expect(calls).toEqual([]);
-      // Claude Code still answers through its probe.
-      expect(await signedIn("manager")).toBe(true);
-      expect(calls.map(({ program }) => program)).toEqual(["claude", "claude"]);
-    } finally {
-      made.mockRestore();
-    }
+    const paths = await tempPaths();
+    const { run: runner, calls } = codexSaysNo();
+    const signedIn = clerkSignedIn(parseConfig(WORKER), { run: runner, paths });
+    const file = join(paths.stateDir, "codex-home", "auth.json");
+    expect(await signedIn("worker")).toBe(false);
+    await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
+    await writeFile(file, "made up");
+    expect(await signedIn("worker")).toBe(true);
+    expect(calls).toEqual([]);
+    // Claude Code still answers through its probe.
+    expect(await signedIn("manager")).toBe(true);
+    expect(calls.map(({ program }) => program)).toEqual(["claude", "claude"]);
   });
 
   it("asks the probe as before for a worker that may not run on Codex", async () => {
@@ -168,7 +158,8 @@ describe("the clerk's signedIn", () => {
     await mkdir(join(paths.stateDir, "codex-home"), { recursive: true });
     await writeFile(join(paths.stateDir, "codex-home", "auth.json"), "made up");
     const { run: runner, calls } = codexSaysNo();
-    expect(await clerkSignedIn(parseConfig(WORKER), { run: runner, paths })("worker")).toBe(false);
+    const off = { ...WORKER, sessions: { ...WORKER.sessions, sandbox: { enabled: false } } };
+    expect(await clerkSignedIn(parseConfig(off), { run: runner, paths })("worker")).toBe(false);
     expect(calls.map(({ program }) => program)).toEqual(["codex", "codex"]);
   });
 });

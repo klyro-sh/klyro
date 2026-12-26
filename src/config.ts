@@ -63,6 +63,11 @@ const workerSettings = z
   .strictObject({
     ...roleShape(ROLE_CAPABILITY_DEFAULTS.worker),
     small: z.strictObject({ model: modelSetting(), effort: effortSetting() }).prefault({}),
+    /**
+     * Lets a worker run on a runtime that is only a preview for it
+     * (`AgentRuntime.workerPreview`); on is looser. Only the owner changes it (src/owner-only.ts).
+     */
+    allowPreviewRuntime: z.boolean().default(false),
   })
   .prefault({});
 
@@ -219,15 +224,16 @@ export const configSchema = z.strictObject({
       sandbox: z
         .strictObject({
           /**
-           * Start each session with Klyro's own Claude Code settings: deny rules
-           * for credentials and Klyro's secrets, and for workers the Bash
-           * sandbox with a network allowlist (src/sessions/sandbox.ts).
+           * Start each session with Klyro's own security settings: deny rules
+           * for credentials and Klyro's secrets, and for workers the runtime's
+           * OS sandbox with a network allowlist (src/sessions/sandbox.ts).
            */
           enabled: z.boolean().default(true),
           /**
-           * What a worker does where the Bash sandbox cannot run (Linux without
-           * bubblewrap or socat): "refuse" starts no worker; "guard-only" starts
-           * it with the deny rules and the plugin's guard but no OS sandbox.
+           * What a worker does where the runtime's OS sandbox cannot run (Linux
+           * without bubblewrap or socat): "refuse" starts no worker; "guard-only"
+           * starts it with the deny rules and the plugin's guard but no OS
+           * sandbox, except on Codex, where no worker starts without one.
            */
           whenUnavailable: z.enum(["refuse", "guard-only"]).default("refuse"),
           /** More folders a worker's sandboxed commands may write to, beside its worktree, temp and the package caches. */

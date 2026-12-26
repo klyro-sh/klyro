@@ -271,6 +271,7 @@ describe("what stays on the Mac", () => {
       "sessions.manager.runtime",
       "sessions.worker.runtime",
       "sessions.triage.runtime",
+      "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "sessions.agentRuntimes.klyro-brief-reviewer",
       "sessions.agentRuntimes.klyro-code-reviewer",
@@ -306,6 +307,7 @@ describe("what stays on the Mac", () => {
     expect([...(value("sessions.network.allow")?.querySelectorAll("li") ?? [])].map((li) => li.textContent)).toEqual(["a.example", "b.example"]);
     expect(value("runtimes.claude-code.permissionMode")?.textContent).toBe("Not set");
     expect(value("sessions.worker.runtime")?.textContent).toBe("Default (claude-code)");
+    expect(value("sessions.worker.allowPreviewRuntime")?.textContent).toBe("Off");
     expect(value("sessions.agentRuntimes.klyro-code-reviewer")?.textContent).toBe("In the session that calls it");
     expect(value("sessions.triage.runtime")?.textContent).toBe("The manager's (claude-code)");
   });

@@ -132,8 +132,8 @@ describe("the text", () => {
     expect([...readToml(text).keys()]).toEqual(["", "features", `permissions.${NAME}`, `permissions.${NAME}.filesystem`, `permissions.${NAME}.network`, `permissions.${NAME}.network.domains`]);
   });
 
-  it("comes from a module that exports nothing else", () => {
-    expect(Object.keys(profileModule)).toEqual(["sessionProfile"]);
+  it("comes from a module that exports only it and the check doctor makes", () => {
+    expect(Object.keys(profileModule)).toEqual(["closedFolders", "sessionProfile"]);
   });
 
   it("reads a real disk when no test gives one", async () => {
@@ -308,6 +308,42 @@ describe("the writable folders", () => {
       return plain(path);
     };
     expect(profile({ options: { realpath: looped } }).leftOut).toEqual(["~/.npm"]);
+  });
+});
+
+describe("closedFolders", () => {
+  it("names the folders with a link on the way, and no other", () => {
+    const realpath = disk({ [`${HOME}/linked`]: "/srv/linked" });
+    expect(profileModule.closedFolders(["~/plain", "~/linked", "~/linked/below", "~/missing"], HOME, realpath)).toEqual(["~/linked", "~/linked/below"]);
+  });
+});
+
+describe("the macOS Keychain's folder", () => {
+  const KEYCHAINS = `${HOME}/Library/Keychains`;
+  const on = (platform: NodeJS.Platform, options: SessionProfileOptions = {}, over: Partial<SessionSettingsInput> = {}) => profile({ policy: policy(over), options: { platform, ...options } });
+
+  it("is denied on macOS, though the policy does not name it, also when it is not there", () => {
+    expect(JSON.stringify(policy())).not.toContain("Keychains");
+    for (const missing of [[], [KEYCHAINS], [`${HOME}/Library`]]) expect(entry(on("darwin", { realpath: disk({}, missing) }).text, KEYCHAINS)).toBe("deny");
+  });
+
+  it("is denied by its real name too when it is a link", () => {
+    const { text } = on("darwin", { realpath: disk({ [KEYCHAINS]: "/srv/keychains" }) });
+    for (const path of [KEYCHAINS, "/srv/keychains"]) expect(entry(text, path), path).toBe("deny");
+    expect(() => on("darwin", { realpath: disk({ [KEYCHAINS]: "/srv/key*" }) })).toThrow("~/Library/Keychains leads to /srv/key*, which Codex cannot hold");
+  });
+
+  it.each(["~/Library/Keychains", "~/Library/Keychains/x", "~/Library", "~/library/keychains"])("stops the start on macOS for the writable folder %s", (folder) => {
+    expect(() => on("darwin", {}, { writable: [folder] })).toThrow(`sessions.sandbox.writable: ${folder} is, holds or lies in`);
+    expect(entry(on("linux", {}, { writable: [folder] }).text, folder.replace("~", HOME))).toBe("write");
+  });
+
+  it("does not stand in for a denied path of the policy", () => {
+    expect(() => profile({ policy: { ...policy(), rules: [{ kind: "edit", path: "~/.npmrc" }] }, options: { platform: "darwin" } })).toThrow("the policy denies no path");
+  });
+
+  it("has no entry on Linux", () => {
+    expect(on("linux").text).not.toContain("Keychains");
   });
 });
 

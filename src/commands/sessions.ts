@@ -42,7 +42,7 @@ export function registerSessionCommands(program: Command, deps: ContextDeps, io:
   const print = (text: string) => io.out(`${text}\n`);
   const service = () => createSessionService(deps);
 
-  const session = program.command("session").description("Start, list, message and stop Claude Code sessions under tmux");
+  const session = program.command("session").description("Start, list, message and stop Klyro's sessions under tmux");
 
   session
     .command("start <role> <issue>")

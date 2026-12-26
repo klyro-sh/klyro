@@ -599,7 +599,7 @@ const settingsView: SettingsView = {
     timeZone: "UTC",
     awayHours: null,
     manager: { runtime: null, model: null, effort: null, autoCompactPercent: 50, remoteControl: "owner", choices: CHOICES },
-    worker: { runtime: null, model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null } },
+    worker: { runtime: null, model: null, effort: "high", autoCompactPercent: null, remoteControl: "off", choices: CHOICES, small: { model: null, effort: null }, allowPreviewRuntime: false },
     triage: { runtime: null, model: null, effort: null, autoCompactPercent: null, remoteControl: "off", choices: CHOICES },
     runtimes: { ids: ["claude-code"], sessionIds: ["claude-code"], roleIds: { manager: ["claude-code"], worker: ["claude-code"], triage: ["claude-code"] }, helperIds: ["claude-code"], default: "claude-code", blindPick: null },
   },

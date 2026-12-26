@@ -53,6 +53,8 @@ export interface AgentRuntime extends RuntimeCommandLines, RuntimeReadiness {
   readonly capabilities: ReadonlySet<RuntimeCapability>;
   /** The session roles Klyro can confine on it, whatever its capabilities; without this member, all three. */
   readonly sessionRoles?: readonly Role[];
+  /** Why a worker here is only a preview, as words that follow "it is a preview"; one then starts only with `sessions.worker.allowPreviewRuntime` on. */
+  readonly workerPreview?: string;
   /** The CLI it runs: a name on PATH or an absolute path. */
   readonly command: string;
   /** Reads its hook calls as Klyro's events and writes Klyro's replies in its own shape. */
@@ -232,6 +234,12 @@ export interface RuntimeSecurity {
   render(policy: SecurityPolicy): Record<string, unknown>;
   /** Set where the sandbox holds the deny rules too: no worker starts without it, whatever `sessions.sandbox.whenUnavailable` says. */
   readonly sandboxRequired?: boolean;
+  /**
+   * The folders of `writable`, as written, that a session here cannot write to
+   * although the policy opens them; `home` is what `~/` means. Left out where
+   * the sandbox opens every one.
+   */
+  closedFolders?(writable: readonly string[], home: string): readonly string[];
   /** Whether this runtime can get the OS sandbox here. */
   sandboxReadiness(platform: NodeJS.Platform, run: Runner): Promise<SandboxSupport>;
 }

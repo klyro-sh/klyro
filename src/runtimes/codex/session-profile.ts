@@ -1,6 +1,6 @@
 import { realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, normalize } from "node:path";
-import { bothNames, PATTERN_CHARACTERS } from "../../sessions/credential-files.js";
+import { bothNames, PATTERN_CHARACTERS, realName } from "../../sessions/credential-files.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import { safeText } from "../../text.js";
@@ -12,8 +12,8 @@ import { tomlString } from "./toml.js";
  * The permission profile of a worker's session on Codex, written from Codex's
  * source at tag `rust-v0.180.0`: the text of one config file, which Codex
  * reads as `<CODEX_HOME>/<name>.config.toml` with `--profile <name>`.
- * src/runtimes/codex/session-file.ts writes it there. No session runs on Codex
- * yet (klyro-sh/klyro#265), and nothing has tried the text with a real one.
+ * src/runtimes/codex/session-file.ts writes it there. No real Codex has tried
+ * the text.
  *
  * In Codex the deepest entry that holds a path decides, whatever the order.
  */
@@ -101,7 +101,7 @@ function rulePath(rule: { readonly kind: "read" | "edit"; readonly path: string 
 }
 
 /** What the rules close, each path by both its names. */
-function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: SessionPlace, realpath: (path: string) => string): Entries {
+function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: SessionPlace, realpath: (path: string) => string): Map<string, Mode> {
   const closed = new Map<string, Mode>();
   for (const rule of rules) {
     if (rule.kind === "command") continue;
@@ -111,6 +111,18 @@ function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: S
     }
   }
   return closed;
+}
+
+/**
+ * Closes the folder of the macOS Keychain's files, by both its names, whatever
+ * the policy says: `gh` keeps its sign-in in the Keychain. Codex still lets a
+ * command look up the Keychain's service, which no file rule closes.
+ */
+function closeKeychain(closed: Map<string, Mode>, home: string, realpath: (path: string) => string): void {
+  for (const path of bothNames(`${home}/Library/Keychains`, realpath)) {
+    if (!isPlain(path)) throw new Error(`No Codex profile: ~/Library/Keychains leads to ${safeText(path)}, which Codex cannot hold`);
+    put(closed, path, "deny");
+  }
 }
 
 /** Sets the entry of `path`, unless a stricter one is there. */
@@ -141,6 +153,20 @@ function writableFolders(writable: readonly string[], closed: Entries, place: Se
     else leftOut.push(folder);
   }
   return { open, leftOut };
+}
+
+/**
+ * The folders of `writable`, as written, that a profile leaves out since a link
+ * is on the way to them. `home` is made real first, as a session's start does,
+ * so a home folder behind a link closes nothing. One that is no plain path is
+ * skipped: `writableFolders` refuses the start for it. Only tests set `realpath`.
+ */
+export function closedFolders(writable: readonly string[], home: string, realpath: (path: string) => string = (path) => realpathSync(path)): readonly string[] {
+  const realHome = realName(home, realpath);
+  return writable.filter((folder) => {
+    const path = plainPath(folder, realHome);
+    return path !== undefined && !isItsRealPath(path, realpath);
+  });
 }
 
 /** Whether no link is on the way to `path`, or to what is there of it. False when that cannot be told, as for a link to itself. */
@@ -223,6 +249,8 @@ export function sessionProfile(settings: Readonly<Record<string, unknown>>, plac
   const closed = closedPaths(rules, place, realpath);
   // With a denied path, Codex runs no command outside its sandbox because of an allow rule.
   if (![...closed.values()].includes("deny")) throw new Error("No Codex profile: the policy denies no path, and without one Codex may run a command outside its sandbox");
+  // Only now: before that check, this entry would make up for a policy that denies nothing.
+  if (platform === "darwin") closeKeychain(closed, place.home, realpath);
   checkOpenPlace(closed, place, platform);
   const { open, leftOut } = writableFolders(sandbox.writable, closed, place, realpath, platform);
   const hosts = [...new Set(sandbox.allowedHosts.map(allowedHost))];

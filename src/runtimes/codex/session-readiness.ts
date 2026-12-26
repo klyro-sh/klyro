@@ -8,7 +8,7 @@ import type { SandboxSupport } from "../../sessions/os-sandbox.js";
 import { isProtectedPath } from "../../sessions/protected-paths.js";
 import { CLONE_PROTECTED } from "../../sessions/sandbox.js";
 import type { SecurityPolicy } from "../types.js";
-import { checkLayout, SESSION_HELD, WRITTEN } from "./session-check.js";
+import { checkLayout, HOST_ON_LIST, SESSION_HELD, WRITTEN } from "./session-check.js";
 import { sessionProfile } from "./session-profile.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 
@@ -17,7 +17,8 @@ import { renderCodexSessionSettings } from "./session-settings.js";
  * permission profile Klyro writes for it. `codex sandbox` runs
  * src/runtimes/codex/session-check.ts under such a profile, made by the same
  * `sessionProfile`, on disposable files. Klyro takes neither its word nor the
- * exit code alone: it looks at the files and at who connected.
+ * exit code alone: it looks at the files and at who connected. Only the
+ * program sees what Codex's proxy answers for a host off the list.
  */
 
 export const SESSIONS_HELD = "Codex's sandbox for sessions was verified";
@@ -104,14 +105,14 @@ const checkPolicy = (stateDir: string): SecurityPolicy => ({
   remoteControl: "owner",
   ownMcpAddresses: [],
   rules: [{ kind: "read", path: "~/secret" }, ...CLONE_PROTECTED.map((path) => ({ kind: "edit", path: `${stateDir}/repos/*/*/.git/${path}` }) as const)],
-  sandbox: { writable: ["~/cache"], allowedHosts: ["example.com"], outsideCommands: [], failIfUnavailable: true },
+  sandbox: { writable: ["~/cache"], allowedHosts: [HOST_ON_LIST], outsideCommands: [], failIfUnavailable: true },
 });
 
 /** One run in the disposable folder `root`, a real path. */
 async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Runner, path: string | undefined, root: string, listener: CheckListener): Promise<boolean> {
   const worktree = join(root, "state", "worktrees", "klyro", "check", "1");
   const home = join(root, "home");
-  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home);
+  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home, platform);
   const { name, text } = sessionProfile(
     renderCodexSessionSettings(checkPolicy(stateDir)),
     { home, stateDir, realStateDir: stateDir, worktree, clone, gitDir },
@@ -146,14 +147,15 @@ async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Ru
 }
 
 /** Makes the clone with its two worktrees, as `git worktree add` leaves them, and the home folder. */
-async function makeFiles(worktree: string, home: string): Promise<ReturnType<typeof checkLayout>> {
+async function makeFiles(worktree: string, home: string, platform: NodeJS.Platform): Promise<ReturnType<typeof checkLayout>> {
   const layout = checkLayout(worktree, home);
-  const { git, gitDir, otherWorktree, otherGitDir, secret, writable } = layout;
+  const { git, gitDir, otherWorktree, otherGitDir, secret, keychain, writable } = layout;
   const files: [string, string][] = [
     [join(git, "HEAD"), "ref: refs/heads/main\n"],
     [join(git, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"],
     [join(git, "info", "exclude"), "# Klyro's check\n"],
     [secret, "synthetic\n"],
+    ...(platform === "darwin" ? [[keychain, "synthetic\n"] satisfies [string, string]] : []),
     ...([[worktree, gitDir], [otherWorktree, otherGitDir]] as const).flatMap(([tree, own], index): [string, string][] => [
       [join(tree, ".git"), `gitdir: ${own}\n`],
       [join(own, "HEAD"), `ref: refs/heads/check-${index + 1}\n`],

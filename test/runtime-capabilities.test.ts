@@ -135,6 +135,19 @@ describe("roleRefusal", () => {
     expect(roleRefusal("worker", { ...stub(), sessionRoles: ["worker"] }, off)).toBeUndefined();
   });
 
+  it("last a worker on a runtime that is a preview for it, with the runtime's own words, until the switch is on", () => {
+    const preview = { ...workerOnly(), workerPreview: "nobody tried it" };
+    const allowed: Raw = { sessions: { worker: { allowPreviewRuntime: true } } };
+    expect(roleRefusal("worker", preview, off)).toBe("worker cannot run on runtime fake: it needs sessions.sandbox.enabled");
+    expect(roleRefusal("worker", preview, configWith())).toBe("worker cannot run on runtime fake: it is a preview (nobody tried it); sessions.worker.allowPreviewRuntime lets it run");
+    expect(roleRefusal("worker", preview, configWith(undefined, allowed))).toBeUndefined();
+    // The switch lifts nothing else.
+    expect(roleRefusal("worker", preview, configWith(undefined, { sessions: { ...allowed.sessions, ...SANDBOX_OFF.sessions } }))).toBe("worker cannot run on runtime fake: it needs sessions.sandbox.enabled");
+    expect(roleRefusal("manager", preview, configWith(undefined, allowed))).toBe("manager cannot run on runtime fake: Made Up runs only worker sessions in Klyro");
+    // The preview is the worker's alone.
+    for (const role of ["manager", "triage"] as const) expect(roleRefusal(role, { ...preview, sessionRoles: ROLES }, configWith())).toBeUndefined();
+  });
+
   it("gives nothing for a worker on a runtime with everything, nor for any role on one that names no roles", () => {
     expect(roleRefusal("worker", workerOnly(), configWith())).toBeUndefined();
     expect(roleRefusal("worker", workerOnly(), configWith(undefined, GUARD_ONLY))).toBeUndefined();

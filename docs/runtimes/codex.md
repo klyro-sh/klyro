@@ -1,11 +1,13 @@
 # The Codex CLI runtime (preview)
 
-Codex CLI can give the second opinion on an important inbox decision, the blind pick. It can also run a read-only helper agent, such as the code reviewer, so a second vendor reviews what Claude Code wrote. It does nothing else: Klyro refuses to start a manager, a worker or the triage on it. Claude Code stays the default for everything.
+Codex CLI can give the second opinion on an important inbox decision, the blind pick. It can also run a read-only helper agent, such as the code reviewer, so a second vendor reviews what Claude Code wrote. And it can run workers once you set it so. That part is a preview: it is written from Codex's source at version 0.180.0, and no real Codex has run a worker. Klyro refuses to start a manager or the triage on it. Claude Code stays the default for everything.
 
 ## What it needs
 
 - Codex CLI `0.147.0` or newer, on the `PATH` of the account that runs Klyro: [install Codex CLI](https://developers.openai.com/codex/cli/).
 - A sign-in: run `codex login`, then `codex login status`, which must say `Logged in`.
+
+A worker needs a newer version and a sign-in of its own: see [Let a worker run on it](#let-a-worker-run-on-it).
 
 ## What the blind pick receives
 
@@ -52,7 +54,7 @@ Klyro drops a pick when Codex reports that it used any tool.
 
 ## Let it run a helper
 
-`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The helper's card in Settings > Roles sets the same. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` does not run there. The one exception is for later: a session whose own role runs on `cx` may run its unbound helpers there too, but Klyro starts no such session yet. Codex uses its own default model.
+`klyro config set sessions.agentRuntimes.klyro-code-reviewer cx` binds the code reviewer to the runtime `cx`, and the value `null` puts it back in its session. The helper's card in Settings > Roles sets the same. The other three are `klyro-brief-reviewer`, `klyro-premise-checker` and `klyro-security-reviewer`. Sessions started after the change run the helper with `klyro helper`. A helper that is not bound to `cx` does not run there, with one exception: a worker that itself runs on `cx` runs its unbound helpers there too. Codex uses its own default model.
 
 To pick another one, type its id on the helper's card in Settings > Roles, or run `klyro role set klyro-code-reviewer model <id>`; any id your account can use works. Clear it with `klyro role set klyro-code-reviewer model default` before you unbind the helper: Claude Code does not know the model, so the change is refused while it is set.
 
@@ -74,6 +76,64 @@ Good to know:
 - Text the model types into a running command is not reported on its own. The command stays in the same sandbox.
 - On Linux, older versions keep a writable copy of the root folder in memory, which the check refuses. Version `0.176.0` and newer do not.
 
+## Let a worker run on it
+
+**This is a preview: no real Codex has run a worker.** Klyro's code for it is written from Codex's source at version 0.180.0 and tested on made-up samples. Try it on a repository where a mistake costs little, and watch the first tickets.
+
+1. Turn the sandbox on, if you turned it off: `klyro config set sessions.sandbox.enabled true`. It is what holds a worker on Codex, so none starts without it.
+2. Add the runtime, if you have not: `klyro config set runtimes.cx '{"kind":"codex"}'`.
+3. Clear a Claude model you set for the worker, since Codex does not know it: `klyro config set sessions.worker.model null`.
+4. Put the worker on it: `klyro config set sessions.worker.runtime cx`. Workers started after that run on Codex. `defaultRuntime` at `cx` does the same for a worker without a runtime of its own, but the manager and the triage then do not start until you give them another runtime.
+5. Allow the preview: `klyro config set sessions.worker.allowPreviewRuntime true`, or the switch below the worker's runtime in Settings > Roles. It is off by default, and only you can turn it on. Until then no worker starts on Codex, and `klyro doctor` says so. Klyro's hooks were never tried on a real Codex. When a hook does not run, the permission profile holds the commands, but on a Mac it may not hide your GitHub sign-in: a worker could then merge, approve or make other GitHub calls as you.
+6. Sign in for these sessions, in a terminal: `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder (`~/.local/state/klyro/codex-home`). `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them.
+7. Run `klyro doctor`. The checks `runtime cx` and `sandbox` must be ok.
+
+**What a worker needs**
+
+- Codex CLI `0.180.0` or newer, not a prerelease of it. The blind pick and helpers still need only `0.147.0`.
+- `sessions.worker.allowPreviewRuntime` on.
+- `sessions.sandbox.enabled` on, and a sandbox that passes doctor's check. When it fails, no worker starts, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
+- The second sign-in. Klyro looks only whether its file is there, so one that has expired still counts, and Codex says so in the session. When the folder or the file is a link, doctor warns that it cannot tell: remove the link and sign in there.
+
+**What the worker reads goes to your Codex provider:** the ticket, the code of the repository, the reviews and the output of its commands. Use it only for repositories you can share with that provider.
+
+**What holds it, and what nobody tried**
+
+- A permission profile holds the worker's commands. It denies your credential files and Klyro's secrets, on a Mac also the files of your Keychain (`~/Library/Keychains`), opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on Klyro's list.
+- Klyro's hooks check every tool call Codex has a hook for, as on Claude Code, and refuse every tool Klyro does not know, such as Codex's own tools for threads and worktrees. When a check fails or takes over 30 seconds, Codex is told to refuse the call.
+- Neither the list of allowed hosts nor the hooks were tried on a real Codex while this was built. The list is tried on yours: doctor's check, which also runs before a worker starts, tries the profile's file rules and a local connection, and asks Codex's proxy for a host that is off the list. When the proxy does not refuse that host because of the list, no worker starts.
+- Nothing tries the hooks, on your Codex either. When a hook does not run, the permission profile is what holds the commands, and some things only the hooks refuse: on a Mac, count a merge or an approval with your GitHub sign-in as one of them. The [threat model](../security/threat-model.md#ai-authored-pull-requests-and-prompt-injection) lists both.
+- Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The profile still holds the commands, but on a Mac not your GitHub sign-in, as above.
+
+**What a worker cannot do there**
+
+- Work in a repository with `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents`. Codex would merge them into Klyro's settings and run their hooks and servers outside the sandbox. Klyro names the files it found, in the worktree or in its own clone.
+- Change `.codex`, `.agents` or `.aws` at the top of the repository: they are read-only.
+- Write to a folder in `sessions.sandbox.writable`, or a package cache, that is a link or below one. The `sandbox` check of `klyro doctor` names each. A folder that would open a protected path or Klyro's state stops the start.
+- Reach a host in `sessions.network.allow` that is not a name such as `example.com` or `*.example.com`. `localhost`, a `.local` name, an IP address and a port stop the start.
+- Use Klyro's skills and the helper agents that are not read-only: it does that work itself. It runs the four read-only helpers with `klyro helper`, on the runtime you bound each to, else on `cx`. A scenario needs a fresh helper, so the worker asks its manager instead of running it.
+
+**What you will notice**
+
+- Codex asks whether you trust the folder of a new worktree, and asks again after a restore. Klyro puts that question in your inbox, and after your signed answer its clerk presses `Enter` on "Trust and continue". For a worktree Codex trusts the whole clone. It keeps that in the session's own settings, which no other session reads, until the session starts again.
+- Your approvals for a whole repository (`klyro repo-trust`, `gates.folderTrust`) cover workers on Codex too, so the clerk then presses without a question. An approval you signed before Codex was covered holds for Claude Code only. The clone must also be Klyro's own for that repository.
+- You answer in the session's own window when Klyro cannot: when Codex settings of the repository appeared after the start, when the window is so small that Codex cuts or wraps a path in a way Klyro cannot read, or after Codex failed to save the trust. A note of the clerk's run says why.
+- If a later Codex trusts hooks in another way, it asks about Klyro's hooks at the start, and the session waits and runs nothing.
+- The effort levels are `low`, `medium`, `high` and `xhigh`. `autoCompactPercent` has no effect: Codex uses its own limit.
+- Codex reads the repository's `AGENTS.md`, or `CLAUDE.md` where there is none. `klyro role show worker` and Settings > Roles show the rules and playbook Klyro adds.
+- Codex takes a message that starts with `!` or `/` as a command. Klyro refuses to send one, also one that starts with a path such as `/Users/x`: start the message with a word. It refuses control characters too, and types only into an empty input box.
+- Codex tells Klyro nothing when a turn fails. The stall watchdog reads the screen instead: when a worker stopped at the usage limit or lost its sign-in, you get an Inbox item. Until then the session shows as working for up to 10 minutes. Klyro does not restart it and sends it nothing: open its terminal and tell it to carry on. Any other error, such as a lost network, shows as a quiet session.
+- When Klyro cannot prepare a session to start again, for example because its runtime is gone from the config, the restore and the watchdog give that reason, and nothing was stopped.
+
+**What doctor's `sandbox` check says**
+
+- `Codex's sandbox for sessions was verified`: the profile held on disposable files, and Codex's proxy refused a host off the list.
+- `… did not pass Klyro's check`: update Codex CLI. No worker starts.
+- `Klyro could not set up the check …`: Codex was not started, so this says nothing about its sandbox. Free disk space, run `klyro doctor` outside a sandbox, which may refuse a local port, and check that the Codex command is there. Doctor keeps an answer for an hour; delete `cache/sandbox.json` in Klyro's state folder to try again at once.
+- `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
+
+**To go back,** run `klyro config set sessions.worker.runtime null` and `klyro config set sessions.worker.allowPreviewRuntime false`, and set `defaultRuntime` back to `claude-code` if you changed it. New workers then run on Claude Code. One that already runs on Codex keeps running there.
+
 ## When it does not work
 
 - **Not installed or signed out:** check `command` and the sign-in under the account that runs Klyro.
@@ -85,67 +145,28 @@ Good to know:
 
 ## Go back
 
-Restore the two `inbox` values you noted, or remove the keys if they were not there. For each helper bound to `cx`, run `klyro role set <name> model default` if you gave it a Codex model, then `klyro config set sessions.agentRuntimes.<name> null`. Then remove the `cx` entry and run `klyro doctor`.
+Restore the two `inbox` values you noted, or remove the keys if they were not there. For each helper bound to `cx`, run `klyro role set <name> model default` if you gave it a Codex model, then `klyro config set sessions.agentRuntimes.<name> null`. Take the worker off it as [Let a worker run on it](#let-a-worker-run-on-it) says. Then remove the `cx` entry and run `klyro doctor`.
 
 ## How it is built
 
-The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe, the isolation checks, the rendering of the security policy, the hook adapter, the screen reader, the reader of Codex's session files, and a session's sign-in check, command line, settings file, hooks and server. Codex still runs no sessions: no real Codex has run Klyro's hooks yet, so a session role bound to it is refused with `it lacks pre-tool-hook`. The only session role it names is the worker (`CODEX_SESSION_ROLES`): a manager and the triage have no sandbox, which is what holds Klyro's rules on Codex, so they stay refused once workers run there, and a worker will need `sessions.sandbox.enabled`. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) says what must come first, and [Adding an AI runtime](../runtimes.md) how the interface works.
+The implementation is in `src/runtimes/codex/`: the one-shot ask, the helper run, the probe, the isolation checks, the rendering of the security policy, the hook adapter, the screen reader, the reader of Codex's session files, and a session's sign-in check, command line, settings file, hooks and server. Everything about a session is written from Codex's source at 0.180.0. The only session role it names is the worker (`CODEX_SESSION_ROLES`): a manager and the triage have no sandbox, which is what holds Klyro's rules on Codex. [SPEC.md "AI runtime"](../../SPEC.md#ai-runtime) has the details, and [Adding an AI runtime](../runtimes.md) how the interface works.
 
-The reader of session files, `src/runtimes/codex/transcripts.ts`, is written from Codex's source at 0.180.0 too, and has not been tried on files of a running Codex. It is there for sessions to come: today Klyro starts none on Codex, so no report changes. It opens only files under `sessions` in the folder below, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so their token use stays unknown.
-
-**A home folder of their own.** Codex reads its settings, sign-in, hooks, MCP servers and rules from one folder. Yours would run your hooks, MCP servers and `notify` program outside a session's sandbox, and Codex has no option to leave them out. So Klyro's Codex sessions will use `codex-home` in Klyro's state folder (`~/.local/state/klyro/codex-home`). No session runs on Codex yet, so nothing makes that folder today. `src/runtimes/codex/home.ts` makes it ready before each start:
+**A home folder of their own.** Codex reads its settings, sign-in, hooks, MCP servers and rules from one folder. Yours would run your hooks, MCP servers and `notify` program outside a session's sandbox, and Codex has no option to leave them out. So Klyro's Codex sessions use `codex-home` in Klyro's state folder. `src/runtimes/codex/home.ts` makes it ready before each start:
 
 - It makes the folder readable only by you, and writes a fresh `config.toml` that keeps the sign-in in a file and saves no prompt history. A folder you trusted in one session is not trusted in the next.
 - It removes what every later session would load: hooks, rules, `AGENTS.md`, agents, plugins, memories, `.env`, `environments.toml`, and all skills but Codex's own.
 - It leaves the session files, the sign-in and everything else. It refuses to start when the folder, its `config.toml` or its `auth.json` is not what it should be, such as a link.
 
-The sign-in there, `codex-home/auth.json`, will be its own, made once with `codex login`. It is no copy of yours: two folders that renew one sign-in can sign you out. No session, ask or helper may read it, and no session may change anything in the folder. The blind pick and helpers keep using your own sign-in, as above.
+The sign-in there, `codex-home/auth.json`, is no copy of yours: two folders that renew one sign-in can sign you out. No session, ask or helper may read it, and no session may change anything in the folder.
 
-**What a start does.** The code that starts, resumes and restores a worker on Codex is there, written from Codex's source at 0.180.0 and not tried on a real one. Before each start Klyro prepares the folder above and writes one settings file for the session in it, `klyro-<random>.config.toml`, with the permission profile below. The command line names that file and sets again what must hold: no approval is ever asked, and web search, agents, plugins, memories and similar features are off. When sessions run on Codex, you will notice:
+**What a start does.** Klyro prepares that folder and writes one settings file for the session in it, `klyro-<random>.config.toml`, with the permission profile (`src/runtimes/codex/session-profile.ts`), the hooks and one server. The command line names that file and sets again what must hold: no approval is ever asked, and web search, agents, plugins, memories and similar features are off.
 
-- You sign in once for them, in a terminal: `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder. `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them, and is needed only for the blind pick and helpers.
-- They need Codex CLI `0.180.0` or newer, not a prerelease of it. The blind pick and helpers still need only `0.147.0`.
-- Klyro looks only whether the sign-in file is there, so one that has expired still counts as signed in, and Codex says so in the session. When the folder or the file is a link, doctor warns that it cannot tell: remove the link and sign in there.
-- A repository with `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents` cannot run on Codex. Codex would merge them into Klyro's settings and run their hooks and servers outside the sandbox. Klyro names the files it found, in the worktree or in its own clone.
-- Codex reads the repository's `AGENTS.md`, or `CLAUDE.md` where there is none.
-- The effort levels are `low`, `medium`, `high` and `xhigh`. `autoCompactPercent` has no effect: Codex uses its own limit.
-- Codex asks whether you trust the folder of a new worktree, and asks again after a restore. Klyro puts that question in your inbox, and after your signed answer its clerk presses `Enter` on "Trust and continue". For a worktree Codex trusts the whole clone. It keeps that in the session's own settings, which no other session reads, until the session starts again. Your approvals for a whole repository (`klyro repo-trust`, `gates.folderTrust`) cover workers on Codex too, so the clerk then presses without a question. An approval you signed before Codex was covered holds for Claude Code only. Two more checks hold for Codex: the clone must be Klyro's own for that repository, and neither the worktree nor the clone may hold Codex settings (`.codex/config.toml`, `hooks.json`, `rules` or `agents`). With such settings Klyro asks no question, and you answer in the session's window. No session runs on Codex yet.
-- You answer in the session's own window when Klyro cannot: when the worktree or the clone holds `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents`, when the window is so small that Codex cuts or wraps a path in a way Klyro cannot read, or after Codex failed to save the trust. A note of the clerk's run says why.
+**What a session reads.** Codex loads no Klyro plugin, skill or helper agent. So Klyro's start hook gives a session all its instructions as text, again after a resume and a compaction: the shared rules, [`plugin/rules/codex.md`](../../plugin/rules/codex.md) with what differs from Claude Code, and the role's whole playbook. Nothing wakes a Codex session when a background command ends, so a worker that waits for CI or a review ends its turn, and Klyro sends it a message when to go on.
 
-**What a session reads.** Codex loads no Klyro plugin, skill or helper agent. So Klyro's start hook gives a session all its instructions as text, again after a resume and a compaction: the shared rules, [`plugin/rules/codex.md`](../../plugin/rules/codex.md) with what differs from Claude Code, and the role's whole playbook. No session runs on Codex yet, and no real Codex has read them.
+**The hooks and the server.** Codex runs a hook only when it is trusted. The settings file gives that trust to Klyro's five hooks, by a hash of each, and to no other. The commands a worker runs with your sign-in, such as `klyro change view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
 
-- `klyro role show worker` and Settings > Roles show the same rules and playbook for a role set to `cx`.
-- A worker runs the four read-only helpers with `klyro helper`: on the runtime you bound each to, else on `cx`, where its own role runs.
-- The other helper agents do not exist there, so the worker does that work itself. A scenario needs a fresh helper, so the worker asks its manager instead of running it.
-- Nothing wakes a Codex session when a background command ends. A worker that waits for CI or a review ends its turn, and Klyro sends it a message when to go on.
+**The check of the profile.** While the worker role is bound to a Codex runtime, the `sandbox` check of `klyro doctor` tries such a profile with `codex sandbox`, on files made for it in Klyro's state folder and removed afterwards. A program must be able to write where a worker may, and must be refused a denied file, the protected files of the clone, the other worktree, the profile itself and a direct connection to a local port. It also asks the proxy Codex starts for the command to reach `klyro-check.invalid`, a name that does not exist and is not on the profile's list, and only the proxy's refusal because of the list passes. Without a proxy, an answer or that reason the check fails. Klyro then looks at the files and the connections itself.
 
-**What checks each step.** The settings file also registers Klyro's hooks and one server. No session runs on Codex yet, and no real Codex has run either.
+**The session files.** `src/runtimes/codex/transcripts.ts` opens only files under `sessions` in the folder above, never in `$CODEX_HOME` or `~/.codex`, and follows no link there, so it opens no sign-in and none of your own Codex sessions. It takes token counts, times, ids, the model's name and a helper's type. Compressed (`.jsonl.zst`) and archived sessions are not read. The one-shot ask and the helpers save no session, so their token use stays unknown.
 
-- Codex asks Klyro before every tool call it has a hook for. Klyro checks shell commands and patches as on Claude Code, sends a question to the manager or the inbox, and refuses every tool it does not know, such as Codex's own tools for threads and worktrees. When the check fails or takes over 30 seconds, the call is refused.
-- The commands a worker runs with your sign-in, such as `klyro change view` and `klyro worker push`, go through the server `klyro` and its one tool, `run`. In the shell they are refused, with a text that names the tool.
-- Codex runs a hook only when you trust it. The file gives that trust to Klyro's five hooks, by a hash of each, and to no other. If a later Codex computes the hash in another way, it asks about the hooks at the start, and the session waits and runs nothing.
-- Codex calls no hook for text the model types into a running command, for the wrapper of its code mode (the tools called inside it do get one), for its tool search, and for a tool that is not there. The sandbox still holds the commands.
-
-**What a worker's commands may touch.** Klyro can turn its security policy into a Codex permission profile for one worker (`src/runtimes/codex/session-profile.ts`), but no session runs on Codex yet. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on the list. Compared with a worker on Claude Code:
-
-- A host in `sessions.network.allow` must be a name such as `example.com` or `*.example.com`. `localhost`, a `.local` name, an IP address and a port are refused.
-- A folder in `sessions.sandbox.writable`, or a package cache, that is a link or below one stays closed. A folder that would open a protected path or Klyro's state is refused.
-- `.codex`, `.agents` and `.aws` at the top of the repository are read-only, so a ticket that changes them cannot be done on Codex.
-- A manager or the triage cannot run there: they have no sandbox.
-
-**The check of that profile.** While the worker role is bound to a Codex runtime, the `sandbox` check of `klyro doctor` tries such a profile with `codex sandbox`, on files made for it in Klyro's state folder and removed afterwards. A program must be able to write where a worker may, and must be refused a denied file, the protected files of the clone, the other worktree, the profile itself and a direct connection to a local port. Klyro then looks at the files and the connections itself. No real Codex has run this check yet.
-
-- `Codex's sandbox for sessions was verified`: the profile held. A worker still cannot run on Codex, and the `runtime` check says so.
-- `… did not pass Klyro's check`: update Codex CLI. No worker would start, also with `sessions.sandbox.whenUnavailable` at `guard-only`.
-- `Klyro could not set up the check …`: Codex was not started, so this says nothing about its sandbox. Free disk space, run `klyro doctor` outside a sandbox, which may refuse a local port, and check that the Codex command is there. Doctor keeps an answer for an hour; delete `cache/sandbox.json` in Klyro's state folder to try again at once.
-- `… state folder is missing or in a temporary folder`: set `KLYRO_STATE_DIR` to a folder outside `/tmp`, `/var/tmp` and `$TMPDIR`, where other sessions cannot write.
-
-It does not try whether Codex refuses a host that is not on the list.
-
-The screen reader, `src/runtimes/codex/screen.ts`, is written from Codex's source at 0.180.0 and has not been tried on a running Codex. It takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. It accepts Codex's folder-trust prompt only when every part of it is what Klyro expects, both paths included.
-
-**Messages, failed turns and failed starts.** Written from Codex's source at 0.180.0 too, for the sessions to come:
-
-- Codex takes a message that starts with `!` or `/` as a command. Klyro refuses to send one, also one that starts with a path such as `/Users/x`: start the message with a word. It refuses control characters too, and types only into an empty input box.
-- Codex tells Klyro nothing when a turn fails. The stall watchdog reads the screen instead: when a worker stopped at the usage limit or lost its sign-in, you get an Inbox item. Until then the session shows as working for up to 10 minutes. Klyro does not restart it and sends it nothing: open its terminal and tell it to carry on. Any other error, such as a lost network, shows as a quiet session.
-- When Klyro cannot prepare a session to start again, for example because its runtime is gone from the config, the restore and the watchdog give that reason, and nothing was stopped.
+**The screen.** `src/runtimes/codex/screen.ts` takes an input box for empty only when it shows Codex's dim placeholder, and otherwise holds back, so Klyro types nothing. It accepts Codex's folder-trust prompt only when every part of it is what Klyro expects, both paths included.

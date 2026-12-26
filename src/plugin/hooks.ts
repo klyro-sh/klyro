@@ -2,7 +2,7 @@ import { readFileSync, realpathSync, statSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { basename, isAbsolute, join, normalize, relative, resolve } from "node:path";
-import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PRIORITY_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
+import { APPROVE_MERGE_OWNER_ONLY, DECISION_ANSWER_OWNER_ONLY, GATE_OWNER_ONLY, PREVIEW_RUNTIME_OWNER_ONLY, PRIORITY_OWNER_ONLY, TICKET_BLOCK_MANAGER_ONLY, TICKET_CLOSE_MANAGER_ONLY, TRACK_REMOVE_OWNER_ONLY, TRACK_SET_OWNER_ONLY } from "../owner-only.js";
 import type { GhSubcommand } from "../github/budget.js";
 import type { Env } from "../paths.js";
 import { isProtectedPath } from "../sessions/protected-paths.js";
@@ -742,6 +742,9 @@ const SESSION_VARIABLE = /KLYRO_(?:ROLE|SESSION)(?![A-Za-z0-9_])/;
 export const TICKET_CLOSE_IDENTITY_REASON =
   "Run klyro ticket close without KLYRO_ROLE or KLYRO_SESSION in the command: it closes a ticket as the session that calls it, never as another one.";
 
+/** The preview switch or a parent that holds it, as the key of `klyro config set`, with quotes or backslashes around any of its names. Another key below `sessions` is not one. */
+const PREVIEW_CONFIG = ownerCall("config", "set", String.raw`["'\\]*sessions(?:["'\\]*\.["'\\]*worker(?:["'\\]*\.["'\\]*allowPreviewRuntime)?)?(?!["'\\]*[.\w-])`);
+
 const IDENTITY_CALL = ownerCall("identity");
 /** `klyro config set identity` anywhere in a part. An option holds no space or "·", so a long run of them has one reading and cannot backtrack exponentially. */
 const IDENTITY_CONFIG = new RegExp(String.raw`${KLYRO_NAME}[\s\u00b7]+config[\s\u00b7]+set(?:[\s\u00b7]+-[^\s\u00b7]*)*[\s\u00b7]+["']?identity(?=[.\s\u00b7]|$)`, "i");
@@ -899,6 +902,7 @@ const RULES: ReadonlyArray<readonly [RuleTest, string]> = [
   [{ ownerCall: ownerCall("track", "set") }, TRACK_SET_OWNER_ONLY],
   [{ ownerCall: ownerCall("track", "remove") }, TRACK_REMOVE_OWNER_ONLY],
   [{ ownerCall: ownerCall("config", "set", `["']?gates`) }, GATE_OWNER_ONLY],
+  [{ ownerCall: PREVIEW_CONFIG }, PREVIEW_RUNTIME_OWNER_ONLY],
   [new RegExp(`${START}klyro\\s+passkey\\b`), "The passkey is the owner's."],
   [{ ownerCall: IDENTITY_CALL }, IDENTITY_REASON],
   [{ ownerCall: IDENTITY_CONFIG }, IDENTITY_REASON],

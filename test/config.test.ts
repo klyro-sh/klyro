@@ -204,8 +204,35 @@ describe("config", () => {
       sessions: { worker: { model: "opus", effort: "high", autoCompactPercent: 80, small: { model: "haiku" } } },
     });
     expect((await loadConfig(paths.configFile)).config.sessions.worker).toEqual({
-      runtime: null, model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null },
+      runtime: null, model: "opus", effort: "high", autoCompactPercent: 80, remoteControl: "off", small: { model: "haiku", effort: null }, allowPreviewRuntime: false,
     });
+  });
+
+  it("keeps a preview runtime off for the worker until the switch is on, and has it for no other role", () => {
+    const KEY = "sessions.worker.allowPreviewRuntime";
+    expect(parseConfig({}).sessions.worker.allowPreviewRuntime).toBe(false);
+    for (const value of ["true", 1, null]) expect(() => parseConfig({ sessions: { worker: { allowPreviewRuntime: value } } })).toThrow(KEY);
+    for (const role of ["manager", "triage"]) expect(() => parseConfig({ sessions: { [role]: { allowPreviewRuntime: true } } })).toThrow("allowPreviewRuntime");
+    expect(configChangeSigned(KEY)).toBe(true);
+    expect(configStaysOnMac(KEY)).toBe(true);
+    // The config loads with the switch off: the start is refused, not the file.
+    expect(parseConfig({ runtimes: { cx: { kind: "codex" } }, sessions: { worker: { runtime: "cx" } } }).sessions.worker).toMatchObject({ runtime: "cx", allowPreviewRuntime: false });
+  });
+
+  it("sets the preview switch with klyro config set for the owner alone, also through a parent", async () => {
+    const paths = await tempPaths();
+    const set = async (key: string, value: string, env: Record<string, string>) => {
+      const program = buildProgram({ env, paths, run: async () => ({ code: 0, stdout: "", stderr: "" }), out: () => {}, fail: () => {}, interactive: async () => 0, clock: new FakeClock() });
+      program.exitOverride();
+      await program.parseAsync(["node", "klyro", "config", "set", key, value]);
+    };
+    const calls = [["sessions.worker.allowPreviewRuntime", "true"], ["sessions.worker", '{"allowPreviewRuntime":true}'], ["sessions", '{"worker":{"allowPreviewRuntime":true}}']] as const;
+    for (const env of [{ KLYRO_ROLE: "manager" }, { KLYRO_SESSION: "s1" }, { KLYRO_ROLE: "" }]) {
+      for (const [key, value] of calls) await expect(set(key, value, env), key).rejects.toThrow("Only the owner lets workers run on a preview runtime");
+      await expect(readFile(paths.configFile, "utf8")).rejects.toThrow(/ENOENT/);
+    }
+    await set(calls[0][0], calls[0][1], {});
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toEqual({ sessions: { worker: { allowPreviewRuntime: true } } });
   });
 
   it("sets remote.full with klyro config set, unsigned, and reads false without the key", async () => {
@@ -255,6 +282,7 @@ describe("config", () => {
         "defaultRuntime",
         "sessions.manager.runtime",
         "sessions.worker.runtime",
+        "sessions.worker.allowPreviewRuntime",
         "sessions.triage.runtime",
         ...READ_ONLY_HELPERS.map((name) => `sessions.agentRuntimes.${name}`),
         "inbox.blindPickRuntime",

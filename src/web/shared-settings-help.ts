@@ -108,6 +108,14 @@ const onOff = (on: string, off: string): readonly SettingOption[] => [
   { value: "false", text: off },
 ];
 
+/** What the texts that offer a worker on Codex say of it. */
+const NO_REAL_CODEX = "no real Codex has run a worker";
+/** The setting a worker on a preview runtime needs, as those texts name it. */
+const PREVIEW_SWITCH = "sessions.worker.allowPreviewRuntime";
+/** What the owner accepts with it. */
+const PREVIEW_RISK =
+  "Klyro's hooks were never tried on a real Codex. When a hook does not run, Codex's permission profile holds the worker's commands. But on macOS the profile may not hide your GitHub sign-in, so a worker could then merge, approve or make other GitHub calls as you.";
+
 /** The four keys each session role has; `who` names the role in the text. */
 function roleEntries(role: "manager" | "worker" | "triage", who: string, compactDefault: string, remoteDefault: string): Record<string, SettingHelp> {
   const key = `sessions.${role}`;
@@ -163,13 +171,13 @@ function roleEntries(role: "manager" | "worker" | "triage", who: string, compact
     [`${key}.runtime`]: {
       title: `${who} runtime`,
       what: `The AI runtime ${who.toLowerCase()} sessions run on: an id from runtimes, or claude-code, which always exists.${role === "worker" ? " A small-ticket worker runs on it too." : ""}`,
-      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? " or Codex CLI. No worker starts on Codex CLI yet" : ""}.`,
+      when: `Set it to run these sessions on another configured runtime, such as a second Claude Code install${role === "worker" ? ` or Codex CLI. A worker on Codex CLI is a preview: it is written from Codex's source, and ${NO_REAL_CODEX}. It starts only with ${PREVIEW_SWITCH} on` : ""}.`,
       default: role === "triage" ? "null: the manager's runtime, or defaultRuntime when that is unset too." : "null: defaultRuntime.",
       risk: "high",
-      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings. Change it?` },
+      confirm: { text: `New ${who.toLowerCase()} sessions will run on this runtime's program and settings.${role === "worker" ? ` On Codex CLI this is a preview: ${NO_REAL_CODEX}, and what the worker reads, the code and the ticket's text included, goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on.` : ""} Change it?` },
       takesEffect: "next-session",
       source: "src/runtimes/index.ts",
-      related: ["defaultRuntime", "runtimes", `${key}.model`],
+      related: ["defaultRuntime", "runtimes", `${key}.model`, ...(role === "worker" ? [PREVIEW_SWITCH] : [])],
     },
   };
 }
@@ -383,18 +391,18 @@ const CONFIG_HELP: SettingsHelp = {
   // ---- Sessions ----
   defaultRuntime: {
     title: "Default runtime",
-    what: "The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists.",
+    what: `The AI runtime every session role and the blind pick run on when they name none: an id from runtimes, or claude-code, which always exists. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and it starts only with ${PREVIEW_SWITCH} on. The manager and the triage do not start on it, so give them a runtime of their own.`,
     when: "Change it to move every role that names no runtime to another configured runtime at once.",
     default: "claude-code: Claude Code, as runtimes.claude-code configures it.",
     risk: "high",
-    confirm: { text: "Every new session and blind pick that names no runtime will run this runtime's program. Change it?" },
+    confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on. Change it?` },
     takesEffect: "next-session",
     source: "src/runtimes/index.ts",
-    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"],
+    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", PREVIEW_SWITCH],
   },
   runtimes: {
     title: "Runtimes",
-    what: "The AI runtimes Klyro may run, by id, such as { \"claude-code\": { \"kind\": \"claude-code\", \"command\": \"/opt/claude\" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. The id claude-code exists without an entry, with Claude Code's defaults.",
+    what: `The AI runtimes Klyro may run, by id, such as { "claude-code": { "kind": "claude-code", "command": "/opt/claude" } }. Each has a kind (claude-code, codex, or local-pi for a model on this machine) and that kind's settings. A local-pi runtime takes only local, its server and model, and answers one-shot prompts: klyro local-ask and the blind pick. A codex runtime takes only command, answers the blind pick and runs a read-only helper bound to it. It can also run a worker, as a preview: ${NO_REAL_CODEX}. The id claude-code exists without an entry, with Claude Code's defaults.`,
     when: "Under Runtimes in Safety, change how Claude Code runs, or add a runtime: a second install under another id, Codex for the blind pick or a reviewer, or a local model. Only klyro config set runtimes in a terminal sets them all at once.",
     default: "{}: only claude-code, with its defaults.",
     risk: "high",
@@ -443,6 +451,18 @@ const CONFIG_HELP: SettingsHelp = {
   ...legacyEntry("sessions.plugin", "Klyro plugin (old key)", "runtimes.claude-code.plugin"),
   ...roleEntries("manager", "Manager", "50 percent.", "owner: follows your own Claude Code setting."),
   ...roleEntries("worker", "Worker", "null: the runtime's own threshold.", "off: workers start without Remote Control."),
+  [PREVIEW_SWITCH]: {
+    title: "Allow a preview runtime",
+    what: `Whether a worker may run on a runtime that is only a preview for it. Today that is Codex CLI: ${NO_REAL_CODEX}. ${PREVIEW_RISK}`,
+    when: "Turn it on to try workers on Codex CLI, on a repository where a mistake costs little. A worker that already runs is not stopped when you turn it off.",
+    default: "false: no worker starts on a preview runtime.",
+    options: onOff("A worker may start on a preview runtime that its runtime setting names.", "A worker whose runtime is a preview does not start, and klyro doctor says so."),
+    risk: "high",
+    confirm: { value: true, text: `This lets workers run on a preview runtime, today Codex CLI. ${PREVIEW_RISK} Allow it?` },
+    takesEffect: "next-session",
+    source: "src/runtimes/capabilities.ts",
+    related: ["sessions.worker.runtime", "defaultRuntime", "runtimes"],
+  },
   "sessions.worker.small.model": {
     title: "Small-ticket worker model",
     what: "The model of a worker the runner starts on a brief marked size: small.",
@@ -487,27 +507,27 @@ const CONFIG_HELP: SettingsHelp = {
   ...helperRuntimeEntry("klyro-security-reviewer", "Security reviewer"),
   "sessions.sandbox.enabled": {
     title: "Session sandbox",
-    what: "Starts every session with Klyro's own Claude Code settings: deny rules for credentials and Klyro's secrets, and for workers the Bash sandbox with a network allowlist.",
+    what: "Starts every session with Klyro's own security settings: deny rules for credentials and Klyro's secrets, and for workers the runtime's OS sandbox with a network allowlist.",
     when: "Leave it on. Turning it off lets sessions read your credentials and reach any host.",
     default: "true: sessions start sandboxed.",
-    options: onOff("Deny rules for every session, and the Bash sandbox for workers.", "No deny rules and no sandbox: a session can read your credentials and reach any host."),
+    options: onOff("Deny rules for every session, and the runtime's OS sandbox for workers.", "No deny rules and no sandbox: a session can read your credentials and reach any host. A worker on Codex CLI does not start."),
     risk: "high",
-    confirm: { value: false, text: "New sessions will start without deny rules or the Bash sandbox, so a prompt injection could read your credentials. Turn the sandbox off?" },
+    confirm: { value: false, text: "New sessions will start without deny rules or an OS sandbox, so a prompt injection could read your credentials. A worker on Codex CLI does not start at all while it is off. Turn the sandbox off?" },
     takesEffect: "next-session",
     source: "src/sessions/sandbox.ts",
     related: ["sessions.sandbox.whenUnavailable", "sessions.sandbox.writable", "sessions.network.allow"],
   },
   "sessions.sandbox.whenUnavailable": {
     title: "When the sandbox cannot run",
-    what: "What a worker does where the Bash sandbox cannot run, such as Linux without bubblewrap or socat.",
+    what: "What a worker does where the runtime's OS sandbox cannot run, such as Linux without bubblewrap or socat. A worker on Codex CLI never starts without its sandbox, whatever this says.",
     when: "Keep refuse. Choose guard-only only on a machine where you cannot install the sandbox's tools.",
     default: "refuse: no worker starts.",
     options: [
       { value: "refuse", text: "Starts no worker until the sandbox can run." },
-      { value: "guard-only", text: "Starts the worker with the deny rules and the plugin's guard, but no OS sandbox." },
+      { value: "guard-only", text: "Starts the worker with the deny rules and the plugin's guard, but no OS sandbox. A worker on Codex CLI still does not start." },
     ],
     risk: "high",
-    confirm: { text: "Where the Bash sandbox cannot run, guard-only starts workers without it, held only by deny rules and the guard; refuse starts no worker. Change it?" },
+    confirm: { text: "Where the runtime's OS sandbox cannot run, guard-only starts workers without it, held only by deny rules and the guard; refuse starts no worker. A worker on Codex CLI never starts without its sandbox. Change it?" },
     takesEffect: "next-session",
     source: "src/sessions/service.ts",
     related: ["sessions.sandbox.enabled"],

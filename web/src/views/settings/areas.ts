@@ -99,6 +99,7 @@ export const AREAS = [
       "sessions.worker.small.effort",
       "sessions.agents",
       ...(["manager", "worker", "triage"] as const).map((role) => `sessions.${role}.runtime`),
+      "sessions.worker.allowPreviewRuntime",
       "inbox.blindPickRuntime",
       "inbox.blindPickModel",
       ...Object.keys(SETTINGS_HELP).filter((key) => key.startsWith("sessions.agentRuntimes.")),

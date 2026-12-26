@@ -287,7 +287,8 @@ export interface WebSettings {
   readonly timeZone: string;
   readonly awayHours: { readonly start: string; readonly end: string } | null;
   readonly manager: RoleValues;
-  readonly worker: RoleValues & { readonly small: SmallWorkerValues };
+  /** `allowPreviewRuntime`: a worker may run on a runtime that is only a preview for it. */
+  readonly worker: RoleValues & { readonly small: SmallWorkerValues; readonly allowPreviewRuntime: boolean };
   /** An unset model or effort uses the manager's; the other fields never do. */
   readonly triage: RoleValues;
   /** The configured runtime ids, `claude-code` first; `sessionIds`, those all three session roles may run on; `roleIds`, those each of them may; `helperIds`, those a read-only helper can be bound to; the default runtime; and the blind pick's own runtime (null: the default). */

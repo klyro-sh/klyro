@@ -113,6 +113,7 @@ export function Roles({ settings, defaults, apply, config, changed }: { settings
                   save={(key, value) => changeRuntime(key, value, view.passkey)}
                 />
               )}
+              {name === "worker" && view !== undefined && <PreviewRow saved={settings.worker.allowPreviewRuntime} save={(key, value) => changeRuntime(key, value, view.passkey)} />}
               <RoleSettings role={name} values={sessionValues[name]} defaults={defaults} apply={apply} />
             </div>
             {role !== undefined && view !== undefined && <Prompt role={role} max={view.maxAdditions} save={savePrompt} />}
@@ -193,6 +194,23 @@ function RuntimeRow({ setting, name, configured, fallbackText, ids, role, save }
       fallback="null"
       nullable
       field={{ kind: "select", options: [{ value: "", label: fallbackText }, ...refused, ...ids.map((id) => ({ value: id, label: id }))] }}
+      command={(value) => configCommand(setting, value)}
+      save={(value) => save(setting, value)}
+    />
+  );
+}
+
+/** Whether a worker may run on a runtime that is only a preview for it. Signed, and only shown on the Tailscale page, as the runtime above it. */
+function PreviewRow({ saved, save }: { saved: boolean; save: (key: string, value: string) => Promise<Result> }) {
+  const setting = "sessions.worker.allowPreviewRuntime";
+  const staysOnMac = useStaysOnMac();
+  if (staysOnMac(setting)) return <MacSettingRow setting={setting} value={saved ? "On" : "Off"} choice={String(saved)} changed={saved} />;
+  return (
+    <DraftRow
+      setting={setting}
+      saved={String(saved)}
+      fallback="false"
+      field={{ kind: "switch" }}
       command={(value) => configCommand(setting, value)}
       save={(value) => save(setting, value)}
     />
