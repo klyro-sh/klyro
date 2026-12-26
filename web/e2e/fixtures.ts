@@ -213,10 +213,13 @@ export const now = {
 
 /** A track of the Board's own fixtures that could not be read, with no earlier copy. */
 const UNREAD_TRACK = "klyro-sh/klyro#148";
+/** One with no ticket, and one with a few. */
+const EMPTY_TRACK = "klyro-sh/klyro#149";
+const SMALL_TRACK = "klyro-sh/klyro#150";
 const short = (n: number, title: string, extra: Partial<TicketCard> = {}): TicketCard => ({ ...card(`klyro-sh/klyro#${n}`, title, `https://github.com/klyro-sh/klyro/issues/${n}`), ...extra });
 const noColumns = { new: [], ready: [], working: [], review: [], held: [], done: [] };
 
-/** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back and one that could not be read. */
+/** The Board's own answer (`/board` in check.ts): a stage with more than five cards, blocked and held tickets, a track GitHub's limit held back, one that could not be read, an empty one and a small one. */
 const boardNow = {
   ...now,
   tracks: [
@@ -252,6 +255,17 @@ const boardNow = {
       fresh: false,
       fetchedAt: EARLIER,
       columns: { ...noColumns, ready: [short(302, "Read the limit from the answer")], review: [short(304, "Say when a copy is old")], done: [short(306, "Keep the last good copy")] },
+    },
+    { ref: EMPTY_TRACK, title: "A track with no ticket yet", url: "https://github.com/klyro-sh/klyro/issues/149", paused: false, requireSignature: true, fresh: true, fetchedAt: AT, columns: noColumns },
+    {
+      ref: SMALL_TRACK,
+      title: "A track with a few tickets",
+      url: "https://github.com/klyro-sh/klyro/issues/150",
+      paused: false,
+      requireSignature: true,
+      fresh: true,
+      fetchedAt: AT,
+      columns: { ...noColumns, ready: [short(402, "Sort the memory by when it was seen")], working: [short(403, "Read a fact back by its id")], review: [short(404, "Say which session wrote a fact")] },
     },
   ],
 } satisfies NowView;
@@ -940,7 +954,7 @@ export const INBOX_EMPTY_FIXTURES: Readonly<Record<string, unknown>> = {
 export const BOARD_FIXTURES: Readonly<Record<string, unknown>> = {
   ...FIXTURES,
   "/api/now": boardNow,
-  "/api/tracks/names": { names: [...trackNames.names, { ref: UNREAD_TRACK, name: "Provider errors", set: true }] } satisfies TrackNamesView,
+  "/api/tracks/names": { names: [...trackNames.names, { ref: UNREAD_TRACK, name: "Provider errors", set: true }, { ref: EMPTY_TRACK, name: "Release notes", set: true }, { ref: SMALL_TRACK, name: "Repo memory", set: true }] } satisfies TrackNamesView,
   // Every track's events were read, so each says when it last merged.
   "/api/shipped": { ...shipped, unread: [] } satisfies ShippedView,
 };

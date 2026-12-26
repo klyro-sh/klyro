@@ -414,16 +414,180 @@ export function textLinkUnderline(): Problem[] {
   return line.includes("underline") ? [] : [{ selector, detail: `text-decoration-line is ${line}` }];
 }
 
-/** `board-open`: the first row with stages does not show its five columns side by side, in their order. */
+/** `board-open`: a track with stages does not show its part and its four stages side by side, in their order, or no track has stages. */
 export function boardColumns(): Problem[] {
-  const row = document.querySelector(".now-board-headed");
-  const boxes = [row?.querySelector(".now-track"), ...(row?.querySelectorAll(".now-stage") ?? [])].flatMap((e) => (e ? [e.getBoundingClientRect()] : []));
-  if (boxes.length !== 5) return [{ selector: ".now-board-headed", detail: `columns: ${boxes.length}, not 5` }];
-  const beside = boxes.every((box, i) => {
-    const before = boxes[i - 1];
-    return box.width > 0 && (before === undefined || (box.left >= before.right && Math.abs(box.top - before.top) <= 1));
+  const blocks = [...document.querySelectorAll(".now-board")].filter((b) => b.querySelector(".now-stage") !== null);
+  if (blocks.length === 0) return [{ selector: ".now-board", detail: "columns: no track has stages" }];
+  return blocks.flatMap((block) => {
+    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const boxes = [...block.querySelectorAll(".now-track, .now-stage")].map((e) => e.getBoundingClientRect());
+    if (boxes.length !== 5) return [{ selector, detail: `columns: ${boxes.length}, not 5` }];
+    const beside = boxes.every((box, i) => {
+      const before = boxes[i - 1];
+      return box.width > 0 && (before === undefined || (box.left >= before.right && Math.abs(box.top - before.top) <= 1));
+    });
+    return beside ? [] : [{ selector, detail: "columns: not side by side" }];
   });
-  return beside ? [] : [{ selector: ".now-board-headed", detail: "columns: not side by side" }];
+}
+
+/**
+ * `board-open`: there are not `count` tracks, one is no block (`--panel`, a 1px `--line` on four sides, `--radius`),
+ * two do not stand `--space-7` apart, there is space before the first or after the last, or a track's name is not the
+ * largest text in its block.
+ */
+export function boardBlocks(count: number): Problem[] {
+  const blocks = [...document.querySelectorAll(".now-board")];
+  if (blocks.length !== count) return [{ selector: ".now-board", detail: `${blocks.length} tracks, not ${count}` }];
+  const root = getComputedStyle(document.documentElement);
+  const px = (token: string) => Number.parseFloat(root.getPropertyValue(token));
+  /** A colour token in the form the browser gives a computed colour. */
+  const colour = (token: string): string => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = root.getPropertyValue(token).trim();
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  };
+  const [panel, line] = [colour("--panel"), colour("--line")];
+  const out: Problem[] = [];
+  blocks.forEach((block, i) => {
+    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const add = (detail: string) => void out.push({ selector, detail });
+    const style = getComputedStyle(block);
+    if (style.backgroundColor !== panel) add(`background ${style.backgroundColor}, not --panel (${panel})`);
+    for (const side of ["top", "right", "bottom", "left"]) {
+      const edge = ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" ");
+      if (edge !== `1px solid ${line}`) add(`border-${side} ${edge}, not 1px solid --line (${line})`);
+    }
+    for (const corner of ["top-left", "top-right", "bottom-right", "bottom-left"]) {
+      const radius = style.getPropertyValue(`border-${corner}-radius`);
+      if (Number.parseFloat(radius) !== px("--radius")) add(`border-${corner}-radius ${radius}, not --radius (${px("--radius")}px)`);
+    }
+
+    const box = block.getBoundingClientRect();
+    const next = blocks[i + 1]?.getBoundingClientRect();
+    const list = block.parentElement?.getBoundingClientRect();
+    if (next !== undefined && Math.abs(next.top - box.bottom - px("--space-7")) > 0.5) add(`${next.top - box.bottom}px to the next track, not --space-7 (${px("--space-7")}px)`);
+    if (i === 0 && list !== undefined && Math.abs(box.top - list.top) > 0.5) add(`${box.top - list.top}px before the first track`);
+    if (next === undefined && list !== undefined && Math.abs(list.bottom - box.bottom) > 0.5) add(`${list.bottom - box.bottom}px after the last track`);
+
+    const name = block.querySelector("h2 a");
+    const size = name === null ? 0 : Number.parseFloat(getComputedStyle(name).fontSize);
+    const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+    for (let node = walker.nextNode(); node !== null; node = walker.nextNode()) {
+      const holder = node.parentElement;
+      const text = (node.textContent ?? "").trim();
+      if (holder === null || text === "" || name?.contains(holder) === true) continue;
+      const other = Number.parseFloat(getComputedStyle(holder).fontSize);
+      if (!(other < size)) add(`its name of ${size}px is not larger than "${text.slice(0, 40)}" of ${other}px`);
+    }
+  });
+  return out;
+}
+
+/**
+ * `board-open`: a track's stage has no heading that shows, no 1px `--line` with space on both sides divides a track's
+ * part from its stages (at their left where they stand beside it, else at their top), or a track without stages has a
+ * line or empty space.
+ */
+export function boardStages(): Problem[] {
+  const probe = document.body.appendChild(document.createElement("i"));
+  probe.style.color = getComputedStyle(document.documentElement).getPropertyValue("--line").trim();
+  const line = getComputedStyle(probe).color;
+  probe.remove();
+  const out: Problem[] = [];
+  let withStages = 0;
+  for (const block of document.querySelectorAll(".now-board")) {
+    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const add = (detail: string) => void out.push({ selector, detail });
+    const edge = (el: Element, side: string) => ["width", "style", "color"].map((part) => getComputedStyle(el).getPropertyValue(`border-${side}-${part}`)).join(" ");
+    const lined = (el: Element, side: string) => Number.parseFloat(getComputedStyle(el).getPropertyValue(`border-${side}-width`)) > 0;
+    const track = block.querySelector(".now-track");
+    const stages = block.querySelector(".now-stages");
+    if (track === null) {
+      add("has no part of its own");
+      continue;
+    }
+    const part = track.getBoundingClientRect();
+    if (["top", "right", "bottom", "left"].some((side) => lined(track, side))) add("a line at the track's own part");
+    if (stages === null) {
+      const style = getComputedStyle(block);
+      const end = block.getBoundingClientRect().bottom - (Number.parseFloat(style.borderBottomWidth) || 0) - (Number.parseFloat(style.paddingBottom) || 0);
+      if (block.children.length > 1 || Math.abs(end - part.bottom) > 1) add(`no stages, but ${end - part.bottom}px of space or another part under its own`);
+      continue;
+    }
+    withStages++;
+    const sections = [...stages.querySelectorAll(".now-stage")];
+    if (sections.length !== 4) add(`${sections.length} stages, not 4`);
+    for (const section of sections) {
+      const heading = section.querySelector("h3");
+      const box = heading?.getBoundingClientRect();
+      const clip = heading === null ? "none" : getComputedStyle(heading).clipPath;
+      if (box === undefined || box.width <= 1 || box.height <= 1 || (clip !== "" && clip !== "none")) add(`the heading "${heading?.textContent ?? ""}" of a stage does not show`);
+    }
+    const box = stages.getBoundingClientRect();
+    const beside = box.left >= part.right;
+    const [side, other] = beside ? ["left", "top"] : ["top", "left"];
+    if (edge(stages, side) !== `1px solid ${line}`) add(`${side} of the stages: ${edge(stages, side)}, not 1px solid --line (${line})`);
+    if ([other, "right", "bottom"].some((s) => lined(stages, s))) add(`the stages have a line at another side than their ${side}`);
+    const before = beside ? box.left - part.right : box.top - part.bottom;
+    const after = Number.parseFloat(getComputedStyle(stages).getPropertyValue(`padding-${side}`)) || 0;
+    if (before < 4 || after < 4) add(`${before}px before the line and ${after}px after it`);
+  }
+  if (withStages === 0) out.push({ selector: ".now-board", detail: "no track has stages" });
+  return out;
+}
+
+/**
+ * `board-open`: a ticket's card in `within` has another background than the token `surface`; with `open`, no card is
+ * the open one, on `--accent-soft`; or a card that needs the owner has no `--warn-edge` border, or there is none.
+ */
+export function boardCards({ within, surface, open }: { readonly within: string; readonly surface: string; readonly open: boolean }): Problem[] {
+  const colour = (token: string): string => {
+    const probe = document.body.appendChild(document.createElement("i"));
+    probe.style.color = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+    const { color } = getComputedStyle(probe);
+    probe.remove();
+    return color;
+  };
+  const cards = [...document.querySelectorAll(`${within} .now-ticket`)];
+  const out: Problem[] = [];
+  const isOpen = (card: Element) => card.getAttribute("aria-pressed") === "true";
+  if (cards.length === 0) out.push({ selector: `${within} .now-ticket`, detail: "missing" });
+  if (cards.some(isOpen) !== open) out.push({ selector: `${within} .now-ticket`, detail: open ? "none is open" : "one is open" });
+  if (!cards.some((c) => c.matches(".now-ticket-needs"))) out.push({ selector: `${within} .now-ticket-needs`, detail: "missing" });
+  for (const card of cards) {
+    const selector = `.now-ticket "${card.getAttribute("title") ?? ""}"`;
+    const style = getComputedStyle(card);
+    const token = isOpen(card) ? "--accent-soft" : surface;
+    if (style.backgroundColor !== colour(token)) out.push({ selector, detail: `background ${style.backgroundColor}, not ${token} (${colour(token)})` });
+    const edge = style.getPropertyValue("border-top-color");
+    if (card.matches(".now-ticket-needs") && edge !== colour("--warn-edge")) out.push({ selector, detail: `border ${edge}, not --warn-edge (${colour("--warn-edge")})` });
+  }
+  return out;
+}
+
+/** `board-open`: a track's block scrolls sideways, a box inside it goes past the block's content edge, or there is no block. */
+export function boardInside(): Problem[] {
+  const blocks = [...document.querySelectorAll(".now-board")];
+  if (blocks.length === 0) return [{ selector: ".now-board", detail: "missing" }];
+  const out: Problem[] = [];
+  for (const block of blocks) {
+    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    if (block.scrollWidth > block.clientWidth) out.push({ selector, detail: `scrollWidth ${block.scrollWidth} > clientWidth ${block.clientWidth}` });
+    const style = getComputedStyle(block);
+    const inset = (side: string) => (Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0) + (Number.parseFloat(style.getPropertyValue(`padding-${side}`)) || 0);
+    const box = block.getBoundingClientRect();
+    const [left, top, right, bottom] = [box.left + inset("left"), box.top + inset("top"), box.right - inset("right"), box.bottom - inset("bottom")];
+    for (const el of block.querySelectorAll("*")) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 || r.height === 0) continue;
+      if (r.left >= left - 1 && r.right <= right + 1 && r.top >= top - 1 && r.bottom <= bottom + 1) continue;
+      const name = [el.tagName.toLowerCase(), ...el.classList].join(".");
+      out.push({ selector: `${selector} ${name}`, detail: `${Math.round(r.left)},${Math.round(r.top)} to ${Math.round(r.right)},${Math.round(r.bottom)}, outside ${Math.round(left)},${Math.round(top)} to ${Math.round(right)},${Math.round(bottom)}` });
+    }
+  }
+  return out;
 }
 
 /** What a ListDetail demo on /design shows now, as `list-detail` reads it. */

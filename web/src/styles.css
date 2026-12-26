@@ -71,6 +71,9 @@ h1 + .k-tabs { margin-top: var(--space-5); }
 .status { min-height: 1.4em; margin: var(--space-4) 0; }
 .status.error { color: var(--bad); }
 .notice { background: var(--warn-soft); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5) var(--space-6); margin-bottom: var(--space-6); }
+/* One track as a block of its own, among other tracks. Its padding is the view's. */
+.track-block { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); }
+.track-block + .track-block { margin-top: var(--space-7); }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .toggle { display: inline-flex; gap: var(--space-3); align-items: center; color: var(--muted); }
 .inline { display: inline-flex; align-items: center; gap: var(--space-4); flex-wrap: wrap; }
