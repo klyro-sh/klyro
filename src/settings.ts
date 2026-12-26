@@ -20,7 +20,10 @@ export interface SettingsDeps {
    * One JSON line per change (`SettingsLogLine`): when, from where, the
    * command, and in `change` the setting with its value before and after. A
    * line from before `change` existed has none, and an older Klyro still reads
-   * a line with it, since its `recent` picks only the fields it knows.
+   * a line with it, since its `recent` picks only the fields it knows. A line
+   * is written after the change's lock is free, so the lines of two changes at
+   * the same moment can be in either order; each one's `before` and `after` are
+   * still right.
    */
   readonly logFile: string;
   readonly clock: Clock;
