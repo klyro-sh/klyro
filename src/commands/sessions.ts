@@ -15,6 +15,7 @@ import { workerSelf } from "../sessions/worker-self.js";
 import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
 import type { Ticket } from "../tickets/model.js";
+import { RateLimitedError, TicketNotFoundError } from "../tracker/tracker.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -455,12 +456,13 @@ async function checkWaitedTicket(deps: ContextDeps, own: string, text: string | 
 
 /** A ticket as its tracker has it now, and whether it is on a track that runs here, which is what the clerk follows. */
 async function readWaited(deps: ContextDeps, ref: TicketRef): Promise<{ ticket: Ticket; followed: boolean }> {
-  try {
-    const { ticket, parent } = await (await createTrackService(deps)).readTicket(ref);
-    return { ticket, followed: parent !== undefined && (await trackRegistry(deps.paths).get(parent)) !== undefined };
-  } catch (error) {
-    throw new Refusal(`${formatTicketRef(ref)} is not under way as Klyro last saw it, and it could not be read now (${(error as Error).message}); nothing was recorded. Try again, or ask your manager with \`klyro worker ask\``);
-  }
+  const service = await createTrackService(deps);
+  const { ticket, parent } = await service.readTicket(ref).catch((error: unknown) => {
+    // Fixed words: the tracker's own error text stays out of the worker's session.
+    const why = error instanceof TicketNotFoundError ? "it was not found" : error instanceof RateLimitedError ? "the tracker is rate limited" : "the tracker gave no answer";
+    throw new Refusal(`${formatTicketRef(ref)} is not under way as Klyro last saw it, and it could not be read now (${why}); nothing was recorded. Try again, or ask your manager with \`klyro worker ask\``);
+  });
+  return { ticket, followed: parent !== undefined && (await trackRegistry(deps.paths).get(parent)) !== undefined };
 }
 
 /** Refuses a wait on a ticket whose worker waits on this one, itself or through others. */

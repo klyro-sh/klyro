@@ -243,7 +243,7 @@ describe("klyro worker waiting", () => {
       k.gh.addIssue("o/r#50", { labels: ["klyro:track"], subIssues: ["o/r#7"] });
       k.gh.addIssue("o/r#7", { labels: ["klyro:working"] });
       for (const ref of ["o/r#8", "o/r#7"]) await expect(k.exec(["worker", "waiting", "ticket", ref])).rejects.toThrow(/not a ticket of any track/);
-      await expect(k.exec(["worker", "waiting", "ticket", "o/r#99"])).rejects.toThrow(/could not be read now .*nothing was recorded/);
+      await expect(k.exec(["worker", "waiting", "ticket", "o/r#99"])).rejects.toThrow(/could not be read now \(it was not found\); nothing was recorded/);
       expect(await k.wait()).toBeUndefined();
     });
 
