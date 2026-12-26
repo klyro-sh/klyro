@@ -1037,7 +1037,8 @@ describe("klyro change rerun", () => {
     ["on another commit", [{ headSha: "b".repeat(40) }]],
     ["from a fork", [{ headRepo: "mallory/r" }]],
     ["from another branch at the same commit", [{ headBranch: "other" }]],
-    ["started by pull_request_target", [{ event: "pull_request_target" }]],
+    ["on another branch started by pull_request_target", [{ event: "pull_request_target", headBranch: "other" }]],
+    ["started by pull_request_target that a newer one which passed replaced", [{ event: "pull_request_target" }, { id: 71, runNumber: 41, event: "pull_request_target", conclusion: "success" }]],
     ["that a newer run which passed replaced", [{ runNumber: 40 }, { id: 71, runNumber: 41, conclusion: "success" }]],
     ["that a newer run which passed replaced, listed newest first", [{ id: 71, runNumber: 41, conclusion: "success" }, { runNumber: 40 }]],
     ["that a newer run still going replaced", [{ runNumber: 40 }, { id: 71, runNumber: 41, ...GOING }]],
@@ -1046,6 +1047,15 @@ describe("klyro change rerun", () => {
     const { out } = await failedRerun(w);
     expect(rerunIds(w)).toEqual([]);
     expect(out).not.toContain(runLink(70));
+  });
+
+  it.each(["failure", "timed_out", "cancelled"])("names a run started by pull_request_target that ended as %s, says why, and never re-runs it", async (conclusion) => {
+    const w = await withRuns([{ event: "pull_request_target", conclusion }]);
+    const { out, message } = await failedRerun(w);
+    expect(rerunIds(w)).toEqual([]);
+    expect(lineWith(out, runLink(70))).toMatch(new RegExp(`ended as ${conclusion}, .*never re-runs a run started by pull_request_target.*ask for the review again.*klyro worker ask`));
+    expect(out).not.toContain("no failed or unfinished workflow run");
+    expect(message).toContain("leaves the runs above alone");
   });
 
   it("counts a run whose head repo is written in another letter case", async () => {
@@ -1147,7 +1157,8 @@ describe("klyro change rerun", () => {
     const out = await w.klyro("rerun");
     expect(rerunIds(w)).toEqual([70]);
     const [runs = "", checks = ""] = out.split("Failed checks on the head");
-    expect(runs).toContain(runLink(70));
+    expect(lineWith(runs, runLink(70))).toContain("re-run 1 of 3 started");
+    expect(lineWith(runs, runLink(90))).toContain("never re-runs");
     expect(checks).toContain("only the runs above whose line says so were re-run");
     expect(checks.split("\n").slice(1, -1)).toEqual(["  klyro/review  https://example.com/review", "  other-app", `  target-job  ${runLink(90)}`]);
   });
@@ -1157,7 +1168,7 @@ describe("klyro change rerun", () => {
     const { out, message } = await failedRerun(w);
     expect(rerunIds(w)).toEqual([]);
     for (const text of ["klyro/review", "other-app", "target-job", "nothing was re-run"]) expect(out).toContain(text);
-    expect(message).toContain("no workflow run of o/r#7 on its head failed");
+    expect(message).toContain("leaves the runs above alone");
   });
 
   it("says when the head has more checks than were read", async () => {
