@@ -69,6 +69,7 @@ describe("sensitiveFiles", () => {
   it("adds Klyro's own extras on klyro-sh/klyro only, whatever the case of the repo", () => {
     const samples: Readonly<Record<string, string>> = {
       "src/update.ts": "src/update.ts",
+      "src/release.ts": "src/release.ts",
       "src/plugin/**": "src/plugin/hooks.ts",
       "src/sessions/sandbox.ts": "src/sessions/sandbox.ts",
       "src/sessions/protected-paths.ts": "src/sessions/protected-paths.ts",

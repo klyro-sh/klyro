@@ -39,7 +39,7 @@ One exception: enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHABET`
 
 ### Signatures Klyro makes
 
-A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. One exception: the JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm. Klyro makes no other signature today: every signature it checks (a passkey's or a device key's) is made by an authenticator or a phone. Any other signature it comes to make follows this rule.
+A signature Klyro itself makes uses ML-DSA, or a hybrid of ML-DSA and a classical scheme. One exception: the JWT a GitHub App signs in with (`src/github/app.ts`) is RS256, because GitHub sets its algorithm. Klyro makes no other signature today: every signature it checks (a passkey's or a device key's) is made by an authenticator or a phone. Release tags carry SSH signatures the owner makes with a classical key, and `ssh-keygen` checks them, not Klyro's own crypto ([`src/release.ts`](../../src/release.ts), [docs/releasing.md](../releasing.md)). Any other signature it comes to make follows this rule.
 
 ### Passkey algorithms
 
@@ -84,7 +84,7 @@ Settings > Access shows the algorithm of each passkey and signed-in device, and 
 | Most WebAuthn passkeys | Klyro accepts ML-DSA-44, but most authenticators offer only ES256, EdDSA or RS256, so most passkeys stay classical. RS256 stays accepted though authenticators' RSA keys are often 2048-bit, below the strength of a 256-bit symmetric key: dropping it could lock out an owner whose authenticator offers only RS256. |
 | Device keys of the mobile app | ES256 only: Klyro cannot rely on phones' secure hardware to offer ML-DSA. A key records its algorithm, so it can be replaced once it can. |
 | WireGuard inside Tailscale | Curve25519 key exchange; Tailscale controls it. |
-| Release signing (Sigstore-style, klyro-sh/klyro#164) | That ecosystem has no post-quantum signing yet. |
+| Release signing (klyro-sh/klyro#164) | Release tags carry SSH signatures by a classical key: the owner's is RSA, 4096 bits, on a hardware card. `ssh-keygen` checks them, not Klyro's own crypto. |
 | GitHub's TLS and tokens | GitHub controls them. |
 | Claude Code's connections to Anthropic | Claude Code makes them in its own process; Klyro does not configure them. |
 
