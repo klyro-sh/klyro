@@ -6,7 +6,7 @@ import type { RemoteKey, RemoteKeyStore } from "../decisions/remote-keys.js";
 import { causeWithoutPath, IdentityRemovalError, remainsOfPasskey, removedLines } from "../identity/removal.js";
 import type { IdentityStore } from "../identity/store.js";
 import type { ChangeSource, SettingsService } from "../settings.js";
-import { backendUrl, checkServe, isKlyroRoute, planRemoval, planServe, PREFERRED_HTTPS_PORT, type ServeRecordStore, serveOrigin } from "./serve.js";
+import { backendUrl, checkServe, isKlyroRoute, isOwnRoute, planRemoval, planServe, PREFERRED_HTTPS_PORT, type ServeRecordStore, serveOrigin } from "./serve.js";
 import { type Tailscale, TailscaleError } from "./tailscale.js";
 
 /**
@@ -30,34 +30,45 @@ export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: 
   if (self.login === "") throw new TailscaleError("Tailscale did not say which login this machine uses; run `tailscale status` and sign in");
   if (self.dnsName === "") throw new TailscaleError("this machine has no MagicDNS name; turn on MagicDNS and HTTPS certificates for your tailnet, then set it up again");
   const config = await deps.config();
-  let ports: number[];
-  if (options.httpsPort !== undefined) {
-    if (!Number.isInteger(options.httpsPort) || options.httpsPort < 1 || options.httpsPort > 65535) throw new InvalidRequest("--https-port must be a port number");
-    ports = [options.httpsPort];
-  } else {
-    ports = [...new Set([PREFERRED_HTTPS_PORT, config.remote.httpsPort])];
-  }
+  const named = options.httpsPort;
+  if (named !== undefined && (!Number.isInteger(named) || named < 1 || named > 65535)) throw new InvalidRequest("--https-port must be a port number");
+  const ports = [...new Set([PREFERRED_HTTPS_PORT, config.remote.httpsPort])];
   const backend = backendUrl(config.remote.port);
   const before = await ts.serveStatus();
   const record = await deps.records.read();
-  const plan = planServe(before, { host: self.dnsName, backend, ports, ...(record !== undefined ? { record } : {}) });
+  const plan = planServe(before, { host: self.dnsName, backend, ports, ...(named !== undefined ? { named } : {}), ...(record !== undefined ? { record } : {}) });
   if (plan.action === "refuse") throw new Refusal(plan.reason);
   const addedAt = new Date(deps.clock.now()).toISOString();
-  if (plan.action === "add") {
+  // Klyro's own route at another address: it goes once the new one is there.
+  const old = record !== undefined && (record.port !== plan.port || record.host !== self.dnsName) ? record : undefined;
+  const oldStays = old !== undefined && isOwnRoute(before, old) ? ` Klyro's earlier route on port ${old.port} is still there; \`tailscale serve --https=${old.port} off\` removes it.` : "";
+  if (plan.action !== "keep") {
+    // To repoint, tailscale serve sets the new backend on the `/` route that is there: there is no moment without a route, and a failure leaves the old one, as recorded.
     await ts.serveAdd(plan.port, backend);
     // Recorded before the check, so `klyro remote off` can still take the route away if the check fails.
     await deps.records.save({ host: self.dnsName, port: plan.port, backend, adopted: false, addedAt });
-    const after = await ts.serveStatus();
+    let after;
+    try {
+      after = await ts.serveStatus();
+    } catch (error) {
+      // The record names the new route only, so this is the last time Klyro can name the old one.
+      if (oldStays === "") throw error;
+      throw new TailscaleError(`${(error as Error).message}.${oldStays}`);
+    }
     if (!isKlyroRoute(after, plan.port, self.dnsName, backend)) {
-      throw new TailscaleError(`tailscale serve did not show Klyro's route on port ${plan.port} as expected; check \`tailscale serve status\`. Nothing else was changed.`);
+      throw new TailscaleError(`tailscale serve did not show Klyro's route on port ${plan.port} as expected; check \`tailscale serve status\`. Nothing else was changed.${oldStays}`);
     }
   }
   // Moving to another port: the old route goes only when it is still exactly Klyro's own.
-  if (record !== undefined && (record.port !== plan.port || record.host !== self.dnsName || record.backend !== backend)) {
-    const old = planRemoval(await ts.serveStatus(), record);
-    // The new route is recorded already when it was added; the old one is checked against the record it had.
-    if (old.action === "remove") await ts.serveRemove(old.port);
-    else if (old.action === "leave") lines.push(`The old route: ${old.reason}.`);
+  if (old !== undefined) {
+    try {
+      const removal = planRemoval(await ts.serveStatus(), old);
+      if (removal.action === "remove") await ts.serveRemove(removal.port);
+      else lines.push(`The old route: ${removal.reason}.`);
+    } catch (error) {
+      // The new route works, so set up goes on.
+      lines.push(`The old route on port ${old.port} could not be removed (${(error as Error).message}).${oldStays}`);
+    }
   }
   await deps.records.save({ host: self.dnsName, port: plan.port, backend, adopted: plan.action === "keep" ? plan.adopted : false, addedAt });
   await deps.settings.setConfig("remote.login", self.login, by);
@@ -66,8 +77,11 @@ export async function remoteSetup(deps: RemoteAdminDeps, options: { httpsPort?: 
   lines.push(
     plan.action === "add"
       ? `Added one route to tailscale serve: ${origin} → ${backend}. Nothing else in your serve config changed; funnel stays off.`
-      : `Klyro's route is already in tailscale serve: ${origin} → ${backend}.`,
+      : plan.action === "repoint"
+        ? `Klyro's route in tailscale serve now points at ${backend}, at the same address: ${origin}. Nothing else in your serve config changed; funnel stays off.`
+        : `Klyro's route is already in tailscale serve: ${origin} → ${backend}.`,
   );
+  if (old !== undefined) lines.push(`The address was ${serveOrigin(old.host, old.port)} before: each device opens the new one and registers its passkey again.`);
   lines.push(`Remote access is on for ${self.login}. Within 30 seconds the running inbox serves it; open ${origin}/inbox on a device signed in to Tailscale as ${self.login}.`);
   lines.push("To sign answers, settings and updates from that device, generate an enrollment code on Klyro's local Settings page (or run `klyro remote enroll` here) and register a passkey on its page.");
   return lines;

@@ -73,8 +73,10 @@ export class Tailscale {
 
   /**
    * Adds one HTTPS route for `/` on `port` to `backend`, in the background.
-   * Only ever called for a port the serve config showed free: Klyro never
-   * replaces a route, never resets the config, and never turns on funnel.
+   * Only ever called for a port the serve config showed free, or one that
+   * holds exactly the route Klyro added, whose backend it then replaces: Klyro
+   * never replaces another route, never resets the config, and never turns on
+   * funnel.
    */
   async serveAdd(port: number, backend: string): Promise<void> {
     await this.exec(["serve", "--bg", `--https=${port}`, backend], 30_000, true);
