@@ -85,7 +85,7 @@ GitHub tracks always work, and `providers.tracker` set to `linear` turns on Line
 
 ### Linear tracker adapter
 
-For one team, put a mapping like the following in `config.json` in the Klyro config directory and the Linear API key in an owner-only `linear.key` file (mode 0600), on one line.
+For one team, put a mapping like the following in `config.json` in the Klyro config directory. Then set the Linear API key with `klyro linear key set`, which asks for it without showing it, or reads it from standard input. `klyro linear key status` says whether a usable key is set, and `klyro linear key remove` removes it.
 
 ```json
 {"providers":{"tracker":"linear","linear":{"workspace":"example","prefix":"APP","team":"11111111-1111-4111-8111-111111111111","repo":"owner/app"}}}

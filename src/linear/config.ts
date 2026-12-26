@@ -61,7 +61,7 @@ export function linearSetup(paths: Pick<KlyroPaths, "configDir" | "configFile" |
     },
     key: () => {
       const key = linearKey(paths.configDir);
-      if (!key) throw new Error(`Put the Linear API key in ${join(paths.configDir, "linear.key")}`);
+      if (!key) throw new Error(`No Linear API key in ${join(paths.configDir, "linear.key")}. Set it with \`klyro linear key set\``);
       return key;
     },
     cacheDir: paths.cacheDir,
@@ -84,7 +84,7 @@ export function linearSettings(configDir: string, providers: KlyroConfig["provid
 /** The API key, or undefined without a key file. A bad character in it would make fetch quote the whole key in its error. */
 export function linearKey(dir: string): string | undefined {
   const file = join(dir, "linear.key");
-  const access = `${file} must be a regular file only you can read: chmod 600 it`;
+  const access = `${file} must be a regular file only you can read. Set the key again with \`klyro linear key set\``;
   try {
     const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
@@ -92,7 +92,7 @@ export function linearKey(dir: string): string | undefined {
       if (!stat.isFile() || stat.uid !== process.getuid?.() || stat.mode & 0o077) throw new Error(access);
       const line = readFileSync(fd, "utf8").replace(/\r?\n$/, "");
       if (!/^[\x20-\x7e]*$/.test(line)) {
-        throw new Error(`${file} must hold only the Linear API key, on one line of plain characters. Write the key to it again`);
+        throw new Error(`${file} must hold only the Linear API key, on one line of plain characters. Set the key again with \`klyro linear key set\``);
       }
       return line.trim();
     } finally {

@@ -6,6 +6,7 @@ import { ActivityLog } from "./activity-log.js";
 import { type Clock, systemClock } from "./clock.js";
 import { configSchema, type KlyroConfig, loadConfig } from "./config.js";
 import { type LinearSetup, linearSettings, linearSetup } from "./linear/config.js";
+import { LinearKey } from "./linear/key.js";
 import { autoUpdateView } from "./autoupdate.js";
 import { runBlindPick } from "./decisions/blind.js";
 import { Inbox } from "./decisions/inbox.js";
@@ -37,7 +38,7 @@ import type { SandboxSupport } from "./sessions/sandbox.js";
 import { Tmux } from "./sessions/tmux.js";
 import { inSession } from "./owner-only.js";
 import { type Env, type KlyroPaths, ownerKeyFile, passkeyFile, remoteKeysFile, remoteOwnerKeysFile } from "./paths.js";
-import { trackRegistry, tracksFile } from "./tracks/registry.js";
+import { TrackRegistry, trackRegistry, tracksFile } from "./tracks/registry.js";
 import type { TicketRef } from "./refs.js";
 import type { CloseFixedDeps } from "./tracks/close-fixed.js";
 import { TrackService } from "./tracks/service.js";
@@ -199,6 +200,15 @@ export function settingsService(deps: Pick<ContextDeps, "paths" | "clock" | "plu
     clock: deps.clock ?? systemClock,
     configDir: deps.paths.configDir,
     pluginDir: deps.pluginDir ?? pluginDir(),
+  });
+}
+
+/** The owner's Linear API key. Its tracks are read without the config's gates, so a broken config does not hide them. */
+export function linearKeyService(deps: Pick<ContextDeps, "paths" | "clock" | "pluginDir">): LinearKey {
+  return new LinearKey({
+    paths: deps.paths,
+    tracks: async () => (await new TrackRegistry(tracksFile(deps.paths.configDir)).list()).map((entry) => entry.ref),
+    settings: settingsService(deps),
   });
 }
 
