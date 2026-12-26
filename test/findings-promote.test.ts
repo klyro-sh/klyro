@@ -212,6 +212,33 @@ describe("klyro finding promote", () => {
     expect(k.gh.issue("o/r#1").subIssues).toEqual([]);
   });
 
+  it("refuses an expired finding without a GitHub call", async () => {
+    const k = await setup();
+    const id = await k.add();
+    await k.edit(id, (f) => {
+      f.expired = { at: "2027-01-09T23:59:59.000Z", days: 30 };
+    });
+    expect(await failure(k.promote(id))).toBe(`${id} expired on 2027-01-09; report it again with klyro finding add to open it.`);
+    expect(k.gh.requests).toEqual([]);
+  });
+
+  it("records nothing and opens no issue when the finding expires after the promotion read it", async () => {
+    const k = await setup();
+    const id = await k.add();
+    let expired = false;
+    k.setBefore(async () => {
+      if (expired) return;
+      expired = true;
+      await k.edit(id, (f) => {
+        f.expired = { at: NOW, days: 30 };
+      });
+    });
+    expect(await failure(k.promote(id))).toBe(`${id} expired on 2026-12-10; report it again with klyro finding add to open it.`);
+    expect(expired).toBe(true);
+    expect(await k.find(id)).not.toHaveProperty("promoted");
+    expect(k.writes()).toBe(0);
+  });
+
   it("says to run again when GitHub fails before the promote lock", async () => {
     const k = await setup();
     const id = await k.add();

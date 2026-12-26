@@ -678,6 +678,7 @@ export async function createJanitor(deps: ContextDeps): Promise<{ janitor: Janit
     // The copies restore's track reads keep; read without calling GitHub.
     tracks: () => trackClosures(trackRegistry(deps.paths), createReadCache(deps.paths.cacheDir, clock)),
     events: eventBus(deps),
+    findings: findingStore(deps),
   });
   return { janitor, config };
 }

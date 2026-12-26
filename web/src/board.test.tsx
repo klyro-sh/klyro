@@ -823,7 +823,7 @@ describe("what Klyro could not read", () => {
   const old = new Date(Date.now() - 2 * 3_600_000).toISOString();
   const lines = (n: number) => [...(document.querySelectorAll(".now-board")[n]?.querySelectorAll(".now-unread p") ?? [])].map((p) => p.textContent);
 
-  it("says so of each track, shows no stage of one it knows nothing of, and heads the first row with stages", async () => {
+  it("says so of each track, shows no stage of one it knows nothing of, and heads every stage of the others", async () => {
     await show(
       view([track(1, {}, { title: XSS, error: XSS, fresh: false }), track(5, { ready: [card(2)] }, { error: "gone", fetchedAt: old }), track(6, {}, { fresh: false, fetchedAt: old }), track(7, {})]),
     );
@@ -836,7 +836,9 @@ describe("what Klyro could not read", () => {
     ]);
     const rows = [...document.querySelectorAll(".now-board")];
     expect(rows.map((r) => r.querySelectorAll(".now-stage").length)).toEqual([0, 4, 4, 4]);
-    expect(rows.map((r) => r.classList.contains("now-board-headed"))).toEqual([false, true, false, false]);
+    const heads = ["Up next", "Building", "In review", "Shipped"];
+    expect(rows.map((r) => [...r.querySelectorAll(".now-stage > h3")].map((h) => h.textContent))).toEqual([[], heads, heads, heads]);
+    expect(rows.map((r) => r.className)).toEqual(Array(4).fill("now-board track-block"));
     expect(within(rows[0] as HTMLElement).queryByText("Nothing")).toBeNull();
     expect(within(rows[0] as HTMLElement).getByRole("link", { name: "Portal" }).title).toContain(XSS);
     expect(document.querySelector('img[src="x"]')).toBeNull();

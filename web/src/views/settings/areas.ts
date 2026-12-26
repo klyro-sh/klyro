@@ -35,7 +35,7 @@ export const SAFETY_GROUPS = [
 
 /** The Housekeeping section's keys: what Klyro cleans, keeps, updates and watches on its own, and what the daily triage does with logged friction. */
 export const HOUSEKEEPING_GROUPS = [
-  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb"] },
+  { title: "Janitor", keys: ["janitor.enabled", "janitor.intervalMinutes", "janitor.docker", "janitor.disposableIgnored", "janitor.reportKeptAfterDays", "janitor.warnGb", "janitor.findingDays"] },
   { title: "Memory digest", keys: ["memoryDigest.enabled", "memoryDigest.at", "memoryDigest.minActivity"] },
   { title: "Snapshots", keys: ["snapshots.dir", "snapshots.keepDays"] },
   { title: "Updates", keys: ["updates.auto", "updates.intervalMinutes"] },

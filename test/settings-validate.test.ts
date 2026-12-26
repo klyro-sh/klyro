@@ -166,7 +166,7 @@ describe("the checks of the sections built on the config view", () => {
   });
 
   it("covers each whole-number key", () => {
-    expect(numbers).toHaveLength(15);
+    expect(numbers).toHaveLength(16);
     expect(numbers).toEqual(expect.arrayContaining(["remote.port", "remote.httpsPort", "inbox.port", "runner.intervalMinutes"]));
   });
 
@@ -189,7 +189,7 @@ describe("the checks of the sections built on the config view", () => {
 
   it("have a control for every key: the server lists none of them as an object", () => {
     const keys = HOUSEKEEPING_GROUPS.flatMap((group): readonly string[] => group.keys);
-    expect(keys).toHaveLength(24);
+    expect(keys).toHaveLength(25);
     expect(keys.filter((key) => (FIELDS.get(key)?.type ?? "object") === "object")).toEqual([]);
   });
 

@@ -6,7 +6,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { oauthRequestSchema } from "../src/web/schemas.js";
-import type { DecisionsResponse, NowView } from "../src/web/shared.js";
+import type { DecisionsResponse, NowView, TrackNamesView } from "../src/web/shared.js";
 import { REMOTE_SIGN_IN_RECOVERY, SIGN_IN_RECOVERY } from "../src/web/shared-admin.js";
 
 interface Failure {
@@ -165,7 +165,10 @@ describe("webcheck's API answers", () => {
     const own = ["/api/now", "/api/tracks/names", "/api/shipped"];
     for (const [path, body] of Object.entries(FIXTURES).filter(([p]) => !own.includes(p))) expect(check.apiAnswer("/board", "GET", path), path).toEqual({ status: 200, body });
     const { tracks, needsYou } = check.apiAnswer("/board", "GET", "/api/now").body as NowView;
-    expect(tracks.map((t) => [t.fresh, t.error !== undefined, Object.values(t.columns).flat().length > 0])).toEqual([[true, false, true], [false, true, false], [false, false, true]]);
+    expect(tracks.map((t) => [t.fresh, t.error !== undefined, Object.values(t.columns).flat().length > 0])).toEqual([[true, false, true], [false, true, false], [false, false, true], [true, false, false], [true, false, true]]);
+    expect(tracks.map((t) => t.paused)).toEqual([false, false, true, false, false]);
+    const { names } = check.apiAnswer("/board", "GET", "/api/tracks/names").body as TrackNamesView;
+    expect(tracks.filter((t) => !names.some((n) => n.ref === t.ref))).toEqual([]);
     expect(tracks[0]?.columns.working.length).toBeGreaterThan(5);
     expect(tracks[0]?.columns.ready.some((c) => c.blocked)).toBe(true);
     expect(tracks[0]?.columns.held.map((c) => needsYou.some((n) => n.ticket === c.ref))).toEqual([true, false]);

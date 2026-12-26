@@ -102,6 +102,7 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/remote-keys.ts",
       "src/doctor.ts",
       "src/drafts/store.ts",
+      "src/egress/session-file.ts",
       "src/findings.ts",
       "src/friction.ts",
       "src/fsutil.ts",

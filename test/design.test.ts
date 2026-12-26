@@ -670,6 +670,27 @@ describe("a button without the page's own rules", () => {
   });
 });
 
+describe("a track's block", () => {
+  it("has one look in styles.css, its padding in now.css, and nothing set in both", async () => {
+    const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    const look = declsFor(styles, ".track-block");
+    expect(look).toEqual({ background: "var(--panel)", border: "1px solid var(--line)", "border-radius": "var(--radius)" });
+    expect(declsFor(styles, ".track-block + .track-block")).toEqual({ "margin-top": "var(--space-7)" });
+    // styles.css loads after now.css, so what both set would be the class's.
+    const both = rules(now).filter((r) => r.selectors.includes(".now-board")).flatMap((r) => Object.keys(r.decls)).filter((p) => /^(background|border|margin)/.test(p));
+    expect(both).toEqual([]);
+    // The list, not the block, keeps the first block off the buttons of the page's head.
+    expect(declsFor(now, ".now-tracks")["margin-top"]).toBe("var(--space-6)");
+  });
+
+  it("underlines its name's link under the pointer and on focus alone", async () => {
+    const now = await readFile(join(WEB_SRC, "views", "now", "now.css"), "utf8");
+    expect(declsFor(now, ".now-track > h2 > a")["text-decoration"]).toBe("none");
+    for (const state of [":hover", ":focus-visible"]) expect(declsFor(now, `.now-track > h2 > a${state}`), state).toEqual({ "text-decoration": "underline" });
+  });
+});
+
 describe("the navigation", async () => {
   const styles = await readFile(join(WEB_SRC, "styles.css"), "utf8");
   const wide = styles.slice(0, styles.indexOf("@media"));

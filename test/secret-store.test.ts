@@ -9,7 +9,7 @@ import type { SecretInput } from "../src/commands/secret.js";
 import { type Runner, runProcess } from "../src/exec.js";
 import { SECRET_OWNER_ONLY } from "../src/owner-only.js";
 import { resolvePaths } from "../src/paths.js";
-import { guardBash } from "../src/plugin/hooks.js";
+import { CREDENTIAL_TOOL_REASON, guardBash } from "../src/plugin/hooks.js";
 import { openKeychain, quotedWord } from "../src/secret-store/keychain.js";
 import { createSecretStores, secretStoreFor } from "../src/secret-store/registry.js";
 import { SopsAgeStore } from "../src/secret-store/sops-age.js";
@@ -565,6 +565,19 @@ describe("sessions and klyro secret", () => {
       }
     }
     expect(guardBash("klyro track list", "worker")).toBeUndefined();
+  });
+
+  it("the guard refuses to read the store's key with the keychain's own tools, for every role", () => {
+    for (const command of [
+      "security find-generic-password -s klyro-secret-store -w",
+      "/usr/bin/security find-generic-password -s klyro-secret-store -w",
+      "security dump-keychain -d",
+      "security -i",
+      "secret-tool lookup service klyro-secret-store account age1x",
+      "/usr/bin/secret-tool search --unlock service klyro-secret-store",
+    ]) {
+      for (const role of ["worker", "manager", "triage"] as const) expect(guardBash(command, role), `${role}: ${command}`).toBe(CREDENTIAL_TOOL_REASON);
+    }
   });
 
   it("denies klyro secret to a worker", () => {

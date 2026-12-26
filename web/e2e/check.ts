@@ -68,7 +68,13 @@ import {
   controlHeightToken,
   dialogProblems,
   escapes,
+  boardBlocks,
+  boardCards,
   boardColumns,
+  boardHeadSpace,
+  boardInside,
+  boardStages,
+  boardTools,
   fontMissing,
   textLinkUnderline,
   type ListDetailState,
@@ -882,6 +888,10 @@ async function runtimeFormProblems(browser: Browser): Promise<string[]> {
 
 /** The ticket `board-open` opens, which an entry of fixtures.ts names. */
 const BOARD_TICKET = "klyro-sh/klyro#205";
+/** How many tracks fixtures.ts gives /board. */
+const BOARD_TRACKS = 5;
+/** The least space between the buttons of the Board's head and its first track, in px. */
+const BOARD_HEAD_SPACE = 16;
 
 /** `page-scroll`, `escapes` and `axe` on the page as it is, scrolled to its end, each problem with the check's name. */
 async function layoutProblems(page: Page, width: number): Promise<Problem[]> {
@@ -923,10 +933,13 @@ async function boardPhoneProblems(page: Page): Promise<Problem[]> {
 
 /**
  * `board-open`: /board with a ticket open must not scroll sideways, let nothing past its edge, and break no axe rule,
- * at each width. Before it opens, a row's five columns stand side by side at 1280px, and at 360px the phone's layout is
- * checked (`boardPhoneProblems`). At 360px the ticket is a screen of its own, with its link to the Inbox, Change and its
- * own link, all THUMB high, and neither the picker, a stage nor the page's buttons show. No ticket opens by itself, so
- * the view's own check sees only the board. Not in CHECKS, so known-issues.json cannot allowlist it.
+ * at each width. From 768px on, before it opens, each track is a block (`boardBlocks`), the first clear of the
+ * head's buttons (`boardHeadSpace`), whose stages have their headings and a line before them (`boardStages`), with its five columns side by side at 1280px (`boardColumns`), and its cards
+ * stand off it (`boardCards`); with it open, its card is marked and nothing goes past a block's content edge
+ * (`boardInside`). At 360px the phone's cards and layout are checked before it opens (`boardPhoneProblems`); open, the
+ * ticket is a screen of its own, with its link to the Inbox, Change and its own link, all THUMB high, and neither the
+ * picker, a stage nor the page's buttons show. No ticket opens by itself, so the view's own check sees only the board.
+ * Not in CHECKS, so known-issues.json cannot allowlist it.
  */
 async function boardOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
@@ -934,7 +947,10 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
     for (const width of WIDTHS) {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
-        const found: Problem[] = width >= 1280 ? await page.evaluate(boardColumns) : [];
+        const tools = await page.evaluateHandle(boardTools);
+        const found: Problem[] = await page.evaluate(boardCards, phone ? { tools, within: ".now-phone", surface: "--panel", open: false } : { tools, within: ".now-board", surface: "--bg", open: false });
+        if (!phone) found.push(...(await page.evaluate(boardBlocks, { tools, count: BOARD_TRACKS })), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages, tools)));
+        if (width >= 1280) found.push(...(await page.evaluate(boardColumns, tools)));
         if (phone) found.push(...(await boardPhoneProblems(page)));
         const panel = page.locator(".k-side-panel");
         try {
@@ -954,6 +970,9 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
             else if (await covered.isVisible()) found.push({ selector, detail: "still shows over the open ticket" });
           }
           for (const selector of [".k-list-detail-back", ".now-actions .k-button", ".now-status", ".now-status button", ".k-side-panel .k-link-row", ".now-missing"]) found.push(...(await lowControls(page, selector)));
+        } else {
+          // boardStages again, on purpose: the open ticket narrows the list, which moves the line from the stages' left to their top.
+          found.push(...(await page.evaluate(boardInside, tools)), ...(await page.evaluate(boardStages, tools)), ...(await page.evaluate(boardCards, { tools, within: ".now-board", surface: "--bg", open: true })));
         }
         return [...found, ...(await layoutProblems(page, width))];
       });

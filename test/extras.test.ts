@@ -20,7 +20,7 @@ import { createMcpServer } from "../src/mcp/server.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate } from "../src/local-time.js";
-import { snapshotDir, takeSnapshot } from "../src/snapshot.js";
+import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart } from "../src/triage-cost.js";
@@ -334,7 +334,7 @@ describe("scorecard", () => {
     const dismissed = (ms: number) => ({ at: ago(ms), by: "owner", reason: "r" });
     const finding = (n: number, rest: object) => ({ id: `N-00000${n}`, repo: "o/r", priority: "low", file: "a.ts", what: `thing ${n}`, ...rest });
 
-    it("counts findings added, promoted and dismissed in each period, and the open ones", async () => {
+    it("counts findings added, promoted, dismissed and expired in each period, and the open ones", async () => {
       const findings = [
         finding(1, { seen: seen(2 * DAY, DAY) }),
         finding(2, { seen: seen(10 * DAY, DAY) }),
@@ -345,9 +345,11 @@ describe("scorecard", () => {
         finding(6, { seen: seen(30 * DAY), promoted: promoted({ at: 10 * DAY, startedAt: 3 * DAY }) }),
         // The start of this period is inclusive.
         finding(7, { seen: seen(30 * DAY), dismissed: dismissed(7 * DAY) }),
+        finding(8, { seen: seen(40 * DAY), expired: { at: ago(2 * DAY), days: 30 } }),
+        finding(9, { seen: seen(50 * DAY), expired: { at: ago(9 * DAY), days: 30 } }),
       ];
       const { text, written } = await scorecard(JSON.stringify({ version: 1, findings }));
-      const section = "## Findings\n\n- Added: 1 (before: 1); promoted: 1 (before: 1); dismissed: 2 (before: 0); open now: 3.\n\n## Triage cost";
+      const section = "## Findings\n\n- Added: 1 (before: 1); promoted: 1 (before: 1); dismissed: 2 (before: 0); expired: 1 (before: 1); open now: 3.\n\n## Triage cost";
       expect(text).toContain(section);
       expect(written).toContain(section);
       expect(text.indexOf("## Fixes that did not hold")).toBeLessThan(text.indexOf("## Findings"));
@@ -355,12 +357,17 @@ describe("scorecard", () => {
 
     it("counts a finding as added only by its first sighting", async () => {
       const { text } = await scorecard(JSON.stringify({ version: 1, findings: [finding(1, { seen: seen(20 * DAY, DAY) })] }));
-      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 1.");
+      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); expired: 0 (before: 0); open now: 1.");
+    });
+
+    it("does not count a repeat by the same session as added", async () => {
+      const { text } = await scorecard(JSON.stringify({ version: 1, findings: [finding(1, { seen: [{ at: ago(20 * DAY), session: "s0", last: ago(DAY) }] })] }));
+      expect(text).toContain("- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); expired: 0 (before: 0); open now: 1.");
     });
 
     it("reports zeros with no findings.json", async () => {
       const { text } = await scorecard();
-      expect(text).toContain("## Findings\n\n- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); open now: 0.\n");
+      expect(text).toContain("## Findings\n\n- Added: 0 (before: 0); promoted: 0 (before: 0); dismissed: 0 (before: 0); expired: 0 (before: 0); open now: 0.\n");
     });
 
     it.each([
@@ -451,9 +458,9 @@ describe("snapshots", () => {
     return listing.stdout.split("\n").filter(Boolean);
   }
 
-  /** Each value of `--exclude` but the two for lock files. */
+  /** Each value of `--exclude` but the fixed ones, for lock files and the egress proxy's session files. */
   function excludes(args: readonly string[]): string[] {
-    return args.filter((arg, i) => args[i - 1] === "--exclude" && !arg.endsWith(".lock"));
+    return args.filter((arg, i) => args[i - 1] === "--exclude" && !arg.endsWith(".lock") && !EGRESS_FILE_PATTERNS.includes(arg));
   }
 
   /** The temporary archive and the staging folder a `tar` call names. */
@@ -492,6 +499,21 @@ describe("snapshots", () => {
       "state/managers/o/r/1/current-state.md",
       "state/managers/o/r/1/notes/b.md",
     ]);
+  });
+
+  it("leaves out the egress proxy's session files and their temporary files, and nothing beside them", async () => {
+    const { deps } = await setup();
+    const kept = [
+      "egress.json",
+      "managers/o/r/1/egress.json",
+      "sessions/a/.egress.json.tmp",
+      "sessions/a/egress.json.md",
+      "sessions/a/launch.json",
+      "sessions/a/my-egress.json",
+    ];
+    await put(deps.paths.stateDir, "sessions/a/egress.json", "sessions/a/.egress.json.0a1b2c3d4e5f.tmp", ...kept);
+    const listed = await entries((await takeSnapshot(deps)).file);
+    expect(listed.filter((name) => /egress|launch/.test(name)).sort()).toEqual(kept.map((name) => `state/${name}`));
   });
 
   it.each(["code-*", "code-?lan", "code-[p]lan", "code-a\\b", "code-x$"])("leaves out a checkout named %s and nothing beside it", async (name) => {
