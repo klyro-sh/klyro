@@ -2699,13 +2699,20 @@ describe("clerk", () => {
         expect(w.gh.merges).toEqual(MERGED);
       });
 
-      it("leaves a PR for the next run when its ticket was taken off the track during the wait", async () => {
-        const w = await settled();
-        onWait(w, () => {
-          w.gh.issue("o/r#1").subIssues = [];
+      it.each([
+        ["its ticket was taken off the track", "o/r#2 left o/r#1 during the wait", (w: Ready): void => void (w.gh.issue("o/r#1").subIssues = [])],
+        ["the owner turned autoMerge off", "the settings of o/r#1 changed during the wait", (w: Ready): Promise<unknown> => w.registry.setSwitch(parseTicketRef(TRACK), "autoMerge", "false")],
+        ["its track was removed", "the settings of o/r#1 changed during the wait", (w: Ready) => w.registry.remove(parseTicketRef(TRACK))],
+      ] as const)("leaves a PR for the next run, and says so, when during the wait %s", async (_what, why, change) => {
+        const w: Ready = await settled();
+        const sleep = w.clock.sleep.bind(w.clock);
+        w.clock.sleep = async (ms: number): Promise<void> => {
+          await sleep(ms);
+          if (ms !== MERGE_STATE_WAIT_MS) return;
+          await change(w);
           w.pull.mergeStateStatus = "CLEAN";
-        });
-        await w.clerk().run();
+        };
+        expect((await w.clerk().run()).notes).toContain(`o/r#10: ${why}; checked again next run`);
         expect(w.gh.merges).toEqual([]);
       });
 

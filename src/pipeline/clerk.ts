@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { join } from "node:path";
 import type { Clock } from "../clock.js";
 import type { EventBus, NewEvent } from "../events/bus.js";
@@ -13,7 +14,7 @@ import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
 import { isStartable, type Ticket } from "../tickets/model.js";
 import { type ChangeRef, changeRepo, formatChangeRef, formatTicketRef, parseChangeRef, parseTicketRef, sameTicket, type TicketRef, ticketIdentity, ticketRepo, ticketRepoKey } from "../refs.js";
-import { DEFAULT_SWITCHES, type GateSources, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
+import { DEFAULT_SWITCHES, type GateSources, type TrackEntry, type TrackRegistry, type TrackSwitches } from "../tracks/registry.js";
 import type { TrackService } from "../tracks/service.js";
 import type { Inbox } from "../decisions/inbox.js";
 import { type Decision, isClerkFindingQuestion, MAX_EVIDENCE, MAX_FACT } from "../decisions/model.js";
@@ -446,23 +447,7 @@ export class Clerk {
         await follow(ticket);
       }
       // After every ticket of the track, so its PRs share each wait, and one that a merge above put back to unknown is read again too.
-      for (let read = 0; read < MERGE_STATE_READS && mergeStateWaits > 0 && run.awaitsMergeState; read += 1) {
-        if (await this.budgetIsLow()) break;
-        mergeStateWaits -= 1;
-        await this.deps.clock.sleep(MERGE_STATE_WAIT_MS);
-        for (const { pr, ticket } of run.takeMergeStateWaits()) {
-          // Read afresh too: the owner may have put it on hold, or asked to be asked, during the wait.
-          let now;
-          try {
-            now = await this.deps.tracks.readTicket(ticket.ref);
-          } catch (error) {
-            report.notes.push(`${pr}: could not read ${formatTicketRef(ticket.ref)} again (${errorReason(error)}); checked again next run`);
-            continue;
-          }
-          // Taken off this track meanwhile: its switches no longer speak for the ticket.
-          if (now.parent !== undefined && sameTicket(now.parent, entry.ref)) await follow(now.ticket);
-        }
-      }
+      mergeStateWaits = await this.followMergeStateWaits(run, entry, report, follow, mergeStateWaits);
       run.noteMergeStateWaits();
       for (const key of run.reviewWaits) reviewWaits.add(key);
       for (const worker of workers) {
@@ -556,6 +541,39 @@ export class Clerk {
       if (note === undefined || (once !== undefined && state.sent[once] !== undefined)) continue;
       report.notes.push(note);
       if (once !== undefined) state.sent[once] = this.deps.clock.now();
+    }
+  }
+
+  /**
+   * Waits, and follows again the PRs of a track that lack only GitHub's merge
+   * state, up to MERGE_STATE_READS times and `left` waits. Returns the waits the run still has.
+   */
+  private async followMergeStateWaits(run: TrackRun, entry: TrackEntry, report: ClerkReport, follow: (ticket: Ticket) => Promise<void>, left: number): Promise<number> {
+    for (let read = 0; read < MERGE_STATE_READS && left > 0 && run.awaitsMergeState; read += 1) {
+      if (await this.budgetIsLow()) break;
+      left -= 1;
+      await this.deps.clock.sleep(MERGE_STATE_WAIT_MS);
+      for (const { pr, ticket } of run.takeMergeStateWaits()) {
+        const now = await this.ticketAfterWait(entry, ticket.ref);
+        if (typeof now === "string") report.notes.push(`${pr}: ${now}; checked again next run`);
+        else await follow(now);
+      }
+    }
+    return left;
+  }
+
+  /** The ticket read afresh after a wait, during which the owner may have held it or changed a gate; or why its PR must wait for the next run. */
+  private async ticketAfterWait(entry: TrackEntry, ref: TicketRef): Promise<Ticket | string> {
+    const t = formatTicketRef(ref);
+    try {
+      const track = (await this.deps.registry.list()).find((e) => sameTicket(e.ref, entry.ref));
+      if (track === undefined || !isDeepStrictEqual([track.switches, track.gateSources], [entry.switches, entry.gateSources])) {
+        return `the settings of ${formatTicketRef(entry.ref)} changed during the wait`;
+      }
+      const { ticket, parent } = await this.deps.tracks.readTicket(ref);
+      return parent !== undefined && sameTicket(parent, entry.ref) ? ticket : `${t} left ${formatTicketRef(entry.ref)} during the wait`;
+    } catch (error) {
+      return `could not read ${t} again (${errorReason(error)})`;
     }
   }
 
