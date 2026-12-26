@@ -303,9 +303,22 @@ describe("the repository's workflows", () => {
     const job = asMap(jobs?.entries.get("sync")) ?? { kind: "map", entries: new Map() };
     expect(scalarValue(job.entries.get("if"))).toBe("github.repository == 'klyro-sh/klyro'");
     expect([...(asMap(job.entries.get("permissions"))?.entries ?? [])]).toEqual([["contents", scalar("read")]]);
-    const [checkout, sync] = stepsOf(job);
+    const [checkout, mint, sync] = stepsOf(job);
     expect(scalarValue(asMap(checkout?.entries.get("with"))?.entries.get("egress-policy"))).toBe("block");
+    // The App's key goes to the step that mints the token and never to the build, which gets a token for the website alone.
+    expect(scalarValue(mint?.entries.get("uses"))).toMatch(/^actions\/create-github-app-token@/);
+    expect(Object.fromEntries([...(asMap(mint?.entries.get("with"))?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)]))).toEqual({
+      "app-id": "${{ secrets.WORKER_BEE_APP_ID }}",
+      "private-key": "${{ secrets.WORKER_BEE_APP_KEY }}",
+      owner: "klyro-sh",
+      repositories: "klyro-sh.github.io",
+      "permission-contents": "write",
+      "permission-pull-requests": "write",
+    });
     expect(scalarValue(sync?.entries.get("run"))).toBe("./zuke syncWebsite");
+    expect([...(asMap(sync?.entries.get("env"))?.entries ?? [])].map(([key, value]) => [key, scalarValue(value)])).toEqual([
+      ["WEBSITE_TOKEN", "${{ steps.token.outputs.token }}"],
+    ]);
   });
 
   it("reads ci.yml's check job with its own read-only permissions", () => {

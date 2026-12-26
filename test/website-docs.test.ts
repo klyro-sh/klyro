@@ -76,6 +76,13 @@ describe("a change to the docs", () => {
     );
   });
 
+  it("rewrites links and reference definitions, and leaves inline code as it is", () => {
+    const text = "[`a`](docs/providers.md) and `[b](docs/gone.md)` and ``c ` [d](docs/gone.md)`` and [e][ref]\n\n[ref]: SPEC.md";
+    expect(withReadme((readme) => `${readme}\n## Links\n\n${text}\n`).get("docs/links.md")).toContain(
+      "[`a`](/docs/add-a-provider/) and `[b](docs/gone.md)` and ``c ` [d](docs/gone.md)`` and [e][ref]\n\n[ref]: https://github.com/klyro-sh/klyro/blob/main/SPEC.md",
+    );
+  });
+
   it("fails when a heading a page is made of is gone, and on a link to a file that is not there", () => {
     expect(() => withReadme((text) => text.replace("\n## Quick start\n", "\n## Fast start\n"))).toThrow('README.md has no heading "Quick start"');
     expect(() => withReadme((text) => `${text}\n## New\n\n[Gone](docs/gone.md)\n`)).toThrow("README.md links to docs/gone.md, which does not exist");

@@ -64,7 +64,7 @@ export interface CommandLike {
   usage(): string;
   readonly registeredArguments: readonly { name(): string; description: string; required: boolean }[];
   readonly options: readonly { flags: string; description: string; hidden: boolean; defaultValue?: unknown }[];
-  readonly commands: readonly CommandLike[];
+  createHelp(): { visibleCommands(command: CommandLike): CommandLike[] };
 }
 
 export interface WebsiteInput {
@@ -215,7 +215,11 @@ function guides(root: string): Page[] {
     let fenced = false;
     const lines = page.body.split("\n").map((line) => {
       if (FENCE.test(line)) fenced = !fenced;
-      return fenced ? line : line.replace(/\]\(([^)\s]+)\)/g, (_, target: string) => `](${link(target, page.source)})`);
+      if (fenced) return line;
+      // An inline code span is matched first, and stays as it is; then a link, or a reference's definition.
+      return line.replace(/(`+)(?!`).*?(?<!`)\1(?!`)|(\]\(|^ {0,3}\[[^\]]+\]: +)([^)\s]+)/g, (all, _ticks, lead?: string, target?: string) =>
+        lead === undefined || target === undefined ? all : `${lead}${link(target, page.source)}`,
+      );
     });
     return { ...page, body: lines.join("\n").trim() };
   });
@@ -230,10 +234,12 @@ interface CommandHelp {
   commands: CommandHelp[];
 }
 
-/** The commands under `parent` that `--help` lists. Commander keeps `hidden` in a private field. */
+/** The commands under `parent` that `--help` lists. */
 function commands(parent: CommandLike, path: string): CommandHelp[] {
-  return parent.commands
-    .filter((command) => command.name() !== "help" && (command as { _hidden?: boolean })._hidden !== true)
+  return parent
+    .createHelp()
+    .visibleCommands(parent)
+    .filter((command) => command.name() !== "help")
     .map((command) => {
       const name = `${path} ${command.name()}`;
       return {

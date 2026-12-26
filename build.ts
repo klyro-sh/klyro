@@ -697,9 +697,23 @@ class KlyroBuild extends Build {
           harden: { egress: "block", allowedEndpoints: BUILD_ENDPOINTS },
           steps: [
             {
+              // The App's key stays in this step: the build and its dependencies get a token for the website alone.
+              name: "Mint a token for the website's repository",
+              id: "token",
+              uses: { ref: "actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e", version: "v3.5.0" },
+              with: {
+                "app-id": "${{ secrets.WORKER_BEE_APP_ID }}",
+                "private-key": "${{ secrets.WORKER_BEE_APP_KEY }}",
+                owner: "klyro-sh",
+                repositories: "klyro-sh.github.io",
+                "permission-contents": "write",
+                "permission-pull-requests": "write",
+              },
+            },
+            {
               name: "Open the website's pull request",
               run: "./zuke syncWebsite",
-              env: { WORKER_BEE_APP_ID: "${{ secrets.WORKER_BEE_APP_ID }}", WORKER_BEE_APP_KEY: "${{ secrets.WORKER_BEE_APP_KEY }}" },
+              env: { WEBSITE_TOKEN: "${{ steps.token.outputs.token }}" },
             },
           ],
         },

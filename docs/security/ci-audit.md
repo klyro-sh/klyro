@@ -95,9 +95,9 @@ Added by [klyro-sh/klyro#185](https://github.com/klyro-sh/klyro/issues/185), gen
 ## `website.yml`: `sync`
 
 - **Triggers:** `push` to `main` only, and only in `klyro-sh/klyro`. Never a pull request.
-- **Secrets:** `WORKER_BEE_APP_ID` and `WORKER_BEE_APP_KEY`, passed to its one step.
+- **Secrets:** `WORKER_BEE_APP_ID` and `WORKER_BEE_APP_KEY`, passed only to the pinned `actions/create-github-app-token` step, which runs before the build installs anything.
 - **Job token:** `contents: read`. The checkout keeps no credentials (`persist-credentials: "false"`).
-- **App token:** [`website/sync.ts`](../../website/sync.ts) mints a klyro-worker-bee App token for `klyro-sh/klyro-sh.github.io` alone, with `contents: write` and `pull_requests: write`. The repository is fixed in the code, so no variable can point the token elsewhere. The token is minted after the docs are rendered, reaches git and gh through their environment, never as an argument, and is written to no file. The App's own key could mint more, which is why egress is blocked to the hosts the launcher, npm, git and gh need.
+- **App token:** that step mints a klyro-worker-bee App token for `klyro-sh/klyro-sh.github.io` alone, with `contents: write` and `pull_requests: write`, and revokes it when the job ends. The build gets this token and never the key, so a compromised dependency could write to the website's repository but not to this one. [`website/sync.ts`](../../website/sync.ts) passes it to git and gh through their environment, never as an argument, and writes it to no file. Egress is blocked to the hosts the launcher, npm, git and gh need.
 - **Ref checked out:** the pushed commit on `main`, no `ref`, with its full history, which dates the changelog.
 - **Code that runs:** that commit's `./zuke syncWebsite`, code already merged into `main`. It loads Klyro's commands and settings to list them and runs none. It clones the website and writes files there, but runs none of its code.
 - **What it can publish:** the pull request it opens merges by itself once the website's required "Build the site" check passes, without a person's review. Its text is this repository's own, reviewed when it merged here.

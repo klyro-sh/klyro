@@ -16,18 +16,17 @@ import { dirname, join } from "node:path";
 import { GhTasks } from "@zuke/gh";
 import { GitTasks } from "@zuke/git";
 
-/** The one repository the token is minted for. Fixed here, so no variable can point the App's credentials elsewhere. */
-const WEBSITE = { owner: "klyro-sh", name: "klyro-sh.github.io" } as const;
-const REPO = `${WEBSITE.owner}/${WEBSITE.name}`;
+/** The one repository the workflow's token can write to. */
+const REPO = "klyro-sh/klyro-sh.github.io";
 const BRANCH = "klyro-sync";
 const BOT = { name: "github-actions[bot]", email: "41898282+github-actions[bot]@users.noreply.github.com" };
 
 export interface SyncDeps {
   env(name: string): string | undefined;
-  /** The files to publish. Rendered before a token exists. */
+  /** The files to publish. */
   render(): Promise<ReadonlyMap<string, string>>;
   git: Pick<typeof GitTasks, "clone" | "checkout" | "add" | "status" | "commit" | "push">;
-  gh: Pick<typeof GhTasks, "appToken" | "run">;
+  gh: Pick<typeof GhTasks, "run">;
 }
 
 /** Git settings as environment variables, so the token is in no process's arguments and in no file. */
@@ -45,9 +44,8 @@ export async function syncWebsite(folder: string, deps: Pick<SyncDeps, "env" | "
   if (deps.env("GITHUB_REPOSITORY") !== "klyro-sh/klyro" || deps.env("GITHUB_REF") !== "refs/heads/main") {
     throw new Error("syncWebsite runs in CI on klyro-sh/klyro's main only; ./zuke websiteDocs writes the same files to dist/website/");
   }
-  const appId = deps.env("WORKER_BEE_APP_ID") ?? "";
-  const appKey = deps.env("WORKER_BEE_APP_KEY") ?? "";
-  if (appId === "" || appKey === "") throw new Error("syncWebsite needs WORKER_BEE_APP_ID and WORKER_BEE_APP_KEY");
+  const token = deps.env("WEBSITE_TOKEN") ?? "";
+  if (token === "") throw new Error("syncWebsite needs WEBSITE_TOKEN, a token that can write to the website's repository");
 
   const files = await deps.render();
   const sha = deps.env("GITHUB_SHA") ?? "";
@@ -70,27 +68,19 @@ export async function syncWebsite(folder: string, deps: Pick<SyncDeps, "env" | "
     }
     const title = `docs: sync from klyro@${sha.slice(0, 7)}`;
     await git.commit((s) => s.dir(dir).config("user.name", BOT.name).config("user.email", BOT.email).message(title));
-
-    const { token } = await gh.appToken((s) =>
-      s
-        .appId(appId)
-        .privateKey(appKey)
-        .owner(WEBSITE.owner)
-        .repositories(WEBSITE.name)
-        .permission("contents", "write")
-        .permission("pull_requests", "write"),
-    );
     await git.push((s) => s.dir(dir).args("--force", "origin", `HEAD:refs/heads/${BRANCH}`).env(pushAuth(token)));
 
     const body = `Written by \`./zuke syncWebsite\` from https://github.com/klyro-sh/klyro/commit/${sha}. It merges once the site builds with it. Change the text in klyro-sh/klyro, not here.`;
     const pr = (...words: string[]) =>
       gh.run((s) => s.command("pr", ...words).repo(REPO).cwd(dir).env({ GH_TOKEN: token }).noThrow().quiet());
-    const created = await pr("create", "--head", BRANCH, "--base", "main", "--title", title, "--body", body);
-    if (created.code !== 0) {
-      if (!created.stderr.includes("already exists")) throw new Error(`could not open the website's pull request: ${created.stderr.trim()}`);
-      const edited = await pr("edit", BRANCH, "--title", title, "--body", body);
-      if (edited.code !== 0) throw new Error(`could not update the website's pull request: ${edited.stderr.trim()}`);
-    }
+    // A fork's branch can have the same name; its pull request is not ours.
+    const listed = await pr("list", "--head", BRANCH, "--json", "number,isCrossRepository", "--jq", ".[] | select(.isCrossRepository | not) | .number");
+    if (listed.code !== 0) throw new Error(`could not look for the website's pull request: ${listed.stderr.trim()}`);
+    const written =
+      listed.stdout.trim() === ""
+        ? await pr("create", "--head", BRANCH, "--base", "main", "--title", title, "--body", body)
+        : await pr("edit", BRANCH, "--title", title, "--body", body);
+    if (written.code !== 0) throw new Error(`could not open or update the website's pull request: ${written.stderr.trim()}`);
     // GitHub refuses --auto when the website's main requires no check: a sync must never merge unbuilt.
     const merged = await pr("merge", BRANCH, "--auto", "--squash");
     if (merged.code !== 0) throw new Error(`the website's pull request is open, but its merge could not be queued: ${merged.stderr.trim()}`);

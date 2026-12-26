@@ -24,8 +24,17 @@ jobs:
           persist-credentials: "false"
           allowed-endpoints: "nodejs.org:443 registry.npmjs.org:443 github.com:443 api.github.com:443 codeload.github.com:443 objects.githubusercontent.com:443 release-assets.githubusercontent.com:443"
           fetch-depth: "0"
+      - name: "Mint a token for the website's repository"
+        id: token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          app-id: "${{ secrets.WORKER_BEE_APP_ID }}"
+          private-key: "${{ secrets.WORKER_BEE_APP_KEY }}"
+          owner: klyro-sh
+          repositories: klyro-sh.github.io
+          permission-contents: write
+          permission-pull-requests: write
       - name: "Open the website's pull request"
         run: ./zuke syncWebsite
         env:
-          WORKER_BEE_APP_ID: "${{ secrets.WORKER_BEE_APP_ID }}"
-          WORKER_BEE_APP_KEY: "${{ secrets.WORKER_BEE_APP_KEY }}"
+          WEBSITE_TOKEN: "${{ steps.token.outputs.token }}"
