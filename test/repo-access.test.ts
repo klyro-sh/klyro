@@ -1,14 +1,14 @@
 /**
  * GitHub's repo access (klyro-sh/klyro#279): the git credential options, the
- * URLs, the origin check, and the `gh` calls for clone, push access and
- * sign-in, with no token on any command line.
+ * URLs, the origin check, and the `gh` calls for clone, push and read
+ * access and sign-in, with no token on any command line.
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { repoAccess } from "../src/codehost/access.js";
+import { type ReadAccess, repoAccess } from "../src/codehost/access.js";
 import { repoAccessFor, repoAccessForRepo } from "../src/codehost/registry.js";
 import { printableOrigin } from "../src/github/repo-access.js";
 import { changeUrl, parseChangeRef, parseTicketRef } from "../src/refs.js";
-import type { Runner, RunOptions } from "../src/exec.js";
+import type { Runner, RunOptions, RunResult } from "../src/exec.js";
 
 const github = repoAccess.github;
 
@@ -18,11 +18,11 @@ interface Call {
   readonly options: RunOptions | undefined;
 }
 
-function recorder(answer: { code: number; stdout?: string } = { code: 0 }) {
+function recorder(answer: Partial<RunResult> = {}) {
   const calls: Call[] = [];
   const run: Runner = async (program, args, options) => {
     calls.push({ program, args: [...args], options });
-    return { code: answer.code, stdout: answer.stdout ?? "", stderr: "" };
+    return { code: 0, stdout: "", stderr: "", ...answer };
   };
   return { run, calls };
 }
@@ -242,6 +242,31 @@ describe("repoAccess.github processes", () => {
     expect(await github.canPush(run, "o/r")).toBe(access === "yes");
   });
 
+  it.each<[string, ReadAccess["visibility"], Partial<RunResult>]>([
+    ["yes", "public", { stdout: "true\npublic\n" }],
+    ["yes", "private", { stdout: "true\nprivate\n" }],
+    ["yes", "private", { stdout: "true\ninternal\n" }],
+    ["no", "private", { stdout: "false\nprivate\n" }],
+    ["not-found", "unknown", { code: 1, stderr: "gh: Not Found (HTTP 404)" }],
+    ["unknown", "unknown", { code: 1, stderr: "gh: Bad Gateway (HTTP 502)" }],
+    ["unknown", "unknown", { code: 124, stderr: "gh: timed out after 30000 ms" }],
+    ["unknown", "unknown", { code: 127, stderr: "gh: not found" }],
+    // What a failed call printed does not count.
+    ["unknown", "unknown", { code: 1, stdout: "true\npublic\n" }],
+    // gh prints an empty line for a null: neither answer may slip into the other's place.
+    ["unknown", "public", { stdout: "\npublic\n" }],
+    ["yes", "unknown", { stdout: "true\n\n" }],
+    ["yes", "unknown", { stdout: "true\nsecret\n" }],
+    ["unknown", "unknown", { stdout: "public\ntrue\n" }],
+    ["unknown", "unknown", { stdout: "" }],
+  ])("reads %s and %s from one gh api call that answers %j", async (access, visibility, answer) => {
+    const { run, calls } = recorder(answer);
+    expect(await github.readAccess(run, "o/r")).toEqual({ access, visibility });
+    expect(calls.map((c) => ({ program: c.program, args: c.args, timeoutMs: c.options?.timeoutMs }))).toEqual([
+      { program: "gh", args: ["api", "repos/o/r", "--jq", ".permissions.pull, .visibility"], timeoutMs: 30_000 },
+    ]);
+  });
+
   it("is signed in only when gh auth status exits 0", async () => {
     const ok = recorder({ code: 0 });
     expect(await github.signedIn(ok.run)).toBe(true);
@@ -276,6 +301,7 @@ describe("repoAccess.github and a token in the environment", () => {
     const started: string[][] = [];
     await github.clone(run, "o", "r", "/d");
     await github.canPush(run, "o/r");
+    await github.readAccess(run, "o/r");
     await github.signedIn(run);
     await github.signIn(async (program, args) => {
       started.push([program, ...args]);

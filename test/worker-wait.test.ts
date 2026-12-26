@@ -12,6 +12,8 @@ import { DecisionStore } from "../src/decisions/store.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { parseTicketRef } from "../src/refs.js";
 import { SessionService } from "../src/sessions/service.js";
+import { FakeGitHub } from "./fake-github.js";
+import { TrackRegistry } from "../src/tracks/registry.js";
 import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { EMPTY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
@@ -20,7 +22,7 @@ const T0 = Date.UTC(2026, 11, 10, 12, 0, 0);
 const SEC = 1000;
 const MIN = 60_000;
 const S = "klyro-worker-o-r-2";
-const WORKER_ENV = { KLYRO_SESSION: S, KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2" };
+const WORKER_ENV = { KLYRO_SESSION: S, KLYRO_ROLE: "worker", KLYRO_REF: "o/r#2", GITHUB_TOKEN: "test-token" };
 
 /** One clone with a linked worktree, made by real git, shared by the suite. */
 let repo: { repoDir: string; wt: string; head: string };
@@ -90,6 +92,9 @@ async function cli(options: { env?: Record<string, string>; role?: "worker" | "m
     return { code: 0, stdout: "", stderr: "" };
   };
   const clock = new FakeClock(T0);
+  const gh = new FakeGitHub();
+  /** Set to answer GitHub's calls another way. */
+  const network: { fetch?: typeof fetch } = {};
   const detached: string[][] = [];
   let out = "";
   const exec = async (args: string[], stdin: object | string = "", env: Record<string, string> = options.env ?? WORKER_ENV) => {
@@ -107,6 +112,7 @@ async function cli(options: { env?: Record<string, string>; role?: "worker" | "m
       },
       fail: () => {},
       interactive: async () => 0,
+      github: { fetch: (...args) => (network.fetch ?? gh.fetch)(...args), throttle: false },
       stdin: async () => (typeof stdin === "string" ? stdin : JSON.stringify(stdin)),
     });
     program.exitOverride();
@@ -115,7 +121,7 @@ async function cli(options: { env?: Record<string, string>; role?: "worker" | "m
   };
   const wait = () => readWait(paths.stateDir, S);
   const hook = (name: string, input: object = {}) => exec(["hook", name], { transcript_path: "/p/t.jsonl", ...input });
-  return { exec, hook, wait, paths, clock, sent, detached, screen, alive, gitCalls, dir: paths.stateDir };
+  return { exec, hook, wait, paths, clock, sent, detached, screen, alive, gitCalls, gh, network, dir: paths.stateDir };
 }
 
 type Cli = Awaited<ReturnType<typeof cli>>;
@@ -179,8 +185,13 @@ describe("klyro worker waiting", () => {
   });
 
   describe("on another ticket", () => {
-    const tracked = async (tickets: Record<string, string>) => {
+    /** The clerk's record of `tickets`; GitHub has the same, but for those `now` names, which o/r#1, the one track here, holds too. */
+    const tracked = async (tickets: Record<string, string>, now: Record<string, string> = {}) => {
       const k = await cli();
+      await new TrackRegistry(join(k.paths.configDir, "tracks.json")).add(parseTicketRef("o/r#1"), new Date(T0));
+      const onGitHub = { ...tickets, ...now };
+      for (const [ref, status] of Object.entries(onGitHub)) k.gh.addIssue(ref, { labels: [`klyro:${status}`], state: status === "done" ? "CLOSED" : "OPEN" });
+      k.gh.addIssue("o/r#1", { labels: ["klyro:track"], subIssues: Object.keys(onGitHub) });
       await mkdir(k.dir, { recursive: true });
       const entries = Object.entries(tickets).map(([ref, status]) => [ref, { track: "o/r#1", status, closed: status === "done", ciPending: false }]);
       await writeFile(join(k.dir, "clerk.json"), JSON.stringify({ ...emptyState(), tickets: Object.fromEntries(entries) }));
@@ -201,6 +212,7 @@ describe("klyro worker waiting", () => {
       await refuses(["ticket"], /name the ticket/);
       await refuses(["ci", "o/r#3"], /only .* takes a ticket/);
       await refuses(["ticket", "o/r#2"], /your own ticket/);
+      k.gh.addIssue("o/r#9", { labels: ["klyro:working"] });
       await refuses(["ticket", "o/r#9"], /not a ticket of any track/);
       await refuses(["ticket", "o/r#4"], /already done or closed/);
       await refuses(["ticket", "o/r#5"], /is ready: no one works on it yet/);
@@ -210,6 +222,46 @@ describe("klyro worker waiting", () => {
         await recordWait(k.dir, session, { on: "ticket", at: T0, ticket });
       }
       await refuses(["ticket", "o/r#6"], /waits on your ticket/);
+      expect(await k.wait()).toBeUndefined();
+    });
+
+    it("records a ticket the runner claimed, or the manager added, after the clerk last ran", async () => {
+      for (const stale of [{ "o/r#3": "new" }, { "o/r#3": "ready" }, {}]) {
+        const k = await tracked({ "o/r#2": "working", ...stale }, { "o/r#3": "working" });
+        expect(await k.exec(["worker", "waiting", "ticket", "o/r#3"])).toContain("Recorded: you wait on o/r#3.");
+        expect(await k.wait()).toEqual({ version: 1, on: "ticket", at: T0, ticket: "o/r#3" });
+      }
+    });
+
+    it("asks GitHub nothing about a ticket the clerk has under way, and once about another", async () => {
+      const k = await tracked({ "o/r#2": "working", "o/r#3": "held" }, { "o/r#4": "review" });
+      await k.exec(["worker", "waiting", "ticket", "o/r#3"]);
+      expect(k.gh.requests).toEqual([]);
+      await k.exec(["worker", "waiting", "ticket", "o/r#4"]);
+      expect(k.gh.requests).toMatchObject([{ method: "POST", path: "/graphql" }]);
+    });
+
+    it("refuses a working ticket on no track that runs here, and one that cannot be read, and records nothing", async () => {
+      const k = await tracked({ "o/r#2": "working" });
+      k.gh.addIssue("o/r#8", { labels: ["klyro:working"] });
+      k.gh.addIssue("o/r#50", { labels: ["klyro:track"], subIssues: ["o/r#7"] });
+      k.gh.addIssue("o/r#7", { labels: ["klyro:working"] });
+      for (const ref of ["o/r#8", "o/r#7"]) await expect(k.exec(["worker", "waiting", "ticket", ref])).rejects.toThrow(/not a ticket of any track/);
+      await expect(k.exec(["worker", "waiting", "ticket", "o/r#99"])).rejects.toThrow(/could not be read now \(it was not found\); nothing was recorded/);
+      expect(await k.wait()).toBeUndefined();
+    });
+
+    it("says why the ticket could not be read in its own words, never the tracker's", async () => {
+      const k = await tracked({ "o/r#2": "working" });
+      const refusal = async (answer: typeof fetch) => {
+        k.network.fetch = answer;
+        return k.exec(["worker", "waiting", "ticket", "o/r#4"]).then(() => "", (e: Error) => e.message);
+      };
+      const down = await refusal(async () => new Response(JSON.stringify({ message: "secret detail" }), { status: 401, headers: { "content-type": "application/json" } }));
+      expect(down).toMatch(/could not be read now \(the tracker answered HTTP 401\); nothing was recorded/);
+      const odd = await refusal(async () => new Response(JSON.stringify({ data: { repository: { issue: { secret: "detail" } } } }), { status: 200, headers: { "content-type": "application/json" } }));
+      expect(odd).toMatch(/^Klyro failed on o\/r#4 with an unexpected \w+; nothing was recorded\. Log it with/);
+      expect(down + odd).not.toMatch(/secret|detail/);
       expect(await k.wait()).toBeUndefined();
     });
 

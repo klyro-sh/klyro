@@ -8,7 +8,7 @@ import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
 import { decisionOpen } from "./decision-wait.js";
-import { sleepsOnWait } from "./sleeping-waits.js";
+import { sleepsOnWait, type TracksRead } from "./sleeping-waits.js";
 import { isOver } from "./ticket-wait.js";
 import { checksDoneLine, decisionOverLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
@@ -514,7 +514,7 @@ export class Clerk {
     const trackNames = kept.map((e) => formatTicketRef(e.ref));
     const active = new Set(kept.filter((e) => !e.switches.paused).map((e) => formatTicketRef(e.ref).toLowerCase()));
     const resumed = await resumeSignedIn(this.deps, state, report, left, active);
-    const told = await this.watchSessions(state, report, left, trackNames, resumed);
+    const told = await this.watchSessions(state, report, left, trackNames, resumed, facts);
     // Folder-trust questions: local inputs only, so they run when GitHub cannot be reached.
     await watchTrust(this.deps, state, report, left, trackNames);
     // Stalled sessions: local inputs and this run's reads only, so it runs when GitHub cannot be reached.
@@ -639,7 +639,7 @@ export class Clerk {
    * (`managerKey`), so an outage never loops between the manager and the
    * worker. A worker question is already an event (`klyro worker ask`).
    */
-  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>): Promise<Set<string>> {
+  private async watchSessions(state: ClerkState, report: ClerkReport, sessions: readonly SessionView[], tracks: readonly string[], resumed: ReadonlySet<string>, read: TracksRead): Promise<Set<string>> {
     const now = this.deps.clock.now();
     /** Workers that got a carry-on line or a nudge this run: no event, no escalation, and no watchdog message for them this run. */
     const lined = new Set<string>(resumed);
@@ -658,7 +658,7 @@ export class Clerk {
         continue;
       }
       // Asleep until another ticket ends or the owner answers a decision, which this clerk follows: nothing for its manager to clear.
-      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, state.tickets, this.deps.inbox?.store, worker.record.name, now))) continue;
+      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, worker.record.name, { tickets: state.tickets, decisions: this.deps.inbox?.store, now, tracks, read }))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
