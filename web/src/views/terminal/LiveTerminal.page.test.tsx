@@ -122,7 +122,7 @@ describe("the open session's header and its live terminal", () => {
       cleanup();
     }
     expect(lines).toEqual(
-      ["Manager (Portal)", "Manager (Runtimes)", "Fix it o/r#5 (Portal)", "Fix it o/r#6 (Portal)"].map((label) => `Click the terminal to type into ${label}. Cmd/Ctrl+F finds text.`),
+      ["Manager (Portal)", "Manager (Runtimes)", "Fix it o/r#5 (Portal)", "Fix it o/r#6 (Portal)"].map((label) => `Click the terminal to type into ${label}; Cmd/Ctrl+Escape stops. Cmd/Ctrl+F finds text.`),
     );
   });
 

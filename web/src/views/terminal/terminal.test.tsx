@@ -179,7 +179,7 @@ describe("terminal helpers", () => {
     expect(FINAL_TERMINAL_CLOSE.has(1008)).toBe(true);
     expect(FINAL_TERMINAL_CLOSE.has(1011)).toBe(false);
     expect(FINAL_TERMINAL_CLOSE.has(1006)).toBe(false);
-    expect(statusText("s", false, { kind: "stopped", why: "no Klyro session named s" })).toBe("Not connected: no Klyro session named s. Reload the page to try again.");
+    expect(statusText("s", false, { kind: "stopped", why: "no Klyro session named s" }, false)).toBe("Not connected: no Klyro session named s. Reload the page to try again.");
   });
 
   it("sends only the owner's typing while the terminal has focus, never xterm's own replies", () => {
@@ -201,10 +201,16 @@ describe("terminal helpers", () => {
     expect(serverError("garbage")).toBeUndefined();
   });
 
+  it("says at rest how to type, and how to stop only on a wide window", () => {
+    expect(statusText("s", false, { kind: "live" }, false)).toBe("Click the terminal to type into s; Cmd/Ctrl+Escape stops. Cmd/Ctrl+F finds text.");
+    expect(statusText("s", false, { kind: "live" }, true)).toBe("Click the terminal to type into s. Cmd/Ctrl+F finds text.");
+  });
+
   it("says when every key goes to the session", () => {
-    expect(statusText("s", true, { kind: "live" })).toBe("Typing into s: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.");
-    expect(statusText("s", false, { kind: "live" })).toMatch(/^Click the terminal to type into s/);
-    expect(statusText("s", false, { kind: "retrying", inSeconds: 4, why: "gone" })).toBe("Not connected (gone); showing the screen every second and trying again in 4 s.");
+    for (const narrow of [false, true]) {
+      expect(statusText("s", true, { kind: "live" }, narrow)).toBe("Typing into s: every key goes to it. Cmd/Ctrl+Escape or a click outside stops.");
+    }
+    expect(statusText("s", false, { kind: "retrying", inSeconds: 4, why: "gone" }, false)).toBe("Not connected (gone); showing the screen every second and trying again in 4 s.");
   });
 });
 
@@ -436,7 +442,8 @@ describe("Sessions page", () => {
     }
   });
 
-  it("offers Stop for every session, and in More what its state allows, each with its dialog and command", async () => {
+  it.each([1280, 720])("offers Stop for every session, and in More what its state allows, each with its dialog and command, at %ipx", async (width) => {
+    window_.resize(width);
     await show();
     fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
     fireEvent.click(pane().getByRole("button", { name: "Stop" }));
