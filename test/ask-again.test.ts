@@ -7,7 +7,7 @@ import type { LinkedPull } from "../src/codehost/codehost.js";
 import { PasskeyStore, Signer } from "../src/decisions/passkey.js";
 import { DecisionStore } from "../src/decisions/store.js";
 import { findingQuestion, findingQuestionId, type HeldFinding } from "../src/pipeline/held-findings.js";
-import { ASK_AGAIN_MANAGER_ONLY } from "../src/owner-only.js";
+import { ASK_AGAIN_MANAGER_ONLY, MANAGER_NOT_CONFIRMED } from "../src/owner-only.js";
 import { parseChangeRef, parseTicketRef } from "../src/refs.js";
 import { launchRecordFile } from "../src/sessions/service.js";
 import { FakeGitHub } from "./fake-github.js";
@@ -94,7 +94,7 @@ async function world() {
   };
   const files = async () => Promise.all((await readdir(dir)).filter((f) => f.endsWith(".json")).sort().map(async (f) => [f, await readFile(join(dir, f), "utf8")]));
   const again = (reason = "The API has no such call", id = ASKED) => klyro("decision", "ask-again", id, "--reason", reason);
-  return { gh, pull, env, store, inbox, post, sign, fixed, session, files, again, klyro };
+  return { gh, pull, env, store, inbox, post, sign, fixed, session, files, again, klyro, stateDir: paths.stateDir };
 }
 type World = Awaited<ReturnType<typeof world>>;
 
@@ -168,6 +168,24 @@ describe("klyro decision ask-again", () => {
     const before = await w.files().catch(() => []);
     await expect(w.again(reason, id)).rejects.toThrow(message);
     expect(await w.files().catch(() => [])).toEqual(before);
+  });
+
+  it("tells a manager an older Klyro started to be started again, and no other session", async () => {
+    const w = await world();
+    await w.fixed();
+    await w.session("manager", TRACK);
+    // Its launch record has no folders, as before managers got them.
+    const file = launchRecordFile(w.stateDir, "s1");
+    const record = JSON.parse(await readFile(file, "utf8"));
+    const { KLYRO_CONFIG_DIR: _config, KLYRO_STATE_DIR: _state, ...env } = record.env;
+    await writeFile(file, JSON.stringify({ ...record, env }));
+    await expect(w.again()).rejects.toThrow(`${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}`);
+    // Another track's manager, and other roles on this very track, get the plain refusal.
+    for (const [role, track] of [["manager", "o/r#7"], ["worker", TRACK], ["triage", TRACK]] as const) {
+      await w.session(role, track);
+      const refusal = await w.again().then(() => "not refused", (error: Error) => error.message);
+      expect(refusal, `${role} of ${track}`).toBe(ASK_AGAIN_MANAGER_ONLY);
+    }
   });
 
   it("leaves a question asked again the clerk's: no session posts one, marks it acted on or withdraws it", async () => {
