@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { parseConfig } from "../src/config.js";
-import { commandStart, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
+import { commandStart, CREDENTIAL_TOOL_REASON, FREE_TEXT_COMMANDS, GH_ATTACH_REASON, ghCallCounts, ghInLoopReason, ghReadCount, ghPollReason, ghWatchReason, guardBash, guardFile, HELPER_ENVIRONMENT_REASON, LENGTH_REASON, outsideCallPattern, PLAIN_CALL_REASON, pluginDir, PULL_BRANCH_REASON, readHeredocs, readHeredocsExactly, readSubstitutions, sessionStartContext, SUBSTITUTION_REASON, withoutQuoted } from "../src/plugin/hooks.js";
 import { isListedCommand } from "../src/plugin/listed-commands.js";
 import { type BudgetLoader, runGuardHook } from "../src/plugin/guard-hook.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
@@ -1677,6 +1677,58 @@ describe("guardBash", () => {
     expect(guardFile("/w/app/2/.env", context)).toBeUndefined();
     expect(guardFile("/w/app/2/src/index.ts", context)).toBeUndefined();
     expect(guardFile("", context)).toBeUndefined();
+  });
+});
+
+describe("the keychain folder and the credential tools", () => {
+  const ROLES = ["worker", "manager", "triage"] as const;
+
+  it.each(["ls ~/Library/Keychains", "cat ~/Library/Keychains/x", "cat ~/library/keychains/x", "cat ~/Library//Keychains/x"])("refuses the folder for every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toMatch(/^Klyro sessions never read or copy credentials/);
+  });
+
+  it("refuses a file tool's path in the folder", () => {
+    for (const path of ["~/Library/Keychains/x", "/Users/me/Library/Keychains/x", "/Users/me/library//keychains/x"]) {
+      expect(guardFile(path, { home: "/Users/me" }), path).toMatch(/^Klyro sessions never read or copy credentials/);
+    }
+  });
+
+  it.each([
+    "security list-keychains",
+    "/usr/bin/security list-keychains",
+    "A=1 security list-keychains",
+    "env A=1 security list-keychains",
+    "/usr/bin/env -u A security list-keychains",
+    "true && security list-keychains",
+    "(security list-keychains)",
+    "if security list-keychains; then true; fi",
+    'echo "$(security list-keychains)"',
+    "secret-tool search a b",
+    "git credential fill",
+    "git -C . credential fill",
+    "git --no-pager credential fill",
+    "git --git-dir .git credential fill",
+    "/usr/bin/git credential fill",
+    "git credential-store get",
+    "git-credential-store get",
+    "/usr/libexec/git-core/git-credential-store get",
+    "gh auth git-credential get",
+  ])("refuses the tool for every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toBe(CREDENTIAL_TOOL_REASON);
+  });
+
+  it.each([
+    "npm run security",
+    "cd security",
+    "git add docs/security/x.md",
+    "grep -rn security src",
+    "security-scan --version",
+    "./scripts/security --check",
+    "git log --grep credential",
+    "git config --get credential.helper",
+    "git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push",
+  ])("allows for every role: %s", (command) => {
+    for (const role of ROLES) expect(guardBash(command, role), role).toBeUndefined();
   });
 });
 

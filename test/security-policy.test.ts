@@ -80,6 +80,7 @@ const REMOVED_EXCLUDED: readonly string[] = [
  * and for what is inside it.
  */
 const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> = [
+  ["~/.terraform.d/credentials.tfrc.json", "~/Library/Keychains"],
   ["~/.claude/.credentials.json", "~/.codex/auth.json"],
   ["~/.codex/auth.json", "~/.pi/agent/auth.json"],
   ["~/.pi/agent/auth.json", "~/.local/share/rec/clients/pi/user/auth.json"],
