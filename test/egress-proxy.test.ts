@@ -308,8 +308,8 @@ describe("the head of a plain request", () => {
     const target = await web();
     const proxy = await start(["allowed.test", `127.0.0.1:${target.port}`]);
     const response = await send(proxy, `GET http://Allowed.test.:${target.port}/ ${version}\r\n${headers}Connection: close\r\n${AUTH}\r\n`);
-    if (status(response) === 400) expect(net.dialed).toEqual([]);
-    else expect(values(target.requests[0]!, "host")).toEqual([`allowed.test:${target.port}`]);
+    expect(status(response)).toBe(200);
+    expect(values(target.requests[0]!, "host")).toEqual([`allowed.test:${target.port}`]);
   });
 
   it("loses the headers its Connection names", async () => {
