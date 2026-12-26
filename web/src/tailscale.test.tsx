@@ -14,7 +14,7 @@ import { dismissed, removePasskey, stubPasskey } from "./test-passkey";
 import { AREAS } from "./views/settings/areas";
 import { settingLabel } from "./views/settings/SettingRow";
 import { BLIND_PICK_MODEL, CHOICES, configView, helperRoles, SETTINGS_VIEW } from "./views/settings/test-defaults";
-import { CHANGED, expectRow, outside } from "./views/settings/test-row";
+import { CHANGED, expectRow, fill, outside } from "./views/settings/test-row";
 import { flipKey, saveKey, saveLabel } from "./views/settings/test-bar";
 
 configure({ asyncUtilTimeout: 3_000 });
@@ -122,7 +122,7 @@ async function open(path: string, remote = true) {
 }
 
 const save = async (label: string, value: string) => {
-  fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fill(screen.getByLabelText(label), value);
   await saveLabel(label);
 };
 const MAPPING = { workspace: "acme", prefix: "APP", team: "11111111-1111-4111-8111-111111111111", repo: "o/r" };

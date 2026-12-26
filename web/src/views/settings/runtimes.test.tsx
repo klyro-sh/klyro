@@ -342,7 +342,7 @@ describe("the form that adds a runtime", () => {
     fill("new-one", "codex", { command: "/opt/codex" });
     await click(addButton());
     expect(formStatus()).toBe("Not changed: a runtime with this id is there");
-    expect(["id", "kind", "command"].map((name) => formField(name).value)).toEqual(["new-one", "codex", "/opt/codex"]);
+    expect([formField("id").value, chosen(formField("kind")), formField("command").value]).toEqual(["new-one", "codex", "/opt/codex"]);
     expect(card("new-one")).toBeNull();
   });
 });
@@ -430,7 +430,7 @@ describe("the default runtime", () => {
   it("shows and explains a saved one that runs no sessions, and sends nothing by itself", async () => {
     names[KEY] = "cx";
     await open("/settings?section=roles");
-    expect(input(KEY).value).toBe("cx");
+    expect(chosen(input(KEY))).toBe("cx");
     expect(options("Default runtime")).toEqual(["cx", "claude-code", "second"]);
     expect(within(rowOf(KEY)).getByText(/^cx runs no sessions, so/)).toBeTruthy();
     expect(saveOf(KEY)).toBeNull();
@@ -441,7 +441,7 @@ describe("the default runtime", () => {
     workerOnly = "cx";
     names[KEY] = "cx";
     await open("/settings?section=roles");
-    expect(input(KEY).value).toBe("cx");
+    expect(chosen(input(KEY))).toBe("cx");
     expect(labels("Default runtime")).toEqual(["cx (runs only worker sessions)", "claude-code", "second"]);
     expect(within(rowOf(KEY)).getByText("cx runs only worker sessions, so the other roles cannot start on it. Pick another runtime.")).toBeTruthy();
   });
@@ -452,7 +452,7 @@ describe("the default runtime", () => {
     type(input(KEY), "second");
     await press(KEY);
     expect(resultOf(KEY)).toBe("Not changed: second is gone");
-    expect(input(KEY).value).toBe("second");
+    expect(chosen(input(KEY))).toBe("second");
   });
 });
 
@@ -470,7 +470,7 @@ describe("a session role's runtime", () => {
     names["sessions.manager.runtime"] = "cx";
     await open("/settings?section=roles");
     expect(labels("Manager runtime")).toEqual(["Default (claude-code)", "cx (cannot run manager sessions)", "claude-code", "second"]);
-    expect(input("sessions.manager.runtime").value).toBe("cx");
+    expect(chosen(input("sessions.manager.runtime"))).toBe("cx");
     expect(saveOf("sessions.manager.runtime")).toBeNull();
     expect(bodies()).toEqual([]);
   });
