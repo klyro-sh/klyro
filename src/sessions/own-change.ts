@@ -354,7 +354,8 @@ function newestRuns(runs: readonly HeadRun[]): HeadRun[] {
 
 /**
  * The failed runs of `branch` this command names but never re-runs, as another
- * event started them: the newest run of each workflow and event.
+ * event started them: the newest run of each workflow and event. An AI review
+ * asked for by comment runs on the default branch's commit, so it is never here.
  */
 function otherEventRuns(runs: readonly HeadRun[], branch: string): HeadRun[] {
   return newestRuns(runs.filter((run) => run.headBranch === branch && !OWN_EVENTS.has(run.event))).filter((run) => run.status === "completed" && RERUNNABLE.has(run.conclusion));
@@ -470,7 +471,7 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
   for (const run of otherEventRuns(runs, branch)) {
-    const what = `ended as ${run.conclusion ?? "failed"}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change; for an AI review, ${run.conclusion === "cancelled" ? "check first that no newer review runs or gave its result, then " : ""}ask for the review again the way the repo does, else ${ASK}`;
+    const what = `ended as ${run.conclusion ?? "failed"}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change; for an AI review, check first that no newer review runs or gave its result, then ask for the review again the way the repo does, else ${ASK}`;
     left.push({ left: what });
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
