@@ -178,19 +178,21 @@ const HTML_TAGS = new Set(
 const DROPDOWN_TAGS = new Set(["select", "option"]);
 /** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
 const HOLE = "x-hole";
+/** A pseudo-class with an argument that is no selector, such as `:nth-child(odd)`. */
+const NO_SELECTOR_INSIDE = /:(?!(?:is|not|where|has)\()[\w-]+\([^()]*\)/g;
 
 /**
  * Whether `text` reads as a CSS selector that names the tag `select` or `option`: without its quoted parts, attributes,
  * classes, ids and pseudo-classes, only tags are left, and one of them is that tag. Any other word makes it a sentence.
- * It does not see a selector with an escaped character, one with a word in a pseudo-class that is no tag
- * (`:nth-child(odd)`), or one put together from several strings; a tag by itself is a word, so it is none.
+ * It does not see a selector with an escaped character, or one put together from several strings; a tag by itself is a
+ * word, so it is none.
  */
 function selectsDropdownTag(text: string): boolean {
   if (/^\s*[a-z]+\s*$/i.test(text)) return false;
-  const bare = text.replace(/"[^"]*"|'[^']*'/g, "").replace(/\[[^\]]*\]|::?[\w-]+|[.#][\w-]+/g, " ");
+  const bare = text.replace(/"[^"]*"|'[^']*'/g, "").replace(NO_SELECTOR_INSIDE, " ").replace(/\[[^\]]*\]|::?[\w-]+|[.#][\w-]+/g, " ");
   // "a select" is an article and a noun: a link holds no control.
   if (/(^|\s)a\s+[a-z]/i.test(bare)) return false;
-  const words = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE && !/^\d/.test(word));
+  const words = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE);
   // A selector's tags are in one case; "Menu option" is a label.
   const tags = words.map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word));
   return tags.every((tag) => HTML_TAGS.has(tag)) && tags.some((tag) => DROPDOWN_TAGS.has(tag));
