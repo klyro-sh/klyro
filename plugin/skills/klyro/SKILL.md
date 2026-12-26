@@ -32,7 +32,7 @@ Run `klyro <command> --help` for each command's options.
 | List sessions and their state | `klyro session list` |
 | Message a session | `klyro session send <session-or-ticket> "<message>"` |
 | Compact an idle session of your track | `klyro session compact <session>` |
-| Record what you wait on before ending a turn (worker) | `klyro worker waiting <ci|review|compact>`, or `klyro worker waiting ticket <ref>` for another ticket to be done |
+| Record what you wait on before ending a turn (worker) | `klyro worker waiting <ci|review|compact>`, `klyro worker waiting ticket <ref>` for another ticket to be done, or `klyro worker waiting decision <id>` for the owner to answer a decision |
 | Read a session's screen | `klyro session peek <session-or-ticket>` |
 | Wait for a track's events | `klyro events wait <track>`, then `klyro events ack <track> <id>` |
 | See what the runner would claim | `klyro runner --peek` |

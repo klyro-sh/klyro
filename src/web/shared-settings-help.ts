@@ -31,7 +31,7 @@ export type SettingRisk = "low" | "high";
  * - "now": the next command or scheduled run that reads it (each reads the config afresh);
  * - "next-session": sessions started after the change; running sessions keep what they started with;
  * - "restart": once `klyro inbox serve` restarts;
- * - "remote-setup": when `klyro remote setup` next adds a route, so once remote access was turned off and is set up.
+ * - "remote-setup": when `klyro remote setup` next runs; for `remote.httpsPort`, when it next adds a route with no port named.
  */
 export type SettingTakesEffect = "now" | "next-session" | "restart" | "remote-setup";
 
@@ -79,11 +79,16 @@ export interface SettingHelp {
 
 export type SettingsHelp = Readonly<Record<string, SettingHelp>>;
 
-/** How a saved remote port comes into use, for both ports. */
-const REMOTE_PORT_STEPS =
-  "To use the new port, turn remote access off if it is on, then set it up. " +
+/** How a saved `remote.httpsPort` comes into use. */
+const HTTPS_PORT_STEPS =
+  "To move a route that is in place, set up again with the port named: klyro remote setup --https-port <port>, or the port field of Set up. " +
   "When the Tailscale address changes, its port included, each device registers its passkey again with a new code. " +
-  "Turn off reports a route it left: run klyro remote off again once Tailscale runs, or, for a route that stays, remove it in tailscale serve yourself or set up on a free port with klyro remote setup --https-port <port>.";
+  "Set up removes the old route only when it is still exactly the one Klyro added, and says so when it leaves one.";
+
+/** How a saved `remote.port` comes into use. */
+const BACKEND_PORT_STEPS =
+  "To use the new port, set up remote access again: the route Klyro added gets the new port and keeps its Tailscale address, so no device registers again. " +
+  "A route Klyro did not add, or one that was changed, is left as it is, and set up then takes another HTTPS port: the Tailscale address changes, so each device registers its passkey again with a new code.";
 
 const EFFORT_OPTIONS: readonly SettingOption[] = [
   { value: "low", text: "Fastest and cheapest; little thinking before acting." },
@@ -713,7 +718,7 @@ const CONFIG_HELP: SettingsHelp = {
   "remote.port": {
     title: "Remote backend port",
     what: "The loopback port tailscale serve proxies to; nothing else reaches it. Set up reads it, and Klyro listens on the port of the route that set up recorded, so saving a new one moves nothing by itself.",
-    when: `Change it when another program already uses the port. ${REMOTE_PORT_STEPS}`,
+    when: `Change it when another program already uses the port. ${BACKEND_PORT_STEPS}`,
     default: "6780.",
     units: "port",
     range: { min: 1024, max: 65535 },
@@ -726,7 +731,7 @@ const CONFIG_HELP: SettingsHelp = {
   "remote.httpsPort": {
     title: "Remote HTTPS port",
     what: "The HTTPS port klyro remote setup tries when 443 is taken in your own serve config. It is read only when set up adds a route: a route in place keeps its port, so saving a new one moves nothing by itself.",
-    when: `Change it when 8443 is taken too. ${REMOTE_PORT_STEPS}`,
+    when: `Change it when 8443 is taken too. ${HTTPS_PORT_STEPS}`,
     default: "8443.",
     units: "port",
     range: { min: 1, max: 65535 },

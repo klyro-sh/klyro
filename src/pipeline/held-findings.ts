@@ -450,8 +450,8 @@ export function findingQuestion(track: string, ticket: string, pull: Pick<Linked
       {
         id: "accept",
         label: "Accept as intended",
-        effect: `After your signed answer, Klyro's clerk posts \`${f.mention} accept ${f.id} ...\` on ${pr} from your GitHub login, and records it under ${RECORD_HEADING} in the PR body.`,
-        example: `The reviewer marks ${f.id} accepted on its next run, and ${pr} can merge once it approves.`,
+        effect: `After your signed answer, Klyro's clerk posts \`${f.mention} accept ${f.id} ...\` on ${pr} from your GitHub login, and records it under ${RECORD_HEADING} in the PR body. The AI reviewer then lifts its request for changes, but it does not approve a PR with an accepted finding, on this head or a later one, and Klyro merges only a PR someone other than its author approved.`,
+        example: `The reviewer marks ${f.id} accepted on its next run, and ${pr} then waits for you: have another account with write access approve its head, and Klyro merges it once its other checks pass, or merge it yourself on GitHub. You cannot approve it from your own login, since that login opened it.`,
       },
       {
         id: "fix",

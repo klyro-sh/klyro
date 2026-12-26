@@ -18,6 +18,9 @@ import { RUNTIME_KINDS } from "../runtimes/choices.js";
 export const ASK_FIRST = ["merge", "production", "delete-data", "message-people", "loosen-access", "breaking-changes", "trust-folder"] as const;
 export type AskFirst = (typeof ASK_FIRST)[number];
 
+/** How long `klyro decision wait` waits by default: 12 hours, since the owner may answer only the next morning. */
+export const DECISION_WAIT_MINUTES = 12 * 60;
+
 export const DECISION_ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
 /** An option id; the MCP server returns one that matches it unescaped. */
 export const OPTION_ID = /^[a-z0-9][a-z0-9-]{0,39}$/;

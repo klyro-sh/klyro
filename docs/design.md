@@ -138,6 +138,7 @@ Nothing of this is built; klyro-sh/klyro#689 builds it. [SPEC.md](../SPEC.md#tra
 
   | State | Primary button |
   | --- | --- |
+  | The list of drafts | New track |
   | New track | Start the author |
   | `published`, and its manager does not run | Start its manager |
   | `published` | none |
@@ -157,8 +158,10 @@ Nothing of this is built; klyro-sh/klyro#689 builds it. [SPEC.md](../SPEC.md#tra
   | `draft`, anything else | Send |
 
   The first row that fits from the top wins. Every other button on the screen is secondary, and "Review and approve" is off while an edit is unsaved.
+- The list of drafts and New track are ordinary screens, with no conversation: the list's title is Studio, with its count of drafts under it, and New track's title is the question "What should be built?".
 - The one departure from "List and detail": on a wide screen an open ticket takes the place of the plan and not a place beside the ticket list, because the conversation stays in view. The owner chose it on 26 December 2026.
-- On a phone: the tabs Talk, Plan, Order and History in one row, one shown at a time; on a wide screen Plan, Order and History, beside the conversation.
-- What is reused: `Button`, `TextField`, `Select`, `Checkbox`, `Tabs`, `ListRow`, `ListField`, `SaveBar`, `FactList`, `ListDetail` (History), `Menu`, `EmptyState`, `ErrorState`, `useChosen`.
+- On a phone: the Studio is reached through More; in a draft, the tabs Talk, Plan, Order and History stand in one row, one shown at a time. On a wide screen: Plan, Order and History, beside the conversation.
+- In New track each repository is a `Checkbox`; one that is picked has a `Select` beside it, "Change it" or "Only read it".
+- What is reused: `Button`, `TextField`, `Select`, `Checkbox`, `Tabs`, `ListRow`, `LinkRow` (the row in More), `ListField`, `SaveBar`, `FactList`, `ListDetail` (History), `Menu`, `EmptyState`, `ErrorState`, `useChosen`.
 - What is new in `web/src/components/`, each with the ticket that adds it: `Message` (klyro-sh/klyro#712; who, when, the text and the revision it led to; a question that waits has a `--warn-edge` border), `CheckNote` (klyro-sh/klyro#715; an error and a check that could not run on `--bad-soft`, a warning on `--warn-soft`, each starting with its word), and an Edit action per item in `ListField` (klyro-sh/klyro#713).
 - The page's own layout rules go into `web/src/views/studio/studio.css`, with classes that start with `studio-`. No new token is needed.

@@ -1,4 +1,3 @@
-import { readWait, waitedTicket } from "../sessions/wait.js";
 import type { ClerkState } from "./state.js";
 
 /** The clerk's record of one ticket, as last read from GitHub. */
@@ -24,17 +23,3 @@ export function isUnderWay(info: TicketInfo): boolean {
  * as one on a ticket its manager parked or whose track was removed.
  */
 export const TICKET_SLEEP_MS = 4 * 60 * 60_000;
-
-/**
- * Whether a worker sleeps until another ticket ends (`klyro worker waiting
- * ticket`), so its idle turn is nothing to report. False once that ticket is
- * over or back in the queue, after TICKET_SLEEP_MS, and for a wait that
- * cannot be read.
- */
-export async function sleepsOnTicket(stateDir: string, tickets: ClerkState["tickets"], session: string, now: number): Promise<boolean> {
-  const wait = await readWait(stateDir, session).catch(() => undefined);
-  const ticket = waitedTicket(wait);
-  if (wait?.stoppedAt === undefined || now - wait.stoppedAt >= TICKET_SLEEP_MS) return false;
-  const other = ticket === undefined ? undefined : tickets[ticket.toLowerCase()];
-  return other !== undefined && isUnderWay(other);
-}
