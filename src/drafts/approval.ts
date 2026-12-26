@@ -32,10 +32,14 @@ export type ApprovalStanding = { readonly counts: true; readonly approval: Draft
  * file of the draft cannot be read or is damaged.
  */
 export async function approvalStanding(id: string, deps: StandingDeps): Promise<ApprovalStanding> {
-  return standingOf(await deps.store.get(id), deps);
+  const draft = await deps.store.get(id);
+  // Refuses a file that no longer has the hash its entry names. In any other state nothing counts, whatever the file holds.
+  if (draft.state === "approved") await deps.store.revision(id, newestOf(draft).number);
+  return standingOf(draft, deps.passkeys);
 }
 
-async function standingOf(draft: Draft, { store, passkeys }: StandingDeps): Promise<ApprovalStanding> {
+/** The standing from `draft.json` and the signature. The caller has read the newest revision, which checks its file. */
+async function standingOf(draft: Draft, passkeys: PasskeyStore): Promise<ApprovalStanding> {
   const no = (why: string): ApprovalStanding => ({ counts: false, why });
   const newest = newestOf(draft);
   const approval = draft.approvals.at(-1);
@@ -45,8 +49,6 @@ async function standingOf(draft: Draft, { store, passkeys }: StandingDeps): Prom
   if (newer !== undefined) return no(newer);
   if (approval.revision !== newest.number) return no(`the last approval names revision ${approval.revision}, and the newest is ${newest.number}`);
   if (approval.hash !== newest.hash) return no(`the last approval names another hash than revision ${newest.number} has`);
-  // Refuses a file that no longer has the hash its entry names.
-  await store.revision(draft.id, newest.number);
   const check = await checkSignedApproval({ draft: draft.id, ...approval }, passkeys);
   if (check.state === "signed") return { counts: true, approval };
   return no(`the approval does not verify: ${check.state === "invalid" ? check.why : "it is not signed"}`);
@@ -60,7 +62,7 @@ async function approvable(id: string, hash: string, deps: StandingDeps): Promise
   const newest = newestOf(draft);
   if (hash !== newest.hash) throw new DraftError(`that is not the newest revision of draft ${id}, which is ${newest.number}; read that one and approve it`);
   await deps.store.revision(id, newest.number);
-  if ((await standingOf(draft, deps)).counts) throw new DraftError(`revision ${newest.number} of draft ${id} is approved already, and the approval counts; there is nothing to sign`);
+  if ((await standingOf(draft, deps.passkeys)).counts) throw new DraftError(`revision ${newest.number} of draft ${id} is approved already, and the approval counts; there is nothing to sign`);
   return draft;
 }
 

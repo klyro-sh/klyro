@@ -219,7 +219,7 @@ describe("approveDraft", () => {
     expect(await refusal(w, () => approveDraft(own.signed, forged as never, w.deps))).toContain("was not issued here");
 
     const stranger = await w.sign(id, hash, new SoftAuthenticator(LOCAL));
-    expect(await refusal(w, () => approveDraft(stranger.signed, stranger.assertion, w.deps))).toBe("signed with another passkey than the registered one");
+    expect(await refusal(w, () => approveDraft(stranger.signed, stranger.assertion, w.deps))).toBe("this was signed with another passkey than the registered one");
     // The registered id over another key's signature.
     const posing = await w.sign(id, hash, new SoftAuthenticator(LOCAL));
     expect(await refusal(w, () => approveDraft(posing.signed, { ...(posing.assertion as object), id: w.mac.id, rawId: w.mac.id } as never, w.deps))).toContain("does not verify");

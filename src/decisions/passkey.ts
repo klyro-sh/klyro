@@ -923,7 +923,7 @@ export class Signer {
     const keys = await this.keys();
     if (keys.length === 0) throw new SignatureError("no passkey is registered");
     const key = keys.find((k) => k.id === assertion.id);
-    if (key === undefined) throw new SignatureError("signed with another passkey than the registered one");
+    if (key === undefined) throw new SignatureError("this was signed with another passkey than the registered one");
     return key;
   }
 
@@ -1167,7 +1167,7 @@ async function verifyAssertion(
   key: SigningKey,
   counter: number,
 ): Promise<{ newCounter: number }> {
-  if (assertion.id !== key.id) throw new SignatureError("signed with another passkey than the registered one");
+  if (assertion.id !== key.id) throw new SignatureError("this was signed with another passkey than the registered one");
   let verification;
   try {
     verification = await verifyAuthenticationResponse({
