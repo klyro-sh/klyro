@@ -104,7 +104,11 @@ Anything else on a line, such as a wildcard, another option or a certificate, ma
 An install checks a release with the file of the version it runs. So the release that brings a change is always signed by a key that was trusted before it.
 
 - **Add a signer:** merge the pull request with the new line, then cut a release signed by a key already listed. After that release, the new key can sign.
-- **Replace a key:** add the new key first, and release with the old one. Later, remove the old key in a second pull request and sign that release with the new key. An install that skipped the first release does not know the new key and refuses the later ones, so leave time between the two.
+- **Replace a signer's key:** two pull requests, each followed by a release.
+  1. The first adds the new key beside the old one. Sign its release with the old key.
+  2. The second removes the old key. Sign its release with the new key.
+
+  An install that skipped the first release does not know the new key and refuses the second, so leave time between the two.
 - **Remove a signer:** merge the pull request without the line, then cut a release signed by a key that stays. An install trusts the removed key until it moves to that release. If the key was stolen, release at once.
 
 ### When no trusted key can sign any more
