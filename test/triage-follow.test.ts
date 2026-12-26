@@ -41,8 +41,11 @@ async function world(options: Options = {}) {
   const read: { answer?: (body: Record<string, any>) => Response } = {};
   /** What GitHub says, with a 403, when the label is set; the fake's own answer when missing. */
   const label: { refusal?: string } = {};
+  /** What GitHub says, with a 401, when it is asked who signed in. */
+  const login: { refusal?: string } = {};
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
     if (label.refusal !== undefined && init?.method === "POST" && new URL(String(input)).pathname.endsWith("/issues/7/labels")) return Response.json({ message: label.refusal }, { status: 403 });
+    if (login.refusal !== undefined && /\/(user|graphql)$/.test(new URL(String(input)).pathname)) return Response.json({ message: login.refusal }, { status: 401 });
     const answer = await gh.fetch(input, init);
     if (read.answer === undefined || !new URL(String(input)).pathname.endsWith("/pulls/7")) return answer;
     return read.answer((await answer.json()) as Record<string, any>);
@@ -64,7 +67,7 @@ async function world(options: Options = {}) {
   };
   const file = join(paths.stateDir, "triage-changes.json");
   return {
-    gh, pull, paths, file, follow, read, label, processes: runner.calls,
+    gh, pull, paths, file, follow, read, label, login, processes: runner.calls,
     text: () => readFile(file, "utf8").catch(() => undefined),
     writes: () => gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql").map((r) => `${r.method} ${r.path}`),
   };
@@ -175,6 +178,15 @@ describe("what klyro triage follow refuses", () => {
     const message = await failure(w.follow(LINK));
     expect(message).toMatch(/^could not read O\/Klyro#7, so nothing was recorded: /);
     expect(message).toContain(expected);
+    expect(message).not.toContain(ESC);
+    await nothingWritten(w);
+  });
+
+  it("any pull request while your login cannot be read, and says that it is the login", async () => {
+    const w = await world();
+    w.login.refusal = `zz-expired${ESC}`;
+    const message = await failure(w.follow(LINK));
+    expect(message).toMatch(/^could not read your login, so nothing was recorded: .*zz-expired\\u001b/);
     expect(message).not.toContain(ESC);
     await nothingWritten(w);
   });

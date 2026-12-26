@@ -110,6 +110,15 @@ function notTheTriages(origin: ChangeOrigin, owner: string): string | undefined 
 
 const messageOf = (error: unknown): string => safeText(error instanceof Error ? error.message : String(error));
 
+/** The answer of one read; a failure names what could not be read. */
+async function readOf<T>(what: string, read: Promise<T>): Promise<T> {
+  try {
+    return await read;
+  } catch (error) {
+    throw new Error(`could not read ${what}, so nothing was recorded: ${messageOf(error)}`, { cause: error });
+  }
+}
+
 /** `klyro triage follow <change>`. Returns the line to print. */
 export async function followTriageChange(deps: TriageFollowDeps, text: string): Promise<string> {
   const typed = githubParts(parsePullRef(text));
@@ -121,13 +130,7 @@ export async function followTriageChange(deps: TriageFollowDeps, text: string): 
   const change = changeFromParts({ ...repo, number: typed.number });
   const name = formatChangeRef(change);
   const host = await deps.host(change);
-  let origin: ChangeOrigin | undefined;
-  let owner: string;
-  try {
-    [origin, owner] = await Promise.all([host.changeOrigin(change), host.owner()]);
-  } catch (error) {
-    throw new Error(`could not read ${name}, so nothing was recorded: ${messageOf(error)}`, { cause: error });
-  }
+  const [origin, owner] = await Promise.all([readOf(name, host.changeOrigin(change)), readOf("your login", host.owner())]);
   if (origin === undefined) throw new Refusal(`${name} is no pull request that your sign-in can read`);
   const refused = notTheTriages(origin, owner);
   if (refused !== undefined) throw new Refusal(`${name} ${refused}`);
