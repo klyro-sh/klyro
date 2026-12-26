@@ -57,7 +57,7 @@ export interface WithKeyKind {
 
 export const CRYPTO_INVENTORY = [
   {
-    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook.
+    // createHash("sha256"): decision digests, brief review hashes, cache keys, enrollment code, sign-in token and OAuth token hashes, device key ids, fingerprints and signatures, the trust in a Codex hook, the egress proxy's token.
     name: "sha256",
     primitive: "hash",
     oid: "2.16.840.1.101.3.4.2.1",
@@ -68,6 +68,7 @@ export const CRYPTO_INVENTORY = [
       "src/decisions/model.ts",
       "src/decisions/passkey.ts",
       "src/decisions/remote-keys.ts",
+      "src/egress/proxy.ts",
       "src/findings-promote.ts",
       "src/github/linked-cache.ts",
       "src/github/search-cache.ts",
@@ -117,11 +118,11 @@ export const CRYPTO_INVENTORY = [
     ],
   },
   {
-    // Constant-time comparison of an enrollment code's, a sign-in token's or an OAuth token's hash.
+    // Constant-time comparison of the hash of an enrollment code, a sign-in token, an OAuth token or the egress proxy's credentials.
     name: "timingSafeEqual",
     primitive: "other",
     quantumSafe: true,
-    usedIn: ["src/decisions/remote-keys.ts", "src/identity/common.ts"],
+    usedIn: ["src/decisions/remote-keys.ts", "src/egress/proxy.ts", "src/identity/common.ts"],
   },
   {
     // The passkey algorithms Klyro offers and accepts, verified only: an authenticator signs.
