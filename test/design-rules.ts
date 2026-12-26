@@ -10,6 +10,13 @@ import { NAMED_COLOURS } from "../web/src/design-tokens.js";
 /** The CSS Color 4 named colours (https://www.w3.org/TR/css-color-4/#named-colors), from the one list the /design page uses too. */
 export const CSS_NAMED_COLOURS: readonly string[] = [...NAMED_COLOURS];
 
+/** The CSS Color 4 system colours (https://www.w3.org/TR/css-color-4/#css-system-colors), without the deprecated ones, some of which are property names too (`background`). */
+const SYSTEM_COLOURS = new Set(
+  "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext".split(" "),
+);
+/** The one block a system colour may stand in. */
+const FORCED_COLOURS = /^@media\s*\(\s*forced-colors\s*:\s*active\s*\)$/i;
+
 /** The properties whose values must come from tokens; the `font` shorthand is checked for its size apart. */
 const TOKEN_PROPERTIES = /^(padding(-[a-z-]+)?|margin(-[a-z-]+)?|gap|row-gap|column-gap|font-size|border(-[a-z]+)*-radius|box-shadow|z-index)$/;
 const KEYWORDS = new Set(["0", "auto", "inherit", "none"]);
@@ -40,6 +47,11 @@ function colourLiteral(value: string): string | undefined {
   if (fn !== null) return `${fn[1]}(`;
   for (const word of plain.toLowerCase().match(/[a-z]+/g) ?? []) if (CSS_NAMED_COLOURS.includes(word)) return word;
   return undefined;
+}
+
+/** A system colour in a value, as a word of its own: `my-field` holds none. */
+function systemColour(value: string): string | undefined {
+  return (bare(value).match(/[\w-]+/g) ?? []).find((word) => SYSTEM_COLOURS.has(word.toLowerCase()));
 }
 
 /** Splits a value on top-level spaces and commas, keeping calc(...) and var(...) whole. */
@@ -73,15 +85,22 @@ export function cssViolations(css: string, file: string): Violation[] {
   const found: Violation[] = [];
   const segment = /([^{};]*)([{};])/g;
   let inFontFace = false;
+  // What opened each block the reader is in, outermost first.
+  const blocks: string[] = [];
   for (let match = segment.exec(text); match !== null; match = segment.exec(text)) {
     const body = match[1] ?? "";
     if (match[2] === "{") {
       inFontFace = /^@font-face$/i.test(body.trim());
+      blocks.push(body.trim());
       continue;
     }
     // The last declaration of a block may end at its "}", so the block is left only after reading it.
     const fontFace = inFontFace;
-    if (match[2] === "}") inFontFace = false;
+    const forcedColours = blocks.some((block) => FORCED_COLOURS.test(block));
+    if (match[2] === "}") {
+      inFontFace = false;
+      blocks.pop();
+    }
     if (body.trim() === "") continue;
     const colon = body.indexOf(":");
     if (colon < 0) continue;
@@ -96,6 +115,8 @@ export function cssViolations(css: string, file: string): Violation[] {
     }
     const colour = colourLiteral(value);
     if (colour !== undefined) add(`colour literal ${colour}`);
+    const system = forcedColours ? undefined : systemColour(value);
+    if (system !== undefined) add(`system colour ${system} outside @media (forced-colors: active)`);
     if (TOKEN_PROPERTIES.test(property)) {
       const bad = parts(value).filter((p) => !tokenPart(p));
       if (bad.length > 0) add(`not a token: ${bad.join(" ")}`);
