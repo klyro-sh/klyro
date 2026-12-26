@@ -381,9 +381,9 @@ describe("the draft approval of a Signer", () => {
 
   it("is refused as an owner ruling and as an action", async () => {
     const w = await world();
-    const ruling = w.mac.sign(await w.signer.draftApprovalOptions(signed));
+    const ruling = w.mac.sign(await w.signer.draftApprovalOptions(signed, 0));
     await expect(w.signer.verifyRuling({ repo: "o/r", id: "M-00000a", text: "t", at: signed.at }, ruling as never)).rejects.toThrow("issued for a draft-approval, not a ruling");
-    const action = w.mac.sign(await w.signer.draftApprovalOptions(signed));
+    const action = w.mac.sign(await w.signer.draftApprovalOptions(signed, 0));
     await expect(w.signer.verifyAction({ kind: "update" }, action as never)).rejects.toThrow("issued for a draft-approval, not a action");
   });
 
@@ -415,7 +415,7 @@ describe("the draft approval of a Signer", () => {
     const phone = new SoftAuthenticator(TAILNET, HOST);
     await remote.register(phone.register(await remote.registrationOptions()) as never);
     const messages = async (signer: Signer) => {
-      const works = [signer.draftApprovalOptions(signed), signer.verifyDraftApproval(signed, phone.sign({ challenge: "abc" }) as never)];
+      const works = [signer.draftApprovalOptions(signed, 0), signer.verifyDraftApproval(signed, phone.sign({ challenge: "abc" }) as never, 0)];
       return Promise.all(works.map((work) => work.then(() => "allowed", (error: Error) => error.message)));
     };
     for (const message of await messages(remote)) expect(message).toMatch(/only on the localhost page/);

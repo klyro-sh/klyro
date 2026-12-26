@@ -1017,13 +1017,13 @@ export class Signer {
    * given the same, so a draft sent back meanwhile needs a new signature even
    * when the same revision is in review again.
    */
-  draftApprovalOptions(content: DraftApprovalContent, returns = 0): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  draftApprovalOptions(content: DraftApprovalContent, returns: number): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const { draft, revision, hash, at } = content;
     return this.ownerOptions("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content));
   }
 
   /** Checks a signed approval of a draft against the challenge issued for exactly this content; returns what the draft stores. */
-  verifyDraftApproval(content: DraftApprovalContent, assertion: AuthenticationResponseJSON, returns = 0): Promise<OwnerSignature> {
+  verifyDraftApproval(content: DraftApprovalContent, assertion: AuthenticationResponseJSON, returns: number): Promise<OwnerSignature> {
     const { draft, revision, hash, at } = content;
     return this.verifyOwner("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content), assertion);
   }
