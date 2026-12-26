@@ -376,6 +376,7 @@ describe("settings help catalogue", () => {
     const worker = SETTINGS_HELP["sessions.worker.runtime"];
     const fallback = SETTINGS_HELP.defaultRuntime;
     for (const text of [worker?.when, worker?.confirm?.text, fallback?.what, fallback?.confirm?.text]) expect(text).toContain(KEY);
+    for (const from of [worker, fallback]) expect(from?.related).toContain(KEY);
   });
 
   it.each(["sessions.sandbox.enabled", "sessions.sandbox.whenUnavailable"])("names no single runtime's sandbox in the texts of %s", (key) => {

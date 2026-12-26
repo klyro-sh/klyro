@@ -393,7 +393,7 @@ const CONFIG_HELP: SettingsHelp = {
     confirm: { text: `Every new session and blind pick that names no runtime will run this runtime's program. A codex runtime runs only the worker's sessions, as a preview: ${NO_REAL_CODEX}, and what it reads goes to your Codex provider. It starts only with ${PREVIEW_SWITCH} on. Change it?` },
     takesEffect: "next-session",
     source: "src/runtimes/index.ts",
-    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime"],
+    related: ["runtimes", "sessions.manager.runtime", "sessions.worker.runtime", "sessions.triage.runtime", "inbox.blindPickRuntime", PREVIEW_SWITCH],
   },
   runtimes: {
     title: "Runtimes",
