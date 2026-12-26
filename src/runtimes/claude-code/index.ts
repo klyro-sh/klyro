@@ -82,6 +82,7 @@ export function claudeCodeRuntime(id: string, settings: ClaudeCodeSettings): Cla
     security: {
       credentialPaths: CLAUDE_CODE_CREDENTIAL_PATHS,
       render: renderClaudeSettings,
+      egressProxy: true,
       sandboxReadiness: (platform, run) => claudeSandboxReadiness(platform, run, command),
     },
     // Probe (klyro-sh/klyro#263), in src/runtimes/claude-code/probe.ts.

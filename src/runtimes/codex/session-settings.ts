@@ -43,10 +43,12 @@ const ruleOf = (from: DenyRule): z.infer<typeof rule> =>
 /**
  * The settings of one session. Key and list order are part of their hash in
  * the launch record. Throws on a policy with an OS sandbox and no deny rules,
- * which `buildSecurityPolicy` never builds.
+ * which `buildSecurityPolicy` never builds, and on one that names an egress
+ * proxy's port: left out, the session's network would pass the proxy by.
  */
 export function renderCodexSessionSettings({ role, autoCompactPercent, remoteControl, ownMcpAddresses, rules, sandbox }: SecurityPolicy): CodexSessionSettings {
   if (rules === null && sandbox !== null) throw new Error("A session security policy with an OS sandbox needs its deny rules; Klyro built an inconsistent policy.");
+  if (sandbox?.egressPort !== undefined) throw new Error("A session on Codex cannot send its network to Klyro's egress proxy; Klyro built a policy for another runtime.");
   return {
     role,
     autoCompactPercent,

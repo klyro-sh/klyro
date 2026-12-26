@@ -37,6 +37,14 @@ import type { DenyRule, McpAddress, SecurityPolicy } from "../types.js";
  *   `network.allowLocalBinding` stays unset: on macOS it lets a command listen
  *   on a local port, but also connect to every port on localhost, Klyro's own
  *   page among them.
+ *   `network.httpProxyPort` (checked on 2.1.358 and in the source of its
+ *   sandbox runtime) gives a sandboxed command `SANDBOX_RUNTIME=1` and the
+ *   proxy's address without credentials, such as
+ *   `HTTP_PROXY=http://localhost:<port>`; shell.ts adds them. On macOS the
+ *   port is the one set here; on Linux the command has a network of its own,
+ *   and the port is that of a bridge inside it. With this one alone, Claude
+ *   Code starts a SOCKS proxy of its own, another way out; with
+ *   `network.socksProxyPort` set too, it starts none.
  *   `excludedCommands` run outside the sandbox, only when every command of the
  *   call matches, and go through the normal permission flow. Subagents use
  *   the same sandbox. Hooks run outside it.
@@ -117,6 +125,13 @@ function denyRule(rule: DenyRule): string {
   return `${rule.kind === "read" ? "Read" : "Edit"}(${path})`;
 }
 
+/**
+ * The files `SessionStart` hooks wrote for every session (`CLAUDE_ENV_FILE`),
+ * which hold the token of a session's egress proxy (shell.ts). Claude Code
+ * reads them itself, outside the sandbox, so the session's own still work.
+ */
+const SESSION_ENV_RULE = "Read(~/.claude/session-env/**)";
+
 /** A `serverUrl` pattern that matches the address, in any scheme. */
 function mcpServerUrl(address: McpAddress): string {
   return address.kind === "localhost" ? `*://localhost:${address.port}/*` : `*://*.${address.domain}${address.path}`;
@@ -156,16 +171,21 @@ export function renderClaudeSettings(policy: SecurityPolicy): Record<string, unk
   const deny = policy.rules.map(denyRule);
   const sandbox = policy.sandbox;
   if (sandbox === null) return { permissions: { deny }, ...base };
+  const { egressPort } = sandbox;
   return {
     ...base,
-    permissions: { deny, blockWritesOutsideWorkingDirectories: true },
+    permissions: { deny: egressPort === undefined ? deny : [...deny, SESSION_ENV_RULE], blockWritesOutsideWorkingDirectories: true },
     sandbox: {
       enabled: true,
       failIfUnavailable: sandbox.failIfUnavailable,
       allowUnsandboxedCommands: false,
       excludedCommands: [...sandbox.outsideCommands],
       filesystem: { allowWrite: [...sandbox.writable] },
-      network: { allowedDomains: [...sandbox.allowedHosts], strictAllowlist: true },
+      network: {
+        allowedDomains: [...sandbox.allowedHosts],
+        strictAllowlist: true,
+        ...(egressPort !== undefined ? { httpProxyPort: egressPort, socksProxyPort: egressPort } : {}),
+      },
     },
   };
 }

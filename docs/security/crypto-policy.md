@@ -37,7 +37,7 @@ A secret, or a hash of one, is compared with `timingSafeEqual` on two buffers of
 
 Two exceptions. Enrollment codes (`src/decisions/remote-keys.ts`, `CODE_ALPHABET` and `CODE_LENGTH`) are 10 characters from 32 symbols, about 50 bits. A code is typed by hand on a phone, so it is short; it is good for one registration, for 10 minutes, dies after five wrong tries, and only its SHA-256 hash is stored.
 
-The egress proxy's token of a session (`src/egress/session-file.ts`) is 256 random bits, but it is stored as it is, in the owner-only file `sessions/<session>/egress.json`, since the proxy and the session's start both need its value. No sandboxed worker can read it. A manager and the triage have no sandbox: the deny rules keep their file tools from it, and Klyro trusts them as it does for its other files in `sessions/`. The token is good for one local port and ends with the session. Nothing makes one yet.
+The egress proxy's token of a session (`src/egress/session-file.ts`) is 256 random bits, but it is stored as it is, in the owner-only file `sessions/<session>/egress.json`, since the proxy and the session's start both need its value. The `session-start` hook also copies it into the file Claude Code runs before each command of that session, which gets mode 0600 first (`src/runtimes/claude-code/shell.ts`). No sandboxed worker can read `egress.json`, and a deny rule keeps it from other sessions' files of the second kind. A manager and the triage have no sandbox: the deny rules keep their file tools from it, and Klyro trusts them as it does for its other files in `sessions/`. The token is good for one local port and ends with the session. Nothing makes one yet.
 
 ### Signatures Klyro makes
 
