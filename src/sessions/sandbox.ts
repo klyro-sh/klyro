@@ -214,6 +214,8 @@ export const WORKER_DENY: readonly string[] = [
   "klyro finding promote*",
   "klyro passkey *",
   "klyro ticket *",
+  // Starting the triage and recording its pull requests are the owner's and the triage's.
+  "klyro triage*",
   "klyro session *",
   "klyro runner*",
   // The whole command: options before `accept` would slip past a narrower rule, and a worker needs neither.
@@ -296,6 +298,8 @@ export function buildSecurityPolicy(input: SessionSettingsInput): SecurityPolicy
     ...PROTECTED_WRITES.map(edit),
     // Accepted overlaps change only through `klyro overlaps accept`, which a worker may not run.
     ...states.map((d) => edit(`${d}/overlaps.json`)),
+    // The triage's pull requests are recorded only through `klyro triage follow`, which checks each one.
+    ...states.map((d) => edit(`${d}/triage-changes.json`)),
     // The runner's waits change only through a runner run.
     ...states.map((d) => edit(`${d}/runner-waits.json`)),
     // Repo memory changes only through `klyro remember` and `klyro forget`, under their lock.

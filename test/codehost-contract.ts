@@ -74,6 +74,8 @@ export interface SeedPastReview {
   by: string;
   /** false by default. */
   bot?: boolean | undefined;
+  /** The reviewer has write access; true by default. */
+  writer?: boolean | undefined;
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
   commit: string;
   at: string;
@@ -704,6 +706,43 @@ const READ_CASES: readonly CodeHostCase[] = [
     },
   },
   {
+    name: "changeOrigin",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const seed = (n: number, fields: Partial<SeedChange> = {}) => world.seedChange(`Zed/App#${n}`, { closes: [], headRef: "fix/x", ...fields });
+      const usual = { state: "open", author: world.owner, head: "own", headRef: "fix/x", baseRef: "main", defaultBranch: "main", triageMark: false };
+      const cases: Array<[Partial<SeedChange>, object]> = [
+        [{}, {}],
+        [{ draft: true }, {}],
+        [{ state: "closed" }, { state: "closed" }],
+        [{ state: "merged" }, { state: "merged" }],
+        [{ author: "mallory", fork: true }, { author: "mallory", head: "fork" }],
+        [{ headRepoGone: true }, { head: "gone" }],
+        [{ baseRef: "next" }, { baseRef: "next" }],
+      ];
+      for (const [i, [fields, expected]] of cases.entries()) expect(await world.host.changeOrigin(seed(110 + i, fields))).toEqual({ ...usual, ...expected });
+      const noAuthor = seed(130, { authorGone: true });
+      await expect(world.host.changeOrigin(noAuthor)).rejects.toThrow();
+      // Another number of the repo, that of a ticket.
+      expect(await world.host.changeOrigin({ ...noAuthor, key: t100.key })).toBeUndefined();
+    },
+  },
+  {
+    name: "markTriageChange",
+    async run(world) {
+      const c110 = world.seedChange("Zed/App#110", { closes: [] });
+      const c111 = world.seedChange("Zed/App#111", { closes: [] });
+      const marked = async (ref: ChangeRef) => (await world.host.changeOrigin(ref))?.triageMark;
+      world.refuseNextWrite("no such right");
+      await expect(world.host.markTriageChange(c110)).rejects.toThrow("no such right");
+      expect(await marked(c110)).toBe(false);
+      await world.host.markTriageChange(c110);
+      await world.host.markTriageChange(c110);
+      expect(await marked(c110)).toBe(true);
+      expect(await marked(c111)).toBe(false);
+    },
+  },
+  {
     name: "openChanges: more than it gives",
     async run(world) {
       world.seedTicket("Zed/App#100");
@@ -821,7 +860,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       for (const [i, seed] of seeds.entries()) {
         const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], ...seed });
         const read = await world.host.readReview(change);
-        expect(read).toEqual({ decision: "none", ...seed, reviews: [] });
+        expect(read).toEqual({ decision: "none", ...seed, reviews: [], reviewerComments: [] });
         expect(read).not.toHaveProperty("authorCommentedAt");
       }
     },
@@ -889,6 +928,33 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       world.addComment(c111, { by: "rita", text: "four", at: at(4) });
       expect((await world.host.readReview(c110)).authorCommentedAt).toBe(at(2));
       expect(await world.host.readReview(c111)).not.toHaveProperty("authorCommentedAt");
+    },
+  },
+  {
+    name: "readReview: the comments of reviewers with write access",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        author: "mallory",
+        history: [
+          { by: "review-bee", bot: true, state: "COMMENTED", commit: B, at: at(1) },
+          { by: "nora", writer: false, state: "COMMENTED", commit: H, at: at(1) },
+          { by: "mallory", state: "COMMENTED", commit: H, at: at(1) },
+        ],
+      });
+      world.addComment(c110, { by: "review-bee", bot: true, text: "summary", at: at(2) });
+      // No write access, no review, the change's author, and a person with the bot's login.
+      world.addComment(c110, { by: "nora", text: "summary", at: at(3) });
+      world.addComment(c110, { by: "rita", text: "summary", at: at(4) });
+      world.addComment(c110, { by: "mallory", text: "summary", at: at(5) });
+      world.addComment(c110, { by: "review-bee", text: "summary", at: at(6) });
+      const first = (await world.host.readReview(c110)).reviewerComments;
+      expect(first).toEqual([{ id: expect.stringMatching(/./), author: "review-bee", at: at(2) }]);
+      world.addComment(c110, { by: "review-bee", bot: true, text: "again", at: at(7), edited: { by: "review-bee", bot: true, at: at(9) } });
+      const { reviewerComments } = await world.host.readReview(c110);
+      expect(reviewerComments).toEqual([first[0], { id: expect.stringMatching(/./), author: "review-bee", at: at(9) }]);
+      expect(reviewerComments[1]?.id).not.toBe(first[0]?.id);
     },
   },
   {

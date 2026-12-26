@@ -23,6 +23,7 @@ import {
   type ChangeChecks,
   type ChangeCommentsRead,
   type ChangeEdit,
+  type ChangeOrigin,
   type ChangeRead,
   type ChangeThread,
   type ChangeThreadsRead,
@@ -139,6 +140,9 @@ interface FakeChange {
   readonly headRef: string;
   /** The head is in another repo, or in one that is gone. */
   readonly fork: boolean;
+  readonly headRepoGone: boolean;
+  /** It has the triage's mark. */
+  triageMark: boolean;
   readonly createdAt: string;
   readonly baseRef: string;
   title: string;
@@ -308,6 +312,7 @@ export class FakeCodeHost implements CodeHost {
       headSha,
       headRef: seed.headRef ?? `klyro/${changeShortId(ref)}`,
       fork: seed.fork === true || seed.headRepoGone === true,
+      headRepoGone: seed.headRepoGone === true,
       createdAt: seed.createdAt ?? this.now,
       title: seed.title ?? `Change ${formatChangeRef(ref)}`,
       baseRef: seed.baseRef ?? "main",
@@ -481,6 +486,14 @@ export class FakeCodeHost implements CodeHost {
     return { body, headSha, baseRef, state };
   }
 
+  async changeOrigin(ref: ChangeRef): Promise<ChangeOrigin | undefined> {
+    const change = this.changes.get(changeIdentity(ref));
+    if (change === undefined) return undefined;
+    const { state, author, headRepoGone, fork, headRef, baseRef, triageMark } = change;
+    if (author === "") throw new Error(`fake code host: ${formatChangeRef(ref)} has no author`);
+    return { state, author, head: headRepoGone ? "gone" : fork ? "fork" : "own", headRef, baseRef, defaultBranch: this.repoOfChange(ref).defaultBranch, triageMark };
+  }
+
   async changeFiles(ref: ChangeRef): Promise<PullFile[]> {
     return this.get(ref).files.map((file) => ({ ...file }));
   }
@@ -498,6 +511,9 @@ export class FakeCodeHost implements CodeHost {
         .filter((r) => !sameLogin(r.by, change.author))
         .map((r) => ({ id: r.id, state: r.state, author: r.by, commit: r.commit, ...(Number.isNaN(Date.parse(r.at)) ? {} : { submittedAt: r.at }) })),
       ...(newest !== undefined ? { authorCommentedAt: newest } : {}),
+      reviewerComments: change.comments
+        .filter((c) => change.history.some((r) => (r.writer ?? true) && (r.bot ?? false) === c.bot && sameLogin(r.by, c.author) && !sameLogin(r.by, change.author)))
+        .map((c) => ({ id: c.id, author: c.author, at: c.edited?.at ?? c.at })),
     };
   }
 
@@ -715,6 +731,12 @@ export class FakeCodeHost implements CodeHost {
     });
   }
 
+  async markTriageChange(ref: ChangeRef): Promise<void> {
+    this.write("plain", `marking ${formatChangeRef(ref)} as the triage's`, () => {
+      this.get(ref).triageMark = true;
+    });
+  }
+
   async editChange(ref: ChangeRef, { title, body }: ChangeEdit): Promise<void> {
     this.write("once", `editing ${formatChangeRef(ref)}`, () => {
       const change = this.get(ref);
@@ -906,6 +928,8 @@ export class FakeCodeHost implements CodeHost {
       headSha: HEAD,
       headRef: "",
       fork: false,
+      headRepoGone: false,
+      triageMark: false,
       createdAt: this.now,
       baseRef: "main",
       title: `Change ${formatChangeRef(ref)}`,

@@ -451,6 +451,8 @@ export interface DecisionJson {
     readonly meanwhile: string;
     readonly askFirst?: string;
     readonly important: boolean;
+    /** Set on the merge question for a pull request of the triage, which is on no track: `track` is then the pull request's ref. */
+    readonly triage?: true;
   };
   readonly blindPick?:
     | { readonly state: "pending" }

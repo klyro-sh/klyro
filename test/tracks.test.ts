@@ -449,6 +449,7 @@ describe("formatTrack", () => {
     expect(text).toContain("Epic\\u001b[2J");
     expect(text).toContain("fix \\u202emoc.live");
     expect(safeText("plain title")).toBe("plain title");
+    expect(safeText("a\u061cb")).toBe("a\\u061cb");
   });
 
   it("names nothing next on a paused track, and marks a stale copy", async () => {

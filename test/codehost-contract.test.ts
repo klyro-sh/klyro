@@ -143,7 +143,7 @@ function protection(branch: string, { rules, partUnreadable }: SeedProtection): 
 
 const userType = (bot: boolean | undefined) => (bot === true ? "Bot" : "User");
 
-const pastReview = (r: SeedPastReview): FakeReview => ({ state: r.state, oid: r.commit, by: r.by, type: userType(r.bot), at: r.at, body: r.text ?? "", hidden: r.hidden === true });
+const pastReview = (r: SeedPastReview): FakeReview => ({ state: r.state, oid: r.commit, by: r.by, type: userType(r.bot), writer: r.writer !== false, at: r.at, body: r.text ?? "", hidden: r.hidden === true });
 
 /** Builds a code host on the client; `plain` reads the addresses that GitHub redirects a download to. */
 type MakeHost = (client: GitHubClient, plain: typeof fetch) => CodeHost;
@@ -531,6 +531,19 @@ const REVIEW_MUTATIONS: readonly Mutation[] = [
   },
   { broken: "readReview takes anybody's comment for the author's", make: commentedAt((comments) => comments.at(-1)), fails: "readReview: the author's newest comment" },
   { broken: "readReview gives the author's oldest comment", make: commentedAt((comments, author) => comments.find((c) => c.author === author)), fails: "readReview: the author's newest comment" },
+  {
+    broken: "readReview gives anybody's comment as a reviewer's",
+    make: misreading("readReview", async (read, host, ref) => ({
+      ...read,
+      reviewerComments: (await host.changeComments(ref)).comments.map((c) => ({ id: c.id, author: c.author, at: c.at })),
+    })),
+    fails: "readReview: the comments of reviewers with write access",
+  },
+  {
+    broken: "readReview gives no reviewer's comment",
+    make: misreading("readReview", (read) => ({ ...read, reviewerComments: [] })),
+    fails: "readReview: the comments of reviewers with write access",
+  },
   {
     broken: "readReview gives new review ids on every read",
     make: (client, plain) => {
@@ -1091,6 +1104,8 @@ describe("with the network off", () => {
       { broken: "lists a fork's change from the branch", make: listing("forks"), fails: "openChangesFrom" },
       { broken: "lists the oldest open change first", make: openRead((read) => ({ ...read, changes: [...read.changes].reverse() })), fails: "openChanges" },
       { broken: "gives a fork's branch as the repo's own", make: openRead((read) => ({ ...read, changes: read.changes.map((c) => ({ ...c, fork: false })) })), fails: "openChanges" },
+      { broken: "reads a fork as the repo itself", make: wrapping("changeOrigin", async (call) => ((read) => read && { ...read, head: "own" })((await call()) as object | undefined)), fails: "changeOrigin" },
+      { broken: "does nothing for the triage's mark", make: wrapping("markTriageChange", async () => undefined), fails: "markTriageChange" },
       { broken: "never says that open changes are missing", make: openRead((read) => ({ ...read, truncated: false })), fails: "openChanges: more than it gives" },
       { broken: "lists checks in reverse order", make: checksRead((read) => ({ ...read, checks: [...read.checks].reverse() })), fails: "changeChecks" },
       {

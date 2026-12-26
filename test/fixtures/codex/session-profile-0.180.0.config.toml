@@ -61,6 +61,7 @@ extends = ":workspace"
 "/home/owner/.local/state/klyro/runner-waits.json" = "read"
 "/home/owner/.local/state/klyro/sessions" = "deny"
 "/home/owner/.local/state/klyro/sessions.json" = "deny"
+"/home/owner/.local/state/klyro/triage-changes.json" = "read"
 "/home/owner/.netrc" = "deny"
 "/home/owner/.npm" = "write"
 "/home/owner/.npmrc" = "read"
@@ -97,6 +98,7 @@ extends = ":workspace"
 "/srv/klyro-state/runner-waits.json" = "read"
 "/srv/klyro-state/sessions" = "deny"
 "/srv/klyro-state/sessions.json" = "deny"
+"/srv/klyro-state/triage-changes.json" = "read"
 
 [permissions.klyro-0123456789abcdef.network]
 enabled = true

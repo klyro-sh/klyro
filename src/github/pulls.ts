@@ -2,13 +2,15 @@ import { z } from "zod";
 import { type ChangeRef, formatChangeRef, formatTicketRef, type TicketRef, ticketRepo } from "../refs.js";
 import { readIssues } from "./batch.js";
 import type { GitHubClient } from "./client.js";
+import { TRIAGE_SPEC } from "./labels.js";
+import { hasLabel, labelNames, labelOf } from "./repo-labels.js";
 import { CONVERSATION_COMMENT_FIELDS, conversationCommentSchema, httpsUrl, PER_PAGE, readEveryPage, threadCommentSchema, toComment, toConversationComment, unexpectedShape } from "./comment-pages.js";
 import { type GqlRollup, newestCheckTime, newestEpoch, rollupChecks } from "./rollup.js";
 import { ASSOCIATED_PULL_QUERY, associatedDetailsSchema, associatedPullSchema, type GqlCheckSuite, type GqlCheckSuites, type GqlListed, type GqlPull, type GqlReview, PULL_DETAILS_QUERY, REVIEWS_PAGE } from "./pull-details.js";
 import { changeFromParts, githubParts, parseRepo, refFromNameWithOwner } from "./refs.js";
 import type { PullFile } from "../pipeline/dependencies.js";
 import { BranchNotFoundError, ChangeRefusedError, ChangeWriteUnconfirmedError, OPEN_CHANGES, SAFE_ID, THREAD_COMMENTS } from "../codehost/codehost.js";
-import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
+import type { ChangeCheck, ChangeChecks, ChangeCommentsRead, ChangeEdit, ChangeOrigin, ChangeRead, ChangeThread, ChangeThreadsRead, ChangeVerdicts, CheckRunSummary, CommitStatus, DraftChange, FindingThread, FindingThreadsRead, LinkedPull, ListedChange, MergeState, OpenChange, OpenChangesRead, ReviewerVerdict, ReviewSnapshot, ReviewText, ReviewThread, HeadChecks } from "../codehost/codehost.js";
 import { approvesHead, countedVerdicts, neverCounts, readDecision, reviewsAllowMerge } from "../codehost/verdicts.js";
 
 export type { CheckRunSummary, ChecksState, CommitStatus, LinkedPull, MergeState, ReviewDecision, ReviewThread } from "../codehost/codehost.js";
@@ -484,6 +486,47 @@ export async function readPull(client: GitHubClient, pull: ChangeRef): Promise<C
   return { body: data.body ?? "", headSha: data.head.sha, baseRef: data.base.ref, state };
 }
 
+/** A pull request as `readPullOrigin` needs it. GitHub gives a null head repo for a deleted fork; a missing one is not read as that. */
+const originSchema = z.object({
+  state: z.enum(["open", "closed"]),
+  merged: z.boolean(),
+  user: z.object({ login: z.string().min(1) }),
+  head: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number() }).nullable() }),
+  base: z.object({ ref: z.string().min(1), repo: z.object({ id: z.number(), default_branch: z.string().min(1) }) }),
+  labels: z.array(z.object({ name: z.string() })),
+});
+
+/** Who opened a pull request, from which branch into which, read fresh with one request; undefined when GitHub has none with this number. */
+export async function readPullOrigin(client: GitHubClient, pull: ChangeRef): Promise<ChangeOrigin | undefined> {
+  let data: unknown;
+  try {
+    ({ data } = await client.rest.pulls.get(pullParams(pull)));
+  } catch (error) {
+    if ((error as { status?: number }).status === 404) return undefined;
+    throw error;
+  }
+  const parsed = originSchema.safeParse(data);
+  if (!parsed.success) throw unexpectedShape("pull request", formatChangeRef(pull));
+  const { state, merged, user, head, base, labels } = parsed.data;
+  return {
+    state: merged ? "merged" : state,
+    author: user.login,
+    head: head.repo === null ? "gone" : head.repo.id === base.repo.id ? "own" : "fork",
+    headRef: head.ref,
+    baseRef: base.ref,
+    defaultBranch: base.repo.default_branch,
+    triageMark: hasLabel(labelNames(labels), TRIAGE_SPEC),
+  };
+}
+
+/** Sets the triage's label on a pull request, created in the repo when it is missing. */
+export async function markTriagePull(client: GitHubClient, pull: ChangeRef): Promise<void> {
+  const { owner, repo, number } = githubParts(pull);
+  const label = await labelOf(client, { owner, repo }, TRIAGE_SPEC);
+  const { data } = await client.rest.issues.addLabels({ owner, repo, issue_number: number, labels: [label] });
+  if (!hasLabel(labelNames(data), TRIAGE_SPEC)) throw new Error("GitHub's answer does not show the label");
+}
+
 export async function setPullBody(client: GitHubClient, pull: ChangeRef, body: string): Promise<void> {
   await client.rest.pulls.update({ ...pullParams(pull), body });
 }
@@ -872,8 +915,8 @@ query KlyroWaitReview($owner: String!, $repo: String!, $number: Int!) {
       state headRefOid reviewDecision
       author { login }
       commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }
-      reviews(last: 50) { nodes { id state submittedAt author { login } commit { oid } } }
-      comments(last: 50) { nodes { createdAt author { login } } }
+      reviews(last: 50) { nodes { id state submittedAt authorCanPushToRepository author { __typename login } commit { oid } } }
+      comments(last: 50) { nodes { id createdAt lastEditedAt author { __typename login } } }
     }
   }
 }`;
@@ -886,13 +929,13 @@ interface GqlWait {
       reviewDecision: string | null;
       author: { login: string } | null;
       commits: { nodes: Array<{ commit: { oid: string; statusCheckRollup: { state: string } | null } } | null> | null };
-      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; author: { login: string } | null; commit: { oid: string } | null } | null> | null };
-      comments: { nodes: Array<{ createdAt: string; author: { login: string } | null } | null> | null };
+      reviews: { nodes: Array<{ id: string; state: string; submittedAt?: string | null; authorCanPushToRepository: boolean; author: GqlAuthor; commit: { oid: string } | null } | null> | null };
+      comments: { nodes: Array<{ id: string; createdAt: string; lastEditedAt: string | null; author: GqlAuthor } | null> | null };
     } | null;
   } | null;
 }
 
-/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, and when its author last commented. */
+/** One read of the PR: its head, decision, head checks, reviews by anyone but its author, when its author last commented, and its reviewers' comments. */
 export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): Promise<ReviewSnapshot> {
   const data = await client.graphql<GqlWait>(REVIEW_QUERY, { ...githubParts(pr) });
   const pull = data.repository?.pullRequest;
@@ -902,6 +945,13 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
   // A PR or a comment without an author matches nobody.
   const authorCommentedAt = newestTime(
     (pull.comments.nodes ?? []).filter((c) => author !== "" && c?.author?.login.toLowerCase() === author).map((c) => c?.createdAt),
+  );
+  // A person can hold a bot's login, so an account is its type and its login.
+  const account = (a: NonNullable<GqlAuthor>) => `${a.__typename}:${a.login.toLowerCase()}`;
+  const reviewers = new Set(
+    (pull.reviews.nodes ?? []).flatMap((r) =>
+      r !== null && r.author !== null && r.authorCanPushToRepository === true && r.author.login.toLowerCase() !== author ? [account(r.author)] : [],
+    ),
   );
   return {
     state: pull.state === "MERGED" ? "merged" : pull.state === "CLOSED" ? "closed" : "open",
@@ -916,6 +966,10 @@ export async function readReviewSnapshot(client: GitHubClient, pr: ChangeRef): P
         return { id: r.id, state: r.state, author: r.author?.login ?? "", commit: r.commit?.oid ?? "", ...(submittedAt !== undefined ? { submittedAt } : {}) };
       }),
     ...(authorCommentedAt !== undefined ? { authorCommentedAt } : {}),
+    reviewerComments: (pull.comments.nodes ?? []).flatMap((c) => {
+      const at = newestTime([c?.createdAt, c?.lastEditedAt]);
+      return c !== null && c.author !== null && at !== undefined && reviewers.has(account(c.author)) ? [{ id: c.id, author: c.author.login, at }] : [];
+    }),
   };
 }
 

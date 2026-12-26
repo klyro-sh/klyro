@@ -86,6 +86,9 @@ async function world(tracks: Record<string, FakeTrack>) {
         if (fake === undefined || fake.read === "fails") throw new Error("GitHub is down");
         return { track: trackOf(name, fake), fresh: fake.read !== "cached" };
       },
+      readTicket: async () => {
+        throw new Error("not in tests");
+      },
       setStatus: async () => {},
       readBrief: async () => {
         throw new Error("no brief is read here");

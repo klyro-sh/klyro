@@ -759,6 +759,15 @@ describe("the config keys", () => {
     expect(await settings.setConfig("runtimes.new", "null", "page")).toEqual({ value: undefined, command: "klyro config set runtimes.new null", removed: true });
   });
 
+  it("are changed at once without a wait at the lock, whose limit a slow disk could pass", async () => {
+    const paths = await tempPaths();
+    const clock = new FakeClock();
+    const settings = new SettingsService({ configFile: paths.configFile, logFile: join(paths.stateDir, "settings.log"), clock, registry: undefined as never });
+    await Promise.all([settings.setConfig("maxWorkingSessions", "7", "page"), settings.setConfig("runner.intervalMinutes", "20", "page")]);
+    expect(clock.sleeps).toEqual([]);
+    expect(JSON.parse(await readFile(paths.configFile, "utf8"))).toMatchObject({ maxWorkingSessions: 7, runner: { intervalMinutes: 20 } });
+  });
+
   it("marks the keys that weaken a safety check", () => {
     for (const key of [
       "remote.enabled",

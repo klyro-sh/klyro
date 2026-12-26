@@ -305,13 +305,14 @@ describe("settings help catalogue", () => {
     expect(text).not.toMatch(/only (the )?Tailscale|no passkey is asked/i);
   });
 
-  it.each(["remote.port", "remote.httpsPort"])("says of %s that a save moves nothing, and how the port comes into use", (key) => {
+  it.each<[string, RegExp[]]>([
+    ["remote.port", [/set up remote access again/, /keeps its Tailscale address, so no device registers again/, /did not add, or one that was changed, is left as it is/]],
+    ["remote.httpsPort", [/klyro remote setup --https-port <port>/, /each device registers its passkey again with a new code/, /removes the old route only when it is still exactly the one Klyro added/]],
+  ])("says of %s that a save moves nothing, and how the port comes into use", (key, steps) => {
     const help = entry(key);
     expect(help).toMatchObject({ takesEffect: "remote-setup", source: "src/remote/admin.ts" });
     const text = `${help.what} ${help.when}`;
-    for (const part of [/turn remote access off/, /then set it up/, /each device registers its passkey again with a new code/, /moves nothing by itself/]) expect(text).toMatch(part);
-    // What to do when Turn off leaves the route.
-    for (const part of [/reports a route it left/, /once Tailscale runs/, /remove it in tailscale serve yourself/, /klyro remote setup --https-port <port>/]) expect(text).toMatch(part);
+    for (const part of [/moves nothing by itself/, ...steps]) expect(text).toMatch(part);
     expect(`${text} ${help.confirm?.text}`).not.toMatch(/turn(ing)? off (always )?removes|route is gone/i);
     expect(help.confirm?.text).toMatch(/next set up/);
     expect(help.confirm?.text).toMatch(/changes no route/);

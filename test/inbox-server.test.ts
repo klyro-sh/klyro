@@ -19,7 +19,7 @@ import { decisionsSchema, settingsHelpSchema, settingsSchema, shippedDetailsSche
 import { SETTINGS_HELP } from "../src/web/shared-settings-help.js";
 import { SECURITY_HEADERS, withdraw } from "../src/web/server.js";
 import { UpdateRefused, type UpdatesService } from "../src/updates.js";
-import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { SoftAuthenticator } from "./soft-authenticator.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { serve } from "./serve-inbox.js";
@@ -329,6 +329,35 @@ describe("held-finding questions on the page", () => {
 
     await store.post(sampleDecision({ id: "close-track-1-x", session: "clerk", kind: "approval" }));
     expect((await withdraw({ store }, "close-track-1-x", "x")).command).toBe("Withdraw in the Inbox (no CLI command: klyro refuses to withdraw the question to close a finished track)");
+  });
+});
+
+describe("a merge question about a pull request of the triage on the page", () => {
+  it("is refused unsigned, taken signed with no event, and passed on once; withdrawn with no CLI command", async () => {
+    const recorded: string[] = [];
+    const { api, inbox, origin, dir } = await serve({ switches: { requireSignature: "false" }, onAnswered: (id) => recorded.push(id) });
+    const key = new SoftAuthenticator(origin);
+    const options = await api("/api/passkey/options", {});
+    await api("/api/passkey/register", { response: key.register(options.body as { challenge: string }) });
+    const { decision } = await inbox.post(sampleTriageDecision(), { clerk: true });
+    const route = "/api/v1/decisions/merge-triage-10-x";
+    const listed = await api("/api/v1/decisions");
+    decisionsSchema.parse(listed.body);
+    expect(listed.body).toMatchObject({ decisions: [{ needsSignature: true, decision: { posted: { triage: true } }, related: [{ label: "Triage", missing: "on no track" }, { label: "o/r#10" }] }] });
+
+    const body = { chosen: "merge", note: "", digest: decision.digest };
+    expect((await api(`${route}/answer`, body)).status).toBe(409);
+    expect(recorded).toEqual([]);
+    const challenge = await api(`${route}/challenge`, { chosen: "merge", note: "" });
+    const answered = await api(`${route}/answer`, { ...body, assertion: key.sign(challenge.body as { challenge: string }) });
+    expect(answered).toMatchObject({ status: 200, body: { settled: true, told: true, gateSkipped: false, signature: { state: "signed" } } });
+    expect(recorded).toEqual(["merge-triage-10-x"]);
+    expect(await readdir(join(dir, "events")).catch(() => [])).toEqual([]);
+
+    const withdrawn = await api(`${route}/withdraw`, { reason: "x" });
+    expect(withdrawn.status).toBe(200);
+    expect(JSON.stringify(withdrawn.body)).not.toContain("klyro decision withdraw");
+    expect((await inbox.store.get("merge-triage-10-x")).status).toBe("withdrawn");
   });
 });
 

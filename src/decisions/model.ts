@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import { z } from "zod";
 import { isRepoName } from "../patterns.js";
-import { parseTicketRef } from "../refs.js";
+import { parseTicketRef, sameTicket } from "../refs.js";
 import { RUNTIME_KINDS } from "../runtimes/choices.js";
 
 /**
@@ -17,6 +17,9 @@ import { RUNTIME_KINDS } from "../runtimes/choices.js";
  */
 export const ASK_FIRST = ["merge", "production", "delete-data", "message-people", "loosen-access", "breaking-changes", "trust-folder"] as const;
 export type AskFirst = (typeof ASK_FIRST)[number];
+
+/** How long `klyro decision wait` waits by default: 12 hours, since the owner may answer only the next morning. */
+export const DECISION_WAIT_MINUTES = 12 * 60;
 
 export const DECISION_ID = /^[a-z0-9][a-z0-9._-]{0,119}$/;
 /** An option id; the MCP server returns one that matches it unescaped. */
@@ -38,6 +41,18 @@ const issueRef = z.string().refine(
   },
   { message: "must be owner/repo#number" },
 );
+
+/** Whether two texts name the same issue or pull request; false when either is no ref. */
+function sameIssueRef(a: string, b: string): boolean {
+  try {
+    return sameTicket(parseTicketRef(a), parseTicketRef(b));
+  } catch {
+    return false;
+  }
+}
+
+/** What the id of a merge question about a pull request of the triage starts with. */
+export const TRIAGE_QUESTION_PREFIX = "merge-triage-";
 
 const text = (max: number) => z.string().trim().min(1).max(max);
 
@@ -106,6 +121,8 @@ export const postSchema = z
     trust: trustSchema.optional(),
     /** Only on a standing folder-trust approval, which only `klyro repo-trust ask` posts. */
     repoTrust: repoTrustSchema.optional(),
+    /** Only on the merge question for a pull request of the triage, which is on no track and which only Klyro's clerk posts: `track` is then the pull request's own ref. */
+    triage: z.literal(true).optional(),
   })
   .superRefine((value, ctx) => {
     if ((value.trust !== undefined) !== (value.askFirst === "trust-folder")) {
@@ -123,6 +140,17 @@ export const postSchema = z
       if (value.pr !== undefined) ctx.addIssue({ code: "custom", path: ["pr"], message: "a repo-trust decision names no pr" });
     } else if (value.id?.startsWith("repo-trust-") === true) {
       ctx.addIssue({ code: "custom", path: ["repoTrust"], message: 'a decision whose id starts with "repo-trust-" has repoTrust' });
+    }
+    if (value.triage === true) {
+      if (value.session !== "clerk") ctx.addIssue({ code: "custom", path: ["session"], message: 'a triage decision is posted by "clerk"' });
+      if (value.kind !== "approval") ctx.addIssue({ code: "custom", path: ["kind"], message: 'a triage decision is an "approval"' });
+      if (value.askFirst !== "merge") ctx.addIssue({ code: "custom", path: ["askFirst"], message: 'a triage decision asks before "merge"' });
+      if (value.id?.startsWith(TRIAGE_QUESTION_PREFIX) !== true) ctx.addIssue({ code: "custom", path: ["id"], message: `a triage decision has an id that starts with "${TRIAGE_QUESTION_PREFIX}"` });
+      if (value.ticket !== undefined) ctx.addIssue({ code: "custom", path: ["ticket"], message: "a triage decision names no ticket" });
+      if (value.pr === undefined) ctx.addIssue({ code: "custom", path: ["pr"], message: "a triage decision names its pr" });
+      else if (!sameIssueRef(value.track, value.pr)) ctx.addIssue({ code: "custom", path: ["track"], message: "the track of a triage decision is its pr" });
+    } else if (value.id?.startsWith(TRIAGE_QUESTION_PREFIX) === true) {
+      ctx.addIssue({ code: "custom", path: ["triage"], message: `a decision whose id starts with "${TRIAGE_QUESTION_PREFIX}" has triage` });
     }
     const ids = value.options.map((o) => o.id);
     const dup = ids.find((id, i) => ids.indexOf(id) !== i);
@@ -265,6 +293,8 @@ export function needsSignature(decision: Pick<Decision, "posted">, requireSignat
   if (isRepoTrustDecision(decision)) return true;
   // The clerk's held-finding question posts an accept on GitHub from the owner's login: always signed too.
   if (isClerkFindingQuestion(decision)) return true;
+  // A pull request of the triage is on no track, so no track's switch can loosen its merge question: always signed too.
+  if (isTriageQuestion(decision)) return true;
   return decision.posted.askFirst !== undefined && requireSignature;
 }
 
@@ -291,6 +321,15 @@ export function isClerkFindingQuestion(decision: Pick<Decision, "posted">): bool
 /** Whether the clerk asked this decision: may a finished track be closed (src/pipeline/finished-track.ts)? `Inbox.post` keeps the prefix for the clerk. */
 export function isClerkCloseQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.toLowerCase().startsWith("close-track-");
+}
+
+/**
+ * Whether this is the clerk's merge question for a pull request of the triage,
+ * which is on no track and no ticket. `postSchema` holds the mark to the
+ * clerk's session and its id prefix, and `Inbox.post` refuses both from a session.
+ */
+export function isTriageQuestion(decision: Pick<Decision, "posted">): boolean {
+  return decision.posted.triage === true;
 }
 
 /** A decision that asks the owner to trust a folder: only Klyro's clerk posts, acts on or withdraws it. */

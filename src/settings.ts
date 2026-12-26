@@ -33,6 +33,9 @@ export type ChangeSource = "page" | "cli" | "remote";
  * both run the same checks, take the same lock and write the same log line.
  */
 export class SettingsService {
+  /** The last config change asked for: changes through one instance take turns here, and wait at the lock only for another process or instance. */
+  private queue: Promise<unknown> = Promise.resolve();
+
   constructor(private readonly deps: SettingsDeps) {}
 
   /**
@@ -41,8 +44,7 @@ export class SettingsService {
    * null), which leaves no value. A page adds a runtime but never replaces one.
    */
   async setConfig(key: string, value: string, by: ChangeSource): Promise<{ value: unknown; command: string; removed: boolean }> {
-    const lock = { clock: this.deps.clock, waitMs: 30_000, retryMs: 50 };
-    const next = await withLock(`${this.deps.configFile}.lock`, lock, async () => {
+    const next = await this.withConfigLock(async () => {
       const { raw, config } = await loadConfig(this.deps.configFile);
       const changed = setConfigValue(raw, key, value);
       // Under the lock, so of two adds of one id only the first is written.
@@ -189,8 +191,11 @@ export class SettingsService {
     return { pluginDir, configDir };
   }
 
+  /** Runs `fn` in its turn, under the lock. The 30 seconds count from that turn on, and a change that fails does not stop the next. */
   private withConfigLock<T>(fn: () => Promise<T>): Promise<T> {
-    return withLock(`${this.deps.configFile}.lock`, { clock: this.deps.clock, waitMs: 30_000, retryMs: 50 }, fn);
+    const next = this.queue.then(() => withLock(`${this.deps.configFile}.lock`, { clock: this.deps.clock, waitMs: 30_000, retryMs: 50 }, fn));
+    this.queue = next.catch(() => undefined);
+    return next;
   }
 
   /** The newest changes first. A line that does not parse is skipped. */

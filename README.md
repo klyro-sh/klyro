@@ -264,7 +264,7 @@ klyro remote setup
 klyro remote status
 ```
 
-`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey, which signs it in too. A phone whose passkey was registered before Klyro kept a record of sign-in devices signs in once with a code from `klyro identity code` instead. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
+`klyro remote setup` reads your existing `tailscale serve` setup first and takes a free HTTPS port (443, else 8443). Run it again to move the route to a port you name (`--https-port <port>`), or after you change `remote.port`: the address then stays the same. It never removes or replaces a route it did not add, and never turns on funnel. Open the address it shows on your phone, then run `klyro remote enroll` on the Mac and enter the one-time code on the phone to register its passkey, which signs it in too. A phone whose passkey was registered before Klyro kept a record of sign-in devices signs in once with a code from `klyro identity code` instead. Requests are accepted only from your own Tailscale login, on an untagged device. Settings changes and updates from the phone need that passkey's signature; role prompts change only on the Mac.
 
 `klyro remote off` turns it off and removes only the route Klyro added.
 
@@ -371,6 +371,7 @@ Before you open a pull request:
 | --- | --- |
 | [SPEC.md](SPEC.md) | What v1 is and why: the pipeline, components, data, threat model and build plan. The source of truth for scope. |
 | [AGENTS.md](AGENTS.md) | The architecture, the code map, and the conventions for people and agents working on Klyro. |
+| [docs/releasing.md](docs/releasing.md) | How the owner cuts and signs a release, and changes who may sign. |
 | [docs/runtimes.md](docs/runtimes.md) | How to add an AI runtime. |
 | [docs/runtimes/claude-code.md](docs/runtimes/claude-code.md) | The Claude Code runtime: what it needs, its settings, and how to run a second install. |
 | [docs/runtimes/codex.md](docs/runtimes/codex.md) | The Codex CLI preview: how to let it answer the blind pick, run a reviewer or run a worker, what it can see, and how to go back. |

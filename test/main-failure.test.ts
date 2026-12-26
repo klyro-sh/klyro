@@ -71,7 +71,7 @@ const report = async (env = ENV): Promise<void> => (await import("../build.js"))
 
 /** What the target printed, one entry per console call. */
 const printed = (): string[] => [console.log, console.warn, console.error].flatMap((print) => vi.mocked(print).mock.calls.map((call) => call.join(" ")));
-const ADD = ["api", "repos/klyro-sh/klyro/issues/576/sub_issues", "--method", "POST", "--field", "sub_issue_id=987654"];
+const ADD = ["api", "repos/klyro-sh/klyro/issues/689/sub_issues", "--method", "POST", "--field", "sub_issue_id=987654"];
 
 describe("reportMainFailure", () => {
   beforeEach(() => {
@@ -89,7 +89,7 @@ describe("reportMainFailure", () => {
   it("files a new ticket on the track, naming the failed and timed-out jobs and leaving out the rest", async () => {
     gh.jobs = [job("ubuntu", "success"), job("macos", "failure"), job("web", "cancelled"), job("scan", "timed_out"), job("lint", "cancelled", null), job("report", null)];
     await report();
-    expect(gh.endpoints).toEqual(["repos/klyro-sh/klyro/actions/runs/7/attempts/2/jobs?per_page=100", "repos/klyro-sh/klyro/labels/klyro%3Aurgent", "repos/klyro-sh/klyro/issues/601", "repos/klyro-sh/klyro/issues/576/sub_issues"]);
+    expect(gh.endpoints).toEqual(["repos/klyro-sh/klyro/actions/runs/7/attempts/2/jobs?per_page=100", "repos/klyro-sh/klyro/labels/klyro%3Aurgent", "repos/klyro-sh/klyro/issues/601", "repos/klyro-sh/klyro/issues/689/sub_issues"]);
     expect(gh.added).toEqual([ADD]);
     expect(printed()).toEqual([]);
     expect(gh.writes).toHaveLength(1);
@@ -138,7 +138,7 @@ describe("reportMainFailure", () => {
   /** One issue filed and one warning that names it, the track and the step that failed, on one line. */
   const expectWarnedOnce = (failed: string): void => {
     expect(gh.writes.map((argv) => argv.slice(0, 2))).toEqual([["issue", "create"]]);
-    expect(printed()).toEqual([`::warning::Issue #601 was filed but could not be added to klyro-sh/klyro#576: ${failed}. Add it to a track by hand.`]);
+    expect(printed()).toEqual([`::warning::Issue #601 was filed but could not be added to klyro-sh/klyro#689: ${failed}. Add it to a track by hand.`]);
     expect(console.log).toHaveBeenCalledTimes(1);
   };
 
@@ -176,7 +176,7 @@ describe("reportMainFailure", () => {
     await report();
     expect(gh.writes).toHaveLength(1);
     expect(gh.added).toEqual([]);
-    expect(printed()).toEqual(["::warning::The issue was filed but not added to klyro-sh/klyro#576: its number could not be read. Add it to a track by hand."]);
+    expect(printed()).toEqual(["::warning::The issue was filed but not added to klyro-sh/klyro#689: its number could not be read. Add it to a track by hand."]);
   });
 
   it("fails when the issue cannot be filed", async () => {

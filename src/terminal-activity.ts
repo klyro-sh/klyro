@@ -1,8 +1,8 @@
 import type { Command } from "commander";
 import { activityLog, type ContextDeps } from "./context.js";
-import { parseRepoName } from "./github/refs.js";
+import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
-import { formatTicketRef, parseTicketRef } from "./refs.js";
+import { formatChangeRef, formatTicketRef, parseTicketRef } from "./refs.js";
 import { ROLES } from "./sessions/registry.js";
 import { safeText } from "./text.js";
 import { errorAnswer } from "./web/server.js";
@@ -119,6 +119,7 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   "janitor run": { unless: ["dryRun"] },
   update: { unless: ["scheduled", "auto", "fromPage"] },
   triage: NO_SUBJECT,
+  "triage follow": { subject: ({ args }) => [{ text: formatChangeRef(parsePullRef(String(args[0]))), known: true }] },
   daily: NO_SUBJECT,
   install: NO_SUBJECT,
   uninstall: NO_SUBJECT,

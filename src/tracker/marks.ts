@@ -11,13 +11,15 @@ export interface TrackerMarks {
   readonly askBeforeMerge: string;
   /** The mark that puts a ticket ahead of every other one. */
   readonly urgent: string;
+  /** The mark of what the daily triage opened. It is for people to see: Klyro does nothing because of it. */
+  readonly triage: string;
   /** The mark of one status. */
   status(status: TicketStatus): string;
   /** Every status the ticket is marked with, in STATUSES order, open or closed: a closed ticket reads as done, and this is the state it last carried. */
   marked(ticket: Ticket): readonly TicketStatus[];
 }
 
-// Linear shares the track, approval, urgent and hold labels. Other marks are workflow states.
+// Linear shares the track, approval, urgent, triage and hold labels. Other marks are workflow states.
 const linearStates = { ready: "Todo", new: "Backlog", working: "In Progress", review: "In Review", done: "Done", held: GITHUB_MARKS.status("held") };
 const MARKS: Readonly<Record<TrackerId, TrackerMarks>> = {
   github: GITHUB_MARKS,
@@ -25,6 +27,7 @@ const MARKS: Readonly<Record<TrackerId, TrackerMarks>> = {
     track: GITHUB_MARKS.track,
     askBeforeMerge: GITHUB_MARKS.askBeforeMerge,
     urgent: GITHUB_MARKS.urgent,
+    triage: GITHUB_MARKS.triage,
     status: (status) => linearStates[status],
     marked: (ticket) => [ticket.status],
   },
