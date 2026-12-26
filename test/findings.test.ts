@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { buildProgram } from "../src/cli.js";
 import { FindingStore, findingsFile, type LoggedFinding, type NewFinding } from "../src/findings.js";
 import { LockTimeoutError } from "../src/lock.js";
+import { InvalidRequest } from "../src/refusal.js";
 import { sharesWords } from "../src/text.js";
 import { FakeClock, fakeRunner, tempDir, tempPaths } from "./helpers.js";
 
@@ -382,8 +383,10 @@ describe("klyro finding list --brief", () => {
     const k = await cli();
     const missing = join(await tempDir(), "missing.md");
     for (const path of [missing, await draft("Change `src/a.ts`.")]) {
-      await expect(k.run("list", "--brief", path)).rejects.toThrow(REFUSED);
-      await expect(k.run("list", "o/r", "--all", "--brief", path)).rejects.toThrow(REFUSED);
+      await expect(k.run("list", "--brief", path)).rejects.toThrow(new InvalidRequest(REFUSED));
+      await expect(k.run("list", "--brief", path)).rejects.toBeInstanceOf(InvalidRequest);
+      await expect(k.run("list", "o/r", "--all", "--brief", path)).rejects.toThrow(new InvalidRequest(REFUSED));
+      await expect(k.run("list", "o/r", "--all", "--brief", path)).rejects.toBeInstanceOf(InvalidRequest);
     }
   });
 

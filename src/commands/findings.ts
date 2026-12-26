@@ -130,7 +130,7 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
     .option("--json", "print the stored findings as JSON")
     .option("--brief <file.md>", "only open findings on the files this draft brief names")
     .action(async (repo: string | undefined, options: { all?: boolean; json?: boolean; brief?: string }) => {
-      if (options.brief !== undefined && (repo === undefined || options.all === true)) throw new Error(BRIEF_OPTIONS);
+      if (options.brief !== undefined && (repo === undefined || options.all === true)) throw new InvalidRequest(BRIEF_OPTIONS);
       const name = repo !== undefined ? parseRepoName(repo) : undefined;
       const files = options.brief !== undefined ? await draftFiles(options.brief) : undefined;
       const listed = await findingStore(deps).list({ all: options.all === true, ...(name !== undefined ? { repo: name } : {}) });
