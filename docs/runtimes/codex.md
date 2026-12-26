@@ -5,7 +5,7 @@ Codex CLI can give the second opinion on an important inbox decision, the blind 
 ## What it needs
 
 - Codex CLI `0.147.0` or newer, on the `PATH` of the account that runs Klyro: [install Codex CLI](https://developers.openai.com/codex/cli/).
-- A sign-in: run `codex login`, then `codex login status`, which must say `Logged in`.
+- A sign-in: run `klyro runtime sign-in <id>` with the id you gave the runtime, which runs `codex login` and checks again. Without an entry for it yet, run `codex login`, then `codex login status`, which must say `Logged in`.
 
 ## What the blind pick receives
 
@@ -80,7 +80,7 @@ Good to know:
 - **Too old:** update Codex CLI. Version `0.147.0` is the oldest whose source has every option Klyro passes. An older one cannot turn off `view_image`, a tool that can send any picture on your disk to the provider.
 - **Doctor does not know the folder `CODEX_HOME` names, or refuses its value:** set it to a plain absolute path or unset it, then run `klyro install` in that shell.
 - **Isolation failed:** update Codex CLI. Until the check passes, go back to the earlier runtime for the blind pick, and unbind each helper as "Go back" says.
-- **Doctor warns about `CODEX_HOME`:** helpers use `~/.codex`. Run `codex login` without `CODEX_HOME` if there is no sign-in there.
+- **Doctor warns about `CODEX_HOME`:** helpers use `~/.codex`. Run `klyro runtime sign-in <id>`, or `codex login`, without `CODEX_HOME` if there is no sign-in there.
 - **No pick on a decision:** Klyro drops an unfinished answer, one that used a tool, and one that names no offered option. Check that your account can use the model.
 
 ## Go back
@@ -99,11 +99,11 @@ The reader of session files, `src/runtimes/codex/transcripts.ts`, is written fro
 - It removes what every later session would load: hooks, rules, `AGENTS.md`, agents, plugins, memories, `.env`, `environments.toml`, and all skills but Codex's own.
 - It leaves the session files, the sign-in and everything else. It refuses to start when the folder, its `config.toml` or its `auth.json` is not what it should be, such as a link.
 
-The sign-in there, `codex-home/auth.json`, will be its own, made once with `codex login`. It is no copy of yours: two folders that renew one sign-in can sign you out. No session, ask or helper may read it, and no session may change anything in the folder. The blind pick and helpers keep using your own sign-in, as above.
+The sign-in there, `codex-home/auth.json`, will be its own, made once with `klyro runtime sign-in <id> --sessions`, which runs `codex login` for that folder. It is no copy of yours: two folders that renew one sign-in can sign you out. No session, ask or helper may read it, and no session may change anything in the folder. The blind pick and helpers keep using your own sign-in, as above.
 
 **What a start does.** The code that starts, resumes and restores a worker on Codex is there, written from Codex's source at 0.180.0 and not tried on a real one. Before each start Klyro prepares the folder above and writes one settings file for the session in it, `klyro-<random>.config.toml`, with the permission profile below. The command line names that file and sets again what must hold: no approval is ever asked, and web search, agents, plugins, memories and similar features are off. When sessions run on Codex, you will notice:
 
-- You sign in once for them, in a terminal: `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder. `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them, and is needed only for the blind pick and helpers.
+- You sign in once for them, in a terminal: `klyro runtime sign-in <id> --sessions`. It makes the folder when it is missing and runs `CODEX_HOME=<folder> codex login`, where the folder is `codex-home` in Klyro's state folder. `klyro doctor`, the setup wizard and a refused start print the whole command, which also makes the folder when it is missing. Your own `codex login` does not count for them, and is needed only for the blind pick and helpers.
 - They need Codex CLI `0.180.0` or newer, not a prerelease of it. The blind pick and helpers still need only `0.147.0`.
 - Klyro looks only whether the sign-in file is there, so one that has expired still counts as signed in, and Codex says so in the session. When the folder or the file is a link, doctor warns that it cannot tell: remove the link and sign in there.
 - A repository with `.codex/config.toml`, `.codex/hooks.json`, `.codex/rules` or `.codex/agents` cannot run on Codex. Codex would merge them into Klyro's settings and run their hooks and servers outside the sandbox. Klyro names the files it found, in the worktree or in its own clone.

@@ -113,6 +113,7 @@ const SAMPLES: readonly Sample[] = [
   onId("config set", "gates.autoMerge", M),
   { argv: ["role", "set", "worker", "model", M], subject: "worker model" },
   onId("role prompt", "worker", "--file", M),
+  onId("runtime sign-in", "claude-code", "--sessions"),
   { argv: ["finding", "add", "O/r", M, "--priority", M, "--where", M], subject: "o/r", failed: "o/r" },
   onId("finding dismiss", "N-abc123", "--reason", M),
   { argv: ["finding", "promote", "N-abc123", "--track", URL_OF(1)], subject: "N-abc123 O/r#1", failed: "O/r#1" },

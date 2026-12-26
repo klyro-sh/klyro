@@ -573,6 +573,18 @@ export interface RuntimeReadiness {
    * no program and changes nothing. Never throws.
    */
   sessionSignIn?(stateDir: string): Promise<SessionSignIn>;
+  /**
+   * Only with `sessionSignIn`: where that sign-in is made with `signInArgs`,
+   * the variables that lead the program there and the folder it needs. It
+   * looks at nothing below the state folder and makes nothing.
+   */
+  sessionSignInPlace?(stateDir: string): { readonly env: Readonly<Record<string, string>>; readonly folder: string };
+  /**
+   * Only on a runtime whose own sign-in a variable moves: what the owner
+   * should know before they sign in from `env`, or undefined for nothing.
+   * Throws a `Refusal` when a sign-in there must not be made.
+   */
+  ownSignInNote?(env: Env, stateDir: string): string | undefined;
   /** The oldest version its sessions run on, as `x.y.z`, where they need a newer one than the probe asks for. */
   readonly minSessionVersion?: string;
   /**
