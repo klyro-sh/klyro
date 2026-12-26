@@ -33,6 +33,7 @@ export type EgressLimits = typeof DEFAULT_LIMITS;
 /** How long one side of a tunnel may stand still once the other has closed. */
 const AFTER_CLOSE_MS = 30_000;
 const MAX_HOST_LENGTH = 253;
+const MIN_TOKEN_LENGTH = 32;
 
 const REFUSALS = {
   "not-listed": "is not on the list of allowed hosts",
@@ -51,6 +52,7 @@ export interface EgressRefusal {
 export interface EgressProxyOptions {
   /** 0 picks a free port. */
   readonly port: number;
+  /** At least 32 characters, and random: whoever makes it sees to that. */
   readonly token: string;
   /** Entries in the form of `sessions.network.allow`. They never change: a new list means a new instance. */
   readonly hosts: readonly string[];
@@ -122,7 +124,7 @@ function closeAfter(closed: Socket, other: Socket): void {
 /** Starts one instance, for one session. Rejects when the port is taken or an entry of `hosts` is not a host. */
 export async function startEgressProxy(options: EgressProxyOptions): Promise<EgressProxy> {
   const list = parseAllowlist(options.hosts);
-  if (options.token === "") throw new Error("The egress proxy needs a token");
+  if (options.token.length < MIN_TOKEN_LENGTH) throw new Error(`The egress proxy's token is too short: it needs at least ${MIN_TOKEN_LENGTH} characters`);
   const credentials = sha256(`${EGRESS_USER}:${options.token}`);
   const limits: EgressLimits = { ...DEFAULT_LIMITS, ...options.limits };
   const resolve = options.resolve ?? ((host: string) => lookup(host, { all: true }));

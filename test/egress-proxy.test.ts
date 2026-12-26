@@ -23,7 +23,7 @@ vi.mock("node:net", async (importOriginal) => {
   };
 });
 
-const TOKEN = "egress-token-of-this-test";
+const TOKEN = "egress-token-of-this-test".padEnd(32, "-");
 const cleanups: (() => unknown)[] = [];
 
 afterEach(async () => {
@@ -312,8 +312,14 @@ describe("the token", () => {
     expect(headers).not.toContain(Buffer.from(`klyro:${TOKEN}`).toString("base64").toLowerCase());
   });
 
-  it("must not be empty", async () => {
-    await expect(startEgressProxy({ port: 0, token: "", hosts: [] })).rejects.toThrow("needs a token");
+  it("must have at least 32 characters, and a refusal does not repeat it", async () => {
+    const short = TOKEN.slice(0, 31);
+    for (const token of ["", short]) {
+      const error: unknown = await startEgressProxy({ port: 0, token, hosts: [] }).catch((e: unknown) => e);
+      expect(error).toEqual(new Error("The egress proxy's token is too short: it needs at least 32 characters"));
+    }
+    expect(TOKEN).toHaveLength(32);
+    await start([]);
   });
 });
 
@@ -386,11 +392,12 @@ it("closes a connection that speaks SOCKS", async () => {
 describe("instances", () => {
   it("share neither token, hosts nor connections", async () => {
     const [one, two] = [await web(), await web()];
-    const first = await start([`127.0.0.1:${one.port}`], { token: "first" });
-    const second = await start([`127.0.0.1:${two.port}`], { token: "second" });
+    const tokens = { first: "1".repeat(32), second: "2".repeat(32) };
+    const first = await start([`127.0.0.1:${one.port}`], { token: tokens.first });
+    const second = await start([`127.0.0.1:${two.port}`], { token: tokens.second });
     const code = async (proxy: EgressProxy, token: string, port: number) => status(await send(proxy, plain(`http://127.0.0.1:${port}/`, "", basic("klyro", token))));
-    expect([await code(first, "first", one.port), await code(first, "first", two.port), await code(first, "second", one.port)]).toEqual([200, 403, 407]);
-    expect([await code(second, "second", two.port), await code(second, "second", one.port), await code(second, "first", two.port)]).toEqual([200, 403, 407]);
+    expect([await code(first, tokens.first, one.port), await code(first, tokens.first, two.port), await code(first, tokens.second, one.port)]).toEqual([200, 403, 407]);
+    expect([await code(second, tokens.second, two.port), await code(second, tokens.second, one.port), await code(second, tokens.first, two.port)]).toEqual([200, 403, 407]);
   });
 
   it("open a new connection to the target for each plain request", async () => {
