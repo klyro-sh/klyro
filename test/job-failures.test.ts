@@ -342,7 +342,7 @@ async function commands(config: Record<string, unknown> = {}) {
   await configure(JSON.stringify({ timeZone: "UTC", snapshots: { dir: await tempDir() }, ...config }));
   const clock = new FakeClock(START);
   const root = await tempDir();
-  const deps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : undefined)).run };
+  const deps = { env: { GITHUB_TOKEN: "t" }, paths, clock, run: fakeRunner((program) => (program === "tmux" ? { code: 1, stderr: "no server running" } : program === "tar" ? { code: 0 } : undefined)).run };
   const mocks = {
     clerk: vi.spyOn(Clerk.prototype, "run").mockResolvedValue({ busy: false, actions: [], notes: [], events: 0 }),
     runner: vi.spyOn(PipelineRunner.prototype, "run").mockResolvedValue({ kind: "nothing", notes: [] }),
@@ -379,6 +379,7 @@ describe("klyro daily", () => {
     const k = await commands();
     k.mocks.updates.mockRejectedValue(new Error("no git"));
     const before = new JobRun({ stateDir: k.paths.stateDir, clock: k.clock });
+    await before.failed("daily/snapshot", new Error("x"));
     await before.failed("daily/triage", new Error("x"));
     await before.failed("daily/memory-digest", new Error("x"));
     const { out, failed } = await k.klyro("daily");
@@ -390,8 +391,7 @@ describe("klyro daily", () => {
     expect(lines[4]).toMatch(/^memory digest: /);
     const records = await k.records();
     expect(records["daily/updates"]).toMatchObject({ failures: 1, error: "no git" });
-    // The snapshot step needs a real tar, which the fake runner has not.
-    expect(Object.keys(records).sort()).toEqual(["daily/snapshot", "daily/updates"]);
+    expect(Object.keys(records)).toEqual(["daily/updates"]);
   });
 
   it.each<[string, (k: Awaited<ReturnType<typeof commands>>) => unknown, string, number]>([

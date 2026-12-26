@@ -6,12 +6,10 @@ import type { Clock } from "./clock.js";
 import { SignInTimeoutError } from "./codehost/codehost.js";
 import { type FrictionEntry, FrictionLog } from "./friction.js";
 import { writeFileAtomic } from "./fsutil.js";
-import { rateLimitedUntil } from "./github/tracker.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { SECRET_PATTERNS } from "./secrets.js";
-import { cut, LINE_END, safeText } from "./text.js";
-import { RateLimitedError } from "./tracker/tracker.js";
-import { withoutPaths } from "./web/paths-text.js";
+import { cut, LINE_END, safeText, withoutPaths } from "./text.js";
+import { isRateLimit } from "./tracker/registry.js";
 
 /**
  * The steps of Klyro's scheduled jobs that failed in their last run
@@ -121,7 +119,7 @@ const MAX_CAUSES = 5;
 /** Whether an error is a rate limit, a sign-in that took too long or a network error, by itself or by what caused it. */
 function passesByItself(error: unknown, now: number, depth = 0): boolean {
   if (typeof error !== "object" || error === null) return false;
-  if (error instanceof RateLimitedError || error instanceof SignInTimeoutError || rateLimitedUntil(error, now, 0) !== undefined) return true;
+  if (error instanceof SignInTimeoutError || isRateLimit(error, now)) return true;
   const { code, cause } = error as { code?: unknown; cause?: unknown };
   if (typeof code === "string" && (NETWORK_CODES.has(code) || code.startsWith("UND_ERR_"))) return true;
   if (depth === MAX_CAUSES) return false;

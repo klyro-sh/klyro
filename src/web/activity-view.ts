@@ -1,9 +1,8 @@
 import { ACTIVITY_CLIENTS, type ActivityEntry, type ActivityLog } from "../activity-log.js";
 import type { IdentityStore } from "../identity/store.js";
 import { InvalidRequest } from "../refusal.js";
-import { safeText } from "../text.js";
+import { safeText, withoutPaths } from "../text.js";
 import { HttpError } from "./api.js";
-import { withoutPaths } from "./paths-text.js";
 import { ACTIVITY_SHOWN, type ActivityClient, type ActivityDevice, type ActivityRow, type ActivityView } from "./shared-admin.js";
 
 /** The longest device id a request may name, and so the longest a listed line may hold. */

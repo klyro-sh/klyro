@@ -20,6 +20,11 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Paths on Klyro's machine stay there: an error sent over Tailscale names none. */
+export function withoutPaths(message: string): string {
+  return message.replace(/(?:~|\/(?:Users|home|private|var|tmp|root|opt))\/[^\s:'"`,)]*/g, "<path>");
+}
+
 /** Where a line ends, for any program that may show or read the text. */
 export const LINE_END = /\r\n|[\n\r\u2028\u2029]/;
 

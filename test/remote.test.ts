@@ -1150,7 +1150,7 @@ describe("klyro remote", () => {
 
 describe("errors sent over Tailscale", () => {
   it("name no path on Klyro's machine", async () => {
-    const { withoutPaths } = await import("../src/web/paths-text.js");
+    const { withoutPaths } = await import("../src/text.js");
     expect(withoutPaths("cannot read /Users/someone/.config/klyro/tracks.json: EACCES")).toBe("cannot read <path>: EACCES");
     expect(withoutPaths("in ~/.local/state/klyro, and /home/x/y")).toBe("in <path>, and <path>");
     expect(withoutPaths("o/r#1 is not a track")).toBe("o/r#1 is not a track");
