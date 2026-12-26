@@ -341,6 +341,7 @@ describe("a dropdown", () => {
     'find("label>select");',
     'find("optgroup + option");',
     'find(".row:has(select)");',
+    'find("li:nth-child(2) > select");',
     'find("INPUT, SELECT");',
     "find('[data-setting=\"a b\"] select');",
     "find('.row:text-is(\"Pick one.\") select');",

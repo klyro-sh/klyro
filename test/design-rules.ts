@@ -178,50 +178,22 @@ const HTML_TAGS = new Set(
 const DROPDOWN_TAGS = new Set(["select", "option"]);
 /** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
 const HOLE = "x-hole";
-/** The parts of a selector: an attribute, a pseudo-class or -element, a class, an id, a tag, a combinator or comma, a space. */
-const SELECTOR_PART = /\[[^\]]*\]|(::?[\w-]+)(\()?|[.#][\w-]+|([a-z][\w-]*)|[*&]|\s*[>+~,]+\s*|\s+|\)/iy;
-/** The pseudo-classes whose argument is a selector; that of any other, such as `:text-is("...")`, is not read. */
-const TAKES_SELECTOR = new Set([":is", ":not", ":where", ":has"]);
 
-/** Whether `text` reads as a CSS selector, by its form and the tags it names, and one of them is `select` or `option`. A tag by itself is a word, so it is none. */
+/**
+ * Whether `text` reads as a CSS selector that names the tag `select` or `option`: without its quoted parts, attributes,
+ * classes, ids and pseudo-classes, only tags are left, and one of them is that tag. Any other word makes it a sentence.
+ * It does not see a selector with an escaped character, one with a word in a pseudo-class that is no tag
+ * (`:nth-child(odd)`), or one put together from several strings; a tag by itself is a word, so it is none.
+ */
 function selectsDropdownTag(text: string): boolean {
-  // A quoted part may hold any text; two quotes with none inside keep its place.
-  const selector = text.replace(/"[^"]*"|'[^']*'/g, '""').trim();
-  if (/^[a-z]+$/i.test(selector)) return false;
+  if (/^\s*[a-z]+\s*$/i.test(text)) return false;
+  const bare = text.replace(/"[^"]*"|'[^']*'/g, "").replace(/\[[^\]]*\]|::?[\w-]+|[.#][\w-]+/g, " ");
   // "a select" is an article and a noun: a link holds no control.
-  if (/(^|\s)a\s+[a-z]/i.test(selector)) return false;
-  const tags: string[] = [];
-  let depth = 0;
-  // A tag stands only where a compound selector starts.
-  let start = true;
-  for (let at = 0; at < selector.length; at = SELECTOR_PART.lastIndex) {
-    SELECTOR_PART.lastIndex = at;
-    const match = SELECTOR_PART.exec(selector);
-    if (match === null) return false;
-    const [part, pseudo, open, tag] = match;
-    if (open !== undefined) {
-      if (TAKES_SELECTOR.has((pseudo ?? "").toLowerCase())) {
-        depth++;
-        start = true;
-      } else {
-        const close = selector.indexOf(")", SELECTOR_PART.lastIndex);
-        if (close < 0) return false;
-        SELECTOR_PART.lastIndex = close + 1;
-        start = false;
-      }
-    } else if (tag !== undefined) {
-      if (!start) return false;
-      // A selector's tags are in one case; "Menu option" is a label.
-      const name = tag === tag.toUpperCase() ? tag.toLowerCase() : tag;
-      if (tag !== HOLE && !HTML_TAGS.has(name)) return false;
-      tags.push(name);
-      start = false;
-    } else if (part === ")") {
-      if (--depth < 0) return false;
-      start = false;
-    } else start = /^\s|[>+~,]/.test(part) && !part.startsWith("[");
-  }
-  return depth === 0 && tags.some((tag) => DROPDOWN_TAGS.has(tag));
+  if (/(^|\s)a\s+[a-z]/i.test(bare)) return false;
+  const words = bare.split(/[\s>+~,()*&]+/).filter((word) => word !== "" && word !== HOLE && !/^\d/.test(word));
+  // A selector's tags are in one case; "Menu option" is a label.
+  const tags = words.map((word) => (word === word.toUpperCase() ? word.toLowerCase() : word));
+  return tags.every((tag) => HTML_TAGS.has(tag)) && tags.some((tag) => DROPDOWN_TAGS.has(tag));
 }
 
 /** Why a string finds or builds a dropdown by its tag, or undefined. */
@@ -234,7 +206,7 @@ function dropdownTagIn(text: string): string | undefined {
 /**
  * Each place in a source of the web app that names a dropdown by its tag, `select` or `option`, as "<file>:<line> <why>: <text>":
  * a JSX element, `"SELECT"` or `"OPTION"`, or a string or template literal that reads as a selector. The class `k-select`
- * finds a dropdown (docs/design.md). A selector put together from several strings is not seen.
+ * finds a dropdown (docs/design.md). `selectsDropdownTag` says which selectors it does not see.
  */
 export function dropdownTags(source: string, file: string): string[] {
   const { program, errors } = parseSync(file, source, { lang: file.endsWith(".tsx") ? "tsx" : "ts" });
