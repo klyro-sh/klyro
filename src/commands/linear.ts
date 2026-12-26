@@ -1,6 +1,5 @@
-import { createInterface } from "node:readline/promises";
-import { Writable } from "node:stream";
 import type { Command, CommanderError } from "commander";
+import { confirm } from "../confirm.js";
 import { type ContextDeps, linearKeyService } from "../context.js";
 import type { LinearKeyChange } from "../linear/key.js";
 import { askWithoutEcho, type TerminalInput } from "../no-echo.js";
@@ -73,7 +72,8 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
       if (stops !== undefined) {
         const terminal = io.terminal();
         if (terminal === undefined) throw new InvalidRequest(`${stops} Run it with --yes to remove the key without a question; nothing was changed.`);
-        if (!(await confirm(terminal, io.err, `${stops}\nRemove the key? [y/N] `))) throw new Refusal("The key stays; nothing was changed.");
+        const yes = await confirm(terminal, io.err, `${stops}\nRemove the key? [y/N] `);
+        if (yes !== true) throw new Refusal(yes === undefined ? STOPPED : "The key stays; nothing was changed.");
       }
       const change = await service.remove("cli");
       warn(change);
@@ -85,33 +85,4 @@ export function registerLinearCommands(program: Command, deps: ContextDeps, io: 
 function refuseUsage(error: CommanderError): void {
   if (error.exitCode === 0 || error.code === "commander.help") return;
   throw new InvalidRequest(LINEAR_USAGE);
-}
-
-/** Asks a yes or no question at the terminal, no unless the owner says yes. Ctrl-C and Ctrl-D stop the command. */
-async function confirm(input: TerminalInput, write: (text: string) => void, question: string): Promise<boolean> {
-  const output = new Writable({
-    write: (chunk, _encoding, done) => {
-      write(String(chunk));
-      done();
-    },
-  });
-  // As a terminal, readline gets Ctrl-C as a key; else it would end the process with a signal.
-  const rl = createInterface({ input, output, terminal: true });
-  try {
-    const stopped = new Promise<undefined>((resolve) => {
-      rl.on("SIGINT", () => rl.close());
-      rl.on("close", () => resolve(undefined));
-    });
-    const asked = rl.question(question);
-    // Closing may reject the pending question; `stopped` has answered by then.
-    asked.catch(() => {});
-    const answer = await Promise.race([asked, stopped]);
-    if (answer === undefined) {
-      write("\n");
-      throw new Refusal(STOPPED);
-    }
-    return /^y(?:es)?$/i.test(answer.trim());
-  } finally {
-    rl.close();
-  }
 }
