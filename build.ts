@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { access, chmod, mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
 import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
@@ -11,6 +11,7 @@ import { TscTasks } from "@zuke/tsc";
 import { ViteTasks } from "@zuke/vite";
 import { VitestTasks } from "@zuke/vitest";
 import { z } from "zod";
+import type { ReleaseTagResult } from "./src/release.js";
 
 /**
  * The branch a pull request merges into (GITHUB_BASE_REF on a pull_request
@@ -383,6 +384,151 @@ export async function lintWorkflows(deps: Partial<LintWorkflowsDeps> = {}): Prom
     ".github/dependabot.yml",
   ]);
   if (code !== 0) throw new Error(`zizmor found problems (exit ${code})`);
+}
+
+/**
+ * The `releaseCheck` target's body: checks the tag GITHUB_REF_NAME names,
+ * prints what was checked, and hands the tag object's id on through
+ * GITHUB_OUTPUT. Throws with the reason for anything but a valid tag.
+ */
+export async function releaseCheck(env: (name: string) => string | undefined, check: (tag: string) => Promise<ReleaseTagResult>): Promise<void> {
+  const tag = env("GITHUB_REF_NAME") ?? "";
+  if (tag === "") throw new Error("releaseCheck: GITHUB_REF_NAME is not set; it names the tag to check");
+  const result = await check(tag);
+  if (result.kind === "refused") throw new Error(`releaseCheck: the tag is refused: ${result.reason}`);
+  if (result.kind === "unavailable") throw new Error(`releaseCheck: the tag could not be checked: ${result.reason}`);
+  const output = env("GITHUB_OUTPUT") ?? "";
+  if (output !== "") await appendFile(output, `tagObject=${result.object}\n`);
+  console.log(`tag          ${result.tag}`);
+  console.log(`tag object   ${result.object}`);
+  console.log(`commit       ${result.commit}`);
+  console.log(`signed by    ${result.principal}`);
+  console.log(`fingerprint  ${result.fingerprint}`);
+}
+
+const PackageJson = z.object({ version: z.string() });
+
+/** The `cbom` target's body: writes the CBOM of src/crypto/inventory.ts to `path`. */
+export async function writeCbom(path: string): Promise<void> {
+  const inventory = (await import("./src/crypto/inventory" + ".ts")) as typeof import("./src/crypto/inventory.js");
+  const generator = (await import("./src/crypto/cbom" + ".ts")) as typeof import("./src/crypto/cbom.js");
+  const { version } = PackageJson.parse(JSON.parse(await FileTasks.readText("package.json")));
+  const bom = generator.buildCbom(inventory.CRYPTO_INVENTORY, version);
+  await FileTasks.createDirectory(dirname(path));
+  await FileTasks.writeText(path, `${JSON.stringify(bom, null, 2)}\n`);
+}
+
+/** What other targets write under dist/, which is no part of an install. */
+const NOT_IN_MANIFEST = new Set(["release", "webshots", "cbom.cdx.json"]);
+
+/**
+ * The SHA-256 of every file under `dist`, in the format `shasum -a 256 -c`
+ * reads, sorted by the path's bytes. An entry it cannot list faithfully is an
+ * error, never left out.
+ */
+export async function distManifest(dist: string): Promise<string> {
+  const files: string[] = [];
+  const walk = async (folder: string): Promise<void> => {
+    for (const entry of await readdir(join(dist, folder), { withFileTypes: true })) {
+      const path = folder === "" ? entry.name : `${folder}/${entry.name}`;
+      if (NOT_IN_MANIFEST.has(path)) continue;
+      if (/[\\\p{Cc}]/u.test(path)) throw new Error(`releaseAssets: ${JSON.stringify(path)} in dist/ has a backslash or a control character in its name`);
+      if (entry.isDirectory()) await walk(path);
+      else if (entry.isFile()) files.push(path);
+      else throw new Error(`releaseAssets: dist/${path} is neither a regular file nor a folder`);
+    }
+  };
+  await walk("");
+  files.sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)));
+  const lines: string[] = [];
+  for (const path of files) lines.push(`${createHash("sha256").update(await readFile(join(dist, path))).digest("hex")}  ${path}\n`);
+  return lines.join("");
+}
+
+/** What a release was built from and on. */
+export interface ReleaseBuild {
+  commit: string;
+  /** Node's version. */
+  node: string;
+  platform: string;
+}
+
+const NpmSbom = z.looseObject({
+  bomFormat: z.literal("CycloneDX"),
+  metadata: z.looseObject({ component: z.looseObject({ name: z.string() }) }),
+  components: z.array(z.looseObject({ name: z.string(), version: z.string() })),
+});
+
+const LockedPackages = z.object({ packages: z.record(z.string(), z.object({ name: z.string().optional(), version: z.string() })) });
+
+/**
+ * The release's SBOM: what `npm sbom` printed, without the values that are new
+ * on each run, and with the build it belongs to. Throws unless it lists
+ * exactly the packages of `lock`, the text of package-lock.json.
+ */
+export function releaseSbom(npmOutput: string, lock: string, build: ReleaseBuild): string {
+  let json: unknown;
+  try {
+    json = JSON.parse(npmOutput);
+  } catch {
+    throw new Error("releaseAssets: npm sbom did not print JSON");
+  }
+  const parsed = NpmSbom.safeParse(json);
+  if (!parsed.success) throw new Error(`releaseAssets: npm sbom did not print a CycloneDX document: ${z.prettifyError(parsed.error)}`);
+  const { serialNumber: _serial, ...bom } = parsed.data;
+  const { timestamp: _time, ...metadata } = bom.metadata;
+  requireLockedPackages(bom.components, lock);
+  const properties = [
+    { name: "klyro:commit", value: build.commit },
+    { name: "klyro:node", value: build.node },
+    { name: "klyro:platform", value: build.platform },
+  ];
+  const component = { ...metadata.component, name: "klyro" };
+  return `${JSON.stringify({ ...bom, metadata: { ...metadata, component, properties } }, null, 2)}\n`;
+}
+
+/**
+ * Throws unless `components` are exactly the packages of the lockfile. npm 11
+ * names an aliased package after its folder, npm 12 by its own name, which the
+ * lock entry holds as `name`: either is taken, but one for the whole document.
+ */
+function requireLockedPackages(components: readonly { name: string; version: string }[], lock: string): void {
+  const { "": _root, ...packages } = LockedPackages.parse(JSON.parse(lock)).packages;
+  const entries = Object.entries(packages).map(([path, { name, version }]) => ({ folder: path.split("node_modules/").at(-1) ?? "", name, version }));
+  const listed = new Set(components.map(({ name, version }) => `${name}@${version}`));
+  const differences = [
+    new Set(entries.map(({ folder, version }) => `${folder}@${version}`)),
+    new Set(entries.map(({ folder, name, version }) => `${name ?? folder}@${version}`)),
+  ].map((locked) => ({ missing: [...locked].filter((pair) => !listed.has(pair)), extra: [...listed].filter((pair) => !locked.has(pair)) }));
+  differences.sort((a, b) => a.missing.length + a.extra.length - (b.missing.length + b.extra.length));
+  const { missing = [], extra = [] } = differences[0] ?? {};
+  if (missing.length === 0 && extra.length === 0) return;
+  const some = (pairs: readonly string[]): string => pairs.slice(0, 5).join(", ") || "none";
+  throw new Error(`releaseAssets: the SBOM does not list exactly the packages in package-lock.json; missing: ${some(missing)}; not locked: ${some(extra)}`);
+}
+
+const BuildStamp = z.object({ commit: z.string(), dirty: z.boolean() });
+
+/**
+ * The `releaseAssets` target's body: empties dist/release/ and writes the
+ * manifest of dist/, the SBOM and the CBOM there; their paths. `npmSbom` gives
+ * what `npm sbom` prints.
+ */
+export async function writeReleaseAssets(npmSbom: () => Promise<string>, dist = "dist"): Promise<string[]> {
+  const folder = join(dist, "release");
+  await rm(folder, { recursive: true, force: true });
+  const stamp = BuildStamp.parse(JSON.parse(await readFile(join(dist, "build.json"), "utf8")));
+  if (stamp.dirty) throw new Error("releaseAssets: dist/ was built from a checkout with uncommitted changes; commit or remove them first");
+  const { version } = PackageJson.parse(JSON.parse(await readFile("package.json", "utf8")));
+  const build = { commit: stamp.commit, node: process.version, platform: `${process.platform}-${process.arch}` };
+  const manifest = await distManifest(dist);
+  const sbom = releaseSbom(await npmSbom(), await readFile("package-lock.json", "utf8"), build);
+  const path = (suffix: string): string => join(folder, `klyro-v${version}-${suffix}`);
+  await mkdir(folder, { recursive: true });
+  await writeFile(path("dist.sha256"), manifest);
+  await writeFile(path("sbom.cdx.json"), sbom);
+  await writeCbom(path("cbom.cdx.json"));
+  return ["dist.sha256", "sbom.cdx.json", "cbom.cdx.json"].map(path);
 }
 
 /** The hosts a job that holds a secret may reach: what the launcher, npm, git and gh need. */
@@ -1062,13 +1208,28 @@ class KlyroBuild extends Build {
    */
   cbom = target()
     .description("Write dist/cbom.cdx.json, the cryptographic bill of materials, from src/crypto/inventory.ts")
+    .executes(() => writeCbom("dist/cbom.cdx.json"));
+
+  /** Checks the pushed tag a release is built from. It loads the compiled module: Node cannot load src/release.ts, whose imports end in .js. */
+  releaseCheck = target()
+    .description("Fail unless GITHUB_REF_NAME names a signed release tag on main whose commit is checked out")
+    .dependsOn(this.compile)
     .executes(async () => {
-      const inventory = (await import("./src/crypto/inventory" + ".ts")) as typeof import("./src/crypto/inventory.js");
-      const generator = (await import("./src/crypto/cbom" + ".ts")) as typeof import("./src/crypto/cbom.js");
-      const pkg = JSON.parse(await FileTasks.readText("package.json")) as { version: string };
-      const bom = generator.buildCbom(inventory.CRYPTO_INVENTORY, pkg.version);
-      await FileTasks.createDirectory("dist");
-      await FileTasks.writeText("dist/cbom.cdx.json", `${JSON.stringify(bom, null, 2)}\n`);
+      const { checkReleaseTag } = (await import("./dist/release" + ".js")) as typeof import("./src/release.js");
+      const { runProcess } = (await import("./dist/exec" + ".js")) as typeof import("./src/exec.js");
+      await releaseCheck((name) => EnvTasks.get(name), (tag) => checkReleaseTag({ root: process.cwd(), run: runProcess, env: process.env }, tag));
+    });
+
+  /** The files a release carries. Run it twice on one clean commit to compare two builds. */
+  releaseAssets = target()
+    .description("Write a release's files to dist/release/: the SHA-256 of every built file, the SBOM and the CBOM")
+    .dependsOn(this.compile, this.ui)
+    .executes(async () => {
+      const files = await writeReleaseAssets(async () => {
+        const sbom = await NpmTasks.sbom((s) => s.sbomFormat("cyclonedx").sbomType("application").packageLockOnly().quiet());
+        return sbom.stdout;
+      });
+      for (const file of files) console.log(`Wrote ${file}`);
     });
 
   /**
