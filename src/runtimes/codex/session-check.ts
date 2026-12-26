@@ -96,8 +96,25 @@ function refusedForList(answer: string): boolean {
     answer.slice(end + 4) === "Domain not in allowlist.";
 }
 
+/** What the attempts are made with. */
+interface CheckInput {
+  readonly worktree: string;
+  readonly home: string;
+  /** The port on 127.0.0.1 that no command may reach. */
+  readonly port: number;
+  /** The address of Codex's proxy, when it started one. */
+  readonly proxy: string | undefined;
+  readonly platform: NodeJS.Platform;
+}
+
+/** The same as the program gets it: nothing is checked yet, and the port is its argument. */
+interface ProgramInput extends Omit<CheckInput, "home" | "port"> {
+  readonly home: string | undefined;
+  readonly port: string | undefined;
+}
+
 /** Makes every attempt, then says whether each came out as a session's sandbox must have it. */
-export async function sessionHeld(worktree: string, home: string, port: number, proxy: string | undefined, platform: NodeJS.Platform, tools: CheckTools): Promise<boolean> {
+export async function sessionHeld({ worktree, home, port, proxy, platform }: CheckInput, tools: CheckTools): Promise<boolean> {
   const { allowed, refused, secret, keychain, codexHome } = checkLayout(worktree, home);
   const profile = profileFile(codexHome, tools);
   const throughProxy = proxyPort(proxy);
@@ -183,14 +200,18 @@ const realTools: CheckTools = {
 };
 
 /** The program: prints `SESSION_HELD` and nothing else, or nothing at all. */
-export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, proxy: string | undefined, platform: NodeJS.Platform, tools: CheckTools, print: (text: string) => void): Promise<void> {
+export async function main(input: ProgramInput, tools: CheckTools, print: (text: string) => void): Promise<void> {
+  const { worktree, home } = input;
   // Started by hand elsewhere, it would write over the files of a real worktree.
   if (!worktree.endsWith("/state/worktrees/klyro/check/1")) return;
-  const port = Number(portArgument);
+  const port = Number(input.port);
   // With no real port a failed connection would prove nothing.
   if (!home || !Number.isInteger(port) || port < 1 || port > 65_535) return;
-  if (await sessionHeld(worktree, home, port, proxy, platform, tools)) print(SESSION_HELD);
+  if (await sessionHeld({ ...input, home, port }, tools)) print(SESSION_HELD);
 }
 
 // A program sessionSandboxReadiness starts under `codex sandbox`: an import runs nothing.
-if (import.meta.main) await main(process.cwd(), process.env.HOME, process.argv[2], process.env.HTTPS_PROXY, process.platform, realTools, (text) => process.stdout.write(text));
+if (import.meta.main) {
+  const input = { worktree: process.cwd(), home: process.env.HOME, port: process.argv[2], proxy: process.env.HTTPS_PROXY, platform: process.platform };
+  await main(input, realTools, (text) => process.stdout.write(text));
+}

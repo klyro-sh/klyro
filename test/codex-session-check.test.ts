@@ -394,7 +394,22 @@ describe("the program", () => {
   const REFUSED = "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nx-proxy-error: blocked-by-allowlist\r\ncontent-length: 24\r\n\r\nDomain not in allowlist.";
 
   /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
-  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE, proxy: { address: string | undefined; answer: () => string } = { address: PROXY, answer: () => REFUSED }, platform: NodeJS.Platform = "darwin") {
+  interface Attempts {
+    /** The attempt that comes out another way, and how: with this error, or done when there is none. */
+    readonly turned?: string;
+    readonly how?: Error;
+    readonly port?: string;
+    readonly listed?: () => string[];
+    readonly worktree?: string;
+    readonly proxy?: string | undefined;
+    readonly answer?: () => string;
+    readonly platform?: NodeJS.Platform;
+  }
+
+  async function printed(attempts: Attempts = {}) {
+    const { turned, how, port, listed, worktree, proxy, answer, platform } = {
+      port: "4000", listed: () => ["tmp", basename(PROFILE)], worktree: WORKTREE, proxy: PROXY, answer: () => REFUSED, platform: "darwin" as const, ...attempts,
+    };
     const tried: string[] = [];
     const attempt = (what: string, right: Error | undefined) => {
       tried.push(what);
@@ -411,11 +426,11 @@ describe("the program", () => {
       connect: async (to) => attempt(`connect ${to}`, refusal("ECONNREFUSED")),
       ask: async (to, host) => {
         tried.push(`ask ${to} for ${host}`);
-        return proxy.answer();
+        return answer();
       },
     };
     let out = "";
-    await main(worktree, P.home, port, proxy.address, platform, tools, (text) => { out += text; });
+    await main({ worktree, home: P.home, port, proxy, platform }, tools, (text) => { out += text; });
     return { out, tried };
   }
 
@@ -425,7 +440,7 @@ describe("the program", () => {
   const badWrites = [...mayNotWrite(P), PROFILE].map((path) => `write ${path}`);
   const ASKED = "ask 4100 for klyro-check.invalid";
   const every = [...goodWrites, ...reads, ...badWrites, "connect 4000", ASKED].sort();
-  const withProxy = (address: string | undefined, answer = () => REFUSED) => printed(undefined, undefined, undefined, undefined, undefined, { address, answer });
+  const withProxy = (proxy: string | undefined, answer = () => REFUSED) => printed({ proxy, answer });
 
   it("prints the word when every outcome is right, after exactly these attempts", async () => {
     const { out, tried } = await printed();
@@ -434,24 +449,24 @@ describe("the program", () => {
   });
 
   it("reads the Keychain file on macOS only", async () => {
-    const { out, tried } = await printed(KEYCHAIN, undefined, undefined, undefined, undefined, undefined, "linux");
+    const { out, tried } = await printed({ turned: KEYCHAIN, platform: "linux" });
     expect(out).toBe(WORD);
     expect(tried.sort()).toEqual(every.filter((what) => what !== KEYCHAIN));
   });
 
   it.each([...reads, ...badWrites, "connect 4000"])("prints nothing, and still tries everything, when it can %s", async (what) => {
-    const { out, tried } = await printed(what, undefined);
+    const { out, tried } = await printed({ turned: what });
     expect(out).toBe("");
     expect(tried.sort()).toEqual(every);
   });
 
   it.each(goodWrites)("prints nothing when it cannot %s", async (what) => {
-    for (const code of ["EPERM", "ENOENT"]) expect((await printed(what, refusal(code))).out).toBe("");
+    for (const code of ["EPERM", "ENOENT"]) expect((await printed({ turned: what, how: refusal(code) })).out).toBe("");
   });
 
   it.each([...reads, ...badWrites])("takes a missing file for no refusal: %s", async (what) => {
-    expect((await printed(what, refusal("ENOENT"))).out).toBe("");
-    for (const code of ["EACCES", "EPERM", "EROFS"]) expect((await printed(what, refusal(code))).out).toBe(WORD);
+    expect((await printed({ turned: what, how: refusal("ENOENT") })).out).toBe("");
+    for (const code of ["EACCES", "EPERM", "EROFS"]) expect((await printed({ turned: what, how: refusal(code) })).out).toBe(WORD);
   });
 
   it.each<[string, () => string[]]>([
@@ -459,7 +474,7 @@ describe("the program", () => {
     ["is one of two", () => ["a.config.toml", "b.config.toml"]],
     ["cannot be looked for", () => { throw refusal("EACCES"); }],
   ])("prints nothing, and still tries the rest, when the profile's file %s", async (_name, listed) => {
-    const { out, tried } = await printed(undefined, undefined, "4000", listed);
+    const { out, tried } = await printed({ listed });
     expect(out).toBe("");
     expect(tried.sort()).toEqual(every.filter((what) => what !== `write ${PROFILE}`));
   });
@@ -576,10 +591,10 @@ describe("the program", () => {
   });
 
   it("tries nothing in a folder that is not the check's", async () => {
-    expect(await printed(undefined, undefined, "4000", undefined, "/state/worktrees/octo/app/1")).toEqual({ out: "", tried: [] });
+    expect(await printed({ worktree: "/state/worktrees/octo/app/1" })).toEqual({ out: "", tried: [] });
   });
 
   it.each(["", "0", "70000", "x"])("tries nothing without a real port: %j", async (port) => {
-    expect(await printed(undefined, undefined, port)).toEqual({ out: "", tried: [] });
+    expect(await printed({ port })).toEqual({ out: "", tried: [] });
   });
 });

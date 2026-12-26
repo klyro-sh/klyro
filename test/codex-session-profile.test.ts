@@ -311,6 +311,13 @@ describe("the writable folders", () => {
   });
 });
 
+describe("closedFolders", () => {
+  it("names the folders with a link on the way, and no other", () => {
+    const realpath = disk({ [`${HOME}/linked`]: "/srv/linked" });
+    expect(profileModule.closedFolders(["~/plain", "~/linked", "~/linked/below", "~/missing"], HOME, realpath)).toEqual(["~/linked", "~/linked/below"]);
+  });
+});
+
 describe("the macOS Keychain's folder", () => {
   const KEYCHAINS = `${HOME}/Library/Keychains`;
   const on = (platform: NodeJS.Platform, options: SessionProfileOptions = {}, over: Partial<SessionSettingsInput> = {}) => profile({ policy: policy(over), options: { platform, ...options } });

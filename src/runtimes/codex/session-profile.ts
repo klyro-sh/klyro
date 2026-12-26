@@ -159,10 +159,9 @@ function writableFolders(writable: readonly string[], closed: Entries, place: Se
  * The folders of `writable`, as written, that a profile leaves out since a link
  * is on the way to them. `home` is made real first, as a session's start does,
  * so a home folder behind a link closes nothing. One that is no plain path is
- * skipped: `writableFolders` refuses the start for it.
+ * skipped: `writableFolders` refuses the start for it. Only tests set `realpath`.
  */
-export function closedFolders(writable: readonly string[], home: string): readonly string[] {
-  const realpath = (path: string) => realpathSync(path);
+export function closedFolders(writable: readonly string[], home: string, realpath: (path: string) => string = (path) => realpathSync(path)): readonly string[] {
   const realHome = realName(home, realpath);
   return writable.filter((folder) => {
     const path = plainPath(folder, realHome);
