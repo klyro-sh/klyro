@@ -40,9 +40,11 @@ describe("the activity log", () => {
   });
 
   it("keeps two appends at once as two whole lines", async () => {
-    const { log, lines } = await setup();
+    const { log, lines, clock } = await setup();
     await Promise.all([log.append({ ...STOP, subject: "one" }), log.append({ ...STOP, subject: "two" })]);
     expect((await lines()).length).toBe(3);
+    // They take turns in this process: neither waits at the lock, whose limit a slow disk could pass.
+    expect(clock.sleeps).toEqual([]);
     expect(subjects(await log.read(10)).sort()).toEqual(["one", "two"]);
   });
 

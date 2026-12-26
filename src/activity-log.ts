@@ -40,13 +40,21 @@ export function activityLogFile(stateDir: string): string {
 
 export class ActivityLog {
   readonly file: string;
+  /** The last append asked for: appends of one process take turns here, and wait at the lock only for another process. */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(private readonly deps: { readonly stateDir: string; readonly clock: Clock }) {
     this.file = activityLogFile(deps.stateDir);
   }
 
   /** Adds one line, its subject escaped and cut to `MAX_SUBJECT`. Throws when the line cannot be written, or the lock stays held. */
-  async append(entry: Omit<ActivityEntry, "at">): Promise<void> {
+  append(entry: Omit<ActivityEntry, "at">): Promise<void> {
+    const next = this.queue.then(() => this.write(entry));
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  private async write(entry: Omit<ActivityEntry, "at">): Promise<void> {
     const { actor, signed, action, subject, ok } = entry;
     await withLock(`${this.file}.lock`, { clock: this.deps.clock, ...LOCK }, async () => {
       const at = new Date(this.deps.clock.now()).toISOString();

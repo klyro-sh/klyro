@@ -2383,6 +2383,8 @@ describe("the mobile app over Tailscale: its token at the API", () => {
     const r = await appRig();
     const [one, two] = [await r.granted(), await r.granted()];
     for (const { access } of [one, two]) expect((await r.read("/api/v1/now", access)).status).toBe(200);
+    // The reads above still write when each client was last seen; on the fake clock the second store would not wait for that lock.
+    await r.identity.clients.idle();
     // What `klyro identity clients revoke` does (test/identity.test.ts), from another process.
     expect(await new IdentityStore(r.dir, r.clock).clients.remove(one.id)).toMatchObject({ id: one.id });
     expect((await r.read("/api/v1/now", one.access)).status).toBe(401);
