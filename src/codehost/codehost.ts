@@ -254,6 +254,15 @@ export interface SeenReview {
   readonly submittedAt?: string;
 }
 
+/** A comment in the PR's conversation by one of its reviewers. Its text is not read. */
+export interface ReviewerComment {
+  readonly id: string;
+  /** The reviewer's login. */
+  readonly author: string;
+  /** When it was posted or last edited, whichever is later. */
+  readonly at: string;
+}
+
 /** What one read of the PR returns. */
 export interface ReviewSnapshot {
   readonly state: "open" | "closed" | "merged";
@@ -266,6 +275,12 @@ export interface ReviewSnapshot {
   readonly reviews: readonly SeenReview[];
   /** When the PR's author last commented on it; left out when no comment read is the author's. */
   readonly authorCommentedAt?: string;
+  /**
+   * The comments of the PR's reviewers, oldest first: accounts with write
+   * access, other than its author, that submitted a review on it. Anyone can
+   * comment on a public PR, and anyone can review it, so nobody else counts.
+   */
+  readonly reviewerComments: readonly ReviewerComment[];
 }
 
 /** One reviewer's newest verdict on a change. The login is other people's text: data only. */

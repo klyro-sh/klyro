@@ -9,9 +9,6 @@ import { dropUnsafe, hasUnsafeChar } from "../text.js";
 /** The longest name, in code points. */
 export const MAX_TRACK_NAME = 40;
 
-/** U+061C, a direction mark that `hasUnsafeChar` does not cover. */
-const ARABIC_LETTER_MARK = "\u061c";
-
 export type TrackNameCheck =
   /** The name to store; "" means the derived name shows. */
   | { readonly ok: true; readonly name: string }
@@ -20,7 +17,7 @@ export type TrackNameCheck =
 /** Checks a name the owner set, and gives it as it is stored: NFC, one space for each run of whitespace, trimmed. */
 export function checkTrackName(text: string): TrackNameCheck {
   // Before whitespace is collapsed, which would hide a tab or a newline.
-  if (hasUnsafeChar(text) || text.includes(ARABIC_LETTER_MARK)) {
+  if (hasUnsafeChar(text)) {
     return { ok: false, why: "a track name holds no tab, newline, control character or hidden direction mark" };
   }
   const name = oneLine(text.normalize("NFC"));
@@ -39,7 +36,7 @@ export function storedTrackName(value: unknown): string | undefined {
 
 /** The name from the issue title, which other people can write; `ref` when no title is known or nothing is left of it. */
 export function derivedTrackName(title: string | undefined, ref: string): string {
-  const clean = oneLine(dropUnsafe(title ?? "").replaceAll(ARABIC_LETTER_MARK, ""));
+  const clean = oneLine(dropUnsafe(title ?? ""));
   const [head = ""] = clean.replace(/^track:/i, "").split(/[,:]/, 1);
   const name = [...head.trim()];
   if (name.length === 0) return ref;

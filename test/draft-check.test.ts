@@ -50,6 +50,7 @@ const complete = (change: Partial<DraftContent> = {}): DraftContent => ({
   nonGoals: ["A search."],
   assumptions: ["One owner."],
   repositories: ["o/app", "o/lib"],
+  references: [],
   decisions: [{ decision: "A file", reason: "Simple.", alternatives: [{ option: "A database", whyNot: "Too much." }] }],
   risks: [{ risk: "The file breaks.", mitigation: "Write it atomically." }],
   openQuestions: [{ question: "How long are they kept?", blocking: false }],
@@ -89,19 +90,27 @@ interface Call {
   readonly options: RunOptions;
 }
 
-/** A machine whose gitleaks reports Klyro's own line and `leaks`, and whose gh allows every push; either answer can be replaced. */
-function machine(answers: { leaks?: (input: string) => Leak[]; gitleaks?: Partial<RunResult> | ((options: RunOptions) => Promise<void>); push?: (repo: string) => Partial<RunResult> } = {}) {
+/** The filter of `readAccess`. */
+const READ = ".permissions.pull, .visibility";
+
+/** A machine whose gitleaks reports Klyro's own line and `leaks`, and whose gh allows every push and reads every repository as a public one; each answer can be replaced. */
+function machine(answers: { read?: (repo: string) => Partial<RunResult>; leaks?: (input: string) => Leak[]; gitleaks?: Partial<RunResult> | ((options: RunOptions) => Promise<void>); push?: (repo: string) => Partial<RunResult> } = {}) {
   const calls: Call[] = [];
   const run: Runner = async (program, args, options = {}) => {
     calls.push({ program, args: [...args], options });
     const done = (result: Partial<RunResult>): RunResult => ({ code: 0, stdout: "", stderr: "", ...result });
-    if (program !== "gitleaks") return done(answers.push?.((args[1] ?? "").replace("repos/", "")) ?? { stdout: "true\n" });
+    const repo = (args[1] ?? "").replace("repos/", "");
+    if (program !== "gitleaks" && args[3] === READ) return done(answers.read?.(repo) ?? { stdout: "true\npublic\n" });
+    if (program !== "gitleaks") return done(answers.push?.(repo) ?? { stdout: "true\n" });
     if (typeof answers.gitleaks === "object") return done(answers.gitleaks);
     await answers.gitleaks?.(options);
     const input = options.input ?? "";
     return done({ stdout: JSON.stringify([...(answers.leaks?.(input) ?? []), leak(lineCount(input))]) });
   };
-  return { run, calls, asked: () => calls.filter((c) => c.program === "gh").map((c) => c.args[1]) };
+  const gh = () => calls.filter((c) => c.program === "gh");
+  /** The repositories gh was asked about, each behind what was asked. */
+  const questions = () => gh().map((c) => `${c.args[3] === READ ? "read" : c.args[3]} ${c.args[1]}`);
+  return { run, calls, asked: () => gh().map((c) => c.args[1]), questions };
 }
 
 const check = (content: DraftContent, run: Runner = machine().run, providers = PROVIDERS) => checkRevision(revisionOf(content), { run, providers });
@@ -262,6 +271,125 @@ describe("checkRevision", () => {
       ["secret", "title"],
     ]);
     expect(await check(content, run, LINEAR)).toEqual(first);
+  });
+});
+
+describe("references", () => {
+  const PUSHED = [".permissions.push repos/o/app", ".permissions.push repos/o/lib"];
+  const read = (access: string, visibility: string) => ({ stdout: `${access}\n${visibility}\n` });
+  /** A machine that answers a read as `answers` says, and as a public repository otherwise. */
+  const reading = (answers: Record<string, Partial<RunResult>>) => machine({ read: (repo) => answers[repo] ?? read("true", "public") });
+
+  it("passes with one the owner can read but not push to, asking push for each repository to change and read for each reference only", async () => {
+    const content = complete({ references: ["other/api", "other/old"], evidence: [{ repository: "other/api", commit: "a".repeat(40), path: "src/a.ts", note: "The call to copy." }] });
+    const { run, questions } = machine({ push: (repo) => ({ stdout: String(!repo.startsWith("other/")) }) });
+    const result = await check(content, run);
+    expect([result.errors, result.warnings, result.notRun]).toEqual([[], [], []]);
+    expect(questions().sort()).toEqual([...PUSHED, "read repos/other/api", "read repos/other/old"]);
+  });
+
+  it("cost a draft without one no call", async () => {
+    const { run, questions } = machine();
+    await check(complete(), run);
+    expect(questions()).toEqual(PUSHED);
+  });
+
+  it("take no ticket", async () => {
+    const { errors } = await check({ ...withTicket(0, { repository: "Other/API" }), references: ["other/api"] });
+    expect(places(errors)).toEqual([["repository", "tickets[0].repository (store)"]]);
+    expect(errors[0]?.message).toContain("only reads this repository");
+    expect(errors[0]?.message).toContain("move it from references to repositories");
+    expect(errors[0]?.message).toContain("correct the ticket");
+  });
+
+  it("are not enough without a repository to change", async () => {
+    const { errors } = await check(complete({ repositories: [], references: ["o/app", "o/lib"] }), reading({ "o/app": read("true", "private") }).run);
+    expect(errors[0]).toEqual({ rule: "required", where: "repositories", message: "add at least one repository to change" });
+  });
+
+  it("must be readable, and nothing is said while the code host does not say", async () => {
+    const references = ["r/yes", "r/no", "r/gone", "r/down", "r/odd"];
+    const { run } = reading({ "r/no": read("false", "private"), "r/gone": { code: 1, stderr: "gh: Not Found (HTTP 404)" }, "r/down": { code: 1, stderr: "MARKER (HTTP 502)" }, "r/odd": read("", "private") });
+    const result = await check(complete({ references }), run);
+    expect(places(result.errors)).toEqual([["access", "references[1]"], ["access", "references[2]"]]);
+    expect(places(result.notRun)).toEqual([["access", "references[3]"], ["access", "references[4]"]]);
+    expect(result.errors[0]?.message).toContain("may not read r/no");
+    expect(result.warnings).toEqual([]);
+    expect(wordsOf(result)).not.toContain("MARKER");
+    const failing = machine({ read: () => { throw new Error("MARKER"); } }).run;
+    const failed = await check(complete({ references: ["r/yes"] }), failing);
+    expect([places(failed.errors), places(failed.notRun)]).toEqual([[], [["access", "references[0]"]]]);
+    expect(wordsOf(failed)).not.toContain("MARKER");
+  });
+
+  it("are offered to an owner who may not push", async () => {
+    const { errors } = await check(complete(), machine({ push: (repo) => ({ stdout: String(repo !== "o/lib") }) }).run);
+    expect(errors[0]?.message).toContain("move it to references");
+  });
+
+  it("do not count toward a tracker's one repository", async () => {
+    const one = complete({ repositories: ["o/app"], references: ["o/lib"], tickets: complete().tickets.map((t) => ({ ...t, repository: "o/app" })) });
+    expect((await check(one, machine().run, LINEAR)).errors).toEqual([]);
+    const { errors } = await check(complete({ references: ["o/more"] }), machine().run, LINEAR);
+    expect(places(errors)).toEqual([["tracker-limit", "repositories"]]);
+    expect(errors[0]?.message).toContain("others may be references");
+  });
+
+  const PUBLIC = read("true", "public");
+  const PRIVATE = read("true", "private");
+  const UNKNOWN = { code: 1, stderr: "HTTP 502" };
+  const NO_VISIBILITY = read("true", "");
+  it.each<[string, Partial<RunResult>, Partial<RunResult>, Partial<RunResult>, "none" | "known" | "unsaid"]>([
+    ["a public one beside public ones", PUBLIC, PUBLIC, PUBLIC, "none"],
+    ["a private one beside a public one", PRIVATE, PRIVATE, PUBLIC, "known"],
+    ["an internal one beside a public one", read("true", "internal"), PRIVATE, PUBLIC, "known"],
+    ["a private one beside a public one and one not said", PRIVATE, UNKNOWN, PUBLIC, "known"],
+    ["a private one beside private ones", PRIVATE, PRIVATE, read("true", "internal"), "none"],
+    ["a private one beside one not said", PRIVATE, PRIVATE, UNKNOWN, "unsaid"],
+    ["one not said beside a public one", NO_VISIBILITY, PRIVATE, PUBLIC, "unsaid"],
+    ["one not said beside one not said", NO_VISIBILITY, UNKNOWN, PRIVATE, "unsaid"],
+    ["one not said beside private ones", NO_VISIBILITY, PRIVATE, PRIVATE, "none"],
+  ])("warn right about %s", async (_name, reference, app, lib, expected) => {
+    const { run } = reading({ "r/public": PUBLIC, "r/this": reference, "o/app": app, "o/lib": lib });
+    const result = await check(complete({ references: ["r/public", "r/this"] }), run);
+    expect(places(result.warnings)).toEqual(expected === "none" ? [] : [["private-reference", "references[1]"]]);
+    expect(passed(result)).toBe(true);
+    if (expected === "none") return;
+    const message = result.warnings[0]?.message ?? "";
+    expect(message).toContain("published issues and pull requests could carry its name or its code");
+    expect(/\bprivate\b/.test(message) && /\bpublic\b/.test(message)).toBe(expected === "known");
+    if (expected === "unsaid") {
+      expect(message).toContain("the code host did not say");
+      expect(message).not.toMatch(/\b(private|public)\b/);
+    }
+  });
+
+  it("that may hold a secret are not asked about", async () => {
+    const content = complete({ references: ["hidden-owner/hidden-repo", "r/public"] });
+    const { run, questions } = machine({ leaks: (input) => [leak(lineOf(input, "hidden-owner/hidden-repo"))] });
+    const result = await check(content, run);
+    expect(places(result.errors)).toEqual([["secret", "references[0]"]]);
+    expect(places(result.notRun)).toEqual([["access", "references[0]"]]);
+    expect(wordsOf(result)).not.toContain("hidden-");
+    expect(questions().sort()).toEqual([...PUSHED, "read repos/r/public"]);
+  });
+
+  it("do not get a repository to change asked about whose name may hold a secret; its visibility counts as unknown", async () => {
+    const content = complete({ repositories: ["o/app", "o/lib", "hidden-owner/hidden-repo"], references: ["r/this"] });
+    const { run, questions } = machine({ leaks: (input) => [leak(lineOf(input, "hidden-owner/hidden-repo"))], read: () => PRIVATE });
+    const result = await check(content, run);
+    expect(places(result.warnings.filter((w) => w.rule === "private-reference"))).toEqual([["private-reference", "references[0]"]]);
+    expect(result.warnings.map((w) => w.message).join()).toContain("the code host did not say");
+    expect(wordsOf(result)).not.toContain("hidden-");
+    expect(questions().sort()).toEqual([...PUSHED, "read repos/o/app", "read repos/o/lib", "read repos/r/this"]);
+  });
+
+  it("are not asked about while the secret check could not run", async () => {
+    const { run, asked } = machine({ gitleaks: { code: 127 } });
+    const result = await check(complete({ references: ["r/this"] }), run);
+    expect(places(result.notRun)).toEqual([["access", "repositories"], ["access", "references"], ["secret", "content"]]);
+    expect(wordsOf(result)).not.toContain("r/this");
+    expect(asked()).toEqual([]);
   });
 });
 

@@ -1,9 +1,9 @@
 import { type ChildProcess, execFileSync, spawn } from "node:child_process";
-import { chmod, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
+import { chmod, cp, lstat, mkdir, mkdtemp, readdir, readFile, realpath, rename, rm, stat, symlink, unlink, utimes, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { build } from "vite";
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { After, Clock } from "../src/clock.js";
 import { buildProgram } from "../src/cli.js";
 import { runProcess } from "../src/exec.js";
@@ -35,6 +35,8 @@ const env: NodeJS.ProcessEnv = { ...cleanEnv, GIT_CONFIG_GLOBAL: "/dev/null", GI
 const SRC = join(import.meta.dirname, "..", "src");
 
 let root = "";
+/** The repo every test copies: a test cut off at its time limit leaves its journal behind, which would fail each later test on the same repo. */
+let template = "";
 let repo = "";
 /** The child of the two-process test as plain JavaScript: Node's own type stripping refuses some of src/. */
 let dist = "";
@@ -85,9 +87,16 @@ async function makeRepo(dir: string): Promise<void> {
 
 beforeAll(async () => {
   root = await realpath(await mkdtemp(join(tmpdir(), "klyro-prove-queue-")));
-  repo = join(root, "repo");
+  template = join(root, "template");
   dist = join(root, "dist");
-  await makeRepo(repo);
+  await makeRepo(template);
+});
+
+let repos = 0;
+beforeEach(async () => {
+  repos += 1;
+  repo = join(root, `repo-${repos}`);
+  await cp(template, repo, { recursive: true });
 });
 
 afterAll(async () => {

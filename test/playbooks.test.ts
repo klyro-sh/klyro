@@ -2688,9 +2688,9 @@ describe("hooks", () => {
   it("names in Codex's appendix only commands its tool or its shell runs, each in the right place", async () => {
     const appendix = await shipped("rules", "codex.md");
     expect(appendix.length).toBeLessThanOrEqual(4_000);
-    const commands = [...appendix.matchAll(/`((?:gh|klyro) [^`]+)`/g)].map((m) => (m[1] ?? "").replace(" <ref>", " o/r#2"));
+    const commands = [...appendix.matchAll(/`((?:gh|klyro) [^`]+)`/g)].map((m) => (m[1] ?? "").replace(" <ref>", " o/r#2").replace(" <id>", " d-1"));
     const shell = ["klyro prove", "klyro recall"];
-    for (const name of [...shell, "klyro helper", "klyro worker waiting ci", "klyro worker waiting review", "klyro worker waiting ticket o/r#2"]) expect(commands).toContain(name);
+    for (const name of [...shell, "klyro helper", "klyro worker waiting ci", "klyro worker waiting review", "klyro worker waiting ticket o/r#2", "klyro worker waiting decision d-1"]) expect(commands).toContain(name);
     expect(appendix.split("\n").find((line) => line.startsWith("- **Commands outside the sandbox**"))).toContain("`klyro change`");
     expect(commands.filter((command) => command.startsWith("gh "))).toEqual([]);
     expect(commands).toContain("klyro change");
@@ -3331,6 +3331,8 @@ describe("the playbooks on recording a wait (#350)", () => {
     expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting <ci|review|compact>`");
     expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting ticket <ref>`");
     for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting ticket <owner/repo#n>`");
+    expect(rows.find((row) => row.includes("klyro worker waiting"))).toContain("`klyro worker waiting decision <id>`");
+    for (const skill of ["worker", "manager"]) expect(await readFile(join(pluginDir(), "skills", skill, "SKILL.md"), "utf8"), skill).toContain("run `klyro worker waiting decision <id>`");
     const spec = await readFile(join(pluginDir(), "..", "SPEC.md"), "utf8");
     expect(spec).toContain("wait.json");
     expect(spec).toContain("  - **Waits.**");
