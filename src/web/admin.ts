@@ -162,13 +162,13 @@ export class AdminService {
     } catch {
       return { fixes: [], fixesUnread: true };
     }
-    // One read of a track for all its entries.
+    // One read of a track for all its entries. A failed one costs the titles, never the checks.
     const kept = new Map<string, Promise<ReadonlyMap<string, string>>>();
     const titleOf = async (f: StallFix): Promise<string | undefined> => {
       const track = refKey(f.track);
       const ticket = f.ticket === undefined ? undefined : refKey(f.ticket);
       if (track === undefined || ticket === undefined) return undefined;
-      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track));
+      const titles = kept.get(track) ?? keptTicketTitles(this.deps.cache, parseTicketRef(f.track)).catch(() => new Map<string, string>());
       kept.set(track, titles);
       return titleText((await titles).get(ticket));
     };

@@ -100,7 +100,9 @@ async function serve(options: { stateName?: string; rulings?: boolean } = {}) {
   const cache = {
     peek: async <T>(key: string) => {
       peeked.push(key);
-      return kept.get(key) as T | undefined;
+      const value = kept.get(key);
+      if (value instanceof Error) throw value;
+      return value as T | undefined;
     },
   };
   const admin = new AdminService({
@@ -281,6 +283,15 @@ describe("Health", () => {
       ]);
       // The cache is asked with `peek` alone, which calls no tracker, and the views' own track reads throw here.
       expect(s.peeked.sort()).toEqual(["track:o/other#1", "track:o/r#1"]);
+    });
+
+    it("are there with no title when the kept read cannot be opened, and so are the checks", async () => {
+      const s = await serve();
+      s.kept.set("track:o/r#1", new Error("EACCES"));
+      await keep(s, fix(s, 1));
+      const { fixes, checks } = await read(s);
+      expect(fixes.map((f) => [f.what, f.title])).toEqual([["fix 1", undefined]]);
+      expect(checks.length).toBeGreaterThan(0);
     });
 
     it("are none with no clerk.json, and say so when it is there and cannot be opened", async () => {
