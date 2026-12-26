@@ -65,7 +65,8 @@ export async function withLock<T>(file: string, options: LockOptions, fn: () => 
   }
 }
 
-function processAlive(pid: number): boolean {
+/** Whether a process with this pid runs, whoever owns it. */
+export function processAlive(pid: number): boolean {
   try {
     process.kill(pid, 0);
     return true;

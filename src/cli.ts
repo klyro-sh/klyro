@@ -22,6 +22,7 @@ import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
+import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerIdentityCommands } from "./commands/identity.js";
@@ -315,6 +316,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   registerRoleCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
+  registerEgressCommands(program, egressCommandDeps(deps));
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });
   registerDecisionCommands(program, deps, {
     out: deps.out,

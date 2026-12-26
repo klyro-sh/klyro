@@ -20,6 +20,7 @@ export const BRIEF_CHECKOUT_MANAGER_ONLY = "Only the owner or a track's manager 
 export const TICKET_TEXT_MANAGER_ONLY = "Only the owner, a track's manager or the triage runs `klyro ticket text`; no other Klyro session does. A worker reads an issue with `klyro worker issue`.";
 export const REPO_CHANGES_MANAGER_ONLY =
   "Only the owner, a track's manager or the triage lists a repo's open changes; no other Klyro session does. `klyro change list <ticket>` prints the changes that close a ticket.";
+export const EGRESS_KLYRO_ONLY = "Klyro runs the egress proxy itself; a session never starts it.";
 
 /** Whether a command runs inside a Klyro session. An empty value counts as set: a session never unsets its way past this. */
 export function inSession(env: Env): boolean {
