@@ -9,7 +9,7 @@ import { type Runner, runProcess } from "../src/exec.js";
 import { janitorStatusLines } from "../src/commands/janitor.js";
 import { cleanEndedSession, formatBytes, Janitor, type JanitorDeps, readJanitorState, trackClosures, withoutFinishedRebases } from "../src/janitor/janitor.js";
 import { emptyState } from "../src/pipeline/state.js";
-import { Workspaces } from "../src/sessions/git.js";
+import { WORKTREE_ADD_MS, Workspaces } from "../src/sessions/git.js";
 import { cloneProblem, driverOff, guardRepo, SAFE_GIT_CONFIG, safeGitEnv } from "../src/sessions/safe-git.js";
 import { SessionRegistry, type SessionRecord } from "../src/sessions/registry.js";
 import { activityFile, recordActivity } from "../src/sessions/activity.js";
@@ -1024,6 +1024,22 @@ describe("Janitor against real git", () => {
     expect(await exists(marker)).toBe(false);
     await g(repo, "config", "core.hooksPath", join(stateDir, "hooks"));
     await expect(ws.ensureWorktree(parseTicketRef("o/r#6"))).rejects.toThrow(/sets core.hookspath/);
+  });
+
+  it("gives a worktree's checkout minutes, on a new branch and on one that is already there", async () => {
+    const stateDir = await tempDir();
+    await clone(stateDir, [5]);
+    const limits: Array<number | undefined> = [];
+    const timed: typeof run = (program, args, options) => {
+      if (args.includes("worktree") && args.includes("add")) limits.push(options?.timeoutMs);
+      return run(program, args, options);
+    };
+    const ws = new Workspaces(timed, stateDir);
+    const made = await ws.ensureWorktree(parseTicketRef("o/r#6"));
+    await ws.removeWorktree(made);
+    await ws.ensureWorktree(parseTicketRef("o/r#6"));
+    expect(limits).toEqual([WORKTREE_ADD_MS, WORKTREE_ADD_MS]);
+    expect(WORKTREE_ADD_MS).toBeGreaterThan(30_000);
   });
 });
 

@@ -12,6 +12,9 @@ export function worktreePathIn(stateDir: string, ref: TicketRef): string {
   return join(stateDir, "worktrees", ...ticketPathSegments(ref));
 }
 
+/** How long `git worktree add` may take: it writes a whole checkout, which passes the usual 30 s on a busy machine. */
+export const WORKTREE_ADD_MS = 300_000;
+
 export class GitError extends Error {
   constructor(action: string, stderr: string) {
     super(`git could not ${action}: ${stderr.trim() || "no reason given"}`);
@@ -101,9 +104,9 @@ export class Workspaces {
     await this.git(repoDir, ["worktree", "prune"]);
     const branchExists = (await this.git(repoDir, ["rev-parse", "--verify", "--quiet", `refs/heads/${branch}`])).code === 0;
     const added = branchExists
-      ? await this.git(repoDir, ["worktree", "add", path, branch])
+      ? await this.git(repoDir, ["worktree", "add", path, branch], WORKTREE_ADD_MS)
       : // --no-track: the branch must not push to or pull from the default branch.
-        await this.git(repoDir, ["worktree", "add", "--no-track", "-b", branch, path, await this.defaultBranch(repoDir)]);
+        await this.git(repoDir, ["worktree", "add", "--no-track", "-b", branch, path, await this.defaultBranch(repoDir)], WORKTREE_ADD_MS);
     if (added.code !== 0) {
       throw new GitError(
         `make a worktree for ${branch} at ${path} (if that folder is left over from an earlier run and holds nothing you need, delete it and start again)`,
