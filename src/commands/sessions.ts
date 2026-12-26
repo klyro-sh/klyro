@@ -3,6 +3,7 @@ import type { Command } from "commander";
 import { systemClock } from "../clock.js";
 import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
+import { NotSignedInError, SignInTimeoutError } from "../codehost/codehost.js";
 import { codeHostFor } from "../codehost/registry.js";
 import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
@@ -454,12 +455,28 @@ async function checkWaitedTicket(deps: ContextDeps, own: string, text: string | 
   return name;
 }
 
+/** Why a tracker could not be read, in fixed words that hold none of its own text; undefined for an error that is not the tracker's. */
+function readFailure(error: unknown): string | undefined {
+  if (error instanceof TicketNotFoundError) return "it was not found";
+  if (error instanceof RateLimitedError) return "the tracker is rate limited";
+  if (error instanceof NotSignedInError || error instanceof SignInTimeoutError) return "Klyro is not signed in to the tracker";
+  const status = (error as { status?: unknown } | null)?.status;
+  if (typeof status === "number") return `the tracker answered HTTP ${status}`;
+  // What fetch throws when it gets no answer: a TypeError with the network's error as its cause, or a timeout.
+  if (error instanceof Error && ((error instanceof TypeError && error.cause !== undefined) || error.name === "TimeoutError" || error.name === "AbortError")) return "the tracker could not be reached";
+  return undefined;
+}
+
 /** A ticket as its tracker has it now, and whether it is on a track that runs here, which is what the clerk follows. */
 async function readWaited(deps: ContextDeps, ref: TicketRef): Promise<{ ticket: Ticket; followed: boolean }> {
   const service = await createTrackService(deps);
   const { ticket, parent } = await service.readTicket(ref).catch((error: unknown) => {
-    // Fixed words: the tracker's own error text stays out of the worker's session.
-    const why = error instanceof TicketNotFoundError ? "it was not found" : error instanceof RateLimitedError ? "the tracker is rate limited" : "the tracker gave no answer";
+    const why = readFailure(error);
+    if (why === undefined) {
+      // Not a failure of the tracker, so trying again does not help. Its text may be the tracker's, so only its kind is named.
+      const kind = error instanceof Error && /^\w{1,40}$/.test(error.name) ? error.name : "error";
+      throw new Error(`Klyro failed on ${formatTicketRef(ref)} with an unexpected ${kind}; nothing was recorded. Log it with \`klyro friction add\`, and ask your manager with \`klyro worker ask\``, { cause: error });
+    }
     throw new Refusal(`${formatTicketRef(ref)} is not under way as Klyro last saw it, and it could not be read now (${why}); nothing was recorded. Try again, or ask your manager with \`klyro worker ask\``);
   });
   return { ticket, followed: parent !== undefined && (await trackRegistry(deps.paths).get(parent)) !== undefined };
