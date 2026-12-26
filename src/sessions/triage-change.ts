@@ -50,14 +50,14 @@ function triageChangesFile(stateDir: string): string {
 
 async function load(stateDir: string): Promise<StoredChange[]> {
   const file = triageChangesFile(stateDir);
+  const broken = (why: string) => new Error(`${file} cannot be read as the triage's pull requests (${safeText(why)}); nothing was changed: fix it or move it away`);
   let text: string;
   try {
     text = await readFile(file, "utf8");
   } catch (error) {
     if (isNotFound(error)) return [];
-    throw error;
+    throw broken((error as Error).message);
   }
-  const broken = (why: string) => new Error(`${file} cannot be read as the triage's pull requests (${safeText(why)}); nothing was changed: fix it or move it away`);
   let raw: unknown;
   try {
     raw = JSON.parse(text);
@@ -96,14 +96,21 @@ async function record({ stateDir, clock, by }: TriageFollowDeps, change: ChangeR
   });
 }
 
+const notOpen = ({ state }: ChangeOrigin): string | undefined => (state === "open" ? undefined : `is not open: it is ${state}`);
+const notIntoDefault = ({ baseRef, defaultBranch }: ChangeOrigin): string | undefined =>
+  baseRef === defaultBranch ? undefined : `goes into ${safeText(baseRef)}, not into the default branch ${safeText(defaultBranch)}`;
+const notOpenIntoDefault = (origin: ChangeOrigin): string | undefined => notOpen(origin) ?? notIntoDefault(origin);
+
 /** Why a pull request cannot be the triage's; undefined when it can. */
 function notTheTriages(origin: ChangeOrigin, owner: string): string | undefined {
-  const { state, author, head, headRef, baseRef, defaultBranch } = origin;
-  if (state !== "open") return `is not open: it is ${state}`;
+  const { author, head, headRef } = origin;
+  const closed = notOpen(origin);
+  if (closed !== undefined) return closed;
   if (author.toLowerCase() !== owner.toLowerCase()) return `was opened by ${safeText(author)}, not by your login ${safeText(owner)}`;
   if (head === "fork") return "comes from a fork, which Klyro cannot merge";
   if (head === "gone") return "comes from a repository that is gone";
-  if (baseRef !== defaultBranch) return `goes into ${safeText(baseRef)}, not into the default branch ${safeText(defaultBranch)}`;
+  const elsewhere = notIntoDefault(origin);
+  if (elsewhere !== undefined) return elsewhere;
   if (headRef.startsWith("klyro/")) return `comes from the branch ${safeText(headRef)}: a branch that starts with klyro/ is a worker's`;
   return undefined;
 }
@@ -117,6 +124,38 @@ async function readOf<T>(what: string, read: Promise<T>): Promise<T> {
   } catch (error) {
     throw new Error(`could not read ${what}, so nothing was recorded: ${messageOf(error)}`, { cause: error });
   }
+}
+
+/**
+ * The pull request `text` names, as the record writes it. Refuses one that is
+ * not on record: the label is no proof, since others can set it.
+ */
+export async function recordedTriageChange(stateDir: string, text: string): Promise<ChangeRef> {
+  const typed = parsePullRef(text);
+  const recorded = (await readTriageChanges(stateDir)).find(({ change }) => sameChange(change, typed));
+  if (recorded !== undefined) return recorded.change;
+  const name = formatChangeRef(typed);
+  throw new Refusal(`${name} is not on record as the triage's; run \`klyro triage follow ${name}\` first`);
+}
+
+/**
+ * Reads a recorded pull request fresh, for the quality gate. Refuses one that
+ * is not open (a draft is), and one that goes into another branch than the
+ * default one: results measured against that branch would stay on the head
+ * after a change back.
+ */
+export async function readOpenTriageChange(host: Pick<CodeHost, "changeOrigin">, change: ChangeRef): Promise<ChangeOrigin> {
+  const name = formatChangeRef(change);
+  let origin: ChangeOrigin | undefined;
+  try {
+    origin = await host.changeOrigin(change);
+  } catch (error) {
+    throw new Error(`could not read ${name}: ${messageOf(error)}`, { cause: error });
+  }
+  if (origin === undefined) throw new Refusal(`${name} is no pull request that your sign-in can read`);
+  const refused = notOpenIntoDefault(origin);
+  if (refused !== undefined) throw new Refusal(`${name} ${refused}`);
+  return origin;
 }
 
 /** `klyro triage follow <change>`. Returns the line to print. */

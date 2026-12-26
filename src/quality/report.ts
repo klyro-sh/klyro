@@ -3,7 +3,7 @@ import type { RunResult } from "../exec.js";
 import { type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
-import { isBlocking, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
+import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
 import { jsonProblem, schemaProblems } from "./problems.js";
 
 export const CHECK_KINDS = ["security", "review", "proof", "scenario"] as const;
@@ -134,6 +134,15 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
   });
 }
 
+/** The same for a report on a pull request named by itself: its fixes go to a GitHub repo, so only a number fits. */
+export function changeFollowUpProblems(file: FindingsFile): string[] {
+  return file.findings.flatMap(({ id, disposition }) =>
+    disposition.kind === "deferred" && typeof disposition.issue === "string"
+      ? [`${id}: ${disposition.issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`]
+      : [],
+  );
+}
+
 export interface Settlement {
   readonly state: "success" | "failure";
   /** For the commit status; GitHub keeps 140 characters. */
@@ -158,12 +167,14 @@ export function settle(input: {
   history: readonly string[];
   /** A `## Rollback` problem for a risky brief; listed after every other problem. */
   rollback?: string;
+  /** What scans this head, for the problem of a missing scan. */
+  scanCommand?: string;
 }): Settlement {
   const problems = [...input.history];
   const gaps: string[] = [];
   if (input.kind === "security") {
     if (input.scan === undefined) {
-      problems.push("no scan of this head; run `klyro check scan` first");
+      problems.push(`no scan of this head; run \`${input.scanCommand ?? SCAN_COMMAND}\` first`);
     } else {
       for (const run of input.scan.tools) {
         if (run.status !== "not-installed" && run.status !== "error") continue;
@@ -217,15 +228,16 @@ const splitZ = (text: string) => text.split("\0").filter((f) => f !== "");
 /**
  * Whether the scan covers the whole PR: it must start at the PR's merge-base
  * with `base` (such as origin/main), or before it. A scan from a later
- * commit (`--base HEAD~1`) would leave part of the PR unscanned.
+ * commit (`--base HEAD~1`) would leave part of the PR unscanned. `rescan`
+ * says how to scan it again.
  */
-export async function scanCoverage(git: Git, scan: ScanRecord | undefined, base: string, head: string): Promise<string[]> {
+export async function scanCoverage(git: Git, scan: ScanRecord | undefined, base: string, head: string, rescan = `run \`${SCAN_COMMAND}\` without --base`): Promise<string[]> {
   if (scan === undefined) return [];
   const mergeBase = await git(["merge-base", base, head]);
   if (mergeBase.code !== 0) return [`could not find the merge-base of ${base} and ${head.slice(0, 7)}: ${mergeBase.stderr.trim()}`];
   const expected = mergeBase.stdout.trim();
   if (scan.mergeBase === expected || (await git(["merge-base", "--is-ancestor", scan.mergeBase, expected])).code === 0) return [];
-  return [`the scan started at ${scan.mergeBase.slice(0, 7)}, after the PR's merge-base ${expected.slice(0, 7)} with ${base}; run \`klyro check scan\` without --base`];
+  return [`the scan started at ${scan.mergeBase.slice(0, 7)}, after the PR's merge-base ${expected.slice(0, 7)} with ${base}; ${rescan}`];
 }
 
 /**

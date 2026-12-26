@@ -36,8 +36,15 @@ const EMPTY_TREE = "4b825dc642cb6eb9a060e54bf8d69288fbee4904";
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[A-Za-z0-9._-]+$/;
 
-/** The copy of `owner/repo` under `<state>/checked`, made on first use; nothing is fetched until `fetch`. */
-export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: string, repo: string): CheckedRepo {
+/** What to do about a commit GitHub does not have, for a worker's own branch. */
+const PUSH_FIRST = "push it with `klyro worker push`, then run this again";
+
+/**
+ * The copy of `owner/repo` under `<state>/checked`, made on first use; nothing
+ * is fetched until `fetch`. `missing` ends the problem of a commit GitHub does
+ * not have.
+ */
+export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: string, repo: string, missing = PUSH_FIRST): CheckedRepo {
   if (![owner, repo].every((n) => NAME.test(n) && n !== "." && n !== "..")) throw new Error(`"${owner}/${repo}" is not a GitHub repo name`);
   const root = join(stateDir, "checked");
   const folder = join(root, owner.toLowerCase());
@@ -77,7 +84,7 @@ export function openChecked(run: Runner, stateDir: string, clock: Clock, owner: 
         const why = one.stderr.trim();
         // GitHub answers "not our ref" for a commit it does not have; anything else is the network or the sign-in.
         if (one.code !== 0 && why !== "" && !/not our ref|couldn't find remote ref|no such remote ref/i.test(why)) return `could not fetch ${commit.slice(0, 7)} of ${owner}/${repo} from GitHub: ${why}`;
-        return `GitHub's ${owner}/${repo} has no commit ${commit.slice(0, 7)}; push it with \`klyro worker push\`, then run this again`;
+        return `GitHub's ${owner}/${repo} has no commit ${commit.slice(0, 7)}; ${missing}`;
       }
       for (const commit of optional.filter((c) => SHA.test(c))) if (!(await has(commit))) await fromGitHub([commit]);
       return undefined;

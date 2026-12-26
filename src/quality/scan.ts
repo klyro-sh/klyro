@@ -6,6 +6,7 @@ import { type Runner, type RunResult, tooMuchOutput } from "../exec.js";
 import { ensurePrivateDir, isNotFound, writeFileAtomic } from "../fsutil.js";
 import { remoteDefaultBranch } from "../sessions/git.js";
 import { noRepoEnv, type OpenWorktree, SUBMODULE_COMMITS, type WorktreeGit } from "../sessions/safe-git.js";
+import { safeText } from "../text.js";
 import type { CheckedRepo } from "./checked.js";
 
 /** The deterministic scanners `klyro check scan` runs, when installed. */
@@ -119,21 +120,40 @@ export class ScanError extends Error {
   }
 }
 
-export interface ScanOptions {
+interface ScanSettings {
   readonly run: Runner;
+  /** Klyro's copy of the repo (`openChecked`), which every scanned commit and file comes from. */
+  readonly checked: (owner: string, repo: string) => CheckedRepo;
+  /** Passed to semgrep as --config. */
+  readonly semgrepConfig: string;
+  readonly now: number;
+}
+
+/** What a worktree has checked out. */
+interface WorktreeScan {
   /**
    * The worktree, opened with `openWorktree`: the scan runs outside the sandbox,
    * on a folder a worker writes. Only its HEAD, origin and default branch are
    * read from it.
    */
   readonly worktree: OpenWorktree;
-  /** Klyro's copy of the repo (`openChecked`), which every scanned commit and file comes from. */
-  readonly checked: (owner: string, repo: string) => CheckedRepo;
   /** The branch the PR goes into, such as origin/main; the remote's default branch when omitted. */
   readonly base?: string;
-  /** Passed to semgrep as --config. */
-  readonly semgrepConfig: string;
-  readonly now: number;
+}
+
+/** A pull request's head, as the code host names it; no worktree is read. */
+export interface ChangeScan {
+  readonly change: { readonly owner: string; readonly repo: string; readonly head: string; /** The name of the branch it goes into, such as main. */ readonly baseRef: string };
+}
+
+export type ScanOptions = ScanSettings & (WorktreeScan | ChangeScan);
+
+/** The commit to scan, and how its base is found once Klyro's copy is fetched. */
+interface ScanTarget {
+  readonly owner: string;
+  readonly name: string;
+  readonly head: string;
+  readonly baseIn: (copy: WorktreeGit) => Promise<string>;
 }
 
 /**
@@ -142,7 +162,8 @@ export interface ScanOptions {
  * adds or changes (semgrep). Code only; no model runs. A scanner that is not
  * installed is recorded as such, never as a pass.
  *
- * The record names one commit, the worktree's HEAD, and the scan reads it
+ * The record names one commit, the worktree's HEAD or the head of the pull
+ * request it is given, and the scan reads it
  * only from Klyro's copy of the repo, fetched from GitHub: the diff, the
  * history gitleaks reads and the files semgrep and osv-scanner read are that
  * commit's as GitHub has it, whatever the worker's clone or worktree holds.
@@ -150,25 +171,11 @@ export interface ScanOptions {
  * can start a program the repo names.
  */
 export async function runScan(options: ScanOptions): Promise<ScanRecord> {
-  /** stdout as git wrote it: `-z` lists and diffs keep every byte. */
-  const stdoutOf = (args: readonly string[], result: RunResult) => {
-    if (result.code !== 0) throw new ScanError(`git ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
-    return result.stdout;
-  };
-  const raw = (on: WorktreeGit) => async (args: readonly string[]) => stdoutOf(args, await on(args, 60_000));
-  const inWorktree = raw(options.worktree.git);
-  const repo = repoOfRemote(await inWorktree(["remote", "get-url", "origin"]));
-  const [owner, name] = repo?.split("/") ?? [];
-  if (repo === undefined || owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
-  const head = (await inWorktree(["rev-parse", "HEAD"])).trim();
-  // Only the commit is scanned; a change that is not committed would be left out without a word.
-  if ((await inWorktree(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "") {
-    throw new ScanError(`the worktree has changes that are not committed; commit and push them, so the scan covers exactly HEAD${await filterHint(options.worktree.git)}`);
-  }
+  const { owner, name, head, baseIn } = "change" in options ? changeTarget(options) : await worktreeTarget(options);
   const checked = options.checked(owner, name);
   const missing = await checked.fetch([head]);
   if (missing !== undefined) throw new ScanError(missing);
-  const base = await baseIn(checked.git, options.base ?? (await defaultBranch(options.worktree.git, owner, name)));
+  const base = await baseIn(checked.git);
   const copy = raw(checked.git);
   const mergeBase = (await copy(["merge-base", base, head])).trim();
   const changed = (await copy(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
@@ -191,7 +198,38 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
       tools.push(await runTool(tool, { ...options, ...at, head, mergeBase, changed, diff }));
     }
   });
-  return { version: 1, repo, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
+  return { version: 1, repo: `${owner}/${name}`, head, base, mergeBase, at: new Date(options.now).toISOString(), tools };
+}
+
+/** stdout as git wrote it: `-z` lists and diffs keep every byte. */
+function stdoutOf(args: readonly string[], result: RunResult): string {
+  if (result.code !== 0) throw new ScanError(`git ${args.join(" ")} failed: ${result.stderr.trim() || `exit ${result.code}`}`);
+  return result.stdout;
+}
+
+const raw = (on: WorktreeGit) => async (args: readonly string[]) => stdoutOf(args, await on(args, 60_000));
+
+/** The worktree's HEAD, with every tracked change committed. */
+async function worktreeTarget({ worktree, base }: WorktreeScan): Promise<ScanTarget> {
+  const inWorktree = raw(worktree.git);
+  const [owner, name] = repoOfRemote(await inWorktree(["remote", "get-url", "origin"]))?.split("/") ?? [];
+  if (owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
+  const head = (await inWorktree(["rev-parse", "HEAD"])).trim();
+  // Only the commit is scanned; a change that is not committed would be left out without a word.
+  if ((await inWorktree(["status", "--porcelain", "--untracked-files=no", SUBMODULE_COMMITS])) !== "") {
+    throw new ScanError(`the worktree has changes that are not committed; commit and push them, so the scan covers exactly HEAD${await filterHint(worktree.git)}`);
+  }
+  return { owner, name, head, baseIn: async (copy) => namedBase(copy, base ?? (await defaultBranch(worktree.git, owner, name))) };
+}
+
+/** The pull request's head, against the branch it goes into. */
+function changeTarget({ change }: ChangeScan): ScanTarget {
+  const base = `origin/${change.baseRef}`;
+  const baseIn = async (copy: WorktreeGit) => {
+    if (await isBranch(copy, base)) return base;
+    throw new ScanError(`the pull request goes into ${safeText(change.baseRef)}, which is not one of the branches fetched from GitHub`);
+  };
+  return { owner: change.owner, name: change.repo, head: change.head, baseIn };
 }
 
 /** Where the scanners run: the scanned commit's files, and the environment that gives gitleaks' git Klyro's copy. */
@@ -206,7 +244,7 @@ interface ScanPlace {
  * call, which reads only files, gets no repo at all. None gets the scanners'
  * own variables.
  */
-async function runScanner(options: ScanOptions, at: ScanPlace, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
+async function runScanner(options: ScanSettings, at: ScanPlace, tool: ScannerName, args: readonly string[], timeoutMs: number): Promise<RunResult> {
   const env = tool === "gitleaks" && args[0] === "git" ? at.historyEnv : noRepoEnv();
   return options.run(tool, args, { timeoutMs, cwd: at.dir, env: withoutScannerSettings(env) });
 }
@@ -233,10 +271,14 @@ export function withoutScannerSettings(env: NodeJS.ProcessEnv): NodeJS.ProcessEn
  * also when given as a bare branch name. The copy holds GitHub's branches
  * only, so a local branch or an unpushed commit is refused with what to pass.
  */
-async function baseIn(git: WorktreeGit, base: string): Promise<string> {
+async function namedBase(git: WorktreeGit, base: string): Promise<string> {
   const names = base.startsWith("-") ? [] : base.startsWith("origin/") ? [base] : [base, `origin/${base}`];
-  for (const name of names) if ((await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`])).code === 0) return name;
+  for (const name of names) if (await isBranch(git, name)) return name;
   throw new ScanError(`--base must name a branch on GitHub, such as origin/main; "${base}" is not one of the branches fetched from GitHub`);
+}
+
+async function isBranch(git: WorktreeGit, name: string): Promise<boolean> {
+  return (await git(["rev-parse", "--verify", "--quiet", "--end-of-options", `${name}^{commit}`])).code === 0;
 }
 
 /** origin's default branch, such as origin/main; asks GitHub when the clone never recorded it. */
@@ -248,7 +290,7 @@ async function defaultBranch(git: WorktreeGit, owner: string, repo: string): Pro
   return `origin/${asked.branch}`;
 }
 
-interface ToolContext extends ScanOptions, ScanPlace {
+interface ToolContext extends ScanSettings, ScanPlace {
   readonly head: string;
   readonly mergeBase: string;
   readonly changed: readonly string[];
@@ -699,8 +741,11 @@ export async function saveScan(stateDir: string, record: ScanRecord): Promise<st
   return file;
 }
 
-/** The scan of this repo at this head, or undefined when none was run. */
-export async function loadScan(stateDir: string, repo: string, head: string): Promise<ScanRecord | undefined> {
+/** The command that scans a worktree; for a pull request named by itself, `--change` follows. */
+export const SCAN_COMMAND = "klyro check scan";
+
+/** The scan of this repo at this head, or undefined when none was run. `command` is what the error of a damaged one says to run. */
+export async function loadScan(stateDir: string, repo: string, head: string, command = SCAN_COMMAND): Promise<ScanRecord | undefined> {
   let text: string;
   try {
     text = await readFile(scanFile(stateDir, repo, head), "utf8");
@@ -708,8 +753,15 @@ export async function loadScan(stateDir: string, repo: string, head: string): Pr
     if (isNotFound(error)) return undefined;
     throw error;
   }
-  const parsed = scanRecordSchema.safeParse(JSON.parse(text));
-  if (!parsed.success) throw new ScanError(`the stored scan of ${repo} at ${head.slice(0, 7)} does not parse; run \`klyro check scan\` again`);
+  const damaged = () => new ScanError(`the stored scan of ${repo} at ${head.slice(0, 7)} does not parse; run \`${command}\` again`);
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch {
+    throw damaged();
+  }
+  const parsed = scanRecordSchema.safeParse(raw);
+  if (!parsed.success) throw damaged();
   return parsed.data;
 }
 
