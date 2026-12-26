@@ -176,11 +176,16 @@ describe("klyro decision ask-again", () => {
     await w.session("manager", TRACK);
     // Its launch record has no folders, as before managers got them.
     const file = launchRecordFile(w.stateDir, "s1");
-    const { KLYRO_CONFIG_DIR: _config, KLYRO_STATE_DIR: _state, ...env } = JSON.parse(await readFile(file, "utf8")).env;
-    await writeFile(file, JSON.stringify({ ...JSON.parse(await readFile(file, "utf8")), env }));
+    const record = JSON.parse(await readFile(file, "utf8"));
+    const { KLYRO_CONFIG_DIR: _config, KLYRO_STATE_DIR: _state, ...env } = record.env;
+    await writeFile(file, JSON.stringify({ ...record, env }));
     await expect(w.again()).rejects.toThrow(`${ASK_AGAIN_MANAGER_ONLY} ${MANAGER_NOT_CONFIRMED}`);
-    await w.session("manager", "o/r#7");
-    await expect(w.again()).rejects.not.toThrow(MANAGER_NOT_CONFIRMED);
+    // Another track's manager, and other roles on this very track, get the plain refusal.
+    for (const [role, track] of [["manager", "o/r#7"], ["worker", TRACK], ["triage", TRACK]] as const) {
+      await w.session(role, track);
+      const refusal = await w.again().then(() => "not refused", (error: Error) => error.message);
+      expect(refusal, `${role} of ${track}`).toBe(ASK_AGAIN_MANAGER_ONLY);
+    }
   });
 
   it("leaves a question asked again the clerk's: no session posts one, marks it acted on or withdraws it", async () => {
