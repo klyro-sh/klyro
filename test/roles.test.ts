@@ -81,6 +81,7 @@ describe("checkAdditions", () => {
     expect(checkAdditions("  a\r\nb\rc\t\n ")).toBe("a\nb\nc");
     expect(checkAdditions("x".repeat(MAX_ADDITIONS))).toHaveLength(MAX_ADDITIONS);
     expect(() => checkAdditions("x".repeat(MAX_ADDITIONS + 1))).toThrow("at most 4000");
+    expect(() => checkAdditions("a\u061cb")).toThrow("U+061C");
     expect(() => checkAdditions("ok\u0000")).toThrow("U+0000");
     expect(() => checkAdditions("ok\u001b[31m")).toThrow("U+001B");
     expect(() => checkAdditions("evil\u202Etxt")).toThrow("U+202E");
