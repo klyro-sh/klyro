@@ -51,6 +51,9 @@ const PUBLISHING_ACTIONS = new Set([DOWNLOAD_ARTIFACT, "actions/attest"]);
 /** The only commands a script of a publishing job may call, beside its own functions: `gh`, `cp` and the shell's own. */
 const PUBLISHING_COMMANDS = new Set(["gh", "cp", "echo", "printf", "[", "set", "local", "exit"]);
 
+/** Variables that make bash, or the programs it starts, run other code. */
+const CODE_VARIABLES = new Set(["BASH_ENV", "PATH", "LD_PRELOAD"]);
+
 /** Words before a command that are not its name. */
 const SHELL_KEYWORDS = new Set(["if", "then", "elif", "else", "fi", "!", "{", "}"]);
 
@@ -218,9 +221,13 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
   const permissions = asMap(job.entries.get("permissions"));
   const scope = PUBLISHING_SCOPES.find((s) => scalarValue(permissions?.entries.get(s)) === "write");
   if (scope === undefined) return;
-  // They can set another shell for every step.
-  if (root.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write is in a workflow with defaults`);
-  if (job.entries.has("defaults")) errors.push(`${where}: (g) a job with ${scope}: write has defaults`);
+  // Each can bring other code into every step: another shell, an image, or a variable such as BASH_ENV.
+  for (const key of ["defaults", "env"]) {
+    if (root.entries.has(key)) errors.push(`${where}: (g) a job with ${scope}: write is in a workflow with ${key}`);
+  }
+  for (const key of ["defaults", "env", "container", "services"]) {
+    if (job.entries.has(key)) errors.push(`${where}: (g) a job with ${scope}: write has ${key}`);
+  }
   if (job.entries.has("uses")) errors.push(`${where}: (g) a job with ${scope}: write calls another workflow`);
   stepsOf(job).forEach((step, index) => {
     const at = `${where} step ${index + 1}`;
@@ -228,6 +235,9 @@ function checkPublishing(where: string, root: YamlMap, job: YamlMap, errors: str
     if (action !== undefined && !PUBLISHING_ACTIONS.has(action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
     for (const command of commandsIn(scalarValue(step.entries.get("run")) ?? "")) {
       if (!PUBLISHING_COMMANDS.has(command)) errors.push(`${at}: (g) a job with ${scope}: write runs ${command}`);
+    }
+    for (const name of asMap(step.entries.get("env"))?.entries.keys() ?? []) {
+      if (CODE_VARIABLES.has(name)) errors.push(`${at}: (g) a job with ${scope}: write sets ${name}`);
     }
     const shell = scalarValue(step.entries.get("shell")) ?? "bash";
     if (shell !== "bash") errors.push(`${at}: (g) a job with ${scope}: write has the shell "${shell}"`);
@@ -919,6 +929,7 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       ["a command in backticks", "run: echo `x`", "runs `"],
       ["a comment, whatever it quotes", "run: |\n          gh api x # don't\n          npm ci", "runs #", "runs npm"],
       ["an unclosed quote", `run: |\n          echo it's\n          npm ci`, "runs an unclosed quote"],
+      ["a variable that runs a file first", "run: gh api x\n        env:\n          BASH_ENV: x.sh", "sets BASH_ENV"],
       ["another shell", 'run: gh api x\n        shell: "python {0}"', 'has the shell "python {0}"'],
     ])("refuses %s", (_, step, ...problems) => {
       expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual(
@@ -942,14 +953,25 @@ describe("rule (g): a job that publishes runs no code of the repository", () => 
       expect(checkWorkflow("release.yml", text)).toEqual([`release.yml: job publish: (g) a job with ${scope}: write calls another workflow`]);
     });
 
-    it("refuses defaults on the job and on its workflow", () => {
-      const text = publish(scope, "      - run: echo hi");
-      const defaults = (indent: string): string => `${indent}defaults:\n${indent}  run:\n${indent}    shell: "npx x {0}"\n`;
-      expect(checkWorkflow("release.yml", text.replace("    steps:", `${defaults("    ")}    steps:`))).toEqual([
-        `release.yml: job publish: (g) a job with ${scope}: write has defaults`,
+    it.each([
+      ["defaults", "run:", '  shell: "npx x {0}"'],
+      ["env", "BASH_ENV: x.sh"],
+      ["container", "image: node"],
+      ["services", "db:", "  image: postgres"],
+    ])("refuses %s on the job", (key, ...lines) => {
+      const block = [`    ${key}:`, ...lines.map((line) => `      ${line}`), "    steps:"].join("\n");
+      expect(checkWorkflow("release.yml", publish(scope, "      - run: echo hi").replace("    steps:", block))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write has ${key}`,
       ]);
-      expect(checkWorkflow("release.yml", text.replace("jobs:", `${defaults("")}jobs:`))).toEqual([
-        `release.yml: job publish: (g) a job with ${scope}: write is in a workflow with defaults`,
+    });
+
+    it.each([
+      ["defaults", "run:", '  shell: "npx x {0}"'],
+      ["env", "BASH_ENV: x.sh"],
+    ])("refuses %s on its workflow", (key, ...lines) => {
+      const block = [`${key}:`, ...lines.map((line) => `  ${line}`), "jobs:"].join("\n");
+      expect(checkWorkflow("release.yml", publish(scope, "      - run: echo hi").replace("jobs:", block))).toEqual([
+        `release.yml: job publish: (g) a job with ${scope}: write is in a workflow with ${key}`,
       ]);
     });
   });
