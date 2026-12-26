@@ -361,6 +361,14 @@ describe("klyro verify: dependencies", () => {
     expect(dependencies).not.toContain("\u001b");
   });
 
+  it("lists a package replaced by a symlink or a file once", async () => {
+    linkToCopy("node_modules/a");
+    expect((await verify()).dependencies).toBe("fail dependencies: node_modules/a: unexpected symlink");
+    rmSync(at("node_modules/a"));
+    put(at("node_modules/a"));
+    expect((await verify()).dependencies).toBe("fail dependencies: node_modules/a: unexpected file; node_modules/a/node_modules/b: missing");
+  });
+
   it("lists five of seven changed files", async () => {
     const files = Object.fromEntries(Array.from({ length: 7 }, (_, i) => [`f${i}.js`, "before\n"]));
     install("node_modules/@s/x", { "x.js": "x\n", ...files });

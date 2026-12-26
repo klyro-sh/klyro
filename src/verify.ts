@@ -233,7 +233,9 @@ async function checkDependencies(deps: VerifyDeps): Promise<Outcome> {
   return pass(`${compared} packages match package-lock.json${skipped > 0 ? ` (${skipped} optional not installed)` : ""}`);
 }
 
-function listed(problems: readonly string[]): string {
+/** The first problems and how many more there are, each once: the lock's walk and the folders' can meet the same one. */
+function listed(found: readonly string[]): string {
+  const problems = [...new Set(found)];
   const more = problems.length - MAX_LISTED;
   return `${problems.slice(0, MAX_LISTED).join("; ")}${more > 0 ? `; and ${more} more` : ""}`;
 }
