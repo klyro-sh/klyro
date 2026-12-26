@@ -7363,6 +7363,25 @@ describe("clerk: carry-on lines and the nudge", () => {
       expect(w.typing.sent.at(-1)).toEqual([W, DONE]);
     });
 
+    it("lets the worker sleep on a stale or missing record until a run reads the tracks again", async () => {
+      for (const known of ["klyro:ready", undefined]) {
+        const w = await asleep(known ?? "klyro:working");
+        // The clerk's last run came before the runner's claim, or before the ticket was on the track.
+        const state = await saved(w);
+        state.tickets["o/r#2"] = { track: TRACK, status: "working", closed: false, ciPending: false };
+        if (known !== undefined) state.tickets["o/r#3"] = { track: TRACK, status: "ready", closed: false, ciPending: false };
+        await new ClerkStateStore(join(w.dir, "clerk.json")).write(state, w.clock.now());
+        w.setGithubDown(true);
+        await w.clerk().run();
+        expect(await idleEvents(w), String(known)).toEqual([]);
+        w.setGithubDown(false);
+        await w.clerk().run();
+        // Read now: still in the queue is reported, under way is not.
+        expect(await idleEvents(w), String(known)).toHaveLength(known === undefined ? 0 : 1);
+        expect(w.typing.sent).toEqual([]);
+      }
+    });
+
     it("reports the worker again when that ticket goes back to the queue or is not known", async () => {
       const back = await asleep("klyro:ready");
       await back.clerk().run();

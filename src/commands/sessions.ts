@@ -14,6 +14,7 @@ import { reportResult } from "../sessions/report.js";
 import { workerSelf } from "../sessions/worker-self.js";
 import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
+import type { Ticket } from "../tickets/model.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -413,9 +414,11 @@ async function recordWorkerWait(deps: ContextDeps, on: string, ticket?: string):
   const clock = deps.clock ?? systemClock;
   const now = clock.now();
   if (kind === "ticket") {
+    // Before the lock: it may read the tracker, and another worker waits only WAIT_LOCK_MS for the lock.
+    const other = await checkWaitedTicket(deps, record.ref, ticket);
     // One lock for every worker's ticket wait, over the check and the write, so two workers cannot each miss the other's.
     return withLock(join(deps.paths.stateDir, "ticket-waits.lock"), waitLock(clock), async () => {
-      const other = await checkWaitedTicket(deps, record.ref, ticket);
+      await refuseWaitLoop(deps, record.ref, other);
       return recordWait(deps.paths.stateDir, session, { on: kind, at: now, ticket: other }, waitLock(clock));
     });
   }
@@ -431,26 +434,43 @@ const WAIT_CHAIN_MAX = 50;
 
 /**
  * The ticket a worker may sleep on, as text. It must be another ticket that
- * the clerk follows, that is under way and not over, or nothing would ever wake the
- * worker; and its worker must not wait on this one, itself or through others.
+ * the clerk follows, that is under way and not over, or nothing would ever
+ * wake the worker. The clerk's record of it can be a run old, and the runner
+ * claims tickets in between, so a ticket it does not have under way is read
+ * once from the tracker, and that decides.
  */
-async function checkWaitedTicket(deps: Pick<ContextDeps, "paths">, own: string, text: string | undefined): Promise<string> {
+async function checkWaitedTicket(deps: ContextDeps, own: string, text: string | undefined): Promise<string> {
   if (text === undefined) throw new InvalidRequest("name the ticket you wait for: `klyro worker waiting ticket <owner/repo#n>`");
   const other = parseTicketRef(text);
   const name = formatTicketRef(other);
   if (sameTicket(other, parseTicketRef(own))) throw new Refusal(`${name} is your own ticket; nothing was recorded`);
-  const { tickets } = await clerkStateStore(deps).read();
-  const info = tickets[name.toLowerCase()];
-  if (info === undefined) throw new Refusal(`${name} is not a ticket of any track here, so Klyro could not wake you; ask your manager with \`klyro worker ask\``);
-  if (isOver(info)) throw new Refusal(`${name} is already done or closed; carry on with your ticket's next step`);
-  if (!isUnderWay(info)) throw new Refusal(`${name} is ${info.status}: no one works on it yet, so it may wait on yours; ask your manager with \`klyro worker ask\``);
+  const known = (await clerkStateStore(deps).read()).tickets[name.toLowerCase()];
+  if (known !== undefined && isUnderWay(known)) return name;
+  const { ticket, followed } = await readWaited(deps, other);
+  if (!followed) throw new Refusal(`${name} is not a ticket of any track here, so Klyro could not wake you; ask your manager with \`klyro worker ask\``);
+  if (isOver(ticket)) throw new Refusal(`${name} is already done or closed; carry on with your ticket's next step`);
+  if (!isUnderWay(ticket)) throw new Refusal(`${name} is ${ticket.status}: no one works on it yet, so it may wait on yours; ask your manager with \`klyro worker ask\``);
+  return name;
+}
+
+/** A ticket as its tracker has it now, and whether it is on a track that runs here, which is what the clerk follows. */
+async function readWaited(deps: ContextDeps, ref: TicketRef): Promise<{ ticket: Ticket; followed: boolean }> {
+  try {
+    const { ticket, parent } = await (await createTrackService(deps)).readTicket(ref);
+    return { ticket, followed: parent !== undefined && (await trackRegistry(deps.paths).get(parent)) !== undefined };
+  } catch (error) {
+    throw new Refusal(`${formatTicketRef(ref)} is not under way as Klyro last saw it, and it could not be read now (${(error as Error).message}); nothing was recorded. Try again, or ask your manager with \`klyro worker ask\``);
+  }
+}
+
+/** Refuses a wait on a ticket whose worker waits on this one, itself or through others. */
+async function refuseWaitLoop(deps: Pick<ContextDeps, "paths">, own: string, name: string): Promise<void> {
   let next: string | undefined = name;
   for (let i = 0; next !== undefined && i < WAIT_CHAIN_MAX; i++) {
     const ref: TicketRef = parseTicketRef(next);
     if (sameTicket(ref, parseTicketRef(own))) throw new Refusal(`${name}'s worker waits on your ticket, itself or through others; ask your manager with \`klyro worker ask\` which goes first`);
     next = waitedTicket(await readWait(deps.paths.stateDir, SessionService.nameFor("worker", ref)));
   }
-  return name;
 }
 
 /** The commit a worker's worktree is on, read with Klyro's checked git; undefined when it cannot be read. */

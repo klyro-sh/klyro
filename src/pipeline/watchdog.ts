@@ -377,7 +377,7 @@ class Watchdog {
     const input = { role, activity, ticket, waiting };
     if (!shouldWork(input)) return;
     // Asleep until another ticket ends, which the clerk's session watch follows. Findings on its own PR still count.
-    if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnTicket(this.deps.stateDir, this.state.tickets, record.name, this.now))) return;
+    if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnTicket(this.deps.stateDir, this.state.tickets, record.name, this.now, this.tracks.map((t) => t.name), this.facts))) return;
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const { reader, runtimeName } = this.screenFor(role);
