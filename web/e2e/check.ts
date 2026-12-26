@@ -68,6 +68,7 @@ import {
   controlHeightToken,
   dialogProblems,
   escapes,
+  addBoardTools,
   boardBlocks,
   boardCards,
   boardColumns,
@@ -946,6 +947,7 @@ async function boardOpenProblems(browser: Browser): Promise<string[]> {
     for (const width of WIDTHS) {
       const problems = await readPage(browser, "/board", theme, width, async (page) => {
         const phone = width <= 720;
+        await page.evaluate(addBoardTools);
         const found: Problem[] = await page.evaluate(boardCards, phone ? { within: ".now-phone", surface: "--panel", open: false } : { within: ".now-board", surface: "--bg", open: false });
         if (!phone) found.push(...(await page.evaluate(boardBlocks, BOARD_TRACKS)), ...(await page.evaluate(boardHeadSpace, BOARD_HEAD_SPACE)), ...(await page.evaluate(boardStages)));
         if (width >= 1280) found.push(...(await page.evaluate(boardColumns)));

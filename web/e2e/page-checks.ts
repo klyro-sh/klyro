@@ -2,7 +2,8 @@
  * The layout checks `./zuke webcheck` runs inside the page. Each function is
  * self-contained, with no closures and no imports, because `page.evaluate`
  * sends only the function's source to the browser; helpers are declared
- * inside each one.
+ * inside each one, but for those the Board's checks share, which
+ * `addBoardTools` puts on the page first.
  */
 
 /** One problem a check found: the element, as a selector, and what is wrong. */
@@ -414,12 +415,41 @@ export function textLinkUnderline(): Problem[] {
   return line.includes("underline") ? [] : [{ selector, detail: `text-decoration-line is ${line}` }];
 }
 
+/** What the Board's checks share in the page. */
+interface BoardTools {
+  /** A colour token in the form the browser gives a computed colour. */
+  readonly colour: (token: string) => string;
+  /** The selector a problem names a track's block by. */
+  readonly blockSelector: (block: Element) => string;
+  /** One side of an element's border, as "width style colour". */
+  readonly edge: (el: Element, side: string) => string;
+}
+
+declare global {
+  var boardTools: BoardTools;
+}
+
+/** Puts `boardTools` on the page. The Board's checks below read it there, so it runs once before them on each page. */
+export function addBoardTools(): void {
+  globalThis.boardTools = {
+    colour: (token) => {
+      const probe = document.body.appendChild(document.createElement("i"));
+      probe.style.color = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
+      const { color } = getComputedStyle(probe);
+      probe.remove();
+      return color;
+    },
+    blockSelector: (block) => `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`,
+    edge: (el, side) => ["width", "style", "color"].map((part) => getComputedStyle(el).getPropertyValue(`border-${side}-${part}`)).join(" "),
+  };
+}
+
 /** `board-open`: a track with stages does not show its part and its four stages side by side, in their order, or no track has stages. */
 export function boardColumns(): Problem[] {
   const blocks = [...document.querySelectorAll(".now-board")].filter((b) => b.querySelector(".now-stage") !== null);
   if (blocks.length === 0) return [{ selector: ".now-board", detail: "columns: no track has stages" }];
   return blocks.flatMap((block) => {
-    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const selector = boardTools.blockSelector(block);
     const boxes = [...block.querySelectorAll(".now-track, .now-stage")].map((e) => e.getBoundingClientRect());
     if (boxes.length !== 5) return [{ selector, detail: `columns: ${boxes.length}, not 5` }];
     const beside = boxes.every((box, i) => {
@@ -440,24 +470,17 @@ export function boardBlocks(count: number): Problem[] {
   if (blocks.length !== count) return [{ selector: ".now-board", detail: `${blocks.length} tracks, not ${count}` }];
   const root = getComputedStyle(document.documentElement);
   const px = (token: string) => Number.parseFloat(root.getPropertyValue(token));
-  /** A colour token in the form the browser gives a computed colour. */
-  const colour = (token: string): string => {
-    const probe = document.body.appendChild(document.createElement("i"));
-    probe.style.color = root.getPropertyValue(token).trim();
-    const { color } = getComputedStyle(probe);
-    probe.remove();
-    return color;
-  };
+  const { colour, edge } = boardTools;
   const [panel, line] = [colour("--panel"), colour("--line")];
   const out: Problem[] = [];
   blocks.forEach((block, i) => {
-    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const selector = boardTools.blockSelector(block);
     const add = (detail: string) => void out.push({ selector, detail });
     const style = getComputedStyle(block);
     if (style.backgroundColor !== panel) add(`background ${style.backgroundColor}, not --panel (${panel})`);
     for (const side of ["top", "right", "bottom", "left"]) {
-      const edge = ["width", "style", "color"].map((part) => style.getPropertyValue(`border-${side}-${part}`)).join(" ");
-      if (edge !== `1px solid ${line}`) add(`border-${side} ${edge}, not 1px solid --line (${line})`);
+      const found = edge(block, side);
+      if (found !== `1px solid ${line}`) add(`border-${side} ${found}, not 1px solid --line (${line})`);
     }
     for (const corner of ["top-left", "top-right", "bottom-right", "bottom-left"]) {
       const radius = style.getPropertyValue(`border-${corner}-radius`);
@@ -503,16 +526,13 @@ export function boardHeadSpace(space: number): Problem[] {
  * line or empty space.
  */
 export function boardStages(): Problem[] {
-  const probe = document.body.appendChild(document.createElement("i"));
-  probe.style.color = getComputedStyle(document.documentElement).getPropertyValue("--line").trim();
-  const line = getComputedStyle(probe).color;
-  probe.remove();
+  const { colour, edge } = boardTools;
+  const line = colour("--line");
   const out: Problem[] = [];
   let withStages = 0;
   for (const block of document.querySelectorAll(".now-board")) {
-    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const selector = boardTools.blockSelector(block);
     const add = (detail: string) => void out.push({ selector, detail });
-    const edge = (el: Element, side: string) => ["width", "style", "color"].map((part) => getComputedStyle(el).getPropertyValue(`border-${side}-${part}`)).join(" ");
     const lined = (el: Element, side: string) => Number.parseFloat(getComputedStyle(el).getPropertyValue(`border-${side}-width`)) > 0;
     const track = block.querySelector(".now-track");
     const stages = block.querySelector(".now-stages");
@@ -555,13 +575,7 @@ export function boardStages(): Problem[] {
  * the open one, on `--accent-soft`; or a card that needs the owner has no `--warn-edge` border, or there is none.
  */
 export function boardCards({ within, surface, open }: { readonly within: string; readonly surface: string; readonly open: boolean }): Problem[] {
-  const colour = (token: string): string => {
-    const probe = document.body.appendChild(document.createElement("i"));
-    probe.style.color = getComputedStyle(document.documentElement).getPropertyValue(token).trim();
-    const { color } = getComputedStyle(probe);
-    probe.remove();
-    return color;
-  };
+  const { colour } = boardTools;
   const cards = [...document.querySelectorAll(`${within} .now-ticket`)];
   const out: Problem[] = [];
   const isOpen = (card: Element) => card.getAttribute("aria-pressed") === "true";
@@ -585,7 +599,7 @@ export function boardInside(): Problem[] {
   if (blocks.length === 0) return [{ selector: ".now-board", detail: "missing" }];
   const out: Problem[] = [];
   for (const block of blocks) {
-    const selector = `.now-board "${(block.querySelector("h2")?.textContent ?? "").trim()}"`;
+    const selector = boardTools.blockSelector(block);
     if (block.scrollWidth > block.clientWidth) out.push({ selector, detail: `scrollWidth ${block.scrollWidth} > clientWidth ${block.clientWidth}` });
     const style = getComputedStyle(block);
     const inset = (side: string) => (Number.parseFloat(style.getPropertyValue(`border-${side}-width`)) || 0) + (Number.parseFloat(style.getPropertyValue(`padding-${side}`)) || 0);

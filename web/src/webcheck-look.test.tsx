@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
+import { addBoardTools, boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -161,8 +161,12 @@ describe("the Board's checks", () => {
   const TOKENS = { "--panel": "rgb(1, 1, 1)", "--line": "rgb(2, 2, 2)", "--bg": "rgb(3, 3, 3)", "--accent-soft": "rgb(4, 4, 4)", "--warn-edge": "rgb(5, 5, 5)", "--radius": "12px", "--space-7": "20px" };
   beforeEach(() => {
     for (const [name, value] of Object.entries(TOKENS)) document.documentElement.style.setProperty(name, value);
+    addBoardTools();
   });
-  afterEach(() => document.documentElement.removeAttribute("style"));
+  afterEach(() => {
+    document.documentElement.removeAttribute("style");
+    Reflect.deleteProperty(globalThis, "boardTools");
+  });
 
   const LINE = "1px solid rgb(2, 2, 2)";
   const BLOCK = `background-color: rgb(1, 1, 1); border: ${LINE}; border-radius: 12px; padding: 16px`;
