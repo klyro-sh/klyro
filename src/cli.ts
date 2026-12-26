@@ -12,7 +12,7 @@ import { registerDecisionCommands } from "./commands/decisions.js";
 import { registerRepoTrustCommands } from "./commands/repo-trust.js";
 import { registerPipelineCommands } from "./commands/pipeline.js";
 import { registerSessionCommands, registerWorkerCommands } from "./commands/sessions.js";
-import { registerTrackCommands } from "./commands/tracks.js";
+import { type Interactive, registerTrackCommands } from "./commands/tracks.js";
 import { type ContextDeps, settingsService } from "./context.js";
 import { registerExtraCommands } from "./commands/extras.js";
 import { registerFindingCommands } from "./commands/findings.js";
@@ -53,8 +53,7 @@ export interface ProgramDeps extends ContextDeps {
   readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
-  /** Runs a program attached to this terminal, without a shell, and resolves with its exit code; `env` adds variables to this process's own. */
-  readonly interactive: (argv: readonly string[], env?: Readonly<Record<string, string>>) => Promise<number>;
+  readonly interactive: Interactive;
   /** What `klyro install` schedules with; tests pass a fake scheduler. */
   readonly install?: InstallDeps;
   /** Reads standard input; tests pass the text. */

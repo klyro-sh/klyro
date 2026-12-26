@@ -5,7 +5,7 @@ import { isNotFound } from "../../fsutil.js";
 import { codexHomeDir } from "../../paths.js";
 import { realName } from "../../sessions/credential-files.js";
 import { codeOf } from "../../sessions/safe-read.js";
-import { safeText, shellQuote } from "../../text.js";
+import { commandText, commandWord } from "../../text.js";
 import type { SessionSignIn } from "../types.js";
 
 /**
@@ -18,7 +18,7 @@ import type { SessionSignIn } from "../types.js";
 export async function codexSessionSignIn(command: string, stateDir: string): Promise<SessionSignIn> {
   const state = realStateDir(stateDir);
   const home = codexHomeDir(state);
-  const login = `CODEX_HOME=${word(home)} ${word(command)} login`;
+  const login = commandText([command, "login"], { CODEX_HOME: home });
 
   const folder = await look(home);
   if (folder === undefined) return { signedIn: false, command: `${await makeFolders(state, home)}${login}` };
@@ -36,9 +36,6 @@ export function codexSessionSignInPlace(stateDir: string): { readonly env: Reado
   const folder = codexHomeDir(realStateDir(stateDir));
   return { env: { CODEX_HOME: folder }, folder };
 }
-
-/** One word of the printed command: safe in the owner's shell, then safe on the terminal. */
-const word = (text: string): string => safeText(shellQuote(text));
 
 /** As `sessionEnv` names it. A path that cannot be resolved stays as it is: looking below it then says why. */
 function realStateDir(stateDir: string): string {
@@ -61,5 +58,5 @@ async function look(path: string): Promise<Stats | string | undefined> {
 /** Codex refuses a `CODEX_HOME` that is not there, so the command makes the missing folders first, readable by the owner alone. */
 async function makeFolders(state: string, home: string): Promise<string> {
   const stateMissing = await stat(state).then(() => false, isNotFound);
-  return `${stateMissing ? `(umask 077 && mkdir -p ${word(state)}) && ` : ""}mkdir -m 700 ${word(home)} && `;
+  return `${stateMissing ? `(umask 077 && mkdir -p ${commandWord(state)}) && ` : ""}mkdir -m 700 ${commandWord(home)} && `;
 }

@@ -93,3 +93,14 @@ export function anyOf(names: readonly string[], none: string): string {
   if (last === undefined) return none;
   return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} or ${last}`;
 }
+
+/** One word of a printed command: safe in the owner's shell, then safe on the terminal. */
+export function commandWord(word: string): string {
+  return safeText(shellQuote(word));
+}
+
+/** A command as Klyro prints it for the owner, with the variables it sets in front. */
+export function commandText(argv: readonly string[], env: Readonly<Record<string, string>> = {}): string {
+  const variables = Object.entries(env).map(([name, value]) => `${name}=${commandWord(value)}`);
+  return [...variables, ...argv.map(commandWord)].join(" ");
+}
