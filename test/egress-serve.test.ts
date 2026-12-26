@@ -1,5 +1,6 @@
 import { chmod, link, mkdir, readdir, rename, rm, symlink, unlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setImmediate as turn } from "node:timers/promises";
 import { describe, expect, it } from "vitest";
 import type { After } from "../src/clock.js";
 import { EgressServer, type EgressServerDeps } from "../src/egress/serve.js";
@@ -415,5 +416,29 @@ describe("the end of klyro egress serve", () => {
     await scan;
     expect(ports.started).toHaveLength(1);
     expect(ports.ports()).toEqual([]);
+  });
+
+  it("adds nothing to the promise of the signal at each scan, which would keep it all until the end", async () => {
+    let scans = 0;
+    let signal = (): void => {};
+    const { server } = await setup({
+      clock: {
+        now: () => 0,
+        sleep: async () => {
+          if (++scans === 5) signal();
+          await turn();
+        },
+      },
+    });
+    const stop = new Promise<void>((resolve) => (signal = resolve));
+    let added = 0;
+    const then = stop.then.bind(stop);
+    stop.then = ((...args: Parameters<typeof then>) => {
+      added++;
+      return then(...args);
+    }) as typeof stop.then;
+    await server.run(stop);
+    expect(scans).toBeGreaterThanOrEqual(5);
+    expect(added).toBeLessThanOrEqual(1);
   });
 });

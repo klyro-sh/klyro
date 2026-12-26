@@ -72,19 +72,19 @@ export class EgressServer {
   /** Scans until `stop` resolves, then closes every instance. It never waits for a scan that is still running. */
   async run(stop: Promise<void>): Promise<void> {
     this.log.event("egress proxy started");
-    void this.loop(stop);
+    void this.loop();
     await stop;
     await this.shutdown();
   }
 
-  private async loop(stop: Promise<void>): Promise<void> {
+  private async loop(): Promise<void> {
     while (!this.stopped) {
       try {
         await this.scan();
       } catch (error) {
         this.log.event(`a scan failed: ${errorCode(error)}`);
       }
-      await Promise.race([this.deps.clock.sleep(SCAN_EVERY_MS), stop]);
+      await this.deps.clock.sleep(SCAN_EVERY_MS);
     }
   }
 
