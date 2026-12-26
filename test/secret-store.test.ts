@@ -170,6 +170,18 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
     expect(await w.config()).toEqual(["secrets.sops.json"]);
   });
 
+  it("clears what a stopped command left in the config folder, and nothing else", async () => {
+    const w = await world({ platform });
+    await w.klyro(["set", "a"], V);
+    await mkdir(join(w.paths.configDir, ".secret-run-stopped"));
+    await writeFile(join(w.paths.configDir, ".secret-run-stopped", "keys.txt"), "left");
+    await writeFile(join(w.paths.configDir, ".secrets.next.sops.json"), "left");
+    await writeFile(join(w.paths.configDir, "config.json"), "{}");
+    expect((await w.klyro(["rm", "none"])).error).toContain("no secret is named none");
+    expect((await w.config()).sort()).toEqual(["config.json", "secrets.sops.json"]);
+    expect(await w.store().read("a")).toBe(V);
+  });
+
   it("names no config file to sops, and a .json name for what it encrypts", async () => {
     const w = await world({ platform });
     await w.klyro(["set", "a"], V);
@@ -256,23 +268,23 @@ describe.each<Platform>(["darwin", "linux"])("klyro secret on %s", (platform) =>
   it("refuses a store file that is not its own, before any program starts", async () => {
     const w = await world({ platform });
     await w.klyro(["set", "a"], V);
-    const good = JSON.parse(await bytes(w.file)) as { values: Record<string, string>; sops: { age: { recipient: string }[] } & Record<string, unknown> };
-    const { recipient } = good.sops.age[0]!;
-    const edits: Record<string, () => unknown> = {
-      "two recipients": () => good.sops.age.push(good.sops.age[0]!),
-      "a quote in the recipient": () => (good.sops.age[0]!.recipient = `${recipient.slice(0, -1)}"`),
-      "a space in the recipient": () => (good.sops.age[0]!.recipient = `${recipient.slice(0, -1)} `),
-      "an age plugin's recipient": () => (good.sops.age[0]!.recipient = `age1evil1${"q".repeat(53)}`),
-      "a KMS entry": () => (good.sops.kms = [{ arn: "x" }]),
-      "a value in clear": () => (good.values.a = V),
-      "a bad name": () => (good.values["a b"] = good.values.a!),
+    type Text = { values: Record<string, string>; sops: { age: { recipient: string }[] } & Record<string, unknown> };
+    const own = JSON.parse(await bytes(w.file)) as Text;
+    const { recipient } = own.sops.age[0]!;
+    const edits: Record<string, (good: Text) => unknown> = {
+      "two recipients": (good) => good.sops.age.push(good.sops.age[0]!),
+      "a quote in the recipient": (good) => (good.sops.age[0]!.recipient = `${recipient.slice(0, -1)}"`),
+      "a space in the recipient": (good) => (good.sops.age[0]!.recipient = `${recipient.slice(0, -1)} `),
+      "an age plugin's recipient": (good) => (good.sops.age[0]!.recipient = `age1evil1${"q".repeat(53)}`),
+      "a KMS entry": (good) => (good.sops.kms = [{ arn: "x" }]),
+      "a value in clear": (good) => (good.values.a = V),
+      "a bad name": (good) => (good.values["a b"] = good.values.a!),
     };
     for (const [what, edit] of Object.entries(edits)) {
-      const copy = structuredClone(good);
-      edit();
-      await writeFile(w.file, JSON.stringify(good));
-      const text = await bytes(w.file);
-      Object.assign(good, copy);
+      const changed = structuredClone(own);
+      edit(changed);
+      const text = JSON.stringify(changed);
+      await writeFile(w.file, text);
       w.fake.calls.length = 0;
       for (const argv of [["list"], ["set", "b"], ["rm", "a"]]) expect((await w.klyro(argv, V)).error, what).toContain("is not a file Klyro wrote");
       expect(w.fake.calls, what).toEqual([]);

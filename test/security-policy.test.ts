@@ -90,6 +90,9 @@ const ADDED_CREDENTIALS: ReadonlyArray<readonly [after: string, added: string]> 
 const ADDED_DENY: ReadonlyArray<readonly [after: string, added: string]> = [
   ["Bash(klyro track set *)", "Bash(klyro track name *)"],
   ["Bash(klyro ticket *)", "Bash(klyro triage*)"],
+  ["Bash(env * klyro identity*)", "Bash(klyro secret*)"],
+  ["Bash(klyro secret*)", "Bash(*dist/bin.js secret*)"],
+  ["Bash(*dist/bin.js secret*)", "Bash(env * klyro secret*)"],
 ];
 
 /** Klyro's own MCP addresses, added since that commit to every session's settings, with the default `inbox.port`. */

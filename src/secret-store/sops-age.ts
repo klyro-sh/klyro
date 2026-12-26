@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
 import type { Clock } from "../clock.js";
@@ -154,7 +154,17 @@ export class SopsAgeStore implements SecretStore {
 
   private async locked<T>(work: () => Promise<T>): Promise<T> {
     this.checkPlatform();
-    return withLock(`${this.file}.lock`, { clock: this.deps.clock, waitMs: LOCK_WAIT_MS }, work);
+    return withLock(`${this.file}.lock`, { clock: this.deps.clock, waitMs: LOCK_WAIT_MS }, async () => {
+      await this.clearLeftovers();
+      return work();
+    });
+  }
+
+  /** Removes what a command left that was stopped while a program ran, such as with Ctrl-C. Under the lock, no other command uses it. */
+  private async clearLeftovers(): Promise<void> {
+    const names = await readdir(this.deps.configDir);
+    const left = names.filter((name) => name.startsWith(RUN_FOLDER) || name === CANDIDATE_FILE);
+    await Promise.all(left.map((name) => rm(join(this.deps.configDir, name), { recursive: true, force: true })));
   }
 
   private checkPlatform(): void {
