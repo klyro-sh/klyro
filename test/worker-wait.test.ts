@@ -8,9 +8,11 @@ import { readActivity, recordActivity } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { safeGitEnv } from "../src/sessions/safe-git.js";
 import { COMPACT_DONE_LINE, deleteWait, readWait, recordWait, WAIT_LOCK_MS, waitFile, waitLock } from "../src/sessions/wait.js";
+import { DecisionStore } from "../src/decisions/store.js";
 import { emptyState } from "../src/pipeline/state.js";
 import { parseTicketRef } from "../src/refs.js";
 import { SessionService } from "../src/sessions/service.js";
+import { sampleDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 import { EMPTY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 
@@ -164,9 +166,9 @@ describe("klyro worker waiting", () => {
     }
   });
 
-  it("refuses a wait that is not ci, review, compact or ticket", async () => {
+  it("refuses a wait that is not ci, review, compact, ticket or decision", async () => {
     const k = await cli();
-    await expect(k.exec(["worker", "waiting", "soon"])).rejects.toThrow(/ci, review, compact or ticket/);
+    await expect(k.exec(["worker", "waiting", "soon"])).rejects.toThrow(/ci, review, compact, ticket or decision/);
     expect(await k.wait()).toBeUndefined();
   });
 
@@ -222,6 +224,60 @@ describe("klyro worker waiting", () => {
         await rm(lock);
       };
       await expect(k.exec(["worker", "waiting", "ticket", "o/r#3"])).rejects.toThrow(/waits on your ticket/);
+      expect(await k.wait()).toBeUndefined();
+    });
+  });
+
+  describe("on an owner decision", () => {
+    const decided = async () => {
+      const k = await cli();
+      const store = new DecisionStore({ dir: join(k.dir, "decisions"), clock: k.clock });
+      const post = (id: string, track = "o/r#1") => store.post(sampleDecision({ id, track }));
+      return { ...k, store, post };
+    };
+
+    it("records an open decision of its track by id alone, and the stop hook covers the turn end once", async () => {
+      const k = await decided();
+      await k.post("d-1");
+      expect(await k.exec(["worker", "waiting", "decision", "d-1"])).toBe("Recorded: you wait on decision d-1. End your turn now; Klyro tells you when to carry on.\n");
+      expect(await k.wait()).toEqual({ version: 1, on: "decision", at: T0, decision: "d-1" });
+      expect(k.gitCalls).toEqual([]);
+      await k.hook("stop");
+      expect((await k.wait())?.stoppedAt).toBe(T0);
+      await k.hook("stop");
+      expect(await k.wait()).toBeUndefined();
+    });
+
+    it("ends with a typed prompt, such as the manager's message", async () => {
+      const k = await decided();
+      await k.post("d-1");
+      await k.exec(["worker", "waiting", "decision", "d-1"]);
+      await k.hook("stop");
+      await k.hook("prompt", { prompt: "The owner said yes." });
+      expect(await k.wait()).toBeUndefined();
+    });
+
+    it("refuses another track's decision, a missing one and a broken one with the same words, and one no longer open", async () => {
+      const k = await decided();
+      await k.post("other", "o/r#50");
+      await k.post("d-1");
+      await k.store.answer("d-1", { chosen: "disk", by: "cli" });
+      await k.post("d-2");
+      await k.store.withdraw("d-2", "not needed");
+      await writeFile(join(k.dir, "decisions", "broken.json"), "{");
+      await k.post("no-track");
+      const file = join(k.dir, "decisions", "no-track.json");
+      await writeFile(file, (await readFile(file, "utf8")).replaceAll("o/r#1", "not a ref"));
+      const refusal = async (...id: string[]) => {
+        const error = await k.exec(["worker", "waiting", "decision", ...id]).then(() => undefined, (e: unknown) => e as Error);
+        return error?.message;
+      };
+      const missing = await refusal("nothing");
+      expect(missing).toMatch(/not the id of a decision of your track/);
+      for (const id of ["other", "broken", "no-track", "../d-1", "D 1"]) expect(await refusal(id), id).toBe(missing);
+      expect(await refusal()).toMatch(/name the decision/);
+      expect(await refusal("d-1")).toMatch(/d-1 is already answered/);
+      expect(await refusal("d-2")).toMatch(/d-2 is already withdrawn/);
       expect(await k.wait()).toBeUndefined();
     });
   });
