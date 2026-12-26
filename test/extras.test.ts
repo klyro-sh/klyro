@@ -532,7 +532,8 @@ describe("snapshots", () => {
     expect(calls.map((call) => excludes(call.args))).toEqual([[]]);
   });
 
-  it("starts tar without an exclude for a folder it cannot read", async () => {
+  // Root reads every folder, whatever its mode.
+  it.skipIf(process.getuid?.() === 0)("starts tar without an exclude for a folder it cannot read", async () => {
     const { deps } = await setup();
     const closed = join(deps.paths.stateDir, "managers/o/r/1");
     await put(deps.paths.stateDir, "managers/o/r/1/code-12/.git/HEAD", "managers/o/r/2/code-13/.git/HEAD");
