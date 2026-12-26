@@ -22,7 +22,6 @@ import { activityJson } from "../sessions/activity.js";
 import type { SessionService, SessionView } from "../sessions/service.js";
 import { liveWorkers, workerSlots } from "../sessions/slots.js";
 import type { SettingsService } from "../settings.js";
-import { JOBS } from "../install.js";
 import type { ReadCache } from "../tracker/tracker.js";
 import { isUrgent } from "../tracker/marks.js";
 import { whyNotStartable, type Ticket } from "../tickets/model.js";
@@ -32,6 +31,7 @@ import { namedTracks } from "../tracks/names.js";
 import { keptTicketTitles, type TrackService, type TrackView } from "../tracks/service.js";
 import {
   activityText,
+  CLERK_TICK_MINUTES,
   type DecisionSetting,
   duration,
   type HealthItem,
@@ -327,11 +327,9 @@ export class WebViews {
 
   /** How often the runner and the clerk run; undefined when the config cannot be read, which must fail neither the board nor the count. */
   private async jobMinutes(): Promise<NowView["jobs"]> {
-    const clerk = JOBS.find((job) => job.name === "clerk")?.intervalSeconds;
-    if (clerk === undefined) return undefined;
     try {
       const { runner } = await this.deps.config();
-      return { runnerMinutes: runner.intervalMinutes, clerkMinutes: clerk / 60 };
+      return { runnerMinutes: runner.intervalMinutes, clerkMinutes: CLERK_TICK_MINUTES };
     } catch {
       return undefined;
     }
