@@ -21,7 +21,7 @@ This document records what v1 is and why. It is the source of truth for scope. A
 - A user-programmable flow engine. Klyro has one fixed pipeline with per-track switches.
 - A browser extension for PR pages.
 - Running sessions inside the Claude desktop app.
-- For Track Authoring: writing or discussing a draft in the portal, project skills, and authoring over MCP. The page that takes the passkey signature for an approval is in v1 (see [Track Authoring](#track-authoring)).
+- For Track Authoring: project skills, and authoring over MCP. Writing and discussing a draft in the portal is planned in klyro-sh/klyro#689 (see [Track Studio](#track-studio-planned-not-built)). The page that takes the passkey signature for an approval is in v1 (see [Track Authoring](#track-authoring)).
 
 ## Vocabulary
 
@@ -71,7 +71,7 @@ A Linear ticket's worktree is at `<owner>/<repo>/<workspace>/<ID>` and its branc
 
 **Display-only reads.** One read the web app makes to show details is GitHub's own and not part of the code host or tracker interface: a shipped item's details (`src/github/shipped-details.ts`). Nothing in the pipeline decides by it, and the page works without what it adds. A second code host or tracker leaves those fields out until it has a read of its own.
 
-**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI and local Pi until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Gemini.
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI and local Pi until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Gemini. The planned secret store of "[Secrets](#secrets)", SOPS with age, is the exception, by the owner's decision in klyro-sh/klyro#339.
 
 ### Tracker
 
@@ -355,10 +355,11 @@ No worker may sit stuck while the portal shows it as working. Code watches every
 A worker picks up its PR's review within one poll of it landing, not on the clerk's schedule. After each push, and after each review request with nothing to push, the worker runs `klyro worker wait-review` as a background shell and ends its turn; Claude Code wakes the session when the command exits.
 
 - **What it waits for.** The owner's own open PR from the session's branch that closes the session's ticket; a PR another account opened, or one from another branch, is never picked, and two such PRs are refused. The ticket and branch come from the session's record, and `KLYRO_REF`, when set, must name the same ticket. The wait ends when a review that was not there when it began lands on the PR's current head and two reads in a row show the same reviews (a reviewer may post several at once), and the head's checks are done or `CHECKS_GRACE_MS` (10 minutes) has passed since the review landed. A head pushed while it waits starts the count again for that head. Reviews by the PR's author never count. A PR merged or closed ends the wait at once. An approval on the head ends it only when the head's checks are settled, since GitHub moves an approval to a new head after a clean merge of the base branch while that head's own review still runs: at once with checks `success` or `failure`; with checks `pending`, once they are settled or `CHECKS_GRACE_MS` after the first read that showed the approval on this head; with no checks listed, when the next read lists none either. The last read must still show the approval on the head. When the first read shows it, every review in that read counts as already there. A new review on the head goes before the approval: while there is one, the wait ends as approved neither then nor at its timeout. At the timeout, an approval on the head with no new review ends the wait as approved. A `CHANGES_REQUESTED` review already on the head when the wait begins counts as new unless an earlier wait of the same session printed it: the reviewer often answers a push before the worker has run its gate and started the wait. The session keeps the ids of the changes-requested reviews its waits printed in `sessions/<session>/review-told.json` (at most 200, newest kept, added under a lock so waits that end together lose none; a missing or broken file reads as none), so a later wait on the same head still waits for the next review. After a review request with nothing to push, the worker adds `--after-request`: a `CHANGES_REQUESTED` review already on the head then counts as new only if it was submitted at or after the PR author's newest comment, which the wait's first read gives, so one the worker already answered does not end the wait. The review request is such a comment; only comments by the PR's author count. With no such comment, or a missing time, the wait behaves as without the option. After a push the worker leaves it out. Accepted edge cases: without the option, a standing review the worker learned of another way (the clerk's carry-on line, a `changes-requested` event) ends that session's next wait on the same head once more; with it, a change request followed by another comment from the author's account before the wait starts is not counted, and the fallback below takes over; a review requested without a PR comment is not seen, so an old change request may end that wait once.
-- **Cost and stop rule.** It runs no model: one GraphQL read of the PR (head, review decision, the head's combined checks, the last 50 reviews' ids, states, submit times, logins and commits, and the last 50 comments' times and logins, never their text) every minute for the first 10 minutes of a wait (`WAIT_POLL_MS`, 60 s), then every 2 minutes (`WAIT_SLOW_POLL_MS`, 120 s), and nothing else: every Klyro job and session shares the owner's one GitHub API budget, so a 30-minute wait makes 21 reads. A failed read is retried on the next poll; five in a row end the wait with the error. It stops at its timeout, `--timeout <minutes>` (30 by default, 1 to 120), and exits non-zero then; a review that landed, an approval, a merge or a close exit zero. Across waits: one wait per push or review request. After a timeout the worker ends its turn and never waits again on that head, so a review that never comes costs one model turn, not one every 30 minutes; the fallback below takes over.
+- **A reviewer that posts only a comment.** An AI reviewer that keeps an open finding and has no new thread posts its summary comment and no review. Such a comment ends the wait too, with an outcome of its own that is never an approval: the line says that the reviewer posted a summary comment and no review, and names `klyro change comments` and `klyro change threads`. Anyone can comment on a public PR, so a comment counts only from an account, matched by type and login, that submitted one of the PR's last 50 reviews, has write access (GitHub's `authorCanPushToRepository`) and is not the PR's author. It must be new: not in the wait's first read, or edited since. With `--after-request`, one already there also counts when it is newer than the author's newest comment. It names no commit, so when the head moves during the wait, every comment up to the read that shows the new head is dropped. As for a review, two reads in a row must show the same comments, and the head's checks must be done or `CHECKS_GRACE_MS` passed since the first of them. A new review on the head goes before it, and an approval on the head keeps to its own rule. Accepted edge cases: after a push, a summary posted before the wait's first read is not counted, and the timeout and the fallback below take over; any comment of such a reviewer counts, a person's too, since Klyro does not read what it says, so a reviewer that edits a status comment while its review runs outside the head's checks can end the wait before that review, which the clerk's `changes-requested` event then reports; a review of the older head that still ends after a push may end the wait once.
+- **Cost and stop rule.** It runs no model: one GraphQL read of the PR (head, review decision, the head's combined checks, the last 50 reviews' ids, states, submit times, authors, write access and commits, and the last 50 comments' ids, times and authors, never their text) every minute for the first 10 minutes of a wait (`WAIT_POLL_MS`, 60 s), then every 2 minutes (`WAIT_SLOW_POLL_MS`, 120 s), and nothing else: every Klyro job and session shares the owner's one GitHub API budget, so a 30-minute wait makes 21 reads. A failed read is retried on the next poll; five in a row end the wait with the error. It stops at its timeout, `--timeout <minutes>` (30 by default, 1 to 120), and exits non-zero then; a review that landed, a reviewer's comment without one, an approval, a merge or a close exit zero. Across waits: one wait per push or review request. After a timeout the worker ends its turn and never waits again on that head, so a review that never comes costs one model turn, not one every 30 minutes; the fallback below takes over.
 - **No polling by hand.** The guard refuses two forms of polling GitHub in every session role: a check watch faster than once a minute (`gh pr checks --watch` without `--interval 60` or more, and `gh run watch` without it), and a `gh` call in a shell loop (inside a `for`, `select`, `while` or `until` body, or in a `while`/`until` condition). The refusal sends a worker to `klyro worker wait-review` and any other session to `klyro events wait <track>`, and says to run each call of a one-off batch as its own command.
 - **Command length.** The guard refuses, in every session role, a Bash command over 8,000 characters without heredoc file text, or over 64,000 characters in all. The first limit counts each of the guard's two readings of the command: the quotes around a quoted text do not count, and a heredoc the reading recognises counts only as a short placeholder; one it does not recognise counts in full. Both limits hold for the text of each command substitution too. No setting changes them. The refusal says what to do instead: write the long text to a file with the file tool, then run a short command that uses the file.
-- **What it prints.** One line: the PR, the head's short SHA, each new review's login and state, the review decision and the head's checks, and what to do next. For an approval with checks still pending it says that they still run and a review may still land. It prints no review text: the worker reads the findings itself.
+- **What it prints.** One line: the PR, the head's short SHA, each new review's login and state (for a comment without a review, its author's login), the review decision and the head's checks, and what to do next. For an approval with checks still pending it says that they still run and a review may still land. It prints no review text: the worker reads the findings itself.
 - **Fallback.** A wait that timed out, or a session that restarted, is still caught by the clerk's `changes-requested` event and the stall watchdog below.
 
 ### Held review findings
@@ -525,7 +526,7 @@ An older build refuses a config that holds `gates`, or a gate it does not know s
 
 ## Track Authoring
 
-**Planned, not built,** except [The draft](#the-draft) and the stored state of [Draft states](#draft-states), which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
+**Planned, not built,** except [The draft](#the-draft), [The checks before a review](#the-checks-before-a-review), [Tracker limits](#tracker-limits), the signature of [Approving a draft](#approving-a-draft), and of [Draft states](#draft-states) the stored state and every move but the one to `published`, which are built as a library (`src/drafts/`): no command, page or API route reaches them yet. Nothing else in this section works yet; klyro-sh/klyro#688 builds it. Each ticket that builds a part removes this mark for that part.
 
 Everything above starts at a parent issue that somebody wrote by hand. Track Authoring adds the step before it: the owner tells Klyro what they want, works it out with an author session in a conversation, approves one exact revision of the result, and has Klyro publish it as an ordinary track. The runner, the manager, the workers and the clerk then run it like any other track. What stays out of v1 is under [Non-goals for v1](#non-goals-for-v1).
 
@@ -538,12 +539,13 @@ These rules hold across the whole section:
 | Ticket | Implements |
 | --- | --- |
 | klyro-sh/klyro#696 | [The draft](#the-draft), and the stored state in [Draft states](#draft-states) |
-| klyro-sh/klyro#697 | The checks before a review in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
+| klyro-sh/klyro#697 | [The checks before a review](#the-checks-before-a-review) and the move to `in-review` in [Draft states](#draft-states), the secret check that [Approving a draft](#approving-a-draft) and [Publishing a draft](#publishing-a-draft) rely on, and [Tracker limits](#tracker-limits) |
 | klyro-sh/klyro#698 | The tracker calls that [Publishing a draft](#publishing-a-draft) makes: a parent issue and a "blocked by" link |
 | klyro-sh/klyro#699 | [The author role](#the-author-role) |
 | klyro-sh/klyro#700 | [The conversation](#the-conversation), and `klyro author` and the draft commands that approve and publish nothing in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#702 | The playbook and skills the author works by, within [The author role](#the-author-role) and [The conversation](#the-conversation) |
-| klyro-sh/klyro#703 | [Approving a draft](#approving-a-draft), with `approve` and `return` in [Authoring commands](#authoring-commands) and their moves in [Draft states](#draft-states) |
+| klyro-sh/klyro#703 | The signed approval in [Approving a draft](#approving-a-draft), and the moves to `approved` and, sent back, to `draft` in [Draft states](#draft-states), as a library |
+| klyro-sh/klyro#816 | The page where the owner reads and approves or returns a draft, in [Approving a draft](#approving-a-draft), with `approve` and `return` in [Authoring commands](#authoring-commands) |
 | klyro-sh/klyro#704 | [Publishing a draft](#publishing-a-draft), with `publish` in [Authoring commands](#authoring-commands) and its move in [Draft states](#draft-states) |
 | klyro-sh/klyro#706 | [After publishing](#after-publishing) |
 | klyro-sh/klyro#707 | A real run through every heading, from [The conversation](#the-conversation) to [After publishing](#after-publishing) |
@@ -597,17 +599,46 @@ A draft is `draft`, `in-review`, `approved`, `published` or `abandoned`. These a
 
 | From | To | Who or what makes it |
 | --- | --- | --- |
-| `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and the plain-code checks of klyro-sh/klyro#697 find no error in it. |
-| `in-review` | `draft` | The owner sends it back with a reason, or the author or the owner writes a new revision. |
+| `draft` | `in-review` | The author or the owner asks for a review of the newest revision, and every one of [the checks before a review](#the-checks-before-a-review) ran on it and found no error. |
+| `in-review` | `draft` | The owner sends it back with a reason of 1 to 4,000 characters, which is kept with the draft, or the author or the owner writes a new revision. |
 | `in-review` | `approved` | The owner signs that revision. |
 | `approved` | `draft` | The author or the owner writes a new revision. The old approval stays on record and no longer counts. |
 | `approved` | `published` | Klyro, once every step of publishing is done. |
 | `draft`, `in-review` or `approved` | `abandoned` | Only the owner. |
 
-- Signing the same revision again, after its signature stopped verifying, keeps the draft `approved`.
+- Signing the same revision again works only after its approval stopped counting, for example because the passkey was replaced. The draft stays `approved`, and the new approval is added to the old one.
 - `published` and `abandoned` are final.
 - From the first recorded publishing step on, the draft takes no new revision. The owner may still abandon it: Klyro then lists the issues already created and closes none of them.
 - Whether a published track is being worked on or finished is read from the tracker, and not stored in the draft.
+
+### The checks before a review
+
+Klyro checks the newest revision in plain code, with no model call (`src/drafts/check.ts`). The result names the revision's hash, and the move to `in-review` is written only while that is still the newest revision's; otherwise Klyro says to ask again. Results are not stored. The check has three lists:
+
+- **Errors** block the review.
+- **Checks that could not run** block it too: a check that did not run is never taken for one that passed.
+- **Warnings** block nothing: an empty `background`, `approach`, `nonGoals` or `risks`, a ticket with an empty `outOfScope`, a repository no ticket is for, and an id named twice in one `dependsOn` or `covers`.
+
+Every rule runs, so the author sees all problems at once, always in this order. A text of only whitespace counts as empty.
+
+| | Rule | What it asks |
+| --- | --- | --- |
+| 1 | `required` | The draft has a title, an objective, and at least one requirement, repository and ticket. Each requirement has a text, and each ticket a title, a problem, an outcome and at least one acceptance item. |
+| 2 | `unique-id` | No two requirements share an id, and no two tickets do. |
+| 3 | `unknown-id` | Each id in `dependsOn` is a ticket of the draft, and each in `covers` a requirement of it. |
+| 4 | `cycle` | No ticket depends on itself, directly or through others. The message holds one cycle for each group of such tickets. It waits while two tickets share an id. |
+| 5 | `repository` | Each ticket's repository is one of the draft's. |
+| 6 | `access` | The owner's sign-in may push to each of the draft's repositories. When the code host does not say, the check could not run. |
+| 7 | `acceptance` | Each acceptance item passes the rule `klyro brief write` applies. |
+| 8 | `coverage` | Each ticket covers a requirement, and each requirement is covered by a ticket. |
+| 9 | `open-question` | No open question is marked as blocking. |
+| 10 | `tracker-limit` | The draft keeps to [Tracker limits](#tracker-limits). |
+| 11 | `secret` | No string of the content holds a secret. |
+
+- **The secret check** (`src/drafts/secret-check.ts`) runs `gitleaks` over every string of the content, ids and paths included, whatever `qualityGate.requiredScanners` says. The texts go in on standard input, never on a command line or in a file. gitleaks runs in an empty folder and without its own variables, and an inline allow comment counts for nothing, so no setting turns it off.
+- **Nothing is skipped unseen.** gitleaks leaves out input that looks like a binary file, so a line of Klyro's own comes first. A made-up token of Klyro's own comes last, and a run that does not report it could not run. Each character outside ASCII goes in as `?`, which keeps every text short enough that gitleaks never cuts its input inside one.
+- **When gitleaks is missing,** runs over 60 seconds, fails or prints what Klyro cannot read, the secret check could not run, and the message names the command that installs it.
+- **No message repeats a text of the draft.** Ids and repository names may appear, but not one in which the secret check found something: its place is then given by index only, and the code host is not asked about that repository. When the secret check could not run, or found a secret without saying where, that holds for all of them.
 
 ### The conversation
 
@@ -615,17 +646,21 @@ Messages between the owner and the author are stored with the draft. Each has it
 
 - **Waiting costs nothing.** The author waits for the owner with a blocking command that makes no model call, as `klyro events wait` does.
 - **Questions about the draft go into the conversation,** not into the decision inbox, because the owner started that conversation. This is the one way the author differs from other sessions, and its blocking wait is the one planned exception to "no session blocks on chat" in the Decision inbox row of [Vocabulary](#vocabulary). `AskUserQuestion` stays refused for it, as for every session.
+- **A draft sent back.** klyro-sh/klyro#700 delivers the owner's reason to the author as a message, from `returns` in `draft.json`.
 - **Who writes.** A session can never write a message as the owner, and can never touch another draft.
 
 ### Approving a draft
 
-The owner approves one revision by its hash, always with a passkey signature.
+The owner approves one revision by its hash, always with a passkey signature. The signature, its check and the moves are built (`src/drafts/approval.ts`); the page and the commands are klyro-sh/klyro#816.
 
-- **What is signed.** At least the draft's id, the revision, its hash and the time, under a challenge prefix that no other kind of signature uses. The challenge is single-use and expires.
-- **What the owner sees.** The approval step shows the whole revision whose hash is signed, computed by Klyro at that moment, with control and invisible characters made visible.
+- **What is signed.** The draft's id, the revision, its hash and the time Klyro issued the challenge: a random nonce followed by `sha256("klyro-draft-approval\0" + canonicalJson({ draft, revision, hash, at }))`. No other kind of signature uses that prefix. The challenge is single-use and expires after two minutes.
+- **Which passkey.** Only the Mac's, on the localhost page. A Tailscale page issues no such challenge, and a signature made on any other origin never counts. The key is read from `passkey.json` alone, never from its public copy.
+- **When an approval counts.** Klyro checks all of this at every use and stores no result: the draft is `approved`, its last approval names the newest revision and its hash, that revision's file still has that hash, and the signature verifies with the registered passkey. Otherwise Klyro says why it does not count.
+- **What the owner sees** (klyro-sh/klyro#816). The approval step shows the whole revision whose hash is signed, computed by Klyro at that moment, with control and invisible characters made visible.
 - **What is checked first.** A revision reaches approval only through the checks before its review, and the secret check is one of them.
-- **A newer revision** written meanwhile makes the approval fail.
-- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#703.
+- **A newer revision** written meanwhile makes the approval fail. So does a draft that was abandoned or sent back meanwhile, and so does a second approval beside one that counts.
+- **What stays on record.** Every approval is kept, so Klyro can show what changed since the last one.
+- **How the terminal hands the approval to the page** that takes the signature is left to klyro-sh/klyro#816.
 
 ### Publishing a draft
 
@@ -663,10 +698,12 @@ A manager may add a follow-up ticket inside the approved scope, marked as added.
 
 ### Tracker limits
 
-- **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
-- **Linear:** a draft names one repository, the one the mapped team has.
+A draft is published on the tracker that `providers.tracker` names. With `linear` there, that is Linear, although GitHub tracks may run beside it.
 
-A draft over a limit is refused before approval, not while publishing.
+- **GitHub:** a draft holds at most 100 tickets, GitHub's limit of sub-issues per parent.
+- **Linear:** a draft names one repository, the one the mapped team has (`providers.linear.repo`).
+
+A draft over a limit is refused before its review, not while publishing.
 
 ### Authoring commands
 
@@ -680,6 +717,177 @@ A draft over a limit is refused before approval, not while publishing.
 | `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
 
 The commands that are only the owner's are refused in every Klyro session, whatever its role.
+
+## Secrets
+
+**Planned, not built.** Nothing in this section works yet; klyro-sh/klyro#339 builds it. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names here do not exist yet, and the ticket that builds one may change its name with its own edit here.
+
+A worker sometimes needs an API key to do its job. Secrets lets the owner give a worker a key that it can use and never see: the worker holds a placeholder, and Klyro puts the value in outside the sandbox, on the way to the hosts the owner signed for.
+
+"[Threat model](#threat-model)" trusts every session on the owner's machine. That trust does not extend to a secret's value: a worker that follows injected instructions is in scope for this section.
+
+These rules hold across the whole section.
+
+**Values**
+
+- Klyro keeps no secret value in the clear: none in its config, state, logs or temp folder. Values are only in [the secret store](#the-secret-store), whose first implementation keeps them in an encrypted file with its key in the OS keychain.
+- The model never sees a value. A worker sees only a [placeholder](#placeholders).
+- A value is typed only on Klyro's local page or at a no-echo prompt, or read from standard input. It is never an argument, and never in an issue, a decision or a chat.
+
+**Who gets secrets**
+
+- Only a worker's session gets secrets, and only while its commands really run in an OS sandbox whose network goes through Klyro's proxy. All of this must hold: its runtime has `os-sandbox` and can point its sandbox at the proxy, `sessions.sandbox.enabled` is on, and the worker did not start under `sessions.sandbox.whenUnavailable: guard-only`.
+- A manager, the triage, a track author and a helper that runs as its own process (`klyro helper`) get none. An environment is not bound to a role, since the worker is the only role there is to bind. A subagent inside a worker's session sees what that session sees, which is the placeholder.
+- A worker that may not get secrets by these rules starts without placeholders, and `klyro doctor` names its track (klyro-sh/klyro#334).
+- A worker that may get them does not start, and is not restored, while the proxy or the store cannot serve it, and the owner is told why.
+- When the proxy stops during a session, that session's commands have no network until it is back. They never fall back to a direct connection.
+
+**What needs the owner's signature**
+
+- A change that widens access needs the owner's passkey signature over exactly that change:
+  - adding a secret to an environment;
+  - changing its header, its prefix or its placeholder variable;
+  - adding an allowed host or a wildcard host;
+  - binding an environment to a track or a repo;
+  - removing a track's binding while its repo has an environment, since the track's workers would then get that one;
+  - adding or changing a broker command.
+- This holds in a terminal too, and with no passkey registered the change is refused. That is stricter than "Signed changes" ("[Web UI](#web-ui)") is today. No track switch, gate or setting replaces the signature.
+- Any other removal needs no signature.
+- Storing a value under a name (`klyro secret set`) and replacing one need none either: a new value reaches nobody until an environment holds it, and a replaced one goes only to the hosts already signed.
+- No Klyro session, in any role, sets, binds or removes a secret, an environment or a broker command.
+
+**What a signature is worth later**
+
+- The signature is stored with what it signs. Klyro verifies it at each session start, and the proxy and the broker verify it before they use a secret.
+- An entry that is unsigned, was changed, or was signed with a passkey that is no longer registered gives no secret: a worker starts without that entry's placeholder, and the owner is told. So an entry added or changed by hand gives nothing, and replacing the passkey means signing the entries again.
+- A signature does not show that an entry was deleted, or that an older signed one was put back. The deny rules and the guard keep sessions from the file.
+
+**When a change takes effect**
+
+- A removal and a replaced value take effect on the next request, also for a running session.
+- An addition reaches a worker at its next session start, or through a reload if klyro-sh/klyro#332 adds one.
+
+| Ticket | Implements |
+| --- | --- |
+| klyro-sh/klyro#323 | [The secret store](#the-secret-store) with SOPS and age, `klyro secret set`, and the shortest value it takes in [Redaction and leak detection](#redaction-and-leak-detection) |
+| klyro-sh/klyro#324 | [Environments](#environments): their entries, bindings and signatures |
+| klyro-sh/klyro#325 | [The egress proxy](#the-egress-proxy) |
+| klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority and the `secret-misuse` event |
+| klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
+| klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
+| klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection) |
+| klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
+| klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
+| klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
+| klyro-sh/klyro#335 | A contract test suite that every store of [The secret store](#the-secret-store) passes, and an in-memory store for other tests |
+| klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
+| klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
+
+### The secret store
+
+A secret store keeps the values, each under a name. It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
+
+- **SOPS with age is the first store:** one encrypted file in Klyro's config folder. The age private key is in the OS keychain and never in a plain file, not even as a fallback. What a Linux machine without a Secret Service does instead is left to klyro-sh/klyro#323.
+- **Kept from sessions.** The store file and any age key file join the paths every session's deny rules cover.
+- **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible.
+
+### Environments
+
+An environment is a named set of secrets. Each secret in it names:
+
+| Part | Rule |
+| --- | --- |
+| Hosts | Exact names. A wildcard such as `*.example.com` needs its own signed opt-in, and matches subdomains only, never `example.com`. |
+| Header | The request header the value goes in, `Authorization` by default. |
+| Prefix | What stands before the value in that header, `Bearer` by default. |
+| Variable | The environment variable that holds the placeholder. |
+
+- **Hosts a secret cannot name:** a host of the configured code host or tracker, or a wildcard that matches one, since a worker writes there only through Klyro's own commands.
+- **Variables a secret cannot name:** one that changes how programs run, such as `PATH`, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `GIT_*` or `KLYRO_*`.
+- **Binding.** A track or a repo names at most one environment. A worker gets the environment of its track, or, when the track has no binding, the one of its ticket's repo. The two are never merged.
+- **None on purpose.** A track can be bound to no environment, which needs no signature. Its workers then do not get their repo's environment either.
+- With no environment, a worker gets no placeholder.
+
+A secret that only broker commands use names no host, header or variable (see [Broker commands](#broker-commands)).
+
+### Placeholders
+
+A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`. It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
+
+### The egress proxy
+
+The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it.
+
+- **One connection, one session.** The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session. A connection it cannot tie to a session is refused.
+- **The same allowlist.** It enforces exactly the allowlist of "[Session sandbox](#session-sandbox)" (the default hosts and `sessions.network.allow`), so turning it on widens nothing. A secret's host must be on that allowlist.
+- **Part of Klyro, in TypeScript.** "[Goals](#goals)" allows no Python, so it is no mitmproxy addon.
+- The proxy library, and how the proxy meets macOS's rule against local ports in the sandbox, are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+
+### Injection
+
+The proxy swaps a placeholder for its value only when all of this holds:
+
+- the placeholder is in the secret's configured header;
+- the request goes to one of that secret's hosts: the host the connection was opened to, the TLS server name and the request's `Host` are equal, and that name matches one of the secret's hosts; otherwise the request is refused;
+- the request is over HTTPS, with the host's certificate verified.
+
+**What it reads.** The proxy ends TLS only for hosts that have a secret in that session's environment. Every other allowed host stays a tunnel it does not read.
+
+**The certificate authority** that lets it end TLS is made per install and limited to such hosts by X.509 name constraints.
+
+- It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
+- Its private key stays where no session can read it.
+- It is made again when a host outside its constraints is added. A running session keeps the old one until its next start.
+- Its algorithm and lifetime are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+
+**Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list.
+
+**What it cannot see.** In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed. What leaves there is the name, never the value.
+
+**Text for the tracker and the code host.** A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment. An example with another name passes.
+
+### Broker commands
+
+A broker command is for use that is not HTTP, such as a database client. It is a command the owner approved, named exactly with its fixed arguments, which Klyro runs outside the sandbox with the secret in its environment. It follows "Credentials as processes" ("[Session sandbox](#session-sandbox)").
+
+- **Who may run it.** It belongs to an environment, and only a worker with that environment may run it.
+- **What the worker supplies.** The command's name, and arguments of the kinds the signed entry allows, which are none by default. Nothing else: its standard input is empty.
+- **Arguments.** No argument may choose where the command connects, name a file to run or read settings from, or make it start another program. So each argument kind is a fixed pattern that Klyro defines, never free text. Which patterns there are is left to klyro-sh/klyro#329.
+- **Never a shell or an interpreter.** Klyro refuses a known one. For any other program the owner judges this when signing, and the signing page says that the program runs outside the sandbox with the secret.
+- **How it runs.** Without a shell, from a folder, a program path and a `PATH` that no session can write, with only the secret and a fixed list of variables.
+- **Its output.** Known values are removed before the worker sees it.
+- **Its secret.** A secret used only by broker commands names no host, header or placeholder variable, and the proxy never injects it.
+
+### Redaction and leak detection
+
+This is the second line of defence, for a value that got past the rules above.
+
+- Known values, and their base64, URL-encoded and hex forms, are removed from every text Klyro writes.
+- The quality gate's scan fails on a diff that holds one.
+- A value shorter than a minimum is refused when it is stored, since redacting it would garble ordinary text. klyro-sh/klyro#323 and klyro-sh/klyro#330 settle the number.
+
+### Asking for a secret
+
+A worker that lacks a secret asks for it through the decision inbox, by name, host and reason.
+
+- The request changes nothing. Its text is shown escaped and as the worker's words, since injected text may have written it.
+- The owner types the value on the local page only, and signs the addition to the environment with the exact host, header and environment in view.
+- The value is never in the decision, the event log or the inbox.
+
+### Audit
+
+Every injection and every broker run is recorded: time, session, ticket, secret name, host, method, path without the query, and outcome. Never a value.
+
+### Known limits
+
+The owner accepts these. klyro-sh/klyro#336 adds what its tests with a hostile worker find.
+
+- **What the key allows.** A worker can use a secret for anything the key allows at its hosts, so the owner gives a key with the least rights.
+- **A host that echoes.** A host that echoes request headers in its answer can show the value to the worker, so such a host must not be given a secret.
+- **Processes outside the sandbox.** A process that runs outside the sandbox as the owner's OS user, a manager's Bash included, can reach the store, the keychain, the proxy and the file of registered passkeys. Only the deny rules and the guard stand in its way.
+- **Redaction.** It misses a value that is split or encoded another way.
+- **The environments file.** A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
+- **Broker programs.** A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
 
 ## Components
 
@@ -842,6 +1050,68 @@ The owner never needs a terminal for what the page can do. Every action runs thr
 - **Design:** every design token in `web/src/tokens.css`, by its heading group (Colour, Spacing, Type, Radius, Elevation, Layers, and Other for any outside them), each with its name, a live sample in the theme the page shows (none for a layer), and its light and dark values; the bundle carries the file's text, so the list cannot drift. Then every component in `web/src/components/` in each of its states, generated from `web/src/components/index.ts`, in the theme the page shows. It is not in the navigation, and the page itself calls no API. Over Tailscale it is served only with `remote.full` on.
 - **More** (`/more`, on the localhost page and over Tailscale with `remote.full` on or off; in the phone's bar, not in the sidebar): a row to each of Shipped, Memory, System and Settings, the away mode line with its button, and a dark theme switch for this browser only, sent to no server. Shipped's row says how many tickets merged in the last 7 days, and System's how many checks failed; it shares the navigation's read of `GET /health`. Before the first answer, and after a failed read, a row says what its page holds. With `remote.full` off the four rows are not there and nothing is read for them.
 
+### Track Studio (planned, not built)
+
+**Planned, not built.** Nothing in this section works yet; klyro-sh/klyro#689 builds it. Each ticket that builds a part moves that part into [Web UI](#web-ui) or [API](#api) and removes it here.
+
+The Studio is where the owner works out a track in the portal: the conversation with the author session beside the draft it writes. It calls the authoring service of klyro-sh/klyro#688 (see [Track Authoring](#track-authoring)) and holds no planning logic of its own. The bold lead of each part names the ticket or tickets that build it.
+
+- **Its place (klyro-sh/klyro#712).** The seven places stay. A "New track" button in the Board's head opens the Studio, and becomes the Board's one primary button; Run runner, Run clerk and Add a track stay secondary. On a phone New track stands in the head too, and the other three stay where they are, under the stages. The Board lists the drafts above its tracks, under a heading that says how many there are and how many wait for the owner ("3 drafts, 1 waits for you"). A draft waits for the owner when a question of its author is unanswered and publishing has not begun, when it is `in-review`, or when its publishing stopped. A `published` or `abandoned` draft never waits. A draft that waits makes one needs-you item in the Inbox, never two; its fixed words name the first that holds of stopped publishing, a question and a review. A row has the draft's title, its number of tickets, its cost so far and its state in words. `published` and `abandoned` drafts are not listed. With no draft the list is left out. With no track and no draft, the Board says what New track and Add a track do. While the Studio is open, Board is the marked place, and the tab's title is "Studio · Klyro".
+- **Addresses (klyro-sh/klyro#712, and each later ticket its own tab, ticket or step).** One page, `/studio`:
+
+  | Address | Shows |
+  | --- | --- |
+  | `/studio` | New track: the idea, and the repositories the author may read |
+  | `/studio?draft=<id>` | The draft: on a wide screen the conversation with the plan beside it, on a phone the conversation |
+  | `/studio?draft=<id>&tab=talk`, `plan`, `order` or `history` | One tab. On a wide screen the conversation always shows on the left, so `talk` shows the plan beside it; an unknown tab does the same as none |
+  | `/studio?draft=<id>&ticket=<ticket id>` | One ticket of the draft, open for editing |
+  | `/studio?draft=<id>&step=approve` | The approval of the newest revision |
+  | `/studio?draft=<id>&step=publish` | Publishing, step by step |
+
+  `<id>` is the draft's id, such as `dr-0a1b2c3d`, and `<ticket id>` the ticket's id within the draft. An address with an unknown draft or ticket opens nothing in its place and says so. The browser's Back closes a ticket or a step. `step` wins over `ticket`, and `ticket` over `tab`; an unknown `step` counts as none. The revision chosen in History stands in no address, so `useChosen` serves the open ticket alone. No text of a draft and no message ever stands in an address. klyro-sh/klyro#816 uses the address of `step=approve` for the page that takes the signature.
+- **The conversation (klyro-sh/klyro#712).** Messages in order, each with who wrote it, when, and a link to the revision it led to. A question of the author that waits has the needs-you border, and shows in the Inbox as a needs-you item, not a decision: it is answered only in the conversation. klyro-sh/klyro#712 builds this item, and klyro-sh/klyro#716 the ones for a review and for stopped publishing. Every such item of a draft comes from `GET /now`, which is served with `remote.full` off and to the mobile app's token, so it says only which of the three a draft waits for, with the draft's id, and never its title, the question or other text of the draft. It links to the draft; with `remote.full` off, over Tailscale, it has no link and says to open it on the Mac. The line under the draft's title says what the author does now: reading, writing, waiting for you, idle, or stopped. It says "waiting for you" only while a question is unanswered and can still be answered, and "idle" whenever else the author waits, for example when it has asked nothing or publishing has begun. Beside it stand the repositories and skills in use and the cost so far. Sending a message to a stopped author resumes it, and the button says so ("Send and resume"). Both happen in one call: when the author cannot start, no message is stored. With nothing typed the button is "Resume". Stopping an author uses the route that ends any session, `POST /sessions/stop`. When an author cannot start, because two already run or the sandbox cannot, the page says why, and the idea or message stays in its field.
+- **What is typed (klyro-sh/klyro#712 for a message, klyro-sh/klyro#713 for an edit).** Unsaved edits and an unsent message stay while the owner moves between the tabs, tickets and steps of one draft, on the page only and never in the address or the browser's storage. Leaving the draft or the page asks first, as Settings does. A reload loses them. A refused save or a conflict loses nothing.
+- **The plan (klyro-sh/klyro#713).** Every field of [The draft](#the-draft) can be read and edited, each part and each ticket on its own, and tickets can be added, removed and reordered. Edits are saved together as one new revision when the owner presses Save, never per keystroke; the save bar names the next revision's number and the command. When the draft has a newer revision than the one that was edited, the page shows the owner's text and the newer one for each field that differs, and saves only what the owner then chooses. Nothing is overwritten. The conversation shows the owner's new revision, and the author reads it when it works next; saving starts no author.
+- **By state (klyro-sh/klyro#712 for messages and Abandon, klyro-sh/klyro#713 for the plan).** Saving a change on a draft that is `in-review` or `approved` first says that it goes back to `draft` and that an approval no longer counts. From the first publishing step on, and once a draft is `published` or `abandoned`, the plan is read-only and no message can be sent. When that happens while an edit is unsaved, for example from the terminal, the typed text stays on the page to copy and Save is gone. The address of a published or abandoned draft still opens, read-only. Abandon asks first; after publishing began it lists the issues already created and says that none is closed.
+- **An open ticket (klyro-sh/klyro#713).** On a wide screen it takes the place of the plan, beside the conversation, with "Back to the plan", "Previous ticket" and "Next ticket". On a phone it is a screen of its own with the same three links. The owner chose this on 26 December 2026.
+- **Order, history and checks (klyro-sh/klyro#715).** Order shows the tickets in steps, as an ordered list: a ticket stands one step after the latest ticket it waits for, and tickets of one step can run side by side. Tickets that wait in a circle show as an error that names each ticket of the circle in turn. History lists the revisions, newest first, with who wrote each, when, and its summary, and shows what changed between any two. The results of [The checks before a review](#the-checks-before-a-review), its errors, its checks that could not run and its warnings, stand at the top of the plan and beside the part they are about; the ones on top are links to it. Each says "Error", "Could not run" or "Warning" in words, and one that could not run also says what to do. An error and a check that could not run both block the review. Results are not stored, so the page asks for them once for each revision and when the owner presses "Check again", never on every event.
+- **Approval and publishing (klyro-sh/klyro#816 for the approval's page, klyro-sh/klyro#716 for the rest).** The approval step follows [Approving a draft](#approving-a-draft): it shows the objective, the tickets by repository, what is out of scope, the open warnings and what changed since the last approval, then the whole revision, open and not folded, then "Sign and approve revision N" and "Send back". When the draft gets a newer revision while the step is open, the page says so, signs nothing, and its primary button is "Show revision N". A draft can be signed when it is `in-review`, or when it is `approved` and its approval no longer counts; for any other the step has no Sign button and says why. "Send back" shows only while the draft is `in-review`. While an edit is unsaved, the step does not open and the page says to save or undo it first. Publishing shows each step of [Publishing a draft](#publishing-a-draft) with "Done", "Stopped" or "Not yet"; after a failure the primary button is "Continue publishing". When publishing stopped because the approval no longer counts, the page says so, and its primary button is "Review and approve", which leads to the approval of the same revision. When it is done, the page links to the track on the Board and asks whether to start its manager.
+- **Every action has its command (each ticket for its own actions).** Each action of the page runs the same service as its `klyro` command, and the page shows that command: `klyro author` or `klyro draft` for a draft, and `klyro session` for stopping an author or starting a manager. Sending a message and asking for a review show theirs once klyro-sh/klyro#700 names them.
+- **Untrusted text (each ticket for what it shows).** The text of a draft and of the author is untrusted: it is shown as plain text, with control and invisible characters made visible, never as HTML, Markdown or an image. An address in it is not a link. This holds for a draft's title on the Board too; the browser tab's title holds none. An edit field holds the exact text: when that has control or invisible characters, a line beside the field names them, and saving changes no character the owner did not edit.
+- **Records (klyro-sh/klyro#710, klyro-sh/klyro#816 and klyro-sh/klyro#716, for their routes).** The activity log, the server's log and an error answer name the action, the draft's id and the revision, never a title, an idea, a message, the reason of a send-back or other text of a draft. An error answer may also name the field and the rule it broke, the newest revision's number, why an author cannot start and what to do.
+- **No model call (every ticket).** The page and its routes make none. Only the author session does, and it starts or resumes only on the owner's press.
+- **On a phone (each ticket for its own part; klyro-sh/klyro#710, klyro-sh/klyro#816 and klyro-sh/klyro#716 for the routes).** With `remote.full` on, everything above works over Tailscale, approval included, which there needs a passkey on the Mac and the device's own remote passkey. The author session's screen, `GET /sessions/{name}/screen`, stays served read-only with `remote.full` off and to the mobile app's token, as every session's is, and can show the conversation. With `remote.full` off, the Tailscale listener answers 404 to `/studio`, and serves none of the routes below.
+
+#### The Studio's routes
+
+These are the planned routes, with their paths under `/api/v1`. Every one has the remote rule `local-only`, and none has an `appScope`, so the mobile app's token opens none of them: a draft can hold text of private repositories, so its routes open only with the full portal.
+
+| Method and path | What it does | Built by |
+| --- | --- | --- |
+| `GET /drafts` | The drafts, with state, title, number of tickets, cost, and whether one waits for the owner; and the repositories Klyro knows, to choose from in New track | klyro-sh/klyro#710 |
+| `POST /drafts` | Start a draft from an idea and repositories (`klyro author start`) | klyro-sh/klyro#710 |
+| `GET /drafts/{id}` | One draft: its state, its newest revision, what the author does, the repositories and skills in use, the cost, the last approved revision and whether its approval still counts, and each publishing step with its result | klyro-sh/klyro#710 |
+| `GET /drafts/{id}/messages` | The conversation | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/messages` | Send a message as the owner; a stopped author is resumed in the same call, and when it cannot start, nothing is stored | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/continue` | Resume a stopped author without a message (`klyro author continue`) | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/abandon` | Abandon the draft (`klyro draft abandon`) | klyro-sh/klyro#710 |
+| `GET /drafts/{id}/revisions` | The revisions, without their content | klyro-sh/klyro#710 |
+| `GET /drafts/{id}/revisions/{n}` | One revision | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/revisions` | Save a change made on a named revision (`klyro draft edit`); 409 with the newest revision's number when that is not the newest, which the page then reads with `GET /drafts/{id}/revisions/{n}` | klyro-sh/klyro#710 |
+| `GET /drafts/{id}/diff` | What changed between two revisions (`klyro draft diff`) | klyro-sh/klyro#710 |
+| `GET /drafts/{id}/checks` | Run the checks on the newest revision: its errors, the checks that could not run and its warnings, with the revision's hash (`klyro draft check`) | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/review` | Ask for a review of the newest revision | klyro-sh/klyro#710 |
+| `POST /drafts/{id}/return` | Send the draft back with a reason (`klyro draft return`) | klyro-sh/klyro#816 |
+| `POST /drafts/{id}/approve/challenge` | Passkey options to approve one revision by its hash | klyro-sh/klyro#816; klyro-sh/klyro#716 adds the phone |
+| `POST /drafts/{id}/approve` | Approve that revision, with the passkey assertion (`klyro draft approve`) | klyro-sh/klyro#816; klyro-sh/klyro#716 adds the phone |
+| `POST /drafts/{id}/publish` | Start or continue publishing (`klyro draft publish`) | klyro-sh/klyro#716 |
+
+- **Signing (klyro-sh/klyro#816 on the localhost page, klyro-sh/klyro#716 over Tailscale).** `local-only` on the approval does not mean unsigned. `approve` is refused without a valid passkey assertion on every page, the localhost page included. On the localhost page the Mac's passkey signs; over Tailscale the device's own remote passkey does, and a passkey on the Mac must exist too, as for an owner ruling. While one that is needed is missing, the answer is 409 with what to do.
+- **The approval's page (klyro-sh/klyro#816, then klyro-sh/klyro#716).** klyro-sh/klyro#816, a ticket of klyro-sh/klyro#688, builds the approval's page and the routes to approve and to send back first, at the address and the paths here, for the localhost page and the Mac's passkey. klyro-sh/klyro#716 extends that page and builds no second one. klyro-sh/klyro#716 also adds signing over Tailscale; until it does, `approve/challenge` and `approve` are refused there, and the page has no Sign button there and says to approve on the Mac.
+- **Shared parts (klyro-sh/klyro#710, klyro-sh/klyro#712 and klyro-sh/klyro#816).** Whichever of klyro-sh/klyro#710, klyro-sh/klyro#712 and klyro-sh/klyro#816 merges first builds what it needs of the `/studio` page, with its 404 over Tailscale while `remote.full` is off, of the `GET` routes and of the `changed` event, at the paths and with the rules here; the later ones extend it.
+- **Live updates (the first of klyro-sh/klyro#710, klyro-sh/klyro#712 and klyro-sh/klyro#816 to merge).** A new message or revision, and a change of a draft's state, of what its author does or of a publishing step, each send a `changed` event with `what: "drafts"` on the event stream `GET /events`. It carries no text of a draft. The page reads the draft again on each, its cost included, so nothing polls.
+- **The guard (the first of klyro-sh/klyro#710 and klyro-sh/klyro#816 to merge).** The guard refuses every route of the table, the `GET`s included, to every Klyro session: the author reads its own draft only through `klyro draft` and `klyro author`. The guard matches an owner route by its path, whatever the method, and its list has no `/drafts` path today; the first of klyro-sh/klyro#710 and klyro-sh/klyro#816 to merge adds `/drafts` and everything under it.
+
 ### Roles
 
 Each role can be tuned on its own: the manager, worker and triage sessions, and each helper agent in `plugin/agents/`. The Settings page has one line per role, which opens to its settings and its prompt; `klyro role list|show|set|prompt` does the same in a terminal. A change applies to sessions started after it; running sessions keep what they started with, and none is restarted.
@@ -857,7 +1127,7 @@ Three session roles exist today: manager, worker and triage. A fourth, `track-au
 
 Off by default. Over Tailscale the owner's phone, and later a Flutter app, use Klyro as a full control panel: they read every view, answer decisions, and with a remote signature change settings and start updates.
 
-**HTTPS through `tailscale serve`.** `klyro remote setup` reads this machine's Tailscale login and MagicDNS name from `tailscale status`, then reads `tailscale serve status --json` before it changes anything: the owner may already serve or funnel other things from this machine. Klyro needs a whole HTTPS port with `/` proxied to its loopback listener (`http://127.0.0.1:<remote.port>`, default 6780). It takes 443 if nothing in the serve config uses it (a handler on any path, a TCP forward, a foreground serve, or funnel), else `remote.httpsPort` (default 8443); `--https-port <n>` names the only port to try. When every candidate is taken it stops, changes nothing, and says what uses each port. It adds its route with `tailscale serve --bg --https=<port> <backend>` (stdin closed, so a prompt fails instead of answering), checks the config again, and records exactly what it added in `remote-serve.json` (name, port, backend, whether an identical route was already there). Klyro never runs `tailscale serve reset`, never removes or replaces a route it did not add, and never turns on funnel. `klyro remote off` turns remote access off and runs `tailscale serve --https=<port> off` only when that port still serves exactly Klyro's route; a changed or adopted route is left as it is. `klyro doctor` (and so System > Health) warns while remote access is on and Klyro's route is missing, changed, points elsewhere, has funnel on, or was set up for another machine name or `remote.port`. `klyro remote status` says the same. `klyro doctor`'s `key exchange` check also connects to the ts.net endpoint and reports the TLS version and group it negotiates, and warns when the group is not X25519MLKEM768. The Settings page's Remote access section runs the same setup and off, through the same code, and shows the same status (see "Web UI").
+**HTTPS through `tailscale serve`.** `klyro remote setup` reads this machine's Tailscale login and MagicDNS name from `tailscale status`, then reads `tailscale serve status --json` before it changes anything: the owner may already serve or funnel other things from this machine. Klyro needs a whole HTTPS port with `/` proxied to its loopback listener (`http://127.0.0.1:<remote.port>`, default 6780). It takes 443 if nothing in the serve config uses it (a handler on any path, a TCP forward, a foreground serve, or funnel), else `remote.httpsPort` (default 8443); `--https-port <n>` names the only port to try, and wins over the port of a route Klyro already has. With no port named, a recorded route on this machine's name stays on its port: when it is exactly the one Klyro added (not adopted, and as `remote-serve.json` records it) but `remote.port` changed since, setup gives it the new backend in place, with the same `tailscale serve` command, so its address and the devices' passkeys stay good and a failure leaves the old route. When setup moves to another port or name, it adds and checks the new route first, then removes the old one only when it is still exactly the one Klyro added, and says that each device registers again; when the old route cannot be removed it says how to. When every candidate is taken it stops, changes nothing, and says what uses each port. It adds its route with `tailscale serve --bg --https=<port> <backend>` (stdin closed, so a prompt fails instead of answering), checks the config again, and records exactly what it added in `remote-serve.json` (name, port, backend, whether an identical route was already there). Klyro never runs `tailscale serve reset`, never removes or replaces a route it did not add (an adopted one included), and never turns on funnel. `klyro remote off` turns remote access off and runs `tailscale serve --https=<port> off` only when that port still serves exactly Klyro's route; a changed or adopted route is left as it is. `klyro doctor` (and so System > Health) warns while remote access is on and Klyro's route is missing, changed, points elsewhere, has funnel on, or was set up for another machine name or `remote.port`. `klyro remote status` says the same. `klyro doctor`'s `key exchange` check also connects to the ts.net endpoint and reports the TLS version and group it negotiates, and warns when the group is not X25519MLKEM768. The Settings page's Remote access section runs the same setup and off, through the same code, and shows the same status (see "Web UI").
 
 **The listener.** While remote access is on and the route is recorded, `klyro inbox serve` runs a second listener on `127.0.0.1:<remote.port>`, the backend tailscale serve proxies to. It reads the `remote` settings and the record every 30 seconds, starts, moves or stops with them, and needs no restart. Nothing ever binds to a Tailscale, public, LAN or wildcard address. Each request must:
 - come through tailscale serve: from the loopback, with `X-Forwarded-For` naming a tailnet address (100.64.0.0/10 or fd7a:115c:a1e0::/48; the last entry, the one tailscaled sets, counts) and `Tailscale-User-Login` equal to the recorded login (tailscaled removes any such header a device sends and sets its own);
@@ -1374,7 +1644,7 @@ Every run, from the terminal or the page, writes its status to `<state>/update/s
 - Role prompt additions: `<config>/prompts/<role>.md`, owner-only. Generated plugin copies: `<state>/role-plugin/<hash>/` (see "Roles").
 - Codex: `codex-home/`, owner-only, the home folder of Klyro's own Codex sessions, with their `config.toml`, one settings file per session (`klyro-<random>.config.toml`), sign-in (`auth.json`) and session files (`sessions/`); changed under `codex-home.lock`. No session runs on Codex yet, so nothing makes it today (see "AI runtime", Codex CLI).
 - Decisions: `decisions/<id>.json`, one file per decision, changed under one lock and written atomically. The passkey: `passkey.json` (public key and sign counter only). Remote access: `remote-keys.json` (remote passkeys' public keys, origins and counters), with a public copy of its keys and of the passkey's in `memory/` (see "Owner rulings"), `remote-enroll.json` (the hash of an outstanding enrollment code) and `remote-serve.json` (the route Klyro added to tailscale serve). Sign-in on both pages: `identity/`, owner-only, with `devices.json` (each browser that signed in, or registered its passkey with a code, and that passkey), `sessions.json` (each session's token as SHA-256 only, its origin, the tailnet address it is bound to, if any, and times) `enroll.json` (the hash of an outstanding code from `klyro identity code`) and `oauth.json` (OAuth clients: name, redirect URIs, approval, and the SHA-256 of their tokens; under its own lock, never held with the others') and `notices.json` (the ids of the devices and approved clients the owner knows of, under its own lock too). Its `device-keys.json` (the mobile app's signing keys: public keys, labels and counters, under its own lock) holds the keys the owner registered on the localhost page (see "Native app keys").
-- Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state and the list of its revisions, and `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it. An id is `dr-` and 8 hex characters. Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`. At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay. A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over. No command makes a draft yet.
+- Drafts of tracks (see [The draft](#the-draft)): `drafts/<id>/draft.json`, a draft's state, the list of its revisions, and two lists that only grow, `approvals` (the revision, its hash, the time and the passkey signature) and `returns` (the revision, its hash, the time and the owner's reason), and `drafts/<id>/revisions/<number>.json`, one file per revision, never changed once `draft.json` lists it. An id is `dr-` and 8 hex characters. Folders are 0700 and files 0600, written atomically, the revision before `draft.json`, under one lock for all drafts, `drafts/.lock`. At most 1,000 revisions per draft and 1 MiB of content per revision; nothing is pruned, and abandoned drafts stay. A file that is damaged, or that a newer Klyro wrote, is an error that names it, and is never written over. No command makes a draft yet.
 - Session activity: `sessions/<session>/activity.json`, the last hook record of each session, and `sessions/<session>/failures.json`, its current run of API errors: when each happened, its word and when its retry was due (see "Session watch"). `sessions/<session>/wait.json`: what a worker waits on before its turn ends (`on`, `at`, `head`, `ticket`, `decision`, `stoppedAt`, `compactPrompt`, `compactedAt`, `sentAt`; see "Session watch" and "Stall watchdog"). `sessions/<session>/review-told.json`: the changes-requested reviews a worker's `klyro worker wait-review` printed (see "Waiting for a review"). Its Claude Code settings: `sessions/<session>/settings.json` (see "Session sandbox"), written with only the role settings when the sandbox is off. How it started: `sessions/<session>/launch.json`, owner-only, holding the `claude` arguments (without the first prompt and the keep-awake wrapper), the variables passed to tmux (for a manager also Klyro's config and state folders, see "Gates"), its folder, whether its settings turn the Bash sandbox on, and the sha256 of its settings file as written; a start whose record cannot be written starts nothing. A later restore replays only a record that `checkLaunchRecord` (`src/sessions/launch-record.ts`) accepts: one that starts the session Klyro would start for its ref, in that ref's folder, with the settings file it wrote and nothing looser than the current config. `sessions/<session>/exited.json`: when listing sessions saw its pane exited, with that run's `startedAt` and exit code (see "Restoring sessions"). All go when the session stops; a worker whose worktree removal fails keeps its folder, `launch.json` included, until it is stopped again.
 - The clerk's last read of each ticket's linked PRs: `<cache>/pulls/<hash>.json`, owner-only, used for 2 minutes (see "One PR read per head").
 - Scans: `checks/<owner>__<repo>/<head sha>.json`, one per scanned head, and Klyro's copy of each scanned repo, `checked/<owner>/<repo>.git`, fetched from GitHub only (see "Quality gate").

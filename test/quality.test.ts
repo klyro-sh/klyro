@@ -754,6 +754,7 @@ describe("the PR body section", () => {
     expect(block).toContain("- **R1** high, `src/a.ts:5` (confirmed): Ping @​octocat /klyro:review now evil Deferred to #45: Tracked separately, see the follow-up issue.");
     expect(block).not.toContain("<!--");
     expect(inline("x".repeat(20), 10)).toBe(`${"x".repeat(9)}…`);
+    expect(inline("a\u061cb", 10)).toBe("a b");
     // Removing one marker must not join the halves of another, and file paths are cleaned too.
     expect(inline("<!<!---->-- x", 50)).not.toContain("<!--");
     // `--!>` ends a comment as `-->` does, also when removing a marker forms one.

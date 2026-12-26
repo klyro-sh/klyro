@@ -4,7 +4,7 @@
  * the screen or plant a link, and a bidi override could reorder what the
  * owner reads. Each such character becomes a visible \uXXXX escape, such as \u001b.
  */
-const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
+const UNSAFE = /[\u0000-\u001f\u007f-\u009f\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/g;
 
 /** Whether the text holds a character `safeText` escapes. `UNSAFE` has the g flag, so its own `test` would keep state between calls. */
 export function hasUnsafeChar(text: string): boolean {

@@ -265,13 +265,16 @@ describe("klyro worker waiting", () => {
       await k.post("d-2");
       await k.store.withdraw("d-2", "not needed");
       await writeFile(join(k.dir, "decisions", "broken.json"), "{");
+      await k.post("no-track");
+      const file = join(k.dir, "decisions", "no-track.json");
+      await writeFile(file, (await readFile(file, "utf8")).replaceAll("o/r#1", "not a ref"));
       const refusal = async (...id: string[]) => {
         const error = await k.exec(["worker", "waiting", "decision", ...id]).then(() => undefined, (e: unknown) => e as Error);
         return error?.message;
       };
       const missing = await refusal("nothing");
       expect(missing).toMatch(/not the id of a decision of your track/);
-      for (const id of ["other", "broken", "../d-1"]) expect(await refusal(id), id).toBe(missing);
+      for (const id of ["other", "broken", "no-track", "../d-1", "D 1"]) expect(await refusal(id), id).toBe(missing);
       expect(await refusal()).toMatch(/name the decision/);
       expect(await refusal("d-1")).toMatch(/d-1 is already answered/);
       expect(await refusal("d-2")).toMatch(/d-2 is already withdrawn/);

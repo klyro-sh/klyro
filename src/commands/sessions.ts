@@ -16,13 +16,14 @@ import { safePrinter } from "./comment-lines.js";
 import { issueJson, issueLines } from "./issue-text.js";
 import { restoreJson, restoreLines } from "../sessions/restore.js";
 import { activityJson, readActivity, recordActivity } from "../sessions/activity.js";
+import { type Decision, DECISION_ID } from "../decisions/model.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
 import { carryOnPrompt } from "../sessions/failures.js";
 import { type Role, SessionRegistry } from "../sessions/registry.js";
 import { SessionError, SessionService, type SessionView } from "../sessions/service.js";
 import { activityText } from "../web/shared.js";
 import { guardRepo, openWorktree, ownerGitEnv, SAFE_GIT_CONFIG, SAFE_GIT_NETWORK, trustWorktree } from "../sessions/safe-git.js";
-import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, type Wait, type WaitKind } from "../sessions/wait.js";
+import { COMPACT_DONE_LINE, compactWaitPending, readWait, recordWait, sendOnce, WAIT_KINDS, waitedTicket, waitLock, waitTarget, type Wait, type WaitKind } from "../sessions/wait.js";
 import type { CommandIo } from "./tracks.js";
 import { isOver, isUnderWay } from "../pipeline/ticket-wait.js";
 import { handStartLines, parentTrack, startWorkerByHand } from "../pipeline/actions.js";
@@ -358,7 +359,7 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     .description("Record what you wait on before ending your turn: ci, review, compact, ticket <owner/repo#n> for another ticket to be done, or decision <id> for the owner to answer it; Klyro tells you when to carry on (push first)")
     .action(async (on: string, target: string | undefined) => {
       const recorded = await recordWorkerWait(deps, on, target);
-      print(`Recorded: you wait on ${recorded.ticket ?? (recorded.decision !== undefined ? `decision ${recorded.decision}` : recorded.on)}. End your turn now; Klyro tells you when to carry on.`);
+      print(`Recorded: you wait on ${waitTarget(recorded)}. End your turn now; Klyro tells you when to carry on.`);
     });
 
   worker
@@ -467,12 +468,23 @@ async function checkWaitedTicket(deps: Pick<ContextDeps, "paths">, own: string, 
 async function checkWaitedDecision(deps: ContextDeps, session: string, own: string, id: string | undefined): Promise<string> {
   if (id === undefined) throw new InvalidRequest("name the decision you wait for: `klyro worker waiting decision <id>`; your manager has the id, so ask with `klyro worker ask` when it did not name one");
   const track = await workerTrack(deps, session, own);
-  const found = await decisionStore(deps).get(id).catch(() => undefined);
-  if (found === undefined || !sameTicket(parseTicketRef(found.posted.track), track)) {
+  const found = await ownDecision(deps, id, track);
+  if (found === undefined) {
     throw new Refusal("that is not the id of a decision of your track, so Klyro could not wake you; ask your manager for the id with `klyro worker ask`");
   }
   if (found.status !== "open") throw new Refusal(`${id} is already ${found.status}; ask your manager with \`klyro worker ask\` what follows for your ticket`);
   return id;
+}
+
+/** The decision, when its id has the right form, it can be read and it is of `track`. */
+async function ownDecision(deps: ContextDeps, id: string, track: TicketRef): Promise<Decision | undefined> {
+  if (!DECISION_ID.test(id)) return undefined;
+  try {
+    const found = await decisionStore(deps).get(id);
+    return sameTicket(parseTicketRef(found.posted.track), track) ? found : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /** The commit a worker's worktree is on, read with Klyro's checked git; undefined when it cannot be read. */

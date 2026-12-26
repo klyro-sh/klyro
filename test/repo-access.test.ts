@@ -5,7 +5,7 @@
  */
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { repoAccess } from "../src/codehost/access.js";
-import { repoAccessFor } from "../src/codehost/registry.js";
+import { repoAccessFor, repoAccessForRepo } from "../src/codehost/registry.js";
 import { printableOrigin } from "../src/github/repo-access.js";
 import { changeUrl, parseChangeRef, parseTicketRef } from "../src/refs.js";
 import type { Runner, RunOptions } from "../src/exec.js";
@@ -39,6 +39,16 @@ describe("repoAccess.github values", () => {
 describe("repoAccessFor", () => {
   it("is the access of the code host that holds the ref's changes, GitHub for a Linear ticket too", () => {
     for (const ref of [parseTicketRef("o/r#7"), parseTicketRef("linear:acme:o/r:APP-123"), parseChangeRef("o/r#9")]) expect(repoAccessFor(ref)).toBe(github);
+  });
+});
+
+describe("repoAccessForRepo", () => {
+  it("is the access of the repo's own code host, and of codeHost for every other repo", () => {
+    // Only one host exists, so a made-up id shows which setting was read.
+    const other = "other" as "github";
+    expect(repoAccessForRepo({ codeHost: "github", repoCodeHosts: {} }, "o/r")).toBe(github);
+    expect(repoAccessForRepo({ codeHost: other, repoCodeHosts: { "o/r": "github" } }, "O/R")).toBe(github);
+    expect(() => repoAccessForRepo({ codeHost: "github", repoCodeHosts: { "o/r": other } }, "o/r")).toThrow("a code host Klyro does not have");
   });
 });
 
@@ -216,6 +226,20 @@ describe("repoAccess.github processes", () => {
     ]);
     expect(await github.canPush(recorder({ code: 0, stdout: "false\n" }).run, "o/r")).toBe(false);
     expect(await github.canPush(recorder({ code: 1, stdout: "true\n" }).run, "o/r")).toBe(false);
+  });
+
+  it.each([
+    ["yes", { code: 0, stdout: "true\n" }],
+    ["no", { code: 0, stdout: "false\n" }],
+    ["not-found", { code: 1, stderr: "gh: Not Found (HTTP 404)" }],
+    ["unknown", { code: 1, stderr: "gh: Bad Gateway (HTTP 502)" }],
+    ["unknown", { code: 124, stderr: "gh: timed out after 30000 ms" }],
+    ["unknown", { code: 127, stderr: "gh: not found" }],
+    ["unknown", { code: 0, stdout: "null\n" }],
+  ])("answers %s for %j, and lets canPush say yes only for yes", async (access, answer) => {
+    const run: Runner = async () => ({ stdout: "", stderr: "", ...answer });
+    expect(await github.pushAccess(run, "o/r")).toBe(access);
+    expect(await github.canPush(run, "o/r")).toBe(access === "yes");
   });
 
   it("is signed in only when gh auth status exits 0", async () => {

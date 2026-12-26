@@ -163,6 +163,12 @@ export function waitedTicket(wait: Wait | undefined): string | undefined {
   return wait?.on === "ticket" && wait.sentAt === undefined ? wait.ticket : undefined;
 }
 
+/** What a wait is on, as the worker reads it: the ticket, the decision, or the kind of wait. */
+export function waitTarget(wait: Wait): string {
+  if (wait.ticket !== undefined) return wait.ticket;
+  return wait.decision !== undefined ? `decision ${wait.decision}` : wait.on;
+}
+
 /** The nudge the clerk types into a worker idle with no recorded wait. */
 export function nudgeLine(minutes: number, ticket: string, status: string): string {
   return (

@@ -154,6 +154,20 @@ export function canMove(from: DraftState, to: DraftState): boolean {
   return DRAFT_MOVES[from].includes(to);
 }
 
+/** The owner's approval of one revision, with the passkey signature that proves it. Whether it still counts is `approvalStanding`'s to say. */
+export const approvalSchema = z.strictObject({
+  revision: number,
+  hash,
+  at: time,
+  signature: z.strictObject({ credentialId: z.string(), nonce: z.string(), assertion: z.record(z.string(), z.unknown()) }),
+});
+export type DraftApproval = z.infer<typeof approvalSchema>;
+
+/** Why the owner sent a draft back: any lines, kept as given. */
+export const reasonSchema = text(4_000).refine((value) => value.trim() !== "", "must not be empty");
+
+const returnSchema = z.strictObject({ revision: number, hash, at: time, reason: reasonSchema });
+
 export const draftSchema = z
   .strictObject({
     version: z.literal(DRAFT_VERSION),
@@ -167,10 +181,14 @@ export const draftSchema = z
       .min(1)
       .max(MAX_REVISIONS)
       .refine((entries) => entries.every((entry, index) => entry.number === index + 1), "must count up from 1"),
+    /** Oldest first; no entry is ever changed or removed. */
+    approvals: z.array(approvalSchema).default([]),
+    /** Each time the owner sent the draft back, oldest first. */
+    returns: z.array(returnSchema).default([]),
   })
   .refine((draft) => draft.stateBy.kind !== "klyro" || draft.state === "published", { path: ["stateBy"], message: "may be Klyro only in the state published" });
 
-/** `draft.json`: a draft's state and the list of its revisions. */
+/** `draft.json`: a draft's state, the list of its revisions, and the owner's approvals and returns. */
 export type Draft = z.infer<typeof draftSchema>;
 export type DraftEntry = Draft["revisions"][number];
 

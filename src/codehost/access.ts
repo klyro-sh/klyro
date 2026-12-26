@@ -2,6 +2,9 @@ import type { Runner, RunResult } from "../exec.js";
 import type { ChangeRef, ProviderId } from "../refs.js";
 import { githubRepoAccess } from "../github/repo-access.js";
 
+/** Whether the owner's sign-in may push to a repo. `not-found`: the repo does not exist, or the sign-in cannot see it. `unknown`: the host's CLI could not say. */
+export type PushAccess = "yes" | "no" | "not-found" | "unknown";
+
 /**
  * How Klyro reaches a code host's repos outside its API: the host's CLI, the
  * git credentials and URLs for clones and fetches, the push-access check and
@@ -32,7 +35,9 @@ export interface RepoAccess {
    * with `gitCredentials`, and no symlink, hook, template, submodule, tag or LFS file.
    */
   checkout(run: Runner, owner: string, repo: string, dir: string): Promise<RunResult>;
-  /** Whether the owner's sign-in may push to `repo` (`owner/repo`); false when the CLI cannot say. */
+  /** What the host's CLI says about the owner's push access to `repo` (`owner/repo`). */
+  pushAccess(run: Runner, repo: string): Promise<PushAccess>;
+  /** Whether `pushAccess` is `yes`; false when the CLI cannot say. */
   canPush(run: Runner, repo: string): Promise<boolean>;
   /** Whether the host's CLI is signed in. */
   signedIn(run: Runner): Promise<boolean>;
