@@ -363,6 +363,13 @@ function otherEventRuns(runs: readonly HeadRun[], branch: string): HeadRun[] {
   return newest.filter((run) => run.status === "completed" && RERUNNABLE.has(run.conclusion));
 }
 
+/** Why a run another event started is left alone, and what to do instead. */
+function otherEventAdvice(run: HeadRun): string {
+  const why = `ended as ${run.conclusion}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change`;
+  if (run.event !== "pull_request_target") return `${why}; ${ASK}`;
+  return `${why}; for an AI review, check first that no newer review runs or gave its result, then ask for the review again the way the repo does, else ${ASK}`;
+}
+
 /** What to do with a counted run: re-run it as re-run `rerun`, or leave it alone and say why; undefined when it passed and is not named. */
 type RunPlan = { readonly rerun: number } | { readonly left: string; readonly running?: true };
 
@@ -473,7 +480,7 @@ export async function rerunOwnChange(deps: OwnChangeDeps<RerunOwnHost>): Promise
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }
   for (const run of otherEventRuns(runs, branch)) {
-    const what = `ended as ${run.conclusion}, but this command never re-runs a run started by ${run.event}, which may hold more rights than your change; for an AI review, check first that no newer review runs or gave its result, then ask for the review again the way the repo does, else ${ASK}`;
+    const what = otherEventAdvice(run);
     left.push({ left: what });
     lines.push(`  ${run.workflow} (${run.event})  ${run.url}  ${what}`);
   }

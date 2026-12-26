@@ -1059,7 +1059,9 @@ describe("klyro change rerun", () => {
     const { out, message } = await failedRerun(w);
     expect(rerunIds(w)).toEqual([]);
     const line = lineWith(out, runLink(70));
-    for (const text of [`ended as ${conclusion}, `, `never re-runs a run started by ${event}`, "check first that no newer review runs", "ask for the review again", "klyro worker ask"]) expect(line).toContain(text);
+    for (const text of [`ended as ${conclusion}, `, `never re-runs a run started by ${event}`, "klyro worker ask"]) expect(line).toContain(text);
+    // Only pull_request_target starts AI reviews on a push.
+    for (const text of ["check first that no newer review runs", "ask for the review again"]) expect(line.includes(text)).toBe(event === "pull_request_target");
     expect(out).not.toContain("no failed or unfinished workflow run");
     expect(message).toContain("leaves the runs above alone");
   });
