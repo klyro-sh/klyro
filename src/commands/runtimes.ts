@@ -7,7 +7,7 @@ import { refuseUnlessOwnerTypes, RUNTIME_SIGN_IN_OWNER_ONLY } from "../owner-onl
 import { signInPlan } from "../runtimes/sign-in.js";
 import { runtimeStatuses, type StatusDeps, statusLine } from "../runtimes/status.js";
 import { commandText } from "../text.js";
-import type { CommandIo, Interactive } from "./tracks.js";
+import type { CommandIo, Interactive } from "./io.js";
 
 export interface RuntimeIo extends CommandIo {
   readonly interactive: Interactive;
