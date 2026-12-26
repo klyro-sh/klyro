@@ -4,7 +4,7 @@ import { systemClock } from "../clock.js";
 import { withLock } from "../lock.js";
 import { repoAccess } from "../codehost/access.js";
 import { codeHostFor } from "../codehost/registry.js";
-import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
+import { clerkStateStore, type ContextDeps, createRestore, createSessionService, createTrackService, decisionStore, eventBus, signInCodeHosts, trackRegistry } from "../context.js";
 import { addTold, readTold, WAIT_TIMEOUT_MAX_MS, WAIT_TIMEOUT_MS, waitBudget, waitForReview, waitingSession, waitOutcomeText, workerOpenPull } from "../sessions/wait-review.js";
 import { loadConfig } from "../config.js";
 import { runtimeScreenFor } from "../runtimes/index.js";
@@ -354,11 +354,11 @@ export function registerWorkerCommands(program: Command, deps: ContextDeps, io: 
     });
 
   worker
-    .command("waiting <on> [ticket]")
-    .description("Record what you wait on before ending your turn: ci, review, compact, or ticket <owner/repo#n> for another ticket to be done; Klyro tells you when to carry on (push first)")
-    .action(async (on: string, ticket: string | undefined) => {
-      const recorded = await recordWorkerWait(deps, on, ticket);
-      print(`Recorded: you wait on ${recorded.ticket ?? recorded.on}. End your turn now; Klyro tells you when to carry on.`);
+    .command("waiting <on> [target]")
+    .description("Record what you wait on before ending your turn: ci, review, compact, ticket <owner/repo#n> for another ticket to be done, or decision <id> for the owner to answer it; Klyro tells you when to carry on (push first)")
+    .action(async (on: string, target: string | undefined) => {
+      const recorded = await recordWorkerWait(deps, on, target);
+      print(`Recorded: you wait on ${recorded.ticket ?? (recorded.decision !== undefined ? `decision ${recorded.decision}` : recorded.on)}. End your turn now; Klyro tells you when to carry on.`);
     });
 
   worker
@@ -400,26 +400,31 @@ async function checkCompactCaller(deps: Pick<ContextDeps, "env" | "paths">, svc:
  * `klyro worker waiting <on>`: records the wait for the worker session the
  * environment names, which must have a worker record. For ci and review it
  * keeps the worktree's HEAD, read through Klyro's checked git; for ticket, the
- * other ticket, which the clerk must follow.
+ * other ticket, which the clerk must follow; for decision, an open decision of
+ * the worker's own track.
  */
-async function recordWorkerWait(deps: ContextDeps, on: string, ticket?: string): Promise<Wait> {
+async function recordWorkerWait(deps: ContextDeps, on: string, target?: string): Promise<Wait> {
   const refused = "`klyro worker waiting` runs only inside a Klyro worker session";
   const session = deps.env.KLYRO_SESSION;
   if (deps.env.KLYRO_ROLE !== "worker" || session === undefined || session === "") throw new Refusal(refused);
   const record = await new SessionRegistry(join(deps.paths.stateDir, "sessions.json")).get(session);
   if (record?.role !== "worker") throw new Refusal(refused);
-  if (!(WAIT_KINDS as readonly string[]).includes(on)) throw new InvalidRequest(`<on> is ci, review, compact or ticket, not "${on.slice(0, 40)}"`);
+  if (!(WAIT_KINDS as readonly string[]).includes(on)) throw new InvalidRequest(`<on> is ci, review, compact, ticket or decision, not "${on.slice(0, 40)}"`);
   const kind = on as WaitKind;
   const clock = deps.clock ?? systemClock;
   const now = clock.now();
   if (kind === "ticket") {
     // One lock for every worker's ticket wait, over the check and the write, so two workers cannot each miss the other's.
     return withLock(join(deps.paths.stateDir, "ticket-waits.lock"), waitLock(clock), async () => {
-      const other = await checkWaitedTicket(deps, record.ref, ticket);
+      const other = await checkWaitedTicket(deps, record.ref, target);
       return recordWait(deps.paths.stateDir, session, { on: kind, at: now, ticket: other }, waitLock(clock));
     });
   }
-  if (ticket !== undefined) throw new InvalidRequest(`only \`klyro worker waiting ticket\` takes a ticket, not \`${kind}\``);
+  if (kind === "decision") {
+    const decision = await checkWaitedDecision(deps, session, record.ref, target);
+    return recordWait(deps.paths.stateDir, session, { on: kind, at: now, decision }, waitLock(clock));
+  }
+  if (target !== undefined) throw new InvalidRequest(`only \`klyro worker waiting ticket\` takes a ticket, and \`decision\` a decision id, not \`${kind}\``);
   if (kind === "compact") return recordWait(deps.paths.stateDir, session, { on: kind, at: now }, waitLock(clock));
   const head = record.worktree !== undefined ? await worktreeHead(deps, record.worktree) : undefined;
   if (head === undefined) throw new Refusal("could not read your worktree's HEAD; nothing was recorded");
@@ -451,6 +456,23 @@ async function checkWaitedTicket(deps: Pick<ContextDeps, "paths">, own: string, 
     next = waitedTicket(await readWait(deps.paths.stateDir, SessionService.nameFor("worker", ref)));
   }
   return name;
+}
+
+/**
+ * The id of the decision a worker may sleep on: one of its own track that is
+ * still open, or nothing would wake it. A worker may not read the decisions, so
+ * one of another track, one that is not there and one that cannot be read get
+ * the same refusal, which tells nothing about it.
+ */
+async function checkWaitedDecision(deps: ContextDeps, session: string, own: string, id: string | undefined): Promise<string> {
+  if (id === undefined) throw new InvalidRequest("name the decision you wait for: `klyro worker waiting decision <id>`; your manager has the id, so ask with `klyro worker ask` when it did not name one");
+  const track = await workerTrack(deps, session, own);
+  const found = await decisionStore(deps).get(id).catch(() => undefined);
+  if (found === undefined || !sameTicket(parseTicketRef(found.posted.track), track)) {
+    throw new Refusal("that is not the id of a decision of your track, so Klyro could not wake you; ask your manager for the id with `klyro worker ask`");
+  }
+  if (found.status !== "open") throw new Refusal(`${id} is already ${found.status}; ask your manager with \`klyro worker ask\` what follows for your ticket`);
+  return id;
 }
 
 /** The commit a worker's worktree is on, read with Klyro's checked git; undefined when it cannot be read. */

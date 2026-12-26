@@ -31,7 +31,7 @@ import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/se
 import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
-import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
+import { DECISION_SLEEP_MS, TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
 import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
@@ -7295,7 +7295,7 @@ describe("events CLI", () => {
 describe("clerk: carry-on lines and the nudge", () => {
   const W = "w-2";
   const NUDGE = (m: number, ticket = "o/r#2", status = "working") =>
-    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact|ticket <ref>\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
+    `Klyro: you have been idle for ${m} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. If you wait on something, record it with \`klyro worker waiting ci|review|compact|ticket <ref>|decision <id>\` before you end your turn; if you are stuck, ask with \`klyro worker ask\`.`;
   const CHECKS = "Klyro: the checks on o/r#10 finished. Carry on with your ticket's next step.";
   const REVIEW = "Klyro: o/r#10 has a review that asks for changes. Carry on with your ticket's next step.";
   const worker = (name: string, ref: string, since: number): SessionView => ({
@@ -7309,7 +7309,7 @@ describe("clerk: carry-on lines and the nudge", () => {
   /** A wait as the hooks leave it after the worker's turn ended: recorded by `klyro worker waiting`, then stopped (and any other fields set) through the same validated, locked update the stop hook uses. */
   const stoppedWait = async (w: Awaited<ReturnType<typeof world>>, name: string, wait: Partial<Wait> & Pick<Wait, "on">) => {
     const at = wait.at ?? w.clock.now();
-    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on === "ci" || wait.on === "review" ? { head: wait.head ?? HEAD } : {}), ...(wait.ticket !== undefined ? { ticket: wait.ticket } : {}) });
+    await recordWait(w.dir, name, { on: wait.on, at, ...(wait.on === "ci" || wait.on === "review" ? { head: wait.head ?? HEAD } : {}), ...(wait.ticket !== undefined ? { ticket: wait.ticket } : {}), ...(wait.decision !== undefined ? { decision: wait.decision } : {}) });
     await updateWait(w.dir, name, (recorded) => ({ ...recorded, stoppedAt: at, ...wait }));
   };
 
@@ -7372,6 +7372,59 @@ describe("clerk: carry-on lines and the nudge", () => {
       await unknown.clerk().run();
       expect(await idleEvents(unknown)).toHaveLength(1);
       expect(unknown.typing.sent).toEqual([]);
+    });
+  });
+
+  describe("a wait on an owner decision", () => {
+    const OVER = "Klyro: the decision d-1, which you waited for, is answered or withdrawn. If your manager has not told you what follows, ask with `klyro worker ask`; then carry on with your ticket's next step.";
+    const asleep = async (inbox = true) => {
+      const w = await world({ "o/r#2": ["klyro:working"] }, { readyFloor: "0" }, { inbox });
+      w.typing.screen = EMPTY_SCREEN;
+      w.sessions.push(manager, worker(W, "o/r#2", w.clock.now() - REPORT_AFTER_MS));
+      await w.inbox.store.post(sampleDecision({ id: "d-1", track: TRACK }));
+      await stoppedWait(w, W, { on: "decision", decision: "d-1" });
+      return w;
+    };
+
+    it("sends no nudge, event or stall entry while the decision is open, and reports the worker after 12 hours", async () => {
+      const w = await asleep();
+      await w.clerk().run();
+      w.clock.advance(DECISION_SLEEP_MS - 1);
+      await w.clerk().run();
+      expect(w.typing.sent).toEqual([]);
+      expect(await idleEvents(w)).toEqual([]);
+      expect(Object.keys((await saved(w)).escalated).filter((k) => k.includes(W))).toEqual([]);
+      expect(Object.keys((await saved(w)).watchdog).filter((k) => k.includes(W))).toEqual([]);
+      w.clock.advance(1);
+      await w.clerk().run();
+      expect(await idleEvents(w)).toHaveLength(1);
+      expect(Object.keys((await saved(w)).watchdog).filter((k) => k.includes(W))).toHaveLength(1);
+      expect(w.typing.sent).toEqual([]);
+    });
+
+    it("wakes the worker once with a fixed line, without the answer, when it is answered or withdrawn", async () => {
+      for (const end of ["answer", "withdraw"] as const) {
+        const w = await asleep();
+        await w.clerk().run();
+        expect(w.typing.sent).toEqual([]);
+        if (end === "answer") await w.inbox.store.answer("d-1", { chosen: sampleDecision().recommended, note: "a private note", by: "cli" });
+        else await w.inbox.store.withdraw("d-1", "a private reason");
+        const report = await w.clerk().run();
+        expect(report.actions).toContain(`tell ${W} to carry on (decision)`);
+        expect(await idleEvents(w)).toEqual([]);
+        await w.clerk().run();
+        expect(w.typing.sent, end).toEqual([[W, OVER]]);
+      }
+    });
+
+    it("reports the worker like any idle one when the decision cannot be read", async () => {
+      const gone = await asleep();
+      await rm(join(gone.dir, "decisions", "d-1.json"));
+      for (const w of [gone, await asleep(false)]) {
+        await w.clerk().run();
+        expect(await idleEvents(w)).toHaveLength(1);
+        expect(w.typing.sent).toEqual([]);
+      }
     });
   });
 

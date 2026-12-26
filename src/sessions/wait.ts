@@ -8,13 +8,14 @@ import { sessionDir } from "./activity.js";
 
 /**
  * What a worker waits on when it ends its turn, as `klyro worker waiting`
- * records it: its PR's checks, its review, a compaction, or another ticket. Klyro then
+ * records it: its PR's checks, its review, a compaction, another ticket, or an
+ * owner decision. Klyro then
  * types one fixed line into the session when that thing happens (the clerk for
- * ci, review and ticket, `klyro session resume-wait` for compact). Hooks keep the file:
+ * ci, review, ticket and decision, `klyro session resume-wait` for compact). Hooks keep the file:
  * the Stop hook marks the turn end that it covers, and a typed prompt other
  * than `/compact` deletes it, so a wait is answered once.
  */
-export const WAIT_KINDS = ["ci", "review", "compact", "ticket"] as const;
+export const WAIT_KINDS = ["ci", "review", "compact", "ticket", "decision"] as const;
 export type WaitKind = (typeof WAIT_KINDS)[number];
 
 const waitSchema = z.strictObject({
@@ -26,6 +27,8 @@ const waitSchema = z.strictObject({
   head: z.string().regex(/^[0-9a-f]{40}$/).optional(),
   /** For ticket: the ticket whose end it waits for, as `owner/repo#n`. */
   ticket: z.string().min(1).max(200).optional(),
+  /** For decision: the id of the decision whose answer it waits for; never its question or answer. */
+  decision: z.string().min(1).max(120).optional(),
   /** The first turn end after it was recorded. */
   stoppedAt: z.number().optional(),
   /** A `/compact` prompt began the turn the next Stop ends; that Stop keeps the wait. */
@@ -34,7 +37,8 @@ const waitSchema = z.strictObject({
   compactedAt: z.number().optional(),
   /** When Klyro sent the carry-on line; it is sent once. */
   sentAt: z.number().optional(),
-}).refine((wait) => (wait.on === "ticket") === (wait.ticket !== undefined), "only a ticket wait names a ticket, and always does");
+}).refine((wait) => (wait.on === "ticket") === (wait.ticket !== undefined), "only a ticket wait names a ticket, and always does")
+  .refine((wait) => (wait.on === "decision") === (wait.decision !== undefined), "only a decision wait names a decision, and always does");
 export type Wait = z.infer<typeof waitSchema>;
 
 /** How long a hook or the clerk waits for another holder of the lock: short, since the prompt hook runs on every prompt. */
@@ -96,7 +100,7 @@ export async function updateWait(stateDir: string, session: string, change: (wai
 }
 
 /** Records a new wait, replacing any earlier one. */
-export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string; ticket?: string }, lock: LockOptions = waitLock()): Promise<Wait> {
+export async function recordWait(stateDir: string, session: string, wait: { on: WaitKind; at: number; head?: string; ticket?: string; decision?: string }, lock: LockOptions = waitLock()): Promise<Wait> {
   const file = waitFile(stateDir, session);
   const record = waitSchema.parse({ version: 1, ...wait });
   await withLock(`${file}.lock`, lock, () => writeFileAtomic(file, `${JSON.stringify(record)}\n`));
@@ -111,7 +115,7 @@ export async function deleteWait(stateDir: string, session: string, lock: LockOp
 
 /**
  * The Stop hook's rule. A wait covers the first turn end after it is
- * recorded: it gets `stoppedAt`. A ci, review or ticket wait already stopped is from
+ * recorded: it gets `stoppedAt`. A ci, review, ticket or decision wait already stopped is from
  * an earlier turn and is deleted, unless a `/compact` prompt began this turn.
  * A stopped compact wait stays until its line is sent, since a compaction may
  * run hooks of its own.
@@ -149,6 +153,11 @@ export function ticketDoneLine(ticket: string): string {
   return `Klyro: ${ticket}, which you waited for, is done or closed. Carry on with your ticket's next step.`;
 }
 
+/** The line the clerk types once the decision a decision wait names is no longer open. It never holds the answer: the manager checks and passes that on. */
+export function decisionOverLine(id: string): string {
+  return `Klyro: the decision ${id}, which you waited for, is answered or withdrawn. If your manager has not told you what follows, ask with \`klyro worker ask\`; then carry on with your ticket's next step.`;
+}
+
 /** What a ticket wait still waits for, or undefined for any other wait. It counts from when it is recorded, so two workers never wait on each other. */
 export function waitedTicket(wait: Wait | undefined): string | undefined {
   return wait?.on === "ticket" && wait.sentAt === undefined ? wait.ticket : undefined;
@@ -158,7 +167,7 @@ export function waitedTicket(wait: Wait | undefined): string | undefined {
 export function nudgeLine(minutes: number, ticket: string, status: string): string {
   return (
     `Klyro: you have been idle for ${minutes} minutes while ${ticket} is ${status}. Carry on with your ticket's next step. ` +
-    "If you wait on something, record it with `klyro worker waiting ci|review|compact|ticket <ref>` before you end your turn; if you are stuck, ask with `klyro worker ask`."
+    "If you wait on something, record it with `klyro worker waiting ci|review|compact|ticket <ref>|decision <id>` before you end your turn; if you are stuck, ask with `klyro worker ask`."
   );
 }
 

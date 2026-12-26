@@ -6,8 +6,8 @@ import { reviewsAllowMerge } from "../codehost/verdicts.js";
 import { LockTimeoutError, withLock } from "../lock.js";
 import { activityJson, type SessionActivity, waitsOnBackgroundShells } from "../sessions/activity.js";
 import { DEFAULT_SCREEN_READER } from "../runtimes/index.js";
-import { isOver, sleepsOnTicket } from "./ticket-wait.js";
-import { checksDoneLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
+import { decisionOpen, isOver, sleepsOnWait } from "./ticket-wait.js";
+import { checksDoneLine, decisionOverLine, nudgeLine, readWait, reviewLine, sendOnce, ticketDoneLine, type Wait, waitLock } from "../sessions/wait.js";
 import type { SessionService, SessionState, SessionView } from "../sessions/service.js";
 import type { SessionRestore } from "../sessions/restore.js";
 import { activityText, duration } from "../web/shared.js";
@@ -598,8 +598,8 @@ export class Clerk {
         lined.add(worker.record.name);
         continue;
       }
-      // Asleep until another ticket ends, which this clerk follows: nothing for its manager to clear.
-      if (activity.state === "idle" && (await sleepsOnTicket(this.deps.stateDir, state.tickets, worker.record.name, now))) continue;
+      // Asleep until another ticket ends or the owner answers a decision, which this clerk follows: nothing for its manager to clear.
+      if (activity.state === "idle" && (await sleepsOnWait(this.deps.stateDir, state.tickets, this.deps.inbox?.store, worker.record.name, now))) continue;
       // A worker whose turn ended while its background shells run is resumed by its runtime when they end: not idle.
       const building = info !== undefined && isBuilding(info) && !waitsOnBackgroundShells(activity);
       const cause = causeOf(activity.state, building);
@@ -693,13 +693,13 @@ export class Clerk {
   }
 
   /**
-   * A stopped ci, review or ticket wait whose thing happened (the checks on its
-   * head finished, a review newer than the wait asks for changes, or the other
-   * ticket is done or closed) gets its one
+   * A stopped ci, review, ticket or decision wait whose thing happened (the checks
+   * on its head finished, a review newer than the wait asks for changes, the other
+   * ticket is done or closed, or the decision is answered or withdrawn) gets its one
    * fixed line; `sentAt` is claimed before the send and cleared if it fails.
    */
   private async sendDueWaitLine(state: ClerkState, report: ClerkReport, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<boolean> {
-    const line = this.carryOnLine(state, name, wait, info);
+    const line = await this.carryOnLine(state, name, wait, info);
     if (line === undefined || !(await this.screenClear(name))) return false;
     if (this.deps.dryRun === true) {
       report.actions.push(`would tell ${name} to carry on (${wait.on})`);
@@ -757,8 +757,9 @@ export class Clerk {
     return true;
   }
 
-  /** The line a stopped ci, review or ticket wait is due, from the ticket as last read; undefined while it is not due. */
-  private carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): string | undefined {
+  /** The line a stopped ci, review, ticket or decision wait is due, from the ticket as last read and the decision's file; undefined while it is not due. */
+  private async carryOnLine(state: ClerkState, name: string, wait: Wait, info: ClerkState["tickets"][string]): Promise<string | undefined> {
+    if (wait.decision !== undefined) return (await decisionOpen(this.deps.inbox?.store, wait.decision)) === false ? decisionOverLine(wait.decision) : undefined;
     if (wait.on === "ticket") {
       const other = wait.ticket === undefined ? undefined : state.tickets[wait.ticket.toLowerCase()];
       return wait.ticket !== undefined && other !== undefined && isOver(other) ? ticketDoneLine(wait.ticket) : undefined;

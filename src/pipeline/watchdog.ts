@@ -16,7 +16,7 @@ import type { EndedTurn, RuntimeScreen, ScreenReader } from "../runtimes/types.j
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { safeText } from "../text.js";
-import { sleepsOnTicket } from "./ticket-wait.js";
+import { sleepsOnWait } from "./ticket-wait.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
@@ -376,8 +376,8 @@ class Watchdog {
     }
     const input = { role, activity, ticket, waiting };
     if (!shouldWork(input)) return;
-    // Asleep until another ticket ends, which the clerk's session watch follows. Findings on its own PR still count.
-    if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnTicket(this.deps.stateDir, this.state.tickets, record.name, this.now))) return;
+    // Asleep until another ticket ends or the owner answers a decision, which the clerk's session watch follows. Findings on its own PR still count.
+    if (activity.state === "idle" && ticket?.status === "working" && (await sleepsOnWait(this.deps.stateDir, this.state.tickets, this.deps.inbox?.store, record.name, this.now))) return;
     // Read only for a session that should be working and is not.
     const screen = await this.deps.sessions.readScreen(record.name, { styles: true });
     const { reader, runtimeName } = this.screenFor(role);

@@ -1,3 +1,4 @@
+import type { DecisionStore } from "../decisions/store.js";
 import { readWait, waitedTicket } from "../sessions/wait.js";
 import type { ClerkState } from "./state.js";
 
@@ -26,15 +27,38 @@ export function isUnderWay(info: TicketInfo): boolean {
 export const TICKET_SLEEP_MS = 4 * 60 * 60_000;
 
 /**
- * Whether a worker sleeps until another ticket ends (`klyro worker waiting
- * ticket`), so its idle turn is nothing to report. False once that ticket is
- * over or back in the queue, after TICKET_SLEEP_MS, and for a wait that
- * cannot be read.
+ * How long a worker may sleep on an owner decision before its manager hears of
+ * it: as long as `klyro decision wait` waits by default, since the owner may
+ * answer only the next morning and the Inbox shows them the question meanwhile.
  */
-export async function sleepsOnTicket(stateDir: string, tickets: ClerkState["tickets"], session: string, now: number): Promise<boolean> {
+export const DECISION_SLEEP_MS = 12 * 60 * 60_000;
+
+/** Where a decision wait's decision is read. */
+export type DecisionReader = Pick<DecisionStore, "get">;
+
+/** Whether a decision still waits for the owner; undefined when it cannot be read. */
+export async function decisionOpen(decisions: DecisionReader | undefined, id: string): Promise<boolean | undefined> {
+  try {
+    return decisions === undefined ? undefined : (await decisions.get(id)).status === "open";
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Whether a worker sleeps until another ticket ends or the owner answers a
+ * decision (`klyro worker waiting ticket` or `decision`), so its idle turn is
+ * nothing to report. False once that ticket is over or back in the queue or
+ * that decision is no longer open, after TICKET_SLEEP_MS or DECISION_SLEEP_MS,
+ * and for a wait or a decision that cannot be read.
+ */
+export async function sleepsOnWait(stateDir: string, tickets: ClerkState["tickets"], decisions: DecisionReader | undefined, session: string, now: number): Promise<boolean> {
   const wait = await readWait(stateDir, session).catch(() => undefined);
+  if (wait?.stoppedAt === undefined || wait.sentAt !== undefined) return false;
+  const slept = now - wait.stoppedAt;
+  if (wait.decision !== undefined) return slept < DECISION_SLEEP_MS && (await decisionOpen(decisions, wait.decision)) === true;
   const ticket = waitedTicket(wait);
-  if (wait?.stoppedAt === undefined || now - wait.stoppedAt >= TICKET_SLEEP_MS) return false;
-  const other = ticket === undefined ? undefined : tickets[ticket.toLowerCase()];
+  if (ticket === undefined || slept >= TICKET_SLEEP_MS) return false;
+  const other = tickets[ticket.toLowerCase()];
   return other !== undefined && isUnderWay(other);
 }
