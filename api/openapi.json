@@ -4365,6 +4365,11 @@
               },
               "important": {
                 "type": "boolean"
+              },
+              "triage": {
+                "description": "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref.",
+                "type": "boolean",
+                "const": true
               }
             },
             "required": [

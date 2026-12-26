@@ -1,4 +1,4 @@
-import type { Decision } from "../decisions/model.js";
+import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import type { Notice } from "../identity/notices.js";
 import { isClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import type { Escalation } from "../pipeline/state.js";
@@ -46,11 +46,11 @@ export class NeedNames {
     return title !== "" ? title : undefined;
   }
 
-  /** A decision, by what it asks for. Its question is not cut: it holds 300 characters at most. */
+  /** A decision, by what it asks for; one about a pull request of the triage is on no track. Its question is not cut: it holds 300 characters at most. */
   decision(d: Decision): NeedAbout {
     const { id, question, track, ticket, trust, repoTrust } = d.posted;
     const label = isClerkMergeQuestion(d) ? "Merge" : trust !== undefined || repoTrust !== undefined ? "Folder trust" : "Decision";
-    return { id, label, title: safeText(question), ...this.track(track).field, ...(ticket !== undefined ? this.ticket(ticket).field : {}), since: d.postedAt };
+    return { id, label, title: safeText(question), ...(isTriageQuestion(d) ? {} : this.track(track).field), ...(ticket !== undefined ? this.ticket(ticket).field : {}), since: d.postedAt };
   }
 
   /** The one item for every session that stopped on a login problem; it began with the first of them. */

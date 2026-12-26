@@ -30,7 +30,7 @@ import { shellQuote } from "../src/text.js";
 import type { HealthCheck } from "../src/web/shared-admin.js";
 import { uniqueIds } from "../src/web/needs.js";
 import type { Decision } from "../src/decisions/model.js";
-import { sampleDecision, sampleTrustDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision, sampleTrustDecision } from "./decision-fixtures.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 /** A laid-out item's `text`: its header, then its reason, joined by spaces. */
@@ -1575,6 +1575,13 @@ describe("Decisions: related links", () => {
     expect(decisionRelated({ track: "o/r#1" })).toEqual([TRACK, { kind: "ticket", label: "Ticket", missing: "no ticket named" }, NO_PR]);
   });
 
+  it("links a question about a pull request of the triage to that PR alone", () => {
+    expect(decisionRelated({ track: "o/r#10", pr: "o/r#10", triage: true })).toEqual([
+      { kind: "track", label: "Triage", missing: "on no track" },
+      { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+    ]);
+  });
+
   it("never turns a hostile track, ticket or PR into a link", () => {
     const related = decisionRelated({ track: "javascript:alert(1)", ticket: "https://evil.example/o/r/issues/2", pr: "https://evil.example/o/r/pull/1" });
     expect(related).toEqual([
@@ -1899,6 +1906,7 @@ describe("the Inbox: what each item is called", () => {
       [sampleDecision({ id: "repo-trust-0123456789abcdef", ...REPO_TRUST }), undefined],
       [clerk("finding-4-x", "merge"), undefined],
       [clerk("close-track-1-x", "merge"), undefined],
+      [sampleTriageDecision(), undefined],
       ...["production", "delete-data", "loosen-access", "merge"].map((askFirst) => [sampleDecision({ id: `own-${askFirst}`, askFirst }), undefined] as const),
       [sampleDecision({ id: "merge-own", kind: "approval", askFirst: "merge", ...text }), undefined],
       [sampleDecision({ id: "accept-own", kind: "approval", ...text }), undefined],
@@ -1930,6 +1938,32 @@ describe("the Inbox: what each item is called", () => {
         { id: "merge-look", label: "Decision", title: "Merge the two caches?", ticket: "o/r#2", since },
       ]),
     );
+  });
+
+  it("names a question about a pull request of the triage a Merge on no track and no ticket, also when a track has its ref", async () => {
+    const w = await world();
+    const since = iso(w.clock.now());
+    await w.store.post(sampleTriageDecision());
+    await w.store.post(sampleTriageDecision({ id: "merge-triage-1-x", track: "o/r#1", pr: "o/r#1" }));
+    const now = await w.views.now();
+    nowSchema.parse(now);
+    const item = (id: string) => now.needsYou.find((n) => n.id === id);
+    expect(item("merge-triage-10-x")).toEqual({
+      kind: "decision",
+      text: "Decision: Merge o/r#10 of the triage?",
+      link: "/inbox",
+      id: "merge-triage-10-x",
+      label: "Merge",
+      title: "Merge o/r#10 of the triage?",
+      since,
+      related: [
+        { kind: "track", label: "Triage", missing: "on no track" },
+        { kind: "change", label: "o/r#10", href: "https://github.com/o/r/pull/10" },
+        { kind: "decision", label: "merge-triage-10-x", href: "/inbox?id=merge-triage-10-x" },
+      ],
+    });
+    expect(item("merge-triage-1-x")).toBeDefined();
+    expect(item("merge-triage-1-x")).not.toHaveProperty("track");
   });
 
   it("sends a question of 300 characters whole, with its control characters escaped", async () => {

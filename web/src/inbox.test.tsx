@@ -309,6 +309,12 @@ describe("the list", () => {
     expect(rows().map((r) => part(r, "status")).slice(0, 2)).toEqual(["3 hours ago", "5 minutes ago"]);
   });
 
+  it("names the triage, and no track, for a merge question about one of its pull requests, also when a track has its ref", async () => {
+    store = [decision("merge-triage-1-x", { posted: { session: "clerk", track: "o/r#1", pr: "o/r#1", triage: true } })];
+    await show();
+    expect(rows().map((r) => part(r, "meta"))).toEqual(["Merge, Triage"]);
+  });
+
   it("keeps an open decision that the 100 newest leave out listed, counted, selected and open", async () => {
     store = [trust("old"), ...Array.from({ length: 100 }, (_, i) => actedOn(decision(`p${i}`)))];
     await ready("/inbox?id=old");
@@ -1023,6 +1029,25 @@ describe("what a decision links to", () => {
     expect(card()?.querySelector(".related-bar")).toBeNull();
     await click(row("empty"));
     expect(card()?.querySelector(".related-bar")).toBeNull();
+  });
+
+  it("shows the triage, and no link to a track, for a merge question about one of its pull requests, with and without links", async () => {
+    const posted = { session: "clerk", track: "o/r#1", pr: "o/r#1", triage: true } as const;
+    const related: RelatedLink[] = [
+      { kind: "track", label: "Triage", missing: "on no track" },
+      { kind: "change", label: "o/r#1", href: "https://github.com/o/r/pull/1" },
+    ];
+    store = [decision("merge-triage-b", { posted, view: { related } }), decision("merge-triage-a", { posted })];
+    const about = () => document.querySelector(".inbox-about > p")?.textContent;
+    await show("/inbox?id=merge-triage-b");
+    expect(about()).toBe("Merge");
+    const bar = screen.getByRole("list", { name: "Related to merge-triage-b" });
+    expect([...bar.querySelectorAll("li")].map((li) => li.textContent)).toEqual(["Triage (on no track)", "o/r#1"]);
+    expect([...bar.querySelectorAll("a")].map((a) => a.getAttribute("href"))).toEqual(["https://github.com/o/r/pull/1"]);
+    await click(row("merge-triage-a"));
+    expect(about()).toBe("Merge · Triage · PR o/r#1");
+    expect(document.querySelector(".inbox-track")).toBeNull();
+    expect(document.querySelector(".inbox-about a")).toBeNull();
   });
 
   it("shows on an answered decision too", async () => {

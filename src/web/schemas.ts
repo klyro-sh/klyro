@@ -325,6 +325,7 @@ const decision = z
       meanwhile: z.string(),
       askFirst: z.enum(ASK_FIRST).optional(),
       important: z.boolean(),
+      triage: z.literal(true).optional().meta({ description: "Set on the merge question for a pull request of the triage, which is on no track: track is then the pull request's ref." }),
     }),
     blindPick: z
       .discriminatedUnion("state", [

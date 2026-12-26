@@ -42,7 +42,7 @@ import type { CiJob, CiRun } from "../src/codehost/codehost.js";
 import { heldBy, listFiles, OverlapChecker, OverlapStore, overlapMark } from "../src/pipeline/overlaps.js";
 import { settleScenario } from "../src/quality/scenario.js";
 import { approvalKey, type ClerkState, ClerkStateStore, escalationsOf, emptyState, mergeHolds, type StallEntry } from "../src/pipeline/state.js";
-import { sampleDecision } from "./decision-fixtures.js";
+import { sampleDecision, sampleTriageDecision } from "./decision-fixtures.js";
 import type { PullFile } from "../src/pipeline/dependencies.js";
 import type { JobSpec, Scheduler } from "../src/platform/types.js";
 import { SessionRestore } from "../src/sessions/restore.js";
@@ -4293,6 +4293,39 @@ describe("clerk", () => {
           await w.run();
           await expectHeld(w);
         });
+      });
+
+      it.each(["open", "merge", "hold"] as const)("takes no question of the triage about the same PR and head for its own (%s)", async (state) => {
+        const w = await stale();
+        const post = async (sha: string) => {
+          const id = `merge-triage-10-${sha.slice(0, 12)}`;
+          await w.inbox.post(sampleTriageDecision({ id }), { clerk: true });
+          if (state !== "open") await w.answer(id, state);
+          return w.question(id);
+        };
+        const first = await post(HEAD);
+        await w.run();
+        await expectHeld(w);
+        expect(w.gh.merges).toEqual([]);
+        // Its "hold" does not keep the ticket's hold, which ends with the conflict.
+        conflict(w);
+        await w.run();
+        await expectEnded(w);
+        // The next head has the triage's question before the ticket's own is asked.
+        const second = await post(NEW_HEAD);
+        clean(w);
+        push(w);
+        await w.run();
+        await w.run();
+        await expectHeld(w);
+        expect((await w.hold())?.question).toBe(SECOND);
+        expect((await w.question(SECOND)).status).toBe("open");
+        expect(w.gh.merges).toEqual([]);
+        await w.answer(SECOND, "merge");
+        await w.run();
+        expect(w.gh.merges).toHaveLength(1);
+        await w.run();
+        for (const asked of [first, second]) expect(await w.question(asked.posted.id)).toEqual(asked);
       });
 
       it("ends a new hold after the owner set a Hold it ticket back to review", async () => {

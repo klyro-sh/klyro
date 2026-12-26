@@ -16,7 +16,7 @@ import { parseTicketRef, sameTicket } from "../refs.js";
 import { SAFE_NAME } from "../sessions/activity.js";
 import { launchRecordSchema } from "../sessions/launch-record.js";
 import { launchRecordFile } from "../sessions/service.js";
-import { isClerkCloseQuestion, isClerkFindingQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
+import { isClerkCloseQuestion, isClerkFindingQuestion, isTriageQuestion, isTrustDecision, optionLabel } from "../decisions/model.js";
 import { startInboxServer, TRUST_ONLY_CLERK, withdraw } from "../web/server.js";
 import { awayControl, portalActions, ticketPriority } from "../web/actions.js";
 import { clerkAfterMergeAnswer } from "../web/merge-answer.js";
@@ -181,6 +181,7 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       if (isTrustDecision(view.decision)) throw new Error(TRUST_ONLY_CLERK(id));
       if (isClerkFindingQuestion(view.decision)) throw new Error(`${id} is the clerk's held-finding question; only Klyro's clerk acts on it`);
       if (isClerkCloseQuestion(view.decision)) throw new Error(`${id} asks to close a finished track; only Klyro's clerk acts on it`);
+      if (isTriageQuestion(view.decision)) throw new Error(`${id} asks to merge a pull request of the triage; only Klyro's clerk acts on it`);
       if (!view.settled) throw new Error(`${id} has no answer you may act on: ${formatState(view)}`);
       await box.store.acted(id, option);
       print(`Recorded: ${id} acted on with ${option}.`);
@@ -210,6 +211,9 @@ export function registerDecisionCommands(program: Command, deps: ContextDeps, io
       }
       if (isClerkFindingQuestion(asked)) {
         throw new Error(`${id} is the clerk's held-finding question; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
+      }
+      if (isTriageQuestion(asked)) {
+        throw new Error(`${id} asks to merge a pull request of the triage; only the owner in the Inbox, or Klyro's clerk, withdraws it`);
       }
       print((await withdraw(box, id, options.reason)).text);
     });
@@ -392,7 +396,9 @@ export function formatDecision(view: DecisionView): string {
   const lines = [
     `${p.id}: ${p.question}`,
     formatState(view),
-    `Track ${p.track}${p.ticket !== undefined ? `, ticket ${p.ticket}` : ""}${p.pr !== undefined ? `, PR ${p.pr}` : ""}; asked by ${p.session}.`,
+    isTriageQuestion(view.decision)
+      ? `Triage, PR ${p.pr ?? p.track}; asked by ${p.session}.`
+      : `Track ${p.track}${p.ticket !== undefined ? `, ticket ${p.ticket}` : ""}${p.pr !== undefined ? `, PR ${p.pr}` : ""}; asked by ${p.session}.`,
     ...p.options.map((o) => `- ${o.id}: ${o.label}${o.id === p.recommended ? " (recommended)" : ""}`),
   ];
   const pick = view.decision.blindPick;

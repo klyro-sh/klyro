@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 import type { LinkedPull } from "../codehost/codehost.js";
 import type { Inbox } from "../decisions/inbox.js";
-import type { Decision } from "../decisions/model.js";
+import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import { DecisionNotFoundError } from "../decisions/store.js";
 import { type ChangeRef, changeIdentity, changeShortId, formatChangeRef, formatTicketRef } from "../refs.js";
 import type { Ticket } from "../tickets/model.js";
@@ -99,11 +99,11 @@ export class MergeHoldKeeper {
     return undefined;
   }
 
-  /** The clerk's merge questions about this PR, at any head and in any status. */
+  /** The clerk's merge questions about this PR for its ticket, at any head and in any status; the triage's question about it is none of them. */
   async questions(pull: LinkedPull): Promise<Decision[]> {
     const inbox = this.deps.inbox;
     if (inbox === undefined) return [];
-    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter(isClerkMergeQuestion);
+    return (await inbox.store.list({ pr: formatChangeRef(pull.ref) })).filter((d) => isClerkMergeQuestion(d) && !isTriageQuestion(d));
   }
 
   /**
@@ -133,7 +133,7 @@ export class MergeHoldKeeper {
   }
 }
 
-/** Whether the clerk asked this decision: may a PR merge? */
+/** Whether the clerk asked this decision: may a PR merge? True for a PR of the triage too; `isTriageQuestion` tells the two apart. */
 export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
 }
