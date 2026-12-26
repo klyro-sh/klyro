@@ -293,6 +293,8 @@ describe("the literal rule", () => {
       "@media (forced-colors: none) { .d { color: LinkText; } }",
       "@media (max-width: 720px) { @media (forced-colors: active) { .ok { color: Mark; } } .e { color: Mark; } }",
       ".ok { color: var(--highlight); animation-name: field-in; }",
+      ".ok { grid-area: field; animation-name: highlight; view-transition-name: mark; background: url(canvas.png); }",
+      ".f { box-shadow: 0 0 0 1px ButtonBorder; }",
     ].join("\n");
     expect(cssViolations(css, "x.css").map((v) => `${v.line} ${v.property}: ${v.why}`)).toEqual([
       "1 color: system colour Highlight outside @media (forced-colors: active)",
@@ -300,6 +302,8 @@ describe("the literal rule", () => {
       "4 background: system colour Canvas outside @media (forced-colors: active)",
       "5 color: system colour LinkText outside @media (forced-colors: active)",
       "6 color: system colour Mark outside @media (forced-colors: active)",
+      "9 box-shadow: system colour ButtonBorder outside @media (forced-colors: active)",
+      "9 box-shadow: not a token: 1px ButtonBorder",
     ]);
   });
 

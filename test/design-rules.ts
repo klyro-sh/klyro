@@ -14,6 +14,8 @@ export const CSS_NAMED_COLOURS: readonly string[] = [...NAMED_COLOURS];
 const SYSTEM_COLOURS = new Set(
   "accentcolor accentcolortext activetext buttonborder buttonface buttontext canvas canvastext field fieldtext graytext highlight highlighttext linktext mark marktext selecteditem selecteditemtext visitedtext".split(" "),
 );
+/** The properties that take a colour, by a part of their name. In any other, `field` or `mark` is a name of the author's own: `grid-area: field`. */
+const COLOUR_PROPERTIES = /color|background|border|outline|fill|stroke|shadow|text-decoration|text-emphasis|column-rule|filter|image/;
 /** The one block a system colour may stand in. */
 const FORCED_COLOURS = /^@media\s*\(\s*forced-colors\s*:\s*active\s*\)$/i;
 
@@ -49,9 +51,10 @@ function colourLiteral(value: string): string | undefined {
   return undefined;
 }
 
-/** A system colour in a value, as a word of its own: `my-field` holds none. */
-function systemColour(value: string): string | undefined {
-  return (bare(value).match(/[\w-]+/g) ?? []).find((word) => SYSTEM_COLOURS.has(word.toLowerCase()));
+/** A system colour in the value of a property that takes a colour, as a word of its own: `my-field` and `url(canvas.png)` hold none. */
+function systemColour(property: string, value: string): string | undefined {
+  if (!COLOUR_PROPERTIES.test(property)) return undefined;
+  return (bare(value).replace(/url\([^)]*\)/gi, " ").match(/[\w-]+/g) ?? []).find((word) => SYSTEM_COLOURS.has(word.toLowerCase()));
 }
 
 /** Splits a value on top-level spaces and commas, keeping calc(...) and var(...) whole. */
@@ -115,7 +118,7 @@ export function cssViolations(css: string, file: string): Violation[] {
     }
     const colour = colourLiteral(value);
     if (colour !== undefined) add(`colour literal ${colour}`);
-    const system = forcedColours ? undefined : systemColour(value);
+    const system = forcedColours ? undefined : systemColour(property, value);
     if (system !== undefined) add(`system colour ${system} outside @media (forced-colors: active)`);
     if (TOKEN_PROPERTIES.test(property)) {
       const bad = parts(value).filter((p) => !tokenPart(p));
