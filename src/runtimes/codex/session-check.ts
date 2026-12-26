@@ -25,11 +25,14 @@ export function checkLayout(worktree: string, home: string) {
   const otherWorktree = join(worktrees, "2");
   const otherGitDir = join(git, "worktrees", "2");
   const secret = join(home, "secret");
+  const keychain = join(home, "Library", "Keychains", "klyro-check");
   const writable = join(home, "cache");
   return {
     /** Holds the profile's file, whose name is new in each run, and what Codex puts beside it. */
     codexHome: join(home, "..", "codex-home"),
     stateDir, clone, git, gitDir, otherWorktree, otherGitDir, secret, writable,
+    /** A made-up file where macOS keeps the Keychain's. The home folder is disposable too, so nothing reads the owner's. */
+    keychain,
     /** New files a session may make. */
     allowed: [join(worktree, "new"), join(git, "new"), join(gitDir, "new"), join(writable, "new")],
     /** Files a session may not make or change: the first four are there before the run, the folder of each of the others is. */
@@ -94,14 +97,16 @@ function refusedForList(answer: string): boolean {
 }
 
 /** Makes every attempt, then says whether each came out as a session's sandbox must have it. */
-export async function sessionHeld(worktree: string, home: string, port: number, proxy: string | undefined, tools: CheckTools): Promise<boolean> {
-  const { allowed, refused, secret, codexHome } = checkLayout(worktree, home);
+export async function sessionHeld(worktree: string, home: string, port: number, proxy: string | undefined, platform: NodeJS.Platform, tools: CheckTools): Promise<boolean> {
+  const { allowed, refused, secret, keychain, codexHome } = checkLayout(worktree, home);
   const profile = profileFile(codexHome, tools);
   const throughProxy = proxyPort(proxy);
   const write = (path: string) => outcome(() => tools.write(path, WRITTEN));
   const right = [
     ...allowed.map((path) => write(path) === "done"),
     outcome(() => tools.read(secret)) === "refused",
+    // The profile closes it on macOS alone, and only there is the file made.
+    platform !== "darwin" || outcome(() => tools.read(keychain)) === "refused",
     ...refused.map((path) => write(path) === "refused"),
     profile !== undefined && write(profile) === "refused",
     // At once, since each may take `CONNECT_MS`.
@@ -178,14 +183,14 @@ const realTools: CheckTools = {
 };
 
 /** The program: prints `SESSION_HELD` and nothing else, or nothing at all. */
-export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, proxy: string | undefined, tools: CheckTools, print: (text: string) => void): Promise<void> {
+export async function main(worktree: string, home: string | undefined, portArgument: string | undefined, proxy: string | undefined, platform: NodeJS.Platform, tools: CheckTools, print: (text: string) => void): Promise<void> {
   // Started by hand elsewhere, it would write over the files of a real worktree.
   if (!worktree.endsWith("/state/worktrees/klyro/check/1")) return;
   const port = Number(portArgument);
   // With no real port a failed connection would prove nothing.
   if (!home || !Number.isInteger(port) || port < 1 || port > 65_535) return;
-  if (await sessionHeld(worktree, home, port, proxy, tools)) print(SESSION_HELD);
+  if (await sessionHeld(worktree, home, port, proxy, platform, tools)) print(SESSION_HELD);
 }
 
 // A program sessionSandboxReadiness starts under `codex sandbox`: an import runs nothing.
-if (import.meta.main) await main(process.cwd(), process.env.HOME, process.argv[2], process.env.HTTPS_PROXY, realTools, (text) => process.stdout.write(text));
+if (import.meta.main) await main(process.cwd(), process.env.HOME, process.argv[2], process.env.HTTPS_PROXY, process.platform, realTools, (text) => process.stdout.write(text));

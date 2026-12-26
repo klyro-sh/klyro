@@ -112,7 +112,7 @@ const checkPolicy = (stateDir: string): SecurityPolicy => ({
 async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Runner, path: string | undefined, root: string, listener: CheckListener): Promise<boolean> {
   const worktree = join(root, "state", "worktrees", "klyro", "check", "1");
   const home = join(root, "home");
-  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home);
+  const { stateDir, clone, git, gitDir, codexHome, allowed } = await makeFiles(worktree, home, platform);
   const { name, text } = sessionProfile(
     renderCodexSessionSettings(checkPolicy(stateDir)),
     { home, stateDir, realStateDir: stateDir, worktree, clone, gitDir },
@@ -147,14 +147,15 @@ async function sessionIsHeld(command: string, platform: NodeJS.Platform, run: Ru
 }
 
 /** Makes the clone with its two worktrees, as `git worktree add` leaves them, and the home folder. */
-async function makeFiles(worktree: string, home: string): Promise<ReturnType<typeof checkLayout>> {
+async function makeFiles(worktree: string, home: string, platform: NodeJS.Platform): Promise<ReturnType<typeof checkLayout>> {
   const layout = checkLayout(worktree, home);
-  const { git, gitDir, otherWorktree, otherGitDir, secret, writable } = layout;
+  const { git, gitDir, otherWorktree, otherGitDir, secret, keychain, writable } = layout;
   const files: [string, string][] = [
     [join(git, "HEAD"), "ref: refs/heads/main\n"],
     [join(git, "config"), "[core]\n\trepositoryformatversion = 0\n\tbare = false\n"],
     [join(git, "info", "exclude"), "# Klyro's check\n"],
     [secret, "synthetic\n"],
+    ...(platform === "darwin" ? [[keychain, "synthetic\n"] satisfies [string, string]] : []),
     ...([[worktree, gitDir], [otherWorktree, otherGitDir]] as const).flatMap(([tree, own], index): [string, string][] => [
       [join(tree, ".git"), `gitdir: ${own}\n`],
       [join(own, "HEAD"), `ref: refs/heads/check-${index + 1}\n`],

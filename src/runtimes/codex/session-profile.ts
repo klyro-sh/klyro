@@ -101,7 +101,7 @@ function rulePath(rule: { readonly kind: "read" | "edit"; readonly path: string 
 }
 
 /** What the rules close, each path by both its names. */
-function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: SessionPlace, realpath: (path: string) => string): Entries {
+function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: SessionPlace, realpath: (path: string) => string): Map<string, Mode> {
   const closed = new Map<string, Mode>();
   for (const rule of rules) {
     if (rule.kind === "command") continue;
@@ -111,6 +111,18 @@ function closedPaths(rules: NonNullable<CodexSessionSettings["rules"]>, place: S
     }
   }
   return closed;
+}
+
+/**
+ * Closes the folder of the macOS Keychain's files, by both its names, whatever
+ * the policy says: `gh` keeps its sign-in in the Keychain. Codex still lets a
+ * command look up the Keychain's service, which no file rule closes.
+ */
+function closeKeychain(closed: Map<string, Mode>, home: string, realpath: (path: string) => string): void {
+  for (const path of bothNames(`${home}/Library/Keychains`, realpath)) {
+    if (!isPlain(path)) throw new Error(`No Codex profile: ~/Library/Keychains leads to ${safeText(path)}, which Codex cannot hold`);
+    put(closed, path, "deny");
+  }
 }
 
 /** Sets the entry of `path`, unless a stricter one is there. */
@@ -238,6 +250,8 @@ export function sessionProfile(settings: Readonly<Record<string, unknown>>, plac
   const closed = closedPaths(rules, place, realpath);
   // With a denied path, Codex runs no command outside its sandbox because of an allow rule.
   if (![...closed.values()].includes("deny")) throw new Error("No Codex profile: the policy denies no path, and without one Codex may run a command outside its sandbox");
+  // Only now: before that check, this entry would make up for a policy that denies nothing.
+  if (platform === "darwin") closeKeychain(closed, place.home, realpath);
   checkOpenPlace(closed, place, platform);
   const { open, leftOut } = writableFolders(sandbox.writable, closed, place, realpath, platform);
   const hosts = [...new Set(sandbox.allowedHosts.map(allowedHost))];

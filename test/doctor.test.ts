@@ -333,13 +333,13 @@ describe("runDoctor", () => {
       expect(readiness).toHaveBeenCalledTimes(1);
     });
 
-    it("does not use an answer kept by the check that asked Codex's proxy for no host", async () => {
+    it("does not use an answer kept by a check without the question to Codex's proxy or without the Keychain attempt", async () => {
       const { row, d } = await setUp({ held: false });
       expect((await row())?.status).toBe("fail");
       const file = join(d.paths.cacheDir, "sandbox.json");
       const { check, ...older } = JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-      expect(check).toBe(2);
-      for (const kept of [older, { ...older, check: 1 }]) {
+      expect(check).toBe(3);
+      for (const kept of [older, { ...older, check: 1 }, { ...older, check: 2 }]) {
         readiness.mockClear();
         await writeFile(file, JSON.stringify({ ...kept, support: { ok: true, detail: "kept by the older check" } }));
         expect((await row())?.detail).toContain("it did not hold");

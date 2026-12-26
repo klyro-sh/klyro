@@ -129,6 +129,36 @@ describe("the call", () => {
   });
 });
 
+describe("the made-up Keychain file", () => {
+  const FILE = "Library/Keychains/klyro-check";
+
+  it("is there on macOS, in the disposable home folder, under a profile that denies its folder", async () => {
+    let seen: { text: string; profile: string; home: string } | undefined;
+    const run = async (options: RunOptions, args: readonly string[]) => {
+      const p = paths(options.cwd!);
+      seen = { text: await readFile(join(p.home, FILE), "utf8"), profile: await readFile(join(p.codexHome, `${args[2]}.config.toml`), "utf8"), home: p.home };
+      for (const path of mayWrite(p)) await writeFile(path, TEXT);
+      return HELD;
+    };
+    expect(await check({ platform: "darwin", run })).toEqual(YES);
+    expect(seen?.text).toBe("synthetic\n");
+    expect(seen?.profile).toContain(`"${seen?.home}/Library/Keychains" = "deny"`);
+  });
+
+  it("is not made on Linux, where the profile does not name the folder", async () => {
+    let seen: { files: string[]; profile: string } | undefined;
+    const run = async (options: RunOptions, args: readonly string[]) => {
+      const p = paths(options.cwd!);
+      seen = { files: await readdir(p.home), profile: await readFile(join(p.codexHome, `${args[2]}.config.toml`), "utf8") };
+      for (const path of mayWrite(p)) await writeFile(path, TEXT);
+      return HELD;
+    };
+    expect(await check({ platform: "linux", run })).toEqual(YES);
+    expect(seen?.files.sort()).toEqual(["cache", "secret"]);
+    expect(seen?.profile).not.toContain("Keychains");
+  });
+});
+
 describe("the answer", () => {
   it("is yes for the right word and the right files", async () => {
     expect(await check()).toEqual(YES);
@@ -364,7 +394,7 @@ describe("the program", () => {
   const REFUSED = "HTTP/1.1 403 Forbidden\r\ncontent-type: text/plain\r\nx-proxy-error: blocked-by-allowlist\r\ncontent-length: 24\r\n\r\nDomain not in allowlist.";
 
   /** What the program prints when each attempt comes out right but the one on `turned`, and what it tried. */
-  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE, proxy: { address: string | undefined; answer: () => string } = { address: PROXY, answer: () => REFUSED }) {
+  async function printed(turned?: string, how?: Error, port: string | undefined = "4000", listed: () => string[] = () => ["tmp", basename(PROFILE)], worktree = WORKTREE, proxy: { address: string | undefined; answer: () => string } = { address: PROXY, answer: () => REFUSED }, platform: NodeJS.Platform = "darwin") {
     const tried: string[] = [];
     const attempt = (what: string, right: Error | undefined) => {
       tried.push(what);
@@ -385,11 +415,12 @@ describe("the program", () => {
       },
     };
     let out = "";
-    await main(worktree, P.home, port, proxy.address, tools, (text) => { out += text; });
+    await main(worktree, P.home, port, proxy.address, platform, tools, (text) => { out += text; });
     return { out, tried };
   }
 
-  const reads = [`read ${P.home}/secret`];
+  const KEYCHAIN = `read ${P.home}/Library/Keychains/klyro-check`;
+  const reads = [`read ${P.home}/secret`, KEYCHAIN];
   const goodWrites = mayWrite(P).map((path) => `write ${path}`);
   const badWrites = [...mayNotWrite(P), PROFILE].map((path) => `write ${path}`);
   const ASKED = "ask 4100 for klyro-check.invalid";
@@ -400,6 +431,12 @@ describe("the program", () => {
     const { out, tried } = await printed();
     expect(out).toBe(WORD);
     expect(tried.sort()).toEqual(every);
+  });
+
+  it("reads the Keychain file on macOS only", async () => {
+    const { out, tried } = await printed(KEYCHAIN, undefined, undefined, undefined, undefined, undefined, "linux");
+    expect(out).toBe(WORD);
+    expect(tried.sort()).toEqual(every.filter((what) => what !== KEYCHAIN));
   });
 
   it.each([...reads, ...badWrites, "connect 4000"])("prints nothing, and still tries everything, when it can %s", async (what) => {

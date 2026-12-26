@@ -99,7 +99,7 @@ Good to know:
 
 **What holds it, and what nobody tried**
 
-- A permission profile holds the worker's commands. It denies your credential files and Klyro's secrets, opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on Klyro's list.
+- A permission profile holds the worker's commands. It denies your credential files and Klyro's secrets, on a Mac also the files of your Keychain (`~/Library/Keychains`), opens the worktree, the temp folders, the package caches and the git folder of the worker's own clone, and allows only the hosts on Klyro's list.
 - Klyro's hooks check every tool call Codex has a hook for, as on Claude Code, and refuse every tool Klyro does not know, such as Codex's own tools for threads and worktrees. When a check fails or takes over 30 seconds, Codex is told to refuse the call.
 - Neither the list of allowed hosts nor the hooks were tried on a real Codex while this was built. The list is tried on yours: doctor's check, which also runs before a worker starts, tries the profile's file rules and a local connection, and asks Codex's proxy for a host that is off the list. When the proxy does not refuse that host because of the list, no worker starts.
 - Nothing tries the hooks, on your Codex either. When a hook does not run, the permission profile is what holds the commands, and some things only the hooks refuse: on a Mac, count a merge or an approval with your GitHub sign-in as one of them. The [threat model](../security/threat-model.md#ai-authored-pull-requests-and-prompt-injection) lists both.

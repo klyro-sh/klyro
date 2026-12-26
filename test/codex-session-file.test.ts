@@ -138,7 +138,10 @@ describe("the settings file", () => {
     const fixture = await readFile(join(import.meta.dirname, "fixtures", "codex", "session-file-0.180.0.config.toml"), "utf8");
     expect(await prepare()).toEqual({ warnings: [] });
     const text = await written();
-    expect(text.replaceAll(PLUGIN_BIN, "<plugin>/bin").replaceAll(base, "<base>")).toBe(fixture);
+    // The fixture is Linux's. On macOS the profile denies one folder more (test/codex-session-profile.test.ts).
+    const keychains = `${JSON.stringify(join(home, "Library", "Keychains"))} = "deny"\n`;
+    expect(text.includes(keychains)).toBe(process.platform === "darwin");
+    expect(text.replace(keychains, "").replaceAll(PLUGIN_BIN, "<plugin>/bin").replaceAll(base, "<base>")).toBe(fixture);
     expect((await lstat(join(codexHome, `${ID}.config.toml`))).mode & 0o777).toBe(0o600);
     await writeFile(join(codexHome, `${ID}.config.toml`), "changed", { mode: 0o644 });
     await prepare();
