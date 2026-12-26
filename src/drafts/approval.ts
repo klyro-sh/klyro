@@ -74,7 +74,7 @@ export async function approvalOptions(
 ): Promise<{ options: PublicKeyCredentialRequestOptionsJSON; content: DraftApprovalContent }> {
   const draft = await approvable(id, hash, deps);
   const content: DraftApprovalContent = { draft: id, revision: newestOf(draft).number, hash, at: new Date(deps.clock.now()).toISOString() };
-  return { options: await deps.signer.draftApprovalOptions(content), content };
+  return { options: await deps.signer.draftApprovalOptions(content, draft.returns.length), content };
 }
 
 /** Approves the revision `content` names, once the owner's passkey signed exactly that content. */
@@ -82,8 +82,8 @@ export async function approveDraft(content: DraftApprovalContent, assertion: Aut
   const { draft: id, revision, hash, at } = content;
   const seen = await approvable(id, hash, deps);
   // Outside the store's lock: the store checks under it that the draft is still as it was seen here.
-  const signature = await deps.signer.verifyDraftApproval({ draft: id, revision, hash, at }, assertion);
-  return deps.store.approve(id, { approval: { revision, hash, at, signature }, seen: { state: seen.state, approvals: seen.approvals.length } });
+  const signature = await deps.signer.verifyDraftApproval({ draft: id, revision, hash, at }, assertion, seen.returns.length);
+  return deps.store.approve(id, { approval: { revision, hash, at, signature }, seen: { state: seen.state, approvals: seen.approvals.length, returns: seen.returns.length } });
 }
 
 /** What changed since the last approval on record, whether or not it still counts; undefined when nothing was ever approved. */

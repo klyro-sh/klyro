@@ -272,11 +272,12 @@ describe("approveDraft", () => {
     const w = await world();
     const { id, hash } = await w.inReview();
     const { signed, assertion } = await w.sign(id, hash);
-    w.clock.advance(1_000);
+    // The clock may step back between the two, so no time is compared.
+    w.clock.advance(-1_000);
     await w.store.sendBack(id, { by: OWNER, hash, reason: "no" });
     await w.store.toReview(id, { by: SESSION, hash });
-    expect(await refusal(w, () => approveDraft(signed, assertion, w.deps))).toContain("was sent back after this approval was asked for");
-    w.clock.advance(1_000);
+    expect(await refusal(w, () => approveDraft(signed, assertion, w.deps))).toContain("the draft was sent back since");
+    w.clock.advance(-60_000);
     await w.approve(id, hash);
     expect(await w.why(id)).toBe("it counts");
   });
@@ -288,6 +289,13 @@ describe("approveDraft", () => {
         async (w, id) => {
           const { revision } = await w.revise(id, 1, "title 2");
           await w.store.toReview(id, { by: SESSION, hash: revision.hash });
+        },
+        "changed while you were approving it",
+      ],
+      [
+        async (w, id, hash) => {
+          await w.store.sendBack(id, { by: OWNER, hash, reason: "no" });
+          await w.store.toReview(id, { by: SESSION, hash });
         },
         "changed while you were approving it",
       ],

@@ -1010,16 +1010,22 @@ export class Signer {
     return this.verifyOwner("ruling-retire", { repo, id, reason, at }, (nonce) => rulingRetireChallenge(nonce, content), assertion);
   }
 
-  /** Options to approve one revision of a draft: exactly this draft, revision, hash and time. Only on the localhost page. */
-  draftApprovalOptions(content: DraftApprovalContent): Promise<PublicKeyCredentialRequestOptionsJSON> {
+  /**
+   * Options to approve one revision of a draft: exactly this draft, revision,
+   * hash and time. Only on the localhost page. `returns` is how often the draft
+   * was sent back so far: it is not signed, but `verifyDraftApproval` must be
+   * given the same, so a draft sent back meanwhile needs a new signature even
+   * when the same revision is in review again.
+   */
+  draftApprovalOptions(content: DraftApprovalContent, returns = 0): Promise<PublicKeyCredentialRequestOptionsJSON> {
     const { draft, revision, hash, at } = content;
-    return this.ownerOptions("draft-approval", { draft, revision, hash, at }, (nonce) => draftApprovalChallenge(nonce, content));
+    return this.ownerOptions("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content));
   }
 
   /** Checks a signed approval of a draft against the challenge issued for exactly this content; returns what the draft stores. */
-  verifyDraftApproval(content: DraftApprovalContent, assertion: AuthenticationResponseJSON): Promise<OwnerSignature> {
+  verifyDraftApproval(content: DraftApprovalContent, assertion: AuthenticationResponseJSON, returns = 0): Promise<OwnerSignature> {
     const { draft, revision, hash, at } = content;
-    return this.verifyOwner("draft-approval", { draft, revision, hash, at }, (nonce) => draftApprovalChallenge(nonce, content), assertion);
+    return this.verifyOwner("draft-approval", { draft, revision, hash, at, returns }, (nonce) => draftApprovalChallenge(nonce, content), assertion);
   }
 
   /** The Mac's key, which alone approves drafts. */
@@ -1065,7 +1071,8 @@ export class Signer {
     challengeOf: (nonce: Uint8Array) => Uint8Array<ArrayBuffer>,
     assertion: AuthenticationResponseJSON,
   ): Promise<OwnerSignature> {
-    const another = `the signature is for another ${kind === "draft-approval" ? "draft approval" : "ruling"}`;
+    const another =
+      kind === "draft-approval" ? "the signature is for another draft approval, or the draft was sent back since; read the draft and approve it again" : "the signature is for another ruling";
     return this.serial(async () => {
       await this.ownerSigners(kind);
       const challenge = clientChallenge(assertion);

@@ -193,18 +193,16 @@ export class DraftStore {
    * verified the signature outside the lock; `seen` is the draft as it was
    * then, and a draft that moved on since is refused.
    */
-  async approve(id: string, input: { readonly approval: DraftApproval; readonly seen: { readonly state: DraftState; readonly approvals: number } }): Promise<Draft> {
+  async approve(id: string, input: { readonly approval: DraftApproval; readonly seen: { readonly state: DraftState; readonly approvals: number; readonly returns: number } }): Promise<Draft> {
     const approval = check(approvalSchema, input.approval, "approval");
     const { seen } = input;
     return this.locked(async () => {
       const draft = await this.get(id);
       if (draft.state !== "in-review" && draft.state !== "approved") throw new DraftError(`draft ${id} is ${draft.state} and cannot be approved`);
       const newest = await this.readRevision(draft, newestOf(draft));
-      if (draft.state !== seen.state || draft.approvals.length !== seen.approvals || newest.number !== approval.revision || newest.hash !== approval.hash) {
+      if (draft.state !== seen.state || draft.approvals.length !== seen.approvals || draft.returns.length !== seen.returns || newest.number !== approval.revision || newest.hash !== approval.hash) {
         throw new DraftError(`draft ${id} changed while you were approving it; read it again`);
       }
-      // The same revision may be in review again, but the owner sent it back after they were asked for this signature.
-      if (draft.returns.some((r) => Date.parse(r.at) >= Date.parse(approval.at))) throw new DraftError(`draft ${id} was sent back after this approval was asked for; read it and approve it again`);
       const next: Draft = { ...draft, state: "approved", stateAt: this.time(), stateBy: { kind: "owner" }, approvals: [...draft.approvals, approval] };
       await this.write(this.draftFile(id), next);
       return next;
