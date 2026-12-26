@@ -1,5 +1,5 @@
-import type { DecisionStore } from "../decisions/store.js";
 import { readWait, waitedTicket } from "../sessions/wait.js";
+import { DECISION_SLEEP_MS, decisionOpen, type DecisionReader } from "./decision-wait.js";
 import type { ClerkState } from "./state.js";
 
 /** The clerk's record of one ticket, as last read from GitHub. */
@@ -25,25 +25,6 @@ export function isUnderWay(info: TicketInfo): boolean {
  * as one on a ticket its manager parked or whose track was removed.
  */
 export const TICKET_SLEEP_MS = 4 * 60 * 60_000;
-
-/**
- * How long a worker may sleep on an owner decision before its manager hears of
- * it: as long as `klyro decision wait` waits by default, since the owner may
- * answer only the next morning and the Inbox shows them the question meanwhile.
- */
-export const DECISION_SLEEP_MS = 12 * 60 * 60_000;
-
-/** Where a decision wait's decision is read. */
-export type DecisionReader = Pick<DecisionStore, "get">;
-
-/** Whether a decision still waits for the owner; undefined when it cannot be read. */
-export async function decisionOpen(decisions: DecisionReader | undefined, id: string): Promise<boolean | undefined> {
-  try {
-    return decisions === undefined ? undefined : (await decisions.get(id)).status === "open";
-  } catch {
-    return undefined;
-  }
-}
 
 /**
  * Whether a worker sleeps until another ticket ends or the owner answers a

@@ -31,7 +31,8 @@ import { readWait, recordWait, updateWait, type Wait, waitFile } from "../src/se
 import { LOGIN_RESUME_MS, workGoesOn } from "../src/pipeline/login-resume.js";
 import { EMPTY_SCREEN, GREY_SCREEN, TYPED_SCREEN } from "./fixtures/claude-code/screens-2.1.346.js";
 import { PipelineRunner, type RunnerDeps } from "../src/pipeline/runner.js";
-import { DECISION_SLEEP_MS, TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
+import { DECISION_SLEEP_MS } from "../src/pipeline/decision-wait.js";
+import { TICKET_SLEEP_MS } from "../src/pipeline/ticket-wait.js";
 import { ASLEEP_AFTER_MS } from "../src/sessions/slots.js";
 import { outcomeLines } from "../src/pipeline/actions.js";
 import { appendBudget, BUDGET_DIR, GUARD_LOG } from "../src/github/budget.js";
