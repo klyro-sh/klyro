@@ -2,7 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { access, appendFile, chmod, mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { aiReviewWorkflow, budget, genericReviewer, type Reviewer, securityReviewer } from "@zuke/ai";
-import { assertFileExists, Build, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
+import { assertFileExists, Build, CiFile, cicd, EnvTasks, FileTasks, parameter, ProcessTasks, run, target } from "@zuke/core";
 import { GhTasks } from "@zuke/gh";
 import { GitTasks, gitInfo } from "@zuke/git";
 import { NodeTasks } from "@zuke/node";
@@ -553,6 +553,78 @@ const BUILD_ENDPOINTS = [
   "release-assets.githubusercontent.com:443",
 ];
 
+/** The upload action both ci.yml and release.yml use. */
+const UPLOAD_ARTIFACT = { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", version: "v7.0.2" };
+
+/**
+ * A GitHub workflow that runs on a push of tags. Zuke's push trigger takes
+ * branches only, so the pipeline gives the tag pattern as the push branches
+ * and `render` writes that one key as `tags:`. It throws unless the push
+ * trigger holds the file's only `branches:` key, so a pattern meant for tags
+ * never reaches a branch filter. Its spec needs a `path`: without one, Zuke
+ * replaces the object by a plain CiFile.
+ */
+export class TagPushFile extends CiFile {
+  override render(): string {
+    const text = super.render();
+    const pushBranches = /^("on":\n {2}push:\n {4})branches:$/m;
+    if (!pushBranches.test(text) || text.match(/^[ \t]*branches:/gm)?.length !== 1) {
+      throw new Error(`${this.path}: a tag workflow needs a push trigger that holds the only \`branches:\` key`);
+    }
+    return text.replace(pushBranches, "$1tags:");
+  }
+}
+
+/** Where release.yml's publish job puts the files the build job made. */
+const RELEASE_FOLDER = "release";
+
+/**
+ * The start of both shell steps of release.yml's publish job. `same_tag` fails
+ * the step unless GitHub's tag is still the tag object the check job verified,
+ * on the commit this run builds. The values come from the environment, never
+ * from an expression in the script.
+ */
+const SAME_TAG = `set -euo pipefail
+refuse() {
+  echo "::error::$1"
+  exit 1
+}
+same_tag() {
+  local ref target
+  [ -n "$TAG_OBJECT" ] || refuse "The check job named no tag object."
+  ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$GITHUB_REF_NAME" --jq '.object.type + " " + .object.sha')" || refuse "The tag could not be read."
+  [ "$ref" = "tag $TAG_OBJECT" ] || refuse "The tag is not the tag object that was checked."
+  target="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$TAG_OBJECT" --jq '.object.type + " " + .object.sha')" || refuse "The tag object could not be read."
+  [ "$target" = "commit $GITHUB_SHA" ] || refuse "The tag object does not name the commit of this run."
+}`;
+
+/** Fails unless the tag is the one that was checked and has no release or draft yet. */
+const REFUSE_RELEASED_TAG = `${SAME_TAG}
+same_tag
+if found="$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" 2>&1)"; then
+  refuse "The tag already has a release or a draft."
+fi
+if [ "$found" != "release not found" ]; then
+  printf '%s\\n' "$found"
+  refuse "Whether the tag has a release could not be read."
+fi`;
+
+/** Publishes the release with its four files. gh uploads them to a draft and publishes it last. */
+const CREATE_RELEASE = `${SAME_TAG}
+files="${RELEASE_FOLDER}/klyro-$GITHUB_REF_NAME"
+[ -s "$BUNDLE" ] || refuse "The provenance bundle is missing."
+cp "$BUNDLE" "$files-provenance.sigstore.json"
+same_tag
+gh release create "$GITHUB_REF_NAME" \\
+  "$files-dist.sha256" \\
+  "$files-sbom.cdx.json" \\
+  "$files-cbom.cdx.json" \\
+  "$files-provenance.sigstore.json" \\
+  --repo "$GITHUB_REPOSITORY" \\
+  --verify-tag \\
+  --title "Klyro $GITHUB_REF_NAME" \\
+  --notes "How to check this release: https://github.com/klyro-sh/klyro/blob/main/docs/releasing.md#check-a-release"`;
+
 /** How the title of every issue `reportMainFailure` files starts; an open one is commented on, not filed twice. */
 export const MAIN_FAILURE_TITLE = "CI failed on main";
 
@@ -749,7 +821,7 @@ class KlyroBuild extends Build {
             {
               name: "Upload the screenshots that do not match",
               if: "failure()",
-              uses: { ref: "actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9", version: "v7.0.2" },
+              uses: UPLOAD_ARTIFACT,
               with: { name: "webshots", path: "dist/webshots/", "if-no-files-found": "ignore", "retention-days": "7", overwrite: "true" },
             },
           ],
@@ -871,6 +943,96 @@ class KlyroBuild extends Build {
               name: "Open the website's pull request",
               run: "./zuke syncWebsite",
               env: { WEBSITE_TOKEN: "${{ steps.token.outputs.token }}" },
+            },
+          ],
+        },
+      ],
+    },
+  });
+
+  /**
+   * Writes .github/workflows/release.yml: on a pushed `v*` tag, checks the
+   * tag, builds the release's files from it, and publishes them as a GitHub
+   * release with build provenance. A name outside vX.Y.Z fails in the check,
+   * so the owner sees it. Only `publish` may write, so it checks out nothing
+   * and runs no code of this repository or of a package: it treats the built
+   * files as data. test/workflows.test.ts rule (g) holds it to that, and
+   * docs/releasing.md says what the owner does before and after.
+   */
+  releaseWorkflow = new TagPushFile({
+    provider: "github",
+    path: ".github/workflows/release.yml",
+    pipeline: {
+      name: "Release",
+      // Tags, not branches: TagPushFile renders this pattern under `tags:`.
+      triggers: { push: ["v*"] },
+      permissions: { contents: "read" },
+      concurrency: { group: "release-${{ github.ref }}", cancelInProgress: false },
+      jobs: [
+        {
+          id: "check",
+          name: "Check the tag",
+          runsOn: "ubuntu-latest",
+          if: "github.repository == 'klyro-sh/klyro'",
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          // The check asks whether the tag's commit is on main.
+          checkout: { fetchDepth: 0 },
+          outputs: { tagObject: "${{ steps.tag.outputs.tagObject }}" },
+          steps: [{ name: "Check the tag", id: "tag", run: "./zuke releaseCheck" }],
+        },
+        {
+          id: "build",
+          name: "Build the release's files",
+          runsOn: "ubuntu-latest",
+          needs: ["check"],
+          timeoutMinutes: 15,
+          permissions: { contents: "read" },
+          steps: [
+            { name: "Build the files", run: "./zuke releaseAssets" },
+            {
+              name: "Hand the files to the publish job",
+              uses: UPLOAD_ARTIFACT,
+              // overwrite, so that a re-run of this job can upload again.
+              with: { name: "release", path: "dist/release/", "if-no-files-found": "error", overwrite: "true" },
+            },
+          ],
+        },
+        {
+          id: "publish",
+          name: "Publish the release",
+          runsOn: "ubuntu-latest",
+          needs: ["check", "build"],
+          timeoutMinutes: 10,
+          permissions: { contents: "write", "id-token": "write", attestations: "write" },
+          harden: false,
+          checkout: false,
+          bootstrap: false,
+          steps: [
+            {
+              name: "Take the built files",
+              uses: { ref: "actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333", version: "v8.0.2" },
+              with: { name: "release", path: RELEASE_FOLDER },
+            },
+            {
+              name: "Refuse a changed tag or a second release",
+              shell: "bash",
+              run: REFUSE_RELEASED_TAG,
+              env: { GH_TOKEN: "${{ github.token }}", TAG_OBJECT: "${{ needs.check.outputs.tagObject }}" },
+            },
+            {
+              name: "Sign the build provenance",
+              id: "attest",
+              uses: { ref: "actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6", version: "v4.2.2" },
+              with: {
+                "subject-path": ["dist.sha256", "sbom.cdx.json", "cbom.cdx.json"].map((name) => `${RELEASE_FOLDER}/klyro-\${{ github.ref_name }}-${name}`).join("\n"),
+              },
+            },
+            {
+              name: "Create the release",
+              shell: "bash",
+              run: CREATE_RELEASE,
+              env: { GH_TOKEN: "${{ github.token }}", TAG_OBJECT: "${{ needs.check.outputs.tagObject }}", BUNDLE: "${{ steps.attest.outputs.bundle-path }}" },
             },
           ],
         },

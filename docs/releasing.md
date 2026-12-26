@@ -1,12 +1,22 @@
 # Releasing Klyro
 
-For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key that [`.github/allowed_signers`](../.github/allowed_signers) lists. Nobody else can make one, and no session or job does it for you.
+For the owner. A release is a tag `vX.Y.Z` on `main`, signed with an SSH key that [`.github/allowed_signers`](../.github/allowed_signers) lists. Nobody else can make one, and no session or job does it for you. Pushing the tag starts the workflow that checks it and publishes the release ([after the push](#after-the-push)).
 
 `klyro update` still follows the branch the clone tracks. Moving only to signed releases becomes its default in a later change; until then, a release tag changes nothing for an install.
 
+## Before the first tag: limit who may create one
+
+Do this once. The signature decides what is a release; this rule keeps anyone else with write access from starting the workflow or taking a version number.
+
+1. On GitHub, open the repository's Settings > Rules > Rulesets and choose New ruleset > New tag ruleset.
+2. Name it, set its enforcement to Active, and add the target pattern `v*`.
+3. Turn on "Restrict creations" and "Restrict updates".
+4. In the bypass list, add only the role or team that may cut a release, such as the repository's admins.
+
 ## Choose the commit and the version
 
-- Tag a commit that is on `main` on GitHub, whose checks passed, and that is later than the last release's commit. A tag on another branch, or on a commit that does not follow the installed one, is refused.
+- Before every tag, see that CI on that commit of `main` is green, macOS included: `gh run list --repo klyro-sh/klyro --branch main --commit <commit>`. The workflow of a release builds the commit but does not run its tests.
+- Tag a commit that is on `main` on GitHub and that is later than the last release's commit. A tag on another branch, or on a commit that does not follow the installed one, is refused.
 - The version is `vX.Y.Z`: three numbers, no leading zeros, nothing after them. `v1.0.0-rc.1` is not a release.
 - The commit you tag has the new version, without the `v`, in its `package.json`: the pull request that sets it merges first. The release's SBOM and CBOM carry that version, and the check of a pushed tag (`./zuke releaseCheck`) refuses a tag whose commit has another.
 - Always take a new number, higher than every release cut before, deleted ones included. An install looks at the highest version only, and a release with a lower number than one it already has brings nothing.
@@ -82,11 +92,40 @@ git push origin refs/tags/v1.2.3
 
 Never use `git push --tags`: it would push every tag in your clone.
 
+## After the push
+
+The push starts the [`release.yml`](../.github/workflows/release.yml) workflow of the tagged commit. Watch it under [Actions > Release](https://github.com/klyro-sh/klyro/actions/workflows/release.yml). It has three jobs:
+
+1. **Check the tag:** `./zuke releaseCheck` checks the name, the signature against the signers file on `main`, that the commit is on `main`, and the version. A tag that fails publishes nothing.
+2. **Build the release's files:** `./zuke releaseAssets` builds the commit and writes the files.
+3. **Publish the release:** it makes sure that the tag is still the one that was checked and has no release yet, signs the build provenance, and publishes the release. Only this job may write, and it runs no code of the repository.
+
+The release `v1.2.3` then holds four files:
+
+| File | What it is |
+| --- | --- |
+| `klyro-v1.2.3-dist.sha256` | The SHA-256 of every file of the build. |
+| `klyro-v1.2.3-sbom.cdx.json` | The packages it was built with (SBOM, CycloneDX). |
+| `klyro-v1.2.3-cbom.cdx.json` | The cryptography Klyro uses (CBOM, CycloneDX). |
+| `klyro-v1.2.3-provenance.sigstore.json` | The signed statement of which workflow built the other three, from which commit. GitHub's attestations API holds the same one. |
+
+A tag on a commit from before `release.yml` came to `main` starts no workflow.
+
+### When the workflow fails
+
+Read the failed job first; its log names the reason.
+
+- **An outside cause**, such as GitHub or the npm registry not answering: re-run the failed jobs.
+- **"The tag already has a release or a draft":** a broken upload can leave a draft, and the workflow never deletes one. If it is a draft, delete it on the Releases page and re-run the failed jobs.
+- **Anything else:** fix it on `main` and tag a higher version.
+
+A published release and its tag cannot be changed or replaced. Follow a bad one with a higher version. A tag without a release can still be deleted, as the next section says.
+
 ## When a pushed tag is wrong
 
 Never move a pushed tag and never use its number again: a clone that fetched it keeps the old one, and its next fetch fails because the two differ.
 
-1. Delete it on GitHub: `git push origin --delete refs/tags/v1.2.3`.
+1. If the tag has no release, delete it on GitHub: `git push origin --delete refs/tags/v1.2.3`. If it has one, both stay: go on with step 3.
 2. Delete your own copy: `git tag -d v1.2.3`.
 3. Release again with a higher version, such as `v1.2.4`.
 
@@ -104,10 +143,12 @@ Anything else on a line, such as a wildcard, another option or a certificate, ma
 
 An install checks a release with the file of the version it runs. So the release that brings a change is always signed by a key that was trusted before it.
 
+The workflow checks a tag against the file on `main` instead, which may already list a key that installs do not know. So a green workflow does not prove that every install accepts the release: check the tag against the last release's file yourself, as [above](#check-the-tag-before-you-push-it).
+
 - **Add a signer:** merge the pull request with the new line, then cut a release signed by a key already listed. After that release, the new key can sign.
 - **Replace a signer's key:** two pull requests, each followed by a release.
-  1. The first adds the new key beside the old one. Sign its release with the old key.
-  2. The second removes the old key. Sign its release with the new key.
+  1. The first adds the new key beside the old one. Sign its release with the old key, the only one that installs trust so far.
+  2. The second removes the old key. Sign its release with the new key, which installs of the first release trust and the file on `main` still lists.
 
   An install that skipped the first release does not know the new key and refuses the second, so leave time between the two.
 - **Remove a signer:** merge the pull request without the line, then cut a release signed by a key that stays. An install trusts the removed key until it moves to that release. If the key was stolen, release at once.
@@ -119,3 +160,52 @@ If every listed key is lost, no release can reach an install by itself, and noth
 1. Merge a pull request that lists a new key, and cut a release signed with it.
 2. Tell each person who runs Klyro, by a way other than the repo, the new key's fingerprint and that release's commit.
 3. In their clone, each of them compares both, moves to that commit by hand (`git fetch origin main`, then `git merge --ff-only <commit>`) and runs `./zuke smoke`. The clone then holds the new list, and later releases verify again.
+
+## Check a release
+
+For anyone who wants to know that a release is the owner's and was built from its tag. Keep this order. The tag's signature comes first, because a pushed tag runs the workflow file of its own commit: the provenance says which commit and workflow made the files, and only the signature says that the owner chose that commit.
+
+1. **The tag**, in a clone of klyro-sh/klyro. Compare the fingerprint it prints with the one [above](#check-that-the-key-can-sign), or better, with one you got from the owner another way:
+
+   ```bash
+   git fetch origin main refs/tags/v1.2.3:refs/tags/v1.2.3
+   signers="$(mktemp)"
+   git show origin/main:.github/allowed_signers > "$signers"
+   git -c gpg.ssh.allowedSignersFile="$signers" verify-tag v1.2.3
+   commit="$(git rev-parse 'v1.2.3^{commit}')"
+   ```
+
+2. **The provenance** of each file, in the same shell. Every call must succeed:
+
+   ```bash
+   files="$(mktemp -d)"
+   gh release download v1.2.3 --repo klyro-sh/klyro --dir "$files"
+   for name in dist.sha256 sbom.cdx.json cbom.cdx.json; do
+     gh attestation verify "$files/klyro-v1.2.3-$name" \
+       --repo klyro-sh/klyro \
+       --signer-workflow klyro-sh/klyro/.github/workflows/release.yml \
+       --source-ref refs/tags/v1.2.3 \
+       --source-digest "$commit" \
+       --deny-self-hosted-runners || echo "NOT VERIFIED: $name"
+   done
+   ```
+
+3. **A build of your own**, compared with the manifest, in the same shell. Take a fresh clone, so that nothing else is in `dist/`:
+
+   ```bash
+   manifest="$files/klyro-v1.2.3-dist.sha256"
+   git clone --branch v1.2.3 https://github.com/klyro-sh/klyro.git "$files/klyro"
+   cd "$files/klyro"
+   ./zuke smoke
+   cd dist
+   shasum -a 256 -c "$manifest"
+   ```
+
+   `shasum` does not report a file that the manifest lacks, so compare the two lists of files as well. The manifest leaves out `dist/release/`, `dist/webshots/` and `dist/cbom.cdx.json`, which are no part of an install. No output means that the lists are the same:
+
+   ```bash
+   find . -type f ! -path './release/*' ! -path './webshots/*' ! -path './cbom.cdx.json' |
+     cut -c 3- | LC_ALL=C sort | diff <(cut -c 67- "$manifest" | LC_ALL=C sort) -
+   ```
+
+   The same commit does not have to give the same bytes on another platform or another version of Node. The release is built on Linux x64, and the SBOM names its Node version. So a difference is a reason to look, not proof of a change.

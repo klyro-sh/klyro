@@ -32,7 +32,24 @@ const WRITE_ALLOWLIST: Record<string, Record<string, readonly string[]>> = {
   "scorecard.yml": { analysis: ["id-token"] },
   // Files the issue for a failed main; it runs on a push to main only.
   "ci.yml": { reportFailure: ["issues"] },
+  // Publishes a release and its signed provenance; rule (g) keeps the repository's code out of it.
+  "release.yml": { publish: ["contents", "id-token", "attestations"] },
 };
+
+/** The action that hands a workflow's files from one job to another. */
+const DOWNLOAD_ARTIFACT = "actions/download-artifact";
+
+/** The inputs that make it take files of another run or repository. */
+const OTHER_RUN_INPUTS = new Set(["run-id", "github-token", "repository"]);
+
+/** The scopes with which a job can change what the project publishes: rule (g) applies to a job that may write one. */
+const PUBLISHING_SCOPES = ["contents", "attestations"];
+
+/** The actions that bring the repository into a job. */
+const CHECKOUT_ACTIONS = ["zuke-build/zuke", "actions/checkout"];
+
+/** A command that runs the repository's code or a package's. */
+const RUNS_CODE = /(?<![\w.-])(?:zuke|npm|npx|node)(?![\w-])/;
 
 /** The action rule (f) applies to. */
 const SCORECARD_ACTION = "ossf/scorecard-action";
@@ -102,6 +119,46 @@ function actionName(step: YamlMap): string | undefined {
 function stepsOf(job: YamlMap): YamlMap[] {
   const steps = job.entries.get("steps");
   return steps?.kind === "seq" ? steps.items.flatMap((s) => (s.kind === "map" ? [s] : [])) : [];
+}
+
+/** Whether a step uses `action`, in any case, as GitHub reads the name. */
+function usesAction(step: YamlMap, action: string): boolean {
+  const name = actionName(step)?.toLowerCase();
+  return name === action || (name?.startsWith(`${action}/`) ?? false);
+}
+
+/** Whether the workflow starts on a push of tags and on nothing else. */
+function onlyOnTags(on: YamlNode | undefined): boolean {
+  const triggers = asMap(on)?.entries;
+  const push = asMap(triggers?.get("push"))?.entries;
+  return triggers?.size === 1 && push?.size === 1 && push.has("tags");
+}
+
+/**
+ * An artifact may hold what a pull request's code wrote. So only a workflow
+ * that starts on a push of tags takes one, and only from its own run.
+ */
+function checkDownload(at: string, step: YamlMap, on: YamlNode | undefined, errors: string[]): void {
+  if (!usesAction(step, DOWNLOAD_ARTIFACT)) return;
+  if (!onlyOnTags(on)) errors.push(`${at}: uses ${DOWNLOAD_ARTIFACT} in a workflow that starts on more than a push of tags`);
+  for (const input of asMap(step.entries.get("with"))?.entries.keys() ?? []) {
+    if (OTHER_RUN_INPUTS.has(input.toLowerCase())) errors.push(`${at}: ${DOWNLOAD_ARTIFACT} has "${input}", which takes files of another run`);
+  }
+}
+
+/** (g): a job that can change what the project publishes has no checkout and runs no code of the repository or of a package. */
+function checkPublishing(where: string, job: YamlMap, errors: string[]): void {
+  const permissions = asMap(job.entries.get("permissions"));
+  const scope = PUBLISHING_SCOPES.find((s) => scalarValue(permissions?.entries.get(s)) === "write");
+  if (scope === undefined) return;
+  stepsOf(job).forEach((step, index) => {
+    const at = `${where} step ${index + 1}`;
+    for (const action of CHECKOUT_ACTIONS) {
+      if (usesAction(step, action)) errors.push(`${at}: (g) a job with ${scope}: write uses ${action}`);
+    }
+    const code = RUNS_CODE.exec(scalarValue(step.entries.get("run")) ?? "")?.[0];
+    if (code !== undefined) errors.push(`${at}: (g) a job with ${scope}: write runs ${code}`);
+  });
 }
 
 /**
@@ -227,6 +284,8 @@ function checkWorkflow(file: string, text: string): string[] {
     if (permissions === undefined) errors.push(`${file}: ${where}: has no permissions block of its own`);
     else checkPermissions(file, where, name, permissions, errors);
 
+    checkPublishing(`${file}: ${where}`, job, errors);
+
     checkUses(file, where, job.entries.get("uses"), errors);
     const steps = job.entries.get("steps");
     const stepList = steps?.kind === "seq" ? steps.items : [];
@@ -243,6 +302,7 @@ function checkWorkflow(file: string, text: string): string[] {
         return;
       }
       checkUses(file, at, step.entries.get("uses"), errors);
+      checkDownload(`${file}: ${at}`, step, root.entries.get("on"), errors);
       if (untrusted.length > 0) {
         const on = untrusted.join(", ");
         if (asMap(step.entries.get("with"))?.entries.has("ref")) errors.push(`${file}: ${at}: passes a ref on ${on}`);
@@ -273,7 +333,7 @@ const workflowFiles = readdirSync(WORKFLOWS).filter((f) => f.endsWith(".yml") ||
 
 describe("the repository's workflows", () => {
   it("finds every generated workflow", () => {
-    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "scorecard.yml", "website.yml"]));
+    expect(workflowFiles).toEqual(expect.arrayContaining(["ai-review.yml", "ci.yml", "release.yml", "scorecard.yml", "website.yml"]));
   });
 
   it.each(workflowFiles)("%s passes every rule", (file) => {
@@ -442,7 +502,6 @@ describe("the repository's workflows", () => {
           const where = `${file} job ${name}`;
           const uses = scalarValue(step.entries.get("uses")) ?? "";
           const run = scalarValue(step.entries.get("run")) ?? "";
-          expect(uses.startsWith("actions/download-artifact@"), where).toBe(false);
           expect(run, where).not.toContain("gh run download");
           expect(run, where).not.toContain("/actions/artifacts");
           if (privileged) expect(uses.startsWith("actions/github-script@"), where).toBe(false);
@@ -495,6 +554,7 @@ function workflow(on: string, steps: string, jobExtra = "      permissions:\n   
 }
 
 const PUSH = "\n  push:\n    branches:\n      - main";
+const TAGS = "\n  push:\n    tags:\n      - v*";
 
 describe("rule (a): every action is pinned to a commit with its version", () => {
   it("passes a pinned action and a local one", () => {
@@ -545,7 +605,10 @@ describe("rule (c): write grants stay inside the allowlist", () => {
 
   it("refuses contents: write on any job, even an allowlisted one", () => {
     const text = workflow(PUSH, `      - uses: ${ZUKE}`, grant("        contents: write")).replace("  build:", "  review:");
-    expect(checkWorkflow("ai-review.yml", text)).toEqual(['ai-review.yml: job review: grants "contents: write" outside the allowlist']);
+    expect(checkWorkflow("ai-review.yml", text)).toEqual([
+      'ai-review.yml: job review: grants "contents: write" outside the allowlist',
+      "ai-review.yml: job review step 1: (g) a job with contents: write uses zuke-build/zuke",
+    ]);
   });
 
   it("refuses issues: write on review", () => {
@@ -564,6 +627,11 @@ describe("rule (c): write grants stay inside the allowlist", () => {
     expect(checkWorkflow("ci.yml", text.replace("  build:", "  analysis:"))).toEqual([
       'ci.yml: job analysis: grants "id-token: write" outside the allowlist',
     ]);
+  });
+
+  it("refuses contents: write on release.yml's build job", () => {
+    const text = workflow(TAGS, "      - run: echo hi", grant("        contents: write"));
+    expect(checkWorkflow("release.yml", text)).toEqual(['release.yml: job build: grants "contents: write" outside the allowlist']);
   });
 
   it("refuses pull-requests: write on a job in a new workflow", () => {
@@ -740,6 +808,58 @@ describe("rule (f): a Scorecard job runs the Scorecard alone", () => {
     expect(checkWorkflow("scorecard.yml", `${scorecard(good)}\n${second}\n`)).toEqual([
       'scorecard.yml: job other: grants "id-token: write" outside the allowlist',
       "scorecard.yml: job other: (f) holds id-token: write beside a Scorecard job",
+    ]);
+  });
+});
+
+describe("rule (g): a job that publishes runs no code of the repository", () => {
+  const publish = (scope: string, steps: string): string =>
+    workflow(TAGS, steps, `      permissions:\n        ${scope}: write\n`).replace("  build:", "  publish:");
+
+  it("passes a job that only calls gh", () => {
+    expect(checkWorkflow("release.yml", publish("contents", '      - run: gh release view "$GITHUB_REF_NAME"'))).toEqual([]);
+  });
+
+  describe.each(["contents", "attestations"])("with %s: write", (scope) => {
+    it.each([
+      ["zuke-build/zuke", `uses: ${ZUKE}`, "uses zuke-build/zuke"],
+      ["actions/checkout", `uses: actions/checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
+      ["actions/checkout in capitals", `uses: Actions/Checkout@${SHA} # v7.0.1`, "uses actions/checkout"],
+      ["./zuke", "run: ./zuke releaseAssets", "runs zuke"],
+      ["npm", "run: cd x && npm ci", "runs npm"],
+      ["npx", "run: npx tsc", "runs npx"],
+      ["node", "run: node build.ts", "runs node"],
+    ])("refuses %s", (_, step, problem) => {
+      expect(checkWorkflow("release.yml", publish(scope, `      - ${step}`))).toEqual([
+        `release.yml: job publish step 1: (g) a job with ${scope}: write ${problem}`,
+      ]);
+    });
+  });
+});
+
+describe("the rule on actions/download-artifact", () => {
+  const download = (input = ""): string =>
+    `      - uses: actions/download-artifact@${SHA} # v8.0.2\n        with:\n          name: release\n${input}`;
+
+  it("passes files of the same run on a push of tags", () => {
+    expect(checkWorkflow("t.yml", workflow(TAGS, download()))).toEqual([]);
+  });
+
+  it.each([
+    ["pull_request", "\n  pull_request:"],
+    ["a push of branches", PUSH],
+    ["any push", " push"],
+    ["a push of tags and branches", `${TAGS}\n    branches:\n      - main`],
+    ["tags and another trigger", `${TAGS}\n  workflow_dispatch:`],
+  ])("refuses it on %s", (_, on) => {
+    expect(checkWorkflow("t.yml", workflow(on, download()))).toEqual([
+      "t.yml: job build step 1: uses actions/download-artifact in a workflow that starts on more than a push of tags",
+    ]);
+  });
+
+  it.each(["run-id", "github-token", "repository", "Run-ID"])("refuses %s on a push of tags", (input) => {
+    expect(checkWorkflow("t.yml", workflow(TAGS, download(`          ${input}: x\n`)))).toEqual([
+      `t.yml: job build step 1: actions/download-artifact has "${input}", which takes files of another run`,
     ]);
   });
 });
