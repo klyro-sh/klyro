@@ -8,7 +8,7 @@ import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { buildProgram } from "../src/cli.js";
-import { parsePullRef } from "../src/github/refs.js";
+import { ChangeRefError, parsePullRef } from "../src/github/refs.js";
 import { TRIAGE_FOLLOW_TRIAGE_ONLY } from "../src/owner-only.js";
 import { readTriageChanges } from "../src/sessions/triage-change.js";
 import { FakeGitHub, type FakePull } from "./fake-github.js";
@@ -39,16 +39,21 @@ async function world(options: Options = {}) {
   );
   /** Changes the pull request's answer, or replaces it. */
   const read: { answer?: (body: Record<string, any>) => Response } = {};
+  /** What GitHub says, with a 403, when the label is set; the fake's own answer when missing. */
+  const label: { refusal?: string } = {};
   const fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+    if (label.refusal !== undefined && init?.method === "POST" && new URL(String(input)).pathname.endsWith("/issues/7/labels")) return Response.json({ message: label.refusal }, { status: 403 });
     const answer = await gh.fetch(input, init);
     if (read.answer === undefined || !new URL(String(input)).pathname.endsWith("/pulls/7")) return answer;
     return read.answer((await answer.json()) as Record<string, any>);
   }) as typeof globalThis.fetch;
   const runner = fakeRunner(() => undefined);
+  // A wait for the lock lets the other command go on, and time never runs out.
+  const clock = { now: () => new FakeClock().now(), sleep: () => new Promise<void>((resolve) => setImmediate(resolve)) };
   const follow = async (...args: string[]): Promise<string> => {
     let out = "";
     const program = buildProgram({
-      env, paths, run: runner.run, fail: () => {}, interactive: async () => 0, github: { fetch, throttle: false }, clock: new FakeClock(),
+      env, paths, run: runner.run, fail: () => {}, interactive: async () => 0, github: { fetch, throttle: false }, clock,
       out: (text) => {
         out += text;
       },
@@ -59,7 +64,7 @@ async function world(options: Options = {}) {
   };
   const file = join(paths.stateDir, "triage-changes.json");
   return {
-    gh, pull, paths, file, follow, read, processes: runner.calls,
+    gh, pull, paths, file, follow, read, label, processes: runner.calls,
     text: () => readFile(file, "utf8").catch(() => undefined),
     writes: () => gh.requests.filter((r) => r.method !== "GET" && r.path !== "/graphql").map((r) => `${r.method} ${r.path}`),
   };
@@ -122,12 +127,13 @@ describe("klyro triage follow", () => {
 
   it("keeps the record when the label fails, says why, escaped, and sets it on the next run", async () => {
     const w = await world();
-    w.gh.failAddLabels = true;
+    w.label.refusal = `zz-no${ESC}[2Jright`;
     const message = await failure(w.follow(LINK));
-    expect(message).toMatch(/^O\/Klyro#7 is on record as the triage's, but the label klyro:triage is not set: .*fake: adding labels failed.* Run the same command again to set it\.$/);
+    expect(message).toMatch(/^O\/Klyro#7 is on record as the triage's, but the label klyro:triage is not set: .*zz-no\\u001b\[2Jright.* Run the same command again to set it\.$/);
+    expect(message).not.toContain(ESC);
     const before = await w.text();
     expect(before).toContain("O/Klyro#7");
-    w.gh.failAddLabels = false;
+    delete w.label.refusal;
     expect(await w.follow(LINK)).toBe(`${ALREADY} The label klyro:triage was missing and is set again.\n`);
     expect(await w.text()).toBe(before);
   });
@@ -189,6 +195,7 @@ describe("what klyro triage follow refuses", () => {
     const message = await failure(w.follow(text));
     expect(message).toContain("is not a pull request: use owner/repo#123 or its link, https://github.com/owner/repo/pull/123, with nothing after the number");
     expect(message).not.toContain(ESC);
+    expect(() => parsePullRef(text)).toThrow(ChangeRefError);
     expect(w.gh.requests).toEqual([]);
   });
 
