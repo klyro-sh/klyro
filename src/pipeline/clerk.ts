@@ -136,7 +136,7 @@ const REVIEW_WORDS: Readonly<Record<ReviewDecision, string>> = {
 };
 
 export { errorReason } from "./errors.js";
-export { isClerkMergeQuestion, isTicketMergeQuestion, mergeQuestionId } from "./merge-hold.js";
+export { isAnyClerkMergeQuestion, isTicketMergeQuestion, mergeQuestionId } from "./merge-hold.js";
 
 /**
  * Activity states in which a manager will act on events. A quiet one may be in

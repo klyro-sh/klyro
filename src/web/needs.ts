@@ -1,6 +1,6 @@
 import { type Decision, isTriageQuestion } from "../decisions/model.js";
 import type { Notice } from "../identity/notices.js";
-import { isClerkMergeQuestion } from "../pipeline/merge-hold.js";
+import { isAnyClerkMergeQuestion } from "../pipeline/merge-hold.js";
 import type { Escalation } from "../pipeline/state.js";
 import { type ChangeRef, formatChangeRef, formatTicketRef, parseTicketRef, type TicketRef } from "../refs.js";
 import { shown } from "../shown.js";
@@ -49,7 +49,7 @@ export class NeedNames {
   /** A decision, by what it asks for; one about a pull request of the triage is on no track. Its question is not cut: it holds 300 characters at most. */
   decision(d: Decision): NeedAbout {
     const { id, question, track, ticket, trust, repoTrust } = d.posted;
-    const label = isClerkMergeQuestion(d) ? "Merge" : trust !== undefined || repoTrust !== undefined ? "Folder trust" : "Decision";
+    const label = isAnyClerkMergeQuestion(d) ? "Merge" : trust !== undefined || repoTrust !== undefined ? "Folder trust" : "Decision";
     return { id, label, title: safeText(question), ...(isTriageQuestion(d) ? {} : this.track(track).field), ...(ticket !== undefined ? this.ticket(ticket).field : {}), since: d.postedAt };
   }
 

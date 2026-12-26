@@ -133,14 +133,14 @@ export class MergeHoldKeeper {
   }
 }
 
-/** Whether the clerk asked this decision: may a PR merge? True for a PR of the triage too, so a ticket's approval or hold is read with `isTicketMergeQuestion`. */
-export function isClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
+/** Whether the clerk asked this decision: may a PR merge? Any PR, one of the triage too: a ticket's approval, hold or settings are read with `isTicketMergeQuestion`. */
+export function isAnyClerkMergeQuestion(decision: Pick<Decision, "posted">): boolean {
   return decision.posted.session === "clerk" && decision.posted.kind === "approval" && decision.posted.id.startsWith("merge-");
 }
 
 /** Whether the clerk asked this decision about the PR of a ticket: the only merge questions whose answer approves or holds a ticket's merge. */
 export function isTicketMergeQuestion(decision: Pick<Decision, "posted">): boolean {
-  return isClerkMergeQuestion(decision) && !isTriageQuestion(decision);
+  return isAnyClerkMergeQuestion(decision) && !isTriageQuestion(decision);
 }
 
 /** Whether GitHub's merge state lets the clerk merge this PR. */
