@@ -11,7 +11,7 @@ import { useTrackNames } from "../track-names";
 import { usePoll } from "../usePoll";
 import { AccessSection, type ConfigSource, useConfig, useRemote } from "./Admin";
 import { Roles } from "./Roles";
-import { AREAS, areaOf, GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
+import { GENERAL_GROUPS, HOUSEKEEPING_GROUPS, searchSettings, sectionHref, sectionLabelOf, SECTIONS, settingHref, withRuntimes } from "./settings/areas";
 import { ConfigFile } from "./settings/ConfigFile";
 import { ConfigGroups, ConfigSection } from "./settings/ConfigSection";
 import type { SettingResult as Result } from "./settings/bar-state";
@@ -157,7 +157,7 @@ function SearchResults({ hits, go }: { hits: readonly string[]; go: (event: Mous
               <a href={settingHref(key)} onClick={(e) => go(e, settingHref(key))}>
                 {helpOf(key).title}
               </a>
-              <span className="muted small">{AREAS.find((area) => area.id === (areaOf(key) ?? "general"))?.label}</span>
+              <span className="muted small">{sectionLabelOf(key)}</span>
             </li>
           ))}
         </ul>

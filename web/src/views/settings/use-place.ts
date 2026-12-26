@@ -1,6 +1,6 @@
 import { type MouseEvent, type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { useNarrow } from "../../narrow";
-import { areaOf, CONFIG_FILE_ADDRESS, CONFIG_FILE_PART, SECTIONS, type SectionId } from "./areas";
+import { areaOf, CONFIG_FILE_ADDRESS, CONFIG_FILE_PART, CONFIG_FILE_SECTION, SECTIONS, type SectionId } from "./areas";
 import { firstControl } from "./drafts";
 
 /** The field of history.state that marks an entry the list opened: the entry before it is the list. */
@@ -40,7 +40,7 @@ function readPlace(how: Pick<Place, "arrival" | "from" | "followed">): Place {
   const area = setting === undefined ? undefined : areaOf(setting);
   if (area !== undefined) return { section: area, setting, scope: params.get("in") ?? undefined, ...how };
   const named = params.get("section") ?? "";
-  if (named === CONFIG_FILE_ADDRESS) return { section: "general", part: CONFIG_FILE_PART, ...how };
+  if (named === CONFIG_FILE_ADDRESS) return { section: CONFIG_FILE_SECTION, part: CONFIG_FILE_PART, ...how };
   return { section: FORMER_SECTIONS.get(named) ?? SECTIONS.find((s) => s.id === named)?.id, ...how };
 }
 

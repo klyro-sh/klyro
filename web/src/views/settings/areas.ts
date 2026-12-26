@@ -151,11 +151,17 @@ export function namesRuntime(key: string): boolean {
   return /(?:^defaultRuntime|\.runtime|\.blindPickRuntime|\.agentRuntimes\.[^.]+)$/.test(key);
 }
 
+/** The section with the config file part, which lists the keys with no row. */
+export const CONFIG_FILE_SECTION: AreaId = "general";
+
 /** The area a setting belongs to, or undefined when no area on this page shows it. */
 export function areaOf(key: string): AreaId | undefined {
   if (ofOtherRuntime(key)) return "safety";
   return AREAS.find((area) => (area.keys as readonly string[]).includes(key))?.id;
 }
+
+/** The name of the section a setting's address opens. */
+export const sectionLabelOf = (key: string): string | undefined => AREAS.find((area) => area.id === (areaOf(key) ?? CONFIG_FILE_SECTION))?.label;
 
 /** A setting's own address, or that of General's config file part for a key with no row on this page. `scope` is the row's track ref or helper agent name. */
 export function settingHref(key: string, scope?: string): string {
