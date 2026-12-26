@@ -185,7 +185,7 @@ export async function runScan(options: ScanOptions): Promise<ScanRecord> {
   const missing = await checked.fetch([head]);
   if (missing !== undefined) throw new ScanError(missing);
   const base = await baseIn(checked.git);
-  const copy = raw(checked.git);
+  const copy = gitOutput(checked.git);
   const mergeBase = (await copy(["merge-base", base, head])).trim();
   const changed = (await copy(["diff", "--name-only", "--diff-filter=d", "-z", SUBMODULE_COMMITS, mergeBase, head])).split("\0").filter((f) => f !== "");
   const diffArgs = ["-c", "core.quotePath=false", "diff", ...PLAIN_DIFF, "-U0", mergeBase, head];
@@ -216,11 +216,11 @@ function stdoutOf(args: readonly string[], result: RunResult): string {
   return result.stdout;
 }
 
-const raw = (on: WorktreeGit) => async (args: readonly string[]) => stdoutOf(args, await on(args, 60_000));
+const gitOutput = (on: WorktreeGit) => async (args: readonly string[]) => stdoutOf(args, await on(args, 60_000));
 
 /** The worktree's HEAD, with every tracked change committed. */
 async function worktreeTarget({ worktree, base }: WorktreeScan): Promise<ScanTarget> {
-  const inWorktree = raw(worktree.git);
+  const inWorktree = gitOutput(worktree.git);
   const [owner, name] = repoOfRemote(await inWorktree(["remote", "get-url", "origin"]))?.split("/") ?? [];
   if (owner === undefined || name === undefined) throw new ScanError("the origin remote is not a GitHub repository");
   const head = (await inWorktree(["rev-parse", "HEAD"])).trim();
