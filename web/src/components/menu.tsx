@@ -52,6 +52,8 @@ export function placePopover(anchor: AnchorRect, size: Size, viewport: Size): Pl
 
 export type MenuItem = {
   label: string;
+  /** A second line that says what the item does: its description, not part of its name. */
+  hint?: string | undefined;
   onSelect(): void;
   disabled?: boolean | undefined;
   tone?: "danger" | undefined;
@@ -191,6 +193,8 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
               type="button"
               role="menuitem"
               className={classes("k-menu-item", item.tone === "danger" && "k-menu-item-danger")}
+              aria-labelledby={item.hint === undefined ? undefined : `${menuId}-${index}-label`}
+              aria-describedby={item.hint === undefined ? undefined : `${menuId}-${index}-hint`}
               aria-disabled={item.disabled === true ? "true" : undefined}
               onClick={() => {
                 if (item.disabled === true) return;
@@ -198,7 +202,16 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
                 close();
               }}
             >
-              {item.label}
+              {item.hint === undefined ? (
+                item.label
+              ) : (
+                <>
+                  <span id={`${menuId}-${index}-label`}>{item.label}</span>
+                  <span id={`${menuId}-${index}-hint`} className="k-menu-item-hint">
+                    {item.hint}
+                  </span>
+                </>
+              )}
             </button>
           ))}
         </div>

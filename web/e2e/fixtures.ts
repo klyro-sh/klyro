@@ -550,7 +550,13 @@ export const OPEN_SESSION = `klyro-worker-${TOKEN}`;
 /** Only the first worker runs: the navigation counts the running ones on every view. */
 export const sessionsList = {
   sessions: [
-    { ...sessions[0], title: LONG_TITLE, activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` } },
+    {
+      ...sessions[0],
+      title: LONG_TITLE,
+      activity: { ...sessions[0].activity, detail: `${LONG_TITLE}? ${LONG_REF} ${LONG_TITLE}` },
+      // With a pull request, so its header has every button it can have.
+      related: [...sessions[0].related.filter((r) => r.kind !== "change"), { kind: "change", label: "klyro-sh/klyro#4243", href: "https://github.com/klyro-sh/klyro/pull/4243" }],
+    },
     sessions[1],
     { name: "klyro-worker-klyro-sh-klyro-168", role: "worker", ref: "klyro-sh/klyro#168", state: "exited", startedAt: EARLIER, attach: "klyro session attach klyro-worker-klyro-sh-klyro-168", track: TRACK, title: "Add a short ticket" },
     { name: `klyro-worker-${TOKEN}-2`, role: "worker", ref: LONG_REF, state: "exited", startedAt: EARLIER, attach: `klyro session attach klyro-worker-${TOKEN}-2`, track: LONG_REF },
@@ -1084,7 +1090,7 @@ const phoneNow = {
   ],
 } satisfies NowView;
 
-/** What a dialog's preview shows, and Peek: lines wider than a phone. phone.ts allows each only with the body that changes nothing. */
+/** What a dialog's preview shows, and a session's last lines: lines wider than a phone. phone.ts allows each only with the body that changes nothing. */
 const runnerPeek = {
   command: "klyro runner --peek",
   text: "What the runner would claim now; nothing changed.",

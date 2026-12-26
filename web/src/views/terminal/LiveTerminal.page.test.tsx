@@ -92,19 +92,19 @@ async function open(name: string) {
 }
 
 describe("the open session's header and its live terminal", () => {
-  it("opens the terminal's find field with Find and moves the focus there, again while it is open", async () => {
+  it("opens the terminal's find field with Search terminal and moves the focus there, again while it is open", async () => {
     const pane = await open("m1");
     const field = () => pane.queryByRole("searchbox", { name: "Find in the terminal" });
     expect(field()).toBeNull();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(field()).toBeTruthy();
     expect(document.activeElement).toBe(field());
     (document.activeElement as HTMLElement).blur();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(document.activeElement).toBe(field());
     fireEvent.click(pane.getByRole("button", { name: "Close" }));
     expect(field()).toBeNull();
-    fireEvent.click(pane.getByRole("button", { name: "Find" }));
+    fireEvent.click(pane.getByRole("button", { name: "Search terminal" }));
     expect(document.activeElement).toBe(field());
     // Another session's terminal starts without it.
     fireEvent.click(screen.getByRole("button", { name: /^Manager/, pressed: false }));
@@ -129,12 +129,12 @@ describe("the open session's header and its live terminal", () => {
   it.each([
     ["Copied", "good", async () => {}],
     ["Could not copy", "bad", async () => Promise.reject(new Error("refused"))],
-  ] as const)("copies the attach command and says %s", async (message, tone, write) => {
+  ] as const)("copies the terminal command and says %s", async (message, tone, write) => {
     const writeText = vi.fn(write);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const pane = await open("w5");
     fireEvent.click(pane.getByRole("button", { name: "More" }));
-    fireEvent.click(screen.getByRole("menuitem", { name: "Copy attach command" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Copy terminal command" }));
     await flush();
     expect(writeText).toHaveBeenCalledWith("klyro session attach w5");
     expect(screen.getByText(message).closest(".k-toast")?.classList.contains(`k-toast-${tone}`)).toBe(true);

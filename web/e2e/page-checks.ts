@@ -102,7 +102,7 @@ export function clipped(): Problem[] {
 }
 
 /** `overlap`: two visible interactive elements whose boxes cross by more than 1px on both axes, where neither holds the other. */
-export function overlap(): Problem[] {
+export function overlap(within = "body"): Problem[] {
   const name = (el: Element): string => {
     if (el.id !== "") return `#${el.id}`;
     const classes = [...el.classList].map((c) => `.${c}`).join("");
@@ -111,6 +111,7 @@ export function overlap(): Problem[] {
   };
   const items: Array<{ el: Element; r: DOMRect }> = [];
   for (const el of document.querySelectorAll('a[href], button, input, .k-select, textarea, [tabindex]:not([tabindex="-1"])')) {
+    if (el.closest(within) === null) continue;
     const style = getComputedStyle(el);
     const r = el.getBoundingClientRect();
     if (style.visibility === "hidden" || style.display === "none" || r.width === 0 || r.height === 0) continue;
@@ -357,6 +358,20 @@ export function stuckSideways(selector: string): Problem[] {
   const moved = box.scrollLeft > before;
   box.scrollLeft = before;
   return moved ? [] : [{ selector, detail: `does not scroll sideways: scrollWidth ${box.scrollWidth}, clientWidth ${box.clientWidth}` }];
+}
+
+/** `session-open`: the open session's title and its buttons do not share one line, or the buttons take more than one. */
+export function sessionHeadLine(): Problem[] {
+  const selector = ".session-tools";
+  const tools = document.querySelector(selector)?.getBoundingClientRect();
+  const text = document.querySelector(".session-head-text")?.getBoundingClientRect();
+  const tops = [...document.querySelectorAll(`${selector} a, ${selector} button`)].map((el) => el.getBoundingClientRect().top);
+  if (tools === undefined || text === undefined || tops.length === 0) return [{ selector, detail: "missing" }];
+  const out: Problem[] = [];
+  if (tools.top >= text.bottom) out.push({ selector, detail: `starts at ${tools.top}px, under the title, which ends at ${text.bottom}px` });
+  const apart = Math.max(...tops) - Math.min(...tops);
+  if (apart > 1) out.push({ selector, detail: `its controls stand ${apart}px apart, not on one line` });
+  return out;
 }
 
 /** `field-text`: the field `selector` finds, which `smallFieldText` leaves out as it stands out of sight, has text under `least` px, or is not there. */

@@ -231,6 +231,8 @@ function stubWidth(width: number) {
 describe("Sessions page", () => {
   const FIVE = "klyro-worker-o-r-5-aaa";
   const TRIAGE = "klyro-triage";
+  /** Every item More can have. */
+  const ALL = ["Show the last lines", "Send a message", "Choose an option", "Copy terminal command"];
   let answer: unknown;
   let kept: Map<string, string>;
   let window_: ReturnType<typeof stubWidth>;
@@ -281,7 +283,7 @@ describe("Sessions page", () => {
   };
   const more = () => {
     fireEvent.click(pane().getByRole("button", { name: "More" }));
-    return screen.getAllByRole("menuitem").map((i) => i.textContent);
+    return screen.getAllByRole("menuitem").map((i) => document.getElementById(i.getAttribute("aria-labelledby") ?? "")?.textContent);
   };
 
   it("lists what each session works on and does, by track, the manager first, with no session name and no detail", async () => {
@@ -415,7 +417,7 @@ describe("Sessions page", () => {
     expect(terminal.title).toBe(FIVE);
     expect(pane().getByRole("heading", { level: 2 }).textContent).toBe(FIVE);
     expect(pane().getByText("not listed")).toBeTruthy();
-    expect(more()).toEqual(["Copy attach command"]);
+    expect(more()).toEqual(["Copy terminal command"]);
   });
 
   it("says in the header what the session is and does, its whole detail as text, and links only to https", async () => {
@@ -429,34 +431,47 @@ describe("Sessions page", () => {
     expect(document.querySelector(".session-detail")?.textContent).toBe(detail);
     expect(document.querySelector("img")).toBeNull();
     expect(document.querySelector(".session-head")?.textContent).not.toContain(FIVE);
-    expect(pane().getAllByRole("link").map((a) => [a.textContent, a.getAttribute("href")])).toEqual([
-      ["Ticket", "https://github.com/o/r/issues/5"],
-      ["Pull request", "https://github.com/o/r/pull/15"],
+    const outside = () => pane().queryAllByRole("link").map((a) => [a.textContent, a.getAttribute("href"), a.getAttribute("target"), a.getAttribute("rel")]);
+    expect(outside()).toEqual([
+      ["Ticket on GitHub (opens in a new tab)", "https://github.com/o/r/issues/5", "_blank", "noopener noreferrer"],
+      ["Pull request (opens in a new tab)", "https://github.com/o/r/pull/15", "_blank", "noopener noreferrer"],
     ]);
+    for (const name of ["Ticket on GitHub (opens in a new tab)", "Pull request (opens in a new tab)"]) expect(pane().getByRole("link", { name })).toBeTruthy();
     const bad = [{ kind: "track", label: "x", href: "javascript:alert(1)" }];
     const good = [{ kind: "track", label: "x", href: "https://github.com/o/r/issues/1" }];
-    for (const [related, names] of [[bad, []], [good, ["Track"]]] as const) {
+    for (const [related, names] of [[bad, []], [good, ["Track on GitHub (opens in a new tab)"]]] as const) {
       await readAgain({ sessions: SESSIONS.map((s) => (s.role === "manager" ? { ...s, related } : s)) });
       fireEvent.click(list().getByRole("button", { name: /^Manager/ }));
-      expect(pane().queryAllByRole("link").map((a) => a.textContent)).toEqual(names);
+      expect(outside().map(([text]) => text)).toEqual(names);
     }
+    const issue = "https://linear.app/example/issue/APP-5";
+    await readAgain({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, ref: "linear:example:o/r:APP-5", title: "In Linear", related: [{ kind: "ticket", label: "APP-5", href: issue }] } : s)) });
+    fireEvent.click(list().getByRole("button", { name: /^In Linear/ }));
+    expect(outside()).toEqual([["Ticket on Linear (opens in a new tab)", issue, "_blank", "noopener noreferrer"]]);
   });
 
-  it.each([1280, 720])("offers Stop for every session, and in More what its state allows, each with its dialog and command, at %ipx", async (width) => {
+  it.each([1280, 720])("offers Stop session for every session, and in More what its state allows, each with its dialog and command, at %ipx", async (width) => {
     window_.resize(width);
-    await show();
+    // As over Tailscale with remote.full on, where More has every item.
+    render(
+      <ActionHost remote full>
+        <SessionsWorkspace remote={false} />
+      </ActionHost>,
+    );
+    await flush();
     fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
-    fireEvent.click(pane().getByRole("button", { name: "Stop" }));
+    fireEvent.click(pane().getByRole("button", { name: "Stop session" }));
     const stop = screen.getByRole("dialog");
     expect(within(stop).getAllByRole("checkbox")).toHaveLength(2);
     expect(stop.textContent).toContain(`klyro session stop ${FIVE}`);
     fireEvent.click(within(stop).getByRole("button", { name: "Cancel" }));
 
-    expect(more()).toEqual(["Peek", "Send a message", "Choose an option", "Copy attach command"]);
+    expect(within(stop).getByRole("button", { name: "Stop session" })).toBeTruthy();
+    expect(more()).toEqual(ALL);
     for (const [item, title, command] of [
       ["Send a message", `Send a message to ${FIVE}`, undefined],
       ["Choose an option", `Choose an option in ${FIVE}`, `klyro session choose ${FIVE} 1`],
-      ["Peek", `Peek at ${FIVE}`, `klyro session peek ${FIVE} --lines 40`],
+      ["Show the last lines", `The last lines of ${FIVE}`, `klyro session peek ${FIVE} --lines 40`],
     ] as const) {
       if (screen.queryByRole("menu") === null) more();
       fireEvent.click(screen.getByRole("menuitem", { name: item }));
@@ -468,15 +483,37 @@ describe("Sessions page", () => {
       expect(screen.queryByRole("dialog")).toBeNull();
     }
 
-    for (const [state, items] of [["exited", ["Peek", "Copy attach command"]], ["gone", ["Copy attach command"]]] as const) {
+    for (const [state, items] of [["exited", ["Show the last lines", "Copy terminal command"]], ["gone", ["Copy terminal command"]]] as const) {
       await readAgain({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, state } : s)) });
-      expect(pane().getByRole("button", { name: "Stop" })).toBeTruthy();
+      expect(pane().getByRole("button", { name: "Stop session" })).toBeTruthy();
       expect(more()).toEqual(items);
       fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
     }
   });
 
-  it("shows the read-only screen over Tailscale, with no Find, no Stop and only the copy in More", async () => {
+  it("leaves the last lines out of More on localhost while the live terminal shows them, and says what each item does", async () => {
+    await show();
+    fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
+    for (const [change, items] of [
+      [{}, ["Send a message", "Choose an option", "Copy terminal command"]],
+      [{ state: "exited" }, ["Show the last lines", "Copy terminal command"]],
+      [{ state: "gone" }, ["Copy terminal command"]],
+      // tmux still has it, but its program ended.
+      [{ activity: { state: "exited" } }, ALL],
+    ] as const) {
+      await readAgain({ sessions: SESSIONS.map((s) => (s.name === FIVE ? { ...s, ...change } : s)) });
+      expect(more()).toEqual(items);
+      if (items !== ALL) fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    }
+    expect(screen.getAllByRole("menuitem").map((item) => document.getElementById(item.getAttribute("aria-describedby") ?? "")?.textContent)).toEqual([
+      "The end of its screen, as plain text.",
+      "Several lines, typed into the session and submitted.",
+      "Answers a numbered menu on its screen.",
+      "Copies the command that opens this session in a terminal on Klyro's machine.",
+    ]);
+  });
+
+  it("shows the read-only screen over Tailscale, with no Search terminal, no Stop session and only the copy in More", async () => {
     await show(true);
     fireEvent.click(list().getByRole("button", { name: /^o\/r#5/ }));
     await flush();
@@ -485,8 +522,8 @@ describe("Sessions page", () => {
     expect(plain.tabIndex).toBe(0);
     expect(screen.queryByTestId("terminal")).toBeNull();
     expect(screen.getByRole("status").textContent).toMatch(/^Read-only over Tailscale/);
-    expect(pane().queryByRole("button", { name: "Find" })).toBeNull();
-    expect(pane().queryByRole("button", { name: "Stop" })).toBeNull();
-    expect(more()).toEqual(["Copy attach command"]);
+    expect(pane().queryByRole("button", { name: "Search terminal" })).toBeNull();
+    expect(pane().queryByRole("button", { name: "Stop session" })).toBeNull();
+    expect(more()).toEqual(["Copy terminal command"]);
   });
 });

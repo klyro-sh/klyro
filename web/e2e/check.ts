@@ -85,6 +85,7 @@ import {
   overlap,
   pageScroll,
   saveBarProblems,
+  sessionHeadLine,
   type Problem,
   smallFieldText,
   stuckSideways,
@@ -132,6 +133,8 @@ const ORIGIN = "http://localhost";
 const TAILSCALE_ORIGIN = "https://klyro.tail0000.ts.net";
 
 const HEIGHT = VIEWPORT_HEIGHT;
+/** The width at which `session-open` alone also opens the session: its title and all its buttons fit on one line there. */
+const ONE_LINE_WIDTH = 1440;
 
 const CHECKS = ["page-scroll", "escapes", "clipped", "overlap", "axe", "console"] as const;
 type CheckName = (typeof CHECKS)[number];
@@ -416,7 +419,7 @@ async function checkPage(
       ["page-scroll", await page.evaluate(pageScroll)],
       ["escapes", await page.evaluate(escapes)],
       ["clipped", await page.evaluate(clipped)],
-      ["overlap", await page.evaluate(overlap)],
+      ["overlap", await page.evaluate(overlap, "body")],
     ];
     await page.evaluate(axeCore.source);
     found.push(["axe", await page.evaluate(axeCheck)]);
@@ -723,7 +726,7 @@ async function lookProblems(browser: Browser): Promise<string[]> {
         // The page must really be in the fallback font, or this proves nothing.
         if ((await page.evaluate(fontMissing)).length === 0) return [{ selector: "body", detail: "Archivo loaded although its request was blocked" }];
         await toEnd(page, width);
-        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap))];
+        return [...(await page.evaluate(pageScroll)), ...(await page.evaluate(escapes)), ...(await page.evaluate(clipped)), ...(await page.evaluate(overlap, "body"))];
       },
       (context) => context.route("**/*.woff2", (route) => route.abort()),
     );
@@ -1336,7 +1339,8 @@ async function showSession(context: BrowserContext, page: Page, view: string, la
  * `session-open`: a session opened over Tailscale at each width, with `remote.full` on and off. The page must not
  * scroll sideways, let nothing past its edge and break no axe rule, with More closed and open; on a phone the terminal's
  * box scrolls sideways inside itself and each control is high enough to press; and no size sent for the session's window
- * is under 80 columns. A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
+ * is under 80 columns. No two buttons of the header overlap, and at ONE_LINE_WIDTH they share one line with the title.
+ * A phone's field and keys show only with `remote.full` on, where `writeProblems` checks
  * them, and that a wide window has no field and a terminal down to its column's end. The terminal's WebSocket is
  * answered here, with one screen. Not in CHECKS, so known-issues.json cannot allowlist it.
  */
@@ -1344,7 +1348,7 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
   const lines: string[] = [];
   for (const view of [SESSION_VIEWS.full, SESSION_VIEWS.read]) {
     for (const theme of THEMES) {
-      for (const width of WIDTHS) {
+      for (const width of [...WIDTHS, ONE_LINE_WIDTH]) {
         const label = `${view} ${theme} ${width}`;
         const problems: Problem[] = [];
         const { context, page, errors } = await open(browser, theme, width);
@@ -1370,11 +1374,14 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
             if (width <= 720) problems.push(...(await lowControls(page, selector)));
           };
           await layout("closed");
+          problems.push(...(await page.evaluate(overlap, ".session-tools")));
+          if (width === ONE_LINE_WIDTH) problems.push(...(await page.evaluate(sessionHeadLine)));
           if (width <= 720) problems.push(...(await page.evaluate(stuckSideways, ".terminal-screen")));
           await short(".k-list-detail-back");
           await short(".session-tools a, .session-tools button");
-          if (view === SESSION_VIEWS.full) problems.push(...(await writeProblems(page, width)));
-          else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
+          if (view === SESSION_VIEWS.full) {
+            if (width !== ONE_LINE_WIDTH) problems.push(...(await writeProblems(page, width)));
+          } else if ((await page.locator(".session-field, .session-keys").count()) > 0) problems.push({ selector: ".session-field, .session-keys", detail: "shows beside the read-only screen" });
           await page.getByRole("button", { name: "More", exact: true }).click();
           await page.getByRole("menu").waitFor({ timeout: STEP_MS });
           await layout("open");

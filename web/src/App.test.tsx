@@ -313,8 +313,8 @@ describe("over Tailscale with remote.full", () => {
     routes["GET /api/sessions"] = sessions;
     render(<App remote />);
     fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
-    expect(screen.getByRole("button", { name: "Stop" })).toBeTruthy();
-    expect(screen.getByRole("button", { name: "Find" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Stop session" })).toBeTruthy();
+    expect(screen.getByRole("button", { name: "Search terminal" })).toBeTruthy();
     expect((await screen.findByTestId("terminal")).textContent).toBe("klyro-worker-x live");
     expect(screen.queryByLabelText("Screen of o/r#2")).toBeNull();
     cleanup();
@@ -325,7 +325,7 @@ describe("over Tailscale with remote.full", () => {
     fireEvent.click(await screen.findByRole("button", { name: "o/r#2 Running" }));
     expect(await screen.findByLabelText("Screen of o/r#2")).toBeTruthy();
     expect(screen.queryByTestId("terminal")).toBeNull();
-    expect(screen.queryByRole("button", { name: "Stop" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop session" })).toBeNull();
   });
 
   it("loads the Sessions page, and leaves it, as a page with full on", async () => {

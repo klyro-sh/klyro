@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 // The in-page functions of ./zuke webcheck that check the look (web/e2e/page-checks.ts), over a page built here.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, saveBarProblems, smallFieldText, stuckSideways, tabBoxes, tabProblems, textLinkUnderline } from "../e2e/page-checks";
+import { boardBlocks, boardCards, boardColumns, boardHeadSpace, boardInside, boardStages, boardTools, controlHeights, controlHeightToken, dialogProblems, fontMissing, listDetailState, lowTargets, navigationProblems, overlap, saveBarProblems, sessionHeadLine, smallFieldText, stuckSideways, tabBoxes, tabProblems, textLinkUnderline } from "../e2e/page-checks";
 
 const ownVisibility = Object.getOwnPropertyDescriptor(Element.prototype, "checkVisibility");
 const ownFonts = Object.getOwnPropertyDescriptor(document, "fonts");
@@ -505,6 +505,25 @@ describe("session-open's own checks", () => {
     most = 300;
     expect(stuckSideways("#box")).toEqual([]);
     expect(left).toBe(0);
+  });
+
+  it("finds the header's buttons under the title or on two lines, and passes one line", () => {
+    const head = (tools: string, second: string) => {
+      layOut(`<div class="session-head-text" data-box="0,100,200,60"></div><div class="session-tools" data-box="${tools}"><a href="/x" data-box="220,115,90,26">a</a><button data-box="${second}">b</button></div>`);
+      return sessionHeadLine().map((p) => p.detail);
+    };
+    expect(head("220,115,300,26", "320,116,90,26")).toEqual([]);
+    expect(head("0,160,300,26", "320,115,90,26")).toEqual(["starts at 160px, under the title, which ends at 160px"]);
+    expect(head("220,115,300,60", "220,149,90,26")).toEqual(["its controls stand 34px apart, not on one line"]);
+    layOut("<main></main>");
+    expect(sessionHeadLine().map((p) => p.detail)).toEqual(["missing"]);
+  });
+
+  it("finds two of the header's buttons that overlap, and none outside it", () => {
+    allVisible();
+    layOut('<button data-box="0,0,50,20">x</button><button data-box="10,0,50,20">y</button><div class="session-tools"><button id="a" data-box="0,40,50,20">a</button><button id="b" data-box="45,40,50,20">b</button></div>');
+    expect(overlap(".session-tools").map((p) => p.selector)).toEqual(["#a"]);
+    expect(overlap()).toHaveLength(2);
   });
 });
 

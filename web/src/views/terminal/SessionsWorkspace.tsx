@@ -3,7 +3,7 @@ import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
 import { ago, read } from "../../api";
-import { Button, EmptyState, ErrorState, ListDetail, ListRow, LoadingState, Menu, type MenuItem, useChosen, useToast } from "../../components";
+import { Button, EmptyState, ErrorState, LinkButton, ListDetail, ListRow, LoadingState, Menu, type MenuItem, useChosen, useToast } from "../../components";
 import { useTrackNames } from "../../track-names";
 import { usePoll } from "../../usePoll";
 import { useNarrow } from "../../narrow";
@@ -139,10 +139,11 @@ function SessionPane({ name, rows, now, remote, running }: { name: string; rows:
 
 /** What the open session is and does, and what the owner can do with it. `row` is undefined once it is no longer listed. */
 function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow | undefined; now: number; onFind: (() => void) | undefined }) {
-  const { canAct, ask } = useActions();
+  const { canAct, remote, ask } = useActions();
   const toast = useToast();
   const { nameOf } = useTrackNames();
   const links = row === undefined ? {} : paneLinks(row);
+  const tracker = row?.ref.startsWith("linear:") === true ? "Linear" : "GitHub";
   const detail = row?.activity?.detail;
 
   const copy = async () => {
@@ -155,12 +156,16 @@ function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow
   };
   const more: MenuItem[] = [];
   if (canAct && row !== undefined && row.state !== "gone") {
-    more.push({ label: "Peek", onSelect: () => ask(specs.peek(name)) });
+    // On the localhost page the live terminal beside it shows a running session's last lines.
+    if (remote || sessionEnded(row)) more.push({ label: "Show the last lines", hint: "The end of its screen, as plain text.", onSelect: () => ask(specs.peek(name)) });
     if (row.state !== "exited") {
-      more.push({ label: "Send a message", onSelect: () => ask(specs.send(name)) }, { label: "Choose an option", onSelect: () => ask(specs.choose(name)) });
+      more.push(
+        { label: "Send a message", hint: "Several lines, typed into the session and submitted.", onSelect: () => ask(specs.send(name)) },
+        { label: "Choose an option", hint: "Answers a numbered menu on its screen.", onSelect: () => ask(specs.choose(name)) },
+      );
     }
   }
-  more.push({ label: "Copy attach command", onSelect: () => void copy() });
+  more.push({ label: "Copy terminal command", hint: "Copies the command that opens this session in a terminal on Klyro's machine.", onSelect: () => void copy() });
 
   return (
     <div className="session-head">
@@ -181,31 +186,37 @@ function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow
             </>
           )}
         </p>
-        {detail !== undefined && detail !== "" && <p className="session-detail">{detail}</p>}
       </div>
       <div className="session-tools">
-        {links.issue !== undefined && (
-          <a href={links.issue} target="_blank" rel="noopener noreferrer">
-            {row?.role === "manager" ? "Track" : "Ticket"}
-          </a>
+        {(links.issue !== undefined || links.pr !== undefined) && (
+          <div className="session-tools-group">
+            {links.issue !== undefined && (
+              <LinkButton size="sm" to={links.issue}>
+                {row?.role === "manager" ? "Track" : "Ticket"} on {tracker}
+              </LinkButton>
+            )}
+            {links.pr !== undefined && (
+              <LinkButton size="sm" to={links.pr}>
+                Pull request
+              </LinkButton>
+            )}
+          </div>
         )}
-        {links.pr !== undefined && (
-          <a href={links.pr} target="_blank" rel="noopener noreferrer">
-            Pull request
-          </a>
-        )}
-        {onFind !== undefined && (
-          <Button variant="secondary" onClick={onFind}>
-            Find
-          </Button>
-        )}
+        <div className="session-tools-group">
+          {onFind !== undefined && (
+            <Button variant="secondary" size="sm" onClick={onFind}>
+              Search terminal
+            </Button>
+          )}
+          <Menu label="More" items={more} />
+        </div>
         {canAct && row !== undefined && (
-          <Button variant="danger" onClick={() => ask(specs.stop(name, row.role === "worker"))}>
-            Stop
+          <Button variant="danger" size="sm" onClick={() => ask(specs.stop(name, row.role === "worker"))}>
+            Stop session
           </Button>
         )}
-        <Menu label="More" items={more} />
       </div>
+      {detail !== undefined && detail !== "" && <p className="session-detail">{detail}</p>}
     </div>
   );
 }

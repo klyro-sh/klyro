@@ -3,14 +3,16 @@
 
 .session-pane { min-width: 0; }
 .session-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-5) var(--space-7); margin-bottom: var(--space-5); }
-.session-head-text { flex: 1 1 260px; min-width: 0; overflow-wrap: anywhere; }
+.session-head-text { flex: 1 1 160px; min-width: 0; overflow-wrap: anywhere; }
 .session-head-text > h2 { margin: 0; font-size: var(--text-panel); font-weight: var(--weight-heading); }
 .session-head-text > p { margin: var(--space-2) 0 0; }
-.session-head-text > .session-detail { white-space: pre-wrap; font-size: var(--text-sm); }
-.session-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); }
-.session-tools > a { display: inline-flex; align-items: center; min-height: var(--control-height); }
-/* The menu's button stands in a row of full-size buttons. */
-.session-tools .k-menu-root > .k-button { min-height: var(--control-height); padding: var(--space-3) var(--space-6); font-size: var(--text-md); }
+/* A row of its own, under the title and the buttons. */
+.session-detail { flex: 1 0 100%; min-width: 0; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; font-size: var(--text-sm); }
+.session-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-6); }
+/* What leads out, what looks and writes, and what ends the session: more space between them than inside one. */
+.session-tools-group { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+/* No line box around the menu's button, which would set it lower than the buttons beside it. */
+.session-tools .k-menu-root { display: flex; }
 
 .terminal { display: flex; flex-direction: column; gap: var(--space-3); }
 /* Scrolls sideways: the terminal in it never gets narrower than 80 columns. */
@@ -65,5 +67,7 @@
   /* 16px, so that iOS does not zoom into the field. */
   .terminal-find input { font-size: var(--text-lead); }
   .terminal-find .k-button { min-height: var(--control-height); }
+  /* The full size, for a thumb. */
+  .session-tools .k-button { min-height: var(--control-height); padding: var(--space-3) var(--space-6); font-size: var(--text-md); }
   .session-tools .k-menu-item { min-height: var(--control-height); }
 }

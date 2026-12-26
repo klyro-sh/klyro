@@ -1,4 +1,5 @@
-import type { ButtonHTMLAttributes, ReactNode } from "react";
+import type { AnchorHTMLAttributes, ButtonHTMLAttributes, ReactNode } from "react";
+import { linkTarget } from "../link-target";
 import { classes } from "./classes";
 
 export type ButtonProps = ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -20,6 +21,39 @@ export function Button({ variant = "primary", size = "md", busy = false, type = 
     >
       {children}
     </button>
+  );
+}
+
+export type LinkButtonProps = Omit<AnchorHTMLAttributes<HTMLAnchorElement>, "href" | "target" | "rel"> & {
+  /** The address. linkTarget checks it, and an unsafe one shows nothing. */
+  to: string;
+  size?: "md" | "sm" | undefined;
+};
+
+/** A link that looks like a secondary Button: a page of this app in this tab, another https site in a new tab, which an arrow and its name say. */
+export function LinkButton({ to, size = "md", className, children, ...rest }: LinkButtonProps) {
+  const target = linkTarget(to);
+  if (target.open === "none") return null;
+  const newTab = target.open === "tab";
+  // The caller's attributes come first, so none can replace the checked address or where it opens.
+  return (
+    <a
+      {...rest}
+      href={target.href}
+      target={newTab ? "_blank" : undefined}
+      rel={newTab ? "noopener noreferrer" : undefined}
+      className={classes("k-button", "k-button-secondary", "k-link-button", size === "sm" && "k-button-sm", className)}
+    >
+      {children}
+      {newTab && (
+        <>
+          <svg className="k-link-button-arrow" viewBox="0 0 10 10" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <path d="M2 8 8 2M3.5 2H8v4.5" />
+          </svg>
+          <span className="k-sr-only"> (opens in a new tab)</span>
+        </>
+      )}
+    </a>
   );
 }
 

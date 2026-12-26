@@ -594,8 +594,8 @@ function componentSafetyViolations(source: string, file: string): string[] {
   ];
   for (const [pattern, why] of checks) {
     for (const m of source.matchAll(pattern)) {
-      // LinkRow's one link, whose address linkTarget checked.
-      if (file === "link-row.tsx" && source.startsWith("href={target.href}", m.index)) continue;
+      // The one link of LinkRow and of LinkButton, whose address linkTarget checked.
+      if ((file === "link-row.tsx" || file === "button.tsx") && source.startsWith("href={target.href}", m.index)) continue;
       found.push(`${file}:${line(m.index)} ${why}`);
     }
   }
@@ -1038,12 +1038,14 @@ describe("the components", async () => {
     expect(tabs).toContain("tabs.tsx:3 a negative tabIndex");
     expect(tabs).toContain("tabs.tsx:16 a style write other than top or left");
     expect(tabs).not.toContain("tabs.tsx:15 a negative tabIndex");
-    // link-row.tsx may link to the address linkTarget checked, in that one form; its test may not.
-    const linkRow = componentSafetyViolations(sample, "link-row.tsx");
-    expect(linkRow).not.toContain("link-row.tsx:17 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:7 an href or src attribute");
-    expect(linkRow).toContain("link-row.tsx:8 an href or src attribute");
-    expect(componentSafetyViolations(sample, "link-row.test.tsx")).toContain("link-row.test.tsx:17 an href or src attribute");
+    // link-row.tsx and button.tsx may link to the address linkTarget checked, in that one form; their tests may not.
+    for (const name of ["link-row", "button"]) {
+      const links = componentSafetyViolations(sample, `${name}.tsx`);
+      expect(links).not.toContain(`${name}.tsx:17 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:7 an href or src attribute`);
+      expect(links).toContain(`${name}.tsx:8 an href or src attribute`);
+      expect(componentSafetyViolations(sample, `${name}.test.tsx`)).toContain(`${name}.test.tsx:17 an href or src attribute`);
+    }
     // A test may read an inline style; every other rule still holds for it.
     const test = componentSafetyViolations(sample, "x.test.tsx");
     expect(test.filter((f) => f.includes("style write"))).toEqual([]);

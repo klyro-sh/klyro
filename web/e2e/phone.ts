@@ -230,7 +230,7 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   // The track with no manager.
   "session-start": { place: "/board", steps: [{ track: LONG_REF }, { tap: "Start manager" }], title: "Start the manager for " },
   "ticket-claim": { place: "/board", steps: [...TICKET, { tap: "Start worker" }], title: "Claim " },
-  "session-stop": { place: "/sessions", steps: [{ item: SESSION_ITEM }, { tap: "Stop" }], title: `Stop ${OPEN_SESSION}` },
+  "session-stop": { place: "/sessions", steps: [{ item: SESSION_ITEM }, { tap: "Stop session" }], title: `Stop ${OPEN_SESSION}` },
   "session-send": { place: "/sessions", steps: [...SESSION_MENU, { tap: "Send a message" }], title: "Send a message to " },
   "session-choose": {
     place: "/sessions",
@@ -242,8 +242,8 @@ export const PHONE_ACTIONS: Readonly<Record<ActionRequest["kind"], PhoneAction |
   // It runs as it opens, so there is nothing left to cancel.
   "session-peek": {
     place: "/sessions",
-    steps: [...SESSION_MENU, { tap: "Peek" }],
-    title: "Peek at ",
+    steps: [...SESSION_MENU, { tap: "Show the last lines" }],
+    title: "The last lines of ",
     shows: '.action-result[aria-label="Result"] pre',
     sends: { path: "/api/sessions/peek", body: { session: OPEN_SESSION, lines: 40 } },
     closes: "Close",
@@ -752,7 +752,7 @@ const BARE_MORE: PhonePlace = { from: "load", path: "/more", content: [".more-pl
 const BARE_SESSIONS: PhonePlace = { from: "load", path: "/sessions", content: [".sessions-workspace .k-row"] };
 const BARE_BOARD: PhonePlace = { from: "load", path: "/board", content: [".now-phone .now-ticket"] };
 
-/** A table of actions that is wrong on purpose, beside BROKEN_PLACES: a button that is not there, a dialog wider than the window, Peek with nothing allowed for it, and the runner's dialog with only the real run allowed. */
+/** A table of actions that is wrong on purpose, beside BROKEN_PLACES: a button that is not there, a dialog wider than the window, a session's last lines with nothing allowed for it, and the runner's dialog with only the real run allowed. */
 export const BROKEN_ACTIONS: readonly BrokenAction[] = [
   { place: BARE_MORE, action: { name: "a missing button", place: "/more", steps: [{ tap: "Turn it all off" }], title: "Turn" }, check: "step", detail: '"Turn it all off" cannot be tapped' },
   { place: BARE_MORE, action: { ...rightAction("away"), name: "a wide dialog" }, style: "dialog[open] { width: 500px !important; max-width: none !important; }", check: "dialog", detail: "from " },
