@@ -178,10 +178,10 @@ const HTML_TAGS = new Set(
 const DROPDOWN_TAGS = new Set(["select", "option"]);
 /** Stands for a `${...}` of a template literal, as a name that may be any part of a selector. */
 const HOLE = "x-hole";
-/** What only a selector holds: an attribute, a child combinator, an escape, or a class, id or pseudo-class. */
-const SELECTOR_MARK = /[[\]>\\]|[.#:][a-z_-]/i;
+/** What only a selector holds: an attribute, a child combinator, an escape, a `*`, or a class, id or pseudo-class. */
+const SELECTOR_MARK = /[[\]>\\*]|[.#:][a-z_-]/i;
 /** The tag where a selector names one: at the start, or after a space, a combinator, a comma or an opening bracket. */
-const DROPDOWN_TAG = /(?:^|[\s>+~,(])(?:select|option)(?![\w-])/;
+const DROPDOWN_TAG = /(?:^|[\s>+~,(])(?:select|option|SELECT|OPTION)(?![\w-])/;
 
 /**
  * Whether `text` reads as a CSS selector that names the tag `select` or `option`. A text with that word where a tag
@@ -194,7 +194,8 @@ function selectsDropdownTag(text: string): boolean {
   // Attributes, classes, ids and pseudo-classes may hold the word and name no tag.
   if (!DROPDOWN_TAG.test(unquoted.replace(/\[[^\]]*\]|[.#:][\w-]+/g, " . "))) return false;
   if (SELECTOR_MARK.test(unquoted)) return true;
-  const words = unquoted.split(/[\s+~,()*]+/).filter((word) => word !== "");
+  // HTML takes a tag in either case; "Menu option" is a label.
+  const words = (unquoted === unquoted.toUpperCase() ? unquoted.toLowerCase() : unquoted).split(/[\s+~,()*]+/).filter((word) => word !== "");
   return words.length > 1 && words.every((word) => word === HOLE || HTML_TAGS.has(word));
 }
 
