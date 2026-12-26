@@ -20,7 +20,7 @@ import { createMcpServer } from "../src/mcp/server.js";
 import { sessionStartContext } from "../src/plugin/hooks.js";
 import { recurrences, stageTimes, writeScorecard } from "../src/scorecard.js";
 import { localDate } from "../src/local-time.js";
-import { snapshotDir, takeSnapshot } from "../src/snapshot.js";
+import { EGRESS_FILE_PATTERNS, snapshotDir, takeSnapshot } from "../src/snapshot.js";
 import { activityFile } from "../src/sessions/activity.js";
 import { SessionRegistry } from "../src/sessions/registry.js";
 import { recordTriageStart } from "../src/triage-cost.js";
@@ -451,9 +451,9 @@ describe("snapshots", () => {
     return listing.stdout.split("\n").filter(Boolean);
   }
 
-  /** Each value of `--exclude` but the two for lock files. */
+  /** Each value of `--exclude` but the fixed ones, for lock files and the egress proxy's session files. */
   function excludes(args: readonly string[]): string[] {
-    return args.filter((arg, i) => args[i - 1] === "--exclude" && !arg.endsWith(".lock"));
+    return args.filter((arg, i) => args[i - 1] === "--exclude" && !arg.endsWith(".lock") && !EGRESS_FILE_PATTERNS.includes(arg));
   }
 
   /** The temporary archive and the staging folder a `tar` call names. */
@@ -492,6 +492,21 @@ describe("snapshots", () => {
       "state/managers/o/r/1/current-state.md",
       "state/managers/o/r/1/notes/b.md",
     ]);
+  });
+
+  it("leaves out the egress proxy's session files and their temporary files, and nothing beside them", async () => {
+    const { deps } = await setup();
+    const kept = [
+      "egress.json",
+      "managers/o/r/1/egress.json",
+      "sessions/a/.egress.json.tmp",
+      "sessions/a/egress.json.md",
+      "sessions/a/launch.json",
+      "sessions/a/my-egress.json",
+    ];
+    await put(deps.paths.stateDir, "sessions/a/egress.json", "sessions/a/.egress.json.0a1b2c3d4e5f.tmp", ...kept);
+    const listed = await entries((await takeSnapshot(deps)).file);
+    expect(listed.filter((name) => /egress|launch/.test(name)).sort()).toEqual(kept.map((name) => `state/${name}`));
   });
 
   it.each(["code-*", "code-?lan", "code-[p]lan", "code-a\\b", "code-x$"])("leaves out a checkout named %s and nothing beside it", async (name) => {
