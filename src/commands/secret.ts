@@ -123,13 +123,14 @@ function typedValue(stdin: SecretInput, write: (text: string) => void, name: str
   return new Promise((resolve, reject) => {
     let typed = "";
     const end = (settle: () => void) => {
-      stdin.off("data", onData).off("end", onEnd).off("error", onEnd);
+      stdin.off("data", onData).off("end", onEnd).off("error", onError);
       stdin.setRawMode?.(false);
       stdin.pause();
       write("\n");
       settle();
     };
     const onEnd = () => end(() => reject(new Refusal(STOPPED)));
+    const onError = () => end(() => reject(new Refusal("the terminal could not be read; nothing was stored")));
     const onData = (chunk: Buffer | string) => {
       const text = Buffer.from(chunk as Buffer).toString("latin1");
       for (const [at, key] of [...text].entries()) {
@@ -144,7 +145,7 @@ function typedValue(stdin: SecretInput, write: (text: string) => void, name: str
         else if (typed.length <= MAX_SECRET_LENGTH) typed += key;
       }
     };
-    stdin.on("data", onData).on("end", onEnd).on("error", onEnd);
+    stdin.on("data", onData).on("end", onEnd).on("error", onError);
     stdin.resume();
   });
 }

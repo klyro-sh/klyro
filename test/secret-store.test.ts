@@ -510,6 +510,17 @@ describe("what klyro secret takes", () => {
     }
   });
 
+  it("tells a terminal that fails from an owner who stops, without the error's own text", async () => {
+    const w = await world();
+    const stdin = stdinOf(undefined, true);
+    const done = w.klyro(["set", "openai"], stdin);
+    stdin.destroy(new Error(V));
+    const { out, error } = await done;
+    expect(error).toBe("the terminal could not be read; nothing was stored");
+    expect(out).not.toContain(V);
+    expect([stdin.raw, w.fake.calls]).toEqual([[true, false], []]);
+  });
+
   it("refuses two lines pasted at the prompt, and a terminal that cannot hide them", async () => {
     const w = await world();
     const stdin = stdinOf(undefined, true);
