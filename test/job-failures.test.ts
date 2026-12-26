@@ -329,9 +329,9 @@ describe("what is kept of an error", () => {
   });
 });
 
-const EMPTY_SWEEP = { busy: false, actions: [], kept: [], notes: [], counts: { worktrees: 0, branches: 0, sessionFiles: 0, docker: 0, bytes: 0 } } as unknown as JanitorReport;
+const EMPTY_SWEEP = { busy: false, actions: [], kept: [], notes: [], counts: { worktrees: 0, branches: 0, sessionFiles: 0, docker: 0, bytes: 0, findings: 0 } } as unknown as JanitorReport;
 
-const CLERK_OUT = "0 events written.\nJanitor: 0 worktrees, 0 branches, 0 session files, 0 Docker resources, 0 B removed.\n";
+const CLERK_OUT = "0 events written.\nJanitor: 0 worktrees, 0 branches, 0 session files, 0 Docker resources, 0 B removed; 0 findings closed.\n";
 
 /** Klyro's commands on a state folder of their own, with the clerk, the runner and the janitor replaced. */
 async function commands(config: Record<string, unknown> = {}) {

@@ -277,6 +277,7 @@ describe("the janitor's worktree folders", () => {
       registry,
       clerkState: async () => emptyState(),
       tracks: async () => new Map([["o/r#1", false]]),
+      findings: new FindingStore({ stateDir, clock: new FakeClock() }),
     });
     return { janitor, folders, stateDir };
   }

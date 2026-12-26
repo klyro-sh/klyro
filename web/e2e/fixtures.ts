@@ -830,6 +830,7 @@ export const config = {
     { key: "janitor.disposableIgnored", group: "janitor", type: "list", nullable: false, value: JSON.stringify(["node_modules", TOKEN]), default: '["node_modules"]', set: true, signed: true },
     { key: "janitor.reportKeptAfterDays", group: "janitor", type: "integer", nullable: false, min: 1, max: 365, value: "7", default: "7", set: false, signed: false },
     { key: "janitor.warnGb", group: "janitor", type: "number", nullable: false, min: 1, max: 10000, value: "20", default: "20", set: false, signed: false },
+    { key: "janitor.findingDays", group: "janitor", type: "integer", nullable: false, min: 0, max: 365, value: "30", default: "30", set: false, signed: false },
     { key: "memoryDigest.enabled", group: "memoryDigest", type: "boolean", nullable: false, value: "true", default: "true", set: false, signed: false },
     { key: "memoryDigest.at", group: "memoryDigest", type: "string", nullable: false, value: '"09:00"', default: '"09:00"', set: false, signed: false },
     { key: "memoryDigest.minActivity", group: "memoryDigest", type: "integer", nullable: false, min: 1, max: 1000, value: "3", default: "3", set: false, signed: false },

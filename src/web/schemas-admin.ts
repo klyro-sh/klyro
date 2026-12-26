@@ -120,6 +120,7 @@ export const improveSchema = z
     scorecard: z.strictObject({ file: z.string(), text: z.string() }).optional(),
     findings: z.array(findingRow),
     findingsError: z.string().optional(),
+    expired: z.strictObject({ count: z.number().int().min(1) }).optional(),
   })
   .meta({ id: "ImproveView" });
 
