@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { trackerName } from "../../../../src/refs";
 import type { SessionRow, SessionsResponse } from "../../../../src/web/shared";
 import { useActions } from "../../action-dialog";
 import { specs } from "../../action-specs";
@@ -143,7 +144,6 @@ function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow
   const toast = useToast();
   const { nameOf } = useTrackNames();
   const links = row === undefined ? {} : paneLinks(row);
-  const tracker = row?.ref.startsWith("linear:") === true ? "Linear" : "GitHub";
   const detail = row?.activity?.detail;
 
   const copy = async () => {
@@ -192,7 +192,7 @@ function SessionHead({ name, row, now, onFind }: { name: string; row: SessionRow
           <div className="session-tools-group">
             {links.issue !== undefined && (
               <LinkButton size="sm" to={links.issue}>
-                {row?.role === "manager" ? "Track" : "Ticket"} on {tracker}
+                {row?.role === "manager" ? "Track" : "Ticket"} on {trackerName(row?.ref ?? "")}
               </LinkButton>
             )}
             {links.pr !== undefined && (

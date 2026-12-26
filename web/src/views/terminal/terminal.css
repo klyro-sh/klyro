@@ -60,6 +60,11 @@
   .session-pane .terminal-screen:not(.terminal-plain) { min-height: 180px; }
 }
 
+/* The column beside the list is narrow here: a smaller title leaves the terminal its least height. */
+@media (min-width: 721px) and (max-width: 1000px) {
+  .session-head-text > h2 { font-size: var(--text-lead); }
+}
+
 @media (max-width: 720px) {
   .terminal-screen, .terminal-plain { font-size: var(--text-xs); }
   /* Low enough that the terminal's last lines, the keys and the field show together. ScreenView has neither, and keeps its height. */

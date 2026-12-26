@@ -193,7 +193,6 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
               type="button"
               role="menuitem"
               className={classes("k-menu-item", item.tone === "danger" && "k-menu-item-danger")}
-              aria-labelledby={item.hint === undefined ? undefined : `${menuId}-${index}-label`}
               aria-describedby={item.hint === undefined ? undefined : `${menuId}-${index}-hint`}
               aria-disabled={item.disabled === true ? "true" : undefined}
               onClick={() => {
@@ -202,15 +201,12 @@ export function Menu({ label, accessibleName, icon, items, className }: MenuProp
                 close();
               }}
             >
-              {item.hint === undefined ? (
-                item.label
-              ) : (
-                <>
-                  <span id={`${menuId}-${index}-label`}>{item.label}</span>
-                  <span id={`${menuId}-${index}-hint`} className="k-menu-item-hint">
-                    {item.hint}
-                  </span>
-                </>
+              {item.label}
+              {item.hint !== undefined && (
+                // Hidden, so that the item's name stays its label; aria-describedby reads it all the same.
+                <span id={`${menuId}-${index}-hint`} className="k-menu-item-hint" aria-hidden="true">
+                  {item.hint}
+                </span>
               )}
             </button>
           ))}

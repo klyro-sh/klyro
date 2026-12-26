@@ -283,7 +283,7 @@ describe("Sessions page", () => {
   };
   const more = () => {
     fireEvent.click(pane().getByRole("button", { name: "More" }));
-    return screen.getAllByRole("menuitem").map((i) => document.getElementById(i.getAttribute("aria-labelledby") ?? "")?.textContent);
+    return screen.getAllByRole("menuitem").map((i) => i.firstChild?.textContent);
   };
 
   it("lists what each session works on and does, by track, the manager first, with no session name and no detail", async () => {
@@ -464,9 +464,9 @@ describe("Sessions page", () => {
     const stop = screen.getByRole("dialog");
     expect(within(stop).getAllByRole("checkbox")).toHaveLength(2);
     expect(stop.textContent).toContain(`klyro session stop ${FIVE}`);
+    expect(within(stop).getByRole("button", { name: "Stop session" })).toBeTruthy();
     fireEvent.click(within(stop).getByRole("button", { name: "Cancel" }));
 
-    expect(within(stop).getByRole("button", { name: "Stop session" })).toBeTruthy();
     expect(more()).toEqual(ALL);
     for (const [item, title, command] of [
       ["Send a message", `Send a message to ${FIVE}`, undefined],
