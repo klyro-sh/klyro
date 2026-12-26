@@ -280,7 +280,7 @@ describe("the repository's workflows", () => {
     expect(checkWorkflow(file, readFileSync(new URL(file, WORKFLOWS), "utf8"))).toEqual([]);
   });
 
-  it("pins every use of the Zuke action to the version build.ts names", () => {
+  it("pins every use of the Zuke action to one version, the ZUKE constant below", () => {
     // @zuke/core's default is older, and its harden-runner drops allowed hosts on some runners: a workflow that misses build.ts's own pin falls back to it.
     const pins = workflowFiles.flatMap((file) => readFileSync(new URL(file, WORKFLOWS), "utf8").match(/zuke-build\/zuke@.*/g) ?? []);
     expect(pins.length).toBeGreaterThan(0);
