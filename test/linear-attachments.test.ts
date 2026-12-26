@@ -226,15 +226,15 @@ it("leaves GitHub tickets alone while the Linear settings are bad, and says what
   const good = parseConfig({ providers: { tracker: "linear", linear: mapping } }).providers;
   await expect(at(setup(new ConfigError(paths.configFile, "at providers.linear.team")))).rejects.toThrow(`${paths.configFile}: at providers.linear.team`);
   await expect(at(setup(parseConfig({}).providers))).rejects.toThrow(`${paths.configFile}: Linear tickets need providers.tracker "linear" and providers.linear with workspace, prefix, team`);
-  await expect(at(setup(good))).rejects.toThrow(`Put the Linear API key in ${join(paths.configDir, "linear.key")}`);
-  await expect(createCodeHosts({ graphql: async () => ({ viewer: { login: "o" }, rateLimit: {} }) } as unknown as GitHubClient, setup(good)).github.changesClosing(ticket)).rejects.toThrow("Put the Linear API key in");
+  await expect(at(setup(good))).rejects.toThrow(`No Linear API key in ${join(paths.configDir, "linear.key")}. Set it with \`klyro linear key set\``);
+  await expect(createCodeHosts({ graphql: async () => ({ viewer: { login: "o" }, rateLimit: {} }) } as unknown as GitHubClient, setup(good)).github.changesClosing(ticket)).rejects.toThrow("No Linear API key in");
   // A caller that passed no settings is at fault, not the owner.
   await expect(at()).rejects.toThrow("not in your settings");
   await mkdir(paths.configDir, { recursive: true });
   // Settings put right are read again: the same tracker gets as far as the ticket.
   const { linear: again } = createTrackers(client, setup(good));
   const elsewhere = linearRef({ ...mapping, workspace: "another" }, "APP-42");
-  await expect(again.readTicket(elsewhere)).rejects.toThrow("Put the Linear API key in");
+  await expect(again.readTicket(elsewhere)).rejects.toThrow("No Linear API key in");
   await writeFile(join(paths.configDir, "linear.key"), "fixture", { mode: 0o600 });
   await expect(again.readTicket(elsewhere)).rejects.toThrow(TicketNotFoundError);
 });
@@ -249,10 +249,10 @@ it("refuses shared or symlinked API keys", async () => {
   expect(linearKey(dir)).toBe(FAKE_KEY);
   for (const bad of [`${FAKE_KEY}\nsecond`, `${FAKE_KEY}\n\n`, `${FAKE_KEY}\u0000`, `${FAKE_KEY}\u00e9`, `\ufeff${FAKE_KEY}`]) {
     await writeFile(key, bad);
-    expect(() => linearKey(dir)).toThrow(`${key} must hold only the Linear API key, on one line of plain characters. Write the key to it again`);
+    expect(() => linearKey(dir)).toThrow(`${key} must hold only the Linear API key, on one line of plain characters. Set the key again with \`klyro linear key set\``);
   }
   await chmod(key, 0o640);
-  expect(() => linearKey(dir)).toThrow("only you can read: chmod 600");
+  expect(() => linearKey(dir)).toThrow("only you can read. Set the key again with `klyro linear key set`");
   await chmod(key, 0o600);
   const other = await tempDir();
   await symlink(key, join(other, "linear.key"));

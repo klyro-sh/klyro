@@ -25,6 +25,7 @@ it("keeps Linear's rules out of the GitHub modules: src/github imports nothing f
 
 it("names Linear only where a provider is chosen or its settings are described", async () => {
   const named = (await filesWith("", /"linear[":]|LINEAR_API_KEY/)).filter((file) => !file.startsWith(join("linear", "")));
-  // The provider list and codecs, the settings' own check and help, doctor's row, and the environment a session never gets.
-  expect(named.sort()).toEqual(["config.ts", "doctor.ts", "refs.ts", join("sessions", "tmux.ts"), join("web", "shared-settings-help.ts")]);
+  // The provider list and codecs, the settings' own check and help, doctor's row, the environment a session never gets,
+  // and the owner's command for the key with the guard's rule for it.
+  expect(named.sort()).toEqual([join("commands", "linear.ts"), "config.ts", "doctor.ts", join("plugin", "hooks.ts"), "refs.ts", join("sessions", "tmux.ts"), join("web", "shared-settings-help.ts")]);
 });

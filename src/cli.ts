@@ -22,6 +22,7 @@ import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
+import { registerLinearCommands } from "./commands/linear.js";
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerIdentityCommands } from "./commands/identity.js";
@@ -40,6 +41,7 @@ import { CLONE_ROOT } from "./root.js";
 import { setBudgetCommand } from "./github/budget.js";
 import { explainSetting } from "./settings-explain.js";
 import { GATE_OWNER_ONLY, refuseInSession } from "./owner-only.js";
+import type { TerminalInput } from "./no-echo.js";
 import { atTerminal, TerminalActivity } from "./terminal-activity.js";
 import { KLYRO_VERSION } from "./version.js";
 
@@ -58,6 +60,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly install?: InstallDeps;
   /** Reads standard input; tests pass the text. */
   readonly stdin?: () => Promise<string>;
+  /** Standard input while it is a terminal, to ask the owner on; tests pass a fake one. Defaults to the process's. */
+  readonly terminalInput?: () => TerminalInput | undefined;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
@@ -315,6 +319,13 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
   registerLocalAskCommand(program, deps, { out: deps.out, stdin: deps.stdin ?? readStdin });
+  registerLinearCommands(program, deps, {
+    out: deps.out,
+    err,
+    fail: deps.fail,
+    stdin: deps.stdin ?? readStdin,
+    terminal: deps.terminalInput ?? (() => (process.stdin.isTTY ? process.stdin : undefined)),
+  });
   registerDecisionCommands(program, deps, {
     out: deps.out,
     err,

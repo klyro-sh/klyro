@@ -37,13 +37,13 @@ const save = () => saveKey(KEY);
 const resetButton = () => button(row(), "Reset Linear team mapping to default") as HTMLButtonElement;
 
 describe("the Linear mapping", () => {
-  it("is four empty fields with nothing to save while there is none, and the help names linear.key", async () => {
+  it("is four empty fields with nothing to save while there is none, and the help names the command that sets the key", async () => {
     await server.open(PATH);
     expect(shown()).toEqual(EMPTY);
     expect(saveButton()).toBeNull();
     expect(resetButton().disabled).toBe(true);
     expect(row().querySelector(".k-error")).toBeNull();
-    expect(row().textContent).toContain("Keep the API key only in linear.key.");
+    expect(row().textContent).toContain("Set the API key with klyro linear key set in a terminal; it is kept only in linear.key.");
   });
 
   it("asks once and sends all four as one signed value: a no keeps the draft and sends nothing", async () => {

@@ -93,6 +93,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
   remember: onRepo,
   forget: { subject: ({ args }) => [repo(args[0]), plain(args[1])] },
   "overlaps accept": { subject: ({ args }) => [ref(args[0]), ref(args[1])] },
+  "linear key set": NO_SUBJECT,
+  "linear key remove": NO_SUBJECT,
   "repo-trust ask": onRepo,
   "repo-trust revoke": onRepo,
   "friction add": NO_SUBJECT,
@@ -175,6 +177,7 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "remote keys list",
   "identity clients",
   "repo-trust list",
+  "linear key status",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",
