@@ -7,7 +7,7 @@ import { codeHostFor } from "../codehost/registry.js";
 import { type ContextDeps, createTrackService, signInCodeHosts } from "../context.js";
 import { appKeyProblem, installationClient, postCheckRun, readAppKey, revokeInstallationToken } from "../github/app.js";
 import type { GitHubClient } from "../github/codehost.js";
-import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFollowUpProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
+import { CHECK_CONTEXT, CHECK_KINDS, type CheckKind, type Finding, type FindingsFile, type FindingsKind, changeFindingProblems, followUpProblems, historyProblems, parseFindings, renderBlock, scanCoverage, settle, upsertQualitySection } from "../quality/report.js";
 import { hasRollbackSection } from "../quality/pr-body.js";
 import { parseProofResult, proofPlan, proofRefusal, prove, renderProofBlock, settleProof } from "../quality/proof.js";
 import { realProveQueue } from "../quality/prove-queue.js";
@@ -207,15 +207,14 @@ export function registerCheckCommands(program: Command, deps: ContextDeps, io: C
         io.fail();
       };
       if (parsed.file === undefined) return refuse(`${options.file} is not a valid findings file`, parsed.problems);
-      const misfit = (name: string, problems: readonly string[]) => refuse(`${options.file} defers findings to follow-ups that do not fit ${name}`, problems);
       if (change !== undefined) {
-        const problems = changeFollowUpProblems(parsed.file, change);
-        if (problems.length > 0) return misfit(formatChangeRef(change), problems);
+        const problems = changeFindingProblems(parsed.file, change);
+        if (problems.length > 0) return refuse(`${options.file} holds findings that do not fit ${formatChangeRef(change)}`, problems);
         return reportFindings(kind, parsed.file, await readRecorded(change), { hints: changeHints(change) });
       }
       const ref = ticket();
       const problems = followUpProblems(parsed.file, ref);
-      if (problems.length > 0) return misfit(formatTicketRef(ref), problems);
+      if (problems.length > 0) return refuse(`${options.file} defers findings to follow-ups that do not fit ${formatTicketRef(ref)}`, problems);
       const at = await pullAtHead(ref, dir);
       const rollback = kind === "review" ? await briefRiskProblem(ref, at) : undefined;
       await reportFindings(kind, parsed.file, at, rollback !== undefined ? { rollback } : {});

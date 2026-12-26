@@ -2,7 +2,7 @@ import { z } from "zod";
 import type { RunResult } from "../exec.js";
 import { closingReferences } from "../github/closing.js";
 import { githubParts, ticketFromParts } from "../github/refs.js";
-import { type ChangeRef, sameTicket, type TicketRef, ticketShortId } from "../refs.js";
+import { type ChangeRef, formatTicketRef, type TicketRef, ticketShortId } from "../refs.js";
 import { SUBMODULE_COMMITS } from "../sessions/safe-git.js";
 import { followUpPrefix, trackerClosings, trackerLinks } from "../tracker/closings.js";
 import { isBlocking, SCAN_COMMAND, SCAN_TOOLS, type ScannerName, type ScanRecord, SEVERITIES } from "./scan.js";
@@ -136,22 +136,18 @@ export function followUpProblems(file: FindingsFile, ticket: TicketRef): string[
 
 /**
  * The same for a report on a pull request named by itself: its fixes go to a
- * GitHub repo, so only a number fits, and nothing the PR body would say about
- * any of the findings closes a follow-up when the pull request merges.
+ * GitHub repo, so only a number fits. No finding may close an issue at all:
+ * the security and the review report share the PR body, so the words of one can
+ * close a follow-up only the other names.
  */
-export function changeFollowUpProblems(file: FindingsFile, change: ChangeRef): string[] {
-  const at = githubParts(change);
-  const own = ticketFromParts(at);
-  const issues = file.findings.flatMap(({ disposition }) => (disposition.kind === "deferred" ? [disposition.issue] : []));
-  const followUps = [...new Set(issues)].filter((issue) => typeof issue === "number");
+export function changeFindingProblems(file: FindingsFile, change: ChangeRef): string[] {
+  const at = ticketFromParts(githubParts(change));
   return file.findings.flatMap((f) => {
     if (f.disposition.kind === "deferred" && typeof f.disposition.issue === "string") {
       return [`${f.id}: ${f.disposition.issue} is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue`];
     }
-    const closed = shownTexts(f).flatMap((text) => closingReferences(text, own));
-    return followUps
-      .filter((number) => closed.some((ref) => sameTicket(ref, ticketFromParts({ ...at, number }))))
-      .map((number) => `${f.id}: its title or reason would close #${number} when the PR merges; reword it without a closing word such as "fix" before the number`);
+    const closed = new Set(shownTexts(f).flatMap((text) => closingReferences(text, at).map(formatTicketRef)));
+    return [...closed].map((issue) => `${f.id}: its title or reason would close ${issue} when the PR merges; reword it without a closing word such as "fix" before the issue`);
   });
 }
 

@@ -309,36 +309,32 @@ describe("klyro check report --change", () => {
     const w = await world();
     const refused = await w.report("review", await w.file([deferredTo("ABC-12")]));
     expect(refused.failed).toBe(true);
-    expect(refused.output).toContain("defers findings to follow-ups that do not fit o/r#10; nothing was reported:");
+    expect(refused.output).toContain("holds findings that do not fit o/r#10; nothing was reported:");
     expect(refused.output).toContain("R1: ABC-12 is a Linear issue's id, but the pull request's fixes go to a GitHub repo; give the number of the follow-up's GitHub issue");
     expect(w.gh.requests).toEqual([]);
     expect((await w.report("review", await w.file([deferredTo(12)]))).failed).toBe(false);
     expect(w.pull.body).toContain("Deferred to #12:");
   });
 
-  it("refuses a title or a reason that would close the follow-up when the pull request merges, before any request", async () => {
+  it("refuses a title or a reason that would close an issue when the pull request merges, before any request", async () => {
     const w = await world();
-    const closing = [
-      deferredTo(12, {}, "Out of scope here. Fixes #12 later."),
-      deferredTo(12, {}, "This closes O/R#12 later."),
-      deferredTo(12, {}, "Resolved: https://github.com/o/r/issues/12"),
-      deferredTo(12, { title: "We fix #12 in its own PR" }),
+    const declined = (reason: string) => ({ ...FINDING, disposition: { kind: "declined", reason } });
+    const closing: [finding: unknown, issue: string][] = [
+      [deferredTo(12, {}, "Out of scope here. Fixes #12 later."), "o/r#12"],
+      [deferredTo(12, {}, "Resolved: https://github.com/o/r/issues/12"), "o/r#12"],
+      [deferredTo(12, { title: "We fix #12 in its own PR" }), "o/r#12"],
+      // Not only the finding's own follow-up: the other report, or another finding, may have deferred to it.
+      [declined("The follow-up fixes #12 and covers this too."), "o/r#12"],
+      [declined("This closes x/y#7 as well, see there."), "x/y#7"],
     ];
-    for (const finding of closing) {
+    for (const [finding, issue] of closing) {
       const refused = await w.report("review", await w.file([finding]));
       expect(refused.failed).toBe(true);
-      expect(refused.output).toContain("R1: its title or reason would close #12 when the PR merges; reword it");
+      expect(refused.output).toContain(`R1: its title or reason would close ${issue} when the PR merges; reword it`);
     }
-    // Another finding's words close it just as well.
-    const declined = { ...FINDING, id: "R2", disposition: { kind: "declined", reason: "The follow-up fixes #12 and covers this too." } };
-    const refused = await w.report("review", await w.file([deferredTo(12), declined]));
-    expect(refused.failed).toBe(true);
-    expect(refused.output).toContain("R2: its title or reason would close #12 when the PR merges; reword it");
-    expect(refused.output).not.toContain("R1:");
     expect(w.gh.requests).toEqual([]);
     expect(w.pull.body).toBe(w.body);
-    // Another issue's number, another repository's, and a mention without a closing word are not the follow-up's closing.
-    for (const reason of ["Out of scope here, see #12.", "Fixed #123 before; the rest is there.", "It fixes x/y#12, not this."]) {
+    for (const reason of ["Out of scope here, see #12.", "The fix for this is in #12."]) {
       expect((await w.report("review", await w.file([deferredTo(12, {}, reason)]))).failed, reason).toBe(false);
     }
   });
