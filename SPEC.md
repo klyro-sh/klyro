@@ -71,7 +71,7 @@ A Linear ticket's worktree is at `<owner>/<repo>/<workspace>/<ID>` and its branc
 
 **Display-only reads.** One read the web app makes to show details is GitHub's own and not part of the code host or tracker interface: a shipped item's details (`src/github/shipped-details.ts`). Nothing in the pipeline decides by it, and the page works without what it adds. A second code host or tracker leaves those fields out until it has a read of its own.
 
-**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI and local Pi until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Gemini.
+**No speculation.** This document specifies no field, API, auth scheme or setting of any provider other than GitHub Issues, Linear, GitHub, Claude Code, Codex CLI and local Pi until an implementation of it exists. Jira, GitLab and Azure DevOps are named here only as examples of what the interfaces make possible, and so are other AI runtimes such as Gemini. The planned secret store of "[Secrets](#secrets)", SOPS with age, is the exception, by the owner's decision in klyro-sh/klyro#339.
 
 ### Tracker
 
@@ -711,6 +711,177 @@ A draft over a limit is refused before its review, not while publishing.
 | `klyro draft edit`, `approve`, `return` (send back with a reason), `publish`, `abandon` | Only the owner |
 
 The commands that are only the owner's are refused in every Klyro session, whatever its role.
+
+## Secrets
+
+**Planned, not built.** Nothing in this section works yet; klyro-sh/klyro#339 builds it. Each ticket that builds a part removes this mark for that part. The commands, config keys and file names here do not exist yet, and the ticket that builds one may change its name with its own edit here.
+
+A worker sometimes needs an API key to do its job. Secrets lets the owner give a worker a key that it can use and never see: the worker holds a placeholder, and Klyro puts the value in outside the sandbox, on the way to the hosts the owner signed for.
+
+"[Threat model](#threat-model)" trusts every session on the owner's machine. That trust does not extend to a secret's value: a worker that follows injected instructions is in scope for this section.
+
+These rules hold across the whole section.
+
+**Values**
+
+- Klyro keeps no secret value in the clear: none in its config, state, logs or temp folder. Values are only in [the secret store](#the-secret-store), whose first implementation keeps them in an encrypted file with its key in the OS keychain.
+- The model never sees a value. A worker sees only a [placeholder](#placeholders).
+- A value is typed only on Klyro's local page or at a no-echo prompt, or read from standard input. It is never an argument, and never in an issue, a decision or a chat.
+
+**Who gets secrets**
+
+- Only a worker's session gets secrets, and only while its commands really run in an OS sandbox whose network goes through Klyro's proxy. All of this must hold: its runtime has `os-sandbox` and can point its sandbox at the proxy, `sessions.sandbox.enabled` is on, and the worker did not start under `sessions.sandbox.whenUnavailable: guard-only`.
+- A manager, the triage, a track author and a helper that runs as its own process (`klyro helper`) get none. An environment is not bound to a role, since the worker is the only role there is to bind. A subagent inside a worker's session sees what that session sees, which is the placeholder.
+- A worker that may not get secrets by these rules starts without placeholders, and `klyro doctor` names its track (klyro-sh/klyro#334).
+- A worker that may get them does not start, and is not restored, while the proxy or the store cannot serve it, and the owner is told why.
+- When the proxy stops during a session, that session's commands have no network until it is back. They never fall back to a direct connection.
+
+**What needs the owner's signature**
+
+- A change that widens access needs the owner's passkey signature over exactly that change:
+  - adding a secret to an environment;
+  - changing its header, its prefix or its placeholder variable;
+  - adding an allowed host or a wildcard host;
+  - binding an environment to a track or a repo;
+  - removing a track's binding while its repo has an environment, since the track's workers would then get that one;
+  - adding or changing a broker command.
+- This holds in a terminal too, and with no passkey registered the change is refused. That is stricter than "Signed changes" ("[Web UI](#web-ui)") is today. No track switch, gate or setting replaces the signature.
+- Any other removal needs no signature.
+- Storing a value under a name (`klyro secret set`) and replacing one need none either: a new value reaches nobody until an environment holds it, and a replaced one goes only to the hosts already signed.
+- No Klyro session, in any role, sets, binds or removes a secret, an environment or a broker command.
+
+**What a signature is worth later**
+
+- The signature is stored with what it signs. Klyro verifies it at each session start, and the proxy and the broker verify it before they use a secret.
+- An entry that is unsigned, was changed, or was signed with a passkey that is no longer registered gives no secret: a worker starts without that entry's placeholder, and the owner is told. So an entry added or changed by hand gives nothing, and replacing the passkey means signing the entries again.
+- A signature does not show that an entry was deleted, or that an older signed one was put back. The deny rules and the guard keep sessions from the file.
+
+**When a change takes effect**
+
+- A removal and a replaced value take effect on the next request, also for a running session.
+- An addition reaches a worker at its next session start, or through a reload if klyro-sh/klyro#332 adds one.
+
+| Ticket | Implements |
+| --- | --- |
+| klyro-sh/klyro#323 | [The secret store](#the-secret-store) with SOPS and age, `klyro secret set`, and the shortest value it takes in [Redaction and leak detection](#redaction-and-leak-detection) |
+| klyro-sh/klyro#324 | [Environments](#environments): their entries, bindings and signatures |
+| klyro-sh/klyro#325 | [The egress proxy](#the-egress-proxy) |
+| klyro-sh/klyro#327 | [Injection](#injection), with its certificate authority and the `secret-misuse` event |
+| klyro-sh/klyro#328 | [Placeholders](#placeholders): one variable per secret at a worker's start, a list of names, variables and hosts for the worker, and the worker's rules, playbook and brief template |
+| klyro-sh/klyro#329 | [Broker commands](#broker-commands) |
+| klyro-sh/klyro#330 | [Redaction and leak detection](#redaction-and-leak-detection) |
+| klyro-sh/klyro#332 | [Asking for a secret](#asking-for-a-secret) |
+| klyro-sh/klyro#333 | [Audit](#audit): the log, a command that reads it and a page, which also shows the misuse events of [Injection](#injection) |
+| klyro-sh/klyro#334 | The `klyro doctor` checks: of the tracks whose workers may not get [Placeholders](#placeholders), and why |
+| klyro-sh/klyro#335 | A contract test suite that every store of [The secret store](#the-secret-store) passes, and an in-memory store for other tests |
+| klyro-sh/klyro#336 | Tests with a hostile worker against every heading, from [The secret store](#the-secret-store) to [Audit](#audit), and what they add to [Known limits](#known-limits) |
+| klyro-sh/klyro#337 | The owner's documentation of the whole section, from [The secret store](#the-secret-store) to [Known limits](#known-limits), once the feature ships |
+
+### The secret store
+
+A secret store keeps the values, each under a name. It is an interface with a registry keyed by store id, in the pattern of the tracker, the code host and the AI runtime (see "[Providers](#providers)").
+
+- **SOPS with age is the first store:** one encrypted file in Klyro's config folder. The age private key is in the OS keychain and never in a plain file, not even as a fallback. What a Linux machine without a Secret Service does instead is left to klyro-sh/klyro#323.
+- **Kept from sessions.** The store file and any age key file join the paths every session's deny rules cover.
+- **Other stores,** such as OpenBao or Infisical, are named here only as examples of what the interface makes possible.
+
+### Environments
+
+An environment is a named set of secrets. Each secret in it names:
+
+| Part | Rule |
+| --- | --- |
+| Hosts | Exact names. A wildcard such as `*.example.com` needs its own signed opt-in, and matches subdomains only, never `example.com`. |
+| Header | The request header the value goes in, `Authorization` by default. |
+| Prefix | What stands before the value in that header, `Bearer` by default. |
+| Variable | The environment variable that holds the placeholder. |
+
+- **Hosts a secret cannot name:** a host of the configured code host or tracker, or a wildcard that matches one, since a worker writes there only through Klyro's own commands.
+- **Variables a secret cannot name:** one that changes how programs run, such as `PATH`, `NODE_OPTIONS`, `LD_*`, `DYLD_*`, `GIT_*` or `KLYRO_*`.
+- **Binding.** A track or a repo names at most one environment. A worker gets the environment of its track, or, when the track has no binding, the one of its ticket's repo. The two are never merged.
+- **None on purpose.** A track can be bound to no environment, which needs no signature. Its workers then do not get their repo's environment either.
+- With no environment, a worker gets no placeholder.
+
+A secret that only broker commands use names no host, header or variable (see [Broker commands](#broker-commands)).
+
+### Placeholders
+
+A placeholder stands in the worker's environment where the value would be, and names the secret, such as `OPENAI_API_KEY=klyro-secret:openai`. It is not a secret, and it gives nobody access: only the proxy turns it into a value, for a session that has the secret and by the rules of [Injection](#injection).
+
+### The egress proxy
+
+The egress proxy runs outside the sandbox, and the network of a session that has secrets goes through it.
+
+- **One connection, one session.** The proxy ties each connection to one running session by a proof made at each session start, which no other worker can read and which ends with the session. A connection it cannot tie to a session is refused.
+- **The same allowlist.** It enforces exactly the allowlist of "[Session sandbox](#session-sandbox)" (the default hosts and `sessions.network.allow`), so turning it on widens nothing. A secret's host must be on that allowlist.
+- **Part of Klyro, in TypeScript.** "[Goals](#goals)" allows no Python, so it is no mitmproxy addon.
+- The proxy library, and how the proxy meets macOS's rule against local ports in the sandbox, are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+
+### Injection
+
+The proxy swaps a placeholder for its value only when all of this holds:
+
+- the placeholder is in the secret's configured header;
+- the request goes to one of that secret's hosts: the host the connection was opened to, the TLS server name and the request's `Host` are equal, and that name matches one of the secret's hosts; otherwise the request is refused;
+- the request is over HTTPS, with the host's certificate verified.
+
+**What it reads.** The proxy ends TLS only for hosts that have a secret in that session's environment. Every other allowed host stays a tunnel it does not read.
+
+**The certificate authority** that lets it end TLS is made per install and limited to such hosts by X.509 name constraints.
+
+- It is trusted only inside sessions that have secrets, through their environment, never in the system's or a browser's trust store.
+- Its private key stays where no session can read it.
+- It is made again when a host outside its constraints is added. A running session keeps the old one until its next start.
+- Its algorithm and lifetime are left to klyro-sh/klyro#325 and klyro-sh/klyro#327.
+
+**Misuse.** In traffic the proxy reads, the placeholder of one of that session's secrets in the wrong header, a body, a query or a path, or on another secret's host, is refused. It is recorded as a `secret-misuse` event, which reaches the owner's "Needs you" list.
+
+**What it cannot see.** In a tunnel, or in a compressed or encoded body, a placeholder goes unnoticed. What leaves there is the name, never the value.
+
+**Text for the tracker and the code host.** A worker's Klyro commands that post text there refuse text that holds the exact placeholder of a secret in its environment. An example with another name passes.
+
+### Broker commands
+
+A broker command is for use that is not HTTP, such as a database client. It is a command the owner approved, named exactly with its fixed arguments, which Klyro runs outside the sandbox with the secret in its environment. It follows "Credentials as processes" ("[Session sandbox](#session-sandbox)").
+
+- **Who may run it.** It belongs to an environment, and only a worker with that environment may run it.
+- **What the worker supplies.** The command's name, and arguments of the kinds the signed entry allows, which are none by default. Nothing else: its standard input is empty.
+- **Arguments.** No argument may choose where the command connects, name a file to run or read settings from, or make it start another program. So each argument kind is a fixed pattern that Klyro defines, never free text. Which patterns there are is left to klyro-sh/klyro#329.
+- **Never a shell or an interpreter.** Klyro refuses a known one. For any other program the owner judges this when signing, and the signing page says that the program runs outside the sandbox with the secret.
+- **How it runs.** Without a shell, from a folder, a program path and a `PATH` that no session can write, with only the secret and a fixed list of variables.
+- **Its output.** Known values are removed before the worker sees it.
+- **Its secret.** A secret used only by broker commands names no host, header or placeholder variable, and the proxy never injects it.
+
+### Redaction and leak detection
+
+This is the second line of defence, for a value that got past the rules above.
+
+- Known values, and their base64, URL-encoded and hex forms, are removed from every text Klyro writes.
+- The quality gate's scan fails on a diff that holds one.
+- A value shorter than a minimum is refused when it is stored, since redacting it would garble ordinary text. klyro-sh/klyro#323 and klyro-sh/klyro#330 settle the number.
+
+### Asking for a secret
+
+A worker that lacks a secret asks for it through the decision inbox, by name, host and reason.
+
+- The request changes nothing. Its text is shown escaped and as the worker's words, since injected text may have written it.
+- The owner types the value on the local page only, and signs the addition to the environment with the exact host, header and environment in view.
+- The value is never in the decision, the event log or the inbox.
+
+### Audit
+
+Every injection and every broker run is recorded: time, session, ticket, secret name, host, method, path without the query, and outcome. Never a value.
+
+### Known limits
+
+The owner accepts these. klyro-sh/klyro#336 adds what its tests with a hostile worker find.
+
+- **What the key allows.** A worker can use a secret for anything the key allows at its hosts, so the owner gives a key with the least rights.
+- **A host that echoes.** A host that echoes request headers in its answer can show the value to the worker, so such a host must not be given a secret.
+- **Processes outside the sandbox.** A process that runs outside the sandbox as the owner's OS user, a manager's Bash included, can reach the store, the keychain, the proxy and the file of registered passkeys. Only the deny rules and the guard stand in its way.
+- **Redaction.** It misses a value that is split or encoded another way.
+- **The environments file.** A process that can edit it outside the sandbox can delete an entry, so that a track falls back to its repo's environment, or put back an older signed one.
+- **Broker programs.** A broker program that treats an allowed argument as a command or a file can run it outside the sandbox.
 
 ## Components
 
