@@ -31,6 +31,12 @@ export async function codexSessionSignIn(command: string, stateDir: string): Pro
   return file.isFile() ? { signedIn: true, command: login } : { signedIn: null, code: "not a file", command: login };
 }
 
+/** Where that sign-in is made: the folder, and the variable that leads Codex to it. */
+export function codexSessionSignInPlace(stateDir: string): { readonly env: Readonly<Record<string, string>>; readonly folder: string } {
+  const folder = codexHomeDir(realStateDir(stateDir));
+  return { env: { CODEX_HOME: folder }, folder };
+}
+
 /** One word of the printed command: safe in the owner's shell, then safe on the terminal. */
 const word = (text: string): string => safeText(shellQuote(text));
 

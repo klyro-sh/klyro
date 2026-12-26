@@ -17,7 +17,8 @@ import { codexTranscripts } from "./transcripts.js";
 import { askProfile, codexHomeProblem, helperEnvironment, helperProfile, helperProfileHolds, probeSandbox, profileArgs, readOnlyArgs } from "./sandbox.js";
 import { codexSessionEnv, prepareCodexSession } from "./session-file.js";
 import { sessionSandboxReadiness } from "./session-readiness.js";
-import { codexSessionSignIn } from "./session-sign-in.js";
+import { codexOwnSignInNote } from "./own-sign-in.js";
+import { codexSessionSignIn, codexSessionSignInPlace } from "./session-sign-in.js";
 import { renderCodexSessionSettings } from "./session-settings.js";
 import { tomlString } from "./toml.js";
 
@@ -96,6 +97,8 @@ export function codexRuntime(id: string, { command }: CodexSettings, { stateDir,
     signInArgs: ["login"],
     probe: (run) => codexProbe(command, run),
     sessionSignIn: (state) => codexSessionSignIn(command, state),
+    sessionSignInPlace: codexSessionSignInPlace,
+    ownSignInNote: codexOwnSignInNote,
     minSessionVersion: MIN_CODEX_SESSION_VERSION,
     askIsolation: (run, env, paths) => codexIsolation(command, run, env, paths),
     ask: (run, input) => codexAsk(command, run, input),

@@ -20,6 +20,7 @@ import { registerMemoryCommands } from "./commands/memory.js";
 import { registerOverlapCommands } from "./commands/overlaps.js";
 import { registerJanitorCommands } from "./commands/janitor.js";
 import { registerRoleCommands } from "./commands/roles.js";
+import { registerRuntimeCommands } from "./commands/runtimes.js";
 import { helperCommandDeps, registerHelperCommand } from "./commands/helper.js";
 import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-commands.js";
 import { egressCommandDeps, registerEgressCommands } from "./commands/egress.js";
@@ -58,8 +59,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly err?: (text: string) => void;
   /** Marks the run as failed (exit code 1) without stopping it. */
   readonly fail: () => void;
-  /** Runs a program attached to this terminal and resolves with its exit code. */
-  readonly interactive: (argv: readonly string[]) => Promise<number>;
+  /** Runs a program attached to this terminal, without a shell, and resolves with its exit code; `env` adds variables to this process's own. */
+  readonly interactive: (argv: readonly string[], env?: Readonly<Record<string, string>>) => Promise<number>;
   /** What `klyro install` schedules with; tests pass a fake scheduler. */
   readonly install?: InstallDeps;
   /** Reads standard input, to its end or at most `maxBytes` of it; tests pass the text. */
@@ -83,10 +84,10 @@ export function defaultDeps(): ProgramDeps {
     fail: () => {
       process.exitCode = 1;
     },
-    interactive: ([program = "", ...args]) =>
+    interactive: ([program = "", ...args], extra = {}) =>
       new Promise((resolve) => {
         // Without TMUX, attaching from inside the owner's own tmux is not refused as nesting.
-        const env = { ...process.env };
+        const env: NodeJS.ProcessEnv = { ...process.env, ...extra };
         delete env.TMUX;
         const child = spawn(program, args, { stdio: "inherit", env });
         child.on("error", () => resolve(127));
@@ -320,6 +321,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     });
   registerCheckCommands(program, deps, { out: deps.out, fail: deps.fail });
   registerRoleCommands(program, deps, { out: deps.out, fail: deps.fail });
+  registerRuntimeCommands(program, deps, { out: deps.out, fail: deps.fail, interactive: deps.interactive });
   registerHelperCommand(program, helperCommandDeps(deps, install));
   registerOutsideCommands(program, outsideCommandDeps(deps, install));
   registerEgressCommands(program, egressCommandDeps(deps));
