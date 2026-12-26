@@ -16,7 +16,7 @@ import type { EndedTurn, RuntimeScreen, ScreenReader } from "../runtimes/types.j
 import { plainScreen, screenRows } from "../sessions/screen-redact.js";
 import type { ResumeOutcome, SessionService, SessionState, SessionView } from "../sessions/service.js";
 import { safeText } from "../text.js";
-import { sleepsOnWait } from "./ticket-wait.js";
+import { sleepsOnWait } from "./sleeping-waits.js";
 import { parseTicketRef } from "../refs.js";
 import { errorReason } from "./errors.js";
 import { FIX_IS_FIXED } from "./finding-answers.js";
