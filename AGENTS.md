@@ -77,6 +77,7 @@ flowchart LR
 | `src/tracks/`, `src/tickets/` | The track registry (`tracks.json`) and service; the order tickets are claimed in (`claim-order.ts`); ticket refs, statuses, briefs and their review hash. |
 | `src/paths-inside.ts` | Whether a path is inside a folder, with links resolved or not. |
 | `src/no-echo.ts` | A question at the terminal that shows nothing typed, for any secret the owner types. |
+| `src/confirm.ts` | A yes or no question at the terminal; `klyro linear key remove` asks with it. |
 | `src/shown.ts` | `shown`: text from GitHub, escaped and cut for the page. |
 | `src/comments.ts` | The shape of a comment (`ThreadComment`, `ConversationComment`) that the code host and the tracker interfaces share. |
 | `src/refs.ts` | `TicketRef` and `ChangeRef` and the provider-neutral helpers: refs are parsed, formatted, compared and turned into folder names and links only through these. It also holds the neutral shape of a repo's name (`REPO_KEY`, `parseRepoText`), which the keys of `providers.repoCodeHosts` share; a host's own rules for names stay with the host. It imports nothing from node, so the web app uses it too. |

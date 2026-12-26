@@ -1,8 +1,8 @@
-import { lstatSync } from "node:fs";
+import { lstatSync, type Stats } from "node:fs";
 import { rm } from "node:fs/promises";
 import { join } from "node:path";
 import { loadConfig } from "../config.js";
-import { isNotFound, writeFileAtomic } from "../fsutil.js";
+import { writeFileAtomic } from "../fsutil.js";
 import type { KlyroPaths } from "../paths.js";
 import { formatTicketRef, type TicketRef } from "../refs.js";
 import { InvalidRequest, Refusal } from "../refusal.js";
@@ -51,22 +51,15 @@ export class LinearKey {
 
   /** Whether there is a file to remove, usable or not. A folder in its place is an error. */
   exists(): boolean {
-    let stat;
-    try {
-      stat = lstatSync(this.file);
-    } catch (error) {
-      if (isNotFound(error)) return false;
-      throw error;
-    }
-    if (stat.isDirectory()) throw new Refusal(`${this.file} is a folder, not a key file. Move it away first; nothing was changed`);
-    return true;
+    this.refuseFolder();
+    return this.stat() !== undefined;
   }
 
   /** Stores the key given, without one line end after it and the spaces and tabs around it. It replaces whatever file or symlink is there. */
   async set(given: string, by: ChangeSource): Promise<LinearKeyChange> {
     const key = given.replace(/\r?\n$/, "").replace(/^[ \t]+|[ \t]+$/g, "");
     if (!USABLE.test(key)) throw new InvalidRequest(LINEAR_KEY_RULE);
-    this.exists();
+    this.refuseFolder();
     await writeFileAtomic(this.file, `${key}\n`);
     const kept = this.holds(key);
     // The file changed either way, so the line is written either way.
@@ -88,6 +81,15 @@ export class LinearKey {
     if (tracker !== undefined && tracker !== "linear") return undefined;
     const config = tracker === undefined ? "The settings cannot be read, so Linear may be the tracker. " : "";
     return `${config}Without a key Klyro can read and change no Linear ticket until one is set. ${await this.linearTracks()}`;
+  }
+
+  private refuseFolder(): void {
+    if (this.stat()?.isDirectory()) throw new Refusal(`${this.file} is a folder, not a key file. Move it away first; nothing was changed`);
+  }
+
+  /** What is at the file's place, a symlink itself and not its target; undefined for nothing. */
+  private stat(): Stats | undefined {
+    return lstatSync(this.file, { throwIfNoEntry: false });
   }
 
   private async linearTracks(): Promise<string> {
