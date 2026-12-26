@@ -35,7 +35,7 @@ const NEXT = "b".repeat(40);
 const PR = parseChangeRef("o/r#7");
 
 function snap(over: Partial<ReviewSnapshot> = {}): ReviewSnapshot {
-  return { state: "open", headSha: HEAD, decision: "changes_requested", checks: "success", reviews: [], ...over };
+  return { state: "open", headSha: HEAD, decision: "changes_requested", checks: "success", reviews: [], reviewerComments: [], ...over };
 }
 
 function review(id: string, over: Partial<SeenReview> = {}): SeenReview {
@@ -361,6 +361,74 @@ describe("waitForReview after a review request", () => {
   });
 });
 
+describe("waitForReview when the reviewer posts only a comment", () => {
+  const T1 = "2026-12-10T12:00:00Z";
+  const T2 = "2026-12-10T12:05:00Z";
+  const T3 = "2026-12-10T12:07:00Z";
+  const said = (id: string, at = T2) => ({ id, author: "bee", at });
+  const wait = (snapshots: ReviewSnapshot[], over: { afterRequest?: boolean; timeoutMs?: number } = {}) => {
+    const clock = new FakeClock();
+    const { read, calls } = reads(...snapshots);
+    return waitForReview({ read, clock, timeoutMs: 5 * WAIT_POLL_MS, ...over }).then((outcome) => ({ outcome, calls, clock }));
+  };
+  const ids = (outcome: Awaited<ReturnType<typeof waitForReview>>) => (outcome.kind === "commented" ? outcome.comments.map((c) => c.id) : outcome.kind);
+
+  it("ends as commented once two reads show the new comment (F-478924, F-c90344)", async () => {
+    const old = said("old", T1);
+    const { outcome, calls } = await wait([snap({ reviewerComments: [old] }), snap({ reviewerComments: [old, said("new")] })]);
+    expect(ids(outcome)).toEqual(["new"]);
+    expect(calls.count).toBe(3);
+  });
+
+  it("never counts a comment from before the wait, unless it is edited while it waits", async () => {
+    expect(ids((await wait([snap({ reviewerComments: [said("c", T1)] })])).outcome)).toBe("timeout");
+    // Without --after-request the author's newest comment changes nothing.
+    expect(ids((await wait([snap({ reviewerComments: [said("c", T2)], authorCommentedAt: T1 })])).outcome)).toBe("timeout");
+    expect(ids((await wait([snap({ reviewerComments: [said("c", T1)] }), snap({ reviewerComments: [said("c", T2)] })])).outcome)).toEqual(["c"]);
+  });
+
+  it("after a request, counts a comment already there only when it is newer than the request", async () => {
+    const at = (time: string, requested?: string) => snap({ reviewerComments: [said("c", time)], ...(requested !== undefined ? { authorCommentedAt: requested } : {}) });
+    expect(ids((await wait([at(T2, T1)], { afterRequest: true })).outcome)).toEqual(["c"]);
+    for (const s of [at(T1, T2), at(T1, T1), at(T1), at(T1, "later")]) expect(ids((await wait([s], { afterRequest: true })).outcome)).toBe("timeout");
+  });
+
+  it("lets a new review go first, also one that lands after the comment", async () => {
+    const both = snap({ reviews: [review("r1")], reviewerComments: [said("c")] });
+    expect((await wait([snap(), both])).outcome.kind).toBe("reviewed");
+    expect((await wait([snap(), snap({ reviewerComments: [said("c")] }), both])).outcome.kind).toBe("reviewed");
+  });
+
+  it("waits for the head's checks after a comment, up to the grace period", async () => {
+    const pending = snap({ checks: "pending", reviewerComments: [said("c")] });
+    const done = await wait([snap(), pending, pending, snap({ checks: "failure", reviewerComments: [said("c")] })]);
+    expect(done.outcome).toMatchObject({ kind: "commented", snapshot: { checks: "failure" } });
+    expect(done.calls.count).toBe(4);
+    const stuck = await wait([snap(), pending], { timeoutMs: WAIT_TIMEOUT_MS });
+    expect(stuck.outcome).toMatchObject({ kind: "commented", snapshot: { checks: "pending" } });
+    expect(stuck.clock.sleeps.reduce((a, b) => a + b, 0)).toBeGreaterThanOrEqual(CHECKS_GRACE_MS);
+  });
+
+  it("drops the comments up to the read that shows a new head, and counts later ones", async () => {
+    const before = snap({ reviewerComments: [said("c1")] });
+    const pushed = snap({ headSha: NEXT, reviewerComments: [said("c1"), said("c2")] });
+    expect(ids((await wait([snap(), before, pushed])).outcome)).toBe("timeout");
+    const later = snap({ headSha: NEXT, reviewerComments: [said("c1"), said("c2"), said("c3", T3)] });
+    const { outcome } = await wait([snap(), before, pushed, later]);
+    expect(ids(outcome)).toEqual(["c3"]);
+    expect(outcome.snapshot.headSha).toBe(NEXT);
+  });
+
+  it("never makes an approval of a comment, and leaves an approval on the head to its own rule", async () => {
+    // Approved by GitHub's decision, but on another commit than the head.
+    const stale = [review("r0", { state: "APPROVED", commit: NEXT })];
+    const { outcome } = await wait([snap({ decision: "approved", reviews: stale }), snap({ decision: "approved", reviews: stale, reviewerComments: [said("c")] })]);
+    expect(outcome.kind).toBe("commented");
+    const held = { decision: "approved", checks: "pending", reviews: [review("r1", { state: "APPROVED" })] } as const;
+    expect((await wait([snap(held), snap({ ...held, reviewerComments: [said("c")] }), snap({ ...held, checks: "success", reviewerComments: [said("c")] })])).outcome.kind).toBe("approved");
+  });
+});
+
 describe("the reviews a session's waits printed", () => {
   it("reads none from a missing or broken file, and keeps only changes-requested ids, newest TOLD_LIMIT", async () => {
     const dir = await tempDir();
@@ -398,6 +466,14 @@ describe("waitOutcomeText", () => {
     expect(text).toContain("`klyro change threads o/r#7`");
     expect(text).not.toContain("gh pr view");
     expect(text).toContain("settle each one now");
+  });
+
+  it("says a reviewer posted only a comment, that it is no approval, and how to read it", () => {
+    const comments = [{ id: "c1", author: "bee<b>", at: "2026-12-10T12:00:00Z" }, { id: "c2", author: "bee<b>", at: "2026-12-10T12:01:00Z" }];
+    const text = waitOutcomeText(PR, { kind: "commented", snapshot: snap(), comments });
+    expect(text).toContain("The reviewer posted a summary comment and no review on o/r#7 at aaaaaaa: beeb. The comment is not an approval");
+    expect(text).toContain("`klyro change comments o/r#7`");
+    expect(text).toContain("`klyro change threads o/r#7`");
   });
 
   it("tells the worker not to wait again after a timeout", () => {
@@ -439,7 +515,7 @@ describe("readReviewSnapshot", () => {
       };
     });
     const s = await readReviewSnapshot(gh, PR);
-    expect(s).toEqual({ state: "open", headSha: HEAD, decision: "changes_requested", checks: "pending", reviews: [{ id: "b", state: "CHANGES_REQUESTED", author: "bee[bot]", commit: HEAD }] });
+    expect(s).toEqual({ state: "open", headSha: HEAD, decision: "changes_requested", checks: "pending", reviews: [{ id: "b", state: "CHANGES_REQUESTED", author: "bee[bot]", commit: HEAD }], reviewerComments: [] });
   });
 
   it("reads checks on another commit than the head as pending", async () => {

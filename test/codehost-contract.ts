@@ -74,6 +74,8 @@ export interface SeedPastReview {
   by: string;
   /** false by default. */
   bot?: boolean | undefined;
+  /** The reviewer has write access; true by default. */
+  writer?: boolean | undefined;
   state: "APPROVED" | "CHANGES_REQUESTED" | "COMMENTED";
   commit: string;
   at: string;
@@ -821,7 +823,7 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       for (const [i, seed] of seeds.entries()) {
         const change = world.seedChange(`Zed/App#${110 + i}`, { closes: [t100], ...seed });
         const read = await world.host.readReview(change);
-        expect(read).toEqual({ decision: "none", ...seed, reviews: [] });
+        expect(read).toEqual({ decision: "none", ...seed, reviews: [], reviewerComments: [] });
         expect(read).not.toHaveProperty("authorCommentedAt");
       }
     },
@@ -889,6 +891,33 @@ const REVIEW_CASES: readonly CodeHostCase[] = [
       world.addComment(c111, { by: "rita", text: "four", at: at(4) });
       expect((await world.host.readReview(c110)).authorCommentedAt).toBe(at(2));
       expect(await world.host.readReview(c111)).not.toHaveProperty("authorCommentedAt");
+    },
+  },
+  {
+    name: "readReview: the comments of reviewers with write access",
+    async run(world) {
+      const t100 = world.seedTicket("Zed/App#100");
+      const c110 = world.seedChange("Zed/App#110", {
+        closes: [t100],
+        author: "mallory",
+        history: [
+          { by: "review-bee", bot: true, state: "COMMENTED", commit: B, at: at(1) },
+          { by: "nora", writer: false, state: "COMMENTED", commit: H, at: at(1) },
+          { by: "mallory", state: "COMMENTED", commit: H, at: at(1) },
+        ],
+      });
+      world.addComment(c110, { by: "review-bee", bot: true, text: "summary", at: at(2) });
+      // No write access, no review, the change's author, and a person with the bot's login.
+      world.addComment(c110, { by: "nora", text: "summary", at: at(3) });
+      world.addComment(c110, { by: "rita", text: "summary", at: at(4) });
+      world.addComment(c110, { by: "mallory", text: "summary", at: at(5) });
+      world.addComment(c110, { by: "review-bee", text: "summary", at: at(6) });
+      const first = (await world.host.readReview(c110)).reviewerComments;
+      expect(first).toEqual([{ id: expect.stringMatching(/./), author: "review-bee", at: at(2) }]);
+      world.addComment(c110, { by: "review-bee", bot: true, text: "again", at: at(7), edited: { by: "review-bee", bot: true, at: at(9) } });
+      const { reviewerComments } = await world.host.readReview(c110);
+      expect(reviewerComments).toEqual([first[0], { id: expect.stringMatching(/./), author: "review-bee", at: at(9) }]);
+      expect(reviewerComments[1]?.id).not.toBe(first[0]?.id);
     },
   },
   {
