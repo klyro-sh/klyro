@@ -32,18 +32,18 @@ import { detectPlatform } from "./platform/index.js";
 import { newestSnapshot, SNAPSHOT_STALE_MS, SnapshotError, snapshotDir } from "./snapshot.js";
 import { entryExecutable, readBuildStamp, short } from "./update.js";
 import { AUTO_SKIP_THRESHOLD } from "./web/shared.js";
-import { readAutoState, redactUrl } from "./autoupdate.js";
+import { readAutoState } from "./autoupdate.js";
 import { FrictionLog } from "./friction.js";
 import { type Clock, systemClock } from "./clock.js";
 import { INSTALL_COMMANDS, SCANNERS, VERSION_ARGS } from "./quality/scan.js";
 import { DockerJanitor } from "./janitor/docker.js";
 import { formatBytes, readJanitorState } from "./janitor/janitor.js";
 import { readRestoreFile } from "./sessions/restore.js";
-import { safeText, shellQuote } from "./text.js";
+import { redactUrl, safeText, shellQuote } from "./text.js";
 import { eventBus, sessionRegistry } from "./context.js";
 import { Tmux } from "./sessions/tmux.js";
 import { localDate, localTime } from "./local-time.js";
-import { failingSteps, isFault, type JobFailure, type JobStep, TRIAGE_STEP, UNSETTLED_AFTER_MS } from "./job-failures.js";
+import { FAILURES_IN_A_ROW, failingSteps, isFault, type JobFailure, type JobStep, TRIAGE_STEP, UNSETTLED_AFTER_DAYS, UNSETTLED_AFTER_MS } from "./job-failures.js";
 import { HOLD_WORDS, readTriageHold } from "./triage-held.js";
 import { DECIDED_WITHOUT_ASKING } from "./gates.js";
 import { CLERK_SESSION } from "./pipeline/clerk.js";
@@ -583,7 +583,7 @@ async function checkTriage(deps: DoctorDeps): Promise<Omit<CheckResult, "name">>
 async function checkJobSteps(deps: DoctorDeps, config: KlyroConfig | undefined): Promise<Omit<CheckResult, "name">> {
   const now = doctorClock(deps).now();
   const failing = await failingSteps(deps.paths.stateDir, now);
-  if (failing.length === 0) return { status: "ok", detail: "no step of a scheduled job has failed 3 times in a row" };
+  if (failing.length === 0) return { status: "ok", detail: `no step of a scheduled job has failed ${FAILURES_IN_A_ROW} times in a row` };
   const timeZone = (config ?? parseConfig({})).timeZone;
   const noTriage = await whyNoTriage(deps, config);
   const lines = failing.map(({ step, record }) => {
@@ -611,7 +611,7 @@ function whyUnsettled(step: JobStep, record: JobFailure, noTriage: string | unde
   if (step === TRIAGE_STEP) return "the triage itself fails, so none can fix it";
   if (noTriage !== undefined) return noTriage;
   const filed = record.filedAt !== undefined && now - Date.parse(record.filedAt) >= UNSETTLED_AFTER_MS;
-  return filed ? "it still fails 3 days after it was filed" : undefined;
+  return filed ? `it still fails ${UNSETTLED_AFTER_DAYS} days after it was filed` : undefined;
 }
 
 async function checkGitHub(deps: DoctorDeps, config: KlyroConfig): Promise<CheckResult> {

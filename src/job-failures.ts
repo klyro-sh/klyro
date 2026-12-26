@@ -1,14 +1,13 @@
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { z } from "zod";
-import { redactUrl } from "./autoupdate.js";
 import type { Clock } from "./clock.js";
 import { SignInTimeoutError } from "./codehost/codehost.js";
 import { type FrictionEntry, FrictionLog } from "./friction.js";
 import { writeFileAtomic } from "./fsutil.js";
 import { LockTimeoutError, withLock } from "./lock.js";
 import { SECRET_PATTERNS } from "./secrets.js";
-import { cut, LINE_END, safeText, withoutPaths } from "./text.js";
+import { cut, LINE_END, redactUrl, safeText, withoutPaths } from "./text.js";
 import { isRateLimit } from "./tracker/registry.js";
 
 /**
@@ -48,7 +47,8 @@ const SLACK_MS = 5 * 60_000;
 /** A failure this long after the last one starts a new count; a record this old is not shown. */
 const RECORD_KEEP_MS = 2 * DAY_MS;
 /** A step that still fails this long after its entry was filed goes to the owner. */
-export const UNSETTLED_AFTER_MS = 3 * DAY_MS;
+export const UNSETTLED_AFTER_DAYS = 3;
+export const UNSETTLED_AFTER_MS = UNSETTLED_AFTER_DAYS * DAY_MS;
 /** How long a run waits, once, for another run's change, which only touches two small files. */
 const LOCK_WAIT_MS = 10_000;
 const MAX_ERROR = 200;

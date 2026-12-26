@@ -20,6 +20,11 @@ export function safeText(text: string): string {
   return text.replace(UNSAFE, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
 }
 
+/** Replaces the credentials in every URL (`https://user:token@host`), so a remote URL with a token is never written. */
+export function redactUrl(text: string): string {
+  return text.replace(/:\/\/[^\s/@]+@/g, "://***@");
+}
+
 /** Paths on Klyro's machine stay there: an error sent over Tailscale names none. */
 export function withoutPaths(message: string): string {
   return message.replace(/(?:~|\/(?:Users|home|private|var|tmp|root|opt))\/[^\s:'"`,)]*/g, "<path>");

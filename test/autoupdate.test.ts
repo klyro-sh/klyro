@@ -13,7 +13,6 @@ import {
   nextCheckAt,
   readAutoState,
   recordRun,
-  redactUrl,
   runRecordFor,
 } from "../src/autoupdate.js";
 import { buildProgram } from "../src/cli.js";
@@ -33,6 +32,7 @@ import type { Platform } from "../src/platform/index.js";
 import { PREVIOUS_DIR, runUpdate, STAGING_DIR, UpdateError } from "../src/update.js";
 import { updatesSchema } from "../src/web/schemas.js";
 import { WebViews } from "../src/web/views.js";
+import { redactUrl } from "../src/text.js";
 import { FakeClock, tempDir, tempPaths } from "./helpers.js";
 
 async function git(cwd: string, ...args: string[]): Promise<string> {
