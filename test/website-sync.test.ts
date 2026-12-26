@@ -102,10 +102,16 @@ describe("syncWebsite", () => {
     expect(fake.calls.slice(-2).map((call) => call.split(" ").slice(1, 4).join(" "))).toEqual(["pr edit 12", "pr merge 12"]);
   });
 
-  it("queues no merge when the look-up names more than one pull request", async () => {
+  it("changes no pull request when the look-up names more than one", async () => {
     const fake = fakes({ pr: { list: { code: 0, stdout: "12\n13\n" } } });
-    await expect(syncWebsite(FOLDER, fake.deps)).rejects.toThrow("expected one pull request");
-    expect(verbs(fake.calls)).not.toContain("pr merge");
+    await expect(syncWebsite(FOLDER, fake.deps)).rejects.toThrow("expected at most one open pull request");
+    expect(verbs(fake.calls)).toEqual(["pr list"]);
+  });
+
+  it("queues no merge when gh does not name the pull request it opened", async () => {
+    const fake = fakes({ pr: { create: { code: 0 } } });
+    await expect(syncWebsite(FOLDER, fake.deps)).rejects.toThrow("without naming it");
+    expect(verbs(fake.calls)).toEqual(["pr list", "pr create"]);
   });
 
   it("fails when the pull request cannot be looked up or opened or its merge cannot be queued", async () => {
