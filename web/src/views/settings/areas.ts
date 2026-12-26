@@ -63,7 +63,6 @@ const PROVIDERS_SHOWN = {
     // A saved value that is not the one choice keeps its control, so that it can be reset.
     when: ({ choices, value }) => choices?.length === 1 && value === JSON.stringify(choices[0]),
   },
-  "providers.repoCodeHosts": { how: () => "Change the whole list in a terminal on Klyro's Mac:", command: '{"<owner/repo>":"<code host>"}' },
 } as const satisfies Readonly<Record<string, ShownOnly>>;
 
 /** The groups of Access, below its cards: remote access, and the two pages' own port and sign-in. */
