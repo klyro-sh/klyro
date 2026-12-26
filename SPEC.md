@@ -1380,8 +1380,9 @@ Repo memory holds short facts sessions learned about a repo, such as which comma
 
 The `daily` job writes `klyro-snapshot-<YYYY-MM-DD>.tar.gz` once a day, dated in the owner's time zone. It goes to `snapshots.dir` (default `~/klyro-snapshots`), which must be outside Klyro's config, state and install folders, links resolved. Klyro creates that folder owner-only and leaves an existing one's permissions alone; each archive is owner-only. Staging folders and half-written archives left by a run that died are removed after an hour.
 
-- The archive holds `config/` (config.json and tracks.json) and `state/` (the state directory). Clones, worktrees, logs, caches and lock files are left out. A link inside the state is stored as a link, never followed.
-- The folder is 0700 and each archive 0600. An archive is written to a temporary name and then renamed.
+- The archive holds `config/` (config.json and tracks.json) and `state/` (the state directory). Left out are clones, worktrees, Klyro's own copies of the scanned repositories (`checked/`), the checkouts in managers' folders, logs, caches and lock files. A checkout is a folder under `managers/`, at any depth, whose name starts with `code-` and that holds a `.git`, as `klyro brief checkout` makes it; anything else in a manager's folder is kept. A link inside the state is stored as a link, never followed.
+- `tar` gets 10 minutes to write an archive.
+- The folder is 0700 and each archive 0600. An archive is written to a temporary name and then renamed. Each run has a temporary archive and a staging folder of its own, so runs that overlap do not touch each other's; the last rename wins. A run that fails removes its own.
 - Snapshots older than `snapshots.keepDays` (default 14) are removed on each run.
 - `klyro doctor`, and through it System > Health, warns when the newest snapshot is over 2 days old, or when none exists on an install older than that; System > Health takes one at once (`klyro snapshot`).
 - To restore: stop the jobs (`klyro uninstall`), extract an archive, copy `config/` and `state/` back to their folders, then run `klyro install`.
