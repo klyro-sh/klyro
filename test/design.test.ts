@@ -790,6 +790,14 @@ describe("the components", async () => {
     expect(off).toEqual([]);
   });
 
+  it("mark the selected tab with an outline where forced colours take its fill away, before the focus rule, which wins", () => {
+    const query = "forced-colors: active";
+    const body = mediaBody(css, query);
+    expect(rules(body)).toEqual([{ selectors: ['.k-tab[aria-selected="true"]'], decls: { outline: "2px solid Highlight", "outline-offset": "-2px" } }]);
+    const focus = css.indexOf(".k-tab:focus-visible, .k-demo-focus .k-tab {");
+    expect(focus).toBeGreaterThan(css.indexOf(`@media (${query}) {`) + body.length);
+  });
+
   it("name each hover and focus rule's .k-demo-* twin in the same rule", () => {
     expect(missingDemoTwins(css)).toEqual([]);
     const sample = [
