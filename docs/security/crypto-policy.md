@@ -59,7 +59,7 @@ Each stored key records its algorithm (`algorithm`, today always `ES256`), so th
 
 ### Stored keys and credentials
 
-Every stored key and credential records its algorithm and has a way to rotate it. The stores today, under `~/.local/state/klyro/`:
+Every stored key and credential records its algorithm and has a way to rotate it. The stores today, under `~/.local/state/klyro/` unless the row names another place:
 
 | Store | Path | Algorithm recorded | Rotation |
 | --- | --- | --- | --- |
@@ -71,6 +71,7 @@ Every stored key and credential records its algorithm and has a way to rotate it
 | OAuth clients | `identity/oauth.json` | Explicitly: each token and each token family's name is held as its SHA-256 (`hash`, `refresh`, `name`), never as itself; codes are held only in memory, as a hash | A refresh replaces the refresh token; `/oauth/revoke` ends a client's tokens; `klyro identity clients revoke`, Revoke in Settings > Access, removing the passkey that approved a client, or `klyro identity reset`, removes it. An access token lasts 1 hour, a refresh token 30 days |
 | Device keys (registered on the localhost page; they sign decision answers only, which the routes take with the scope `answer`, granted by the owner on the approval page) | `identity/device-keys.json` | Explicitly: each key's `algorithm`, `ES256` | Removed with its client by a revoke or the removal of the passkey that approved it, or with `klyro remote keys remove <id>`; the app then signs in as a new client, and the owner registers its new key |
 | Sign-in code | `identity/enroll.json` | Explicitly: the file holds a SHA-256 hash (`hash`), never the code | One use, 10 minutes, five tries; `klyro identity code` and `klyro identity reset` replace it |
+| Age key of the secret store | The OS keychain, service `klyro-secret-store`; what it opens is `secrets.sops.json` in Klyro's config folder | In the key's own form: `AGE-SECRET-KEY-1` and the recipient's `age1` name X25519 | Not built yet: klyro-sh/klyro#832 adds `klyro secret rotate-key` |
 
 A passkey's algorithm is read from its COSE key and has no field of its own in `passkey.json`, `remote-keys.json` or their public copies:
 
@@ -78,6 +79,10 @@ A passkey's algorithm is read from its COSE key and has no field of its own in `
 - Those files are read with strict schemas, so with a new field an older Klyro could not read the owner's passkeys after a revert.
 
 Settings > Access shows the algorithm of each passkey and signed-in device, and whether it is classical or quantum-safe by the inventory. A key that does not decode, or an algorithm the inventory does not name, is shown as not known. One function reads the algorithm: `coseAlgorithm` in [`src/crypto/passkey-algorithm.ts`](../../src/crypto/passkey-algorithm.ts).
+
+### The secret store
+
+SOPS and age encrypt the secret store ([SPEC.md "The secret store"](../../SPEC.md#the-secret-store)), as programs of their own: age wraps the file's data key with X25519 and ChaCha20-Poly1305, and SOPS encrypts each value with AES-256-GCM. X25519 is not quantum-safe, so neither is the store: who keeps a copy of the file could read it with a future quantum computer. Klyro's own code calls none of these algorithms, so they are in neither the inventory nor the allowlist table.
 
 ## Cannot be post-quantum yet
 

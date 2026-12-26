@@ -2,6 +2,7 @@ import type { Command } from "commander";
 import { activityLog, type ContextDeps } from "./context.js";
 import { parsePullRef, parseRepoName } from "./github/refs.js";
 import { inSession } from "./owner-only.js";
+import { SECRET_NAME } from "./secret-store/store.js";
 import { formatChangeRef, formatTicketRef, parseTicketRef } from "./refs.js";
 import { ROLES } from "./sessions/registry.js";
 import { safeText } from "./text.js";
@@ -58,6 +59,8 @@ const NO_SUBJECT: RecordedCommand = {};
 const onRef: RecordedCommand = { subject: ({ args }) => [ref(args[0])] };
 const onRepo: RecordedCommand = { subject: ({ args }) => [repo(args[0])] };
 const onPlain: RecordedCommand = { subject: ({ args }) => [plain(args[0])] };
+/** A name of the secret store. Anything else typed there may be the value. */
+const onSecret: RecordedCommand = { subject: ({ args }) => [{ text: SECRET_NAME.test(String(args[0])) ? String(args[0]) : undefined, known: false }] };
 const onSession: RecordedCommand = { subject: ({ args }) => [sessionOrIssue(args[0])] };
 const ticketOption = ({ options }: TypedCommand): readonly Part[] => (options.ticket === undefined ? [] : [ref(options.ticket)]);
 
@@ -111,6 +114,8 @@ export const RECORDED_COMMANDS: Readonly<Record<string, RecordedCommand>> = {
     },
   },
   "passkey remove": NO_SUBJECT,
+  "secret set": onSecret,
+  "secret rm": onSecret,
   "identity code": NO_SUBJECT,
   "identity reset": NO_SUBJECT,
   "identity clients revoke": onPlain,
@@ -175,6 +180,8 @@ export const UNRECORDED_COMMANDS: readonly string[] = [
   "remote keys list",
   "identity clients",
   "repo-trust list",
+  "secret",
+  "secret list",
   // They write a report or a copy only.
   "brief checkout",
   "snapshot",

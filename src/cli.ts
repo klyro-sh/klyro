@@ -25,6 +25,7 @@ import { outsideCommandDeps, registerOutsideCommands } from "./commands/outside-
 import { registerLocalAskCommand } from "./commands/local-ask.js";
 import { registerRemoteCommands } from "./commands/remote.js";
 import { registerIdentityCommands } from "./commands/identity.js";
+import { registerSecretCommands, type SecretMachine } from "./commands/secret.js";
 import { type McpStdio, registerMcpCommands } from "./commands/mcp.js";
 import { openApiText } from "./web/api.js";
 import { runProcess } from "./exec.js";
@@ -61,6 +62,8 @@ export interface ProgramDeps extends ContextDeps {
   readonly stdin?: () => Promise<string>;
   /** Where `klyro mcp` serves and how it exits; tests pass streams and a fake exit. Defaults to the process's. */
   readonly mcpStdio?: McpStdio;
+  /** The terminal, platform and home folder of `klyro secret`; tests pass their own. Defaults to the process's. */
+  readonly secretMachine?: SecretMachine;
   /** Keeps `klyro inbox serve` running; tests resolve it at once. */
   readonly untilStopped?: () => Promise<void>;
   /** Whether the command runs at a terminal, so that the owner's changes leave a line in the activity log. Absent, none does. */
@@ -324,6 +327,7 @@ export function buildProgram(given: ProgramDeps = defaultDeps()): Command {
     ...(deps.untilStopped !== undefined ? { untilStopped: deps.untilStopped } : {}),
   });
   registerRepoTrustCommands(program, deps, { out: deps.out });
+  registerSecretCommands(program, deps, { out: deps.out, err, ...(deps.secretMachine !== undefined ? { machine: deps.secretMachine } : {}) });
 
   return program;
 }
