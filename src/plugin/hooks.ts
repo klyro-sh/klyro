@@ -325,8 +325,9 @@ export const CREDENTIAL_TOOL_REASON =
 const CREDENTIAL_TOOL = /^(?:\/(?:\S*\/)?)?(?:security|secret-tool|git-credential-[^\s/]+)$/;
 const GIT_PROGRAM = /^(?:\/(?:\S*\/)?)?git$/;
 const GH_PROGRAM = /^(?:\/(?:\S*\/)?)?gh$/;
-/** git's global options that take the next word as their value, as GIT_SUBCOMMAND (src/plugin/guard-hook.ts) reads them. */
-const GIT_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-C", "-c", "--git-dir", "--work-tree", "--namespace", "--config-env", "--attr-source"]);
+/** git's long global options that take the next word as their value; GIT_SUBCOMMAND (src/plugin/guard-hook.ts) reads this list too. */
+export const GIT_LONG_VALUE_OPTIONS: readonly string[] = ["git-dir", "work-tree", "namespace", "config-env", "attr-source"];
+const GIT_VALUE_OPTIONS: ReadonlySet<string> = new Set(["-C", "-c", ...GIT_LONG_VALUE_OPTIONS.map((option) => `--${option}`)]);
 
 /** Whether a part runs a keychain tool or one of git's credential commands, as programWords reads it. */
 function runsCredentialTool(part: string): boolean {
@@ -397,8 +398,9 @@ const DOWNLOAD_REASON =
   "Never run a downloaded script straight from the network (`curl … | sh`, `bash <(curl …)`, `eval \"$(curl …)\"`): download it to a file, read it, and say in the PR why it is needed.";
 
 /** Credential locations, by the path segment that names them anywhere in a path. Only `Library/Keychains` matches in any letter case, as a macOS volume does. */
-export const CREDENTIAL_SEGMENT =
-  /(?:^|\/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config\/gh|\.config\/gcloud|\.docker\/config\.json|\.netrc|\.git-credentials|\.config\/git\/credentials|\.pypirc|\.vault-token|\.terraform\.d\/credentials\.tfrc\.json|\.claude\/\.credentials\.json|\.codex\/auth\.json|\.pi\/agent\/auth\.json|rec\/clients\/pi\/user\/auth\.json|[Ll][Ii][Bb][Rr][Aa][Rr][Yy]\/[Kk][Ee][Yy][Cc][Hh][Aa][Ii][Nn][Ss])(?:\/|$)/;
+export const CREDENTIAL_SEGMENT = new RegExp(
+  String.raw`(?:^|/)(?:\.ssh|\.aws|\.gnupg|\.azure|\.kube|\.config/gh|\.config/gcloud|\.docker/config\.json|\.netrc|\.git-credentials|\.config/git/credentials|\.pypirc|\.vault-token|\.terraform\.d/credentials\.tfrc\.json|\.claude/\.credentials\.json|\.codex/auth\.json|\.pi/agent/auth\.json|rec/clients/pi/user/auth\.json|(?i:library/keychains))(?:/|$)`,
+);
 /** Credential files that only count in the home directory: a repo may keep its own. */
 const HOME_CREDENTIAL = /^(?:\.npmrc|\.yarnrc\.yml|\.gitconfig)$/;
 /** A .env file: `.env`, `.env.local`, `.env.production`; not `.envrc` or `env.ts`. */
