@@ -51,7 +51,7 @@ export class TakenFindings {
     this.store = new FindingStore(deps);
   }
 
-  /** The links there are now. Read before the track is, so a link made after the track was read waits for the next run. */
+  /** The links there are now. Read once, before the first track is, so a link made later waits for the next run. */
   async links(): Promise<FindingLink[]> {
     return this.guarded([], async () => (await this.store.list()).flatMap(({ id, taken }) => (taken === undefined ? [] : [{ id, taken }])));
   }

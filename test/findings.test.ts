@@ -677,7 +677,7 @@ describe("klyro finding take and release", () => {
     expect(JSON.parse(await w.run("list", "--json"))[0].taken).toEqual(taken());
     const before = await w.bytes();
     w.clock.advance(MINUTE);
-    expect(await w.run("take", "O/R#2", "N-aaaaaa")).toBe(`Linked N-aaaaaa to ${T}.\n`);
+    expect(await w.run("take", "O/R#2", "N-aaaaaa")).toBe(`Already in ${T}: N-aaaaaa.\n`);
     expect(await w.bytes()).toBe(before);
   });
 

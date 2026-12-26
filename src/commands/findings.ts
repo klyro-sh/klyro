@@ -169,7 +169,9 @@ export function registerFindingCommands(program: Command, deps: ContextDeps, io:
       const since = (deps.clock ?? systemClock).now();
       const { ticket } = await (await createTrackService(deps)).openOnTrack(parseTicketRef(ticketText), "only an open ticket takes a finding in");
       const linked = await findingStore(deps).take(ticket.ref, ids, session, since);
-      print(`Linked ${linked.join(", ")} to ${formatTicketRef(ticket.ref)}.`);
+      const already = [...new Set(ids)].filter((id) => !linked.includes(id));
+      if (linked.length > 0) print(`Linked ${linked.join(", ")} to ${formatTicketRef(ticket.ref)}.`);
+      if (already.length > 0) print(`Already in ${formatTicketRef(ticket.ref)}: ${already.join(", ")}.`);
     });
   finding
     .command("release <id>")

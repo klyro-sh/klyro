@@ -295,14 +295,14 @@ export class FindingStore {
   }
 
   /**
-   * Links open findings to the ticket whose brief took them in: all of them, or
-   * none when one is refused. `since` is when the ticket's read began, epoch ms,
+   * Links open findings to the ticket whose brief took them in, all of them or
+   * none when one is refused, and returns those that were not in it yet. `since` is when the ticket's read began, epoch ms,
    * so a merge between that read and this write still counts for the link.
    */
   async take(ticket: TicketRef, ids: readonly string[], by: string, since: number): Promise<string[]> {
     const name = formatTicketRef(ticket);
     const wanted = [...new Set(ids)];
-    await this.changeSome((findings) => {
+    const linked = await this.changeSome((findings) => {
       const linking = wanted.flatMap((id) => {
         const finding = findings.find((f) => f.id === id);
         if (finding === undefined) throw new Error(`${safeText(id)} is not a finding; see klyro finding list`);
@@ -312,7 +312,7 @@ export class FindingStore {
       for (const finding of linking) finding.taken = { ticket: name, by, at: new Date(since).toISOString() };
       return linking;
     });
-    return wanted;
+    return linked.map((f) => f.id);
   }
 
   /** Removes a finding's link to its ticket. */

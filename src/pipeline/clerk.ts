@@ -350,10 +350,10 @@ export class Clerk {
     /** The tracks this run closed, lowercased: nothing below follows them. */
     const closedTracks = new Set<string>();
     const taken = new TakenFindings({ stateDir: this.deps.stateDir, clock: this.deps.clock, events: this.deps.events, dryRun: this.deps.dryRun === true, act, note });
+    const links = viewer === undefined ? [] : await taken.links();
     for (const entry of entries) {
       if (viewer === undefined) break;
       const name = formatTicketRef(entry.ref);
-      const links = await taken.links();
       let view;
       try {
         view = await this.deps.tracks.read(entry.ref);
