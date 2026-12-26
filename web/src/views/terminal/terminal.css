@@ -14,14 +14,21 @@
 
 .terminal { display: flex; flex-direction: column; gap: var(--space-3); }
 /* Scrolls sideways: the terminal in it never gets narrower than 80 columns. */
-.terminal-screen { position: relative; height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border-radius: var(--radius); padding: var(--space-3); overflow-x: auto; overflow-y: hidden; }
+.terminal-screen { position: relative; height: 70vh; min-height: 260px; font-family: var(--font-mono); font-size: var(--text-sm); background: var(--term-bg); border: 1px solid var(--line); border-radius: var(--radius); padding: var(--space-5); overflow-x: auto; overflow-y: hidden; }
 .terminal-screen:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+/* Keys go to the session: the colour of the line "Typing into …" under it. */
+.terminal-screen.typing { border-color: var(--warn); outline: 2px solid var(--warn); outline-offset: 0; }
 /*
  * What xterm opens in, and the fit measures: at least 80 columns (MIN_COLS in min-cols.ts), one more for the rounding of a column's width,
  * the padding, and xterm's own scrollbar (14px). The padding is on .xterm because the fit takes off only that one.
  */
-.terminal-fit { position: absolute; inset: 0 auto 0 0; width: 100%; min-width: calc(81ch + 2 * var(--space-3) + 14px); }
-.terminal-fit > .xterm { padding: var(--space-3); }
+.terminal-fit { position: absolute; inset: 0 auto 0 0; width: 100%; min-width: calc(81ch + 2 * var(--space-5) + 14px); }
+.terminal-fit > .xterm { padding: var(--space-5); }
+/*
+ * xterm.css paints this layer, which shows in the padding, #000 and gives it a scrollbar's track; xterm 6 scrolls another element.
+ * This selector is more specific than xterm's, so the order the two stylesheets load in does not matter.
+ */
+.terminal-fit > .xterm .xterm-viewport { background: var(--term-bg); overflow-y: hidden; }
 .terminal-plain { margin: 0; color: var(--term-fg); font-family: var(--font-mono); font-size: var(--text-sm); line-height: 1.2; overflow: auto; white-space: pre; }
 .terminal-status { margin: 0; font-size: var(--text-sm); color: var(--muted); overflow-wrap: anywhere; }
 .terminal-status.typing { color: var(--warn); font-weight: var(--weight-strong); }

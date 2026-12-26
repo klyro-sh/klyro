@@ -11,7 +11,7 @@
  * screen, and the layout in the fallback font. Then it checks the Memory page
  * with its form and every Details open (`memoryOpenProblems`), the Board with a ticket open (`boardOpenProblems`), Shipped with an
  * item open on a phone (`shippedOpenProblems`), the Inbox with a decision and with an item open on one (`inboxOpenProblems`, `inboxItemProblems`) and with nothing waiting (`inboxEmptyProblems`), a session opened over Tailscale
- * (`sessionOpenProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
+ * (`sessionOpenProblems`), the frame of its terminal (`terminalFrameProblems`) and the dialog that sends it a message (`actionDialogProblems`), the System page's Improve tab with every `details` open
  * on a phone (`improveOpenProblems`), Health's links to settings on one (`healthLinkProblems`), and a helper agent's runtime at its own address
  * (`helperRuntimeProblems`), where it fails when the select does not show or the
  * page fails a check above, General on a phone and with two unsaved changes, and Access with everything open (`settingsSectionProblems`), and Safety with the form that adds a runtime filled
@@ -25,8 +25,8 @@
  * headers and the API from fixtures.ts. Before the views, a self-test page
  * (broken.html) proves that each check fires.
  *
- * On Linux in GitHub Actions it also shoots each view of SHOT_PATHS and
- * compares it with its baseline in web/e2e/screenshots/ (screenshots.ts).
+ * On Linux in GitHub Actions it also shoots each view of SHOT_PATHS, and the open
+ * session of TERMINAL_SHOTS, and compares each with its baseline in web/e2e/screenshots/ (screenshots.ts).
  *
  * Node runs this file with type stripping, so relative imports use `.ts`.
  */
@@ -35,9 +35,10 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import axeCore from "axe-core";
-import { type Browser, type BrowserContext, chromium, type Page, type Route } from "playwright-core";
+import { type Browser, type BrowserContext, chromium, type Page, type Route, type WebSocketRoute } from "playwright-core";
 import { z } from "zod";
 import { MIN_COLS } from "../src/views/terminal/min-cols.ts";
+import { decodePng } from "./png.ts";
 import {
   AUTHORIZE_FIXTURES,
   AUTHORIZE_QUERY,
@@ -80,13 +81,16 @@ import {
   type Problem,
   smallFieldText,
   stuckSideways,
+  terminalCutOff,
+  terminalFrame,
+  terminalSpace,
 } from "./page-checks.ts";
 import { BROKEN_ACTIONS, BROKEN_PLACES, BROKEN_STEPS, type BrokenAction, OPENED_ACTIONS, PHONE_HEIGHT, PHONE_PLACES, PHONE_VIEW, PHONE_WIDTH, phoneRun, type PhoneTools, strayProblems, THUMB } from "./phone.ts";
 import {
+  allShots,
   appendSummary,
   baselineError,
   comparePng,
-  expectedShots,
   fullPageShot,
   OUT_DIR,
   outFiles,
@@ -100,7 +104,10 @@ import {
   shotName,
   stableShot,
   staleShots,
+  strayPixels,
   summaryMarkdown,
+  TERMINAL_SHOT_WIDTH,
+  TERMINAL_SHOTS,
   THEMES,
   type Theme,
   VIEWPORT_HEIGHT,
@@ -1168,23 +1175,51 @@ async function writeProblems(page: Page, width: number): Promise<Problem[]> {
   return problems;
 }
 
-/**
- * Opens the session of `view` over Tailscale, its terminal's WebSocket answered with one screen, and gives the widths
- * the terminal asks for, a list that grows as it does; undefined when the session does not show.
- */
-async function showSession(context: BrowserContext, page: Page, view: string, label: string): Promise<unknown[] | undefined> {
+/** The terminal's WebSocket as the check answers it: the first message of each connection gets one screen. */
+interface TerminalStream {
+  /** The widths the terminal asked for, a list that grows as it does. */
+  readonly cols: unknown[];
+  /** Whether the first screen waits for `release`. */
+  readonly held: boolean;
+  release(): void;
+  /** Closes the open connection with a code after which the page tries again. */
+  drop(): Promise<void>;
+}
+
+async function answerTerminal(page: Page, held = false): Promise<TerminalStream> {
   const cols: unknown[] = [];
+  let release = () => {};
+  const released = held ? new Promise<void>((resolve) => (release = resolve)) : undefined;
+  let open: WebSocketRoute | undefined;
   await page.routeWebSocket(/\/terminal$/, (ws) => {
-    ws.onMessage((message) => {
+    open = ws;
+    let answered = false;
+    ws.onMessage(async (message) => {
       if (typeof message !== "string") return;
       cols.push((JSON.parse(message) as { cols?: unknown }).cols);
-      if (cols.length === 1) ws.send(Buffer.from(sessionScreen.screen.replaceAll("\n", "\r\n")));
+      if (answered) return;
+      answered = true;
+      if (released !== undefined) await released;
+      ws.send(Buffer.from(sessionScreen.screen.replaceAll("\n", "\r\n")));
     });
   });
+  // 1011: TERMINAL_CLOSE.failed (src/web/shared.ts), which is not final.
+  return { cols, held, release: () => release(), drop: async () => open?.close({ code: 1011, reason: "webcheck" }) };
+}
+
+/** What the live terminal's status line starts with: until the stream comes, once it is live, and while keys go to it. */
+const TERMINAL_LINE = { connecting: /^Connecting to /, live: /^Click the terminal to type into /, typing: /^Typing into /, away: /^Not connected/ } as const;
+
+/**
+ * Opens the session of `view` over Tailscale, its terminal's WebSocket answered by `stream`, and gives the widths
+ * the terminal asks for, a list that grows as it does; undefined when the session does not show.
+ */
+async function showSession(context: BrowserContext, page: Page, view: string, label: string, stream?: TerminalStream): Promise<unknown[] | undefined> {
+  const { cols, held } = stream ?? (await answerTerminal(page));
   await context.route(`${TAILSCALE_ORIGIN}/**`, (route) => answer(route, view, label));
   // The read-only screen is read every second, so the network is never idle for sure.
   await page.goto(`${TAILSCALE_ORIGIN}${viewAddress(view)}`, { waitUntil: "load" });
-  const shown = view === SESSION_VIEWS.full ? page.getByText(/^Click the terminal to type into /) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
+  const shown = view === SESSION_VIEWS.full ? page.getByText(held ? TERMINAL_LINE.connecting : TERMINAL_LINE.live) : page.locator(".terminal-plain", { hasText: "Do you want to proceed?" });
   try {
     await shown.waitFor({ timeout: STEP_MS });
     return cols;
@@ -1254,6 +1289,142 @@ async function sessionOpenProblems(browser: Browser): Promise<string[]> {
         } finally {
           await context.close();
         }
+      }
+    }
+  }
+  return lines;
+}
+
+/** The sides of the space around the live terminal's text that are not all in the box's own colour, read with the box scrolled to its start and to its end. */
+async function spaceProblems(page: Page, when: string): Promise<Problem[]> {
+  const selector = ".terminal-screen";
+  const box = page.locator(selector);
+  const problems: Problem[] = [];
+  // On a phone the bar would cover the box at the page's top.
+  if ((page.viewportSize()?.width ?? 0) <= 720) await box.evaluate((element) => element.scrollIntoView({ block: "center" }));
+  for (const scrolled of ["start", "end"] as const) {
+    await page.evaluate(terminalSpace, scrolled);
+    await settle(page);
+    // Measured once it has settled, where the picture is taken.
+    const space = await page.evaluate(terminalSpace, scrolled);
+    if (typeof space === "string") return [{ selector, detail: `${space}, ${when}` }];
+    const image = decodePng(await box.screenshot({ animations: "disabled", caret: "hide", scale: "css" }));
+    for (const [side, area] of Object.entries(space.sides)) {
+      const at = `scrolled to its ${scrolled}, ${when}`;
+      if (area.right <= area.left || area.bottom <= area.top) {
+        problems.push({ selector, detail: `${side}: no space around the text, ${at}` });
+        continue;
+      }
+      const stray = strayPixels(image, area, space.colour);
+      if (stray !== undefined) problems.push({ selector, detail: `${side}: ${stray.count} pixels are not rgb(${space.colour.join(", ")}), the first ${stray.first.colour} at ${stray.first.x},${stray.first.y}, ${at}` });
+    }
+  }
+  await box.evaluate((element) => (element.scrollLeft = 0));
+  return problems;
+}
+
+/** Takes the shot `path` of TERMINAL_SHOTS. */
+type TakeTerminalShot = (path: (typeof TERMINAL_SHOTS)[number], page: Page, theme: Theme) => Promise<void>;
+
+/**
+ * The live terminal's frame at one width: its space, its edge at rest and while it takes keys, and that nothing is cut off. At
+ * 1280px the space is also read before the stream sends anything, after the colour scheme changes and after a reconnect.
+ * With `black`, the self-test's, xterm's own black is put back first.
+ */
+async function liveFrameProblems(browser: Browser, theme: Theme, width: number, { black = false, shoot }: { black?: boolean; shoot?: TakeTerminalShot } = {}): Promise<Problem[]> {
+  const view = SESSION_VIEWS.full;
+  const wide = width > 720;
+  const { context, page, errors } = await open(browser, theme, width);
+  const problems: Problem[] = [];
+  /** Waits for the status line of `state`; false, with a problem, when it does not come. */
+  const line = async (state: keyof typeof TERMINAL_LINE, when: string): Promise<boolean> => {
+    try {
+      await page.locator(".terminal-status", { hasText: TERMINAL_LINE[state] }).waitFor({ timeout: STEP_MS });
+      await settle(page);
+      return true;
+    } catch {
+      problems.push({ selector: ".terminal-status", detail: `does not say ${String(TERMINAL_LINE[state])} ${when}` });
+      return false;
+    }
+  };
+  const steps = async (stream: TerminalStream): Promise<void> => {
+    if (black) await page.locator(".xterm-viewport").evaluate((element) => element.style.setProperty("background-color", "#000"));
+    if (stream.held) {
+      problems.push(...(await spaceProblems(page, "before the stream")));
+      stream.release();
+      if (!(await line("live", "once the stream came"))) return;
+    }
+    problems.push(...(await spaceProblems(page, "live")));
+    problems.push(...(await page.evaluate(terminalCutOff)), ...(await page.evaluate(terminalFrame, "rest" as const)));
+    const overflow = await page.locator(".xterm-viewport").evaluate((element) => getComputedStyle(element).overflowY);
+    if (overflow !== "hidden") problems.push({ selector: ".xterm-viewport", detail: `overflow-y is ${overflow}, not hidden` });
+    await shoot?.("/terminal-rest", page, theme);
+
+    await page.locator(".terminal-screen").click();
+    if (!(await line("typing", "after a click into it"))) return;
+    problems.push(...(await page.evaluate(terminalFrame, "typing" as const)));
+    await shoot?.("/terminal-typing", page, theme);
+    await page.keyboard.press("Control+Escape");
+    if (!(await line("live", "after Ctrl+Escape"))) return;
+    problems.push(...(await page.evaluate(terminalFrame, "rest" as const)));
+    if (!wide) return;
+
+    const background = () => page.locator(".terminal-screen").evaluate((element) => getComputedStyle(element).backgroundColor);
+    const before = await background();
+    await page.emulateMedia({ colorScheme: theme === "light" ? "dark" : "light" });
+    await settle(page);
+    if ((await background()) === before) problems.push({ selector: ".terminal-screen", detail: `still ${before} after the colour scheme changed` });
+    problems.push(...(await spaceProblems(page, "after the colour scheme changed")));
+
+    await stream.drop();
+    if (!(await line("away", "after the socket closed")) || !(await line("live", "after it reconnected"))) return;
+    problems.push(...(await spaceProblems(page, "after it reconnected")));
+  };
+  try {
+    const stream = await answerTerminal(page, wide);
+    if ((await showSession(context, page, view, `${view} ${theme} ${width}`, stream)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
+    await settle(page);
+    await steps(stream);
+    if (stream.cols.length === 0) problems.push({ selector: ".terminal", detail: "sent no size" });
+    for (const n of stream.cols) if (typeof n !== "number" || n < MIN_COLS) problems.push({ selector: ".terminal", detail: `asked for ${String(n)} columns, under ${MIN_COLS}` });
+    problems.push(...errors.map((detail) => ({ selector: "page", detail })));
+    return problems;
+  } finally {
+    await context.close();
+  }
+}
+
+/** The read-only screen's frame at one width: the live terminal's at rest. */
+async function readFrameProblems(browser: Browser, theme: Theme, width: number): Promise<Problem[]> {
+  const view = SESSION_VIEWS.read;
+  const { context, page, errors } = await open(browser, theme, width);
+  try {
+    if ((await showSession(context, page, view, `${view} ${theme} ${width}`)) === undefined) return [{ selector: ".terminal", detail: "no session opened" }];
+    await settle(page);
+    return [...(await page.evaluate(terminalFrame, "rest" as const)), ...errors.map((detail) => ({ selector: "page", detail }))];
+  } finally {
+    await context.close();
+  }
+}
+
+/**
+ * `terminal-frame`: the open session's terminal at 360 and 1280px. A picture of the live one shows nothing but its own
+ * background around the text, no last column or row is cut off, no size sent is under 80 columns, and its edge is `--line`,
+ * or `--warn` while keys go to it; the read-only screen has the same edge at rest. `shoot` takes TERMINAL_SHOTS. Not in
+ * CHECKS, so known-issues.json cannot allowlist it.
+ */
+async function terminalFrameProblems(browser: Browser, shoot: TakeTerminalShot | undefined): Promise<string[]> {
+  const lines: string[] = [];
+  for (const theme of THEMES) {
+    for (const width of [360, 1280]) {
+      const shots = width === TERMINAL_SHOT_WIDTH && shoot !== undefined ? { shoot } : {};
+      for (const [view, problems] of [
+        [SESSION_VIEWS.full, await liveFrameProblems(browser, theme, width, shots)],
+        [SESSION_VIEWS.read, await readFrameProblems(browser, theme, width)],
+      ] as const) {
+        const label = `${view} ${theme} ${width}`;
+        for (const p of problems) lines.push(`${label} terminal-frame ${p.selector} ${p.detail}`);
+        console.log(`terminal-frame ${label}: ${problems.length === 0 ? "ok" : `${problems.length} failed`}`);
       }
     }
   }
@@ -1536,8 +1707,18 @@ async function selfTest(browser: Browser): Promise<string[]> {
   }
   for (const wanted of LIST_DETAIL_EXPECTS) if (!lists.includes(wanted)) missed.push(`webcheck self-test: list-detail did not report: ${wanted}`);
   for (const l of lists) if (l.endsWith("the demo is missing")) missed.push(`webcheck self-test: list-detail found no demo: ${l}`);
+  // With xterm's own black put back, `terminal-frame` must see it on each of these sides; a session that does not open reports none.
+  const frame = await liveFrameProblems(browser, "light", 360, { black: true });
+  for (const side of ["top", "bottom", "left"]) {
+    if (!frame.some((p) => p.detail.startsWith(`${side}: `) && p.detail.includes("the first rgb(0, 0, 0) "))) missed.push(`webcheck self-test: terminal-frame did not report a black pixel on the ${side}`);
+  }
   missed.push(...(await phoneSelfTest(browser)));
   return missed;
+}
+
+/** One picture of `page` as the shot of `path` shows it. */
+function shotOf(page: Page, path: string): Promise<Buffer> {
+  return page.screenshot({ fullPage: fullPageShot(path), animations: "disabled", caret: "hide", scale: "css", mask: SHOT_MASK.map((s) => page.locator(s)) });
 }
 
 /** One shot's outcome: its summary row, and the problem line a failed one adds. */
@@ -1661,9 +1842,7 @@ async function main(): Promise<number> {
           const shoot =
             compared && shotPaths.includes(path)
               ? async (page: Page) => {
-                  taken.value = await stableShot(() =>
-                    page.screenshot({ fullPage: fullPageShot(path), animations: "disabled", caret: "hide", scale: "css", mask: SHOT_MASK.map((s) => page.locator(s)) }),
-                  );
+                  taken.value = await stableShot(() => shotOf(page, path));
                 }
               : undefined;
           const failures = await checkPage(browser, path, theme, width, shoot);
@@ -1731,6 +1910,20 @@ async function main(): Promise<number> {
       console.error(l);
     }
 
+    const shootTerminal: TakeTerminalShot = async (path, page, theme) => {
+      await page.evaluate(() => scrollTo(0, 0));
+      const { result, problem } = await recordShot(path, theme, TERMINAL_SHOT_WIDTH, await stableShot(() => shotOf(page, path)));
+      shots.push(result);
+      if (problem !== undefined) {
+        problems.push(problem);
+        console.error(problem);
+      }
+    };
+    for (const l of await terminalFrameProblems(browser, compared ? shootTerminal : undefined)) {
+      problems.push(l);
+      console.error(l);
+    }
+
     for (const l of await actionDialogProblems(browser, compared)) {
       problems.push(l);
       console.error(l);
@@ -1767,8 +1960,8 @@ async function main(): Promise<number> {
     }
 
     if (compared) {
-      for (const file of staleShots(await baselineEntries(), expectedShots(SHOT_PATHS))) {
-        shots.push({ name: file, outcome: "stale", detail: "stale baseline: no view makes it" });
+      for (const file of staleShots(await baselineEntries(), allShots())) {
+        shots.push({ name: file, outcome: "stale", detail: "stale baseline: no shot of this run" });
         const l = `stale screenshot: web/e2e/screenshots/${file}`;
         problems.push(l);
         console.error(l);

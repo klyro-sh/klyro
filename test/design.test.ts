@@ -302,6 +302,10 @@ describe("the literal rule", () => {
     expect(rule).toContain("font-family: var(--font-mono);");
     expect(rule).toContain("font-size: var(--text-sm);");
     expect(css).toContain(`min-width: calc(${MIN_COLS + 1}ch + `);
+    // The width leaves room for the padding on both sides, so the two take the same token.
+    const padding = /^var\(--space-\d+\)$/.exec(declsFor(css, ".terminal-fit > .xterm").padding ?? "")?.[0];
+    expect(padding).toBeDefined();
+    expect(declsFor(css, ".terminal-fit")["min-width"]).toBe(`calc(${MIN_COLS + 1}ch + 2 * ${padding} + 14px)`);
     const phone = css.slice(css.lastIndexOf("@media (max-width: 720px)"));
     expect(phone).toContain(".terminal-screen, .terminal-plain { font-size: var(--text-xs); }");
   });

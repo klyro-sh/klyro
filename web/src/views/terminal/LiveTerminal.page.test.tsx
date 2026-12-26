@@ -31,6 +31,7 @@ class FakeSocket {
   sent: Array<{ cols: number; rows: number }> = [];
   onopen?: () => void;
   onmessage?: (event: { data: unknown }) => void;
+  onclose?: (event: { code: number }) => void;
   constructor() {
     sockets.push(this);
   }
@@ -137,6 +138,35 @@ describe("the open session's header and its live terminal", () => {
     await flush();
     expect(writeText).toHaveBeenCalledWith("klyro session attach w5");
     expect(screen.getByText(message).closest(".k-toast")?.classList.contains(`k-toast-${tone}`)).toBe(true);
+  });
+});
+
+describe("the live terminal's frame", () => {
+  const typing = () => [".terminal-screen", ".terminal-status"].map((selector) => document.querySelector(selector)?.classList.contains("typing"));
+  const live = () => act(() => sockets.at(-1)?.onmessage?.({ data: new Uint8Array([65]).buffer }));
+
+  it("shows that keys go to the session only with the focus and a live stream", () => {
+    render(<LiveTerminal name="m1" />);
+    const area = made[0]?.textarea;
+    act(() => area?.focus());
+    // The focus alone: the stream has not come.
+    expect(typing()).toEqual([false, false]);
+    live();
+    expect(typing()).toEqual([true, true]);
+    act(() => sockets[0]?.onclose?.({ code: 1011 }));
+    expect(document.activeElement).toBe(area);
+    expect(document.querySelector(".terminal-status")?.textContent).toMatch(/^Not connected/);
+    expect(typing()).toEqual([false, false]);
+  });
+
+  it("does not show it while the stream is live without the focus", () => {
+    render(<LiveTerminal name="m1" />);
+    live();
+    expect(typing()).toEqual([false, false]);
+    act(() => made[0]?.textarea.focus());
+    expect(typing()).toEqual([true, true]);
+    act(() => made[0]?.textarea.blur());
+    expect(typing()).toEqual([false, false]);
   });
 });
 

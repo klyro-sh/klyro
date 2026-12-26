@@ -271,6 +271,9 @@ export function LiveTerminal({
     }
   };
 
+  // What the keyboard types goes to the session only with the focus and an open stream.
+  const typing = focused && link.kind === "live";
+
   return (
     <div className="terminal">
       {finding && (
@@ -287,10 +290,10 @@ export function LiveTerminal({
           </Button>
         </form>
       )}
-      <div className="terminal-screen" ref={box} role="region" tabIndex={0} aria-label={`Terminal of ${label}`}>
+      <div className={`terminal-screen${typing ? " typing" : ""}`} ref={box} role="region" tabIndex={0} aria-label={`Terminal of ${label}`}>
         <div className="terminal-fit" ref={inner} />
       </div>
-      <p className={`terminal-status${focused ? " typing" : ""}`} role="status">
+      <p className={`terminal-status${typing ? " typing" : ""}`} role="status">
         {statusText(label, focused, link)}
       </p>
       {keys && <SessionKeys live={link.kind === "live"} onPress={(key) => pressKey.current(key)} />}

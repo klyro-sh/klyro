@@ -17,7 +17,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { z } from "zod";
-import { expectedShots, MAX_SHOT_BYTES, pickShots, readShotFile, SHOT_PATHS, shotProblem } from "./screenshots.ts";
+import { allShots, MAX_SHOT_BYTES, pickShots, readShotFile, shotProblem } from "./screenshots.ts";
 
 export interface FetchDeps {
   readonly root: string;
@@ -121,7 +121,7 @@ export async function fetchShots(deps: FetchDeps): Promise<void> {
       source = `run ${id}`;
     }
 
-    const { picked, refused } = await pickShots(dir, expectedShots(SHOT_PATHS));
+    const { picked, refused } = await pickShots(dir, allShots());
     for (const r of refused) deps.log(`webshots: refused ${r}`);
     if (picked.length === 0) throw new Error(`webshots: ${source} left no usable screenshot`);
     const target = join(deps.root, "web", "e2e", "screenshots");

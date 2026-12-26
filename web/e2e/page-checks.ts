@@ -494,3 +494,110 @@ export function saveBarProblems(): Problem[] {
   if (box.bottom > bar.top + 1 || box.top < -1) out.push({ selector, detail: `covers the focused control, at ${box.top}px to ${box.bottom}px, from ${bar.top}px` });
   return out;
 }
+
+/** A part of the picture of an element, in whole pixels from the picture's top left corner. */
+interface PictureArea {
+  readonly left: number;
+  readonly top: number;
+  readonly right: number;
+  readonly bottom: number;
+}
+
+/** What `terminal-frame` looks at in a picture of the open terminal's box. */
+export interface TerminalSpace {
+  /** The computed background of the box: rgb. */
+  readonly colour: [number, number, number];
+  /** The space around the text on each side that shows: the left one while the box is scrolled to its start, the right one while it is at its end. */
+  readonly sides: Partial<Record<"top" | "right" | "bottom" | "left", PictureArea>>;
+}
+
+/**
+ * `terminal-frame`: the space around the live terminal's text, scrolled sideways to its `start` or its `end`: the padding of
+ * `.xterm`, and at the bottom also what is left down to the border. It starts 1px inside the border and leaves out the round
+ * corners. A string says why there is none.
+ */
+export function terminalSpace(scrolled: "start" | "end"): TerminalSpace | string {
+  const box = document.querySelector(".terminal-screen");
+  const xterm = box?.querySelector(".terminal-fit > .xterm");
+  if (box === null || xterm === null || xterm === undefined) return "no live terminal";
+  // A box wide enough for the whole terminal does not move: both sides show at once.
+  box.scrollLeft = scrolled === "start" ? 0 : box.scrollWidth - box.clientWidth;
+  const style = getComputedStyle(box);
+  const colour = /^rgb\((\d+), (\d+), (\d+)\)$/.exec(style.backgroundColor);
+  if (colour === null) return `the background is ${style.backgroundColor}`;
+  const b = box.getBoundingClientRect();
+  // The picture starts at the whole pixel the box starts in.
+  const x0 = Math.floor(b.left);
+  const y0 = Math.floor(b.top);
+  const left = b.left + box.clientLeft + 1;
+  const top = b.top + box.clientTop + 1;
+  const right = b.left + box.clientLeft + box.clientWidth - 1;
+  const bottom = b.top + box.clientTop + box.clientHeight - 1;
+  const radius = Number.parseFloat(style.borderTopLeftRadius);
+  const t = xterm.getBoundingClientRect();
+  const pad = getComputedStyle(xterm);
+  const text = {
+    left: t.left + Number.parseFloat(pad.paddingLeft),
+    top: t.top + Number.parseFloat(pad.paddingTop),
+    right: t.right - Number.parseFloat(pad.paddingRight),
+    bottom: t.bottom - Number.parseFloat(pad.paddingBottom),
+  };
+  const area = (l: number, u: number, r: number, d: number) => ({ left: Math.ceil(l - x0), top: Math.ceil(u - y0), right: Math.floor(r - x0), bottom: Math.floor(d - y0) });
+  const across = [b.left + radius, b.right - radius] as const;
+  const down = [b.top + radius, b.bottom - radius] as const;
+  return {
+    colour: [Number(colour[1]), Number(colour[2]), Number(colour[3])],
+    sides: {
+      top: area(across[0], top, across[1], text.top),
+      bottom: area(across[0], text.bottom, across[1], bottom),
+      ...(scrolled === "start" ? { left: area(left, down[0], text.left, down[1]) } : { right: area(text.right, down[0], right, down[1]) }),
+    },
+  };
+}
+
+/** `terminal-frame`: a last column or row of the live terminal that is cut off: its text goes past the padding, or its padding past the box it was fitted to, by more than 1px. */
+export function terminalCutOff(): Problem[] {
+  const fit = document.querySelector(".terminal-fit");
+  const xterm = fit?.querySelector(":scope > .xterm");
+  const screen = xterm?.querySelector(".xterm-screen");
+  if (fit === null || xterm === null || xterm === undefined || screen === null || screen === undefined) return [{ selector: ".xterm-screen", detail: "missing" }];
+  const out: Problem[] = [];
+  const s = screen.getBoundingClientRect();
+  const pad = getComputedStyle(xterm);
+  const right = xterm.getBoundingClientRect().right - Number.parseFloat(pad.paddingRight);
+  if (s.width === 0 || s.height === 0) out.push({ selector: ".xterm-screen", detail: "has no size" });
+  if (s.right > right + 1) out.push({ selector: ".xterm-screen", detail: `the last column ends at ${s.right}px, past ${right}px` });
+  const bottom = s.bottom + Number.parseFloat(pad.paddingBottom);
+  const floor = fit.getBoundingClientRect().bottom;
+  if (bottom > floor + 1) out.push({ selector: ".xterm-screen", detail: `the last row and the space under it end at ${bottom}px, past ${floor}px` });
+  return out;
+}
+
+/** `terminal-frame`: the frame of the terminal's box is not the one at `rest`, or not the one while it takes keys (`typing`). */
+export function terminalFrame(state: "rest" | "typing"): Problem[] {
+  const selector = ".terminal-screen";
+  const box = document.querySelector(selector);
+  if (box === null) return [{ selector, detail: "missing" }];
+  const token = (name: string): string => {
+    const probe = document.createElement("i");
+    probe.style.color = `var(${name})`;
+    document.body.append(probe);
+    const colour = getComputedStyle(probe).color;
+    probe.remove();
+    return colour;
+  };
+  const out: Problem[] = [];
+  const style = getComputedStyle(box);
+  const name = state === "typing" ? "--warn" : "--line";
+  const wanted = `1px solid ${token(name)}`;
+  for (const side of ["top", "right", "bottom", "left"]) {
+    const got = ["width", "style", "color"].map((p) => style.getPropertyValue(`border-${side}-${p}`)).join(" ");
+    if (got !== wanted) out.push({ selector, detail: `border-${side} is ${got}, not ${wanted} (${name}), at ${state}` });
+  }
+  const outline = `${style.outlineWidth} ${style.outlineStyle} ${style.outlineColor} at ${style.outlineOffset}`;
+  if (state === "typing") {
+    const ring = `2px solid ${token("--warn")} at 0px`;
+    if (outline !== ring) out.push({ selector, detail: `outline is ${outline}, not ${ring}, while typing` });
+  } else if (style.outlineStyle !== "none") out.push({ selector, detail: `outline is ${outline}, not none, at rest` });
+  return out;
+}

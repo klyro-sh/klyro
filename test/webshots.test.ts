@@ -40,6 +40,12 @@ interface ScreenshotsModule {
   readonly SHOTS_DIR: string;
   shotName(path: string, theme: "light" | "dark", width: number): string;
   expectedShots(paths: readonly string[]): string[];
+  allShots(): string[];
+  strayPixels(
+    image: Rgba,
+    area: { left: number; top: number; right: number; bottom: number },
+    colour: readonly [number, number, number],
+  ): { count: number; first: { x: number; y: number; colour: string } } | undefined;
   screenshotsCompared(platform: string, env: Record<string, string | undefined>): boolean;
   comparePng(actual: Uint8Array, expected: Uint8Array): Comparison;
   summaryMarkdown(results: ReadonlyArray<{ name: string; outcome: Outcome; detail: string }>, chrome: string): string;
@@ -252,6 +258,30 @@ describe("comparing two shots", () => {
   });
 });
 
+describe("the pixels of an area that are not one colour", () => {
+  /** 4 by 3 pixels of rgb(200, 200, 200), with those of `over`, by "x,y", in another grey. */
+  const grey = (over: Record<string, number> = {}): Rgba => {
+    const data = new Uint8Array(4 * 3 * 4).fill(200);
+    for (const [at, value] of Object.entries(over)) {
+      const [x = 0, y = 0] = at.split(",").map(Number);
+      data.fill(value, (y * 4 + x) * 4, (y * 4 + x) * 4 + 3);
+    }
+    return { width: 4, height: 3, data };
+  };
+  const area = { left: 1, top: 1, right: 3, bottom: 3 };
+
+  it("counts those off by more than 2 and names the first, inside the area only", () => {
+    expect(shots.strayPixels(grey(), area, [200, 200, 200])).toBeUndefined();
+    expect(shots.strayPixels(grey({ "1,1": 202, "2,2": 198 }), area, [200, 200, 200])).toBeUndefined();
+    expect(shots.strayPixels(grey({ "0,1": 0, "3,2": 0, "1,0": 0 }), area, [200, 200, 200])).toBeUndefined();
+    expect(shots.strayPixels(grey({ "2,1": 0, "1,2": 203 }), area, [200, 200, 200])).toEqual({ count: 2, first: { x: 2, y: 1, colour: "rgb(0, 0, 0)" } });
+  });
+
+  it("counts a pixel outside the picture", () => {
+    expect(shots.strayPixels(grey(), { left: 3, top: 2, right: 5, bottom: 4 }, [200, 200, 200])?.count).toBe(3);
+  });
+});
+
 describe("shot names and where shots run", () => {
   it("names each shot by view, theme and width", () => {
     expect(shots.shotName("/board", "dark", 768)).toBe("board-dark-768");
@@ -268,6 +298,16 @@ describe("shot names and where shots run", () => {
     expect(all).toContain("signin-tailscale-light-360");
     expect(all).toContain("authorize-dark-1280");
     expect(all).toContain("inbox-empty-light-768");
+  });
+
+  it("adds the open session's terminal to the views' shots, in both themes at 1280px", () => {
+    const views = shots.expectedShots(shots.SHOT_PATHS);
+    const all = shots.allShots();
+    expect(all.filter((name) => !views.includes(name))).toEqual(["terminal-rest-dark-1280", "terminal-rest-light-1280", "terminal-typing-dark-1280", "terminal-typing-light-1280"]);
+    expect(all).toHaveLength(views.length + 4);
+    expect(all).toEqual([...all].sort());
+    expect(shots.shotHeight("terminal-rest-dark-1280")).toBe(900);
+    expect(shots.staleShots(["terminal-rest-dark-1280.png", "terminal-rest-dark-360.png"], all)).toEqual(["terminal-rest-dark-360.png"]);
   });
 
   it("shoots /board full page and every other view as its first screen", () => {
@@ -634,9 +674,9 @@ describe("./zuke webshots", () => {
 // ---------------------------------------------------------------------------
 
 describe("the committed baselines", () => {
-  it("holds exactly the shots of SHOT_PATHS, each a valid PNG of its width and height, 20 MiB at most in all", () => {
+  it("holds exactly the shots a run makes, each a valid PNG of its width and height, 20 MiB at most in all", () => {
     const dir = shots.SHOTS_DIR;
-    const names = shots.expectedShots(shots.SHOT_PATHS).map((n) => `${n}.png`);
+    const names = shots.allShots().map((n) => `${n}.png`);
     expect(readdirSync(dir).sort()).toEqual(names);
     let total = 0;
     for (const file of names) {
